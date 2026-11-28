@@ -133,9 +133,9 @@ public class Given_Mssql_CanonicalWriteObservation : MssqlCanonicalWriteObservat
                     _fixture.MappingSet,
                     null
                 ),
-                capabilityAvailable: true,
+                new CanonicalWriteCapability(true, null),
                 new SqlClientPoolClearing(),
-                NullLogger<MssqlCanonicalWriteCapabilityValidator>.Instance,
+                new CanonicalWriteTelemetry(NullLogger.Instance),
                 CancellationToken.None
             );
 
@@ -204,9 +204,9 @@ public class Given_Mssql_CanonicalWriteObservation : MssqlCanonicalWriteObservat
                 _fixture.MappingSet,
                 null
             ),
-            capabilityAvailable: true,
+            new CanonicalWriteCapability(true, null),
             poolClearing,
-            NullLogger<MssqlCanonicalWriteCountObserver>.Instance,
+            new CanonicalWriteTelemetry(NullLogger.Instance),
             CancellationToken.None
         );
 

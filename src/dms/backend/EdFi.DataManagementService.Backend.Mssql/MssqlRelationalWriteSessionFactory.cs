@@ -42,16 +42,7 @@ internal sealed class MssqlRelationalWriteSessionFactory : IRelationalWriteSessi
 
         _isolationLevel = databaseOptions.Value.IsolationLevel;
         _dataStoreSelection = dataStoreSelection;
-        _capabilityCache =
-            capabilityCache
-            ?? new MssqlCanonicalWriteCapabilityCache(
-                Microsoft
-                    .Extensions
-                    .Logging
-                    .Abstractions
-                    .NullLogger<MssqlCanonicalWriteCapabilityCache>
-                    .Instance
-            );
+        _capabilityCache = capabilityCache ?? new MssqlCanonicalWriteCapabilityCache();
         _poolClearing = poolClearing ?? new SqlClientPoolClearing();
         _logger = logger;
         _telemetry = telemetry ?? new CanonicalWriteTelemetry(_logger);
@@ -82,16 +73,7 @@ internal sealed class MssqlRelationalWriteSessionFactory : IRelationalWriteSessi
             );
         _isolationLevel = isolationLevel;
         _dataStoreSelection = dataStoreSelection;
-        _capabilityCache =
-            capabilityCache
-            ?? new MssqlCanonicalWriteCapabilityCache(
-                Microsoft
-                    .Extensions
-                    .Logging
-                    .Abstractions
-                    .NullLogger<MssqlCanonicalWriteCapabilityCache>
-                    .Instance
-            );
+        _capabilityCache = capabilityCache ?? new MssqlCanonicalWriteCapabilityCache();
         _poolClearing = poolClearing ?? new SqlClientPoolClearing();
         _logger = Microsoft
             .Extensions
@@ -198,10 +180,10 @@ internal sealed class MssqlRelationalWriteSessionFactory : IRelationalWriteSessi
             );
         }
 
-        bool available;
+        CanonicalWriteCapability capability;
         try
         {
-            CanonicalWriteCapability capability = await _capabilityCache
+            capability = await _capabilityCache
                 .GetOrValidateAsync(
                     context,
                     _dataStoreSelection.GetEffectiveTarget(),
@@ -213,7 +195,6 @@ internal sealed class MssqlRelationalWriteSessionFactory : IRelationalWriteSessi
                         )
                 )
                 .ConfigureAwait(false);
-            available = capability.IsAvailable;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -221,19 +202,22 @@ internal sealed class MssqlRelationalWriteSessionFactory : IRelationalWriteSessi
         }
         catch
         {
-            available = false;
+            capability = new CanonicalWriteCapability(
+                false,
+                CanonicalWriteUnavailableReason.MetadataUnavailable
+            );
         }
 
         if (connection is not SqlConnection sqlConnection)
         {
             return MssqlCanonicalWriteCountObserver.ForTestingUnavailable(
                 Guid.NewGuid().ToString("N"),
-                CanonicalWriteUnavailableReason.MetadataUnavailable
+                capability.Reason ?? CanonicalWriteUnavailableReason.MetadataUnavailable
             );
         }
 
         return await MssqlCanonicalWriteCountObserver
-            .PrepareAsync(sqlConnection, context, available, _poolClearing, _logger, cancellationToken)
+            .PrepareAsync(sqlConnection, context, capability, _poolClearing, _telemetry, cancellationToken)
             .ConfigureAwait(false);
     }
 }

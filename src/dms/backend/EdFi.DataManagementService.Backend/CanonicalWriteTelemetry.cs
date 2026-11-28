@@ -24,18 +24,26 @@ internal sealed class CanonicalWriteTelemetry : ICanonicalWriteTelemetry
     private readonly Counter<long> _stampUpdates;
     private readonly Counter<long> _historyInserts;
     private readonly ILogger _logger;
+    private readonly TimeProvider _timeProvider;
+    private readonly object _warningGate = new();
+    private readonly HashSet<UnavailableWarningKey> _unavailableWarnings = new();
+    private long _warningWindowStartedAt;
+    private const int MaximumWarningEntries = 1024;
+    private static readonly TimeSpan UnavailableWarningInterval = TimeSpan.FromMinutes(5);
 
-    public CanonicalWriteTelemetry(ILogger<CanonicalWriteTelemetry> logger)
-        : this((ILogger)logger) { }
+    public CanonicalWriteTelemetry(ILogger<CanonicalWriteTelemetry> logger, TimeProvider? timeProvider = null)
+        : this(SharedMeter, logger, timeProvider) { }
 
     internal CanonicalWriteTelemetry(ILogger logger)
         : this(SharedMeter, logger) { }
 
-    internal CanonicalWriteTelemetry(Meter meter, ILogger logger)
+    internal CanonicalWriteTelemetry(Meter meter, ILogger logger, TimeProvider? timeProvider = null)
     {
         ArgumentNullException.ThrowIfNull(meter);
         ArgumentNullException.ThrowIfNull(logger);
         _logger = logger;
+        _timeProvider = timeProvider ?? TimeProvider.System;
+        _warningWindowStartedAt = _timeProvider.GetTimestamp();
         _transactionDuration = meter.CreateHistogram<double>(TransactionDurationName, "ms");
         _stampUpdates = meter.CreateCounter<long>(StampUpdatesName, "{row}");
         _historyInserts = meter.CreateCounter<long>(HistoryInsertsName, "{row}");
@@ -95,9 +103,28 @@ internal sealed class CanonicalWriteTelemetry : ICanonicalWriteTelemetry
     {
         try
         {
+            string target = DocumentCacheTelemetryTargetLabel.FromTargetKey(context.TargetKey);
+            var key = new UnavailableWarningKey(context.MappingSet.Key.Dialect, target, reason);
+            lock (_warningGate)
+            {
+                long now = _timeProvider.GetTimestamp();
+                if (_timeProvider.GetElapsedTime(_warningWindowStartedAt, now) >= UnavailableWarningInterval)
+                {
+                    _unavailableWarnings.Clear();
+                    _warningWindowStartedAt = now;
+                }
+
+                // Cap both retained state and total warnings, including under target churn.
+                if (_unavailableWarnings.Count == MaximumWarningEntries || !_unavailableWarnings.Add(key))
+                {
+                    return;
+                }
+            }
+
             _logger.LogWarning(
-                "Canonical write counts unavailable provider {Provider} resource {Resource} operation {Operation} reason {Reason}",
+                "Canonical write counts unavailable provider {Provider} target {Target} resource {Resource} operation {Operation} reason {Reason}",
                 Provider(context.MappingSet.Key.Dialect),
+                target,
                 LoggingSanitizer.SanitizeInternalValueForLogging(
                     $"{context.Resource.ProjectName}.{context.Resource.ResourceName}"
                 ),
@@ -110,6 +137,12 @@ internal sealed class CanonicalWriteTelemetry : ICanonicalWriteTelemetry
             // Unavailability diagnostics are best-effort.
         }
     }
+
+    private readonly record struct UnavailableWarningKey(
+        SqlDialect Dialect,
+        string Target,
+        CanonicalWriteUnavailableReason Reason
+    );
 
     private static TagList CreateTags(CanonicalWriteContext context) =>
         [

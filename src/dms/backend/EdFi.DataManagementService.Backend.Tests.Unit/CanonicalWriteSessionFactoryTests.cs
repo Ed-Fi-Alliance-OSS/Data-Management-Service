@@ -140,6 +140,72 @@ public class Given_CanonicalWriteSessionFactories
         connection.LastTransaction!.CommitCallCount.Should().Be(1);
     }
 
+    [TestCase("MissingInventory")]
+    [TestCase("InvalidDefinition")]
+    [TestCase("MetadataUnavailable")]
+    public async Task It_preserves_the_sql_server_capability_reason_after_a_successful_commit(
+        string unavailableReason
+    )
+    {
+        var reason = Enum.Parse<CanonicalWriteUnavailableReason>(unavailableReason);
+        CanonicalWriteContext context = CreateContext(SqlDialect.Mssql);
+        EffectiveDataStoreTarget target = EffectiveDataStoreTarget.Primary("Server=localhost;Database=test");
+        var selection = new DataStoreSelection();
+        selection.SetEffectiveTarget(target);
+        var cache = new MssqlCanonicalWriteCapabilityCache();
+        await cache.GetOrValidateAsync(
+            context,
+            target,
+            () => Task.FromResult(new CanonicalWriteCapability(false, reason))
+        );
+        var connection = new RecordingDbConnection(
+            new RecordingDbCommand(new DataTable().CreateDataReader())
+        );
+        var telemetry = new RecordingTelemetry();
+        var factory = new MssqlRelationalWriteSessionFactory(
+            _ => Task.FromResult<DbConnection>(connection),
+            IsolationLevel.ReadCommitted,
+            selection,
+            cache,
+            telemetry: telemetry
+        );
+
+        await using var session = await factory.CreateAsync(context);
+        telemetry
+            .UnavailableReasons.Should()
+            .BeEmpty("capability validation does not publish counts before commit");
+        session.SetCanonicalWriteKind(CanonicalWriteKind.Applied);
+        await session.CommitAsync();
+
+        connection.CreateCommandCallCount.Should().Be(0);
+        connection.LastTransaction!.CommitCallCount.Should().Be(1);
+        telemetry.UnavailableReasons.Should().Equal(reason);
+        telemetry.PublishedCounts.Should().BeEmpty();
+    }
+
+    private sealed class RecordingTelemetry : ICanonicalWriteTelemetry
+    {
+        public List<CanonicalWriteUnavailableReason> UnavailableReasons { get; } = [];
+        public List<CanonicalWriteCounts> PublishedCounts { get; } = [];
+
+        public bool IsCountCollectionEnabled => true;
+
+        public void RecordDuration(
+            CanonicalWriteContext context,
+            CanonicalWriteKind kind,
+            CanonicalWriteOutcome outcome,
+            TimeSpan elapsed
+        ) { }
+
+        public void RecordCommittedCounts(CanonicalWriteContext context, CanonicalWriteCounts counts) =>
+            PublishedCounts.Add(counts);
+
+        public void RecordUnavailable(
+            CanonicalWriteContext context,
+            CanonicalWriteUnavailableReason reason
+        ) => UnavailableReasons.Add(reason);
+    }
+
     private static CanonicalWriteContext CreateContext(SqlDialect dialect) =>
         new(
             new QualifiedResourceName("ed-fi", "School"),
