@@ -26,7 +26,7 @@ Stamp and history counters are emitted only after the database acknowledges comm
 
 History counters measure inserts into the redesign's `tracked_changes_*` tables, which hold delete tombstones and key changes. An ordinary content update can emit no history rows. These tables replace the earlier journal described as `dms.DocumentChangeEvent`; see [update tracking](../reference/design/backend-redesign/design-docs/update-tracking.md).
 
-All telemetry publication is best-effort and cannot change the write result. Counts may be unavailable even when the write succeeds. A bounded warning identifies the provider, resource, operation, and unavailable reason; it does not log per-row protocol messages.
+All telemetry publication is best-effort and cannot change the write result. Counts may be unavailable even when the write succeeds. Warnings identify the provider, configured target label, initiating resource, operation, and unavailable reason. Each five-minute diagnostic window emits at most one warning per provider/target/reason across resources and operations, and at most 1,024 warnings in total. Once that budget is reached, further combinations are suppressed until the next window. Diagnostic state is bounded by the same budget. Per-row protocol messages are not logged.
 
 ## Provider prerequisites and rollout
 
@@ -40,7 +40,30 @@ Baseline and ending statistics are sampled inside the same explicit write transa
 
 Counts use informational messages emitted by the generated canonical write triggers. The runtime validates the complete expected trigger inventory, definitions, enabled state, event set, and observation sites before arming the session protocol. An incomplete, mixed, disabled, invisible, or invalid inventory disables count collection for that mapping-set/target identity while writes continue.
 
-After applying a compatible SQL Server DDL refresh, restart the DMS host so its capability cache validates the refreshed trigger inventory. Same schema hash alone does not prove trigger compatibility. Session context is cleared before connection reuse; if safe cleanup cannot be proven, the exact connection pool is cleared. This cleanup may cause connection churn for that pool.
+The runtime database principal must be able to read every expected stamping trigger's `sys.sql_modules.definition`. Ordinary DML permissions alone do not provide this access; see [SQL Server metadata visibility](https://learn.microsoft.com/en-us/sql/relational-databases/security/metadata-visibility-configuration). A provisioning administrator can grant `VIEW DEFINITION` on the schemas containing those triggers, for example:
+
+```sql
+GRANT VIEW DEFINITION ON SCHEMA::[dms] TO [dms_runtime];
+GRANT VIEW DEFINITION ON SCHEMA::[edfi] TO [dms_runtime];
+```
+
+Replace `dms_runtime` with the runtime database user or role, and include every extension/resource schema in the generated stamping-trigger inventory. These grants expose definitions within those schemas. For narrower access, grant `VIEW DEFINITION` on each expected trigger's parent table (for example, `GRANT VIEW DEFINITION ON OBJECT::[dms].[Descriptor] TO [dms_runtime];`). DML trigger permissions are inherited from their parent table. Administrative roles or DDL write permissions are unnecessary.
+
+Connect as the runtime principal in the target database and check definition visibility:
+
+```sql
+SELECT s.name AS [Schema], t.name AS [Trigger],
+       CASE WHEN m.definition IS NULL THEN 0 ELSE 1 END AS DefinitionVisible
+FROM sys.triggers AS t
+INNER JOIN sys.tables AS tb ON tb.object_id = t.parent_id
+INNER JOIN sys.schemas AS s ON s.schema_id = tb.schema_id
+LEFT JOIN sys.sql_modules AS m ON m.object_id = t.object_id
+WHERE t.parent_class = 1 AND t.is_ms_shipped = 0;
+```
+
+Compare the result with the expected stamping-trigger inventory in the generated DDL. Missing rows can produce `missingInventory`; visible triggers with null definitions produce `metadataUnavailable`. Check scoped permissions (including explicit denies) when definitions are invisible; `invalidDefinition` indicates a disabled or incompatible trigger shape/event set instead.
+
+After applying a compatible SQL Server DDL refresh or changing definition permissions, restart the DMS host to force capability revalidation. Verdicts are cached for at most 256 recently used effective targets, with one current mapping-set/inventory per target; cold entries, including removed or rotated targets, are evicted as new targets arrive. An eviction causes validation on the next use. Same schema hash alone does not prove trigger compatibility. Session context is cleared before connection reuse; if safe cleanup cannot be proven, the exact connection pool is cleared. This cleanup may cause connection churn for that pool.
 
 Refresh triggers transactionally with the normal DDL provisioning workflow. No new tables or columns are introduced for this telemetry. PostgreSQL generated DDL is unchanged by the observation mechanism.
 

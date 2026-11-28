@@ -8,6 +8,7 @@ using EdFi.DataManagementService.Backend.External;
 using EdFi.DataManagementService.Backend.Tests.Common;
 using EdFi.DataManagementService.Core.Configuration;
 using FluentAssertions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NUnit.Framework;
 
@@ -114,6 +115,110 @@ public class Given_CanonicalWriteTelemetry
     }
 
     [Test]
+    public void It_bounds_unavailable_warnings_per_provider_target_and_reason()
+    {
+        using var meter = new Meter("canonical-write-unavailable-test");
+        var logger = new RecordingLogger();
+        var clock = new ManualTimeProvider();
+        var telemetry = new CanonicalWriteTelemetry(meter, logger, clock);
+        CanonicalWriteContext context = CreateContext();
+
+        for (int i = 0; i < 20; i++)
+        {
+            var attempt = new CanonicalWriteAttempt(context, telemetry, clock);
+            attempt.BeginStarting();
+            attempt.SetWriteKind(CanonicalWriteKind.Applied);
+            attempt.Complete(
+                CanonicalWriteOutcome.Committed,
+                new CanonicalWriteCountObservation(null, CanonicalWriteUnavailableReason.StatisticsDisabled)
+            );
+        }
+
+        logger.Warnings.Should().ContainSingle();
+        logger.Warnings[0].Should().Contain("postgresql").And.Contain("statisticsDisabled");
+        logger.Warnings[0].Should().Contain(DocumentCacheTelemetryTargetLabel.FromTargetKey(TargetKey));
+
+        telemetry.RecordUnavailable(
+            context with
+            {
+                Resource = new QualifiedResourceName("ed-fi", "Student"),
+                Operation = CanonicalWriteOperation.Put,
+            },
+            CanonicalWriteUnavailableReason.StatisticsDisabled
+        );
+        logger
+            .Warnings.Should()
+            .ContainSingle("resource and operation do not multiply prerequisite warnings");
+
+        telemetry.RecordUnavailable(
+            context with
+            {
+                TargetKey = DocumentCacheTargetKey.Create("tenant-b", 8),
+            },
+            CanonicalWriteUnavailableReason.StatisticsDisabled
+        );
+        telemetry.RecordUnavailable(context, CanonicalWriteUnavailableReason.ObservationFailed);
+        telemetry.RecordUnavailable(
+            context with
+            {
+                MappingSet = CandidateProbePlannerInputs.CreateDescriptorMappingSet(SqlDialect.Mssql),
+            },
+            CanonicalWriteUnavailableReason.StatisticsDisabled
+        );
+        logger.Warnings.Should().HaveCount(4);
+
+        clock.Advance(TimeSpan.FromMinutes(5));
+        telemetry.RecordUnavailable(context, CanonicalWriteUnavailableReason.StatisticsDisabled);
+        logger.Warnings.Should().HaveCount(5, "a persistent prerequisite failure remains diagnosable");
+    }
+
+    [Test]
+    public void It_coalesces_concurrent_unavailable_warnings()
+    {
+        using var meter = new Meter("canonical-write-concurrent-warning-test");
+        var logger = new RecordingLogger();
+        var telemetry = new CanonicalWriteTelemetry(meter, logger);
+        CanonicalWriteContext context = CreateContext();
+
+        Parallel.For(
+            0,
+            20,
+            _ => telemetry.RecordUnavailable(context, CanonicalWriteUnavailableReason.MissingInventory)
+        );
+
+        logger.Warnings.Should().ContainSingle();
+    }
+
+    [Test]
+    public void It_caps_warning_volume_during_target_churn_and_releases_the_budget_next_window()
+    {
+        using var meter = new Meter("canonical-write-warning-budget-test");
+        var logger = new RecordingLogger();
+        var clock = new ManualTimeProvider();
+        var telemetry = new CanonicalWriteTelemetry(meter, logger, clock);
+        CanonicalWriteContext context = CreateContext();
+
+        for (int i = 1; i <= 1100; i++)
+        {
+            telemetry.RecordUnavailable(
+                context with
+                {
+                    TargetKey = DocumentCacheTargetKey.Create("tenant-a", i),
+                },
+                CanonicalWriteUnavailableReason.StatisticsDisabled
+            );
+        }
+        logger.Warnings.Should().HaveCount(1024);
+        telemetry.RecordUnavailable(context, CanonicalWriteUnavailableReason.ObservationFailed);
+        logger.Warnings.Should().HaveCount(1024);
+
+        clock.Advance(TimeSpan.FromMinutes(5));
+        telemetry.RecordUnavailable(context, CanonicalWriteUnavailableReason.ObservationFailed);
+        logger.Warnings.Should().HaveCount(1025);
+        logger.Warnings[^1].Should().Contain("observationFailed");
+    }
+
+    [Test]
     public void It_contains_sink_and_warning_logger_failures()
     {
         using var meter = new Meter(CanonicalWriteTelemetry.MeterName);
@@ -185,6 +290,44 @@ public class Given_CanonicalWriteTelemetry
         object Value,
         KeyValuePair<string, object?>[] Tags
     );
+
+    private sealed class ManualTimeProvider : TimeProvider
+    {
+        private long _timestamp;
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override long GetTimestamp() => _timestamp;
+
+        public void Advance(TimeSpan elapsed) => _timestamp += elapsed.Ticks;
+    }
+
+    private sealed class RecordingLogger : ILogger
+    {
+        public List<string> Warnings { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter
+        )
+        {
+            if (logLevel == LogLevel.Warning)
+            {
+                lock (Warnings)
+                {
+                    Warnings.Add(formatter(state, exception));
+                }
+            }
+        }
+    }
 
     private sealed class ThrowingLogger : Microsoft.Extensions.Logging.ILogger
     {

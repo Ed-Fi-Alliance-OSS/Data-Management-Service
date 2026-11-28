@@ -79,11 +79,18 @@ internal sealed class MssqlCanonicalWriteCapabilityValidator
                 return new CanonicalWriteCapability(false, CanonicalWriteUnavailableReason.MissingInventory);
             }
 
+            if (definition.Definition is null)
+            {
+                return new CanonicalWriteCapability(
+                    false,
+                    CanonicalWriteUnavailableReason.MetadataUnavailable
+                );
+            }
+
             if (
                 !string.Equals(definition.Table, trigger.Table, StringComparison.OrdinalIgnoreCase)
                 || definition.IsDisabled
                 || definition.EventCount != 3
-                || definition.Definition is null
                 || !HasExpectedExecutableSites(definition.Definition, trigger.HistoryInsertSites)
             )
             {

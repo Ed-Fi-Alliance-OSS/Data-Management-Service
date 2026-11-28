@@ -3,20 +3,20 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
-using System.Collections.Concurrent;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using EdFi.DataManagementService.Backend.External;
 using EdFi.DataManagementService.Core.External.Backend;
-using Microsoft.Extensions.Logging;
 
 namespace EdFi.DataManagementService.Backend.Mssql;
 
-internal sealed class MssqlCanonicalWriteCapabilityCache(ILogger<MssqlCanonicalWriteCapabilityCache> logger)
+internal sealed class MssqlCanonicalWriteCapabilityCache
 {
-    private readonly ConcurrentDictionary<CacheKey, Lazy<Task<CanonicalWriteCapability>>> _entries = new();
-    private readonly ConcurrentDictionary<CacheKey, byte> _warned = new();
+    internal const int MaximumEntries = 256;
+    private readonly object _gate = new();
+    private readonly Dictionary<string, LinkedListNode<CacheEntry>> _entries = new();
+    private readonly LinkedList<CacheEntry> _recency = new();
     private readonly ConditionalWeakTable<DerivedRelationalModelSet, string> _inventoryFingerprints = new();
 
     internal async Task<CanonicalWriteCapability> GetOrValidateAsync(
@@ -32,7 +32,10 @@ internal sealed class MssqlCanonicalWriteCapabilityCache(ILogger<MssqlCanonicalW
         string effectiveConnectionIdentity = MssqlConnectionAcquisition.RealizeEffectiveConnectionString(
             target
         );
-        string targetIdentity = $"{target.Kind}|{effectiveConnectionIdentity}";
+        // Retain a fingerprint rather than credentials in this process-lifetime cache.
+        string targetIdentity = Convert.ToHexString(
+            SHA256.HashData(Encoding.UTF8.GetBytes($"{target.Kind}|{effectiveConnectionIdentity}"))
+        );
         var key = new CacheKey(
             targetIdentity,
             context.MappingSet.Key,
@@ -40,62 +43,68 @@ internal sealed class MssqlCanonicalWriteCapabilityCache(ILogger<MssqlCanonicalW
             CanonicalWriteObservationProtocol.Version
         );
 
-        // A configured target has one current mapping-set/inventory identity. Retire old identities
-        // before admitting the new one so this cache cannot grow with schema reloads.
-        RemoveSuperseded(targetIdentity, key);
-
-        Lazy<Task<CanonicalWriteCapability>> candidate = new(
-            validate,
-            LazyThreadSafetyMode.ExecutionAndPublication
-        );
-        Lazy<Task<CanonicalWriteCapability>> entry = _entries.GetOrAdd(key, candidate);
-
-        CanonicalWriteCapability capability;
+        Lazy<Task<CanonicalWriteCapability>> entry = GetOrAdd(key, validate);
         try
         {
-            capability = await entry.Value.ConfigureAwait(false);
+            return await entry.Value.ConfigureAwait(false);
         }
         catch
         {
             RemoveIfSame(key, entry);
             throw;
         }
-
-        if (!capability.IsAvailable && _warned.TryAdd(key, 0))
-        {
-            try
-            {
-                logger.LogWarning(
-                    "SQL Server canonical write observations are unavailable ({Reason}); canonical writes remain enabled.",
-                    capability.Reason
-                );
-            }
-            catch
-            {
-                // Capability diagnostics are best-effort and never alter write admission.
-            }
-        }
-
-        RemoveSuperseded(targetIdentity, key);
-        return capability;
     }
 
-    private void RemoveSuperseded(string targetIdentity, CacheKey current)
+    private Lazy<Task<CanonicalWriteCapability>> GetOrAdd(
+        CacheKey key,
+        Func<Task<CanonicalWriteCapability>> validate
+    )
     {
-        foreach (KeyValuePair<CacheKey, Lazy<Task<CanonicalWriteCapability>>> entry in _entries)
+        lock (_gate)
         {
-            if (entry.Key.TargetIdentity == targetIdentity && entry.Key != current)
+            if (_entries.TryGetValue(key.TargetIdentity, out LinkedListNode<CacheEntry>? node))
             {
-                RemoveIfSame(entry.Key, entry.Value);
-                _warned.TryRemove(entry.Key, out _);
+                _recency.Remove(node);
+                if (node.Value.Key == key)
+                {
+                    _recency.AddFirst(node);
+                    return node.Value.Validation;
+                }
+                _entries.Remove(key.TargetIdentity);
+            }
+
+            // One current inventory per target, with O(1) replacement and lookup. Cold targets
+            // (including removed targets and old credentials) are bounded by this small LRU.
+            if (_entries.Count == MaximumEntries)
+            {
+                _entries.Remove(_recency.Last!.Value.Key.TargetIdentity);
+                _recency.RemoveLast();
+            }
+            var validation = new Lazy<Task<CanonicalWriteCapability>>(
+                validate,
+                LazyThreadSafetyMode.ExecutionAndPublication
+            );
+            _entries.Add(key.TargetIdentity, _recency.AddFirst(new CacheEntry(key, validation)));
+            return validation;
+        }
+    }
+
+    private void RemoveIfSame(CacheKey key, Lazy<Task<CanonicalWriteCapability>> value)
+    {
+        lock (_gate)
+        {
+            if (
+                _entries.TryGetValue(key.TargetIdentity, out LinkedListNode<CacheEntry>? node)
+                && ReferenceEquals(node.Value.Validation, value)
+            )
+            {
+                _entries.Remove(key.TargetIdentity);
+                _recency.Remove(node);
             }
         }
     }
 
-    private void RemoveIfSame(CacheKey key, Lazy<Task<CanonicalWriteCapability>> value) =>
-        ((ICollection<KeyValuePair<CacheKey, Lazy<Task<CanonicalWriteCapability>>>>)_entries).Remove(
-            new KeyValuePair<CacheKey, Lazy<Task<CanonicalWriteCapability>>>(key, value)
-        );
+    private sealed record CacheEntry(CacheKey Key, Lazy<Task<CanonicalWriteCapability>> Validation);
 
     private static string CreateInventoryFingerprint(DerivedRelationalModelSet model)
     {

@@ -3,12 +3,12 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
+using System.Data;
 using EdFi.DataManagementService.Backend.External;
 using EdFi.DataManagementService.Backend.External.Plans;
 using EdFi.DataManagementService.Backend.Mssql;
 using EdFi.DataManagementService.Core.External.Backend;
 using FluentAssertions;
-using Microsoft.Extensions.Logging.Abstractions;
 using NUnit.Framework;
 
 namespace EdFi.DataManagementService.Backend.Tests.Unit;
@@ -70,9 +70,7 @@ public class Given_Mssql_CanonicalWriteCapability
     [Test]
     public async Task It_coalesces_concurrent_validation_and_retains_stable_verdicts_per_target_inventory()
     {
-        var cache = new MssqlCanonicalWriteCapabilityCache(
-            NullLogger<MssqlCanonicalWriteCapabilityCache>.Instance
-        );
+        var cache = new MssqlCanonicalWriteCapabilityCache();
         CanonicalWriteContext context = CreateContext("schema-v1");
         EffectiveDataStoreTarget target = EffectiveDataStoreTarget.Primary("Server=localhost;Database=dms");
         int calls = 0;
@@ -132,9 +130,7 @@ public class Given_Mssql_CanonicalWriteCapability
     [Test]
     public async Task It_revalidates_a_replaced_model_inventory_with_the_same_mapping_set_key()
     {
-        var cache = new MssqlCanonicalWriteCapabilityCache(
-            NullLogger<MssqlCanonicalWriteCapabilityCache>.Instance
-        );
+        var cache = new MssqlCanonicalWriteCapabilityCache();
         CanonicalWriteContext original = CreateContext("same-schema");
         EffectiveDataStoreTarget target = EffectiveDataStoreTarget.Primary("Server=localhost;Database=dms");
         await cache.GetOrValidateAsync(
@@ -179,9 +175,7 @@ public class Given_Mssql_CanonicalWriteCapability
     [Test]
     public async Task It_evicts_transient_validation_failures_for_a_later_retry()
     {
-        var cache = new MssqlCanonicalWriteCapabilityCache(
-            NullLogger<MssqlCanonicalWriteCapabilityCache>.Instance
-        );
+        var cache = new MssqlCanonicalWriteCapabilityCache();
         CanonicalWriteContext context = CreateContext("schema-transient");
         EffectiveDataStoreTarget target = EffectiveDataStoreTarget.Primary("Server=localhost;Database=dms");
         int calls = 0;
@@ -200,6 +194,122 @@ public class Given_Mssql_CanonicalWriteCapability
         await first.Should().ThrowAsync<InvalidOperationException>();
         (await cache.GetOrValidateAsync(context, target, validate)).IsAvailable.Should().BeTrue();
         calls.Should().Be(2);
+    }
+
+    [Test]
+    public async Task It_bounds_retired_targets_while_retaining_recently_used_verdicts()
+    {
+        var cache = new MssqlCanonicalWriteCapabilityCache();
+        CanonicalWriteContext context = CreateContext("schema");
+        EffectiveDataStoreTarget retired = EffectiveDataStoreTarget.Primary(
+            "Server=localhost;Database=retired;Password=old"
+        );
+        EffectiveDataStoreTarget active = EffectiveDataStoreTarget.Primary(
+            "Server=localhost;Database=active"
+        );
+        Task<CanonicalWriteCapability> Available() =>
+            Task.FromResult(new CanonicalWriteCapability(true, null));
+        await cache.GetOrValidateAsync(context, retired, Available);
+        await cache.GetOrValidateAsync(context, active, Available);
+
+        // Model removed targets and credential rotations. A bounded cache must release cold entries
+        // without requiring a later request to the removed target.
+        for (int i = 0; i < MssqlCanonicalWriteCapabilityCache.MaximumEntries; i++)
+        {
+            await cache.GetOrValidateAsync(
+                context,
+                EffectiveDataStoreTarget.Primary($"Server=localhost;Database=rotating;Password=p{i}"),
+                Available
+            );
+            await cache.GetOrValidateAsync(
+                context,
+                active,
+                () => throw new AssertionException("An active target should remain cached.")
+            );
+        }
+
+        int revalidations = 0;
+        await cache.GetOrValidateAsync(
+            context,
+            retired,
+            () =>
+            {
+                revalidations++;
+                return Available();
+            }
+        );
+        revalidations.Should().Be(1, "the removed target's cold verdict must have been evicted");
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task It_does_not_let_an_older_validation_retire_the_replacement_inventory(bool failOriginal)
+    {
+        var cache = new MssqlCanonicalWriteCapabilityCache();
+        EffectiveDataStoreTarget target = EffectiveDataStoreTarget.Primary("Server=localhost;Database=dms");
+        CanonicalWriteContext original = CreateContext("old");
+        CanonicalWriteContext replacement = CreateContext("new");
+        var releaseOriginal = new TaskCompletionSource<CanonicalWriteCapability>(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        Task<CanonicalWriteCapability> pending = cache.GetOrValidateAsync(
+            original,
+            target,
+            () => releaseOriginal.Task
+        );
+        await cache.GetOrValidateAsync(
+            replacement,
+            target,
+            () => Task.FromResult(new CanonicalWriteCapability(true, null))
+        );
+
+        if (failOriginal)
+        {
+            releaseOriginal.SetException(new InvalidOperationException("old inventory validation failed"));
+            Func<Task> finishOriginal = async () => await pending;
+            await finishOriginal.Should().ThrowAsync<InvalidOperationException>();
+        }
+        else
+        {
+            releaseOriginal.SetResult(new CanonicalWriteCapability(true, null));
+            await pending;
+        }
+
+        (
+            await cache.GetOrValidateAsync(
+                replacement,
+                target,
+                () =>
+                    throw new AssertionException(
+                        "A completed older validation must not evict the replacement."
+                    )
+            )
+        )
+            .IsAvailable.Should()
+            .BeTrue();
+    }
+
+    [Test]
+    public async Task It_identifies_invisible_trigger_definitions_as_unavailable_metadata()
+    {
+        var inventory = new DataTable();
+        inventory.Columns.Add("Schema", typeof(string));
+        inventory.Columns.Add("Table", typeof(string));
+        inventory.Columns.Add("Trigger", typeof(string));
+        inventory.Columns.Add("Disabled", typeof(bool));
+        inventory.Columns.Add("Definition", typeof(string));
+        inventory.Columns.Add("EventCount", typeof(int));
+        inventory.Rows.Add("dms", "Descriptor", "TR_Descriptor_Stamp_Document", false, DBNull.Value, 3);
+        var connection = new RecordingDbConnection(new RecordingDbCommand(inventory.CreateDataReader()));
+
+        CanonicalWriteCapability capability = await MssqlCanonicalWriteCapabilityValidator.ValidateAsync(
+            connection,
+            CreateContext("schema").MappingSet.Model,
+            CancellationToken.None
+        );
+
+        capability.IsAvailable.Should().BeFalse();
+        capability.Reason.Should().Be(CanonicalWriteUnavailableReason.MetadataUnavailable);
     }
 
     private static CanonicalWriteContext CreateContext(string schemaHash)

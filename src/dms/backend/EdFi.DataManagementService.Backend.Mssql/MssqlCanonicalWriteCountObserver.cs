@@ -7,8 +7,6 @@ using System.Data;
 using System.Globalization;
 using EdFi.DataManagementService.Backend.External;
 using Microsoft.Data.SqlClient;
-using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
 
 namespace EdFi.DataManagementService.Backend.Mssql;
 
@@ -16,7 +14,7 @@ internal sealed class MssqlCanonicalWriteCountObserver : ICanonicalWriteCountObs
 {
     private readonly SqlConnection? _connection;
     private readonly ISqlServerPoolClearing? _poolClearing;
-    private readonly ILogger? _logger;
+    private readonly Action<CanonicalWriteUnavailableReason>? _reportUnavailable;
     private readonly string _token;
     private readonly object _gate = new();
     private readonly SqlInfoMessageEventHandler? _handler;
@@ -44,13 +42,13 @@ internal sealed class MssqlCanonicalWriteCountObserver : ICanonicalWriteCountObs
         SqlConnection connection,
         string token,
         ISqlServerPoolClearing poolClearing,
-        ILogger logger
+        Action<CanonicalWriteUnavailableReason> reportUnavailable
     )
         : this(token)
     {
         _connection = connection;
         _poolClearing = poolClearing;
-        _logger = logger;
+        _reportUnavailable = reportUnavailable;
         _handler = OnInfoMessage;
     }
 
@@ -63,7 +61,7 @@ internal sealed class MssqlCanonicalWriteCountObserver : ICanonicalWriteCountObs
             connection,
             token,
             new SqlClientPoolClearing(),
-            NullLogger<MssqlCanonicalWriteCountObserver>.Instance
+            _ => { }
         );
         connection.InfoMessage += observer._handler;
         observer._subscribed = true;
@@ -80,27 +78,30 @@ internal sealed class MssqlCanonicalWriteCountObserver : ICanonicalWriteCountObs
     internal static async Task<MssqlCanonicalWriteCountObserver> PrepareAsync(
         SqlConnection connection,
         CanonicalWriteContext context,
-        bool capabilityAvailable,
+        CanonicalWriteCapability capability,
         ISqlServerPoolClearing poolClearing,
-        ILogger logger,
+        ICanonicalWriteTelemetry telemetry,
         CancellationToken cancellationToken
     )
     {
         ArgumentNullException.ThrowIfNull(connection);
         ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(capability);
         ArgumentNullException.ThrowIfNull(poolClearing);
-        ArgumentNullException.ThrowIfNull(logger);
+        ArgumentNullException.ThrowIfNull(telemetry);
 
-        if (!capabilityAvailable)
+        if (!capability.IsAvailable)
         {
-            return new MssqlCanonicalWriteCountObserver(
-                Guid.NewGuid().ToString("N"),
-                CanonicalWriteUnavailableReason.MissingInventory
-            );
+            return new MssqlCanonicalWriteCountObserver(Guid.NewGuid().ToString("N"), capability.Reason);
         }
 
         string token = Guid.NewGuid().ToString("N");
-        var observer = new MssqlCanonicalWriteCountObserver(connection, token, poolClearing, logger);
+        var observer = new MssqlCanonicalWriteCountObserver(
+            connection,
+            token,
+            poolClearing,
+            reason => telemetry.RecordUnavailable(context, reason)
+        );
         connection.InfoMessage += observer._handler;
         observer._subscribed = true;
 
@@ -344,10 +345,7 @@ internal sealed class MssqlCanonicalWriteCountObserver : ICanonicalWriteCountObs
     {
         try
         {
-            _logger?.LogWarning(
-                "Canonical write row observation unavailable for SQL Server ({Reason}).",
-                reason
-            );
+            _reportUnavailable?.Invoke(reason);
         }
         catch
         {
