@@ -710,7 +710,8 @@ to the injection moves between days on this host.
   run (16.9–17.9% against an 8% threshold), but the frozen rule's band floor (18%) was missed
   in all three `Detection` runs. Its demonstrated sensitivity is therefore a flagged slowdown
   of about 17–18% on the write and 20–21.5% on deep/25, not the declared +20% under the
-  frozen rule.
+  frozen rule. Its `BoundaryProbe` `20261128T145723Z` (factors × threshold / 0.20: write 0.0661,
+  deep/25 0.05) observed write +6.7% against 8% and deep/25 +3.6% against 5%, neither flagged.
 
 Rounds 1 to 4 below (profiles 0.1.0 to 0.3.0) did not qualify: three of the four provider and
 demonstration-scenario combinations stayed above the 13% threshold limit or never sized into
