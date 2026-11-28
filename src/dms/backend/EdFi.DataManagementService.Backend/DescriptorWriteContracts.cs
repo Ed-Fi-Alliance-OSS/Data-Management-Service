@@ -113,13 +113,15 @@ public sealed record DescriptorDeleteRequest
         DocumentUuid documentUuid,
         TraceId traceId,
         AuthorizationStrategyEvaluator[]? authorizationStrategyEvaluators = null,
-        RelationalAuthorizationContext? relationalAuthorizationContext = null
+        RelationalAuthorizationContext? relationalAuthorizationContext = null,
+        string tenantKey = ""
     )
     {
         MappingSet = mappingSet ?? throw new ArgumentNullException(nameof(mappingSet));
         Resource = resource;
         DocumentUuid = documentUuid;
         TraceId = traceId;
+        TenantKey = tenantKey ?? throw new ArgumentNullException(nameof(tenantKey));
         AuthorizationStrategyEvaluators = authorizationStrategyEvaluators ?? [];
         RelationalAuthorizationContext =
             relationalAuthorizationContext ?? new RelationalAuthorizationContext([]);
@@ -144,6 +146,11 @@ public sealed record DescriptorDeleteRequest
     /// The request trace id for diagnostics.
     /// </summary>
     public TraceId TraceId { get; init; }
+
+    /// <summary>
+    /// The normalized request tenant key used for target-scoped write telemetry.
+    /// </summary>
+    public string TenantKey { get; init; }
 
     /// <summary>
     /// The effective DELETE authorization strategies already resolved by Core.

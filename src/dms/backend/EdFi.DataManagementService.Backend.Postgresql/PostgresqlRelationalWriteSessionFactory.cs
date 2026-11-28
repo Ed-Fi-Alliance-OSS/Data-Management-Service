@@ -15,28 +15,38 @@ internal sealed class PostgresqlRelationalWriteSessionFactory : IRelationalWrite
 {
     private readonly Func<CancellationToken, Task<DbConnection>> _openConnectionAsync;
     private readonly IsolationLevel _isolationLevel;
+    private readonly ICanonicalWriteTelemetry _telemetry;
+    private readonly TimeProvider _timeProvider;
 
     public PostgresqlRelationalWriteSessionFactory(
         NpgsqlDataSourceProvider dataSourceProvider,
-        IOptions<DatabaseOptions> databaseOptions
+        IOptions<DatabaseOptions> databaseOptions,
+        ICanonicalWriteTelemetry telemetry,
+        TimeProvider timeProvider
     )
     {
         ArgumentNullException.ThrowIfNull(dataSourceProvider);
         ArgumentNullException.ThrowIfNull(databaseOptions);
 
         _isolationLevel = databaseOptions.Value.IsolationLevel;
+        _telemetry = telemetry;
+        _timeProvider = timeProvider;
         _openConnectionAsync = async cancellationToken =>
             await dataSourceProvider.DataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
     }
 
     internal PostgresqlRelationalWriteSessionFactory(
         Func<CancellationToken, Task<DbConnection>> openConnectionAsync,
-        IsolationLevel isolationLevel
+        IsolationLevel isolationLevel,
+        ICanonicalWriteTelemetry? telemetry = null,
+        TimeProvider? timeProvider = null
     )
     {
         _openConnectionAsync =
             openConnectionAsync ?? throw new ArgumentNullException(nameof(openConnectionAsync));
         _isolationLevel = isolationLevel;
+        _telemetry = telemetry ?? new CanonicalWriteTelemetry();
+        _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
     public async Task<IRelationalWriteSession> CreateAsync(CancellationToken cancellationToken = default)
@@ -53,6 +63,53 @@ internal sealed class PostgresqlRelationalWriteSessionFactory : IRelationalWrite
         catch
         {
             await connection.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    public async Task<IRelationalWriteSession> CreateAsync(
+        CanonicalWriteContext context,
+        CancellationToken cancellationToken = default
+    )
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        DbConnection connection = await _openConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var observer = new PostgresqlCanonicalWriteCountObserver(context.MappingSet.Model);
+        var attempt = new CanonicalWriteAttempt(context, _telemetry, _timeProvider);
+
+        try
+        {
+            await observer.PrepareAsync(connection, cancellationToken).ConfigureAwait(false);
+            attempt.BeginStarting();
+            DbTransaction transaction = await connection
+                .BeginTransactionAsync(_isolationLevel, cancellationToken)
+                .ConfigureAwait(false);
+            return new RelationalWriteSession(
+                connection,
+                transaction,
+                canonicalWriteAttempt: attempt,
+                canonicalWriteCountObserver: observer
+            );
+        }
+        catch
+        {
+            attempt.Complete(CanonicalWriteOutcome.BeginFailed, null, publishCounts: false);
+            try
+            {
+                await observer.DisposeAsync().ConfigureAwait(false);
+            }
+            catch
+            {
+                // The transaction creation error remains authoritative.
+            }
+            try
+            {
+                await connection.DisposeAsync().ConfigureAwait(false);
+            }
+            catch
+            {
+                // Preserve the transaction creation error.
+            }
             throw;
         }
     }

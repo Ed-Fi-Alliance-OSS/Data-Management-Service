@@ -217,7 +217,12 @@ internal sealed class DescriptorWriteHandler(
                 };
             }
 
-            writeSession = await _writeSessionFactory.CreateAsync(cancellationToken).ConfigureAwait(false);
+            writeSession = await _writeSessionFactory
+                .CreateAsync(
+                    CreateCanonicalWriteContext(request, CanonicalWriteOperation.Post),
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
 
             var preconditionResult = await ResolveLockedDescriptorForPreconditionAsync(
                     request.MappingSet,
@@ -476,7 +481,10 @@ internal sealed class DescriptorWriteHandler(
             if (RelationalWriteExecutionStateResolver.HasEtagPrecondition(request.WritePrecondition))
             {
                 writeSession = await _writeSessionFactory
-                    .CreateAsync(cancellationToken)
+                    .CreateAsync(
+                        CreateCanonicalWriteContext(request, CanonicalWriteOperation.Put),
+                        cancellationToken
+                    )
                     .ConfigureAwait(false);
 
                 var preconditionResult = await ResolveLockedDescriptorForPreconditionAsync(
@@ -746,7 +754,9 @@ internal sealed class DescriptorWriteHandler(
 
         try
         {
-            writeSession = await _writeSessionFactory.CreateAsync(cancellationToken).ConfigureAwait(false);
+            writeSession = await _writeSessionFactory
+                .CreateAsync(CreateCanonicalWriteContext(request), cancellationToken)
+                .ConfigureAwait(false);
         }
         catch (DbException ex) when (_writeExceptionClassifier.IsTransientFailure(ex))
         {
@@ -1007,6 +1017,7 @@ internal sealed class DescriptorWriteHandler(
             {
                 try
                 {
+                    writeSession.SetCanonicalWriteKind(CanonicalWriteKind.Applied);
                     await writeSession.CommitAsync(cancellationToken).ConfigureAwait(false);
                 }
                 catch (DbException ex) when (_writeExceptionClassifier.IsTransientFailure(ex))
@@ -3287,6 +3298,7 @@ internal sealed class DescriptorWriteHandler(
                 request.TraceId.Value
             );
 
+            writeSession.SetCanonicalWriteKind(CanonicalWriteKind.NoOp);
             await writeSession.RollbackAsync(cancellationToken).ConfigureAwait(false);
             return new UpsertResult.UpdateSuccess(documentUuid, currentEtag);
         }
@@ -3301,6 +3313,7 @@ internal sealed class DescriptorWriteHandler(
             )
             .ConfigureAwait(false);
 
+        writeSession.SetCanonicalWriteKind(CanonicalWriteKind.Applied);
         await writeSession.CommitAsync(cancellationToken).ConfigureAwait(false);
         RecordDescriptorEnqueueSuccessIfApplicable(
             request,
@@ -3341,6 +3354,7 @@ internal sealed class DescriptorWriteHandler(
                 request.TraceId.Value
             );
 
+            writeSession.SetCanonicalWriteKind(CanonicalWriteKind.NoOp);
             await writeSession.RollbackAsync(cancellationToken).ConfigureAwait(false);
             return new UpdateResult.UpdateSuccess(documentUuid, currentEtag);
         }
@@ -3370,6 +3384,7 @@ internal sealed class DescriptorWriteHandler(
             )
             .ConfigureAwait(false);
 
+        writeSession.SetCanonicalWriteKind(CanonicalWriteKind.Applied);
         await writeSession.CommitAsync(cancellationToken).ConfigureAwait(false);
         RecordDescriptorEnqueueSuccessIfApplicable(
             request,
@@ -3517,7 +3532,10 @@ internal sealed class DescriptorWriteHandler(
         where TResult : class
     {
         await using var writeSession = await _writeSessionFactory
-            .CreateAsync(cancellationToken)
+            .CreateAsync(
+                CreateCanonicalWriteContext(request, GetCanonicalOperation(targetKind)),
+                cancellationToken
+            )
             .ConfigureAwait(false);
 
         try
@@ -3788,7 +3806,10 @@ internal sealed class DescriptorWriteHandler(
         }
 
         await using var writeSession = await _writeSessionFactory
-            .CreateAsync(cancellationToken)
+            .CreateAsync(
+                CreateCanonicalWriteContext(request, CanonicalWriteOperation.Post),
+                cancellationToken
+            )
             .ConfigureAwait(false);
 
         try
@@ -3854,6 +3875,7 @@ internal sealed class DescriptorWriteHandler(
                 )
                 .ConfigureAwait(false);
 
+            writeSession.SetCanonicalWriteKind(CanonicalWriteKind.Applied);
             await writeSession.CommitAsync(cancellationToken).ConfigureAwait(false);
             RecordDescriptorEnqueueSuccessIfApplicable(
                 request,
@@ -4077,6 +4099,25 @@ internal sealed class DescriptorWriteHandler(
         );
     }
 
+    private CanonicalWriteContext CreateCanonicalWriteContext(
+        DescriptorWriteRequest request,
+        CanonicalWriteOperation operation
+    ) =>
+        new(
+            request.Resource,
+            operation,
+            request.MappingSet,
+            DocumentCacheTelemetryTargetKeyResolver.Resolve(_dataStoreSelection, request.TenantKey)
+        );
+
+    private CanonicalWriteContext CreateCanonicalWriteContext(DescriptorDeleteRequest request) =>
+        new(
+            request.Resource,
+            CanonicalWriteOperation.Delete,
+            request.MappingSet,
+            DocumentCacheTelemetryTargetKeyResolver.Resolve(_dataStoreSelection, request.TenantKey)
+        );
+
     private void RecordDescriptorEnqueueFailureIfClassified(
         DescriptorWriteRequest request,
         DocumentCacheEnqueueTelemetryCanonicalOperation canonicalOperation,
@@ -4162,6 +4203,20 @@ internal sealed class DescriptorWriteHandler(
         long ContentVersion,
         DocumentCacheEnqueueOutcome DocumentCacheEnqueueOutcome
     );
+
+    private static CanonicalWriteOperation GetCanonicalOperation(
+        DescriptorPreconditionTargetKind targetKind
+    ) =>
+        targetKind switch
+        {
+            DescriptorPreconditionTargetKind.Post => CanonicalWriteOperation.Post,
+            DescriptorPreconditionTargetKind.Put => CanonicalWriteOperation.Put,
+            _ => throw new ArgumentOutOfRangeException(
+                nameof(targetKind),
+                targetKind,
+                "Unsupported descriptor write operation."
+            ),
+        };
 
     private sealed record DescriptorWriteAppliedResult<TResult>(
         TResult Result,

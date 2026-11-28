@@ -1818,6 +1818,7 @@ public sealed class CoreDdlEmitter
                 writer.AppendLine("[ContentVersion] bigint NOT NULL");
             }
             writer.AppendLine(");");
+            MssqlCanonicalWriteObservationEmitter.EmitDeclarations(writer);
             writer.AppendLine("INSERT INTO @stamped ([DocumentId], [ContentVersion])");
             writer.AppendLine("SELECT d.[DocumentId], d.[ContentVersion]");
             writer.Append("FROM ");
@@ -1883,6 +1884,7 @@ public sealed class CoreDdlEmitter
                 writer.Append(" = a.");
                 writer.Append(quotedDocumentKeyColumn);
                 writer.AppendLine(";");
+                MssqlCanonicalWriteObservationEmitter.EmitStampCapture(writer);
             }
 
             // Same predicate the resource root shape carries, for the same two reasons. On a pure
@@ -1963,6 +1965,10 @@ public sealed class CoreDdlEmitter
                 writer.AppendLine("END");
             }
         }
+        MssqlCanonicalWriteObservationEmitter.EmitMessage(
+            writer,
+            "EXISTS (SELECT 1 FROM @stamped) OR (EXISTS (SELECT 1 FROM inserted) AND NOT EXISTS (SELECT 1 FROM deleted))"
+        );
         writer.AppendLine("END;");
         // Close the batch so that subsequent DDL starts in a fresh batch.
         writer.AppendLine("GO");
