@@ -468,6 +468,7 @@ internal static class TrackedChangeTriggerBodyEmitter
             $"INNER JOIN {dialect.QualifyTable(DmsTableNames.Document)} doc ON doc.{dialect.QuoteIdentifier("DocumentId")} = del.{dialect.QuoteIdentifier(keyColumn.Value)}",
         };
         EmitMssqlFromJoinBlock(writer, dialect, plan, fixedLines, MssqlOldImage);
+        MssqlCanonicalWriteObservationEmitter.EmitHistoryCapture(writer);
     }
 
     /// <summary>
@@ -511,6 +512,7 @@ internal static class TrackedChangeTriggerBodyEmitter
             $"INNER JOIN {dialect.QualifyTable(DmsTableNames.Document)} doc ON doc.{dialect.QuoteIdentifier("DocumentId")} = i.{dialect.QuoteIdentifier(keyColumn.Value)}",
         };
         EmitMssqlFromJoinBlock(writer, dialect, plan, fixedLines, MssqlOldImage, MssqlNewImage);
+        MssqlCanonicalWriteObservationEmitter.EmitHistoryCapture(writer);
     }
 
     // ── SQL Server FROM/JOIN block helper ──────────────────────────
@@ -942,6 +944,7 @@ internal static class TrackedChangeTriggerBodyEmitter
             var docIdCol = dialect.QuoteIdentifier("DocumentId");
             writer.AppendLine("FROM deleted del");
             writer.AppendLine($"INNER JOIN {docTable} doc ON doc.{docIdCol} = del.{docIdCol};");
+            MssqlCanonicalWriteObservationEmitter.EmitHistoryCapture(writer);
         }
         else
         {

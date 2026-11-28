@@ -200,6 +200,8 @@ public class Given_Descriptor_Write_Handler_Delete
             SessionFactory = A.Fake<IRelationalWriteSessionFactory>();
             A.CallTo(() => SessionFactory.CreateAsync(A<CancellationToken>._))
                 .Returns(Task.FromResult(Session));
+            A.CallTo(() => SessionFactory.CreateAsync(A<CanonicalWriteContext>._, A<CancellationToken>._))
+                .Returns(Task.FromResult(Session));
             var targetLookupService = A.Fake<IRelationalWriteTargetLookupService>();
             Sut = new DescriptorWriteHandler(
                 targetLookupService,
@@ -227,7 +229,8 @@ public class Given_Descriptor_Write_Handler_Delete
 
         public void AssertDeleteFailureRolledBack()
         {
-            A.CallTo(() => SessionFactory.CreateAsync(A<CancellationToken>._)).MustHaveHappenedOnceExactly();
+            A.CallTo(() => SessionFactory.CreateAsync(A<CanonicalWriteContext>._, A<CancellationToken>._))
+                .MustHaveHappenedOnceExactly();
             A.CallTo(() => Session.CommitAsync(A<CancellationToken>._)).MustNotHaveHappened();
             A.CallTo(() => Session.RollbackAsync(A<CancellationToken>._)).MustHaveHappenedOnceExactly();
         }

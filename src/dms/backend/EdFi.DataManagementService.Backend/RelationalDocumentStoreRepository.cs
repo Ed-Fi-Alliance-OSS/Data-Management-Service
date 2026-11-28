@@ -9,6 +9,7 @@ using EdFi.DataManagementService.Backend.Etag;
 using EdFi.DataManagementService.Backend.External;
 using EdFi.DataManagementService.Backend.External.Plans;
 using EdFi.DataManagementService.Backend.Plans;
+using EdFi.DataManagementService.Core.Configuration;
 using EdFi.DataManagementService.Core.External.Backend;
 using EdFi.DataManagementService.Core.External.Model;
 using EdFi.DataManagementService.Core.External.Security;
@@ -42,7 +43,8 @@ public sealed class RelationalDocumentStoreRepository(
     IDocumentCacheReadAccelerationCoordinator readAccelerationCoordinator,
     IRelationalParameterConfigurator? relationalParameterConfigurator = null,
     IRelationshipAuthorizationProviderFailureExtractor? relationshipAuthorizationProviderFailureExtractor =
-        null
+        null,
+    IDataStoreSelection? dataStoreSelection = null
 ) : IDocumentStoreRepository, IQueryHandler, IPartitionQueryHandler
 {
     private const int GetByIdRelationshipAuthorizationAuth1Index = 0;
@@ -102,6 +104,7 @@ public sealed class RelationalDocumentStoreRepository(
         ?? DefaultRelationshipAuthorizationProviderFailureExtractor.Instance;
     private readonly IDocumentCacheReadAccelerationCoordinator _readAccelerationCoordinator =
         readAccelerationCoordinator ?? throw new ArgumentNullException(nameof(readAccelerationCoordinator));
+    private readonly IDataStoreSelection? _dataStoreSelection = dataStoreSelection;
     private readonly RelationshipAuthorizationPlanner _relationshipAuthorizationPlanner = new(
         edOrgAuthorizationSubjectSelector
     );
@@ -468,7 +471,8 @@ public sealed class RelationalDocumentStoreRepository(
                     deleteRequest.DocumentUuid,
                     deleteRequest.TraceId,
                     deleteRequest.AuthorizationStrategyEvaluators,
-                    deleteRequest.AuthorizationContext
+                    deleteRequest.AuthorizationContext,
+                    deleteRequest.TenantKey
                 )
                 {
                     WritePrecondition = writePrecondition,
@@ -525,7 +529,18 @@ public sealed class RelationalDocumentStoreRepository(
         IRelationalWriteSession writeSession;
         try
         {
-            writeSession = await _writeSessionFactory.CreateAsync().ConfigureAwait(false);
+            var canonicalWriteContext = new CanonicalWriteContext(
+                resource,
+                CanonicalWriteOperation.Delete,
+                mappingSet,
+                DocumentCacheTelemetryTargetKeyResolver.Resolve(
+                    _dataStoreSelection,
+                    relationalDeleteRequest.TenantKey
+                )
+            );
+            writeSession = await _writeSessionFactory
+                .CreateAsync(canonicalWriteContext)
+                .ConfigureAwait(false);
         }
         catch (DbException ex) when (_writeExceptionClassifier.IsTransientFailure(ex))
         {
@@ -620,6 +635,7 @@ public sealed class RelationalDocumentStoreRepository(
             {
                 try
                 {
+                    writeSession.SetCanonicalWriteKind(CanonicalWriteKind.Applied);
                     await writeSession.CommitAsync().ConfigureAwait(false);
                 }
                 catch (DbException ex) when (_writeExceptionClassifier.IsTransientFailure(ex))

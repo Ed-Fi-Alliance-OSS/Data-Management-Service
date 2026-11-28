@@ -114,6 +114,11 @@ database-version upgrades are not DMS-1404 completion requirements.
 
 ## 2. Provisioning a database for an effective schema
 
+For canonical API transaction duration and stamp/history row metrics, see
+[Canonical Write Telemetry](CANONICAL-WRITE-TELEMETRY.md). SQL Server telemetry requires a
+compatible trigger refresh and DMS host restart before counts are trusted; PostgreSQL DDL is
+unchanged by the observation mechanism.
+
 Provisioning is done with the **`api-schema-tools`** CLI
 ([project](../src/dms/clis/EdFi.DataManagementService.SchemaTools),
 [README](../src/dms/clis/EdFi.DataManagementService.SchemaTools/README.md)). The CLI is

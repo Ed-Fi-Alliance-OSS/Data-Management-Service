@@ -10,6 +10,11 @@ namespace EdFi.DataManagementService.Backend;
 public interface IRelationalWriteSessionFactory
 {
     Task<IRelationalWriteSession> CreateAsync(CancellationToken cancellationToken = default);
+
+    Task<IRelationalWriteSession> CreateAsync(
+        CanonicalWriteContext context,
+        CancellationToken cancellationToken = default
+    ) => CreateAsync(cancellationToken);
 }
 
 public interface IRelationalWriteSession : IAsyncDisposable
@@ -39,6 +44,8 @@ public interface IRelationalWriteSession : IAsyncDisposable
     Task CommitAsync(CancellationToken cancellationToken = default);
 
     Task RollbackAsync(CancellationToken cancellationToken = default);
+
+    void SetCanonicalWriteKind(CanonicalWriteKind kind) { }
 
     /// <summary>
     /// Records that a provider database failure was raised on this session. The session uses it as one of
@@ -90,7 +97,9 @@ internal sealed class RelationalWriteSession(
     // A backend whose connection is drawn from a pooled or leased identity hands that claim in here, so
     // the claim ends with the session rather than with the factory call that created it. Disposed after
     // the connection, so nothing can retire the identity while a connection from it is still open.
-    IAsyncDisposable? ownedLease = null
+    IAsyncDisposable? ownedLease = null,
+    CanonicalWriteAttempt? canonicalWriteAttempt = null,
+    ICanonicalWriteCountObserver? canonicalWriteCountObserver = null
 ) : IRelationalWriteSession
 {
     private readonly IRelationalTransactionStateProbe _transactionStateProbe = transactionStateProbe
@@ -99,6 +108,8 @@ internal sealed class RelationalWriteSession(
     private RelationalWriteSessionState _state = RelationalWriteSessionState.Pending;
     private bool _disposed;
     private DbException? _reportedDatabaseFailure;
+    private CanonicalWriteKind _canonicalWriteKind;
+    private bool _canonicalWriteCompleted;
 
     public DbConnection Connection { get; } =
         connection ?? throw new ArgumentNullException(nameof(connection));
@@ -128,8 +139,34 @@ internal sealed class RelationalWriteSession(
             );
         }
 
-        await Transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
-        _state = RelationalWriteSessionState.Committed;
+        try
+        {
+            CanonicalWriteCountObservation? observation = null;
+            if (canonicalWriteCountObserver is not null)
+            {
+                try
+                {
+                    observation = await canonicalWriteCountObserver
+                        .CompleteAsync(this, _canonicalWriteKind, cancellationToken)
+                        .ConfigureAwait(false);
+                }
+                catch
+                {
+                    observation = new CanonicalWriteCountObservation(
+                        null,
+                        CanonicalWriteUnavailableReason.ObservationFailed
+                    );
+                }
+            }
+            await Transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
+            _state = RelationalWriteSessionState.Committed;
+            CompleteCanonicalWrite(CanonicalWriteOutcome.Committed, observation, publishCounts: true);
+        }
+        catch
+        {
+            CompleteCanonicalWrite(CanonicalWriteOutcome.CompletionFailed, null, publishCounts: false);
+            throw;
+        }
     }
 
     public async Task RollbackAsync(CancellationToken cancellationToken = default)
@@ -160,11 +197,21 @@ internal sealed class RelationalWriteSession(
         )
         {
             _state = RelationalWriteSessionState.RolledBack;
+            CompleteCanonicalWrite(CanonicalWriteOutcome.RolledBack, null, publishCounts: false);
             return;
         }
 
-        await Transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
-        _state = RelationalWriteSessionState.RolledBack;
+        try
+        {
+            await Transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
+            _state = RelationalWriteSessionState.RolledBack;
+            CompleteCanonicalWrite(CanonicalWriteOutcome.RolledBack, null, publishCounts: false);
+        }
+        catch
+        {
+            CompleteCanonicalWrite(CanonicalWriteOutcome.CompletionFailed, null, publishCounts: false);
+            throw;
+        }
     }
 
     public void ReportDatabaseFailure(DbException exception)
@@ -185,13 +232,34 @@ internal sealed class RelationalWriteSession(
 
         try
         {
+            if (_state == RelationalWriteSessionState.Pending)
+            {
+                CompleteCanonicalWrite(CanonicalWriteOutcome.Abandoned, null, publishCounts: false);
+            }
+
             try
             {
                 await Transaction.DisposeAsync().ConfigureAwait(false);
             }
             finally
             {
-                await Connection.DisposeAsync().ConfigureAwait(false);
+                try
+                {
+                    try
+                    {
+                        await (
+                            canonicalWriteCountObserver?.DisposeAsync() ?? ValueTask.CompletedTask
+                        ).ConfigureAwait(false);
+                    }
+                    catch
+                    {
+                        // Observer cleanup must not replace transaction or connection cleanup failures.
+                    }
+                }
+                finally
+                {
+                    await Connection.DisposeAsync().ConfigureAwait(false);
+                }
             }
         }
         finally
@@ -203,6 +271,27 @@ internal sealed class RelationalWriteSession(
                 await ownedLease.DisposeAsync().ConfigureAwait(false);
             }
         }
+    }
+
+    public void SetCanonicalWriteKind(CanonicalWriteKind kind)
+    {
+        _canonicalWriteKind = kind;
+        canonicalWriteAttempt?.SetWriteKind(kind);
+    }
+
+    private void CompleteCanonicalWrite(
+        CanonicalWriteOutcome outcome,
+        CanonicalWriteCountObservation? observation,
+        bool publishCounts
+    )
+    {
+        if (_canonicalWriteCompleted)
+        {
+            return;
+        }
+
+        _canonicalWriteCompleted = true;
+        canonicalWriteAttempt?.Complete(outcome, observation, publishCounts);
     }
 
     private enum RelationalWriteSessionState
@@ -242,6 +331,8 @@ internal sealed class CommandTimeoutRelationalWriteSession(
 
     public Task RollbackAsync(CancellationToken cancellationToken = default) =>
         _innerSession.RollbackAsync(cancellationToken);
+
+    public void SetCanonicalWriteKind(CanonicalWriteKind kind) => _innerSession.SetCanonicalWriteKind(kind);
 
     public void ReportDatabaseFailure(DbException exception) =>
         _innerSession.ReportDatabaseFailure(exception);

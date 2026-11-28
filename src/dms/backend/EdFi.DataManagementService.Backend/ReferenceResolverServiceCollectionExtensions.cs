@@ -110,6 +110,7 @@ public static class ReferenceResolverServiceCollectionExtensions
             ServiceDescriptor.Singleton<IDocumentCacheStatusTelemetry, DocumentCacheStatusTelemetry>()
         );
         services.TryAddSingleton<DocumentCacheEnqueueTelemetry>();
+        services.TryAdd(ServiceDescriptor.Singleton<ICanonicalWriteTelemetry, CanonicalWriteTelemetry>());
         services.TryAdd(
             ServiceDescriptor.Singleton<IDocumentCacheEnqueueTelemetry>(static serviceProvider =>
                 serviceProvider.GetRequiredService<DocumentCacheEnqueueTelemetry>()
