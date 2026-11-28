@@ -689,8 +689,28 @@ band's 18% floor, and nothing else was flagged. The remaining runs at that facto
 made. The six SQL Server runs at a known write factor implied 0.1476, 0.1765, 0.1487, 0.1523,
 0.1801 and 0.1865 for +20% (mean 0.1653, standard deviation 0.0176, about ±2.1 points of
 observed increase), so profile 1.0.1 sets the mean. Its thresholds and fingerprints are those
-of 1.0.0, so the injection-free `Repeatability` run stands; the three `Detection` runs and the
-`BoundaryProbe` run are repeated under 1.0.1.
+of 1.0.0, so the injection-free `Repeatability` run stands.
+
+Under 1.0.1, `Detection` `20261128T124927Z` failed the same way: write +17.9% (flagged, under the
+18% floor), deep/25 +21.5%, nothing else flagged. **SQL Server is not qualified**, and the
+remaining runs were not made: a set needs three passing `Detection` runs, and a failed run is
+never rerun to look for a pass. The runs show a drift, not only noise: the factors the sizing
+runs implied on 2026-11-27 (0.148, 0.177, 0.149, 0.152) and those the `Detection` runs implied
+on 2026-11-28 (0.180, 0.187, 0.185) do not overlap, with baseline write p50s of 10.1–10.8 ms on
+both days. No frozen factor keeps the injected write inside a 7-point band when its response
+to the injection moves between days on this host.
+
+**Where qualification stands:**
+
+- **PostgreSQL is qualified** on this workstation: calibrated thresholds, five same-build pairs
+  with no warning, the declared +20% slowdown detected in three of three runs inside the band,
+  and the boundary probe reported.
+- **SQL Server is calibrated but not qualified**: its thresholds come from calibration and its
+  `Repeatability` run raised no warning, and the injected write slowdown was flagged in every
+  run (16.9–17.9% against an 8% threshold), but the frozen rule's band floor (18%) was missed
+  in all three `Detection` runs. Its demonstrated sensitivity is therefore a flagged slowdown
+  of about 17–18% on the write and 20–21.5% on deep/25, not the declared +20% under the
+  frozen rule.
 
 Rounds 1 to 4 below (profiles 0.1.0 to 0.3.0) did not qualify: three of the four provider and
 demonstration-scenario combinations stayed above the 13% threshold limit or never sized into
