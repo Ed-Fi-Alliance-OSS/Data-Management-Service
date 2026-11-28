@@ -9,7 +9,6 @@ using EdFi.DataManagementService.Backend.External;
 using EdFi.DataManagementService.Core.Configuration;
 using EdFi.DataManagementService.Core.Utilities;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Logging.Abstractions;
 
 namespace EdFi.DataManagementService.Backend;
 
@@ -26,8 +25,11 @@ internal sealed class CanonicalWriteTelemetry : ICanonicalWriteTelemetry
     private readonly Counter<long> _historyInserts;
     private readonly ILogger _logger;
 
-    public CanonicalWriteTelemetry()
-        : this(SharedMeter, NullLogger.Instance) { }
+    public CanonicalWriteTelemetry(ILogger<CanonicalWriteTelemetry> logger)
+        : this((ILogger)logger) { }
+
+    internal CanonicalWriteTelemetry(ILogger logger)
+        : this(SharedMeter, logger) { }
 
     internal CanonicalWriteTelemetry(Meter meter, ILogger logger)
     {
@@ -38,6 +40,8 @@ internal sealed class CanonicalWriteTelemetry : ICanonicalWriteTelemetry
         _stampUpdates = meter.CreateCounter<long>(StampUpdatesName, "{row}");
         _historyInserts = meter.CreateCounter<long>(HistoryInsertsName, "{row}");
     }
+
+    public bool IsCountCollectionEnabled => _stampUpdates.Enabled || _historyInserts.Enabled;
 
     public void RecordDuration(
         CanonicalWriteContext context,

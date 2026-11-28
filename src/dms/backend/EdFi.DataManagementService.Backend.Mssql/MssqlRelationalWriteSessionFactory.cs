@@ -54,7 +54,7 @@ internal sealed class MssqlRelationalWriteSessionFactory : IRelationalWriteSessi
             );
         _poolClearing = poolClearing ?? new SqlClientPoolClearing();
         _logger = logger;
-        _telemetry = telemetry ?? new CanonicalWriteTelemetry();
+        _telemetry = telemetry ?? new CanonicalWriteTelemetry(_logger);
         _timeProvider = timeProvider ?? TimeProvider.System;
 
         // The same guarded opener the read seams use. It is a no-op here by construction: a mutation
@@ -99,7 +99,7 @@ internal sealed class MssqlRelationalWriteSessionFactory : IRelationalWriteSessi
             .Abstractions
             .NullLogger<MssqlRelationalWriteSessionFactory>
             .Instance;
-        _telemetry = telemetry ?? new CanonicalWriteTelemetry();
+        _telemetry = telemetry ?? new CanonicalWriteTelemetry(_logger);
         _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
@@ -137,11 +137,14 @@ internal sealed class MssqlRelationalWriteSessionFactory : IRelationalWriteSessi
     {
         ArgumentNullException.ThrowIfNull(context);
         MssqlLeasedConnection leased = await _openConnectionAsync(cancellationToken).ConfigureAwait(false);
-        MssqlCanonicalWriteCountObserver observer;
+        MssqlCanonicalWriteCountObserver? observer = null;
         try
         {
-            observer = await PrepareObserverAsync(leased.Connection, context, cancellationToken)
-                .ConfigureAwait(false);
+            if (_telemetry.IsCountCollectionEnabled)
+            {
+                observer = await PrepareObserverAsync(leased.Connection, context, cancellationToken)
+                    .ConfigureAwait(false);
+            }
         }
         catch
         {
@@ -167,10 +170,10 @@ internal sealed class MssqlRelationalWriteSessionFactory : IRelationalWriteSessi
         }
         catch
         {
-            attempt.Complete(CanonicalWriteOutcome.BeginFailed, null, publishCounts: false);
+            attempt.Complete(CanonicalWriteOutcome.BeginFailed, null);
             try
             {
-                await observer.DisposeAsync().ConfigureAwait(false);
+                await (observer?.DisposeAsync() ?? ValueTask.CompletedTask).ConfigureAwait(false);
             }
             catch
             {

@@ -109,7 +109,6 @@ internal sealed class RelationalWriteSession(
     private bool _disposed;
     private DbException? _reportedDatabaseFailure;
     private CanonicalWriteKind _canonicalWriteKind;
-    private bool _canonicalWriteCompleted;
 
     public DbConnection Connection { get; } =
         connection ?? throw new ArgumentNullException(nameof(connection));
@@ -144,27 +143,19 @@ internal sealed class RelationalWriteSession(
             CanonicalWriteCountObservation? observation = null;
             if (canonicalWriteCountObserver is not null)
             {
-                try
-                {
-                    observation = await canonicalWriteCountObserver
-                        .CompleteAsync(this, _canonicalWriteKind, cancellationToken)
-                        .ConfigureAwait(false);
-                }
-                catch
-                {
-                    observation = new CanonicalWriteCountObservation(
-                        null,
-                        CanonicalWriteUnavailableReason.ObservationFailed
-                    );
-                }
+                // Providers return unavailable counts only after preserving transaction health.
+                // A thrown observation error must prevent commit, including failed savepoint recovery.
+                observation = await canonicalWriteCountObserver
+                    .CompleteAsync(this, _canonicalWriteKind, cancellationToken)
+                    .ConfigureAwait(false);
             }
             await Transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
             _state = RelationalWriteSessionState.Committed;
-            CompleteCanonicalWrite(CanonicalWriteOutcome.Committed, observation, publishCounts: true);
+            canonicalWriteAttempt?.Complete(CanonicalWriteOutcome.Committed, observation);
         }
         catch
         {
-            CompleteCanonicalWrite(CanonicalWriteOutcome.CompletionFailed, null, publishCounts: false);
+            canonicalWriteAttempt?.Complete(CanonicalWriteOutcome.CompletionFailed, null);
             throw;
         }
     }
@@ -197,7 +188,7 @@ internal sealed class RelationalWriteSession(
         )
         {
             _state = RelationalWriteSessionState.RolledBack;
-            CompleteCanonicalWrite(CanonicalWriteOutcome.RolledBack, null, publishCounts: false);
+            canonicalWriteAttempt?.Complete(CanonicalWriteOutcome.RolledBack, null);
             return;
         }
 
@@ -205,11 +196,11 @@ internal sealed class RelationalWriteSession(
         {
             await Transaction.RollbackAsync(cancellationToken).ConfigureAwait(false);
             _state = RelationalWriteSessionState.RolledBack;
-            CompleteCanonicalWrite(CanonicalWriteOutcome.RolledBack, null, publishCounts: false);
+            canonicalWriteAttempt?.Complete(CanonicalWriteOutcome.RolledBack, null);
         }
         catch
         {
-            CompleteCanonicalWrite(CanonicalWriteOutcome.CompletionFailed, null, publishCounts: false);
+            canonicalWriteAttempt?.Complete(CanonicalWriteOutcome.CompletionFailed, null);
             throw;
         }
     }
@@ -232,17 +223,17 @@ internal sealed class RelationalWriteSession(
 
         try
         {
-            if (_state == RelationalWriteSessionState.Pending)
-            {
-                CompleteCanonicalWrite(CanonicalWriteOutcome.Abandoned, null, publishCounts: false);
-            }
-
             try
             {
                 await Transaction.DisposeAsync().ConfigureAwait(false);
             }
             finally
             {
+                if (_state == RelationalWriteSessionState.Pending)
+                {
+                    canonicalWriteAttempt?.Complete(CanonicalWriteOutcome.Abandoned, null);
+                }
+
                 try
                 {
                     try
@@ -277,21 +268,6 @@ internal sealed class RelationalWriteSession(
     {
         _canonicalWriteKind = kind;
         canonicalWriteAttempt?.SetWriteKind(kind);
-    }
-
-    private void CompleteCanonicalWrite(
-        CanonicalWriteOutcome outcome,
-        CanonicalWriteCountObservation? observation,
-        bool publishCounts
-    )
-    {
-        if (_canonicalWriteCompleted)
-        {
-            return;
-        }
-
-        _canonicalWriteCompleted = true;
-        canonicalWriteAttempt?.Complete(outcome, observation, publishCounts);
     }
 
     private enum RelationalWriteSessionState

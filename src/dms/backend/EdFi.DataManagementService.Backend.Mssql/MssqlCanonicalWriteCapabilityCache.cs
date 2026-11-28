@@ -4,6 +4,7 @@
 // See the LICENSE and NOTICES files in the project root for more information.
 
 using System.Collections.Concurrent;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using EdFi.DataManagementService.Backend.External;
@@ -16,6 +17,7 @@ internal sealed class MssqlCanonicalWriteCapabilityCache(ILogger<MssqlCanonicalW
 {
     private readonly ConcurrentDictionary<CacheKey, Lazy<Task<CanonicalWriteCapability>>> _entries = new();
     private readonly ConcurrentDictionary<CacheKey, byte> _warned = new();
+    private readonly ConditionalWeakTable<DerivedRelationalModelSet, string> _inventoryFingerprints = new();
 
     internal async Task<CanonicalWriteCapability> GetOrValidateAsync(
         CanonicalWriteContext context,
@@ -34,7 +36,7 @@ internal sealed class MssqlCanonicalWriteCapabilityCache(ILogger<MssqlCanonicalW
         var key = new CacheKey(
             targetIdentity,
             context.MappingSet.Key,
-            CreateInventoryFingerprint(context.MappingSet.Model),
+            _inventoryFingerprints.GetValue(context.MappingSet.Model, CreateInventoryFingerprint),
             CanonicalWriteObservationProtocol.Version
         );
 

@@ -20,6 +20,29 @@ public class Given_CanonicalWriteTelemetry
     private static readonly QualifiedResourceName Resource = new("ed-fi", "School");
     private static readonly DocumentCacheTargetKey TargetKey = DocumentCacheTargetKey.Create("tenant-a", 7);
 
+    [TestCase(CanonicalWriteTelemetry.StampUpdatesName)]
+    [TestCase(CanonicalWriteTelemetry.HistoryInsertsName)]
+    public void It_collects_counts_only_while_a_row_counter_has_a_listener(string counterName)
+    {
+        using var meter = new Meter("canonical-write-listener-test");
+        var telemetry = new CanonicalWriteTelemetry(meter, NullLogger.Instance);
+        telemetry.IsCountCollectionEnabled.Should().BeFalse();
+
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, current) =>
+        {
+            if (instrument.Meter == meter && instrument.Name == counterName)
+            {
+                current.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.Start();
+        telemetry.IsCountCollectionEnabled.Should().BeTrue();
+
+        listener.Dispose();
+        telemetry.IsCountCollectionEnabled.Should().BeFalse();
+    }
+
     [Test]
     public void It_records_exact_names_units_and_origin_tags()
     {

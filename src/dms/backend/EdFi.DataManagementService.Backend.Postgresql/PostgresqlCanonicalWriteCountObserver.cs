@@ -15,27 +15,12 @@ internal sealed class PostgresqlCanonicalWriteCountObserver(DerivedRelationalMod
     private const string SavepointName = "dms_canonical_write_observation";
     private CanonicalWriteCountObservation? _baseline;
 
-    public async Task PrepareAsync(DbConnection connection, CancellationToken cancellationToken)
+    public async Task PrepareAsync(IRelationalWriteSession session, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(connection);
-        try
-        {
-            await using DbCommand command = CreateCommand(
-                connection,
-                PostgresqlCanonicalWriteObservationCommandBuilder.Build(model)
-            );
-            await using DbDataReader reader = await command
-                .ExecuteReaderAsync(cancellationToken)
-                .ConfigureAwait(false);
-            _baseline = await ReadObservationAsync(reader, cancellationToken).ConfigureAwait(false);
-        }
-        catch (DbException)
-        {
-            _baseline = new CanonicalWriteCountObservation(
-                null,
-                CanonicalWriteUnavailableReason.ObservationFailed
-            );
-        }
+        ArgumentNullException.ThrowIfNull(session);
+        // Pending statistics from a prior transaction can flush outside an explicit transaction.
+        // Keep both samples inside this transaction, before and after its business DML.
+        _baseline = await ReadProtectedObservationAsync(session, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<CanonicalWriteCountObservation> CompleteAsync(
@@ -59,6 +44,19 @@ internal sealed class PostgresqlCanonicalWriteCountObserver(DerivedRelationalMod
             );
         }
 
+        CanonicalWriteCountObservation ending = await ReadProtectedObservationAsync(
+                session,
+                cancellationToken
+            )
+            .ConfigureAwait(false);
+        return Subtract(_baseline, ending);
+    }
+
+    private async Task<CanonicalWriteCountObservation> ReadProtectedObservationAsync(
+        IRelationalWriteSession session,
+        CancellationToken cancellationToken
+    )
+    {
         RelationalCommand observation = PostgresqlCanonicalWriteObservationCommandBuilder.Build(model);
         await ExecuteAsync(session, $"SAVEPOINT {SavepointName};", cancellationToken).ConfigureAwait(false);
         try
@@ -71,7 +69,7 @@ internal sealed class PostgresqlCanonicalWriteCountObserver(DerivedRelationalMod
                 .ConfigureAwait(false);
             await ExecuteAsync(session, $"RELEASE SAVEPOINT {SavepointName};", cancellationToken)
                 .ConfigureAwait(false);
-            return Subtract(_baseline, result);
+            return result;
         }
         catch (DbException exception)
         {
@@ -169,21 +167,6 @@ internal sealed class PostgresqlCanonicalWriteCountObserver(DerivedRelationalMod
             new CanonicalWriteCounts(stampUpdates, historyInserts),
             null
         );
-    }
-
-    private static DbCommand CreateCommand(DbConnection connection, RelationalCommand command)
-    {
-        DbCommand dbCommand = connection.CreateCommand();
-        dbCommand.CommandText = command.CommandText;
-        foreach (RelationalParameter parameter in command.Parameters)
-        {
-            DbParameter dbParameter = dbCommand.CreateParameter();
-            dbParameter.ParameterName = parameter.Name;
-            dbParameter.Value = parameter.Value ?? DBNull.Value;
-            parameter.ConfigureParameter?.Invoke(dbParameter);
-            dbCommand.Parameters.Add(dbParameter);
-        }
-        return dbCommand;
     }
 
     private static async Task RecoverObservationAsync(

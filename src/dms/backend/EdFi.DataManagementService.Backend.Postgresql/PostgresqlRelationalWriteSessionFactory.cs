@@ -7,6 +7,7 @@ using System.Data;
 using System.Data.Common;
 using EdFi.DataManagementService.Backend;
 using EdFi.DataManagementService.Backend.Postgresql;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
 namespace EdFi.DataManagementService.Backend.Postgresql;
@@ -45,7 +46,7 @@ internal sealed class PostgresqlRelationalWriteSessionFactory : IRelationalWrite
         _openConnectionAsync =
             openConnectionAsync ?? throw new ArgumentNullException(nameof(openConnectionAsync));
         _isolationLevel = isolationLevel;
-        _telemetry = telemetry ?? new CanonicalWriteTelemetry();
+        _telemetry = telemetry ?? new CanonicalWriteTelemetry(NullLogger<CanonicalWriteTelemetry>.Instance);
         _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
@@ -74,41 +75,50 @@ internal sealed class PostgresqlRelationalWriteSessionFactory : IRelationalWrite
     {
         ArgumentNullException.ThrowIfNull(context);
         DbConnection connection = await _openConnectionAsync(cancellationToken).ConfigureAwait(false);
-        var observer = new PostgresqlCanonicalWriteCountObserver(context.MappingSet.Model);
+        var observer = _telemetry.IsCountCollectionEnabled
+            ? new PostgresqlCanonicalWriteCountObserver(context.MappingSet.Model)
+            : null;
         var attempt = new CanonicalWriteAttempt(context, _telemetry, _timeProvider);
+        RelationalWriteSession? session = null;
 
         try
         {
-            await observer.PrepareAsync(connection, cancellationToken).ConfigureAwait(false);
             attempt.BeginStarting();
             DbTransaction transaction = await connection
                 .BeginTransactionAsync(_isolationLevel, cancellationToken)
                 .ConfigureAwait(false);
-            return new RelationalWriteSession(
+            session = new RelationalWriteSession(
                 connection,
                 transaction,
                 canonicalWriteAttempt: attempt,
                 canonicalWriteCountObserver: observer
             );
+            if (observer is not null)
+            {
+                await observer.PrepareAsync(session, cancellationToken).ConfigureAwait(false);
+            }
+            return session;
         }
         catch
         {
-            attempt.Complete(CanonicalWriteOutcome.BeginFailed, null, publishCounts: false);
+            attempt.Complete(
+                session is null ? CanonicalWriteOutcome.BeginFailed : CanonicalWriteOutcome.CompletionFailed,
+                null
+            );
             try
             {
-                await observer.DisposeAsync().ConfigureAwait(false);
+                if (session is not null)
+                {
+                    await session.DisposeAsync().ConfigureAwait(false);
+                }
+                else
+                {
+                    await connection.DisposeAsync().ConfigureAwait(false);
+                }
             }
             catch
             {
-                // The transaction creation error remains authoritative.
-            }
-            try
-            {
-                await connection.DisposeAsync().ConfigureAwait(false);
-            }
-            catch
-            {
-                // Preserve the transaction creation error.
+                // Preserve the begin or observation setup error.
             }
             throw;
         }

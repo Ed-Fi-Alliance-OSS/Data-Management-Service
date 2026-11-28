@@ -26,11 +26,7 @@ internal sealed class CanonicalWriteAttempt(
 
     public void SetWriteKind(CanonicalWriteKind kind) => _kind = kind;
 
-    public void Complete(
-        CanonicalWriteOutcome outcome,
-        CanonicalWriteCountObservation? observation,
-        bool publishCounts = true
-    )
+    public void Complete(CanonicalWriteOutcome outcome, CanonicalWriteCountObservation? observation)
     {
         if (Interlocked.Exchange(ref _completed, 1) != 0)
         {
@@ -52,7 +48,7 @@ internal sealed class CanonicalWriteAttempt(
             // Instrumentation is never allowed to alter the database result.
         }
 
-        if (outcome != CanonicalWriteOutcome.Committed || !publishCounts || observation is null)
+        if (outcome != CanonicalWriteOutcome.Committed || observation is null)
         {
             return;
         }
