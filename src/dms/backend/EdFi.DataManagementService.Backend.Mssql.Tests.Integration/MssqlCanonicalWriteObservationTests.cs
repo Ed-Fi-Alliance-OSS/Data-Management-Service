@@ -6,6 +6,7 @@
 using System.Data;
 using System.Data.Common;
 using System.Diagnostics;
+using System.Diagnostics.Metrics;
 using System.Globalization;
 using System.Text;
 using EdFi.DataManagementService.Backend;
@@ -20,8 +21,7 @@ using NUnit.Framework;
 
 namespace EdFi.DataManagementService.Backend.Mssql.Tests.Integration;
 
-[TestFixture]
-public class Given_Mssql_CanonicalWriteObservation
+public abstract class MssqlCanonicalWriteObservationFixtureBase
 {
     private static readonly string FixtureRelativePath = Path.Combine(
         "src",
@@ -33,9 +33,8 @@ public class Given_Mssql_CanonicalWriteObservation
         "stable-key-extension-child-collections"
     );
 
-    private MssqlGeneratedDdlTestDatabase _database = null!;
-    private MssqlGeneratedDdlFixture _fixture = null!;
-    private int _costSchoolId = 2_000_000;
+    protected MssqlGeneratedDdlTestDatabase _database = null!;
+    private protected MssqlGeneratedDdlFixture _fixture = null!;
 
     [OneTimeSetUp]
     public async Task OneTimeSetUp()
@@ -67,10 +66,61 @@ public class Given_Mssql_CanonicalWriteObservation
         }
     }
 
-    [Test]
-    public async Task It_counts_real_trigger_deltas_without_a_result_set()
+    protected async Task<long> SeedSchoolWithAddressAsync(int schoolId = 1017)
+    {
+        short resourceKeyId = await _database.ExecuteScalarAsync<short>(
+            "SELECT [ResourceKeyId] FROM [dms].[ResourceKey] WHERE [ProjectName] = 'Ed-Fi' AND [ResourceName] = 'School';"
+        );
+        long documentId = await _database.ExecuteScalarAsync<long>(
+            """
+            DECLARE @Inserted TABLE ([DocumentId] bigint);
+            INSERT INTO [dms].[Document] ([DocumentUuid], [ResourceKeyId])
+            OUTPUT INSERTED.[DocumentId] INTO @Inserted ([DocumentId])
+            VALUES (@documentUuid, @resourceKeyId);
+            SELECT TOP (1) [DocumentId] FROM @Inserted;
+            """,
+            new SqlParameter("@documentUuid", Guid.NewGuid()),
+            new SqlParameter("@resourceKeyId", resourceKeyId)
+        );
+        await _database.ExecuteNonQueryAsync(
+            "INSERT INTO [edfi].[School] ([DocumentId], [SchoolId]) VALUES (@documentId, @schoolId);",
+            new SqlParameter("@schoolId", schoolId),
+            new SqlParameter("@documentId", documentId)
+        );
+        long collectionItemId = await _database.ExecuteScalarAsync<long>(
+            """
+            DECLARE @Inserted TABLE ([CollectionItemId] bigint);
+            INSERT INTO [edfi].[SchoolAddress] ([Ordinal], [School_DocumentId], [City])
+            OUTPUT INSERTED.[CollectionItemId] INTO @Inserted ([CollectionItemId])
+            VALUES (1, @documentId, 'San Jose');
+            SELECT TOP (1) [CollectionItemId] FROM @Inserted;
+            """,
+            new SqlParameter("@documentId", documentId)
+        );
+        await _database.ExecuteNonQueryAsync(
+            "INSERT INTO [edfi].[SchoolAddressPeriod] ([Ordinal], [ParentCollectionItemId], [School_DocumentId], [PeriodName]) VALUES (1, @collectionItemId, @documentId, 'Original');",
+            new SqlParameter("@collectionItemId", collectionItemId),
+            new SqlParameter("@documentId", documentId)
+        );
+        return documentId;
+    }
+}
+
+[TestFixture]
+[Category(MssqlCiShards.Shard4)]
+public class Given_Mssql_CanonicalWriteObservation : MssqlCanonicalWriteObservationFixtureBase
+{
+    [TestCase(false, 0L)]
+    [TestCase(true, 1L)]
+    public async Task It_counts_real_trigger_deltas_without_a_result_set(
+        bool changeIdentity,
+        long expectedHistory
+    )
     {
         long schoolDocumentId = await SeedSchoolWithAddressAsync();
+        long historyBefore = await _database.ExecuteScalarAsync<long>(
+            "SELECT COUNT_BIG(*) FROM [tracked_changes_edfi].[School];"
+        );
         await using SqlConnection connection = new(_database.ConnectionString);
         await connection.OpenAsync();
 
@@ -99,11 +149,17 @@ public class Given_Mssql_CanonicalWriteObservation
         await using (SqlCommand command = connection.CreateCommand())
         {
             command.Transaction = transaction;
-            command.CommandText = """
-                UPDATE [edfi].[SchoolAddress]
-                SET [City] = [City] + '-observed'
-                WHERE [School_DocumentId] = @schoolDocumentId;
-                """;
+            command.CommandText = changeIdentity
+                ? """
+                    UPDATE [edfi].[School]
+                    SET [SchoolId] = [SchoolId] + 1
+                    WHERE [DocumentId] = @schoolDocumentId;
+                    """
+                : """
+                    UPDATE [edfi].[SchoolAddress]
+                    SET [City] = [City] + '-observed'
+                    WHERE [School_DocumentId] = @schoolDocumentId;
+                    """;
             command.Parameters.AddWithValue("@schoolDocumentId", schoolDocumentId);
             (await command.ExecuteNonQueryAsync()).Should().Be(1);
         }
@@ -114,16 +170,181 @@ public class Given_Mssql_CanonicalWriteObservation
             CancellationToken.None
         );
 
-        result.Counts.Should().Be(new CanonicalWriteCounts(1, 1));
+        result.Counts.Should().Be(new CanonicalWriteCounts(1, expectedHistory));
         result.Reason.Should().BeNull();
+        await using (SqlCommand history = connection.CreateCommand())
+        {
+            history.Transaction = transaction;
+            history.CommandText = "SELECT COUNT_BIG(*) FROM [tracked_changes_edfi].[School];";
+            long historyAfter = (long)(await history.ExecuteScalarAsync())!;
+            (historyAfter - historyBefore).Should().Be(expectedHistory);
+        }
         await transaction.RollbackAsync();
     }
 
     [Test]
-    [Explicit("Observation cost gate; records 500 writes per condition for nested and cascade scenarios.")]
-    [NonParallelizable]
+    public async Task It_clears_the_live_connections_exact_pool_when_disarming_fails()
+    {
+        var settings = new SqlConnectionStringBuilder(_database.ConnectionString)
+        {
+            PersistSecurityInfo = false,
+        };
+        await using var connection = new SqlConnection(settings.ConnectionString);
+        await connection.OpenAsync();
+        if (!settings.IntegratedSecurity && !string.IsNullOrEmpty(settings.Password))
+        {
+            new SqlConnectionStringBuilder(connection.ConnectionString).Password.Should().BeEmpty();
+        }
+        var poolClearing = new RecordingPoolClearing();
+        var observer = await MssqlCanonicalWriteCountObserver.PrepareAsync(
+            connection,
+            new CanonicalWriteContext(
+                _fixture.MappingSet.Model.ConcreteResourcesInNameOrder[0].ResourceKey.Resource,
+                CanonicalWriteOperation.Put,
+                _fixture.MappingSet,
+                null
+            ),
+            capabilityAvailable: true,
+            poolClearing,
+            NullLogger<MssqlCanonicalWriteCountObserver>.Instance,
+            CancellationToken.None
+        );
+
+        // An open local transaction makes a command without its transaction fail. Keep the
+        // connection open so clearing happens before it could return to its pool.
+        await using var transaction = await connection.BeginTransactionAsync();
+        await observer.DisposeAsync();
+
+        poolClearing.ClearedConnections.Should().ContainSingle().Which.Should().BeSameAs(connection);
+        poolClearing.ClearedConnectionStrings.Should().BeEmpty();
+        await transaction.RollbackAsync();
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task It_publishes_only_committed_counts_through_the_factory_and_capability_validator(
+        bool commit
+    )
+    {
+        long documentId = await SeedSchoolWithAddressAsync();
+        long historyBefore = await _database.ExecuteScalarAsync<long>(
+            "SELECT COUNT_BIG(*) FROM [tracked_changes_edfi].[School];"
+        );
+        using var meter = new Meter("canonical-write-sqlserver-factory-test");
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, current) =>
+        {
+            if (instrument.Meter == meter)
+            {
+                current.EnableMeasurementEvents(instrument);
+            }
+        };
+        var counts = new List<(string Instrument, long Value)>();
+        var durations = new List<double>();
+        listener.SetMeasurementEventCallback<long>(
+            (instrument, value, _, _) => counts.Add((instrument.Name, value))
+        );
+        listener.SetMeasurementEventCallback<double>((_, value, _, _) => durations.Add(value));
+        listener.Start();
+        var telemetry = new CanonicalWriteTelemetry(meter, NullLogger.Instance);
+        var selection = new DataStoreSelection();
+        selection.SetEffectiveTarget(EffectiveDataStoreTarget.Primary(_database.ConnectionString));
+        var factory = new MssqlRelationalWriteSessionFactory(
+            async cancellationToken =>
+            {
+                var connection = new SqlConnection(_database.ConnectionString);
+                await connection.OpenAsync(cancellationToken);
+                return connection;
+            },
+            IsolationLevel.ReadCommitted,
+            selection,
+            telemetry: telemetry
+        );
+        var context = new CanonicalWriteContext(
+            _fixture.MappingSet.Model.ConcreteResourcesInNameOrder[0].ResourceKey.Resource,
+            CanonicalWriteOperation.Put,
+            _fixture.MappingSet,
+            null
+        );
+
+        await using (IRelationalWriteSession session = await factory.CreateAsync(context))
+        {
+            await using (
+                DbCommand command = session.CreateCommand(
+                    new RelationalCommand(
+                        "UPDATE [edfi].[School] SET [SchoolId] = [SchoolId] + 1 WHERE [DocumentId] = @documentId;",
+                        [new RelationalParameter("documentId", documentId)]
+                    )
+                )
+            )
+            {
+                (await command.ExecuteNonQueryAsync()).Should().Be(1);
+            }
+            session.SetCanonicalWriteKind(CanonicalWriteKind.Applied);
+            counts.Should().BeEmpty("counts must wait for commit acknowledgement");
+            if (commit)
+            {
+                await session.CommitAsync();
+                counts
+                    .Should()
+                    .Equal(
+                        (CanonicalWriteTelemetry.StampUpdatesName, 1L),
+                        (CanonicalWriteTelemetry.HistoryInsertsName, 1L)
+                    );
+            }
+            else
+            {
+                await session.RollbackAsync();
+                counts.Should().BeEmpty();
+            }
+        }
+
+        durations.Should().ContainSingle();
+        long historyAfter = await _database.ExecuteScalarAsync<long>(
+            "SELECT COUNT_BIG(*) FROM [tracked_changes_edfi].[School];"
+        );
+        (historyAfter - historyBefore).Should().Be(commit ? 1L : 0L);
+    }
+
+    private sealed class RecordingPoolClearing : ISqlServerPoolClearing
+    {
+        public List<SqlConnection> ClearedConnections { get; } = [];
+        public List<string> ClearedConnectionStrings { get; } = [];
+
+        public void ClearPool(string effectiveConnectionString)
+        {
+            ClearedConnectionStrings.Add(effectiveConnectionString);
+            new SqlClientPoolClearing().ClearPool(effectiveConnectionString);
+        }
+
+        public void ClearPool(SqlConnection connection)
+        {
+            ClearedConnections.Add(connection);
+            SqlConnection.ClearPool(connection);
+        }
+    }
+}
+
+[TestFixture]
+[Explicit("Exploratory observation cost measurement; run on demand outside CI shards.")]
+[NonParallelizable]
+public class Given_Mssql_CanonicalWriteObservationCost : MssqlCanonicalWriteObservationFixtureBase
+{
+    private int _costSchoolId = 2_000_000;
+
+    [Test]
     public async Task It_reports_observation_cost_for_nested_and_cascaded_writes()
     {
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, current) =>
+        {
+            if (instrument.Meter.Name == CanonicalWriteTelemetry.MeterName && instrument is Counter<long>)
+            {
+                current.EnableMeasurementEvents(instrument);
+            }
+        };
+        listener.SetMeasurementEventCallback<long>((_, _, _, _) => { });
+        listener.Start();
         await using var observedDatabase = await MssqlGeneratedDdlTestDatabase.CreateProvisionedAsync(
             _fixture.GeneratedDdl
         );
@@ -378,44 +599,5 @@ public class Given_Mssql_CanonicalWriteObservation
         await TestContext.Progress.WriteLineAsync(
             $"scenario={scenario}; mode={mode}; n={samples.Count}; median_ms={sorted[sorted.Length / 2]:F3}; p95_ms={sorted[(int)Math.Ceiling(samples.Count * 0.95) - 1]:F3}; mean_ms={samples.Average():F3}; session_context_commands_per_write={(mode == "observed" ? 2 : 0)}; dms_protocol_messages={protocolMessages}; dms_protocol_bytes_utf16={protocolBytes}; dml_commands_per_write=1; actual_round_trips=not_instrumented; raw_ms={raw}"
         );
-    }
-
-    private async Task<long> SeedSchoolWithAddressAsync(int schoolId = 1017)
-    {
-        short resourceKeyId = await _database.ExecuteScalarAsync<short>(
-            "SELECT [ResourceKeyId] FROM [dms].[ResourceKey] WHERE [ProjectName] = 'Ed-Fi' AND [ResourceName] = 'School';"
-        );
-        long documentId = await _database.ExecuteScalarAsync<long>(
-            """
-            DECLARE @Inserted TABLE ([DocumentId] bigint);
-            INSERT INTO [dms].[Document] ([DocumentUuid], [ResourceKeyId])
-            OUTPUT INSERTED.[DocumentId] INTO @Inserted ([DocumentId])
-            VALUES (@documentUuid, @resourceKeyId);
-            SELECT TOP (1) [DocumentId] FROM @Inserted;
-            """,
-            new SqlParameter("@documentUuid", Guid.NewGuid()),
-            new SqlParameter("@resourceKeyId", resourceKeyId)
-        );
-        await _database.ExecuteNonQueryAsync(
-            "INSERT INTO [edfi].[School] ([DocumentId], [SchoolId]) VALUES (@documentId, @schoolId);",
-            new SqlParameter("@schoolId", schoolId),
-            new SqlParameter("@documentId", documentId)
-        );
-        long collectionItemId = await _database.ExecuteScalarAsync<long>(
-            """
-            DECLARE @Inserted TABLE ([CollectionItemId] bigint);
-            INSERT INTO [edfi].[SchoolAddress] ([Ordinal], [School_DocumentId], [City])
-            OUTPUT INSERTED.[CollectionItemId] INTO @Inserted ([CollectionItemId])
-            VALUES (1, @documentId, 'San Jose');
-            SELECT TOP (1) [CollectionItemId] FROM @Inserted;
-            """,
-            new SqlParameter("@documentId", documentId)
-        );
-        await _database.ExecuteNonQueryAsync(
-            "INSERT INTO [edfi].[SchoolAddressPeriod] ([Ordinal], [ParentCollectionItemId], [School_DocumentId], [PeriodName]) VALUES (1, @collectionItemId, @documentId, 'Original');",
-            new SqlParameter("@collectionItemId", collectionItemId),
-            new SqlParameter("@documentId", documentId)
-        );
-        return documentId;
     }
 }

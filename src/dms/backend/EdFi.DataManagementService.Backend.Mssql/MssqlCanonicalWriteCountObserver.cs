@@ -18,7 +18,6 @@ internal sealed class MssqlCanonicalWriteCountObserver : ICanonicalWriteCountObs
     private readonly ISqlServerPoolClearing? _poolClearing;
     private readonly ILogger? _logger;
     private readonly string _token;
-    private readonly string? _effectiveConnectionString;
     private readonly object _gate = new();
     private readonly SqlInfoMessageEventHandler? _handler;
     private long _stampUpdates;
@@ -52,7 +51,6 @@ internal sealed class MssqlCanonicalWriteCountObserver : ICanonicalWriteCountObs
         _connection = connection;
         _poolClearing = poolClearing;
         _logger = logger;
-        _effectiveConnectionString = connection.ConnectionString;
         _handler = OnInfoMessage;
     }
 
@@ -209,7 +207,7 @@ internal sealed class MssqlCanonicalWriteCountObserver : ICanonicalWriteCountObs
 
         lock (_gate)
         {
-            if (kind == CanonicalWriteKind.NoOp && _completedObservation?.Counts is null)
+            if (kind == CanonicalWriteKind.NoOp && !_invalid && !_sawObservation)
             {
                 _completedObservation = new CanonicalWriteCountObservation(
                     new CanonicalWriteCounts(0, 0),
@@ -222,14 +220,7 @@ internal sealed class MssqlCanonicalWriteCountObserver : ICanonicalWriteCountObs
                 return Task.FromResult(_completedObservation);
             }
 
-            if (kind == CanonicalWriteKind.NoOp)
-            {
-                _completedObservation = new CanonicalWriteCountObservation(
-                    new CanonicalWriteCounts(0, 0),
-                    null
-                );
-            }
-            else if (_invalid)
+            if (_invalid)
             {
                 _completedObservation = new CanonicalWriteCountObservation(
                     null,
@@ -338,7 +329,7 @@ internal sealed class MssqlCanonicalWriteCountObserver : ICanonicalWriteCountObs
         {
             try
             {
-                _poolClearing?.ClearPool(_effectiveConnectionString ?? _connection.ConnectionString);
+                _poolClearing?.ClearPool(_connection);
             }
             catch
             {

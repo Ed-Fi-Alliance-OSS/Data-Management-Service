@@ -115,6 +115,8 @@ internal sealed record CanonicalWriteCapability
 
 internal interface ICanonicalWriteCountObserver : IAsyncDisposable
 {
+    // Return unavailable counts only when the transaction remains safe to commit.
+    // Propagate errors when transaction health cannot be preserved.
     Task<CanonicalWriteCountObservation> CompleteAsync(
         IRelationalWriteSession session,
         CanonicalWriteKind kind,
@@ -124,6 +126,8 @@ internal interface ICanonicalWriteCountObserver : IAsyncDisposable
 
 internal interface ICanonicalWriteTelemetry
 {
+    bool IsCountCollectionEnabled { get; }
+
     void RecordDuration(
         CanonicalWriteContext context,
         CanonicalWriteKind kind,

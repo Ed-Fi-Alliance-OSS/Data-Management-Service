@@ -269,6 +269,73 @@ public class Given_A_Relational_Write_Session_Rolling_Back
             );
     }
 
+    [Test]
+    public async Task It_does_not_commit_when_observation_cannot_recover_transaction_health()
+    {
+        List<string> events = [];
+        var transaction = new FakeDbTransaction(events);
+        var connection = new FakeDbConnection(events);
+        transaction.Connection = connection;
+        var failure = new FakeDbException();
+        var observer = new RecordingCanonicalWriteObserver(events) { Failure = failure };
+        var telemetry = new RecordingCanonicalWriteTelemetry(events);
+        var attempt = new CanonicalWriteAttempt(null!, telemetry, TimeProvider.System);
+        attempt.BeginStarting();
+        await using var session = new RelationalWriteSession(
+            connection,
+            transaction,
+            canonicalWriteAttempt: attempt,
+            canonicalWriteCountObserver: observer
+        );
+        session.SetCanonicalWriteKind(CanonicalWriteKind.Applied);
+
+        Func<Task> commit = () => session.CommitAsync();
+        (await commit.Should().ThrowAsync<FakeDbException>()).Which.Should().BeSameAs(failure);
+        await session.RollbackAsync();
+
+        transaction.CommitCount.Should().Be(0);
+        transaction.RollbackCount.Should().Be(1);
+        telemetry.PublishedCounts.Should().BeFalse();
+        telemetry.Outcomes.Should().Equal(CanonicalWriteOutcome.CompletionFailed);
+        events.Should().ContainInOrder("observe", "duration");
+    }
+
+    [Test]
+    public async Task It_records_abandoned_duration_after_transaction_disposal_finishes()
+    {
+        List<string> events = [];
+        var disposeStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseDispose = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var transaction = new FakeDbTransaction(events)
+        {
+            DisposeStarted = disposeStarted,
+            ReleaseDispose = releaseDispose,
+        };
+        var connection = new FakeDbConnection(events);
+        transaction.Connection = connection;
+        var telemetry = new RecordingCanonicalWriteTelemetry(events);
+        var attempt = new CanonicalWriteAttempt(null!, telemetry, TimeProvider.System);
+        attempt.BeginStarting();
+        var session = new RelationalWriteSession(connection, transaction, canonicalWriteAttempt: attempt);
+
+        Task dispose = session.DisposeAsync().AsTask();
+        await disposeStarted.Task;
+        try
+        {
+            telemetry.Outcomes.Should().BeEmpty();
+        }
+        finally
+        {
+            releaseDispose.SetResult();
+            await dispose;
+        }
+        await session.DisposeAsync();
+
+        telemetry.Outcomes.Should().Equal(CanonicalWriteOutcome.Abandoned);
+        telemetry.PublishedCounts.Should().BeFalse();
+        events.Should().ContainInOrder("transaction-dispose", "duration", "connection-dispose");
+    }
+
     private static RelationalWriteSession CreateSession(
         FakeDbTransaction transaction,
         IRelationalTransactionStateProbe? probe = null
@@ -349,6 +416,10 @@ public class Given_A_Relational_Write_Session_Rolling_Back
 
         public int RollbackCount { get; private set; }
 
+        public TaskCompletionSource? DisposeStarted { get; init; }
+
+        public TaskCompletionSource? ReleaseDispose { get; init; }
+
         public int CommitCount { get; private set; }
 
         public Exception? RollbackException { get; init; }
@@ -386,6 +457,16 @@ public class Given_A_Relational_Write_Session_Rolling_Back
             {
                 throw rollbackException;
             }
+        }
+
+        public override async ValueTask DisposeAsync()
+        {
+            DisposeStarted?.SetResult();
+            if (ReleaseDispose is not null)
+            {
+                await ReleaseDispose.Task;
+            }
+            _events?.Add("transaction-dispose");
         }
     }
 
@@ -426,6 +507,8 @@ public class Given_A_Relational_Write_Session_Rolling_Back
 
     private sealed class RecordingCanonicalWriteObserver(List<string> events) : ICanonicalWriteCountObserver
     {
+        public Exception? Failure { get; init; }
+
         public int CompleteCallCount { get; private set; }
 
         public Task<CanonicalWriteCountObservation> CompleteAsync(
@@ -436,6 +519,10 @@ public class Given_A_Relational_Write_Session_Rolling_Back
         {
             CompleteCallCount++;
             events.Add("observe");
+            if (Failure is not null)
+            {
+                throw Failure;
+            }
             return Task.FromResult(new CanonicalWriteCountObservation(new CanonicalWriteCounts(1, 2), null));
         }
 
@@ -448,6 +535,10 @@ public class Given_A_Relational_Write_Session_Rolling_Back
 
     private sealed class RecordingCanonicalWriteTelemetry(List<string> events) : ICanonicalWriteTelemetry
     {
+        public bool IsCountCollectionEnabled => true;
+
+        public List<CanonicalWriteOutcome> Outcomes { get; } = [];
+
         public bool PublishedCounts { get; private set; }
 
         public void RecordDuration(
@@ -455,7 +546,11 @@ public class Given_A_Relational_Write_Session_Rolling_Back
             CanonicalWriteKind kind,
             CanonicalWriteOutcome outcome,
             TimeSpan elapsed
-        ) => events.Add("duration");
+        )
+        {
+            Outcomes.Add(outcome);
+            events.Add("duration");
+        }
 
         public void RecordCommittedCounts(CanonicalWriteContext context, CanonicalWriteCounts counts)
         {

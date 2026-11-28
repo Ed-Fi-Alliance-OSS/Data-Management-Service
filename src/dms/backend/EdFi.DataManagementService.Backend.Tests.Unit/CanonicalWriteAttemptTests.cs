@@ -101,6 +101,8 @@ public class Given_CanonicalWriteAttempt
 
     private sealed class RecordingTelemetry : ICanonicalWriteTelemetry
     {
+        public bool IsCountCollectionEnabled => true;
+
         public int DurationCount { get; private set; }
         public CanonicalWriteOutcome LastOutcome { get; private set; }
         public CanonicalWriteKind LastKind { get; private set; }

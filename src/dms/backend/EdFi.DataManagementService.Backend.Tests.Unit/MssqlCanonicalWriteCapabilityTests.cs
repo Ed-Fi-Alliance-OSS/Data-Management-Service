@@ -130,6 +130,53 @@ public class Given_Mssql_CanonicalWriteCapability
     }
 
     [Test]
+    public async Task It_revalidates_a_replaced_model_inventory_with_the_same_mapping_set_key()
+    {
+        var cache = new MssqlCanonicalWriteCapabilityCache(
+            NullLogger<MssqlCanonicalWriteCapabilityCache>.Instance
+        );
+        CanonicalWriteContext original = CreateContext("same-schema");
+        EffectiveDataStoreTarget target = EffectiveDataStoreTarget.Primary("Server=localhost;Database=dms");
+        await cache.GetOrValidateAsync(
+            original,
+            target,
+            () => Task.FromResult(new CanonicalWriteCapability(true, null))
+        );
+        var replacementModel = original.MappingSet.Model with
+        {
+            TrackedChangeTablesInNameOrder =
+            [
+                new TrackedChangeTableInfo(
+                    new DbTableName(new DbSchemaName("tracked_changes_edfi"), "School"),
+                    TrackedChangeTableKind.Resource,
+                    new DbTableName(new DbSchemaName("edfi"), "School"),
+                    [],
+                    [],
+                    [],
+                    [],
+                    []
+                ),
+            ],
+        };
+        var replacement = original with
+        {
+            MappingSet = original.MappingSet with { Model = replacementModel },
+        };
+
+        CanonicalWriteCapability result = await cache.GetOrValidateAsync(
+            replacement,
+            target,
+            () =>
+                Task.FromResult(
+                    new CanonicalWriteCapability(false, CanonicalWriteUnavailableReason.MissingInventory)
+                )
+        );
+
+        result.IsAvailable.Should().BeFalse();
+        result.Reason.Should().Be(CanonicalWriteUnavailableReason.MissingInventory);
+    }
+
+    [Test]
     public async Task It_evicts_transient_validation_failures_for_a_later_retry()
     {
         var cache = new MssqlCanonicalWriteCapabilityCache(

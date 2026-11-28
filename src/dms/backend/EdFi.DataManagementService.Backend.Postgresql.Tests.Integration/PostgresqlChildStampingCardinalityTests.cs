@@ -4,6 +4,7 @@
 // See the LICENSE and NOTICES files in the project root for more information.
 
 using System.Data;
+using System.Data.Common;
 using System.Diagnostics;
 using System.Globalization;
 using EdFi.DataManagementService.Backend;
@@ -91,9 +92,9 @@ public class Given_A_Provisioned_Postgresql_Database_With_NonRoot_Statement_Leve
         await using var connection = new NpgsqlConnection(_database.ConnectionString);
         await connection.OpenAsync();
         var observer = new PostgresqlCanonicalWriteCountObserver(_model);
-        await observer.PrepareAsync(connection, CancellationToken.None);
         await using var transaction = await connection.BeginTransactionAsync();
         await using var session = new RelationalWriteSession(connection, transaction);
+        await observer.PrepareAsync(session, CancellationToken.None);
 
         await using (
             var update = session.CreateCommand(
@@ -126,9 +127,9 @@ public class Given_A_Provisioned_Postgresql_Database_With_NonRoot_Statement_Leve
         await using var connection = new NpgsqlConnection(_database.ConnectionString);
         await connection.OpenAsync();
         var observer = new PostgresqlCanonicalWriteCountObserver(_model);
-        await observer.PrepareAsync(connection, CancellationToken.None);
         await using var transaction = await connection.BeginTransactionAsync();
         await using var session = new RelationalWriteSession(connection, transaction);
+        await observer.PrepareAsync(session, CancellationToken.None);
 
         await using (
             var update = session.CreateCommand(
@@ -152,15 +153,39 @@ public class Given_A_Provisioned_Postgresql_Database_With_NonRoot_Statement_Leve
         await transaction.CommitAsync();
     }
 
-    [Test]
-    public async Task It_excludes_prior_committed_writes_on_a_reused_connection()
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task It_excludes_prior_committed_writes_on_a_reused_connection(bool flushBeforeBegin)
     {
         long documentId = await SeedSchoolWithFullDescendantGraphAsync(977, 1);
         await using var connection = new NpgsqlConnection(_database.ConnectionString);
         await connection.OpenAsync();
 
-        await using (var firstTransaction = await connection.BeginTransactionAsync())
+        if (flushBeforeBegin)
         {
+            // Keep the prior update, sample and flush request in one implicit transaction.
+            // The sample must see nonzero pending work; ReadyForQuery then forces it out
+            // before the next BEGIN, independently of the ordinary flush interval.
+            await using var priorWrite = new NpgsqlCommand(
+                """
+                UPDATE "edfi"."School" SET "SchoolId" = "SchoolId" + 1 WHERE "DocumentId" = @documentId;
+                SELECT pg_stat_get_xact_tuples_updated('"dms"."Document"'::regclass),
+                       pg_stat_get_xact_tuples_inserted('"tracked_changes_edfi"."School"'::regclass);
+                SELECT pg_stat_force_next_flush();
+                """,
+                connection
+            );
+            priorWrite.Parameters.AddWithValue("documentId", documentId);
+            await using var reader = await priorWrite.ExecuteReaderAsync();
+            (await reader.ReadAsync()).Should().BeTrue();
+            reader.GetInt64(0).Should().BeGreaterThan(0);
+            reader.GetInt64(1).Should().BeGreaterThan(0);
+            (await reader.NextResultAsync()).Should().BeTrue();
+            (await reader.NextResultAsync()).Should().BeFalse();
+        }
+        else
+        {
+            await using var firstTransaction = await connection.BeginTransactionAsync();
             await using var update = new NpgsqlCommand(
                 "UPDATE \"edfi\".\"School\" SET \"SchoolId\" = \"SchoolId\" + 1 WHERE \"DocumentId\" = @documentId",
                 connection,
@@ -172,10 +197,20 @@ public class Given_A_Provisioned_Postgresql_Database_With_NonRoot_Statement_Leve
         }
 
         var observer = new PostgresqlCanonicalWriteCountObserver(_model);
-        await observer.PrepareAsync(connection, CancellationToken.None);
         await using (var secondTransaction = await connection.BeginTransactionAsync())
         {
             await using var session = new RelationalWriteSession(connection, secondTransaction);
+            await observer.PrepareAsync(session, CancellationToken.None);
+            // Request a flush explicitly. PostgreSQL must defer it until this transaction ends,
+            // so pending counts cannot disappear between the two samples.
+            await using (
+                var forceFlush = session.CreateCommand(
+                    new RelationalCommand("SELECT pg_stat_force_next_flush();")
+                )
+            )
+            {
+                await forceFlush.ExecuteNonQueryAsync();
+            }
             await using var update = session.CreateCommand(
                 new RelationalCommand(
                     "UPDATE \"edfi\".\"SchoolAddress\" SET \"City\" = \"City\" || '-observed' WHERE \"School_DocumentId\" = @documentId"
@@ -183,10 +218,6 @@ public class Given_A_Provisioned_Postgresql_Database_With_NonRoot_Statement_Leve
             );
             update.Parameters.Add(new NpgsqlParameter("documentId", documentId));
             (await update.ExecuteNonQueryAsync()).Should().Be(1);
-
-            // PostgreSQL's default statistics flush interval is one second. Keep the transaction
-            // idle beyond it to prove a flush does not invalidate the attempt-start baseline.
-            await Task.Delay(TimeSpan.FromSeconds(2));
 
             CanonicalWriteCountObservation observation = await observer.CompleteAsync(
                 session,
@@ -202,6 +233,171 @@ public class Given_A_Provisioned_Postgresql_Database_With_NonRoot_Statement_Leve
                 );
             await secondTransaction.CommitAsync();
         }
+    }
+
+    [TestCase(false, false)]
+    [TestCase(true, false)]
+    [TestCase(false, true)]
+    public async Task It_commits_only_after_observation_errors_are_safely_recovered(
+        bool failRecovery,
+        bool failSavepoint
+    )
+    {
+        long documentId = await SeedSchoolWithFullDescendantGraphAsync(978, 1);
+        await using var connection = new NpgsqlConnection(_database.ConnectionString);
+        await connection.OpenAsync();
+        var innerObserver = new PostgresqlCanonicalWriteCountObserver(_model);
+        var observer = new FaultingObservationObserver(innerObserver, failRecovery, failSavepoint);
+        var telemetry = new ObservationRecordingTelemetry();
+        var attempt = new CanonicalWriteAttempt(
+            new CanonicalWriteContext(
+                new QualifiedResourceName("Ed-Fi", "School"),
+                CanonicalWriteOperation.Put,
+                _mappingSet,
+                null
+            ),
+            telemetry,
+            TimeProvider.System
+        );
+        attempt.BeginStarting();
+        await using var transaction = await connection.BeginTransactionAsync();
+        await using var session = new RelationalWriteSession(
+            connection,
+            transaction,
+            canonicalWriteAttempt: attempt,
+            canonicalWriteCountObserver: observer
+        );
+        await innerObserver.PrepareAsync(session, CancellationToken.None);
+        session.SetCanonicalWriteKind(CanonicalWriteKind.Applied);
+        await using (
+            var update = session.CreateCommand(
+                new RelationalCommand(
+                    "UPDATE \"edfi\".\"School\" SET \"SchoolId\" = 979 WHERE \"DocumentId\" = @documentId"
+                )
+            )
+        )
+        {
+            update.Parameters.Add(new NpgsqlParameter("documentId", documentId));
+            (await update.ExecuteNonQueryAsync()).Should().Be(1);
+        }
+
+        if (failRecovery || failSavepoint)
+        {
+            Func<Task> commit = () => session.CommitAsync();
+            (await commit.Should().ThrowAsync<PostgresException>()).Which.SqlState.Should().Be("22012");
+            connection.State.Should().Be(ConnectionState.Open);
+            await session.RollbackAsync();
+            telemetry.Outcomes.Should().Equal(CanonicalWriteOutcome.CompletionFailed);
+            telemetry.Unavailable.Should().BeEmpty();
+        }
+        else
+        {
+            await session.CommitAsync();
+            telemetry.Outcomes.Should().Equal(CanonicalWriteOutcome.Committed);
+            telemetry.Unavailable.Should().Equal(CanonicalWriteUnavailableReason.ObservationFailed);
+        }
+
+        telemetry.Counts.Should().BeEmpty();
+        (
+            await _database.ExecuteScalarAsync<int>(
+                "SELECT \"SchoolId\" FROM \"edfi\".\"School\" WHERE \"DocumentId\" = @documentId;",
+                new NpgsqlParameter("documentId", documentId)
+            )
+        )
+            .Should()
+            .Be(failRecovery || failSavepoint ? 978 : 979);
+        (
+            await _database.ExecuteScalarAsync<long>(
+                "SELECT count(*) FROM \"tracked_changes_edfi\".\"School\";"
+            )
+        )
+            .Should()
+            .Be(failRecovery || failSavepoint ? 0L : 1L);
+    }
+
+    private sealed class FaultingObservationObserver(
+        PostgresqlCanonicalWriteCountObserver inner,
+        bool failRecovery,
+        bool failSavepoint
+    ) : ICanonicalWriteCountObserver
+    {
+        public Task<CanonicalWriteCountObservation> CompleteAsync(
+            IRelationalWriteSession session,
+            CanonicalWriteKind kind,
+            CancellationToken cancellationToken
+        ) =>
+            inner.CompleteAsync(
+                new FaultingObservationSession(session, failRecovery, failSavepoint),
+                kind,
+                cancellationToken
+            );
+
+        public ValueTask DisposeAsync() => inner.DisposeAsync();
+    }
+
+    private sealed class FaultingObservationSession(
+        IRelationalWriteSession inner,
+        bool failRecovery,
+        bool failSavepoint
+    ) : IRelationalWriteSession
+    {
+        public DbConnection Connection => inner.Connection;
+        public DbTransaction Transaction => inner.Transaction;
+
+        public DbCommand CreateCommand(RelationalCommand command)
+        {
+            // Execute real server errors while leaving the connection open. A failed recovery
+            // leaves the transaction aborted, where COMMIT would silently act as ROLLBACK.
+            if (
+                command.CommandText.Contains("pg_stat_xact_all_tables", StringComparison.Ordinal)
+                || (failSavepoint && command.CommandText.StartsWith("SAVEPOINT ", StringComparison.Ordinal))
+            )
+            {
+                return inner.CreateCommand(new RelationalCommand("SELECT 1 / 0;"));
+            }
+            if (
+                failRecovery
+                && command.CommandText.StartsWith("ROLLBACK TO SAVEPOINT ", StringComparison.Ordinal)
+            )
+            {
+                return inner.CreateCommand(new RelationalCommand("SELECT 1;"));
+            }
+            return inner.CreateCommand(command);
+        }
+
+        public Task CommitAsync(CancellationToken cancellationToken = default) =>
+            inner.CommitAsync(cancellationToken);
+
+        public Task RollbackAsync(CancellationToken cancellationToken = default) =>
+            inner.RollbackAsync(cancellationToken);
+
+        public void ReportDatabaseFailure(DbException exception) => inner.ReportDatabaseFailure(exception);
+
+        public ValueTask DisposeAsync() => inner.DisposeAsync();
+    }
+
+    private sealed class ObservationRecordingTelemetry : ICanonicalWriteTelemetry
+    {
+        public bool IsCountCollectionEnabled => true;
+
+        public List<CanonicalWriteOutcome> Outcomes { get; } = [];
+        public List<CanonicalWriteCounts> Counts { get; } = [];
+        public List<CanonicalWriteUnavailableReason> Unavailable { get; } = [];
+
+        public void RecordDuration(
+            CanonicalWriteContext context,
+            CanonicalWriteKind kind,
+            CanonicalWriteOutcome outcome,
+            TimeSpan elapsed
+        ) => Outcomes.Add(outcome);
+
+        public void RecordCommittedCounts(CanonicalWriteContext context, CanonicalWriteCounts counts) =>
+            Counts.Add(counts);
+
+        public void RecordUnavailable(
+            CanonicalWriteContext context,
+            CanonicalWriteUnavailableReason reason
+        ) => Unavailable.Add(reason);
     }
 
     [Test]
@@ -345,7 +541,8 @@ public class Given_A_Provisioned_Postgresql_Database_With_NonRoot_Statement_Leve
                     await connection.OpenAsync(cancellationToken);
                     return connection;
                 },
-                IsolationLevel.ReadCommitted
+                IsolationLevel.ReadCommitted,
+                new ObservationRecordingTelemetry()
             );
     }
 
@@ -395,7 +592,7 @@ public class Given_A_Provisioned_Postgresql_Database_With_NonRoot_Statement_Leve
             samples.Select(value => value.ToString("F3", CultureInfo.InvariantCulture))
         );
         await TestContext.Progress.WriteLineAsync(
-            $"scenario={scenario}; mode={mode}; n={samples.Count}; median_ms={sorted[sorted.Length / 2]:F3}; p95_ms={sorted[(int)Math.Ceiling(samples.Count * 0.95) - 1]:F3}; mean_ms={samples.Average():F3}; extra_observation_commands={(mode == "observed" ? 2 : 0)}; dml_commands_per_write=1; raw_ms={raw}"
+            $"scenario={scenario}; mode={mode}; n={samples.Count}; median_ms={sorted[sorted.Length / 2]:F3}; p95_ms={sorted[(int)Math.Ceiling(samples.Count * 0.95) - 1]:F3}; mean_ms={samples.Average():F3}; extra_observation_commands={(mode == "observed" ? 6 : 0)}; dml_commands_per_write=1; raw_ms={raw}"
         );
     }
 

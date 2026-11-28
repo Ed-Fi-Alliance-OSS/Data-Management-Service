@@ -1,0 +1,150 @@
+// SPDX-License-Identifier: Apache-2.0
+// Licensed to the Ed-Fi Alliance under one or more agreements.
+// The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
+// See the LICENSE and NOTICES files in the project root for more information.
+
+using System.Data;
+using System.Data.Common;
+using System.Diagnostics.Metrics;
+using EdFi.DataManagementService.Backend.External;
+using EdFi.DataManagementService.Backend.Mssql;
+using EdFi.DataManagementService.Backend.Postgresql;
+using EdFi.DataManagementService.Backend.Tests.Common;
+using EdFi.DataManagementService.Core.Configuration;
+using EdFi.DataManagementService.Core.External.Backend;
+using FakeItEasy;
+using FluentAssertions;
+using Microsoft.Extensions.Logging.Abstractions;
+using NUnit.Framework;
+
+namespace EdFi.DataManagementService.Backend.Tests.Unit;
+
+[TestFixture]
+public class Given_CanonicalWriteSessionFactories
+{
+    [TestCase(SqlDialect.Pgsql, true)]
+    [TestCase(SqlDialect.Mssql, true)]
+    [TestCase(SqlDialect.Pgsql, false)]
+    [TestCase(SqlDialect.Mssql, false)]
+    public async Task It_skips_observation_commands_without_a_row_counter_listener(
+        SqlDialect dialect,
+        bool collectDuration
+    )
+    {
+        using var meter = new Meter("canonical-write-factory-test");
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, current) =>
+        {
+            if (
+                collectDuration
+                && instrument.Meter == meter
+                && instrument.Name == CanonicalWriteTelemetry.TransactionDurationName
+            )
+            {
+                current.EnableMeasurementEvents(instrument);
+            }
+        };
+        var durations = new List<double>();
+        listener.SetMeasurementEventCallback<double>((_, value, _, _) => durations.Add(value));
+        listener.Start();
+        var telemetry = new CanonicalWriteTelemetry(meter, NullLogger.Instance);
+        var connection = new RecordingDbConnection(
+            new RecordingDbCommand(new DataTable().CreateDataReader())
+        );
+        var selection = new DataStoreSelection();
+        selection.SetEffectiveTarget(EffectiveDataStoreTarget.Primary("Server=localhost;Database=test"));
+        IRelationalWriteSessionFactory factory =
+            dialect == SqlDialect.Pgsql
+                ? new PostgresqlRelationalWriteSessionFactory(
+                    _ => Task.FromResult<DbConnection>(connection),
+                    IsolationLevel.ReadCommitted,
+                    telemetry
+                )
+                : new MssqlRelationalWriteSessionFactory(
+                    _ => Task.FromResult<DbConnection>(connection),
+                    IsolationLevel.ReadCommitted,
+                    selection,
+                    telemetry: telemetry
+                );
+        var context = CreateContext(dialect);
+
+        await using (IRelationalWriteSession session = await factory.CreateAsync(context))
+        {
+            session.SetCanonicalWriteKind(CanonicalWriteKind.Applied);
+            await session.CommitAsync();
+        }
+
+        connection.CreateCommandCallCount.Should().Be(0);
+        connection.LastTransaction!.CommitCallCount.Should().Be(1);
+        durations.Should().HaveCount(collectDuration ? 1 : 0);
+    }
+
+    [Test]
+    public async Task It_excludes_pending_counts_flushed_at_the_pre_begin_boundary()
+    {
+        using var meter = new Meter("canonical-write-baseline-test");
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, current) =>
+        {
+            if (instrument.Meter == meter && instrument is Counter<long>)
+            {
+                current.EnableMeasurementEvents(instrument);
+            }
+        };
+        var counts = new List<(string Instrument, long Value)>();
+        listener.SetMeasurementEventCallback<long>(
+            (instrument, value, _, _) => counts.Add((instrument.Name, value))
+        );
+        listener.Start();
+        var telemetry = new CanonicalWriteTelemetry(meter, NullLogger.Instance);
+        CanonicalWriteCounts pending = new(4, 7);
+        var reader = A.Fake<DbDataReader>();
+        A.CallTo(() => reader.ReadAsync(A<CancellationToken>._)).Returns(true);
+        A.CallTo(() => reader.IsDBNullAsync(A<int>._, A<CancellationToken>._)).Returns(false);
+        A.CallTo(() => reader.GetBoolean(A<int>._)).Returns(true);
+        A.CallTo(() => reader.GetInt64(2)).ReturnsLazily(() => pending.StampUpdates);
+        A.CallTo(() => reader.GetInt64(3)).ReturnsLazily(() => pending.HistoryInserts);
+        var connection = new RecordingDbConnection(
+            new RecordingDbCommand(reader),
+            (current, isolation) =>
+            {
+                // Model a backend flushing nonzero prior-transaction counts immediately before
+                // BEGIN. A baseline captured before this boundary would produce the wrong delta.
+                pending.Should().Be(new CanonicalWriteCounts(4, 7));
+                pending = new CanonicalWriteCounts(0, 0);
+                current.CreateCommandCallCount.Should().Be(0, "no baseline may run before BEGIN");
+                return new RecordingDbTransaction(current, isolation);
+            }
+        );
+        var factory = new PostgresqlRelationalWriteSessionFactory(
+            _ => Task.FromResult<DbConnection>(connection),
+            IsolationLevel.ReadCommitted,
+            telemetry
+        );
+
+        await using var session = await factory.CreateAsync(CreateContext(SqlDialect.Pgsql));
+
+        connection.Command.ExecuteReaderCallCount.Should().Be(1);
+        connection.Command.Transaction.Should().BeSameAs(connection.LastTransaction);
+        pending = new CanonicalWriteCounts(1, 1);
+        session.SetCanonicalWriteKind(CanonicalWriteKind.Applied);
+        await session.CommitAsync();
+
+        counts
+            .Should()
+            .Equal(
+                (CanonicalWriteTelemetry.StampUpdatesName, 1L),
+                (CanonicalWriteTelemetry.HistoryInsertsName, 1L)
+            );
+        connection.Command.ExecuteReaderCallCount.Should().Be(2);
+        connection.LastTransaction!.CommitCallCount.Should().Be(1);
+    }
+
+    private static CanonicalWriteContext CreateContext(SqlDialect dialect) =>
+        new(
+            new QualifiedResourceName("ed-fi", "School"),
+            CanonicalWriteOperation.Put,
+            CandidateProbePlannerInputs.CreateDescriptorMappingSet(dialect),
+            null
+        );
+}

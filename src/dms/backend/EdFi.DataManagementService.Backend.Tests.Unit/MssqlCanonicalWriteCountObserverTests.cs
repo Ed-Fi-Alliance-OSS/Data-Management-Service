@@ -90,6 +90,37 @@ public class Given_Mssql_CanonicalWriteObservation
     }
 
     [Test]
+    public async Task It_does_not_hide_invalid_protocol_messages_behind_a_noop()
+    {
+        await using var observer = MssqlCanonicalWriteCountObserver.ForTesting(Token);
+        observer.ObserveMessage($"DMS1017|1|{Token}|-1|0");
+
+        CanonicalWriteCountObservation result = await observer.CompleteAsync(
+            A.Fake<IRelationalWriteSession>(),
+            CanonicalWriteKind.NoOp,
+            CancellationToken.None
+        );
+
+        result.Counts.Should().BeNull();
+        result.Reason.Should().Be(CanonicalWriteUnavailableReason.ProtocolInvalid);
+    }
+
+    [Test]
+    public async Task It_preserves_observed_work_even_if_the_owner_marks_a_noop()
+    {
+        await using var observer = MssqlCanonicalWriteCountObserver.ForTesting(Token);
+        observer.ObserveMessage($"DMS1017|1|{Token}|1|2");
+
+        CanonicalWriteCountObservation result = await observer.CompleteAsync(
+            A.Fake<IRelationalWriteSession>(),
+            CanonicalWriteKind.NoOp,
+            CancellationToken.None
+        );
+
+        result.Counts.Should().Be(new CanonicalWriteCounts(1, 2));
+    }
+
+    [Test]
     public async Task It_preserves_known_noop_zero_when_protocol_setup_was_unavailable()
     {
         await using var observer = MssqlCanonicalWriteCountObserver.ForTestingUnavailable(
