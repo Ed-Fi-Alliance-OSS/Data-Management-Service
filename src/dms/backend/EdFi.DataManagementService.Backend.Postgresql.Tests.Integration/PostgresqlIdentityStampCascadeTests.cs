@@ -4,6 +4,7 @@
 // See the LICENSE and NOTICES files in the project root for more information.
 
 using System.Globalization;
+using EdFi.DataManagementService.Backend.Postgresql;
 using EdFi.DataManagementService.Backend.Tests.Integration.Common;
 using FluentAssertions;
 using Npgsql;
@@ -134,6 +135,9 @@ public class PostgresqlIdentityStampCascadeTests
         await using var connection = new NpgsqlConnection(_database.ConnectionString);
         await connection.OpenAsync();
         await using var transaction = await connection.BeginTransactionAsync();
+        await using var session = new RelationalWriteSession(connection, transaction);
+        var observer = new PostgresqlCanonicalWriteCountObserver(_fixture.MappingSet.Model);
+        await observer.PrepareAsync(session, CancellationToken.None);
 
         await using (var updateCmd = connection.CreateCommand())
         {
@@ -219,7 +223,18 @@ public class PostgresqlIdentityStampCascadeTests
         inTxnKeyUnified.ContentVersion.Should().BeGreaterThan(beforeKeyUnified.ContentVersion);
         inTxnKeyUnified.ContentLastModifiedAt.Should().BeAfter(beforeKeyUnified.ContentLastModifiedAt);
 
-        await transaction.CommitAsync();
+        CanonicalWriteCountObservation observation = await observer.CompleteAsync(
+            session,
+            CanonicalWriteKind.Applied,
+            CancellationToken.None
+        );
+        observation
+            .Counts.Should()
+            .Be(
+                new CanonicalWriteCounts(4, 4),
+                "the initiating Student and all three referrers each stamp Document and emit one key-change row"
+            );
+        await session.CommitAsync();
 
         // Post-commit — the propagated identity survives commit on a fresh connection.
         (await ReadIdentityValueAsync("ResourceA", "StudentReference_StudentUniqueId", resourceADocumentId))
