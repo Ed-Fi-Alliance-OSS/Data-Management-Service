@@ -5,13 +5,10 @@
 
 using System.Data;
 using System.Data.Common;
-using System.Diagnostics;
-using System.Globalization;
 using EdFi.DataManagementService.Backend;
 using EdFi.DataManagementService.Backend.External;
 using EdFi.DataManagementService.Backend.Postgresql;
 using EdFi.DataManagementService.Backend.Tests.Integration.Common;
-using EdFi.DataManagementService.Core.Configuration;
 using FluentAssertions;
 using Npgsql;
 using NUnit.Framework;
@@ -43,8 +40,6 @@ public class Given_A_Provisioned_Postgresql_Database_With_NonRoot_Statement_Leve
     private PostgresqlGeneratedDdlTestDatabase _database = null!;
     private DerivedRelationalModelSet _model = null!;
     private MappingSet _mappingSet = null!;
-    private string _generatedDdl = null!;
-    private int _costSchoolId = 1_100_000;
 
     // Whole microseconds, so the value round-trips exactly through timestamp with time zone.
     private static readonly DateTime CreatedAtSentinel = new DateTime(
@@ -63,7 +58,6 @@ public class Given_A_Provisioned_Postgresql_Database_With_NonRoot_Statement_Leve
         var fixture = PostgresqlGeneratedDdlFixtureLoader.LoadFromRepositoryRelativePath(FixtureRelativePath);
         _model = fixture.MappingSet.Model;
         _mappingSet = fixture.MappingSet;
-        _generatedDdl = fixture.GeneratedDdl;
         _database = await PostgresqlGeneratedDdlTestDatabase.CreateProvisionedAsync(fixture.GeneratedDdl);
     }
 
@@ -151,6 +145,85 @@ public class Given_A_Provisioned_Postgresql_Database_With_NonRoot_Statement_Leve
 
         observation.Counts.Should().Be(new CanonicalWriteCounts(1, 1));
         await transaction.CommitAsync();
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task It_publishes_delete_counts_and_removes_the_graph_only_after_commit(bool commit)
+    {
+        long documentId = await SeedSchoolWithFullDescendantGraphAsync(980, 1);
+        var telemetry = new ObservationRecordingTelemetry();
+        var factory = new PostgresqlRelationalWriteSessionFactory(
+            async cancellationToken =>
+            {
+                var connection = new NpgsqlConnection(_database.ConnectionString);
+                await connection.OpenAsync(cancellationToken);
+                return connection;
+            },
+            IsolationLevel.ReadCommitted,
+            telemetry
+        );
+        var context = new CanonicalWriteContext(
+            new QualifiedResourceName("Ed-Fi", "School"),
+            CanonicalWriteOperation.Delete,
+            _mappingSet,
+            null
+        );
+
+        await using (IRelationalWriteSession session = await factory.CreateAsync(context))
+        {
+            // Emit the tombstone before deleting Document, then let FKs clean up descendants.
+            foreach (string table in new[] { "\"edfi\".\"School\"", "\"dms\".\"Document\"" })
+            {
+                await using DbCommand command = session.CreateCommand(
+                    new RelationalCommand(
+                        $"DELETE FROM {table} WHERE \"DocumentId\" = @documentId;",
+                        [new RelationalParameter("documentId", documentId)]
+                    )
+                );
+                (await command.ExecuteNonQueryAsync()).Should().Be(1);
+            }
+            session.SetCanonicalWriteKind(CanonicalWriteKind.Applied);
+            telemetry.Counts.Should().BeEmpty("counts must wait for commit acknowledgement");
+            if (commit)
+            {
+                await session.CommitAsync();
+                telemetry.Counts.Should().Equal(new CanonicalWriteCounts(1, 1));
+            }
+            else
+            {
+                await session.RollbackAsync();
+                telemetry.Counts.Should().BeEmpty();
+            }
+        }
+
+        telemetry.Unavailable.Should().BeEmpty();
+        telemetry
+            .Outcomes.Should()
+            .Equal(commit ? CanonicalWriteOutcome.Committed : CanonicalWriteOutcome.RolledBack);
+        (
+            await _database.ExecuteScalarAsync<long>(
+                """SELECT count(*) FROM "tracked_changes_edfi"."School";"""
+            )
+        )
+            .Should()
+            .Be(commit ? 1L : 0L);
+        foreach (
+            string table in new[]
+            {
+                "\"dms\".\"Document\"",
+                "\"edfi\".\"School\"",
+                "\"edfi\".\"SchoolAddress\"",
+                "\"edfi\".\"SchoolAddressPeriod\"",
+                "\"sample\".\"SchoolExtension\"",
+                "\"sample\".\"SchoolExtensionAddress\"",
+            }
+        )
+        {
+            (await _database.ExecuteScalarAsync<long>($"SELECT count(*) FROM {table};"))
+                .Should()
+                .Be(commit ? 0L : 1L, "the graph is removed only by a committed canonical DELETE");
+        }
     }
 
     [TestCase(false)]
@@ -398,202 +471,6 @@ public class Given_A_Provisioned_Postgresql_Database_With_NonRoot_Statement_Leve
             CanonicalWriteContext context,
             CanonicalWriteUnavailableReason reason
         ) => Unavailable.Add(reason);
-    }
-
-    [Test]
-    [Explicit("Observation cost gate; records 500 writes per condition for nested and cascade scenarios.")]
-    [NonParallelizable]
-    public async Task It_reports_observation_cost_for_nested_and_cascaded_writes()
-    {
-        await using var observedDatabase = await PostgresqlGeneratedDdlTestDatabase.CreateProvisionedAsync(
-            _generatedDdl
-        );
-        await using var unobservedDatabase = await PostgresqlGeneratedDdlTestDatabase.CreateProvisionedAsync(
-            _generatedDdl
-        );
-        await SetTrackingAsync(observedDatabase);
-        await SetTrackingAsync(unobservedDatabase);
-
-        await MeasureObservationCostAsync(
-            "nested",
-            CanonicalWriteOperation.Put,
-            observedDatabase,
-            unobservedDatabase,
-            PrepareNestedWriteAsync,
-            UpdateNestedWriteAsync
-        );
-        await observedDatabase.ResetAsync();
-        await unobservedDatabase.ResetAsync();
-        await SetTrackingAsync(observedDatabase);
-        await SetTrackingAsync(unobservedDatabase);
-        await MeasureObservationCostAsync(
-            "cascade",
-            CanonicalWriteOperation.Delete,
-            observedDatabase,
-            unobservedDatabase,
-            _ => SeedSchoolWithFullDescendantGraphAsync(Interlocked.Increment(ref _costSchoolId), 1),
-            DeleteSchoolAsync
-        );
-    }
-
-    private static Task SetTrackingAsync(PostgresqlGeneratedDdlTestDatabase database) =>
-        database.ExecuteNonQueryAsync(
-            "UPDATE \"dms\".\"DocumentCacheState\" SET \"ProjectionLifecycleState\" = 'Tracking';"
-        );
-
-    private async Task MeasureObservationCostAsync(
-        string scenario,
-        CanonicalWriteOperation operation,
-        PostgresqlGeneratedDdlTestDatabase observedDatabase,
-        PostgresqlGeneratedDdlTestDatabase unobservedDatabase,
-        Func<int, Task<long>> prepareAsync,
-        Func<IRelationalWriteSession, long, int, Task> writeAsync
-    )
-    {
-        const int warmups = 10;
-        const int writesPerPair = 100;
-        const int pairCount = 5;
-        var context = new CanonicalWriteContext(
-            new QualifiedResourceName("Ed-Fi", "School"),
-            operation,
-            _mappingSet,
-            DocumentCacheTargetKey.Create(string.Empty, 1)
-        );
-        var observedFactory = CreateFactory(observedDatabase);
-        var unobservedFactory = CreateFactory(unobservedDatabase);
-        string observedEngineVersion = await observedDatabase.ExecuteScalarAsync<string>(
-            "SHOW server_version;"
-        );
-        string unobservedEngineVersion = await unobservedDatabase.ExecuteScalarAsync<string>(
-            "SHOW server_version;"
-        );
-        await TestContext.Progress.WriteLineAsync(
-            $"scenario={scenario}; observed_engine={observedEngineVersion}; unobserved_engine={unobservedEngineVersion}; isolated_databases=true; reset_before_scenario=true; actual_round_trips=not_instrumented; lock_plan_comparison=not_captured"
-        );
-        var observed = new List<double>(pairCount * writesPerPair);
-        var unobserved = new List<double>(pairCount * writesPerPair);
-
-        foreach (bool observe in new[] { true, false })
-        {
-            for (var iteration = 0; iteration < warmups; iteration++)
-            {
-                long documentId = await PrepareForDatabaseAsync(observe, iteration);
-                await MeasureOneAsync(observe, documentId, iteration);
-            }
-        }
-
-        for (var pair = 0; pair < pairCount; pair++)
-        {
-            bool observedFirst = pair % 2 == 0;
-            foreach (bool observe in observedFirst ? new[] { true, false } : new[] { false, true })
-            {
-                List<double> samples = observe ? observed : unobserved;
-                for (var iteration = 0; iteration < writesPerPair; iteration++)
-                {
-                    int ordinal = warmups + pair * writesPerPair + iteration;
-                    long documentId = await PrepareForDatabaseAsync(observe, ordinal);
-                    samples.Add(await MeasureOneAsync(observe, documentId, ordinal));
-                }
-            }
-        }
-
-        observed.Should().HaveCount(500);
-        unobserved.Should().HaveCount(500);
-        await WriteCostSamplesAsync(scenario, "observed", observed);
-        await WriteCostSamplesAsync(scenario, "unobserved", unobserved);
-
-        async Task<double> MeasureOneAsync(bool observe, long documentId, int iteration)
-        {
-            long started = Stopwatch.GetTimestamp();
-            await using (
-                IRelationalWriteSession session = observe
-                    ? await observedFactory.CreateAsync(context)
-                    : await unobservedFactory.CreateAsync()
-            )
-            {
-                session.SetCanonicalWriteKind(CanonicalWriteKind.Applied);
-                await writeAsync(session, documentId, iteration);
-                await session.CommitAsync();
-            }
-
-            return Stopwatch.GetElapsedTime(started).TotalMilliseconds;
-        }
-
-        async Task<long> PrepareForDatabaseAsync(bool observe, int iteration)
-        {
-            PostgresqlGeneratedDdlTestDatabase previousDatabase = _database;
-            _database = observe ? observedDatabase : unobservedDatabase;
-            try
-            {
-                return await prepareAsync(iteration);
-            }
-            finally
-            {
-                _database = previousDatabase;
-            }
-        }
-
-        PostgresqlRelationalWriteSessionFactory CreateFactory(PostgresqlGeneratedDdlTestDatabase database) =>
-            new(
-                async cancellationToken =>
-                {
-                    var connection = new NpgsqlConnection(database.ConnectionString);
-                    await connection.OpenAsync(cancellationToken);
-                    return connection;
-                },
-                IsolationLevel.ReadCommitted,
-                new ObservationRecordingTelemetry()
-            );
-    }
-
-    private Task<long> PrepareNestedWriteAsync(int iteration) =>
-        SeedSchoolWithFullDescendantGraphAsync(Interlocked.Increment(ref _costSchoolId), 1);
-
-    private static async Task UpdateNestedWriteAsync(
-        IRelationalWriteSession session,
-        long documentId,
-        int iteration
-    )
-    {
-        await using var command = new NpgsqlCommand(
-            "UPDATE \"edfi\".\"SchoolAddressPeriod\" SET \"PeriodName\" = @periodName WHERE \"School_DocumentId\" = @documentId",
-            (NpgsqlConnection)session.Connection,
-            (NpgsqlTransaction)session.Transaction
-        );
-        command.Parameters.AddWithValue("periodName", $"Changed-{documentId}-{iteration}");
-        command.Parameters.AddWithValue("documentId", documentId);
-        (await command.ExecuteNonQueryAsync()).Should().Be(1, "the nested value changes for each request");
-    }
-
-    private static async Task DeleteSchoolAsync(
-        IRelationalWriteSession session,
-        long documentId,
-        int iteration
-    )
-    {
-        await using var command = new NpgsqlCommand(
-            "DELETE FROM \"dms\".\"Document\" WHERE \"DocumentId\" = @documentId",
-            (NpgsqlConnection)session.Connection,
-            (NpgsqlTransaction)session.Transaction
-        );
-        command.Parameters.AddWithValue("documentId", documentId);
-        (await command.ExecuteNonQueryAsync()).Should().Be(1, "the seeded graph is deleted");
-    }
-
-    private static async Task WriteCostSamplesAsync(
-        string scenario,
-        string mode,
-        IReadOnlyList<double> samples
-    )
-    {
-        var sorted = samples.Order().ToArray();
-        string raw = string.Join(
-            ",",
-            samples.Select(value => value.ToString("F3", CultureInfo.InvariantCulture))
-        );
-        await TestContext.Progress.WriteLineAsync(
-            $"scenario={scenario}; mode={mode}; n={samples.Count}; median_ms={sorted[sorted.Length / 2]:F3}; p95_ms={sorted[(int)Math.Ceiling(samples.Count * 0.95) - 1]:F3}; mean_ms={samples.Average():F3}; extra_observation_commands={(mode == "observed" ? 6 : 0)}; dml_commands_per_write=1; raw_ms={raw}"
-        );
     }
 
     [Test]
