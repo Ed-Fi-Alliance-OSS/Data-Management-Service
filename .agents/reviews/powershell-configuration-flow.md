@@ -37,13 +37,12 @@ $errors | ForEach-Object { '{0}:{1}:{2}: {3}' -f $path, $_.Extent.StartLineNumbe
 **Prove structure with the AST.** `rg` finds candidates; it is not evidence. Claims about scope,
 assignment, forwarding, arguments, and consumers need AST evidence. These queries are starting
 points; run them in the session that produced `$ast`, after setting the three placeholders. They
-print source text only when it is symbolic. A value prints only when it is a variable reference
-or an `ENV:NAME` sentinel; every other value, numbers included, prints as `<literal withheld>`.
-Parameter names, member names, and variable names print. A key written into the traced splat
-prints by name only when the callee declares a parameter of that name (from `$calleeFile`);
-every other key, and every computed command target, prints as its AST node type and location
-(a target also lists the variables it uses). Read those locations in the source when the claim
-needs them.
+print source text only when it is symbolic: a variable reference, an `ENV:NAME` sentinel, or a
+parameter name that the callee in `$calleeFile` declares. Every other value, numbers included,
+prints as `<literal withheld>`. Every other key or member at any depth, call-site parameter
+name, and command target prints as its AST node type and location; a target also lists the
+variables it uses and whether it matched `$command`. Read those locations in the source when the
+claim needs them.
 
 ```powershell
 $L = 'System.Management.Automation.Language'
@@ -66,18 +65,12 @@ $at = { param($e) if ($null -eq $e) { '(none)' } else { '<{0} @{1}:{2}>' -f $e.G
 $key = { param($e)     # a splat key: its name only when the callee declares it, else its node type and location
     if ($e -is "$L.StringConstantExpressionAst" -and $e.Value -in $calleeParameters) { $e.Value }
     elseif ($e -is "$L.VariableExpressionAst") { $e.Extent.Text } else { & $at $e } }
-$written = { param($e) # $x, $x.Key, $x[key], $x.Member.Key: keys written into $x use $key
-    if ($e -is "$L.ConvertExpressionAst") { return & $written $e.Child }
-    if ($e -is "$L.VariableExpressionAst") { return $e.Extent.Text }
-    if ($e -isnot "$L.MemberExpressionAst" -and $e -isnot "$L.IndexExpressionAst") { return & $at $e }
-    $parent = if ($e -is "$L.MemberExpressionAst") { $e.Expression } else { $e.Target }
-    $intoSplat = $parent -is "$L.VariableExpressionAst"
-    if ($e -is "$L.MemberExpressionAst") {
-        $label = if ($intoSplat) { & $key $e.Member }
-            elseif ($e.Member -is "$L.StringConstantExpressionAst" -and $e.Member.StringConstantType -eq 'BareWord') { $e.Member.Value }
-            else { & $at $e.Member }
-        '{0}.{1}' -f (& $written $parent), $label }
-    else { '{0}[{1}]' -f (& $written $parent), $(if ($intoSplat) { & $key $e.Index } else { & $at $e.Index }) } }
+$written = { param($e) # $x, $x.Key, $x[key] at any depth; every key or member goes through $key
+    if ($e -is "$L.ConvertExpressionAst") { & $written $e.Child }
+    elseif ($e -is "$L.VariableExpressionAst") { $e.Extent.Text }
+    elseif ($e -is "$L.MemberExpressionAst") { '{0}.{1}' -f (& $written $e.Expression), (& $key $e.Member) }
+    elseif ($e -is "$L.IndexExpressionAst") { '{0}[{1}]' -f (& $written $e.Target), (& $key $e.Index) }
+    else { & $at $e } }
 $root = { param($e)    # the variable under $x.Key, $x['Key'], or [type]$x
     while ($e -and $e -isnot "$L.VariableExpressionAst") {
         $e = if ($e -is "$L.MemberExpressionAst") { $e.Expression } elseif ($e -is "$L.IndexExpressionAst") { $e.Target }
@@ -94,11 +87,12 @@ $ast.FindAll({ param($n) $n -is "$L.CommandAst" -and (
         @($n.CommandElements | Where-Object { $_ -is "$L.VariableExpressionAst" -and $_.Splatted -and $_.VariablePath.UserPath -eq $variable }).Count) }, $true) |
     ForEach-Object { [pscustomobject]@{
         Line   = $_.Extent.StartLineNumber
-        Target = if ($_.GetCommandName()) { $_.GetCommandName() } else {
-            $t = $_.CommandElements[0]
-            '(computed) {0} uses {1}' -f (& $at $t), (@($t.FindAll({ param($v) $v -is "$L.VariableExpressionAst" }, $true) |
-                ForEach-Object { '$' + $_.VariablePath.UserPath }) -join ',') }
-        Named  = @($_.CommandElements | Where-Object { $_ -is "$L.CommandParameterAst" } | ForEach-Object ParameterName) -join ','
+        Target = '{0}{1} uses [{2}]' -f (& $at $_.CommandElements[0]),
+            $(if ($_.GetCommandName() -like $command) { ' matches $command' } elseif ($null -eq $_.GetCommandName()) { ' computed' } else { '' }),
+            (@($_.CommandElements[0].FindAll({ param($v) $v -is "$L.VariableExpressionAst" }, $true) |
+                ForEach-Object { '$' + $_.VariablePath.UserPath }) -join ',')
+        Named  = @($_.CommandElements | Where-Object { $_ -is "$L.CommandParameterAst" } |
+            ForEach-Object { if ($_.ParameterName -in $calleeParameters) { $_.ParameterName } else { & $at $_ } }) -join ','
         Splats = @($_.CommandElements | Where-Object { $_ -is "$L.VariableExpressionAst" -and $_.Splatted } | ForEach-Object { $_.VariablePath.UserPath }) -join ','
     } } | Format-List
 # Declared parameters and their defaults (for a function, use its body's ParamBlock).
