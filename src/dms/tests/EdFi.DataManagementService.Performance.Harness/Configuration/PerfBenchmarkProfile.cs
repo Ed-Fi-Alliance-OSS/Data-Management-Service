@@ -119,7 +119,8 @@ public sealed record PerfBenchmarkComparisonRules(
 /// <summary>
 /// The frozen detection acceptance rule. Increases, tolerance, margin and cap are fractions;
 /// injection factors are keyed by provider, then demonstration scenario, and stay null until
-/// sized.
+/// sized. <see cref="QualifiedProviders" /> lists the providers whose qualification set passed
+/// under this rule; a calibrated provider missing from it is reported <c>unqualified</c>.
 /// </summary>
 public sealed record PerfBenchmarkDetectionRules(
     IReadOnlyList<string> Scenarios,
@@ -128,7 +129,8 @@ public sealed record PerfBenchmarkDetectionRules(
     decimal Margin,
     decimal CapAboveTarget,
     int RequiredRepeats,
-    IReadOnlyDictionary<string, IReadOnlyDictionary<string, decimal?>> InjectionFactors
+    IReadOnlyDictionary<string, IReadOnlyDictionary<string, decimal?>> InjectionFactors,
+    IReadOnlyList<string> QualifiedProviders
 );
 
 public sealed record PerfBenchmarkEnvironmentRules(
@@ -515,6 +517,26 @@ public static partial class PerfBenchmarkProfileLoader
                     factors[scenario],
                     profile.IsFrozenSafe() ? " once the profile is frozen (version 1.0.0 or later)" : null,
                     errors
+                );
+            }
+        }
+
+        if (detection.QualifiedProviders.Distinct().Count() != detection.QualifiedProviders.Count)
+        {
+            errors.Add("detection.qualifiedProviders must not list a provider twice.");
+        }
+
+        foreach (string provider in detection.QualifiedProviders)
+        {
+            if (!_providers.Contains(provider))
+            {
+                errors.Add($"detection.qualifiedProviders: unknown provider '{provider}'.");
+            }
+            else if (profile.Environment.QualifiedEnvironments.GetValueOrDefault(provider) is null)
+            {
+                errors.Add(
+                    $"detection.qualifiedProviders lists {provider}, which has no "
+                        + $"environment.qualifiedEnvironments.{provider}."
                 );
             }
         }

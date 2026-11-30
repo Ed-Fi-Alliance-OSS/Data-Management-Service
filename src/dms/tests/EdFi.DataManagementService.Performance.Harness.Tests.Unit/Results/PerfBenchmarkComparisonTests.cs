@@ -1318,6 +1318,56 @@ public class Given_A_Fingerprint_For_The_Other_Provider_Only
     }
 }
 
+/// <summary>
+/// A calibrated provider whose qualification set failed (SQL Server under profile 1.0.2): its
+/// reports say so, and the label changes neither the verdict nor the exit code.
+/// </summary>
+[TestFixture]
+public class Given_A_Frozen_Profile_With_An_Unqualified_Provider
+{
+    private static PerfBenchmarkComparisonResult CompareOn(string provider, string purpose, decimal ratio)
+    {
+        ComparisonBuilder builder = new() { Provider = provider, Purpose = purpose };
+        builder.Profile = ComparisonProfiles.FrozenFor(
+            builder,
+            profile => profile["detection"]!["qualifiedProviders"] = new JsonArray("postgresql")
+        );
+        builder.CandidateRatios[ComparisonBuilder.ZeroSmall] = [.. Enumerable.Repeat(ratio, builder.Pairs)];
+        return builder.Compare();
+    }
+
+    [Test]
+    public void It_labels_an_acceptable_candidate_unqualified()
+    {
+        PerfBenchmarkComparisonResult result = CompareOn("mssql", PerfBenchmarkComparison.Candidate, 1m);
+
+        result.ShouldBeValid();
+        result.Labels.Should().Contain(PerfBenchmarkComparisonResult.UnqualifiedLabel);
+        result.Labels.Should().NotContain(PerfBenchmarkComparisonResult.UncalibratedLabel);
+        result.Result.Should().Be(PerfBenchmarkComparisonResult.Acceptable);
+        result.ExitCode.Should().Be(0);
+    }
+
+    [Test]
+    public void It_keeps_the_suspected_regression_verdict_and_exit_code()
+    {
+        PerfBenchmarkComparisonResult result = CompareOn("mssql", PerfBenchmarkComparison.Candidate, 1.5m);
+
+        result.Labels.Should().Contain(PerfBenchmarkComparisonResult.UnqualifiedLabel);
+        result.Result.Should().Be(PerfBenchmarkComparisonResult.SuspectedRegression);
+        result.ExitCode.Should().Be(0);
+    }
+
+    [Test]
+    public void It_does_not_label_the_qualified_provider()
+    {
+        PerfBenchmarkComparisonResult result = CompareOn("postgresql", PerfBenchmarkComparison.Candidate, 1m);
+
+        result.ShouldBeValid();
+        result.Labels.Should().NotContain(PerfBenchmarkComparisonResult.UnqualifiedLabel);
+    }
+}
+
 [TestFixture]
 public class Given_A_Different_Environment
 {

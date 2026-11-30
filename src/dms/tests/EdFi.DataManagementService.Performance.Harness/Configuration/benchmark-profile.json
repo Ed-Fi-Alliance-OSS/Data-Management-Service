@@ -1,5 +1,5 @@
 {
-  "profileVersion": "1.0.1",
+  "profileVersion": "1.0.2",
   "workloadDefinitionVersion": "1.0.0",
   "supportedRange": {
     "floorCommit": "df7e23425beef2de46fa98b3b5b48578cb2d3692"
@@ -102,7 +102,10 @@
         "student-put-collection-update": 0.1653,
         "traditional-offset-deep/25": 0.20
       }
-    }
+    },
+    "qualifiedProviders": [
+      "postgresql"
+    ]
   },
   "environment": {
     "settleSeconds": 60,

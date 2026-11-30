@@ -20,7 +20,7 @@ internal static class ProfileTestValues
 
     /// <summary>
     /// The committed profile as it stood before qualification: version 0.3.0, a provisional
-    /// 10% threshold everywhere, and no fingerprint or factor. Tests of the comparison rules
+    /// 10% threshold everywhere, and no fingerprint, factor or qualified provider. Tests of the comparison rules
     /// start here, so they don't depend on the calibrated values.
     /// </summary>
     public static JsonObject Provisional()
@@ -44,6 +44,7 @@ internal static class ProfileTestValues
             profile["environment"]!["qualifiedEnvironments"]![provider] = null;
         }
 
+        profile["detection"]!["qualifiedProviders"] = new JsonArray();
         return profile;
     }
 
@@ -52,7 +53,7 @@ internal static class ProfileTestValues
 
     /// <summary>
     /// The committed profile frozen as task 9 would freeze it: version 1.0.0, a fingerprint
-    /// for each provider and every injection factor sized.
+    /// for each provider, every injection factor sized, and both providers qualified.
     /// </summary>
     public static JsonObject Frozen()
     {
@@ -70,6 +71,7 @@ internal static class ProfileTestValues
             }
         }
 
+        profile["detection"]!["qualifiedProviders"] = new JsonArray("postgresql", "mssql");
         return profile;
     }
 
@@ -203,6 +205,12 @@ public class Given_The_Committed_Benchmark_Profile
         _profile.Detection.Margin.Should().Be(0.05m);
         _profile.Detection.CapAboveTarget.Should().Be(0.05m);
         _profile.Detection.RequiredRepeats.Should().Be(3);
+    }
+
+    [Test]
+    public void It_qualifies_postgresql_only()
+    {
+        _profile.Detection.QualifiedProviders.Should().Equal("postgresql");
     }
 
     [Test]
@@ -553,6 +561,38 @@ public class Given_A_Frozen_Profile_Missing_A_Fingerprint : ProfileDefectFixture
 
     protected override void Corrupt(JsonObject profile) =>
         profile["environment"]!["qualifiedEnvironments"]!["mssql"] = null;
+}
+
+[TestFixture]
+public class Given_A_Profile_Qualifying_An_Unknown_Provider : ProfileDefectFixture
+{
+    protected override string ExpectedField => "detection.qualifiedProviders: unknown provider 'oracle'";
+
+    protected override JsonObject Start() => ProfileTestValues.Frozen();
+
+    protected override void Corrupt(JsonObject profile) =>
+        profile["detection"]!["qualifiedProviders"] = new JsonArray("postgresql", "oracle");
+}
+
+[TestFixture]
+public class Given_A_Profile_Qualifying_A_Provider_Twice : ProfileDefectFixture
+{
+    protected override string ExpectedField => "detection.qualifiedProviders must not list a provider twice";
+
+    protected override JsonObject Start() => ProfileTestValues.Frozen();
+
+    protected override void Corrupt(JsonObject profile) =>
+        profile["detection"]!["qualifiedProviders"] = new JsonArray("mssql", "mssql");
+}
+
+[TestFixture]
+public class Given_A_Profile_Qualifying_A_Provider_Without_A_Fingerprint : ProfileDefectFixture
+{
+    protected override string ExpectedField =>
+        "detection.qualifiedProviders lists mssql, which has no environment.qualifiedEnvironments.mssql";
+
+    protected override void Corrupt(JsonObject profile) =>
+        profile["detection"]!["qualifiedProviders"] = new JsonArray("mssql");
 }
 
 [TestFixture]

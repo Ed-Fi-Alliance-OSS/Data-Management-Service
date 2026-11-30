@@ -373,6 +373,7 @@ public sealed record PerfBenchmarkComparisonResult(
 
     public const string DemonstrationLabel = "demonstration";
     public const string UncalibratedLabel = "uncalibrated";
+    public const string UnqualifiedLabel = "unqualified";
     public const string SmokeLabel = "smoke";
 }
 
@@ -1257,7 +1258,10 @@ public static class PerfBenchmarkComparison
     /// Check 6: a provider with a qualified fingerprint must match it on every field; without
     /// one the result is labelled uncalibrated. Calibration and Sizing derive the replacement
     /// thresholds, fingerprint and factors after an environment change, so a mismatch only
-    /// labels them uncalibrated; they are diagnostics and never qualification evidence.
+    /// labels them uncalibrated; they are diagnostics and never qualification evidence. A
+    /// calibrated provider whose qualification set did not pass (absent from
+    /// <c>detection.qualifiedProviders</c>) is labelled unqualified: its warnings still use the
+    /// calibrated thresholds, but its detection sensitivity was not demonstrated.
     /// </summary>
     private static void CheckQualifiedEnvironment(
         IEnumerable<PerfBenchmarkSideEvidence> sides,
@@ -1299,6 +1303,14 @@ public static class PerfBenchmarkComparison
                         + $"qualifiedEnvironments.{provider} in {string.Join(", ", differing)}."
                 );
             }
+        }
+
+        if (
+            !profile.Detection.QualifiedProviders.Contains(provider)
+            && !labels.Contains(PerfBenchmarkComparisonResult.UncalibratedLabel)
+        )
+        {
+            labels.Add(PerfBenchmarkComparisonResult.UnqualifiedLabel);
         }
     }
 

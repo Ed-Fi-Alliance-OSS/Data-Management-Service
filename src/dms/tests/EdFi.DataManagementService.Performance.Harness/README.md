@@ -536,7 +536,7 @@ frozen fingerprint keeps the old settings until the calibration replaces it.
 | `2` | `invalid`: a failed or missing side, the wrong workload, failed operations, a violated rule, or an incompatible environment |
 
 A scenario is a **suspected regression** when the median of its per-pair
-`candidate p50 / baseline p50` ratios exceeds `1 + threshold`. Profile 1.0.0 carries each
+`candidate p50 / baseline p50` ratios exceeds `1 + threshold`. Profiles 1.0.0 and later carry each
 provider's calibrated per-scenario thresholds (see the qualification evidence); a provisional
 profile uses 10% everywhere. Each provider is compared only with its own baseline.
 
@@ -565,7 +565,11 @@ Build logs (`build-<commit12>.log`) stay in the results directory.
 - `comparison.json` (`benchmark-comparison 1.0.0`) carries:
   - the result, exit code, and purpose;
   - `evidence` (false for smoke) and `qualificationEligible`;
-  - labels: `demonstration` when injected, `uncalibrated`, `smoke`;
+  - labels: `demonstration` when injected, `uncalibrated`, `unqualified`, `smoke`.
+    `unqualified` marks a calibrated provider missing from `detection.qualifiedProviders`:
+    its warnings use the calibrated thresholds, but its qualification set did not pass, so its
+    detection sensitivity is the one recorded under the qualification evidence, not the
+    declared target. The label changes neither the result nor the exit code;
   - the run-plan profile hash, the invalid and not-eligible reasons, and the permitted
     differences;
   - every scenario's statistics, and the calibration, detection, or sizing block.
@@ -660,7 +664,9 @@ never evidence.
 **Frozen: profile 1.0.0**, 2026-11-27, after the commit-flush fix and the move of the
 demonstration read to `traditional-offset-deep/25` (both below); **1.0.1**, 2026-11-28,
 re-sized the SQL Server write factor after two failed `Detection` runs (see the qualification
-runs). It carries:
+runs); **1.0.2**, 2026-11-30, adds `detection.qualifiedProviders` (`postgresql` only), so SQL
+Server reports carry the `unqualified` label. 1.0.2 changes no threshold, fingerprint or
+factor, so the runs below stand. It carries:
 
 | | PostgreSQL | SQL Server |
 | --- | --- | --- |
@@ -712,6 +718,11 @@ to the injection moves between days on this host.
   of about 17–18% on the write and 20–21.5% on deep/25, not the declared +20% under the
   frozen rule. Its `BoundaryProbe` `20261128T145723Z` (factors × threshold / 0.20: write 0.0661,
   deep/25 0.05) observed write +6.7% against 8% and deep/25 +3.6% against 5%, neither flagged.
+- **The SQL Server result is accepted as this story's outcome** (2026-11-30). Its
+  demonstrated sensitivity above stands as recorded, and no further campaign runs on this host.
+  Lowering the band floor now would change a frozen rule after seeing the results. Every SQL
+  Server report carries the `unqualified` label, so a reader does not take its warnings as
+  proof that it detects the declared +20%.
 
 Rounds 1 to 4 below (profiles 0.1.0 to 0.3.0) did not qualify: three of the four provider and
 demonstration-scenario combinations stayed above the 13% threshold limit or never sized into
