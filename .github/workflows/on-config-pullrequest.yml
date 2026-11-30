@@ -378,9 +378,9 @@ jobs:
       - name: Build
         run: ./build-config.ps1 Build -Configuration ${{ env.CONFIGURATION }}
 
-      # The DmsProvisioning category needs psql, the shared staging volume and the template
-      # packages, and fails under GitHub Actions without them, so only
-      # run-dms-provisioning-integration-tests runs it.
+      # Provisioning fixtures require provider-specific tools, staging and template packages.
+      # The dedicated PostgreSQL, SQL Server and cross-engine provisioning jobs supply those
+      # inputs; this general integration job excludes the DmsProvisioning category.
       - name: Run Integration Tests
         if: success()
         run: ./build-config.ps1 IntegrationTest -Configuration ${{ env.CONFIGURATION }} -IntegrationTestFilter 'Category!=DmsProvisioning'

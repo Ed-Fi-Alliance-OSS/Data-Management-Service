@@ -195,7 +195,7 @@ bash "$CLASSIFIER"
         (Get-JobBlock 'config-ci-gate') | Should -Match "(?m)^      - $Job$"
     }
 
-    It 'runs the DmsProvisioning category only in its own lane' {
+    It 'runs the DmsProvisioning category only in dedicated provisioning lanes' {
         (Get-JobBlock 'run-integration-tests') | Should -Match "build-config\.ps1 IntegrationTest .*-IntegrationTestFilter 'Category!=DmsProvisioning'"
         $postgres = Get-JobBlock 'run-dms-provisioning-integration-tests'
         $mssql = Get-JobBlock 'run-dms-provisioning-integration-tests-mssql'

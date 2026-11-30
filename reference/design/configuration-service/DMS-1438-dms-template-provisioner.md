@@ -121,9 +121,13 @@ These were raised during review and accepted. They are reflected in the code and
 - **Real-package tests** sign the feed packages with an ephemeral key and a trust policy written for it,
   which is the operator path, not a bypass. Restore cancellation and timeout tests hold the restore at a
   point only the test releases, instead of racing a running restore.
-- **CI.** Job `run-dms-provisioning-integration-tests` runs category `DmsProvisioning` on both engines with
-  the four 8.1.0 feed packages pinned by SHA-256, and fails unless every test passed (a missing lane setting
-  fails under GitHub Actions instead of skipping). The regular integration job excludes the category.
+- **CI.** Jobs `run-dms-provisioning-integration-tests` (PostgreSQL) and
+  `run-dms-provisioning-integration-tests-mssql` (SQL Server) run category `DmsProvisioning`, excluding
+  `DmsProvisioningCrossEngine`. The PostgreSQL lane uses its SHA-256-pinned feed package pair; the SQL
+  Server lane uses native template packages built from the same ref. Job
+  `run-dms-provisioning-integration-tests-cross-engine` combines both providers' package pairs and runs
+  `DmsProvisioningCrossEngine`. Each dedicated job requires no failures or skips; missing inputs fail
+  under GitHub Actions. The regular integration job excludes `DmsProvisioning`.
 - **Separate identities.** `MssqlSeparateIdentityStagingTests` (category `DmsProvisioningSeparateIdentity`,
   outside CI) runs the staging rules with real, separate Linux identities through the recipe in
   RUNNING-LOCALLY.md. Its negative case changes the directory's group to one SQL Server is not in, rather
