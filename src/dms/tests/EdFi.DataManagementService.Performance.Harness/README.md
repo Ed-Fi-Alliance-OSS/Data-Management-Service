@@ -744,6 +744,19 @@ to the injection moves between days on this host.
   Server report carries the `unqualified` label, so a reader does not take its warnings as
   proof that it detects the declared +20%.
 
+**Validity checks tightened after these runs.** The runs above used the harness as of
+2026-11-28. Two of its validity checks were tightened on 2026-11-30:
+
+- **Paging.** Every item on a page is now compared with its fixture document. The runs above
+  checked every item's position and identity, but checked the hydrated collections only on
+  the first and last items.
+- **Storage.** A volume now counts as `volume` only by its backing (Docker's `local` driver
+  with no options), and a mount of another type nested inside the data directory records
+  `mixed`. The runs above recorded `volume` from the mount type alone.
+
+Both checks run outside the timed window, so they can fail a run but never change its
+timings. The retained runs were not repeated under the stricter checks.
+
 Rounds 1 to 4 below (profiles 0.1.0 to 0.3.0) did not qualify: three of the four provider and
 demonstration-scenario combinations stayed above the 13% threshold limit or never sized into
 the band. Until the freeze, comparisons were labelled `uncalibrated`, used the provisional 10%
