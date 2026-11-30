@@ -116,6 +116,8 @@ resource-extension base. If both projects define the same resource name, the ext
 to the core resource. When the name matches only a standalone extension-project resource,
 relational model building reports the unsupported base, including during SchemaTools `ddl emit`
 and `ddl provision`.
+When an extension has no matching core resource, API startup reports the same distinction
+between unsupported standalone bases and missing bases.
 
 ### Compute the effective schema hash
 

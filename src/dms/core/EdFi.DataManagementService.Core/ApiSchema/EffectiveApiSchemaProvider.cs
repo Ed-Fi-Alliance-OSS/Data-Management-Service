@@ -97,6 +97,10 @@ internal class EffectiveApiSchemaProvider : IEffectiveApiSchemaProvider
 
             foreach (JsonNode extension in apiSchemaNodes.ExtensionApiSchemaRootNodes)
             {
+                var extensionProjectName = extension
+                    .GetRequiredNode("projectSchema")
+                    .GetRequiredNode("projectName")
+                    .GetValue<string>();
                 List<JsonNode> resourceExtensions = extension
                     .SelectRequiredNodeFromPath("$.projectSchema.resourceSchemas", _logger)
                     .SelectNodesFromPropertyValues()
@@ -105,7 +109,13 @@ internal class EffectiveApiSchemaProvider : IEffectiveApiSchemaProvider
 
                 foreach (var nodeKey in nodeKeys)
                 {
-                    CopyResourceExtensionNodeToCore(resourceExtensions, coreResourceByName, nodeKey);
+                    CopyResourceExtensionNodeToCore(
+                        resourceExtensions,
+                        coreResourceByName,
+                        nodeKey,
+                        extensionProjectName,
+                        apiSchemaNodes.ExtensionApiSchemaRootNodes
+                    );
                 }
 
                 ApplyCommonExtensionOverrides(resourceExtensions, coreResourceByName);
@@ -165,13 +175,22 @@ internal class EffectiveApiSchemaProvider : IEffectiveApiSchemaProvider
     private void CopyResourceExtensionNodeToCore(
         List<JsonNode> extensionResources,
         Dictionary<string, JsonNode> coreResourceByName,
-        string nodeKey
+        string nodeKey,
+        string extensionProjectName,
+        JsonNode[] extensionSchemas
     )
     {
         foreach (JsonNode extensionResource in extensionResources)
         {
             var resourceName = extensionResource.GetRequiredNode("resourceName").GetValue<string>();
-            var coreResource = coreResourceByName[resourceName];
+            if (!coreResourceByName.TryGetValue(resourceName, out var coreResource))
+            {
+                throw CreateMissingExtensionBaseException(
+                    resourceName,
+                    extensionProjectName,
+                    extensionSchemas
+                );
+            }
 
             var sourceExtensionNode = extensionResource.SelectRequiredNodeFromPath(nodeKey, _logger);
             var targetCoreNode = coreResource.SelectRequiredNodeFromPath(nodeKey, _logger);
@@ -212,6 +231,57 @@ internal class EffectiveApiSchemaProvider : IEffectiveApiSchemaProvider
                     );
             }
         }
+    }
+
+    private static InvalidOperationException CreateMissingExtensionBaseException(
+        string resourceName,
+        string extensionProjectName,
+        JsonNode[] extensionSchemas
+    )
+    {
+        List<string> candidates = [];
+
+        foreach (var extensionSchema in extensionSchemas)
+        {
+            var projectSchema = extensionSchema.GetRequiredNode("projectSchema");
+            if (!projectSchema.GetRequiredNode("isExtensionProject").GetValue<bool>())
+            {
+                continue;
+            }
+
+            foreach (
+                var candidate in projectSchema
+                    .GetRequiredNode("resourceSchemas")
+                    .SelectNodesFromPropertyValues()
+            )
+            {
+                if (
+                    !candidate.GetRequiredNode("isResourceExtension").GetValue<bool>()
+                    && string.Equals(
+                        candidate.GetRequiredNode("resourceName").GetValue<string>(),
+                        resourceName,
+                        StringComparison.Ordinal
+                    )
+                )
+                {
+                    candidates.Add(
+                        $"{projectSchema.GetRequiredNode("projectName").GetValue<string>()}:{resourceName}"
+                    );
+                }
+            }
+        }
+
+        var resource = $"{extensionProjectName}:{resourceName}";
+        return candidates.Count > 0
+            ? new InvalidOperationException(
+                $"Resource extension '{resource}' matches standalone extension-project resources: "
+                    + $"{string.Join(", ", candidates.OrderBy(name => name, StringComparer.Ordinal))}. "
+                    + "Standalone extension-project resources are unsupported as resource-extension bases. "
+                    + "Select a core resource as the base."
+            )
+            : new InvalidOperationException(
+                $"Resource extension '{resource}' did not match a concrete base resource."
+            );
     }
 
     /// <summary>

@@ -649,7 +649,7 @@ public class Given_Extension_Table_Derivation_Without_An_Eligible_Base
             .ThrowExactly<InvalidOperationException>()
             .Which.Message.Should()
             .Be(
-                "Resource extension 'TPDM:School' matches the name of a standalone resource from an extension project. "
+                "Resource extension 'TPDM:School' matches standalone extension-project resources: Homograph:School. "
                     + "Standalone extension-project resources are unsupported as resource-extension bases. "
                     + "Select a core resource as the base."
             );

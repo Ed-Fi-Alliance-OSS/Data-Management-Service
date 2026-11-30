@@ -42,12 +42,12 @@ internal static class SetPassHelpers
     /// </summary>
     /// <param name="context">The shared set-level builder context.</param>
     /// <param name="entryFactory">Factory for lookup entries.</param>
-    /// <param name="excludedStandaloneResourceNames">Optional ordinal set that receives the names of excluded standalone resources.</param>
+    /// <param name="excludedStandaloneResources">Optional set that receives the qualified names of excluded standalone resources.</param>
     /// <returns>The lookup keyed by bare resource name.</returns>
     internal static Dictionary<string, List<TEntry>> BuildExtensionBaseResourceLookup<TEntry>(
         RelationalModelSetBuilderContext context,
         Func<int, ConcreteResourceModel, TEntry> entryFactory,
-        ISet<string>? excludedStandaloneResourceNames = null
+        ISet<QualifiedResourceName>? excludedStandaloneResources = null
     )
     {
         var standaloneExtensionResources = context
@@ -72,7 +72,7 @@ internal static class SetPassHelpers
 
             if (standaloneExtensionResources.Contains(resource))
             {
-                excludedStandaloneResourceNames?.Add(resource.ResourceName);
+                excludedStandaloneResources?.Add(resource);
                 continue;
             }
 

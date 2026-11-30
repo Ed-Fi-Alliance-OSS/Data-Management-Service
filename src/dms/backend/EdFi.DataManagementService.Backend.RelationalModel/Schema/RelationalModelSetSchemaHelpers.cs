@@ -643,22 +643,32 @@ internal static class RelationalModelSetSchemaHelpers
     /// <param name="resource">The resource identifier for diagnostics.</param>
     /// <param name="baseResourcesByName">The lookup of base resources keyed by resource name.</param>
     /// <param name="entryResourceSelector">Selector for the resource identifier on each entry.</param>
-    /// <param name="excludedStandaloneResourceNames">Optional ordinal resource names excluded from the eligible lookup.</param>
+    /// <param name="excludedStandaloneResources">Optional qualified resource names excluded from the eligible lookup.</param>
     /// <returns>The matching base resource entry.</returns>
     internal static TEntry ResolveBaseResourceForExtension<TEntry>(
         string resourceName,
         QualifiedResourceName resource,
         IReadOnlyDictionary<string, List<TEntry>> baseResourcesByName,
         Func<TEntry, QualifiedResourceName> entryResourceSelector,
-        IReadOnlySet<string>? excludedStandaloneResourceNames = null
+        IReadOnlySet<QualifiedResourceName>? excludedStandaloneResources = null
     )
     {
         if (!baseResourcesByName.TryGetValue(resourceName, out var baseEntries))
         {
-            if (excludedStandaloneResourceNames?.Contains(resourceName) is true)
+            var standaloneCandidates =
+                excludedStandaloneResources
+                    ?.Where(candidate =>
+                        string.Equals(candidate.ResourceName, resourceName, StringComparison.Ordinal)
+                    )
+                    .Select(FormatResource)
+                    .OrderBy(name => name, StringComparer.Ordinal)
+                    .ToArray()
+                ?? [];
+
+            if (standaloneCandidates.Length > 0)
             {
                 throw new InvalidOperationException(
-                    $"Resource extension '{FormatResource(resource)}' matches the name of a standalone resource from an extension project. "
+                    $"Resource extension '{FormatResource(resource)}' matches standalone extension-project resources: {string.Join(", ", standaloneCandidates)}. "
                         + "Standalone extension-project resources are unsupported as resource-extension bases. "
                         + "Select a core resource as the base."
                 );

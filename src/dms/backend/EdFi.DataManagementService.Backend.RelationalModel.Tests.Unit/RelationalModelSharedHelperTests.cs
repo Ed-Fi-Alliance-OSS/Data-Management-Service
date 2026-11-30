@@ -365,7 +365,10 @@ public class Given_Relational_Model_Shared_Helpers
                 new QualifiedResourceName("Alpha", "School"),
             ],
         };
-        IReadOnlySet<string> excludedNames = new HashSet<string>(StringComparer.Ordinal) { "School" };
+        IReadOnlySet<QualifiedResourceName> excludedResources = new HashSet<QualifiedResourceName>
+        {
+            new("Homograph", "School"),
+        };
 
         Action act = () =>
             RelationalModelSetSchemaHelpers.ResolveBaseResourceForExtension(
@@ -373,7 +376,7 @@ public class Given_Relational_Model_Shared_Helpers
                 resource,
                 baseResourcesByName,
                 static entry => entry,
-                excludedNames
+                excludedResources
             );
 
         act.Should()
@@ -381,6 +384,36 @@ public class Given_Relational_Model_Shared_Helpers
             .Which.Message.Should()
             .Be(
                 "Resource extension 'Sample:School' matched multiple concrete resources: Alpha:School, Zeta:School."
+            );
+    }
+
+    [Test]
+    public void It_should_report_sorted_qualified_standalone_base_candidates()
+    {
+        Dictionary<string, List<QualifiedResourceName>> baseResourcesByName = new(StringComparer.Ordinal);
+        IReadOnlySet<QualifiedResourceName> excludedResources = new HashSet<QualifiedResourceName>
+        {
+            new("Zeta", "School"),
+            new("Alpha", "School"),
+            new("Other", "SchooL"),
+        };
+
+        Action act = () =>
+            RelationalModelSetSchemaHelpers.ResolveBaseResourceForExtension(
+                "School",
+                new QualifiedResourceName("Sample", "School"),
+                baseResourcesByName,
+                static entry => entry,
+                excludedResources
+            );
+
+        act.Should()
+            .ThrowExactly<InvalidOperationException>()
+            .Which.Message.Should()
+            .Be(
+                "Resource extension 'Sample:School' matches standalone extension-project resources: Alpha:School, Zeta:School. "
+                    + "Standalone extension-project resources are unsupported as resource-extension bases. "
+                    + "Select a core resource as the base."
             );
     }
 
