@@ -262,6 +262,19 @@ public class Given_A_Page_Missing_Hydrated_Collections
     }
 
     [Test]
+    public void It_rejects_an_interior_item_of_a_large_page_without_other_names()
+    {
+        PerfExecutedCell deep = new(PerfScenarios.TraditionalOffsetDeep, 500, ReadPageSamples.DeepOffset);
+        JsonArray page = ReadPageSamples.Page(ReadPageSamples.DeepOffset, 500);
+        page[250]!.AsObject().Remove("otherNames");
+
+        Action verify = () =>
+            PerfBenchmarkReadObserver.VerifyPage(deep, 0, HttpStatusCode.OK, page.ToJsonString());
+
+        verify.Should().Throw<PerfObservationException>().WithMessage("*item 250 otherNames*");
+    }
+
+    [Test]
     public void It_rejects_a_missing_birth_sex_descriptor()
     {
         VerifyWith(page => page[0]!.AsObject().Remove("birthSexDescriptor"))

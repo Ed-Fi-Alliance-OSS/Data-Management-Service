@@ -37,8 +37,8 @@ public interface IPerfReadObserver
 /// <summary>
 /// The benchmark side's read observer. It keeps attempted and completed counts per cell,
 /// warmup and measured apart, so they survive any exception; it checks that every page
-/// holds exactly the expected students in order and that the first and last items carry the
-/// fixture's hydrated collections; and it records each cell's measured window.
+/// holds exactly the expected students in order and that every item carries the fixture's
+/// hydrated collections; and it records each cell's measured window.
 /// </summary>
 public sealed class PerfBenchmarkReadObserver : IPerfReadObserver
 {
@@ -128,8 +128,8 @@ public sealed class PerfBenchmarkReadObserver : IPerfReadObserver
 
     /// <summary>
     /// Item <c>i</c> must be the student at ordinal <c>offset + i + 1</c>, by document id
-    /// and by studentUniqueId, and the first and last items must carry the fixture's
-    /// hydrated collections. A page of the right size holding the wrong students fails.
+    /// and by studentUniqueId, and must carry the fixture's hydrated collections. A page of
+    /// the right size holding the wrong students, or skipping any item's hydration, fails.
     /// </summary>
     public static void VerifyPage(PerfExecutedCell cell, int iteration, HttpStatusCode status, string body)
     {
@@ -174,10 +174,9 @@ public sealed class PerfBenchmarkReadObserver : IPerfReadObserver
                         + $"{Text(item?["studentUniqueId"])} ({Text(item?["id"])})."
                 );
             }
-        }
 
-        VerifyHydrated(at, 0, items[0]!, cell.Offset + 1);
-        VerifyHydrated(at, items.Count - 1, items[^1]!, cell.Offset + items.Count);
+            VerifyHydrated(at, index, item!, ordinal);
+        }
     }
 
     private static void VerifyHydrated(string at, int index, JsonNode item, long ordinal)
