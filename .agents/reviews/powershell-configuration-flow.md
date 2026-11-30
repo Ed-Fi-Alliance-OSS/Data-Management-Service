@@ -47,9 +47,11 @@ $ast.FindAll({ param($n) $n -is "$L.CommandAst" -and $n.GetCommandName() -like $
         Named  = @($_.CommandElements | Where-Object { $_ -is "$L.CommandParameterAst" } | ForEach-Object ParameterName) -join ','
         Splats = @($_.CommandElements | Where-Object { $_ -is "$L.VariableExpressionAst" -and $_.Splatted } | ForEach-Object { $_.VariablePath.UserPath }) -join ','
     } } | Format-List
-# Declared parameters and their defaults; credential-like defaults are withheld.
+# Declared parameters and their defaults. Credential-named parameters are withheld, and
+# credential-shaped fields inside any other default (for example Password=...) are masked.
 $ast.ParamBlock.Parameters | ForEach-Object {
-    $default = if ($_.Name.VariablePath.UserPath -match '(?i)password|secret|token|credential|key$') { '<withheld>' } else { $_.DefaultValue }
+    $default = if ($_.Name.VariablePath.UserPath -match '(?i)pass|pwd|secret|token|credential|key$') { '<withheld>' }
+        else { [string]$_.DefaultValue -replace '(?i)\b(password|pwd|secret|token|[a-z]*key)\s*=\s*[^;''"]*', '$1=<withheld>' }
     '{0} = {1}' -f $_.Name, $default }
 # Every assignment to a variable, and the key set of each hashtable it can hold (one set per branch).
 $ast.FindAll({ param($n) $n -is "$L.AssignmentStatementAst" -and $n.Left.Extent.Text -eq $variable }, $true) |
