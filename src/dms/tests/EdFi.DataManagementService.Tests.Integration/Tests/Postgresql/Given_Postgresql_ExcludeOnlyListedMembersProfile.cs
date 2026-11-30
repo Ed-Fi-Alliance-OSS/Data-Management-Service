@@ -57,8 +57,8 @@ public sealed class Given_Postgresql_ExcludeOnlyListedMembersProfile : Postgresq
         );
 
     [Test]
-    public Task It_creates_a_resource_whose_listed_object_carries_its_identity() =>
-        ExcludeOnlyListedMembersProfileScenario.It_creates_a_resource_whose_listed_object_carries_its_identity(
+    public Task It_rejects_a_profile_whose_listed_object_carries_the_identity() =>
+        ExcludeOnlyListedMembersProfileScenario.It_rejects_a_profile_whose_listed_object_carries_the_identity(
             Harness
         );
 
@@ -141,12 +141,6 @@ public sealed class Given_Postgresql_ExcludeOnlyListedMembersProfile : Postgresq
     [Test]
     public Task It_refuses_a_create_whose_IncludeOnly_rule_lists_a_required_collection_as_an_object() =>
         ExcludeOnlyListedMembersProfileScenario.It_refuses_a_create_whose_IncludeOnly_rule_lists_a_required_collection_as_an_object(
-            Harness
-        );
-
-    [Test]
-    public Task It_refuses_a_put_whose_profile_lists_an_unknown_collection() =>
-        ExcludeOnlyListedMembersProfileScenario.It_refuses_a_put_whose_profile_lists_an_unknown_collection(
             Harness
         );
 

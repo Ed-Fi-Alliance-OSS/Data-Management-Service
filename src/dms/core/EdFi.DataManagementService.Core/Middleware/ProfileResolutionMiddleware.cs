@@ -46,44 +46,25 @@ internal class ProfileResolutionMiddleware(
             );
 
             requestInfo.FrontendResponse = CreateProfileError(
-                statusCode: 400,
-                errorType: "urn:ed-fi:api:profile:invalid-profile-usage",
-                title: "Invalid Profile Usage",
-                detail: "The request construction was invalid with respect to usage of a data policy.",
-                errors: [parseResult.ErrorMessage ?? "Invalid profile header format."],
-                traceId: requestInfo.FrontendRequest.TraceId
-            );
-            return;
-        }
-
-        // Get application context to find ApplicationId
-        var applicationContextProvider =
-            requestInfo.ScopedServiceProvider.GetRequiredService<IApplicationContextProvider>();
-        ApplicationContextResult applicationContextResult =
-            await applicationContextProvider.GetApplicationByClientIdAsync(
-                requestInfo.ClientAuthorizations.ClientId,
-                requestInfo.FrontendRequest.Tenant,
-                requestInfo.RequestCancellationToken
-            );
-
-        if (applicationContextResult is not ApplicationContextResult.Success success)
-        {
-            logger.LogWarning(
-                "Application context could not be resolved for client during profile resolution - {TraceId}",
-                requestInfo.FrontendRequest.TraceId.Value
-            );
-
-            // Fail closed: profile resolution requires application context, whether the client named a
-            // profile explicitly or has profiles assigned for implicit selection.
-            requestInfo.FrontendResponse = ApplicationContextFailureResponseFactory.Create(
-                applicationContextResult,
+                new ProfileResolutionError(
+                    StatusCode: 400,
+                    ErrorType: "urn:ed-fi:api:profile:invalid-profile-usage",
+                    Title: "Invalid Profile Usage",
+                    Detail: "The request construction was invalid with respect to usage of a data policy.",
+                    Errors: [parseResult.ErrorMessage ?? "Invalid profile header format."]
+                ),
                 requestInfo.FrontendRequest.TraceId
             );
             return;
         }
 
-        ApplicationContext appContext = success.ApplicationContext;
-        requestInfo.ApplicationContext = appContext;
+        // Fail closed: profile resolution requires application context, whether the client named a
+        // profile explicitly or has profiles assigned for implicit selection.
+        ApplicationContext? appContext = await ResolveApplicationContextAsync(requestInfo, logger);
+        if (appContext is null)
+        {
+            return;
+        }
 
         // Get tenant ID if multi-tenancy is enabled
         string? tenantId = requestInfo.FrontendRequest.Tenant;
@@ -108,14 +89,9 @@ internal class ProfileResolutionMiddleware(
                 requestInfo.FrontendRequest.TraceId.Value
             );
 
-            ProfileResolutionError error = resolutionResult.Error!;
             requestInfo.FrontendResponse = CreateProfileError(
-                statusCode: error.StatusCode,
-                errorType: error.ErrorType,
-                title: error.Title,
-                detail: error.Detail,
-                errors: error.Errors,
-                traceId: requestInfo.FrontendRequest.TraceId
+                resolutionResult.Error!,
+                requestInfo.FrontendRequest.TraceId
             );
             return;
         }
@@ -161,27 +137,59 @@ internal class ProfileResolutionMiddleware(
         return requestInfo.FrontendRequest.Headers.TryGetValue(headerName, out var value) ? value : null;
     }
 
-    private static FrontendResponse CreateProfileError(
-        int statusCode,
-        string errorType,
-        string title,
-        string detail,
-        string[] errors,
-        TraceId traceId
+    /// <summary>
+    /// Resolves the client's application context and stores it on the request. When it cannot be
+    /// resolved, sets the failure response and returns null, so the caller fails closed.
+    /// </summary>
+    internal static async Task<ApplicationContext?> ResolveApplicationContextAsync(
+        RequestInfo requestInfo,
+        ILogger logger
     )
+    {
+        var applicationContextProvider =
+            requestInfo.ScopedServiceProvider.GetRequiredService<IApplicationContextProvider>();
+        ApplicationContextResult applicationContextResult =
+            await applicationContextProvider.GetApplicationByClientIdAsync(
+                requestInfo.ClientAuthorizations.ClientId,
+                requestInfo.FrontendRequest.Tenant,
+                requestInfo.RequestCancellationToken
+            );
+
+        if (applicationContextResult is not ApplicationContextResult.Success success)
+        {
+            logger.LogWarning(
+                "Application context could not be resolved for client during profile resolution - {TraceId}",
+                requestInfo.FrontendRequest.TraceId.Value
+            );
+
+            requestInfo.FrontendResponse = ApplicationContextFailureResponseFactory.Create(
+                applicationContextResult,
+                requestInfo.FrontendRequest.TraceId
+            );
+            return null;
+        }
+
+        requestInfo.ApplicationContext = success.ApplicationContext;
+        return success.ApplicationContext;
+    }
+
+    /// <summary>
+    /// Builds the problem-details response for a profile resolution failure.
+    /// </summary>
+    internal static FrontendResponse CreateProfileError(ProfileResolutionError error, TraceId traceId)
     {
         JsonObject responseBody = new()
         {
-            ["detail"] = detail,
-            ["type"] = errorType,
-            ["title"] = title,
-            ["status"] = statusCode,
+            ["detail"] = error.Detail,
+            ["type"] = error.ErrorType,
+            ["title"] = error.Title,
+            ["status"] = error.StatusCode,
             ["correlationId"] = traceId.Value,
-            ["errors"] = JsonSerializer.SerializeToNode(errors, UtilityService.SerializerOptions),
+            ["errors"] = JsonSerializer.SerializeToNode(error.Errors, UtilityService.SerializerOptions),
         };
 
         return new FrontendResponse(
-            StatusCode: statusCode,
+            StatusCode: error.StatusCode,
             Body: responseBody,
             Headers: [],
             ContentType: "application/problem+json"

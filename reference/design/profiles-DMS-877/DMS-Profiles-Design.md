@@ -948,15 +948,11 @@ listed object is excluded in full, whatever its own `memberSelection` and child
 elements: a GET leaves it out, a PUT or a POST that updates keeps it as stored,
 including any reference inside it, even when the request omits it, and a POST
 that creates a resource is refused with `data-policy-enforced` when the object
-is required. One exception applies: an object that carries the resource's
-identity, such as `schoolReference` on a StudentSchoolAssociation, is not
-excluded, because a write cannot omit the resource's identity. Reads and writes
-treat it differently:
-
-- A write applies the object's own rule to its members, and still keeps every
-  identity member the rule leaves out (5.4).
-- A GET returns the whole object, as it returns every root identity member,
-  before any rule is evaluated; the object's own rule does not filter it.
+is required. An object that carries the resource's identity, such as
+`schoolReference` on a StudentSchoolAssociation, cannot be listed: as in the
+ODS/API, listing it excludes an identity member, so the profile is rejected when
+it loads and a request that names it answers 406 (8.1,
+[Profile-Validation-Rules.md](./Profile-Validation-Rules.md)).
 
 Under an `IncludeOnly` or `IncludeAll` parent, the object is visible and its
 own mode filters its members:
@@ -1136,9 +1132,32 @@ invalid or misconfigured profiles gracefully at runtime. This could occur due to
 When DMS encounters an invalid profile, it should return an appropriate error
 response (see 8.2) rather than throwing an unhandled exception.
 
+A profile whose definition fails to parse, or fails validation against the API
+schema (see Profile-Validation-Rules.md), is rejected when DMS loads the
+profile catalog. As in the ODS/API, DMS logs the errors and keeps the profile
+out of discovery, OpenAPI and profile selection, but remembers that it exists.
+Rejected and unknown profiles are then answered differently:
+
+- A request that names a rejected profile in its `Accept` or `Content-Type`
+  header answers 406 for every method, saying the profile is configured but
+  invalid. A name the catalog does not list answers 406 for GET and 415 for
+  POST/PUT, saying the profile is not supported by this host.
+- Every resource request from a client that has a rejected profile assigned
+  answers 406, whatever the resource, method or profile header, saying the
+  assigned profile is configured but invalid. This takes precedence over
+  profile selection, including a valid profile named in the header; a
+  malformed profile header is still answered 400 first. The ODS/API also
+  refuses these requests, but through an unhandled exception that answers 500;
+  DMS answers 406 instead. DELETE and Change Query requests, which apply no
+  profile, check only for this.
+- A profile CMS lists but answers 404 for is absent, not rejected, and an
+  assigned profile id the catalog does not list is still dropped.
+
 ### 8.2 Error Response Matrix
 
-The following error responses match the ODS/API implementation:
+The following error responses match the ODS/API implementation, except that a
+client with an invalid profile assigned is answered 406 where the ODS/API
+fails with an unhandled 500:
 
 | Scenario | HTTP | Error Type |
 |----------|------|------------|
@@ -1150,7 +1169,8 @@ The following error responses match the ODS/API implementation:
 | Profile doesn't cover the requested resource | 400 | `profile:invalid-profile-usage` |
 | Profile doesn't exist (GET) | 406 | `profile:invalid-profile-usage` |
 | Profile doesn't exist (POST/PUT) | 415 | `profile:invalid-profile-usage` |
-| Profile is misconfigured/invalid | 406 | `profile:invalid-profile-usage` |
+| Profile named in the header is misconfigured/invalid (any method) | 406 | `profile:invalid-profile-usage` |
+| Client has a misconfigured/invalid profile assigned (any resource request) | 406 | `profile:invalid-profile-usage` |
 | Resource not available for usage type in profile | 405 | `profile:method-usage` |
 | Multiple profiles assigned, none specified | 403 | `security:data-policy:incorrect-usage` |
 | Client not authorized for specified profile | 403 | `security:data-policy:incorrect-usage` |
@@ -1161,8 +1181,8 @@ The following error responses match the ODS/API implementation:
 **Note:** All error types use the `urn:ed-fi:api:` prefix.
 
 **Note:** The 503 row applies to resource requests, token info, and the profile
-metadata endpoints. Existing missing/invalid-profile 406/415 behavior remains
-unchanged; dependency-fetch failures return 503.
+metadata endpoints. A failed fetch of profile data from the Configuration
+Service answers 503 rather than any of the profile answers above.
 
 ### 8.3 Error Response Format
 
@@ -1242,6 +1262,39 @@ For readable content-type with POST/PUT:
     "correlationId": "abc-123-def",
     "errors": [
         "The profile specified by the content type in the 'Accept' header is not supported by this host."
+    ]
+}
+```
+
+#### Profile Configured but Invalid (406)
+
+A header that names a rejected profile, for any method (`Content-Type` for
+POST/PUT):
+
+```json
+{
+    "detail": "The request construction was invalid with respect to usage of a data policy.",
+    "type": "urn:ed-fi:api:profile:invalid-profile-usage",
+    "title": "Invalid Profile Usage",
+    "status": 406,
+    "correlationId": "abc-123-def",
+    "errors": [
+        "The profile specified by the content type in the 'Accept' header is configured but invalid."
+    ]
+}
+```
+
+A request from a client that has a rejected profile assigned:
+
+```json
+{
+    "detail": "The request construction was invalid with respect to usage of a data policy.",
+    "type": "urn:ed-fi:api:profile:invalid-profile-usage",
+    "title": "Invalid Profile Usage",
+    "status": 406,
+    "correlationId": "abc-123-def",
+    "errors": [
+        "A profile assigned to the API client is configured but invalid."
     ]
 }
 ```
@@ -1446,6 +1499,13 @@ profile still means that profile is absent. A 404 for the application is a
 failure, not "no profiles assigned": the application id comes from the
 client's resolved application context, so the 404 means DMS and the
 Configuration Service disagree.
+
+**Assignments and the catalog:** An application's assigned profile ids and the
+profile catalog are cached separately and expire independently. The ids are
+correlated with the current catalog on each request, so an assigned profile
+that a refreshed catalog rejects refuses the client at once, and one the
+catalog repairs is applied again, without waiting for the assignments to
+expire.
 
 ---
 

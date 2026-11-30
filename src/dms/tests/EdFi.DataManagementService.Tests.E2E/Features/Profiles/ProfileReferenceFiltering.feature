@@ -218,9 +218,9 @@ Feature: Profile Reference Filtering
                       ]
                   }
                   """
-            Then the profile response status is 415
+            Then the profile response status is 406
              And the response body should have error type "urn:ed-fi:api:profile:invalid-profile-usage"
-             And the response body should have error message "is not supported by this host"
+             And the response body should have error message "A profile assigned to the API client is configured but invalid"
 
         @e2e-ci-shard-3
         Scenario: 04 ExcludeOnly reference write profile excludes configured reference members

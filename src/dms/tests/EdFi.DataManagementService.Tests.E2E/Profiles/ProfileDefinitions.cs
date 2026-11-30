@@ -609,13 +609,13 @@ public static class ProfileDefinitions
         """;
 
     /// <summary>
-    /// Warning profile: ExcludeOnly excludes an identity member (schoolId).
-    /// Expected behavior: Profile loads with warning, returns 200, keeps schoolId in response (identity cannot be excluded).
+    /// Invalid profile: ExcludeOnly excludes an identity member (schoolId).
+    /// Expected behavior: Profile loading fails with error, returns 406 when used.
     /// </summary>
-    public const string WarningExcludeIdentityName = "E2E-Warning-ExcludeIdentity";
+    public const string InvalidExcludeIdentityName = "E2E-Invalid-ExcludeIdentity";
 
-    public const string WarningExcludeIdentityXml = """
-        <Profile name="E2E-Warning-ExcludeIdentity">
+    public const string InvalidExcludeIdentityXml = """
+        <Profile name="E2E-Invalid-ExcludeIdentity">
             <Resource name="School">
                 <ReadContentType memberSelection="ExcludeOnly">
                     <Property name="schoolId"/>
@@ -670,6 +670,23 @@ public static class ProfileDefinitions
                     <Property name="charterApprovalSchoolYearTypeReference"/>
                 </ReadContentType>
                 <WriteContentType memberSelection="IncludeAll"/>
+            </Resource>
+        </Profile>
+        """;
+
+    /// <summary>
+    /// Invalid profile: a write-only ExcludeOnly rule names a collection School does not have (the
+    /// DMS-1703 reproduction). Expected behavior: Profile loading fails with error, and GET, PUT and
+    /// POST naming it, or any request from a client assigned it, return 406 rather than 405 or 500.
+    /// </summary>
+    public const string InvalidExcludeOnlyUnknownCollectionName = "E2E-Invalid-ExcludeOnly-UnknownCollection";
+
+    public const string InvalidExcludeOnlyUnknownCollectionXml = """
+        <Profile name="E2E-Invalid-ExcludeOnly-UnknownCollection">
+            <Resource name="School">
+                <WriteContentType memberSelection="ExcludeOnly">
+                    <Collection name="NoSuchCollection" memberSelection="IncludeAll"/>
+                </WriteContentType>
             </Resource>
         </Profile>
         """;
@@ -734,14 +751,20 @@ public static class ProfileDefinitions
                 (InvalidIncludeOnlyObjectName, InvalidIncludeOnlyObjectXml),
                 (InvalidIncludeOnlyCollectionName, InvalidIncludeOnlyCollectionXml),
                 (InvalidExtensionPropertyName, InvalidExtensionPropertyXml),
-                (WarningExcludeIdentityName, WarningExcludeIdentityXml),
+                (InvalidExcludeIdentityName, InvalidExcludeIdentityXml),
                 (InvalidNestedCollectionPropertyName, InvalidNestedCollectionPropertyXml),
+                (InvalidExcludeOnlyUnknownCollectionName, InvalidExcludeOnlyUnknownCollectionXml),
                 // Nested collection-scoped reference: link must survive on classPeriods[*].classPeriodReference
                 (BellScheduleClassPeriodsIncludeOnlyName, BellScheduleClassPeriodsIncludeOnlyXml),
                 // Root-level IncludeOnly read profile for School (lower-camel; PascalCase counterpart in Profiles.xml fails to load)
                 (SchoolReferencesIncludeOnlyReadName, SchoolReferencesIncludeOnlyReadXml),
             ],
-            ProfileXmlFileLoader.LoadProfiles("Profiles/TestXmls/Profiles.xml")
+            // The invalid XML-file profiles are created up front as well, so the profile catalog DMS
+            // caches for the run lists them as rejected rather than missing them.
+            [
+                .. ProfileXmlFileLoader.LoadProfiles("Profiles/TestXmls/Profiles.xml"),
+                .. ProfileXmlFileLoader.LoadProfiles("Profiles/TestXmls/InvalidProfiles.xml"),
+            ]
         );
 
     private static IReadOnlyList<(string Name, string Xml)> DeduplicateByName(

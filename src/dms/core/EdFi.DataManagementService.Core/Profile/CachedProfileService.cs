@@ -15,11 +15,15 @@ using Microsoft.Extensions.Logging;
 namespace EdFi.DataManagementService.Core.Profile;
 
 /// <summary>
-/// Cached data for an application's profiles.
-/// An empty instance (no profiles) is cached to distinguish "no profiles assigned"
-/// from "not yet cached".
+/// An application's profile assignments, correlated with the current profile catalog.
+/// <see cref="ProfilesById"/> holds the assigned profiles that loaded, and
+/// <see cref="RejectedProfileNames"/> the assigned profiles the catalog rejected as invalid.
+/// An assigned id the catalog does not list is in neither.
 /// </summary>
-internal sealed record CachedApplicationProfiles(IReadOnlyDictionary<long, string> ProfilesById)
+internal sealed record CachedApplicationProfiles(
+    IReadOnlyDictionary<long, string> ProfilesById,
+    IReadOnlyList<string>? RejectedProfileNames = null
+)
 {
     /// <summary>
     /// Represents an application with no profiles assigned.
@@ -27,9 +31,14 @@ internal sealed record CachedApplicationProfiles(IReadOnlyDictionary<long, strin
     public static CachedApplicationProfiles Empty { get; } = new(new Dictionary<long, string>());
 
     /// <summary>
-    /// Returns true if no profiles are assigned to this application.
+    /// Returns true if no usable profiles are assigned to this application.
     /// </summary>
     public bool IsEmpty => ProfilesById.Count == 0;
+
+    /// <summary>
+    /// Returns true if a profile assigned to this application failed to load.
+    /// </summary>
+    public bool HasRejectedProfiles => RejectedProfileNames is { Count: > 0 };
 
     public bool Contains(long profileId) => ProfilesById.ContainsKey(profileId);
 
@@ -39,15 +48,40 @@ internal sealed record CachedApplicationProfiles(IReadOnlyDictionary<long, strin
 }
 
 /// <summary>
+/// The raw profile ids CMS assigns to an application, cached apart from the catalog. They are
+/// correlated with the catalog on each use, because the two entries expire independently.
+/// </summary>
+internal sealed record CachedApplicationProfileIds(IReadOnlyList<long> ProfileIds);
+
+/// <summary>
 /// Cached profile store containing all profiles for a tenant.
 /// Provides O(1) lookup by profile name and by id-to-name mapping.
 /// </summary>
+/// <param name="DefinitionsByName">The profiles that loaded, by name.</param>
+/// <param name="NameById">The names of the profiles that loaded, by CMS id.</param>
+/// <param name="RejectedNameById">
+/// The CMS names of the profiles that failed parsing or schema validation, by CMS id. They are
+/// kept out of <paramref name="DefinitionsByName"/>, so discovery, OpenAPI and profile selection
+/// never see them; they are kept here so a request that names or is assigned one is refused as
+/// invalid rather than treated as unknown.
+/// </param>
 internal sealed record CachedProfileStore(
     IReadOnlyDictionary<string, ProfileDefinition> DefinitionsByName,
-    IReadOnlyDictionary<long, string> NameById
+    IReadOnlyDictionary<long, string> NameById,
+    IReadOnlyDictionary<long, string>? RejectedNameById = null
 )
 {
     public IEnumerable<string> ProfileNames => DefinitionsByName.Keys;
+
+    /// <summary>
+    /// Whether a profile with this name (case-insensitive) is in the catalog but failed to load.
+    /// The comparison is explicit because a dictionary's comparer does not survive the cache.
+    /// </summary>
+    public bool IsRejected(string name) =>
+        RejectedNameById is not null
+        && RejectedNameById.Values.Any(rejectedName =>
+            rejectedName.Equals(name, StringComparison.OrdinalIgnoreCase)
+        );
 
     public bool TryGetByName(string name, out ProfileDefinition? definition)
     {
@@ -104,7 +138,7 @@ internal class CachedProfileService(
     ILogger<CachedProfileService> logger
 ) : IProfileService
 {
-    private const string ApplicationProfilesCacheKeyPrefix = "ApplicationProfiles";
+    private const string ApplicationProfilesCacheKeyPrefix = "ApplicationProfileIds";
     private const string ProfileCatalogCacheKeyPrefix = "ProfileCatalog";
     private const string ProfileOpenApiCacheKeyPrefix = "ProfileOpenApi";
 
@@ -143,19 +177,40 @@ internal class CachedProfileService(
         string? tenantId
     )
     {
-        // Get cached profiles for this application
-        CachedApplicationProfiles cachedProfiles = await GetOrFetchApplicationProfilesAsync(
+        CachedApplicationProfileIds assignedIds = await GetOrFetchApplicationProfileIdsAsync(
             applicationId,
             tenantId
         );
 
-        // If no profiles are assigned to the application
+        // No profiles assigned and no header - no profile applies, and the catalog is not needed.
+        if (assignedIds.ProfileIds.Count == 0 && parsedHeader is null)
+        {
+            return ProfileResolutionResult.NoProfileApplies();
+        }
+
+        // One catalog snapshot serves the whole resolution: correlating the assignments with one
+        // snapshot and selecting against another could find a profile usable in the first and
+        // absent from the second, and serve the request without it.
+        CachedProfileStore profileStore = await GetOrFetchProfileStoreAsync(tenantId);
+        CachedApplicationProfiles cachedProfiles = CorrelateAssignments(
+            assignedIds,
+            profileStore,
+            applicationId
+        );
+
+        // A rejected assigned profile refuses every request from the client, whatever the
+        // resource, method or profile header, as the ODS/API does.
+        if (cachedProfiles.HasRejectedProfiles)
+        {
+            return CreateAssignedProfileInvalidError();
+        }
+
+        // If no usable profiles are assigned to the application
         if (cachedProfiles.IsEmpty)
         {
             // No profiles assigned - if header was provided, validate the profile exists
             if (parsedHeader != null)
             {
-                CachedProfileStore unassignedProfileStore = await GetOrFetchProfileStoreAsync(tenantId);
                 // An app without profile assignments can still use a valid explicit profile.
                 // Passing null skips assignment enforcement while preserving normal profile
                 // validation for existence, resource matching, and method/content-type rules.
@@ -164,15 +219,13 @@ internal class CachedProfileService(
                     method,
                     resourceName,
                     cachedProfiles: null,
-                    unassignedProfileStore
+                    profileStore
                 );
             }
 
-            // No profiles assigned and no header - no profile applies
+            // No usable profiles assigned and no header - no profile applies
             return ProfileResolutionResult.NoProfileApplies();
         }
-
-        CachedProfileStore profileStore = await GetOrFetchProfileStoreAsync(tenantId);
 
         // Profiles are assigned to this application
         if (parsedHeader != null)
@@ -186,15 +239,95 @@ internal class CachedProfileService(
     }
 
     /// <inheritdoc />
+    public async Task<ProfileResolutionResult> CheckAssignedProfilesAsync(
+        long applicationId,
+        string? tenantId
+    )
+    {
+        CachedApplicationProfiles cachedProfiles = await GetOrFetchApplicationProfilesAsync(
+            applicationId,
+            tenantId
+        );
+
+        return cachedProfiles.HasRejectedProfiles
+            ? CreateAssignedProfileInvalidError()
+            : ProfileResolutionResult.NoProfileApplies();
+    }
+
+    /// <inheritdoc />
     public async Task<CachedApplicationProfiles> GetOrFetchApplicationProfilesAsync(
+        long applicationId,
+        string? tenantId
+    )
+    {
+        CachedApplicationProfileIds assignedIds = await GetOrFetchApplicationProfileIdsAsync(
+            applicationId,
+            tenantId
+        );
+
+        if (assignedIds.ProfileIds.Count == 0)
+        {
+            return CachedApplicationProfiles.Empty;
+        }
+
+        return CorrelateAssignments(assignedIds, await GetOrFetchProfileStoreAsync(tenantId), applicationId);
+    }
+
+    /// <summary>
+    /// Correlates an application's raw assigned ids with one catalog snapshot. The assignments and
+    /// the catalog have independent lifetimes, so this runs on every use rather than at cache fill:
+    /// names resolved against an older catalog could miss a profile since rejected or loaded.
+    /// </summary>
+    private CachedApplicationProfiles CorrelateAssignments(
+        CachedApplicationProfileIds assignedIds,
+        CachedProfileStore profileStore,
+        long applicationId
+    )
+    {
+        if (assignedIds.ProfileIds.Count == 0)
+        {
+            return CachedApplicationProfiles.Empty;
+        }
+
+        var profilesById = new Dictionary<long, string>();
+        var rejectedProfileNames = new List<string>();
+        foreach (long profileId in assignedIds.ProfileIds)
+        {
+            if (profileStore.NameById.TryGetValue(profileId, out string? profileName))
+            {
+                profilesById[profileId] = profileName;
+            }
+            else if (profileStore.RejectedNameById?.TryGetValue(profileId, out string? rejectedName) == true)
+            {
+                rejectedProfileNames.Add(rejectedName);
+            }
+            else
+            {
+                // An assigned id missing from the catalog CMS returned is dropped. That is not proof
+                // the profile was deleted or is invalid: a catalog older or newer than the
+                // assignments gives the same result. Debug, because this runs on every request and
+                // the state is usually transient.
+                logger.LogDebug(
+                    "Profile ID {ProfileId} is missing from the profile catalog the Configuration Service returned, for application {ApplicationId}",
+                    profileId,
+                    applicationId
+                );
+            }
+        }
+
+        return new CachedApplicationProfiles(profilesById, rejectedProfileNames);
+    }
+
+    /// <summary>
+    /// Gets the raw profile ids assigned to an application, using the cache.
+    /// </summary>
+    private async Task<CachedApplicationProfileIds> GetOrFetchApplicationProfileIdsAsync(
         long applicationId,
         string? tenantId
     )
     {
         string cacheKey = GetApplicationCacheKey(tenantId, applicationId);
 
-        // HybridCache.GetOrCreateAsync returns the cached value or the result of the factory.
-        // We always return a non-null value from the factory, but use null-coalescing for safety.
         return await hybridCache.GetOrCreateAsync(
                 cacheKey,
                 async cancel =>
@@ -212,54 +345,22 @@ internal class CachedProfileService(
                         tenantId
                     );
 
-                    if (appInfo == null || appInfo.ProfileIds.Count == 0)
-                    {
-                        logger.LogDebug(
-                            "No profiles assigned to application. ApplicationId: {ApplicationId}",
-                            applicationId
-                        );
-                        // Return empty instead of null so we cache "no profiles" as a valid state
-                        return CachedApplicationProfiles.Empty;
-                    }
-
-                    // Fetch profile store to get names for the IDs
-                    CachedProfileStore profileStore = await GetOrFetchProfileStoreAsync(tenantId);
-
-                    // An assigned id missing from the catalog CMS returned is dropped. That is not proof
-                    // the profile was deleted or is invalid: this entry and the catalog entry have
-                    // independent lifetimes, so a catalog older or newer than the assignments gives
-                    // the same result.
-                    var profilesById = new Dictionary<long, string>();
-                    foreach (long profileId in appInfo.ProfileIds)
-                    {
-                        if (profileStore.NameById.TryGetValue(profileId, out string? profileName))
-                        {
-                            profilesById[profileId] = profileName;
-                        }
-                        else
-                        {
-                            logger.LogWarning(
-                                "Profile ID {ProfileId} is missing from the profile catalog the Configuration Service returned, for application {ApplicationId}",
-                                profileId,
-                                applicationId
-                            );
-                        }
-                    }
+                    IReadOnlyList<long> profileIds = appInfo?.ProfileIds ?? [];
 
                     logger.LogDebug(
                         "Cached {Count} profile assignments for application. ApplicationId: {ApplicationId}",
-                        profilesById.Count,
+                        profileIds.Count,
                         applicationId
                     );
 
-                    return new CachedApplicationProfiles(profilesById);
+                    return new CachedApplicationProfileIds([.. profileIds]);
                 },
                 new HybridCacheEntryOptions
                 {
                     Expiration = TimeSpan.FromSeconds(cacheSettings.ProfileCacheExpirationSeconds),
                     LocalCacheExpiration = TimeSpan.FromSeconds(cacheSettings.ProfileCacheExpirationSeconds),
                 }
-            ) ?? CachedApplicationProfiles.Empty;
+            ) ?? new CachedApplicationProfileIds([]);
     }
 
     private static ProfileResolutionResult ValidateExplicitProfile(
@@ -283,7 +384,9 @@ internal class CachedProfileService(
             || profileDefinition is null
         )
         {
-            return CreateProfileNotFoundError(parsedHeader.ProfileName, method);
+            return profileStore.IsRejected(parsedHeader.ProfileName)
+                ? CreateProfileInvalidError(method)
+                : CreateProfileNotFoundError(parsedHeader.ProfileName, method);
         }
 
         if (
@@ -624,6 +727,43 @@ internal class CachedProfileService(
         );
     }
 
+    /// <summary>
+    /// The answer to a profile header that names a profile the catalog rejected as invalid:
+    /// 406 for every method, as the ODS/API answers.
+    /// </summary>
+    private static ProfileResolutionResult CreateProfileInvalidError(RequestMethod method)
+    {
+        string headerType = method == RequestMethod.GET ? "Accept" : "Content-Type";
+
+        return ProfileResolutionResult.Failure(
+            new ProfileResolutionError(
+                StatusCode: 406,
+                ErrorType: "urn:ed-fi:api:profile:invalid-profile-usage",
+                Title: "Invalid Profile Usage",
+                Detail: "The request construction was invalid with respect to usage of a data policy.",
+                Errors:
+                [
+                    $"The profile specified by the content type in the '{headerType}' header is configured but invalid.",
+                ]
+            )
+        );
+    }
+
+    /// <summary>
+    /// The answer to every resource request from a client that has a rejected profile assigned.
+    /// The ODS/API also refuses these requests, but through an unhandled exception.
+    /// </summary>
+    private static ProfileResolutionResult CreateAssignedProfileInvalidError() =>
+        ProfileResolutionResult.Failure(
+            new ProfileResolutionError(
+                StatusCode: 406,
+                ErrorType: "urn:ed-fi:api:profile:invalid-profile-usage",
+                Title: "Invalid Profile Usage",
+                Detail: "The request construction was invalid with respect to usage of a data policy.",
+                Errors: ["A profile assigned to the API client is configured but invalid."]
+            )
+        );
+
     #region Catalog Access Methods
 
     /// <inheritdoc />
@@ -670,6 +810,7 @@ internal class CachedProfileService(
                         );
                         return new CachedProfileStore(
                             new Dictionary<string, ProfileDefinition>(StringComparer.OrdinalIgnoreCase),
+                            new Dictionary<long, string>(),
                             new Dictionary<long, string>()
                         );
                     }
@@ -703,6 +844,7 @@ internal class CachedProfileService(
                         StringComparer.OrdinalIgnoreCase
                     );
                     var nameById = new Dictionary<long, string>();
+                    var rejectedNameById = new Dictionary<long, string>();
 
                     foreach (var (profileId, profileResponse) in fetchResults)
                     {
@@ -730,6 +872,7 @@ internal class CachedProfileService(
                                     parseResult.ErrorMessage ?? "Unknown error"
                                 )
                             );
+                            rejectedNameById[profileResponse.Id] = profileResponse.Name;
                             continue;
                         }
 
@@ -755,6 +898,7 @@ internal class CachedProfileService(
                                         )
                                 )
                             );
+                            rejectedNameById[profileResponse.Id] = profileResponse.Name;
                             continue;
                         }
 
@@ -779,11 +923,11 @@ internal class CachedProfileService(
                         // Normalize extension rule names to the schema extension keys so the
                         // profile runtime (scope discovery, navigation, request/stored shaping,
                         // read projection) agrees with the schema-derived _ext member casing.
-                        // Validation has produced no errors at this point: an IncludeOnly
-                        // reference to an unknown extension is an error that already dropped the
-                        // profile, while ExcludeOnly/IncludeAll references to an unknown extension
-                        // are warnings, so such rules can still be present here and the
-                        // canonicalizer drops any that do not resolve to a schema key.
+                        // Validation has produced no errors at this point: an unknown extension is
+                        // an error that already dropped the profile, except for an IncludeAll
+                        // extension rule under an ExcludeOnly or IncludeAll parent, which is a
+                        // warning. Such rules can still be present here, and the canonicalizer
+                        // drops any that do not resolve to a schema key.
                         ProfileDefinition canonicalDefinition = ProfileExtensionCanonicalizer.Canonicalize(
                             parseResult.Definition,
                             effectiveApiSchemaProvider
@@ -799,7 +943,7 @@ internal class CachedProfileService(
                         LoggingSanitizer.SanitizeInternalValueForLogging(tenantId)
                     );
 
-                    return new CachedProfileStore(profilesByName, nameById);
+                    return new CachedProfileStore(profilesByName, nameById, rejectedNameById);
                 },
                 new HybridCacheEntryOptions
                 {
@@ -809,6 +953,7 @@ internal class CachedProfileService(
             )
             ?? new CachedProfileStore(
                 new Dictionary<string, ProfileDefinition>(StringComparer.OrdinalIgnoreCase),
+                new Dictionary<long, string>(),
                 new Dictionary<long, string>()
             );
     }

@@ -2032,4 +2032,418 @@ public class CachedProfileServiceTests
             AssertImplicitStudentProfile(_implicitGet);
         }
     }
+
+    /// <summary>
+    /// Profiles the catalog rejects at load time (DMS-1703): a request that names one, or comes from
+    /// a client that has one assigned, is refused with 406 invalid-profile-usage, as the ODS/API does,
+    /// rather than treated as an unknown profile or served without it.
+    /// </summary>
+    [TestFixture]
+    public class Given_A_Profile_Rejected_At_Load : CachedProfileServiceTests
+    {
+        private const long ValidProfileId = 100;
+        private const long RejectedProfileId = 200;
+        private const long UnparsableProfileId = 300;
+
+        // A write-only School profile, so a GET naming it would otherwise answer 405.
+        private const string RejectedProfileXml = """
+            <Profile name="RejectedProfile">
+                <Resource name="School">
+                    <WriteContentType memberSelection="ExcludeOnly">
+                        <Collection name="NoSuchCollection" memberSelection="IncludeAll"/>
+                    </WriteContentType>
+                </Resource>
+            </Profile>
+            """;
+
+        private const string HeaderInvalidAccept =
+            "The profile specified by the content type in the 'Accept' header is configured but invalid.";
+        private const string HeaderInvalidContentType =
+            "The profile specified by the content type in the 'Content-Type' header is configured but invalid.";
+        private const string AssignedInvalid =
+            "A profile assigned to the API client is configured but invalid.";
+
+        private static CachedProfileService CreateRejectingService(params long[] assignedProfileIds)
+        {
+            CmsProfileResponse[] catalog =
+            [
+                new(ValidProfileId, "StudentProfile", StudentProfileXml),
+                new(RejectedProfileId, "RejectedProfile", RejectedProfileXml),
+                new(UnparsableProfileId, "UnparsableProfile", InvalidProfileXml),
+            ];
+
+            var cmsProvider = A.Fake<IProfileCmsProvider>();
+            A.CallTo(() => cmsProvider.GetApplicationProfileInfoAsync(A<long>._, A<string?>._))
+                .Returns(new ApplicationProfileInfo(1, assignedProfileIds));
+            A.CallTo(() => cmsProvider.GetProfilesAsync(A<string?>._))
+                .Returns(Task.FromResult<IReadOnlyList<CmsProfileResponse>>(catalog));
+            foreach (CmsProfileResponse profile in catalog)
+            {
+                A.CallTo(() => cmsProvider.GetProfileAsync(profile.Id, A<string?>._))
+                    .Returns(Task.FromResult<CmsProfileResponse?>(profile));
+            }
+
+            var validator = A.Fake<IProfileDataValidator>();
+            A.CallTo(() => validator.Validate(A<ProfileDefinition>._, A<IEffectiveApiSchemaProvider>._))
+                .ReturnsLazily(
+                    (ProfileDefinition definition, IEffectiveApiSchemaProvider _) =>
+                        definition.ProfileName == "RejectedProfile"
+                            ? new ProfileValidationResult([
+                                new ValidationFailure(
+                                    ValidationSeverity.Error,
+                                    "RejectedProfile",
+                                    "School",
+                                    "NoSuchCollection",
+                                    "Collection 'NoSuchCollection' does not exist"
+                                ),
+                            ])
+                            : ProfileValidationResult.Success
+                );
+
+            return CreateService(cmsProvider, profileDataValidator: validator);
+        }
+
+        private static Task<ProfileResolutionResult> Request(
+            CachedProfileService service,
+            RequestMethod method,
+            string resourceName,
+            string? profileName = null
+        )
+        {
+            ProfileUsageType usageType =
+                method == RequestMethod.GET ? ProfileUsageType.Readable : ProfileUsageType.Writable;
+            ParsedProfileHeader? header = profileName is null
+                ? null
+                : new ParsedProfileHeader(resourceName, profileName, usageType);
+
+            return service.ResolveProfileAsync(
+                header,
+                method,
+                resourceName,
+                applicationId: 1,
+                tenantId: null
+            );
+        }
+
+        private static void ShouldRefuse(ProfileResolutionResult result, int status, string message)
+        {
+            result.IsSuccess.Should().BeFalse();
+            result.Error!.StatusCode.Should().Be(status);
+            result.Error.ErrorType.Should().Be("urn:ed-fi:api:profile:invalid-profile-usage");
+            result.Error.Errors.Should().Equal(message);
+        }
+
+        [TestCase("GET", HeaderInvalidAccept)]
+        [TestCase("PUT", HeaderInvalidContentType)]
+        [TestCase("POST", HeaderInvalidContentType)]
+        public async Task It_answers_a_header_naming_a_rejected_profile_with_406(
+            string methodName,
+            string message
+        )
+        {
+            RequestMethod method = Enum.Parse<RequestMethod>(methodName);
+            var service = CreateRejectingService();
+
+            var result = await Request(service, method, "School", "RejectedProfile");
+
+            ShouldRefuse(result, 406, message);
+        }
+
+        [TestCase("rejectedprofile")]
+        [TestCase("UnparsableProfile")]
+        public async Task It_treats_a_case_variant_and_an_unparsable_profile_as_rejected(string profileName)
+        {
+            var service = CreateRejectingService();
+
+            var result = await Request(service, RequestMethod.GET, "School", profileName);
+
+            ShouldRefuse(result, 406, HeaderInvalidAccept);
+        }
+
+        [TestCase("GET", 406, "Accept")]
+        [TestCase("PUT", 415, "Content-Type")]
+        [TestCase("POST", 415, "Content-Type")]
+        public async Task It_still_answers_an_unknown_profile_as_not_supported(
+            string methodName,
+            int status,
+            string header
+        )
+        {
+            RequestMethod method = Enum.Parse<RequestMethod>(methodName);
+            var service = CreateRejectingService();
+
+            var result = await Request(service, method, "School", "NoSuchProfile");
+
+            ShouldRefuse(
+                result,
+                status,
+                $"The profile 'NoSuchProfile' specified by the content type in the '{header}' header is not supported by this host."
+            );
+        }
+
+        [TestCase("GET", "School")]
+        [TestCase("POST", "School")]
+        [TestCase("PUT", "School")]
+        [TestCase("GET", "Student")]
+        [TestCase("POST", "Student")]
+        public async Task It_refuses_every_request_from_a_client_assigned_a_rejected_profile(
+            string methodName,
+            string resourceName
+        )
+        {
+            RequestMethod method = Enum.Parse<RequestMethod>(methodName);
+            var service = CreateRejectingService(RejectedProfileId);
+
+            var result = await Request(service, method, resourceName);
+
+            ShouldRefuse(result, 406, AssignedInvalid);
+        }
+
+        [Test]
+        public async Task It_refuses_the_assigned_rejection_even_with_a_valid_profile_selected()
+        {
+            var service = CreateRejectingService(ValidProfileId, RejectedProfileId);
+
+            var result = await Request(service, RequestMethod.GET, "Student", "StudentProfile");
+
+            ShouldRefuse(result, 406, AssignedInvalid);
+        }
+
+        [Test]
+        public async Task It_refuses_the_assigned_rejection_before_a_header_naming_an_unknown_profile()
+        {
+            var service = CreateRejectingService(UnparsableProfileId);
+
+            var result = await Request(service, RequestMethod.POST, "Student", "NoSuchProfile");
+
+            ShouldRefuse(result, 406, AssignedInvalid);
+        }
+
+        [Test]
+        public async Task It_reports_an_assigned_rejection_to_the_guard_for_requests_without_profiles()
+        {
+            var rejecting = await CreateRejectingService(RejectedProfileId)
+                .CheckAssignedProfilesAsync(1, null);
+            var valid = await CreateRejectingService(ValidProfileId).CheckAssignedProfilesAsync(1, null);
+            var none = await CreateRejectingService().CheckAssignedProfilesAsync(1, null);
+
+            ShouldRefuse(rejecting, 406, AssignedInvalid);
+            valid.Should().Be(ProfileResolutionResult.NoProfileApplies());
+            none.Should().Be(ProfileResolutionResult.NoProfileApplies());
+        }
+
+        [Test]
+        public async Task It_keeps_a_rejected_profile_out_of_the_usable_assigned_names()
+        {
+            var assigned = await CreateRejectingService(ValidProfileId, RejectedProfileId)
+                .GetOrFetchApplicationProfilesAsync(1, null);
+
+            assigned.AssignedProfileNames.Should().Equal("StudentProfile");
+            assigned.RejectedProfileNames.Should().Equal("RejectedProfile");
+        }
+
+        [Test]
+        public async Task It_keeps_a_rejected_profile_out_of_the_catalog()
+        {
+            var service = CreateRejectingService();
+
+            (await service.GetProfileNamesAsync(null)).Should().Equal("StudentProfile");
+            (await service.GetProfileDefinitionAsync("RejectedProfile", null)).Should().BeNull();
+        }
+
+        [Test]
+        public async Task It_still_serves_a_client_assigned_only_valid_profiles()
+        {
+            var service = CreateRejectingService(ValidProfileId);
+
+            var result = await Request(service, RequestMethod.GET, "Student");
+
+            result.IsSuccess.Should().BeTrue();
+            result.ProfileContext!.ProfileName.Should().Be("StudentProfile");
+        }
+    }
+
+    /// <summary>
+    /// One resolution reads the catalog once. With a cache that keeps nothing, every catalog read
+    /// refetches, and the assigned profile here turns invalid on its second fetch: correlating the
+    /// assignment with one snapshot and selecting against another would find it usable, then miss
+    /// it, and serve the request without the profile.
+    /// </summary>
+    [TestFixture]
+    public class Given_A_Catalog_That_Changes_Between_Reads : CachedProfileServiceTests
+    {
+        private ProfileResolutionResult _result = null!;
+        private IProfileCmsProvider _cmsProvider = null!;
+
+        [SetUp]
+        public async Task Setup()
+        {
+            _cmsProvider = A.Fake<IProfileCmsProvider>();
+            A.CallTo(() => _cmsProvider.GetApplicationProfileInfoAsync(A<long>._, A<string?>._))
+                .Returns(new ApplicationProfileInfo(1, [100]));
+            A.CallTo(() => _cmsProvider.GetProfilesAsync(A<string?>._))
+                .Returns(
+                    Task.FromResult<IReadOnlyList<CmsProfileResponse>>([
+                        new CmsProfileResponse(100, "StudentProfile", StudentProfileXml),
+                    ])
+                );
+            A.CallTo(() => _cmsProvider.GetProfileAsync(100, A<string?>._))
+                .ReturnsNextFromSequence(
+                    Task.FromResult<CmsProfileResponse?>(
+                        new CmsProfileResponse(100, "StudentProfile", StudentProfileXml)
+                    ),
+                    Task.FromResult<CmsProfileResponse?>(
+                        new CmsProfileResponse(100, "StudentProfile", InvalidProfileXml)
+                    )
+                );
+
+            _result = await CreateService(_cmsProvider, new NonCachingHybridCache())
+                .ResolveProfileAsync(null, RequestMethod.GET, "Student", applicationId: 1, tenantId: null);
+        }
+
+        [Test]
+        public void It_applies_the_profile_from_the_one_snapshot_it_read()
+        {
+            _result.IsSuccess.Should().BeTrue();
+            _result.ProfileContext!.ProfileName.Should().Be("StudentProfile");
+        }
+
+        [Test]
+        public void It_reads_the_catalog_once()
+        {
+            A.CallTo(() => _cmsProvider.GetProfilesAsync(A<string?>._)).MustHaveHappenedOnceExactly();
+        }
+    }
+
+    /// <summary>
+    /// A cache that stores nothing, so every read runs its factory.
+    /// </summary>
+    private sealed class NonCachingHybridCache : HybridCache
+    {
+        public override ValueTask<T> GetOrCreateAsync<TState, T>(
+            string key,
+            TState state,
+            Func<TState, CancellationToken, ValueTask<T>> factory,
+            HybridCacheEntryOptions? options = null,
+            IEnumerable<string>? tags = null,
+            CancellationToken cancellationToken = default
+        ) => factory(state, cancellationToken);
+
+        public override ValueTask SetAsync<T>(
+            string key,
+            T value,
+            HybridCacheEntryOptions? options = null,
+            IEnumerable<string>? tags = null,
+            CancellationToken cancellationToken = default
+        ) => ValueTask.CompletedTask;
+
+        public override ValueTask RemoveAsync(string key, CancellationToken cancellationToken = default) =>
+            ValueTask.CompletedTask;
+
+        public override ValueTask RemoveByTagAsync(
+            string tag,
+            CancellationToken cancellationToken = default
+        ) => ValueTask.CompletedTask;
+    }
+
+    /// <summary>
+    /// The assignments and the catalog expire independently. A profile that becomes invalid in a
+    /// catalog refreshed while the assignments stay cached still refuses the client, and a refresh that
+    /// repairs it serves the client again, without refetching the assignments.
+    /// </summary>
+    [TestFixture]
+    public class Given_A_Catalog_Refresh_While_Assignments_Stay_Cached : Given_A_Cms_Backed_Profile_Service
+    {
+        private ProfileResolutionResult _beforeRefresh = null!;
+        private ProfileResolutionResult _afterRejectingRefresh = null!;
+        private ProfileResolutionResult _afterRepairingRefresh = null!;
+
+        protected override async Task Act()
+        {
+            _beforeRefresh = await ImplicitGet();
+
+            Cms.Serve(
+                StudentProfilePath,
+                CmsReply.Json(
+                    JsonSerializer.Serialize(
+                        new
+                        {
+                            id = 5,
+                            name = "StudentProfile",
+                            definition = "<Invalid>Not a valid profile</Invalid>",
+                        }
+                    )
+                )
+            );
+            await Cache.RemoveAsync(CachedProfileService.GetCatalogCacheKey(null));
+            _afterRejectingRefresh = await ImplicitGet();
+
+            Cms.Serve(
+                StudentProfilePath,
+                CmsReply.Json(
+                    JsonSerializer.Serialize(
+                        new
+                        {
+                            id = 5,
+                            name = "StudentProfile",
+                            definition = StudentProfileXml,
+                        }
+                    )
+                )
+            );
+            await Cache.RemoveAsync(CachedProfileService.GetCatalogCacheKey(null));
+            _afterRepairingRefresh = await ImplicitGet();
+        }
+
+        [Test]
+        public void It_serves_the_assigned_profile_before_the_refresh()
+        {
+            AssertImplicitStudentProfile(_beforeRefresh);
+        }
+
+        [Test]
+        public void It_refuses_the_client_once_the_refreshed_catalog_rejects_its_profile()
+        {
+            _afterRejectingRefresh.IsSuccess.Should().BeFalse();
+            _afterRejectingRefresh.Error!.StatusCode.Should().Be(406);
+            _afterRejectingRefresh
+                .Error.Errors.Should()
+                .Equal("A profile assigned to the API client is configured but invalid.");
+        }
+
+        [Test]
+        public void It_serves_the_client_again_once_a_refresh_repairs_the_profile()
+        {
+            AssertImplicitStudentProfile(_afterRepairingRefresh);
+        }
+
+        [Test]
+        public void It_keeps_the_assignments_cached_across_the_refreshes()
+        {
+            Cms.RequestCount(ApplicationPath).Should().Be(1);
+            Cms.RequestCount(CatalogPath).Should().Be(3);
+        }
+    }
+
+    /// <summary>
+    /// A CMS 404 for an assigned profile's definition (a catalog race) is not a rejection: the profile
+    /// is absent from the catalog, so the assignment is dropped as before rather than refusing the client.
+    /// </summary>
+    [TestFixture]
+    public class Given_An_Assigned_Profile_That_Cms_Reports_Not_Found : Given_A_Cms_Backed_Profile_Service
+    {
+        private ProfileResolutionResult _implicitGet = null!;
+
+        protected override async Task Act()
+        {
+            Cms.Serve(StudentProfilePath, CmsReply.Status(HttpStatusCode.NotFound));
+            _implicitGet = await ImplicitGet();
+        }
+
+        [Test]
+        public void It_serves_the_client_without_the_profile()
+        {
+            _implicitGet.Should().Be(ProfileResolutionResult.NoProfileApplies());
+        }
+    }
 }

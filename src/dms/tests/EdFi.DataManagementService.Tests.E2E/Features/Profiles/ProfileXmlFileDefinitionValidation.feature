@@ -8,7 +8,7 @@ Feature: Profile XML File Definition Validation
         @e2e-ci-shard-3
         Scenario: 01 Profile with non-existent resource from XML file is rejected on use
             Given a profile "Test-Profile-With-Unexisting-Resource" is created from XML file "Profiles/TestXmls/InvalidProfiles.xml"
-              And the claimSet "E2E-NoFurtherAuthRequiredClaimSet" is authorized with profile "Test-Profile-With-Unexisting-Resource" and namespacePrefixes "uri://ed-fi.org"
+              And the claimSet "E2E-NoFurtherAuthRequiredClaimSet" is authorized without profiles and namespacePrefixes "uri://ed-fi.org"
               And the system has these descriptors
                   | descriptorValue                                                |
                   | uri://ed-fi.org/EducationOrganizationCategoryDescriptor#School |
@@ -33,11 +33,12 @@ Feature: Profile XML File Definition Validation
              When a GET request is made to "/ed-fi/schools/{id}" with Accept header "application/vnd.ed-fi.school.test-profile-with-unexisting-resource.readable+json"
              Then the profile response status is 406
               And the response body should have error type "urn:ed-fi:api:profile:invalid-profile-usage"
+              And the response body should have error message "The profile specified by the content type in the 'Accept' header is configured but invalid"
 
         @e2e-ci-shard-3
         Scenario: 02 Profile with non-existent property from XML file is rejected on use
             Given a profile "Test-Profile-With-Unexisting-Property" is created from XML file "Profiles/TestXmls/InvalidProfiles.xml"
-              And the claimSet "E2E-NoFurtherAuthRequiredClaimSet" is authorized with profile "Test-Profile-With-Unexisting-Property" and namespacePrefixes "uri://ed-fi.org"
+              And the claimSet "E2E-NoFurtherAuthRequiredClaimSet" is authorized without profiles and namespacePrefixes "uri://ed-fi.org"
               And the system has these descriptors
                   | descriptorValue                                                |
                   | uri://ed-fi.org/EducationOrganizationCategoryDescriptor#School |
@@ -62,11 +63,12 @@ Feature: Profile XML File Definition Validation
              When a GET request is made to "/ed-fi/schools/{id}" with Accept header "application/vnd.ed-fi.school.test-profile-with-unexisting-property.readable+json"
              Then the profile response status is 406
               And the response body should have error type "urn:ed-fi:api:profile:invalid-profile-usage"
+              And the response body should have error message "The profile specified by the content type in the 'Accept' header is configured but invalid"
 
         @e2e-ci-shard-3
         Scenario: 03 Profile with non-existent resource from XML file is rejected on write
             Given a profile "Test-Profile-With-Unexisting-Resource" is created from XML file "Profiles/TestXmls/InvalidProfiles.xml"
-              And the claimSet "E2E-NoFurtherAuthRequiredClaimSet" is authorized with profile "Test-Profile-With-Unexisting-Resource" and namespacePrefixes "uri://ed-fi.org"
+              And the claimSet "E2E-NoFurtherAuthRequiredClaimSet" is authorized without profiles and namespacePrefixes "uri://ed-fi.org"
               And the system has these descriptors
                   | descriptorValue                                                |
                   | uri://ed-fi.org/EducationOrganizationCategoryDescriptor#School |
@@ -88,13 +90,14 @@ Feature: Profile XML File Definition Validation
                       ]
                   }
                   """
-             Then the profile response status is 415
+             Then the profile response status is 406
               And the response body should have error type "urn:ed-fi:api:profile:invalid-profile-usage"
+              And the response body should have error message "The profile specified by the content type in the 'Content-Type' header is configured but invalid"
 
         @e2e-ci-shard-3
         Scenario: 04 Profile with non-existent property from XML file is rejected on write
             Given a profile "Test-Profile-With-Unexisting-Property" is created from XML file "Profiles/TestXmls/InvalidProfiles.xml"
-              And the claimSet "E2E-NoFurtherAuthRequiredClaimSet" is authorized with profile "Test-Profile-With-Unexisting-Property" and namespacePrefixes "uri://ed-fi.org"
+              And the claimSet "E2E-NoFurtherAuthRequiredClaimSet" is authorized without profiles and namespacePrefixes "uri://ed-fi.org"
               And the system has these descriptors
                   | descriptorValue                                                |
                   | uri://ed-fi.org/EducationOrganizationCategoryDescriptor#School |
@@ -116,5 +119,6 @@ Feature: Profile XML File Definition Validation
                       ]
                   }
                   """
-             Then the profile response status is 415
+             Then the profile response status is 406
               And the response body should have error type "urn:ed-fi:api:profile:invalid-profile-usage"
+              And the response body should have error message "The profile specified by the content type in the 'Content-Type' header is configured but invalid"

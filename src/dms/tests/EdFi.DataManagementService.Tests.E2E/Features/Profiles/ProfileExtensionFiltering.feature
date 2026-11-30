@@ -246,9 +246,9 @@ Feature: Profile Extension Filtering
                       }
                   }
                   """
-            Then the profile response status is 415
+            Then the profile response status is 406
              And the response body should have error type "urn:ed-fi:api:profile:invalid-profile-usage"
-             And the response body should have error message "is not supported by this host"
+             And the response body should have error message "A profile assigned to the API client is configured but invalid"
 
         @e2e-ci-shard-2
         Scenario: 09 Extension Excluded write profile keeps the stored extension members
@@ -312,9 +312,9 @@ Feature: Profile Extension Filtering
                       }
                   }
                   """
-            Then the profile response status is 415
+            Then the profile response status is 406
              And the response body should have error type "urn:ed-fi:api:profile:invalid-profile-usage"
-             And the response body should have error message "is not supported by this host"
+             And the response body should have error message "A profile assigned to the API client is configured but invalid"
 
         @e2e-ci-shard-2
         Scenario: 11 Extension Exclude-Only-Deeply write profile is currently unsupported for write content type
@@ -343,9 +343,9 @@ Feature: Profile Extension Filtering
                       }
                   }
                   """
-            Then the profile response status is 415
+            Then the profile response status is 406
              And the response body should have error type "urn:ed-fi:api:profile:invalid-profile-usage"
-             And the response body should have error message "is not supported by this host"
+             And the response body should have error message "A profile assigned to the API client is configured but invalid"
 
         @e2e-ci-shard-2
         Scenario: 12 Extension Exclude-Everything write profile is currently unsupported for write content type
@@ -374,6 +374,6 @@ Feature: Profile Extension Filtering
                       }
                   }
                   """
-            Then the profile response status is 415
+            Then the profile response status is 406
              And the response body should have error type "urn:ed-fi:api:profile:invalid-profile-usage"
-             And the response body should have error message "is not supported by this host"
+             And the response body should have error message "A profile assigned to the API client is configured but invalid"

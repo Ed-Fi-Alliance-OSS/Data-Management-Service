@@ -580,6 +580,9 @@ internal class ApiService : IApiService
         steps.Add(new ValidateRouteSemanticsMiddleware(_logger));
         steps.AddRange(GetDatabaseValidationSteps());
         steps.AddRange([
+            // DELETE applies no profile, but a client with a rejected profile assigned is refused,
+            // at the point where the other resource pipelines resolve the profile.
+            _serviceProvider.GetRequiredService<AssignedProfileGuardMiddleware>(),
             new BuildResourceInfoMiddleware(
                 _logger,
                 _appSettings.Value.AllowIdentityUpdateOverrides.Split(',').ToList()
@@ -672,6 +675,9 @@ internal class ApiService : IApiService
                 NoOpCollectionPagingTelemetry.Instance,
                 _appSettings.Value.UseLegacyDocumentIdOrderingForChangeQueries
             ),
+            // A Change Query applies no profile, but a client with a rejected profile assigned is
+            // refused once the request is known to be well formed.
+            _serviceProvider.GetRequiredService<AssignedProfileGuardMiddleware>(),
             new ResourceActionAuthorizationMiddleware(_claimSetProvider, _logger),
             new ApplicationContextRequirementMiddleware(_applicationContextRequirementLogger),
             new ProvideAuthorizationFiltersMiddleware(_logger),

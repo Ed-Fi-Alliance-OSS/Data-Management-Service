@@ -748,6 +748,30 @@ public class ProfileStepDefinitions(
         _logger.log.Information($"Response body: {await _apiResponse.TextAsync()}");
     }
 
+    /// <summary>
+    /// Makes a DELETE request. DELETE never carries a profile header.
+    /// </summary>
+    [When(@"a DELETE request is made to ""([^""]*)"" without profile header")]
+    public async Task WhenADELETERequestIsMadeToWithoutProfileHeader(string url)
+    {
+        string id = GetCurrentId();
+
+        url = AddDataPrefixIfNecessary(url)
+            .Replace("{id}", id)
+            .ReplacePlaceholdersWithDictionaryValues(_scenarioVariables.VariableByName);
+
+        _logger.log.Information($"DELETE url: {url}");
+
+        var headers = new List<KeyValuePair<string, string>> { new("Authorization", _dmsToken) };
+
+        SetCurrentApiResponse(
+            await _playwrightContext.ApiRequestContext?.DeleteAsync(url, new() { Headers = headers })!
+        );
+
+        _logger.log.Information($"Response status: {_apiResponse.Status}");
+        _logger.log.Information($"Response body: {await _apiResponse.TextAsync()}");
+    }
+
     [When(@"a PUT request is made to ""([^""]*)"" without profile header with body")]
     public async Task WhenAPUTRequestIsMadeToWithoutProfileHeaderWithBody(string url, string body)
     {
@@ -886,6 +910,22 @@ public class ProfileStepDefinitions(
                     );
             }
         }
+    }
+
+    /// <summary>
+    /// Verifies the response body is an empty JSON array, such as a query that matched nothing.
+    /// </summary>
+    [Then(@"the response body should be an empty array")]
+    public async Task ThenTheResponseBodyShouldBeAnEmptyArray()
+    {
+        string responseBody = await GetCurrentApiResponse().TextAsync();
+
+        JsonNode
+            .Parse(responseBody)
+            .Should()
+            .BeOfType<JsonArray>()
+            .Which.Should()
+            .BeEmpty($"Response: {responseBody}");
     }
 
     /// <summary>

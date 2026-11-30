@@ -221,7 +221,7 @@ Feature: Profile Definition Advanced Filtering
             When a GET request is made to "/ed-fi/schools?schoolId=99005006" with profile "Test-Profile-EdOrgs-Resources-Child-Collection-IncludeOnly" for resource "School"
             Then the profile response status is 406
              And the response body should have error type "urn:ed-fi:api:profile:invalid-profile-usage"
-             And the response body should have error message "is not supported by this host"
+             And the response body should have error message "A profile assigned to the API client is configured but invalid"
 
         @e2e-ci-shard-1
         Scenario: 07 IncludeOnly profile keeps LocalEducationAgency address fields configured for LocalEducationAgency
@@ -229,7 +229,7 @@ Feature: Profile Definition Advanced Filtering
             When a GET request is made to "/ed-fi/localEducationAgencies?localEducationAgencyId=99005007" with profile "Test-Profile-EdOrgs-Resources-Child-Collection-IncludeOnly" for resource "LocalEducationAgency"
             Then the profile response status is 406
              And the response body should have error type "urn:ed-fi:api:profile:invalid-profile-usage"
-             And the response body should have error message "is not supported by this host"
+             And the response body should have error message "A profile assigned to the API client is configured but invalid"
 
         @e2e-ci-shard-1
         Scenario: 08 ExcludeOnly profile excludes LocalEducationAgency address fields configured for exclusion
@@ -237,7 +237,7 @@ Feature: Profile Definition Advanced Filtering
             When a GET request is made to "/ed-fi/localEducationAgencies?localEducationAgencyId=99005007" with profile "Test-Profile-EdOrgs-Resources-Child-Collection-ExcludeOnly" for resource "LocalEducationAgency"
             Then the profile response status is 406
              And the response body should have error type "urn:ed-fi:api:profile:invalid-profile-usage"
-             And the response body should have error message "is not supported by this host"
+             And the response body should have error message "A profile assigned to the API client is configured but invalid"
 
         @e2e-ci-shard-1
         Scenario: 09 ExcludeOnly profile keeps School address fields not configured for exclusion
@@ -245,7 +245,7 @@ Feature: Profile Definition Advanced Filtering
             When a GET request is made to "/ed-fi/schools?schoolId=99005006" with profile "Test-Profile-EdOrgs-Resources-Child-Collection-ExcludeOnly" for resource "School"
             Then the profile response status is 406
              And the response body should have error type "urn:ed-fi:api:profile:invalid-profile-usage"
-             And the response body should have error message "is not supported by this host"
+             And the response body should have error message "A profile assigned to the API client is configured but invalid"
 
     Rule: Derived association profile filtering honors IncludeAll, IncludeOnly, and ExcludeOnly on read and write
 

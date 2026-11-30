@@ -20,6 +20,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
 {
     private const string StandardJsonContentType = "application/json";
     private const string DataPolicyEnforcedType = "urn:ed-fi:api:data-policy-enforced";
+    private const string InvalidProfileUsageType = "urn:ed-fi:api:profile:invalid-profile-usage";
 
     private const string SchoolsEndpoint = "/data/ed-fi/schools";
     private const string LearningStandardsEndpoint = "/data/ed-fi/learningStandards";
@@ -50,8 +51,6 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         "application/vnd.ed-fi.school.excludeonly-mismatched-kinds.writable+json";
     private const string IncludeOnlyMismatchedKindsWritable =
         "application/vnd.ed-fi.school.includeonly-mismatched-kinds.writable+json";
-    private const string UnknownCollectionWritable =
-        "application/vnd.ed-fi.school.excludeonly-unknown-collection.writable+json";
     private const string AssessmentReferenceWritable =
         "application/vnd.ed-fi.graduationplan.requiredassessment-excludes-assessmentreference.writable+json";
     private const string AssessmentReferencePropertyWritable =
@@ -390,31 +389,6 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         (await GetManyAsync(harness, $"{SchoolsEndpoint}?schoolId=593126")).Should().BeEmpty();
     }
 
-    public static async Task It_refuses_a_put_whose_profile_lists_an_unknown_collection(
-        ApiIntegrationHarness harness
-    )
-    {
-        await SeedDescriptorsAsync(harness);
-        string location = await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(593127));
-
-        JsonObject put = SchoolWithCollections(593127, internationalAddresses: false);
-        put["id"] = location.Split('/')[^1];
-        using HttpResponseMessage response = await SendAsync(
-            harness,
-            HttpMethod.Put,
-            location,
-            put,
-            UnknownCollectionWritable
-        );
-        string body = await response.Content.ReadAsStringAsync();
-
-        // The profile is refused rather than applied as if the element were absent, so the
-        // collection the element meant to exclude is not replaced.
-        response.StatusCode.Should().Be(HttpStatusCode.InternalServerError, body);
-        JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
-        stored["internationalAddresses"]!.AsArray().Should().HaveCount(1, stored.ToString());
-    }
-
     // ---------------------------------------------------------------------------------------------
     // Object (reproduction steps 5 to 8)
     // ---------------------------------------------------------------------------------------------
@@ -649,7 +623,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         }
     }
 
-    public static async Task It_creates_a_resource_whose_listed_object_carries_its_identity(
+    public static async Task It_rejects_a_profile_whose_listed_object_carries_the_identity(
         ApiIntegrationHarness harness
     )
     {
@@ -680,13 +654,20 @@ internal static class ExcludeOnlyListedMembersProfileScenario
             },
             IdentityReferenceWritable
         );
-        response.StatusCode.Should().Be(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
+        string body = await response.Content.ReadAsStringAsync();
 
-        JsonObject stored = await GetAsync(harness, LocationPath(response), StandardJsonContentType);
-        stored["schoolReference"]!["schoolId"]!
-            .GetValue<long>()
+        // Listing schoolReference excludes the association's identity, so the profile is rejected
+        // when the catalog loads and a request that names it is refused.
+        response.StatusCode.Should().Be(HttpStatusCode.NotAcceptable, body);
+        JsonNode.Parse(body)!["type"]!.GetValue<string>().Should().Be(InvalidProfileUsageType, body);
+        (
+            await GetManyAsync(
+                harness,
+                $"{StudentSchoolAssociationsEndpoint}?studentUniqueId=LISTED-MEMBERS-S-1"
+            )
+        )
             .Should()
-            .Be(593112, "the listed reference carries the association's identity: " + stored);
+            .BeEmpty("a refused POST must not store the association");
     }
 
     // ---------------------------------------------------------------------------------------------

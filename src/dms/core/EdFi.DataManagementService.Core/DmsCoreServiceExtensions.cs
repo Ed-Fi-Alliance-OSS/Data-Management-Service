@@ -148,6 +148,7 @@ public static class DmsCoreServiceExtensions
             .AddSingleton<IReadableProfileProjector, ReadableProfileProjector>()
             .AddSingleton<IProfileDataValidator, ProfileDataValidator>()
             .AddTransient<ProfileResolutionMiddleware>()
+            .AddTransient<AssignedProfileGuardMiddleware>()
             .AddTransient<ProfileWritePipelineMiddleware>()
             .AddSingleton<ITokenInfoRelationalMappingSetResolver, TokenInfoRelationalMappingSetResolver>()
             .AddSingleton<GetTokenInfoHandler>()

@@ -533,9 +533,9 @@ public static partial class ParityScenarioCatalog
             "It_accepts_a_write_that_omits_the_listed_required_object"
         ),
         ListedMembers(
-            "ListedIdentityObjectCreate",
-            "A resource is created when its listed object carries the resource identity.",
-            "It_creates_a_resource_whose_listed_object_carries_its_identity"
+            "ListedIdentityObjectRejected",
+            "A profile whose ExcludeOnly rule lists an object carrying the resource identity is rejected, and a request naming it is refused.",
+            "It_rejects_a_profile_whose_listed_object_carries_the_identity"
         ),
         ListedMembers(
             "ListedExtension",
@@ -611,11 +611,6 @@ public static partial class ParityScenarioCatalog
             "IncludeOnlyCollectionAsObjectCreate",
             "A create is refused when an IncludeOnly rule lists a required collection as an object.",
             "It_refuses_a_create_whose_IncludeOnly_rule_lists_a_required_collection_as_an_object"
-        ),
-        ListedMembers(
-            "UnknownCollectionPut",
-            "A PUT through a profile that lists an unknown collection is refused and changes nothing.",
-            "It_refuses_a_put_whose_profile_lists_an_unknown_collection"
         ),
         ListedMembers(
             "InvalidSubmittedListedObject",

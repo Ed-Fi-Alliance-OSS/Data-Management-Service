@@ -170,6 +170,10 @@ public class PipelineOrderingTests
 
             services.AddSingleton<IProfileService>(A.Fake<IProfileService>());
             services.AddTransient<ProfileResolutionMiddleware>();
+            services.AddTransient<AssignedProfileGuardMiddleware>();
+            services.AddTransient<ILogger<AssignedProfileGuardMiddleware>>(_ =>
+                NullLogger<AssignedProfileGuardMiddleware>.Instance
+            );
             services.AddTransient<ILogger<ProfileResolutionMiddleware>>(_ =>
                 NullLogger<ProfileResolutionMiddleware>.Instance
             );
@@ -465,6 +469,12 @@ public class PipelineOrderingTests
 
             TestHelper.AddCollectionPagingTelemetry(services);
 
+            services.AddTransient<AssignedProfileGuardMiddleware>();
+            services.AddTransient<ILogger<AssignedProfileGuardMiddleware>>(_ =>
+                NullLogger<AssignedProfileGuardMiddleware>.Instance
+            );
+            services.AddSingleton(A.Fake<IProfileService>());
+
             var serviceProvider = services.BuildServiceProvider();
 
             var apiService = new ApiService(
@@ -598,6 +608,10 @@ public class PipelineOrderingTests
 
         services.AddSingleton<IProfileService>(A.Fake<IProfileService>());
         services.AddTransient<ProfileResolutionMiddleware>();
+        services.AddTransient<AssignedProfileGuardMiddleware>();
+        services.AddTransient<ILogger<AssignedProfileGuardMiddleware>>(_ =>
+            NullLogger<AssignedProfileGuardMiddleware>.Instance
+        );
         services.AddTransient<ILogger<ProfileResolutionMiddleware>>(_ =>
             NullLogger<ProfileResolutionMiddleware>.Instance
         );
@@ -654,6 +668,61 @@ public class PipelineOrderingTests
     /// Change Query one must stay uncounted: those endpoints do not page by cursor at all, so a
     /// /deletes?limit=abc fault is not a collection read.
     /// </summary>
+    /// <summary>
+    /// The resource pipelines that resolve no profile refuse a client with a rejected profile
+    /// assigned (DMS-1703). The guard sits where the other resource pipelines resolve the profile,
+    /// and every resource pipeline runs exactly one of the two.
+    /// </summary>
+    [TestFixture]
+    public class Given_The_Assigned_Profile_Guard : PipelineOrderingTests
+    {
+        [Test]
+        public void It_guards_a_delete_after_database_validation_and_before_resource_authorization()
+        {
+            var stepTypes = GetRoutedResourcePipelineStepTypes("CreateDeleteByIdPipeline");
+
+            int guardIndex = stepTypes.IndexOf(typeof(AssignedProfileGuardMiddleware));
+            guardIndex.Should().BeGreaterThan(stepTypes.IndexOf(typeof(ResolveMappingSetMiddleware)));
+            guardIndex.Should().BeLessThan(stepTypes.IndexOf(typeof(BuildResourceInfoMiddleware)));
+            guardIndex.Should().BeLessThan(stepTypes.IndexOf(typeof(ResourceActionAuthorizationMiddleware)));
+            guardIndex.Should().BeLessThan(stepTypes.IndexOf(typeof(DeleteByIdHandler)));
+        }
+
+        [Test]
+        public void It_guards_a_change_query_after_query_validation_and_before_resource_authorization()
+        {
+            var stepTypes = GetRoutedResourcePipelineStepTypes("CreateGetTrackedChangesPipeline");
+
+            int guardIndex = stepTypes.IndexOf(typeof(AssignedProfileGuardMiddleware));
+            guardIndex.Should().BeGreaterThan(stepTypes.IndexOf(typeof(ValidateQueryMiddleware)));
+            guardIndex.Should().BeLessThan(stepTypes.IndexOf(typeof(ResourceActionAuthorizationMiddleware)));
+            guardIndex.Should().BeLessThan(stepTypes.IndexOf(typeof(TrackedChangeQueryRequestHandler)));
+        }
+
+        [TestCase("CreateUpsertPipeline", typeof(ProfileResolutionMiddleware))]
+        [TestCase("CreateUpdatePipeline", typeof(ProfileResolutionMiddleware))]
+        [TestCase("CreateGetByIdPipeline", typeof(ProfileResolutionMiddleware))]
+        [TestCase("CreateQueryPipeline", typeof(ProfileResolutionMiddleware))]
+        [TestCase("CreateGetPartitionsPipeline", typeof(ProfileResolutionMiddleware))]
+        [TestCase("CreateDeleteByIdPipeline", typeof(AssignedProfileGuardMiddleware))]
+        [TestCase("CreateGetTrackedChangesPipeline", typeof(AssignedProfileGuardMiddleware))]
+        public void It_runs_exactly_one_profile_step_in_each_resource_pipeline(
+            string factoryMethodName,
+            Type expectedStep
+        )
+        {
+            var stepTypes = GetRoutedResourcePipelineStepTypes(factoryMethodName);
+
+            stepTypes
+                .Where(type =>
+                    type == typeof(ProfileResolutionMiddleware)
+                    || type == typeof(AssignedProfileGuardMiddleware)
+                )
+                .Should()
+                .Equal(expectedStep);
+        }
+    }
+
     [TestFixture]
     [Parallelizable]
     public class Given_The_Shared_Query_Validation_Step : PipelineOrderingTests

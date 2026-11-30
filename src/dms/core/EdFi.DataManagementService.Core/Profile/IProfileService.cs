@@ -77,12 +77,26 @@ internal interface IProfileService
     );
 
     /// <summary>
-    /// Retrieves application profile definitions from cache or fetches them from the CMS if not cached.
+    /// Refuses a request from a client that has a profile assigned which failed to load, without
+    /// otherwise applying the client's profiles. For resource requests that do not resolve a
+    /// profile, such as DELETE and Change Queries.
+    /// </summary>
+    /// <param name="applicationId">The application ID from client authorization</param>
+    /// <param name="tenantId">Optional tenant ID for multi-tenant deployments</param>
+    /// <returns>
+    /// A failure when an assigned profile was rejected; otherwise a result with no profile.
+    /// </returns>
+    Task<ProfileResolutionResult> CheckAssignedProfilesAsync(long applicationId, string? tenantId);
+
+    /// <summary>
+    /// Gets an application's profile assignments, correlated with the current profile catalog. The
+    /// assigned ids and the catalog are cached independently and fetched from the CMS when absent.
     /// </summary>
     /// <param name="applicationId">The unique identifier of the application.</param>
     /// <param name="tenantId">The tenant identifier, or <c>null</c> for single-tenant scenarios.</param>
     /// <returns>
-    /// A <see cref="CachedApplicationProfiles"/> containing the profile definitions and assigned profile names.
+    /// A <see cref="CachedApplicationProfiles"/> with the names of the assigned profiles that loaded,
+    /// and of those the catalog rejected as invalid.
     /// </returns>
     Task<CachedApplicationProfiles> GetOrFetchApplicationProfilesAsync(long applicationId, string? tenantId);
 

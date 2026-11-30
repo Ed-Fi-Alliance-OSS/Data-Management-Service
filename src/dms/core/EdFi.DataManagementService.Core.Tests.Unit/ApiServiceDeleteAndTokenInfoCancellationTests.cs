@@ -86,6 +86,11 @@ public class ApiServiceDeleteAndTokenInfoCancellationTests
         // GetTokenInfoPipeline resolves GetTokenInfoHandler from the container.
         services.AddSingleton(A.Fake<IClaimSetProvider>());
         services.AddSingleton(A.Fake<IProfileService>());
+        // DeleteByIdPipeline resolves AssignedProfileGuardMiddleware from the container.
+        services.AddTransient<AssignedProfileGuardMiddleware>();
+        services.AddTransient<ILogger<AssignedProfileGuardMiddleware>>(_ =>
+            NullLogger<AssignedProfileGuardMiddleware>.Instance
+        );
         services.AddSingleton(A.Fake<ITokenInfoRelationalMappingSetResolver>());
         services.AddTransient<GetTokenInfoHandler>();
         services.AddTransient<ILogger<GetTokenInfoHandler>>(_ => NullLogger<GetTokenInfoHandler>.Instance);
