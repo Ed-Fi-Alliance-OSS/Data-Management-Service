@@ -2,7 +2,7 @@
 <!--
     A visible collection whose ExcludeOnly rule lists the reference that keys its items (DMS-1702).
     The listed object is excluded in full, which hides every requiredAssessments key member, so a
-    write is refused with data-policy-enforced.
+    write is refused.
 -->
 <Profile name="RequiredAssessment-Excludes-AssessmentReference">
     <Resource name="GraduationPlan">

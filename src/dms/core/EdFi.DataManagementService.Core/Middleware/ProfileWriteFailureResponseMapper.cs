@@ -24,9 +24,7 @@ namespace EdFi.DataManagementService.Core.Middleware;
 ///   </item>
 ///   <item>
 ///     Internal categories (Core/backend contract mismatch, invalid profile definition,
-///     binding-accounting failure) map to <c>urn:ed-fi:api:system</c> (HTTP 500), except a
-///     profile that hides a collection item's key members, which maps to
-///     <c>urn:ed-fi:api:data-policy-enforced</c> as the ODS/API's <c>DataPolicyException</c> does.
+///     binding-accounting failure) map to <c>urn:ed-fi:api:system</c> (HTTP 500).
 ///   </item>
 ///   <item>
 ///     Every other profile-policy failure (creatability violations, generic writable-profile
@@ -70,27 +68,6 @@ internal static class ProfileWriteFailureResponseMapper
             );
         }
 
-        // A profile that hides collection item keys refuses every write, a PUT as much as a
-        // create, so its response names the hidden keys rather than data needed to create.
-        List<HiddenSemanticIdentityMembersProfileDefinitionFailure> hiddenKeyFailures =
-        [
-            .. failures.OfType<HiddenSemanticIdentityMembersProfileDefinitionFailure>(),
-        ];
-        if (hiddenKeyFailures.Count > 0)
-        {
-            return new FrontendResponse(
-                StatusCode: 400,
-                Body: FailureResponse.ForDataPolicyEnforcedHiddenCollectionItemKeys(
-                    profileName,
-                    traceId,
-                    hiddenKeyFailures.Select(failure =>
-                        (failure.JsonScope, (IReadOnlyList<string>)failure.HiddenCanonicalMemberPaths)
-                    )
-                ),
-                Headers: []
-            );
-        }
-
         // Creatability and any other profile-policy failures map to data-policy-enforced.
         return new FrontendResponse(
             StatusCode: 400,
@@ -100,8 +77,7 @@ internal static class ProfileWriteFailureResponseMapper
     }
 
     private static bool IsServerError(ProfileFailure failure) =>
-        failure is not HiddenSemanticIdentityMembersProfileDefinitionFailure
-        && failure.Category
+        failure.Category
             is ProfileFailureCategory.CoreBackendContractMismatch
                 or ProfileFailureCategory.InvalidProfileDefinition
                 or ProfileFailureCategory.BindingAccountingFailure;

@@ -639,12 +639,11 @@ the incoming item should be matched against. In ODS/API, attempting to
 exclude a key field results in a `DataPolicyException` because the signature
 (identity) of the item cannot be determined without all key fields.
 
-DMS refuses every write under such a profile, a PUT as well as a POST, with
-**400 Bad Request** and `data-policy-enforced`, before it shapes the request.
-The error names the hidden key members and their collection. Request schema
+DMS refuses every write under such a profile, a PUT as well as a POST, before
+it shapes the request. The refusal is currently reported as a server error;
+DMS-1703 decides how DMS answers a profile the ODS/API rejects. Request schema
 validation runs before this check, so a request that also fails schema
-validation, for example a malformed visible member, returns
-`data-validation-failed` instead. A key field counts as
+validation returns `data-validation-failed` instead. A key field counts as
 excluded when a `<Property>` rule hides it, when it lies under an `<Object>`
 that the collection's `ExcludeOnly` rule lists (such as `assessmentReference`
 on `requiredAssessments`), or when the rule of an `<Object>` it lies under

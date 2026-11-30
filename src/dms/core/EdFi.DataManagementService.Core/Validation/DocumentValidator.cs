@@ -107,9 +107,8 @@ internal class DocumentValidator(ICompiledSchemaCache schemaCache) : IDocumentVa
     {
         IReadOnlyList<ExcludedRequestMember> excludedMembers = FindExcludedMembers(requestInfo);
 
-        // The write discards what the request sends for a member the profile excludes in full, so,
-        // as in the ODS/API, it is not validated: neither this schema nor the decimal validation
-        // that follows sees it.
+        // The write discards what the request sends for a member the profile excludes in full, so
+        // it is not validated: neither this schema nor the decimal validation that follows sees it.
         ProfileExcludedRequestMembers.RemoveFrom(requestInfo.ParsedBody, excludedMembers);
 
         var resourceSchemaValidator = GetSchema(requestInfo, excludedMembers);

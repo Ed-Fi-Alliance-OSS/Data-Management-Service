@@ -1199,7 +1199,7 @@ public abstract class SemanticIdentityCompatibilityValidatorTests
         [SetUp]
         public void Setup()
         {
-            // As in the ODS/API, an IncludeOnly rule includes the members it lists as <Object>.
+            // An IncludeOnly rule includes the members it lists as <Object>.
             _result = ValidateRequiredAssessments(
                 MemberSelection.IncludeOnly,
                 new ObjectRule(
@@ -1251,6 +1251,96 @@ public abstract class SemanticIdentityCompatibilityValidatorTests
             _result[0]
                 .HiddenCanonicalMemberPaths.Should()
                 .BeEquivalentTo("assessmentReference.assessmentIdentifier");
+        }
+    }
+
+    /// <summary>
+    /// Validates a requiredAssessments collection keyed by a three-segment path whose middle
+    /// object, listed under the outer object's rule, has the given rule.
+    /// </summary>
+    protected static IReadOnlyList<HiddenSemanticIdentityMembersProfileDefinitionFailure> ValidateNestedKey(
+        ObjectRule innerRule
+    )
+    {
+        IReadOnlyList<CompiledScopeDescriptor> scopes =
+        [
+            RequiredAssessmentScopes[0],
+            RequiredAssessmentScopes[1] with
+            {
+                SemanticIdentityRelativePathsInOrder = ["outer.inner.key"],
+                CanonicalScopeRelativeMemberPaths = ["outer.inner.key", "outer.inner.other"],
+            },
+        ];
+        return SemanticIdentityCompatibilityValidator.Validate(
+            BuildProfile(
+                new ContentTypeDefinition(
+                    MemberSelection: MemberSelection.IncludeAll,
+                    Properties: [],
+                    Objects: [],
+                    Collections:
+                    [
+                        new CollectionRule(
+                            Name: "requiredAssessments",
+                            MemberSelection: MemberSelection.IncludeOnly,
+                            LogicalSchema: null,
+                            Properties: null,
+                            NestedObjects:
+                            [
+                                new ObjectRule(
+                                    Name: "outer",
+                                    MemberSelection: MemberSelection.IncludeOnly,
+                                    LogicalSchema: null,
+                                    Properties: null,
+                                    NestedObjects: [innerRule],
+                                    Collections: null,
+                                    Extensions: null
+                                ),
+                            ],
+                            NestedCollections: null,
+                            Extensions: null,
+                            ItemFilter: null
+                        ),
+                    ],
+                    Extensions: []
+                )
+            ),
+            ResourceName,
+            scopes
+        );
+    }
+
+    [TestFixture]
+    public class Given_A_Nested_IncludeOnly_Object_Rule_Listing_The_Key_Object
+        : SemanticIdentityCompatibilityValidatorTests
+    {
+        [Test]
+        public void It_reports_no_hidden_key_member()
+        {
+            ValidateNestedKey(
+                    new ObjectRule("inner", MemberSelection.IncludeAll, null, null, null, null, null)
+                )
+                .Should()
+                .BeEmpty();
+        }
+
+        [Test]
+        public void It_reports_the_key_member_the_inner_object_rule_leaves_out()
+        {
+            ValidateNestedKey(
+                    new ObjectRule(
+                        "inner",
+                        MemberSelection.IncludeOnly,
+                        null,
+                        [new PropertyRule("other")],
+                        null,
+                        null,
+                        null
+                    )
+                )
+                .Should()
+                .ContainSingle()
+                .Which.HiddenCanonicalMemberPaths.Should()
+                .BeEquivalentTo("outer.inner.key");
         }
     }
 

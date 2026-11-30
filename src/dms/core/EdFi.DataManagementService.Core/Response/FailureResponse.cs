@@ -579,37 +579,6 @@ public static class FailureResponse
             errors: []
         );
 
-    /// <summary>
-    /// A data-policy-enforced response for a writable profile that hides key members of a
-    /// collection's items, so a write cannot match request items to stored ones.
-    /// </summary>
-    /// <param name="profileName">The profile name.</param>
-    /// <param name="traceId">The request trace identifier.</param>
-    /// <param name="hiddenKeys">Each collection scope, such as <c>$.requiredAssessments[*]</c>,
-    /// with the item key members the profile hides, relative to the item.</param>
-    public static JsonNode ForDataPolicyEnforcedHiddenCollectionItemKeys(
-        string profileName,
-        TraceId traceId,
-        IEnumerable<(string CollectionScope, IReadOnlyList<string> HiddenKeyMemberPaths)> hiddenKeys
-    ) =>
-        CreateBaseJsonObject(
-            detail: "The data cannot be saved because a data policy has been applied to the request that prevents it.",
-            type: _dataPolicyEnforcedType,
-            title: "Data Policy Enforced",
-            status: 400,
-            correlationId: traceId.Value,
-            validationErrors: [],
-            errors:
-            [
-                .. hiddenKeys.Select(hidden =>
-                    $"The Profile definition for '{profileName}' excludes (or does not include) the key "
-                    + $"member(s) '{string.Join("', '", hidden.HiddenKeyMemberPaths)}' of the "
-                    + $"'{hidden.CollectionScope}' collection items, which are needed to match request "
-                    + "items to stored items."
-                ),
-            ]
-        );
-
     public static JsonNode ForDataPolicyEnforced(string profileName, TraceId traceId) =>
         CreateBaseJsonObject(
             detail: "The data cannot be saved because a data policy has been applied to the request that prevents it.",

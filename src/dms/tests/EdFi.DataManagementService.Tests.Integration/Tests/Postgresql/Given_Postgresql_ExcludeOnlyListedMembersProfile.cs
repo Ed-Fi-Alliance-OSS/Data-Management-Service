@@ -25,6 +25,12 @@ public sealed class Given_Postgresql_ExcludeOnlyListedMembersProfile : Postgresq
         ExcludeOnlyListedMembersProfileScenario.It_keeps_the_listed_collections_as_stored_on_put(Harness);
 
     [Test]
+    public Task It_keeps_the_listed_collections_when_a_put_changes_their_item_count() =>
+        ExcludeOnlyListedMembersProfileScenario.It_keeps_the_listed_collections_when_a_put_changes_their_item_count(
+            Harness
+        );
+
+    [Test]
     public Task It_refuses_a_create_and_accepts_an_update_by_post() =>
         ExcludeOnlyListedMembersProfileScenario.It_refuses_a_create_and_accepts_an_update_by_post(Harness);
 

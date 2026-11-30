@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
     A visible collection whose IncludeOnly rule lists the reference that keys its items as an
-    Object (DMS-1702). As in the ODS/API, the IncludeOnly rule includes the listed reference, so
-    every requiredAssessments key member stays visible and writes succeed.
+    Object (DMS-1702). The IncludeOnly rule includes the listed reference, so every
+    requiredAssessments key member stays visible and writes succeed.
 -->
 <Profile name="RequiredAssessment-Includes-AssessmentReference">
     <Resource name="GraduationPlan">

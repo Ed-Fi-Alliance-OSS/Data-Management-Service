@@ -27,8 +27,8 @@ internal sealed record ExcludedRequestMember(string ParentScope, string MemberNa
 /// <see cref="ProfileTreeNavigator"/>). A PUT, or a POST that updates, keeps such a member as
 /// stored whatever the request sends for it, and a POST that creates is refused with
 /// <c>data-policy-enforced</c> by creatability when the member is required. Neither outcome depends
-/// on what the request carries for the member, so, as in the ODS/API, validation must not reject
-/// the request because the member is missing or invalid.
+/// on what the request carries for the member, so validation must not reject the request because
+/// the member is missing or invalid.
 /// </para>
 /// <para>
 /// A member counts only when its element kind matches the schema: a <c>&lt;Collection&gt;</c>

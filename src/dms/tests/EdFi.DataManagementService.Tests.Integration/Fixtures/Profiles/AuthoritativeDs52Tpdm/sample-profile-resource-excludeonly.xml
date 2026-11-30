@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    The ODS sample profile Sample-Profile-Resource-ExcludeOnly with DMS member names (DMS-1702).
-    Its ExcludeOnly rules list collections whose own rules include all their members. As in the
-    ODS/API, each listed collection is excluded in full: a GET leaves it out, a PUT keeps it as
+    The sample profile Sample-Profile-Resource-ExcludeOnly with DMS member names (DMS-1702).
+    Its ExcludeOnly rules list collections whose own rules include all their members. Each listed
+    collection is excluded in full: a GET leaves it out, a PUT keeps it as
     stored, and a POST that creates a School is refused because gradeLevels is required.
 -->
 <Profile name="Sample-Profile-Resource-ExcludeOnly">

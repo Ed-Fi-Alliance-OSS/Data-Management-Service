@@ -160,56 +160,6 @@ public abstract class ProfileWriteFailureResponseMapperTests
     }
 
     [TestFixture]
-    public class Given_A_Profile_Hiding_Collection_Item_Key_Members : ProfileWriteFailureResponseMapperTests
-    {
-        private FrontendResponse _response = null!;
-
-        [SetUp]
-        public void Setup()
-        {
-            _response = ProfileWriteFailureResponseMapper.Map(
-                [
-                    ProfileFailures.HiddenSemanticIdentityMembers(
-                        profileName: ProfileName,
-                        resourceName: "GraduationPlan",
-                        jsonScope: "$.requiredAssessments[*]",
-                        hiddenCanonicalMemberPaths: ["assessmentReference.assessmentIdentifier"]
-                    ),
-                ],
-                ProfileName,
-                TraceId
-            );
-        }
-
-        [Test]
-        public void It_should_return_status_400()
-        {
-            _response.StatusCode.Should().Be(400);
-            StatusInBody(_response).Should().Be(400);
-        }
-
-        [Test]
-        public void It_should_return_data_policy_enforced_type()
-        {
-            TypeOf(_response).Should().Be(DataPolicyEnforcedType);
-        }
-
-        [Test]
-        public void It_should_name_the_hidden_key_rather_than_data_needed_to_create()
-        {
-            string error = _response.Body!["errors"]!
-                .AsArray()
-                .Should()
-                .ContainSingle()
-                .Subject!.GetValue<string>();
-            error.Should().Contain("'assessmentReference.assessmentIdentifier'");
-            error.Should().Contain("'$.requiredAssessments[*]'");
-            error.Should().Contain("match request items to stored items");
-            error.Should().NotContain("create the resource");
-        }
-    }
-
-    [TestFixture]
     public class Given_A_Generic_Writable_Profile_Validation_Failure : ProfileWriteFailureResponseMapperTests
     {
         private FrontendResponse _response = null!;

@@ -17,7 +17,7 @@ namespace EdFi.DataManagementService.Core.Profile;
 /// <remarks>
 /// A rule's member selection decides whether each collection, object and extension it lists is
 /// visible. Under ExcludeOnly, a listed member is excluded in full, whatever its own member
-/// selection, as in the ODS/API. Under IncludeOnly and IncludeAll, a listed member is visible and
+/// selection. Under IncludeOnly and IncludeAll, a listed member is visible and
 /// its own rule filters it.
 /// </remarks>
 internal sealed class ReadableProfileProjector : IReadableProfileProjector

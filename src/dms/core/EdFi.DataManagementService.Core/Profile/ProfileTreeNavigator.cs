@@ -80,7 +80,7 @@ public readonly record struct ProfileTreeNode(
 /// dictionary; otherwise null (hidden) is returned.</description></item>
 /// <item><term>ExcludeOnly</term><description>If the named member appears in the parent's rule
 /// dictionary, null (hidden) is returned: an ExcludeOnly rule excludes each collection, object and
-/// extension it lists in full, whatever that member's own member selection, matching the ODS/API.
+/// extension it lists in full, whatever that member's own member selection.
 /// If absent, <see cref="ProfileTreeNode.IncludeAllDefault"/> is returned (the member is visible
 /// with no explicit filtering).</description></item>
 /// <item><term>IncludeAll</term><description>The explicit rule if present, applied to the member's

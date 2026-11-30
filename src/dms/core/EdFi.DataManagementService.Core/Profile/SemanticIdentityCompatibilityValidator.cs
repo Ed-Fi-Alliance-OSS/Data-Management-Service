@@ -131,11 +131,12 @@ internal static class SemanticIdentityCompatibilityValidator
     /// a nested path passes through.
     /// </summary>
     /// <remarks>
-    /// Under IncludeOnly, an <c>&lt;Object&gt;</c> rule includes the object it names, as in the
-    /// ODS/API, which includes every member a rule names whatever its element kind. So a nested
+    /// Under IncludeOnly, an <c>&lt;Object&gt;</c> rule includes the object it names. So a nested
     /// path, such as <c>assessmentReference.assessmentIdentifier</c>, whose top-level object is
     /// listed as an <c>&lt;Object&gt;</c> is not hidden by the property filter; the object's own
-    /// rule decides.
+    /// rule decides, at each level of the path. A nested path passes through an object, so the
+    /// element's kind matches the schema; an element of another kind is ignored (see
+    /// <see cref="ContentTypeScopeDiscovery"/>).
     /// </remarks>
     private static ImmutableArray<string> GetHiddenSemanticIdentityMembers(
         ProfileTreeNode node,
@@ -176,8 +177,9 @@ internal static class SemanticIdentityCompatibilityValidator
     /// <c>assessmentReference.assessmentIdentifier</c>, passes through an
     /// <c>&lt;Object&gt;</c> rule that hides it. Under an ExcludeOnly rule, a listed
     /// object is excluded in full; otherwise the object's own rule filters the next
-    /// segment. A segment with no object rule is governed by the property rules,
-    /// which <see cref="MemberPathVisibility"/> already checks.
+    /// segment, including an object it lists as an IncludeOnly <c>&lt;Object&gt;</c>. A
+    /// segment with no object rule is governed by the property rules, which
+    /// <see cref="MemberPathVisibility"/> already checks.
     /// </summary>
     private static bool IsHiddenByObjectRule(ProfileTreeNode node, string path)
     {
@@ -198,11 +200,10 @@ internal static class SemanticIdentityCompatibilityValidator
 
             current = ProfileTreeNode.From(objectRule);
             ScopeMemberFilter objectFilter = new(current.MemberSelection, current.ExplicitPropertyNames);
+            string remainingPath = string.Join('.', segments, index + 1, segments.Length - index - 1);
             if (
-                !MemberPathVisibility.IsVisible(
-                    objectFilter,
-                    string.Join('.', segments, index + 1, segments.Length - index - 1)
-                )
+                !MemberPathVisibility.IsVisible(objectFilter, remainingPath)
+                && !IsIncludedObjectPath(current, remainingPath)
             )
             {
                 return true;

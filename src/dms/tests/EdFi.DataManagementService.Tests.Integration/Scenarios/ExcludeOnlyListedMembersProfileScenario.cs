@@ -12,7 +12,7 @@ namespace EdFi.DataManagementService.Tests.Integration.Scenarios;
 
 /// <summary>
 /// A collection, object or extension that an ExcludeOnly rule lists is excluded in full, whatever the
-/// member selection of its own element, as in the ODS/API (DMS-1702). Runs the Jira reproduction
+/// member selection of its own element (DMS-1702). Runs the Jira reproduction
 /// against Data Standard 5.2 with TPDM through the profiles in
 /// <c>Fixtures/Profiles/AuthoritativeDs52Tpdm</c>.
 /// </summary>
@@ -115,6 +115,39 @@ internal static class ExcludeOnlyListedMembersProfileScenario
 
         JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
         AssertListedCollectionsAsSeeded(stored, 170202);
+        stored["nameOfInstitution"]!.GetValue<string>().Should().Be("Changed Name");
+        stored["shortNameOfInstitution"]!.GetValue<string>().Should().Be("Original");
+        stored["webSite"]!.GetValue<string>().Should().Be("https://original.example.org");
+    }
+
+    public static async Task It_keeps_the_listed_collections_when_a_put_changes_their_item_count(
+        ApiIntegrationHarness harness
+    )
+    {
+        await SeedDescriptorsAsync(harness);
+        string location = await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(170225));
+
+        // Jira step 3: three gradeLevels, an empty internationalAddresses, and new values for
+        // nameOfInstitution, shortNameOfInstitution and webSite.
+        JsonObject put = SchoolWithCollections(170225, gradeCount: 3, internationalAddresses: false);
+        put["id"] = location.Split('/')[^1];
+        put["nameOfInstitution"] = "Changed Name";
+        put["shortNameOfInstitution"] = "Changed";
+        put["webSite"] = "https://changed.example.org";
+
+        using HttpResponseMessage putResponse = await SendAsync(
+            harness,
+            HttpMethod.Put,
+            location,
+            put,
+            CollectionsWritable
+        );
+        putResponse
+            .StatusCode.Should()
+            .Be(HttpStatusCode.NoContent, await putResponse.Content.ReadAsStringAsync());
+
+        JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
+        AssertListedCollectionsAsSeeded(stored, 170225);
         stored["nameOfInstitution"]!.GetValue<string>().Should().Be("Changed Name");
         stored["shortNameOfInstitution"]!.GetValue<string>().Should().Be("Original");
         stored["webSite"]!.GetValue<string>().Should().Be("https://original.example.org");
@@ -1012,14 +1045,10 @@ internal static class ExcludeOnlyListedMembersProfileScenario
                 writable
             );
             string body = await response.Content.ReadAsStringAsync();
-            response.StatusCode.Should().Be(HttpStatusCode.BadRequest, writable + ": " + body);
-            JsonNode problem = JsonNode.Parse(body)!;
-            problem["type"]!.GetValue<string>().Should().Be(DataPolicyEnforcedType, writable);
 
-            // The PUT is refused for the hidden key, not for data needed to create the resource.
-            string error = problem["errors"]![0]!.GetValue<string>();
-            error.Should().Contain("assessmentReference.assessmentIdentifier", body);
-            error.Should().Contain("$.requiredAssessments[*]", body);
+            // The write is refused before it changes anything. The refusal is reported as a server
+            // error until DMS-1703 decides how DMS answers such a profile.
+            response.StatusCode.Should().Be(HttpStatusCode.InternalServerError, writable + ": " + body);
         }
 
         JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
