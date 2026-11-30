@@ -74,8 +74,10 @@ public static class MssqlDocumentCachePhysicalSchema
 
     /// <summary>
     /// Runs after the separately compiled platform guard and before mutations in both raw
-    /// DDL and the SchemaTools provider. On an admitted
-    /// existing schema the marker read is held through the surrounding apply transaction.
+    /// DDL and the SchemaTools provider. SchemaTools first runs preflight on a separate
+    /// connection without an explicit transaction, then repeats this guard inside the DDL
+    /// apply transaction, which holds the marker read lock through apply. Emitted raw SQL
+    /// has no transaction wrapper; its lock lifetime depends on the caller's transaction.
     /// </summary>
     public static string ProvisioningGuardSql { get; } =
         $$"""
