@@ -36,31 +36,48 @@ $errors | ForEach-Object { '{0}:{1}:{2}: {3}' -f $path, $_.Extent.StartLineNumbe
 
 **Prove structure with the AST.** `rg` finds candidates; it is not evidence. Claims about scope,
 assignment, forwarding, arguments, and consumers need AST evidence. These queries are starting
-points; run them in the session that produced `$ast`, after setting the two placeholders. They
-print source text only when it is symbolic: a value that is a variable, an `ENV:NAME` sentinel,
-or a non-text constant prints as written, and a key or member that is a bare identifier prints
-as its name. Every other value prints as `<literal withheld>`, and every other key, member, or
-computed command target prints as its AST node type and location (with the variables a target
-uses); read those locations in the source when the claim needs them.
+points; run them in the session that produced `$ast`, after setting the three placeholders. They
+print source text only when it is symbolic. A value prints only when it is a variable reference
+or an `ENV:NAME` sentinel; every other value, numbers included, prints as `<literal withheld>`.
+Parameter names, member names, and variable names print. A key written into the traced splat
+prints by name only when the callee declares a parameter of that name (from `$calleeFile`);
+every other key, and every computed command target, prints as its AST node type and location
+(a target also lists the variables it uses). Read those locations in the source when the claim
+needs them.
 
 ```powershell
 $L = 'System.Management.Automation.Language'
 $command = '*callee-name*'      # script, function, or cmdlet whose call sites you trace
 $variable = 'callerVariable'    # variable, without '$', whose writes and splats you trace
-$show = { param($e)    # a value: symbolic text, or withheld
+$calleeFile = 'path/to/callee.ps1'   # script that receives the splat (for a function, use its body's ParamBlock)
+$calleeTokens = $null; $calleeErrors = $null; $calleeParameters = @()
+if (Test-Path -LiteralPath $calleeFile) {
+    $calleeAst = [System.Management.Automation.Language.Parser]::ParseFile(
+        (Resolve-Path $calleeFile).Path, [ref]$calleeTokens, [ref]$calleeErrors)
+    $calleeErrors | ForEach-Object { '{0}:{1}:{2}: {3}' -f $calleeFile, $_.Extent.StartLineNumber, $_.Extent.StartColumnNumber, $_.ErrorId }
+    $calleeParameters = @($calleeAst.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath })
+}
+$show = { param($e)    # a value: a variable reference or ENV: sentinel, else withheld
     if ($null -eq $e) { return '(none)' }
     $symbolic = $e -is "$L.VariableExpressionAst" -or
-        ($e -is "$L.ConstantExpressionAst" -and $e -isnot "$L.StringConstantExpressionAst") -or
         ($e -is "$L.StringConstantExpressionAst" -and $e.Value -match '^ENV:[A-Za-z_]\w*$')
     if ($symbolic) { $e.Extent.Text } else { '<literal withheld>' } }
-$at = { param($e) '<{0} @{1}:{2}>' -f $e.GetType().Name, $e.Extent.StartLineNumber, $e.Extent.StartColumnNumber }
-$name = { param($e)    # a key or member: a bare identifier or a variable, else its node type and location
-    if ($e -is "$L.StringConstantExpressionAst" -and $e.StringConstantType -eq 'BareWord' -and $e.Value -match '^[A-Za-z_]\w*$') { $e.Value }
+$at = { param($e) if ($null -eq $e) { '(none)' } else { '<{0} @{1}:{2}>' -f $e.GetType().Name, $e.Extent.StartLineNumber, $e.Extent.StartColumnNumber } }
+$key = { param($e)     # a splat key: its name only when the callee declares it, else its node type and location
+    if ($e -is "$L.StringConstantExpressionAst" -and $e.Value -in $calleeParameters) { $e.Value }
     elseif ($e -is "$L.VariableExpressionAst") { $e.Extent.Text } else { & $at $e } }
-$written = { param($e) # $x, $x.Member, or $x[key], with each key or member rendered by $name
-    if ($e -is "$L.MemberExpressionAst") { '{0}.{1}' -f (& $written $e.Expression), (& $name $e.Member) }
-    elseif ($e -is "$L.IndexExpressionAst") { '{0}[{1}]' -f (& $written $e.Target), (& $name $e.Index) }
-    elseif ($e -is "$L.ConvertExpressionAst") { & $written $e.Child } else { & $name $e } }
+$written = { param($e) # $x, $x.Key, $x[key], $x.Member.Key: keys written into $x use $key
+    if ($e -is "$L.ConvertExpressionAst") { return & $written $e.Child }
+    if ($e -is "$L.VariableExpressionAst") { return $e.Extent.Text }
+    if ($e -isnot "$L.MemberExpressionAst" -and $e -isnot "$L.IndexExpressionAst") { return & $at $e }
+    $parent = if ($e -is "$L.MemberExpressionAst") { $e.Expression } else { $e.Target }
+    $intoSplat = $parent -is "$L.VariableExpressionAst"
+    if ($e -is "$L.MemberExpressionAst") {
+        $label = if ($intoSplat) { & $key $e.Member }
+            elseif ($e.Member -is "$L.StringConstantExpressionAst" -and $e.Member.StringConstantType -eq 'BareWord') { $e.Member.Value }
+            else { & $at $e.Member }
+        '{0}.{1}' -f (& $written $parent), $label }
+    else { '{0}[{1}]' -f (& $written $parent), $(if ($intoSplat) { & $key $e.Index } else { & $at $e.Index }) } }
 $root = { param($e)    # the variable under $x.Key, $x['Key'], or [type]$x
     while ($e -and $e -isnot "$L.VariableExpressionAst") {
         $e = if ($e -is "$L.MemberExpressionAst") { $e.Expression } elseif ($e -is "$L.IndexExpressionAst") { $e.Target }
@@ -97,10 +114,10 @@ $ast.FindAll({ param($n)
         $whole = -not $call -and $_.Left -is "$L.VariableExpressionAst"
         [pscustomobject]@{
             Line  = $_.Extent.StartLineNumber
-            Write = if ($call) { '{0}.{1}({2})' -f (& $written $_.Expression), $_.Member.Value, (& $name @($_.Arguments)[0]) }
+            Write = if ($call) { '{0}.{1}({2})' -f (& $written $_.Expression), $_.Member.Value, (& $key @($_.Arguments)[0]) }
                 elseif ($whole) { 'whole variable' } else { & $written $_.Left }
             Keys  = if ($whole) { @($_.Right.FindAll({ param($h) $h -is "$L.HashtableAst" }, $true) |
-                    ForEach-Object { @($_.KeyValuePairs | ForEach-Object { & $name $_.Item1 }) -join ',' }) -join ' | ' } else { '' }
+                    ForEach-Object { @($_.KeyValuePairs | ForEach-Object { & $key $_.Item1 }) -join ',' }) -join ' | ' } else { '' }
             Value = if ($call) { & $show @($_.Arguments)[1] } elseif ($whole) { '(see Keys)' } else { & $show (& $value $_.Right) }
         } } | Format-List
 ```
