@@ -33,26 +33,31 @@ $errors | ForEach-Object { '{0}:{1}: {2}' -f $path, $_.Extent.StartLineNumber, $
 ```
 
 **Prove structure with the AST.** `rg` finds candidates; it is not evidence. Claims about scope,
-assignment, forwarding, arguments, and consumers need AST evidence such as:
+assignment, forwarding, arguments, and consumers need AST evidence. Run these queries in the
+session that produced `$ast`, after setting the two placeholders:
 
 ```powershell
 $L = 'System.Management.Automation.Language'
+$command = '*callee-name*'          # the script, function, or cmdlet whose call sites you trace
+$variable = '$callerVariable'       # the variable whose assignments you trace (for example, a splat)
 # Call sites of a command, with the named parameters and splats each one passes.
-$ast.FindAll({ param($n) $n -is "$L.CommandAst" -and $n.GetCommandName() -like '*setup-openiddict.ps1' }, $true) |
+$ast.FindAll({ param($n) $n -is "$L.CommandAst" -and $n.GetCommandName() -like $command }, $true) |
     ForEach-Object { [pscustomobject]@{
         Line   = $_.Extent.StartLineNumber
         Named  = @($_.CommandElements | Where-Object { $_ -is "$L.CommandParameterAst" } | ForEach-Object ParameterName) -join ','
         Splats = @($_.CommandElements | Where-Object { $_ -is "$L.VariableExpressionAst" -and $_.Splatted } | ForEach-Object { $_.VariablePath.UserPath }) -join ','
-    } }
-# Declared parameters and their defaults.
-$ast.ParamBlock.Parameters | ForEach-Object { '{0} = {1}' -f $_.Name, $_.DefaultValue }
+    } } | Format-List
+# Declared parameters and their defaults; credential-like defaults are withheld.
+$ast.ParamBlock.Parameters | ForEach-Object {
+    $default = if ($_.Name.VariablePath.UserPath -match '(?i)password|secret|token|credential|key$') { '<withheld>' } else { $_.DefaultValue }
+    '{0} = {1}' -f $_.Name, $default }
 # Every assignment to a variable, and the key set of each hashtable it can hold (one set per branch).
-$ast.FindAll({ param($n) $n -is "$L.AssignmentStatementAst" -and $n.Left.Extent.Text -eq '$identityDbParams' }, $true) |
+$ast.FindAll({ param($n) $n -is "$L.AssignmentStatementAst" -and $n.Left.Extent.Text -eq $variable }, $true) |
     ForEach-Object { [pscustomobject]@{
         Line = $_.Extent.StartLineNumber
         Keys = @($_.Right.FindAll({ param($h) $h -is "$L.HashtableAst" }, $true) |
             ForEach-Object { @($_.KeyValuePairs | ForEach-Object { $_.Item1.Extent.Text }) -join ',' }) -join ' | '
-    } }
+    } } | Format-List
 ```
 
 The AST proves PowerShell structure only. For Compose interpolation, env files, workflow YAML,
@@ -64,9 +69,12 @@ and runtime configuration, quote the lines and name the rule that governs them.
 session, from the repository root:
 
 ```powershell
+$affectedFiles = @('path/to/changed.ps1', 'path/to/caller.psm1')   # changed files plus AST-derived callers and callees
+if ($affectedFiles.Count -eq 0) { throw 'Set $affectedFiles to the affected surface first.' }
 Import-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -ErrorAction Stop
 if ((Get-Module PSScriptAnalyzer).Version -ne [version]'1.25.0') { throw 'PSScriptAnalyzer 1.25.0 is required.' }
-$files = @(git ls-files -- $affectedFiles)
+$files = @(git ls-files -- $affectedFiles | Where-Object { $_ -match '\.ps(1|m1|d1)$' })
+if ($files.Count -eq 0) { throw 'No Git-tracked PowerShell files in $affectedFiles.' }
 & ./eng/Invoke-StagedPowerShellAnalysis.ps1 @files
 ```
 
@@ -101,13 +109,16 @@ Keep tracing after a value leaves a PowerShell variable:
 - `ENV:NAME` sentinels and `$env:` reads; an ambient value wins over the file under Compose
   precedence.
 - Hashtable, object, and JSON properties.
-- Connection-string fields for each engine: SQL Server `Server`/`Data Source`/`Address` and
-  `Database`/`Initial Catalog`; PostgreSQL `Host`/`Server`, `Port`, and `Database`/`DB`. Check
-  every database and host key present, not only the first.
+- Connection-string fields for each engine: SQL Server `Server`/`Data Source`/`Address`/`Addr`/
+  `Network Address` and `Database`/`Initial Catalog`; PostgreSQL `Host`/`Server`, `Port`, and
+  `Database`/`DB`. Check every database and host key present, not only the first, and read host
+  and port by the engine's provider rules (SQL Server `host,port` or `host\instance`; PostgreSQL
+  a separate `Port`).
 - Engine, Data Standard, package name and version, `SCHEMA_PACKAGES`, and template identity.
 
-A missing, blank, or cyclic reference is a defect when the value feeds a safety, identity, or
-target decision. Elsewhere, a Compose default can be legitimate.
+When a value feeds a safety, identity, or target decision, its effective value, after any
+legitimate `:-` default applies, must be resolved and non-blank; a missing, blank, or cyclic
+effective value is a defect. Elsewhere, a Compose default can be legitimate.
 
 ## 6. Never Resolve Secrets
 
