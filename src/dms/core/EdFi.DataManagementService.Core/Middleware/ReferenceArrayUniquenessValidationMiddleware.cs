@@ -24,10 +24,11 @@ internal class ReferenceArrayUniquenessValidationMiddleware(ILogger logger) : IP
             requestInfo.FrontendRequest.TraceId.Value
         );
 
-        // DocumentInfo is extracted from the raw submitted body, but a writable profile
-        // may hide submitted reference collections that the shaper strips from the write body.
+        // DocumentInfo is extracted from the submitted body less the members a writable profile
+        // excludes in full, but the profile may hide other submitted reference collections that
+        // the shaper strips from the write body.
         // Validate duplicate references against the profile-shaped reference arrays so hidden
-        // submitted collections are accepted and ignored. Non-profile writes keep using the raw
+        // submitted collections are accepted and ignored. Non-profile writes keep using the
         // DocumentInfo extracted earlier in the pipeline.
         IReadOnlyList<DocumentReferenceArray> referenceArrays;
         if (requestInfo.BackendProfileWriteContext is not null)

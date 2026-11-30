@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    A visible collection whose ExcludeOnly rule lists the reference that keys its items (DMS-1702).
+    A visible collection whose ExcludeOnly rule lists the reference that keys its items.
     The listed object is excluded in full, which hides every requiredAssessments key member, so a
     write is refused.
 -->

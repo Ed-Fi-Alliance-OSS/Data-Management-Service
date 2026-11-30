@@ -794,6 +794,49 @@ public abstract class ProfileVisibilityClassifierTests
     }
 
     [TestFixture]
+    public class Given_IncludeOnly_Profile_Listing_Members_As_Another_Kind : ProfileVisibilityClassifierTests
+    {
+        private IReadOnlySet<string> _result = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            // The Object element names the classPeriods collection and the Collection element
+            // names the calendarReference object.
+            var profile = new ContentTypeDefinition(
+                MemberSelection: MemberSelection.IncludeOnly,
+                Properties: [],
+                Objects:
+                [
+                    new ObjectRule("classPeriods", MemberSelection.IncludeAll, null, null, null, null, null),
+                ],
+                Collections:
+                [
+                    new CollectionRule(
+                        "calendarReference",
+                        MemberSelection.IncludeAll,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null
+                    ),
+                ],
+                Extensions: []
+            );
+            var classifier = new ProfileVisibilityClassifier(profile, SharedFixtureScopes);
+            _result = classifier.GetExplicitChildMemberNames("$");
+        }
+
+        [Test]
+        public void It_should_include_neither_member()
+        {
+            _result.Should().BeEmpty();
+        }
+    }
+
+    [TestFixture]
     public class Given_A_Hidden_Scope_For_Explicit_Child_Members : ProfileVisibilityClassifierTests
     {
         private IReadOnlySet<string> _result = null!;

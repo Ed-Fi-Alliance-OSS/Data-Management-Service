@@ -454,7 +454,9 @@ This prevents profiles from creating unusable responses.
 │           ▼                                                                 │
 │  ┌─────────────────────────────────────────┐                                │
 │  │  ValidateDocumentMiddleware             │                                │
-│  │  (existing JSON schema validation)      │                                │
+│  │  (removes members a writable profile    │                                │
+│  │   excludes in full, then runs           │                                │
+│  │   JSON schema validation)               │                                │
 │  │  (existing overpost removal)            │                                │
 │  └────────┬────────────────────────────────┘                                │
 │           │                                                                 │

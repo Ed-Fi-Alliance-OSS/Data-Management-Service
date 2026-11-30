@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    An ExcludeOnly rule whose Collection element names a member School does not declare: the
+    ODS/API name of the collection DMS calls internationalAddresses.
+-->
+<Profile name="ExcludeOnly-Unknown-Collection">
+    <Resource name="School">
+        <WriteContentType memberSelection="ExcludeOnly">
+            <Collection name="educationOrganizationInternationalAddresses" memberSelection="IncludeAll" />
+        </WriteContentType>
+    </Resource>
+</Profile>

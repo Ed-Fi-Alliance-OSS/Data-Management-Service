@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    A visible collection whose ExcludeOnly rule lists an embedded object that its own rule includes
-    (DMS-1702). Each requiredAssessments item stays visible, and its performanceLevel object is
+    A visible collection whose ExcludeOnly rule lists an embedded object that its own rule includes.
+    Each requiredAssessments item stays visible, and its performanceLevel object is
     excluded in full: a GET leaves it out and a PUT keeps it as stored.
 -->
 <Profile name="RequiredAssessment-Excludes-PerformanceLevel">

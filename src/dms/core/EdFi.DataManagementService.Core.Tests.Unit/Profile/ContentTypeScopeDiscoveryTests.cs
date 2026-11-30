@@ -98,14 +98,13 @@ public abstract class ContentTypeScopeDiscoveryTests
         public void Setup()
         {
             // The Object elements name the webSite scalar and the gradeLevels array, and the
-            // Collection elements name the nameOfInstitution scalar and the contentStandard
-            // object. The schema declares neither the missing member nor the missing extension.
+            // Collection elements name the nameOfInstitution scalar and the contentStandard object.
             var contentType = new ContentTypeDefinition(
                 MemberSelection.ExcludeOnly,
                 [],
-                [Object("webSite"), Object("gradeLevels", [Collection("nested")]), Object("missing")],
+                [Object("webSite"), Object("gradeLevels", [Collection("nested")])],
                 [Collection("nameOfInstitution"), Collection("contentStandard", [Object("inner")])],
-                [Extension("missing")]
+                []
             );
 
             _discovered = ContentTypeScopeDiscovery.DiscoverInlinedScopes(
@@ -119,6 +118,43 @@ public abstract class ContentTypeScopeDiscoveryTests
         public void It_discovers_no_scope_for_them_or_the_rules_below_them()
         {
             _discovered.Should().BeEmpty();
+        }
+    }
+
+    [TestFixture]
+    public class Given_Rules_That_Name_Members_The_Schema_Does_Not_Declare : ContentTypeScopeDiscoveryTests
+    {
+        private IReadOnlyList<(string JsonScope, ScopeKind Kind)> _discovered = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            var contentType = new ContentTypeDefinition(
+                MemberSelection.ExcludeOnly,
+                [],
+                [Object("missingObject", [Collection("nested")])],
+                [Collection("missingCollection")],
+                [Extension("missing")]
+            );
+
+            _discovered = ContentTypeScopeDiscovery.DiscoverInlinedScopes(
+                contentType,
+                new HashSet<string> { "$", "$.gradeLevels[*]" },
+                _schema
+            );
+        }
+
+        [Test]
+        public void It_discovers_their_scopes_and_the_scopes_below_them()
+        {
+            _discovered
+                .Should()
+                .BeEquivalentTo([
+                    ("$.missingObject", ScopeKind.NonCollection),
+                    ("$.missingObject.nested[*]", ScopeKind.Collection),
+                    ("$.missingCollection[*]", ScopeKind.Collection),
+                    ("$._ext.missing", ScopeKind.NonCollection),
+                ]);
         }
     }
 }

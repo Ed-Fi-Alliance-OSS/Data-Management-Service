@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    The sample profile Sample-Profile-Resource-ExcludeOnly with DMS member names (DMS-1702).
+    The sample profile Sample-Profile-Resource-ExcludeOnly with DMS member names.
     Its ExcludeOnly rules list collections whose own rules include all their members. Each listed
     collection is excluded in full: a GET leaves it out, a PUT keeps it as
     stored, and a POST that creates a School is refused because gradeLevels is required.

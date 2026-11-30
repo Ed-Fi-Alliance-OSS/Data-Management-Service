@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
     A visible collection whose IncludeOnly rule lists the reference that keys its items as an
-    Object (DMS-1702). The IncludeOnly rule includes the listed reference, so every
+    Object. The IncludeOnly rule includes the listed reference, so every
     requiredAssessments key member stays visible and writes succeed.
 -->
 <Profile name="RequiredAssessment-Includes-AssessmentReference">

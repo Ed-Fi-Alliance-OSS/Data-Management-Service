@@ -13,11 +13,11 @@ namespace EdFi.DataManagementService.Core.Profile;
 /// scopes that the profile tree defines but the relational plan does not assign a table to.
 /// </summary>
 /// <remarks>
-/// A rule counts only when the resource schema declares its member as the rule's kind: an
-/// <c>&lt;Object&gt;</c> rule must name an object, a <c>&lt;Collection&gt;</c> rule an array of
-/// objects, and an <c>&lt;Extension&gt;</c> rule an extension the schema declares. A rule whose
-/// member is missing or of another kind defines no scope, and neither do the rules below it, so the profile is applied as if the
-/// element were absent (see <see cref="ProfileExcludedRequestMembers"/>).
+/// A rule whose member the resource schema declares as another kind defines no scope, and
+/// neither do the rules below it: an <c>&lt;Object&gt;</c> rule naming an array or a scalar, or a
+/// <c>&lt;Collection&gt;</c> rule naming an object or a scalar. The profile is applied as if the
+/// element were absent (see <see cref="ProfileExcludedRequestMembers"/>). A rule whose member the
+/// schema does not declare still defines its scope, as do the rules below it.
 /// </remarks>
 internal static class ContentTypeScopeDiscovery
 {
@@ -30,7 +30,7 @@ internal static class ContentTypeScopeDiscovery
     /// <param name="contentType">The content type whose rules are walked.</param>
     /// <param name="knownScopes">The table-backed scopes, which are not returned.</param>
     /// <param name="insertSchema">The resource's insert schema, which decides whether each rule
-    /// names a member of its own kind.</param>
+    /// names a member of another kind.</param>
     public static IReadOnlyList<(string JsonScope, ScopeKind Kind)> DiscoverInlinedScopes(
         ContentTypeDefinition contentType,
         IReadOnlySet<string> knownScopes,
@@ -46,7 +46,7 @@ internal static class ContentTypeScopeDiscovery
 
     private static void WalkObjects(
         string parentScope,
-        JsonNode parentSchema,
+        JsonNode? parentSchema,
         IReadOnlyList<ObjectRule>? objects,
         IReadOnlySet<string> knownScopes,
         List<(string JsonScope, ScopeKind Kind)> discovered
@@ -59,7 +59,8 @@ internal static class ContentTypeScopeDiscovery
 
         foreach (var obj in objects)
         {
-            if (ObjectMember(parentSchema["properties"], obj.Name) is not JsonObject objectSchema)
+            JsonObject? objectSchema = MemberSchema(parentSchema, obj.Name);
+            if (objectSchema is not null && !IsOfType(objectSchema, "object"))
             {
                 continue;
             }
@@ -78,7 +79,7 @@ internal static class ContentTypeScopeDiscovery
 
     private static void WalkCollections(
         string parentScope,
-        JsonNode parentSchema,
+        JsonNode? parentSchema,
         IReadOnlyList<CollectionRule>? collections,
         IReadOnlySet<string> knownScopes,
         List<(string JsonScope, ScopeKind Kind)> discovered
@@ -91,10 +92,15 @@ internal static class ContentTypeScopeDiscovery
 
         foreach (var coll in collections)
         {
+            JsonObject? collectionSchema = MemberSchema(parentSchema, coll.Name);
+            JsonObject? itemSchema = collectionSchema?["items"] as JsonObject;
             if (
-                parentSchema["properties"]?[coll.Name] is not JsonObject collectionSchema
-                || !IsOfType(collectionSchema, "array")
-                || collectionSchema["items"] is not JsonObject itemSchema
+                collectionSchema is not null
+                && (
+                    !IsOfType(collectionSchema, "array")
+                    || itemSchema is null
+                    || !IsOfType(itemSchema, "object")
+                )
             )
             {
                 continue;
@@ -114,7 +120,7 @@ internal static class ContentTypeScopeDiscovery
 
     private static void WalkExtensions(
         string parentScope,
-        JsonNode parentSchema,
+        JsonNode? parentSchema,
         IReadOnlyList<ExtensionRule>? extensions,
         IReadOnlySet<string> knownScopes,
         List<(string JsonScope, ScopeKind Kind)> discovered
@@ -125,13 +131,10 @@ internal static class ContentTypeScopeDiscovery
             return;
         }
 
-        JsonNode? extensionProperties = parentSchema["properties"]?[ExtensionPropertyName]?["properties"];
+        JsonObject? extensionWrapper = MemberSchema(parentSchema, ExtensionPropertyName);
         foreach (var ext in extensions)
         {
-            if (extensionProperties?[ext.Name] is not JsonObject extensionSchema)
-            {
-                continue;
-            }
+            JsonObject? extensionSchema = MemberSchema(extensionWrapper, ext.Name);
 
             var scope = $"{parentScope}.{ExtensionPropertyName}.{ext.Name}";
             if (!knownScopes.Contains(scope))
@@ -145,12 +148,11 @@ internal static class ContentTypeScopeDiscovery
     }
 
     /// <summary>
-    /// Returns the schema of the named member when it is an object, otherwise null.
+    /// Returns the schema of the named member, or null when the parent schema is unknown or does
+    /// not declare the member.
     /// </summary>
-    private static JsonObject? ObjectMember(JsonNode? properties, string name) =>
-        properties?[name] is JsonObject memberSchema && IsOfType(memberSchema, "object")
-            ? memberSchema
-            : null;
+    private static JsonObject? MemberSchema(JsonNode? parentSchema, string name) =>
+        parentSchema?["properties"]?[name] as JsonObject;
 
     private static bool IsOfType(JsonObject schema, string type) =>
         schema["type"] is JsonValue value && value.TryGetValue(out string? actual) && actual == type;

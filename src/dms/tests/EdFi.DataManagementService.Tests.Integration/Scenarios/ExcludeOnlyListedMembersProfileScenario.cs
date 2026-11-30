@@ -12,7 +12,7 @@ namespace EdFi.DataManagementService.Tests.Integration.Scenarios;
 
 /// <summary>
 /// A collection, object or extension that an ExcludeOnly rule lists is excluded in full, whatever the
-/// member selection of its own element (DMS-1702). Runs the Jira reproduction
+/// member selection of its own element. Runs the reproduction steps
 /// against Data Standard 5.2 with TPDM through the profiles in
 /// <c>Fixtures/Profiles/AuthoritativeDs52Tpdm</c>.
 /// </summary>
@@ -48,6 +48,10 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         "application/vnd.ed-fi.graduationplan.requiredassessment-excludes-performancelevel.writable+json";
     private const string MismatchedKindsWritable =
         "application/vnd.ed-fi.school.excludeonly-mismatched-kinds.writable+json";
+    private const string IncludeOnlyMismatchedKindsWritable =
+        "application/vnd.ed-fi.school.includeonly-mismatched-kinds.writable+json";
+    private const string UnknownCollectionWritable =
+        "application/vnd.ed-fi.school.excludeonly-unknown-collection.writable+json";
     private const string AssessmentReferenceWritable =
         "application/vnd.ed-fi.graduationplan.requiredassessment-excludes-assessmentreference.writable+json";
     private const string AssessmentReferencePropertyWritable =
@@ -69,7 +73,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
     ];
 
     // ---------------------------------------------------------------------------------------------
-    // Collections (Jira steps 1 to 4)
+    // Collections (reproduction steps 1 to 4)
     // ---------------------------------------------------------------------------------------------
 
     public static async Task It_leaves_out_the_listed_collections_on_read(ApiIntegrationHarness harness)
@@ -127,7 +131,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         await SeedDescriptorsAsync(harness);
         string location = await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(170225));
 
-        // Jira step 3: three gradeLevels, an empty internationalAddresses, and new values for
+        // Reproduction step 3: three gradeLevels, an empty internationalAddresses, and new values for
         // nameOfInstitution, shortNameOfInstitution and webSite.
         JsonObject put = SchoolWithCollections(170225, gradeCount: 3, internationalAddresses: false);
         put["id"] = location.Split('/')[^1];
@@ -353,8 +357,53 @@ internal static class ExcludeOnlyListedMembersProfileScenario
             .BeEquivalentTo(GradeDescriptors(put), "an <Object> element does not exclude gradeLevels");
     }
 
+    public static async Task It_refuses_a_create_whose_IncludeOnly_rule_lists_a_required_collection_as_an_object(
+        ApiIntegrationHarness harness
+    )
+    {
+        await SeedDescriptorsAsync(harness);
+
+        using HttpResponseMessage response = await SendAsync(
+            harness,
+            HttpMethod.Post,
+            SchoolsEndpoint,
+            SchoolWithCollections(170226),
+            IncludeOnlyMismatchedKindsWritable
+        );
+        string body = await response.Content.ReadAsStringAsync();
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
+        JsonNode.Parse(body)!["type"]!.GetValue<string>().Should().Be(DataPolicyEnforcedType, body);
+        (await GetManyAsync(harness, $"{SchoolsEndpoint}?schoolId=170226")).Should().BeEmpty();
+    }
+
+    public static async Task It_refuses_a_put_whose_profile_lists_an_unknown_collection(
+        ApiIntegrationHarness harness
+    )
+    {
+        await SeedDescriptorsAsync(harness);
+        string location = await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(170227));
+
+        JsonObject put = SchoolWithCollections(170227, internationalAddresses: false);
+        put["id"] = location.Split('/')[^1];
+        using HttpResponseMessage response = await SendAsync(
+            harness,
+            HttpMethod.Put,
+            location,
+            put,
+            UnknownCollectionWritable
+        );
+        string body = await response.Content.ReadAsStringAsync();
+
+        // The profile is refused rather than applied as if the element were absent, so the
+        // collection the element meant to exclude is not replaced.
+        response.StatusCode.Should().Be(HttpStatusCode.InternalServerError, body);
+        JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
+        stored["internationalAddresses"]!.AsArray().Should().HaveCount(1, stored.ToString());
+    }
+
     // ---------------------------------------------------------------------------------------------
-    // Object (Jira steps 5 to 8)
+    // Object (reproduction steps 5 to 8)
     // ---------------------------------------------------------------------------------------------
 
     public static async Task It_leaves_out_and_keeps_the_listed_object(ApiIntegrationHarness harness)
@@ -365,7 +414,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
             harness,
             LearningStandardsEndpoint,
             LearningStandard(
-                "DMS-1702-LS-1",
+                "LISTED-MEMBERS-LS-1",
                 "Original description",
                 "A",
                 mandatingEducationOrganizationId: 170207
@@ -379,7 +428,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         // The changed object also references an education organization that does not exist, which
         // must not reach reference resolution.
         JsonObject put = LearningStandard(
-            "DMS-1702-LS-1",
+            "LISTED-MEMBERS-LS-1",
             "Changed description",
             "B",
             mandatingEducationOrganizationId: 999999999
@@ -416,14 +465,14 @@ internal static class ExcludeOnlyListedMembersProfileScenario
             harness,
             HttpMethod.Post,
             LearningStandardsEndpoint,
-            LearningStandard("DMS-1702-LS-2", "New", "A"),
+            LearningStandard("LISTED-MEMBERS-LS-2", "New", "A"),
             LearningStandardWritable
         );
         string body = await response.Content.ReadAsStringAsync();
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
         JsonNode.Parse(body)!["type"]!.GetValue<string>().Should().Be(DataPolicyEnforcedType);
-        (await GetManyAsync(harness, $"{LearningStandardsEndpoint}?learningStandardId=DMS-1702-LS-2"))
+        (await GetManyAsync(harness, $"{LearningStandardsEndpoint}?learningStandardId=LISTED-MEMBERS-LS-2"))
             .Should()
             .BeEmpty();
     }
@@ -438,7 +487,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
             harness,
             LearningStandardsEndpoint,
             LearningStandard(
-                "DMS-1702-LS-3",
+                "LISTED-MEMBERS-LS-3",
                 "Original description",
                 "A",
                 mandatingEducationOrganizationId: 170215
@@ -446,7 +495,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         );
 
         // contentStandard is required, but the profile lists it, so the write keeps it as stored.
-        JsonObject put = LearningStandard("DMS-1702-LS-3", "Put description", "B");
+        JsonObject put = LearningStandard("LISTED-MEMBERS-LS-3", "Put description", "B");
         put.Remove("contentStandard");
         put["id"] = location.Split('/')[^1];
         using (
@@ -468,7 +517,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         AssertContentStandardAsSeeded(afterPut, 170215);
         afterPut["description"]!.GetValue<string>().Should().Be("Put description");
 
-        JsonObject update = LearningStandard("DMS-1702-LS-3", "Post description", "B");
+        JsonObject update = LearningStandard("LISTED-MEMBERS-LS-3", "Post description", "B");
         update.Remove("contentStandard");
         using (
             HttpResponseMessage updateResponse = await SendAsync(
@@ -489,7 +538,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         AssertContentStandardAsSeeded(afterUpdate, 170215);
         afterUpdate["description"]!.GetValue<string>().Should().Be("Post description");
 
-        JsonObject create = LearningStandard("DMS-1702-LS-4", "New", "A");
+        JsonObject create = LearningStandard("LISTED-MEMBERS-LS-4", "New", "A");
         create.Remove("contentStandard");
         using (
             HttpResponseMessage createResponse = await SendAsync(
@@ -506,7 +555,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
             JsonNode.Parse(body)!["type"]!.GetValue<string>().Should().Be(DataPolicyEnforcedType);
         }
 
-        (await GetManyAsync(harness, $"{LearningStandardsEndpoint}?learningStandardId=DMS-1702-LS-4"))
+        (await GetManyAsync(harness, $"{LearningStandardsEndpoint}?learningStandardId=LISTED-MEMBERS-LS-4"))
             .Should()
             .BeEmpty();
     }
@@ -521,7 +570,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
             harness,
             LearningStandardsEndpoint,
             LearningStandard(
-                "DMS-1702-LS-5",
+                "LISTED-MEMBERS-LS-5",
                 "Original description",
                 "A",
                 mandatingEducationOrganizationId: 170219
@@ -531,7 +580,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         // contentStandard.title allows 75 characters.
         string tooLongTitle = new('T', 76);
 
-        JsonObject put = LearningStandard("DMS-1702-LS-5", "Put description", tooLongTitle);
+        JsonObject put = LearningStandard("LISTED-MEMBERS-LS-5", "Put description", tooLongTitle);
         put["id"] = location.Split('/')[^1];
         using (
             HttpResponseMessage putResponse = await SendAsync(
@@ -557,7 +606,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
                 harness,
                 HttpMethod.Post,
                 LearningStandardsEndpoint,
-                LearningStandard("DMS-1702-LS-5", "Post description", tooLongTitle),
+                LearningStandard("LISTED-MEMBERS-LS-5", "Post description", tooLongTitle),
                 LearningStandardWritable
             )
         )
@@ -576,7 +625,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
                 harness,
                 HttpMethod.Post,
                 LearningStandardsEndpoint,
-                LearningStandard("DMS-1702-LS-6", "New", tooLongTitle),
+                LearningStandard("LISTED-MEMBERS-LS-6", "New", tooLongTitle),
                 LearningStandardWritable
             )
         )
@@ -598,7 +647,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
             StudentsEndpoint,
             new JsonObject
             {
-                ["studentUniqueId"] = "DMS-1702-S-1",
+                ["studentUniqueId"] = "LISTED-MEMBERS-S-1",
                 ["firstName"] = "Listed",
                 ["lastSurname"] = "Identity",
                 ["birthDate"] = "2012-01-01",
@@ -611,7 +660,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
             StudentSchoolAssociationsEndpoint,
             new JsonObject
             {
-                ["studentReference"] = new JsonObject { ["studentUniqueId"] = "DMS-1702-S-1" },
+                ["studentReference"] = new JsonObject { ["studentUniqueId"] = "LISTED-MEMBERS-S-1" },
                 ["schoolReference"] = new JsonObject { ["schoolId"] = 170212 },
                 ["entryDate"] = "2026-08-01",
                 ["entryGradeLevelDescriptor"] = Descriptor("GradeLevelDescriptor", "First grade"),
@@ -628,7 +677,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
     }
 
     // ---------------------------------------------------------------------------------------------
-    // Extension (Jira steps 9 to 11)
+    // Extension (reproduction steps 9 to 11)
     // ---------------------------------------------------------------------------------------------
 
     public static async Task It_leaves_out_and_keeps_the_listed_extension(ApiIntegrationHarness harness)
@@ -722,9 +771,9 @@ internal static class ExcludeOnlyListedMembersProfileScenario
             AssessmentsEndpoint,
             new JsonObject
             {
-                ["assessmentIdentifier"] = "DMS-1702-A",
+                ["assessmentIdentifier"] = "LISTED-MEMBERS-A",
                 ["namespace"] = "uri://ed-fi.org/Assessment",
-                ["assessmentTitle"] = "DMS-1702 Assessment",
+                ["assessmentTitle"] = "Listed Members Assessment",
                 ["academicSubjects"] = new JsonArray(
                     new JsonObject
                     {
@@ -751,7 +800,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         // descriptor resolution.
         JsonObject put = GraduationPlan(
             30,
-            Descriptor("PerformanceLevelDescriptor", "Not Seeded DMS-1702"),
+            Descriptor("PerformanceLevelDescriptor", "Not Seeded Level"),
             "1"
         );
         put["id"] = location.Split('/')[^1];
@@ -841,7 +890,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
                 {
                     ["assessmentReference"] = new JsonObject
                     {
-                        ["assessmentIdentifier"] = "DMS-1702-A",
+                        ["assessmentIdentifier"] = "LISTED-MEMBERS-A",
                         ["namespace"] = "uri://ed-fi.org/Assessment",
                     },
                     ["performanceLevel"] = new JsonObject
@@ -1026,10 +1075,10 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         string location = await CreateAsync(
             harness,
             GraduationPlansEndpoint,
-            AssessmentKeyedPlan(170220, 24, "DMS-1702-B")
+            AssessmentKeyedPlan(170220, 24, "LISTED-MEMBERS-B")
         );
 
-        JsonObject put = AssessmentKeyedPlan(170220, 30, "DMS-1702-B", "DMS-1702-C");
+        JsonObject put = AssessmentKeyedPlan(170220, 30, "LISTED-MEMBERS-B", "LISTED-MEMBERS-C");
         put["id"] = location.Split('/')[^1];
 
         // The reference is listed as an Object and, as before this change, as a Property.
@@ -1047,7 +1096,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
             string body = await response.Content.ReadAsStringAsync();
 
             // The write is refused before it changes anything. The refusal is reported as a server
-            // error until DMS-1703 decides how DMS answers such a profile.
+            // error until the response to such a profile is decided.
             response.StatusCode.Should().Be(HttpStatusCode.InternalServerError, writable + ": " + body);
         }
 
@@ -1069,7 +1118,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
                 harness,
                 HttpMethod.Post,
                 GraduationPlansEndpoint,
-                AssessmentKeyedPlan(170222, 24, "DMS-1702-B"),
+                AssessmentKeyedPlan(170222, 24, "LISTED-MEMBERS-B"),
                 AssessmentReferenceIncludedWritable
             )
         )
@@ -1080,7 +1129,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
             location = LocationPath(createResponse);
         }
 
-        JsonObject put = AssessmentKeyedPlan(170222, 30, "DMS-1702-B", "DMS-1702-C");
+        JsonObject put = AssessmentKeyedPlan(170222, 30, "LISTED-MEMBERS-B", "LISTED-MEMBERS-C");
         put["id"] = location.Split('/')[^1];
         using (
             HttpResponseMessage putResponse = await SendAsync(
@@ -1103,7 +1152,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
             .AsArray()
             .Select(item => item!["assessmentReference"]!["assessmentIdentifier"]!.GetValue<string>())
             .Should()
-            .BeEquivalentTo(["DMS-1702-B", "DMS-1702-C"], stored.ToString());
+            .BeEquivalentTo(["LISTED-MEMBERS-B", "LISTED-MEMBERS-C"], stored.ToString());
     }
 
     public static async Task It_rejects_a_malformed_extension_wrapper_as_invalid_data(
@@ -1173,7 +1222,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
             schoolYear.StatusCode.Should().BeOneOf(HttpStatusCode.Created, HttpStatusCode.OK);
         }
 
-        foreach (string assessmentIdentifier in new[] { "DMS-1702-B", "DMS-1702-C" })
+        foreach (string assessmentIdentifier in new[] { "LISTED-MEMBERS-B", "LISTED-MEMBERS-C" })
         {
             using HttpResponseMessage assessment = await SendAsync(
                 harness,

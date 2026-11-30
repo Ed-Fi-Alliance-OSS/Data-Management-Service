@@ -234,8 +234,18 @@ public sealed class ProfileVisibilityClassifier
             return _emptyChildMemberNames;
         }
 
-        var names = new HashSet<string>(node.CollectionsByName.Keys);
-        names.UnionWith(node.ObjectsByName.Keys);
+        // A listed name whose scope the catalog holds as another kind names a member of another
+        // kind, so the element is ignored (see ContentTypeScopeDiscovery).
+        var names = new HashSet<string>(
+            node.CollectionsByName.Keys.Where(name =>
+                IsScopeOfKind($"{jsonScope}.{name}[*]", ScopeKind.Collection)
+            )
+        );
+        names.UnionWith(
+            node.ObjectsByName.Keys.Where(name =>
+                IsScopeOfKind($"{jsonScope}.{name}", ScopeKind.NonCollection)
+            )
+        );
         if (node.ExtensionsByName is not null)
         {
             names.UnionWith(node.ExtensionsByName.Keys);
@@ -318,9 +328,10 @@ public sealed class ProfileVisibilityClassifier
     /// is one the schema does not declare as the element's kind, so the element is ignored.
     /// </summary>
     private bool IsHiddenScopeOfKind(string jsonScope, ScopeKind kind) =>
-        _cache.TryGetValue(jsonScope, out CachedScopeEntry? entry)
-        && entry.IsHidden
-        && _scopeKinds[jsonScope] == kind;
+        IsScopeOfKind(jsonScope, kind) && _cache[jsonScope].IsHidden;
+
+    private bool IsScopeOfKind(string jsonScope, ScopeKind kind) =>
+        _scopeKinds.TryGetValue(jsonScope, out ScopeKind actual) && actual == kind;
 
     /// <summary>
     /// All compiled scope JSON paths known to this classifier (the full scope catalog).
