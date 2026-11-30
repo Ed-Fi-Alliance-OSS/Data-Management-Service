@@ -264,7 +264,7 @@ public sealed class WritableRequestShaper(
         scopeStates.Add(new RequestScopeState(address, visibility, Creatable: false));
         emittedScopes.Add(jsonScope);
 
-        if (visibility == ProfileVisibilityKind.VisiblePresent && scopeData != null)
+        if (visibility == ProfileVisibilityKind.VisiblePresent && scopeData is not null)
         {
             output[memberName] = ShapeScopeMembers(
                 jsonScope,

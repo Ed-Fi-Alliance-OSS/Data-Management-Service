@@ -46,6 +46,13 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         "application/vnd.ed-fi.graduationplan.requiredassessment-excludes-performancelevel.readable+json";
     private const string GraduationPlanWritable =
         "application/vnd.ed-fi.graduationplan.requiredassessment-excludes-performancelevel.writable+json";
+    private const string MismatchedKindsWritable =
+        "application/vnd.ed-fi.school.excludeonly-mismatched-kinds.writable+json";
+    private const string AssessmentReferenceWritable =
+        "application/vnd.ed-fi.graduationplan.requiredassessment-excludes-assessmentreference.writable+json";
+    private const string AssessmentReferencePropertyWritable =
+        "application/vnd.ed-fi.graduationplan.requiredassessment-excludes-assessmentreference-property.writable+json";
+    private const string DataValidationFailedType = "urn:ed-fi:api:bad-request:data-validation-failed";
     private const string IdentityReferenceWritable =
         "application/vnd.ed-fi.studentschoolassociation.excludeonly-identity-reference.writable+json";
 
@@ -230,6 +237,36 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         (await GetManyAsync(harness, $"{SchoolsEndpoint}?schoolId=170214")).Should().BeEmpty();
     }
 
+    public static async Task It_still_requires_a_member_listed_as_another_kind(ApiIntegrationHarness harness)
+    {
+        await SeedDescriptorsAsync(harness);
+        string location = await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(170218));
+
+        foreach (string omitted in new[] { "nameOfInstitution", "gradeLevels" })
+        {
+            JsonObject put = SchoolWithCollections(170218);
+            put.Remove(omitted);
+            put["id"] = location.Split('/')[^1];
+            using HttpResponseMessage response = await SendAsync(
+                harness,
+                HttpMethod.Put,
+                location,
+                put,
+                MismatchedKindsWritable
+            );
+            string body = await response.Content.ReadAsStringAsync();
+
+            response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
+            JsonNode problem = JsonNode.Parse(body)!;
+            problem["type"]!.GetValue<string>().Should().Be(DataValidationFailedType);
+            problem["validationErrors"]!.AsObject().ContainsKey($"$.{omitted}").Should().BeTrue(body);
+        }
+
+        JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
+        stored["nameOfInstitution"]!.GetValue<string>().Should().Be("Original Name");
+        GradeDescriptors(stored).Should().HaveCount(4);
+    }
+
     // ---------------------------------------------------------------------------------------------
     // Object (Jira steps 5 to 8)
     // ---------------------------------------------------------------------------------------------
@@ -386,6 +423,82 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         (await GetManyAsync(harness, $"{LearningStandardsEndpoint}?learningStandardId=DMS-1702-LS-4"))
             .Should()
             .BeEmpty();
+    }
+
+    public static async Task It_ignores_a_submitted_listed_object_that_would_fail_validation(
+        ApiIntegrationHarness harness
+    )
+    {
+        await SeedDescriptorsAsync(harness);
+        await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(170219));
+        string location = await CreateAsync(
+            harness,
+            LearningStandardsEndpoint,
+            LearningStandard(
+                "DMS-1702-LS-5",
+                "Original description",
+                "A",
+                mandatingEducationOrganizationId: 170219
+            )
+        );
+
+        // contentStandard.title allows 75 characters.
+        string tooLongTitle = new('T', 76);
+
+        JsonObject put = LearningStandard("DMS-1702-LS-5", "Put description", tooLongTitle);
+        put["id"] = location.Split('/')[^1];
+        using (
+            HttpResponseMessage putResponse = await SendAsync(
+                harness,
+                HttpMethod.Put,
+                location,
+                put,
+                LearningStandardWritable
+            )
+        )
+        {
+            putResponse
+                .StatusCode.Should()
+                .Be(HttpStatusCode.NoContent, await putResponse.Content.ReadAsStringAsync());
+        }
+
+        JsonObject afterPut = await GetAsync(harness, location, StandardJsonContentType);
+        AssertContentStandardAsSeeded(afterPut, 170219);
+        afterPut["description"]!.GetValue<string>().Should().Be("Put description");
+
+        using (
+            HttpResponseMessage updateResponse = await SendAsync(
+                harness,
+                HttpMethod.Post,
+                LearningStandardsEndpoint,
+                LearningStandard("DMS-1702-LS-5", "Post description", tooLongTitle),
+                LearningStandardWritable
+            )
+        )
+        {
+            updateResponse
+                .StatusCode.Should()
+                .Be(HttpStatusCode.OK, await updateResponse.Content.ReadAsStringAsync());
+        }
+
+        JsonObject afterUpdate = await GetAsync(harness, location, StandardJsonContentType);
+        AssertContentStandardAsSeeded(afterUpdate, 170219);
+        afterUpdate["description"]!.GetValue<string>().Should().Be("Post description");
+
+        using (
+            HttpResponseMessage createResponse = await SendAsync(
+                harness,
+                HttpMethod.Post,
+                LearningStandardsEndpoint,
+                LearningStandard("DMS-1702-LS-6", "New", tooLongTitle),
+                LearningStandardWritable
+            )
+        )
+        {
+            string body = await createResponse.Content.ReadAsStringAsync();
+            createResponse.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
+            JsonNode.Parse(body)!["type"]!.GetValue<string>().Should().Be(DataPolicyEnforcedType);
+        }
     }
 
     public static async Task It_creates_a_resource_whose_listed_object_carries_its_identity(
@@ -813,6 +926,106 @@ internal static class ExcludeOnlyListedMembersProfileScenario
                     await response.Content.ReadAsStringAsync()
                 );
         }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Collection item keys
+    // ---------------------------------------------------------------------------------------------
+
+    public static async Task It_refuses_a_write_whose_profile_excludes_the_collection_item_key(
+        ApiIntegrationHarness harness
+    )
+    {
+        await SeedDescriptorsAsync(harness);
+        await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(170220));
+        using (
+            HttpResponseMessage schoolYear = await SendAsync(
+                harness,
+                HttpMethod.Post,
+                SchoolYearTypesEndpoint,
+                new JsonObject
+                {
+                    ["schoolYear"] = 2027,
+                    ["currentSchoolYear"] = false,
+                    ["schoolYearDescription"] = "2026-2027",
+                },
+                StandardJsonContentType
+            )
+        )
+        {
+            schoolYear.StatusCode.Should().BeOneOf(HttpStatusCode.Created, HttpStatusCode.OK);
+        }
+
+        foreach (string assessmentIdentifier in new[] { "DMS-1702-B", "DMS-1702-C" })
+        {
+            await CreateAsync(
+                harness,
+                AssessmentsEndpoint,
+                new JsonObject
+                {
+                    ["assessmentIdentifier"] = assessmentIdentifier,
+                    ["namespace"] = "uri://ed-fi.org/Assessment",
+                    ["assessmentTitle"] = assessmentIdentifier,
+                    ["academicSubjects"] = new JsonArray(
+                        new JsonObject
+                        {
+                            ["academicSubjectDescriptor"] = Descriptor(
+                                "AcademicSubjectDescriptor",
+                                "Mathematics"
+                            ),
+                        }
+                    ),
+                }
+            );
+        }
+
+        JsonObject Plan(int totalRequiredCredits, params string[] assessmentIdentifiers) =>
+            new()
+            {
+                ["educationOrganizationReference"] = new JsonObject { ["educationOrganizationId"] = 170220 },
+                ["graduationPlanTypeDescriptor"] = Descriptor("GraduationPlanTypeDescriptor", "Standard"),
+                ["graduationSchoolYearTypeReference"] = new JsonObject { ["schoolYear"] = 2027 },
+                ["totalRequiredCredits"] = totalRequiredCredits,
+                ["requiredAssessments"] = new JsonArray([
+                    .. assessmentIdentifiers.Select(identifier =>
+                        (JsonNode)
+                            new JsonObject
+                            {
+                                ["assessmentReference"] = new JsonObject
+                                {
+                                    ["assessmentIdentifier"] = identifier,
+                                    ["namespace"] = "uri://ed-fi.org/Assessment",
+                                },
+                            }
+                    ),
+                ]),
+            };
+
+        string location = await CreateAsync(harness, GraduationPlansEndpoint, Plan(24, "DMS-1702-B"));
+
+        JsonObject put = Plan(30, "DMS-1702-B", "DMS-1702-C");
+        put["id"] = location.Split('/')[^1];
+
+        // The reference is listed as an Object and, as before this change, as a Property.
+        foreach (
+            string writable in new[] { AssessmentReferenceWritable, AssessmentReferencePropertyWritable }
+        )
+        {
+            using HttpResponseMessage response = await SendAsync(
+                harness,
+                HttpMethod.Put,
+                location,
+                put,
+                writable
+            );
+            string body = await response.Content.ReadAsStringAsync();
+            response.StatusCode.Should().Be(HttpStatusCode.BadRequest, writable + ": " + body);
+            JsonNode.Parse(body)!["type"]!.GetValue<string>().Should().Be(DataPolicyEnforcedType, writable);
+        }
+
+        JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
+        stored["totalRequiredCredits"]!.GetValue<decimal>().Should().Be(24);
+        stored["requiredAssessments"]!.AsArray().Should().ContainSingle();
     }
 
     // ---------------------------------------------------------------------------------------------

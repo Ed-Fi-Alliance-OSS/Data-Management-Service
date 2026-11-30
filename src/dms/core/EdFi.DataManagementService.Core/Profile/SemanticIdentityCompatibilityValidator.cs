@@ -55,7 +55,7 @@ internal static class SemanticIdentityCompatibilityValidator
             )
             ?.WriteContentType;
 
-        if (writeContent == null)
+        if (writeContent is null)
         {
             return [];
         }
@@ -79,13 +79,16 @@ internal static class SemanticIdentityCompatibilityValidator
             ProfileTreeNode? node = navigator.Navigate(scope.JsonScope);
 
             // Scope is hidden by the profile — skip it
-            if (node == null)
+            if (node is null)
             {
                 continue;
             }
 
-            // All members visible — no identity members can be hidden
-            if (node.Value.MemberSelection == MemberSelection.IncludeAll)
+            // All members visible, with no object rule below that could hide one
+            if (
+                node.Value.MemberSelection == MemberSelection.IncludeAll
+                && node.Value.ObjectsByName.Count == 0
+            )
             {
                 continue;
             }
@@ -118,7 +121,8 @@ internal static class SemanticIdentityCompatibilityValidator
 
     /// <summary>
     /// Returns the subset of semantic identity paths that are hidden by the
-    /// profile tree node's member selection.
+    /// profile tree node's member selection, or by the <c>&lt;Object&gt;</c> rules
+    /// a nested path passes through.
     /// </summary>
     private static ImmutableArray<string> GetHiddenSemanticIdentityMembers(
         ProfileTreeNode node,
@@ -131,7 +135,7 @@ internal static class SemanticIdentityCompatibilityValidator
 
         foreach (string path in semanticIdentityPaths)
         {
-            bool isHidden = !MemberPathVisibility.IsVisible(filter, path);
+            bool isHidden = !MemberPathVisibility.IsVisible(filter, path) || IsHiddenByObjectRule(node, path);
 
             if (isHidden)
             {
@@ -141,5 +145,46 @@ internal static class SemanticIdentityCompatibilityValidator
         }
 
         return hidden?.ToImmutable() ?? [];
+    }
+
+    /// <summary>
+    /// Returns whether a nested semantic identity path, such as
+    /// <c>assessmentReference.assessmentIdentifier</c>, passes through an
+    /// <c>&lt;Object&gt;</c> rule that hides it. Under an ExcludeOnly rule, a listed
+    /// object is excluded in full; otherwise the object's own rule filters the next
+    /// segment. A segment with no object rule is governed by the property rules,
+    /// which <see cref="MemberPathVisibility"/> already checks.
+    /// </summary>
+    private static bool IsHiddenByObjectRule(ProfileTreeNode node, string path)
+    {
+        string[] segments = path.Split('.');
+        ProfileTreeNode current = node;
+
+        for (int index = 0; index < segments.Length - 1; index++)
+        {
+            if (!current.ObjectsByName.TryGetValue(segments[index], out ObjectRule? objectRule))
+            {
+                return false;
+            }
+
+            if (current.MemberSelection == MemberSelection.ExcludeOnly)
+            {
+                return true;
+            }
+
+            current = ProfileTreeNode.From(objectRule);
+            ScopeMemberFilter objectFilter = new(current.MemberSelection, current.ExplicitPropertyNames);
+            if (
+                !MemberPathVisibility.IsVisible(
+                    objectFilter,
+                    string.Join('.', segments, index + 1, segments.Length - index - 1)
+                )
+            )
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 }

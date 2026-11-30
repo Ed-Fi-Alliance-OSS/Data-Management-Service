@@ -69,4 +69,20 @@ public sealed class Given_Postgresql_ExcludeOnlyListedMembersProfile : Postgresq
         ExcludeOnlyListedMembersProfileScenario.It_leaves_out_and_keeps_a_listed_object_inside_a_collection_item(
             Harness
         );
+
+    [Test]
+    public Task It_still_requires_a_member_listed_as_another_kind() =>
+        ExcludeOnlyListedMembersProfileScenario.It_still_requires_a_member_listed_as_another_kind(Harness);
+
+    [Test]
+    public Task It_ignores_a_submitted_listed_object_that_would_fail_validation() =>
+        ExcludeOnlyListedMembersProfileScenario.It_ignores_a_submitted_listed_object_that_would_fail_validation(
+            Harness
+        );
+
+    [Test]
+    public Task It_refuses_a_write_whose_profile_excludes_the_collection_item_key() =>
+        ExcludeOnlyListedMembersProfileScenario.It_refuses_a_write_whose_profile_excludes_the_collection_item_key(
+            Harness
+        );
 }

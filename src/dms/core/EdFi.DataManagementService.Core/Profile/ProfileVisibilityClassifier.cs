@@ -103,7 +103,7 @@ public sealed class ProfileVisibilityClassifier
             _cache[scope.JsonScope] = new CachedScopeEntry(isHidden, node, itemFilter);
 
             // Build parent → child non-collection scope lookup
-            if (scope.ScopeKind == ScopeKind.NonCollection && scope.ImmediateParentJsonScope != null)
+            if (scope.ScopeKind == ScopeKind.NonCollection && scope.ImmediateParentJsonScope is not null)
             {
                 if (
                     !_childNonCollectionScopes.TryGetValue(
@@ -149,7 +149,9 @@ public sealed class ProfileVisibilityClassifier
             return ProfileVisibilityKind.Hidden;
         }
 
-        return scopeData != null ? ProfileVisibilityKind.VisiblePresent : ProfileVisibilityKind.VisibleAbsent;
+        return scopeData is not null
+            ? ProfileVisibilityKind.VisiblePresent
+            : ProfileVisibilityKind.VisibleAbsent;
     }
 
     /// <summary>
@@ -168,7 +170,7 @@ public sealed class ProfileVisibilityClassifier
     {
         CachedScopeEntry entry = _cache[jsonScope];
 
-        if (entry.ItemFilter == null)
+        if (entry.ItemFilter is null)
         {
             return true;
         }
@@ -176,7 +178,7 @@ public sealed class ProfileVisibilityClassifier
         CollectionItemFilter filter = entry.ItemFilter;
         string? itemValue = collectionItem[filter.PropertyName]?.GetValue<string>();
 
-        if (itemValue == null)
+        if (itemValue is null)
         {
             // No value for the filter property
             return filter.FilterMode == FilterMode.ExcludeOnly;
@@ -375,7 +377,7 @@ public sealed class ProfileVisibilityClassifier
 
         // Navigate to the parent node
         ProfileTreeNode? parentNode = navigator.Navigate(parentPath);
-        if (parentNode == null)
+        if (parentNode is null)
         {
             return null;
         }

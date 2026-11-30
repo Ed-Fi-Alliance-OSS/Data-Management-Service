@@ -1061,4 +1061,132 @@ public abstract class SemanticIdentityCompatibilityValidatorTests
                 .Equal("keyB2");
         }
     }
+
+    /// <summary>
+    /// A requiredAssessments collection whose items are keyed by a reference.
+    /// </summary>
+    protected static IReadOnlyList<CompiledScopeDescriptor> RequiredAssessmentScopes =>
+        [
+            new(
+                JsonScope: "$",
+                ScopeKind: ScopeKind.Root,
+                ImmediateParentJsonScope: null,
+                CollectionAncestorsInOrder: [],
+                SemanticIdentityRelativePathsInOrder: [],
+                CanonicalScopeRelativeMemberPaths: ["graduationPlanTypeDescriptor"]
+            ),
+            new(
+                JsonScope: "$.requiredAssessments[*]",
+                ScopeKind: ScopeKind.Collection,
+                ImmediateParentJsonScope: "$",
+                CollectionAncestorsInOrder: [],
+                SemanticIdentityRelativePathsInOrder:
+                [
+                    "assessmentReference.assessmentIdentifier",
+                    "assessmentReference.namespace",
+                ],
+                CanonicalScopeRelativeMemberPaths:
+                [
+                    "assessmentReference.assessmentIdentifier",
+                    "assessmentReference.namespace",
+                ]
+            ),
+        ];
+
+    protected static IReadOnlyList<HiddenSemanticIdentityMembersProfileDefinitionFailure> ValidateRequiredAssessments(
+        MemberSelection collectionSelection,
+        ObjectRule assessmentReferenceRule
+    ) =>
+        SemanticIdentityCompatibilityValidator.Validate(
+            BuildProfile(
+                new ContentTypeDefinition(
+                    MemberSelection: MemberSelection.IncludeAll,
+                    Properties: [],
+                    Objects: [],
+                    Collections:
+                    [
+                        new CollectionRule(
+                            Name: "requiredAssessments",
+                            MemberSelection: collectionSelection,
+                            LogicalSchema: null,
+                            Properties: null,
+                            NestedObjects: [assessmentReferenceRule],
+                            NestedCollections: null,
+                            Extensions: null,
+                            ItemFilter: null
+                        ),
+                    ],
+                    Extensions: []
+                )
+            ),
+            ResourceName,
+            RequiredAssessmentScopes
+        );
+
+    [TestFixture]
+    public class Given_ExcludeOnly_Collection_Rule_Listing_The_Key_Reference_As_An_Object
+        : SemanticIdentityCompatibilityValidatorTests
+    {
+        private IReadOnlyList<HiddenSemanticIdentityMembersProfileDefinitionFailure> _result = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            _result = ValidateRequiredAssessments(
+                MemberSelection.ExcludeOnly,
+                new ObjectRule(
+                    Name: "assessmentReference",
+                    MemberSelection: MemberSelection.IncludeAll,
+                    LogicalSchema: null,
+                    Properties: null,
+                    NestedObjects: null,
+                    Collections: null,
+                    Extensions: null
+                )
+            );
+        }
+
+        [Test]
+        public void It_reports_every_key_member_under_the_excluded_object_as_hidden()
+        {
+            _result.Should().ContainSingle();
+            _result[0].JsonScope.Should().Be("$.requiredAssessments[*]");
+            _result[0]
+                .HiddenCanonicalMemberPaths.Should()
+                .BeEquivalentTo("assessmentReference.assessmentIdentifier", "assessmentReference.namespace");
+        }
+    }
+
+    [TestFixture]
+    public class Given_An_Object_Rule_That_Leaves_Out_One_Key_Member
+        : SemanticIdentityCompatibilityValidatorTests
+    {
+        private IReadOnlyList<HiddenSemanticIdentityMembersProfileDefinitionFailure> _result = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            _result = ValidateRequiredAssessments(
+                MemberSelection.IncludeAll,
+                new ObjectRule(
+                    Name: "assessmentReference",
+                    MemberSelection: MemberSelection.IncludeOnly,
+                    LogicalSchema: null,
+                    Properties: [new PropertyRule("namespace")],
+                    NestedObjects: null,
+                    Collections: null,
+                    Extensions: null
+                )
+            );
+        }
+
+        [Test]
+        public void It_reports_the_key_member_the_object_rule_leaves_out()
+        {
+            _result.Should().ContainSingle();
+            _result[0]
+                .HiddenCanonicalMemberPaths.Should()
+                .BeEquivalentTo("assessmentReference.assessmentIdentifier");
+        }
+    }
 }

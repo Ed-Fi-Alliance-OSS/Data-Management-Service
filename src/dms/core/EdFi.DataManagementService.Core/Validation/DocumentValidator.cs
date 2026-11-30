@@ -38,11 +38,10 @@ internal class DocumentValidator(ICompiledSchemaCache schemaCache) : IDocumentVa
     };
 
     /// <summary>
-    /// Returns the compiled request schema. Under a writable profile, the required collections
-    /// and objects the profile excludes in full are not required: the write keeps their stored
-    /// values, and creatability refuses a create that needs them.
+    /// Returns the collections, objects and extensions that the request's writable profile
+    /// excludes in full, or an empty list without a writable profile.
     /// </summary>
-    private JsonSchema GetSchema(RequestInfo requestInfo)
+    private static IReadOnlyList<ExcludedRequestMember> FindExcludedMembers(RequestInfo requestInfo)
     {
         ContentTypeDefinition? writeContentType =
             requestInfo.ProfileContext?.ContentType == ProfileContentType.Write
@@ -51,32 +50,39 @@ internal class DocumentValidator(ICompiledSchemaCache schemaCache) : IDocumentVa
 
         if (writeContentType is null)
         {
-            return GetOrAddSchema(requestInfo, CompiledSchemaVariant.Base, RequestSchemaFor(requestInfo));
+            return [];
         }
-
-        IReadOnlyList<string> identityJsonPaths =
-        [
-            .. requestInfo.ResourceSchema.IdentityJsonPaths.Select(static path => path.Value),
-        ];
 
         // The insert schema has the same members as the update schema, which only adds "id",
         // and the resource schema keeps it, whereas the update schema is copied on first use.
-        IReadOnlyList<string> relaxedMembers = ProfileRequiredMemberRelaxer.FindRelaxedMembers(
+        return ProfileExcludedRequestMembers.Find(
             requestInfo.ResourceSchema.JsonSchemaForInsert,
             writeContentType,
-            identityJsonPaths
+            [.. requestInfo.ResourceSchema.IdentityJsonPaths.Select(static path => path.Value)]
         );
+    }
 
-        return relaxedMembers.Count == 0
+    /// <summary>
+    /// Returns the compiled request schema. Under a writable profile, the required collections
+    /// and objects the profile excludes in full are not required: the write keeps their stored
+    /// values, and creatability refuses a create that needs them.
+    /// </summary>
+    private JsonSchema GetSchema(
+        RequestInfo requestInfo,
+        IReadOnlyList<ExcludedRequestMember> excludedMembers
+    )
+    {
+        string requiredMembersKey = ProfileExcludedRequestMembers.RequiredMembersKey(excludedMembers);
+
+        return requiredMembersKey.Length == 0
             ? GetOrAddSchema(requestInfo, CompiledSchemaVariant.Base, RequestSchemaFor(requestInfo))
             : GetOrAddSchema(
                 requestInfo,
-                string.Join('\n', relaxedMembers),
+                requiredMembersKey,
                 () =>
-                    ProfileRequiredMemberRelaxer.Relax(
+                    ProfileExcludedRequestMembers.RelaxRequired(
                         RequestSchemaFor(requestInfo)(),
-                        writeContentType,
-                        identityJsonPaths
+                        excludedMembers
                     )
             );
     }
@@ -99,7 +105,14 @@ internal class DocumentValidator(ICompiledSchemaCache schemaCache) : IDocumentVa
 
     public (string[], Dictionary<string, string[]>) Validate(RequestInfo requestInfo)
     {
-        var resourceSchemaValidator = GetSchema(requestInfo);
+        IReadOnlyList<ExcludedRequestMember> excludedMembers = FindExcludedMembers(requestInfo);
+
+        // The write discards what the request sends for a member the profile excludes in full, so,
+        // as in the ODS/API, it is not validated: neither this schema nor the decimal validation
+        // that follows sees it.
+        ProfileExcludedRequestMembers.RemoveFrom(requestInfo.ParsedBody, excludedMembers);
+
+        var resourceSchemaValidator = GetSchema(requestInfo, excludedMembers);
         var results = resourceSchemaValidator.Evaluate(requestInfo.ParsedBody, ValidatorEvaluationOptions);
 
         var overpostPruneResult = PruneOverpostedData(requestInfo.ParsedBody, results);

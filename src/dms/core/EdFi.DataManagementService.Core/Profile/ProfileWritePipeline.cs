@@ -180,7 +180,7 @@ internal static class ProfileWritePipeline
         // ------------------------------------------------------------------
         // Step 1: Profile-mode validation — reject non-writable profile usage
         // ------------------------------------------------------------------
-        if (resolvedContentType != null && resolvedContentType != ProfileContentType.Write)
+        if (resolvedContentType is not null && resolvedContentType != ProfileContentType.Write)
         {
             return ProfileWritePipelineResult.Failure(
                 ProfileFailures.ProfileModeMismatch(
@@ -197,7 +197,7 @@ internal static class ProfileWritePipeline
         // ------------------------------------------------------------------
         // Step 2: No-profile short-circuit
         // ------------------------------------------------------------------
-        if (writeContentType == null)
+        if (writeContentType is null)
         {
             return ProfileWritePipelineResult.NoProfile();
         }
@@ -331,7 +331,7 @@ internal static class ProfileWritePipeline
         // ------------------------------------------------------------------
         ProfileAppliedWriteContext? context = null;
 
-        if (!isCreate && storedDocument != null)
+        if (!isCreate && storedDocument is not null)
         {
             var projector = new StoredStateProjector(storedDocument, classifier);
             context = projector.ProjectStoredState(request, existenceLookupResult);

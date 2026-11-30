@@ -104,7 +104,7 @@ public class DocumentValidatorTests
                 "contentStandard": {
                     "type": "object",
                     "additionalProperties": false,
-                    "properties": { "title": { "type": "string" } },
+                    "properties": { "title": { "type": "string", "maxLength": 75 } },
                     "required": ["title"]
                 },
                 "localEducationAgencyReference": {
@@ -411,6 +411,130 @@ public class DocumentValidatorTests
         public void It_requires_the_listed_object_without_the_profile()
         {
             _unprofiledErrors.Should().NotBeEmpty();
+        }
+    }
+
+    [TestFixture]
+    public class Given_Listed_Elements_Whose_Kind_Does_Not_Match_The_Schema
+    {
+        private Dictionary<string, string[]> _errors = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            // A <Collection> naming a scalar and an <Object> naming a collection.
+            var profile = new ContentTypeDefinition(
+                MemberSelection: MemberSelection.ExcludeOnly,
+                Properties: [],
+                Objects: [IncludeAllObject("gradeLevels")],
+                Collections:
+                [
+                    new CollectionRule(
+                        Name: "nameOfInstitution",
+                        MemberSelection: MemberSelection.IncludeAll,
+                        LogicalSchema: null,
+                        Properties: null,
+                        NestedObjects: null,
+                        NestedCollections: null,
+                        Extensions: null,
+                        ItemFilter: null
+                    ),
+                ],
+                Extensions: []
+            );
+            const string Body = """
+                {
+                    "schoolId": 1,
+                    "contentStandard": { "title": "Standard" },
+                    "localEducationAgencyReference": { "localEducationAgencyId": 2 }
+                }
+                """;
+
+            (_, _errors) = new DocumentValidator(new CompiledSchemaCache()).Validate(
+                CreateProfiledRequestInfo(Body, profile, RequestMethod.PUT)
+            );
+        }
+
+        [Test]
+        public void It_still_requires_the_scalar_named_by_a_collection_element()
+        {
+            _errors.Keys.Should().Contain("$.nameOfInstitution");
+        }
+
+        [Test]
+        public void It_still_requires_the_collection_named_by_an_object_element()
+        {
+            _errors.Keys.Should().Contain("$.gradeLevels");
+        }
+    }
+
+    [TestFixture]
+    public class Given_Submitted_Excluded_Members_That_Would_Fail_Validation
+    {
+        private RequestInfo _requestInfo = null!;
+        private Dictionary<string, string[]> _errors = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            var profile = new ContentTypeDefinition(
+                MemberSelection: MemberSelection.ExcludeOnly,
+                Properties: [],
+                Objects: [IncludeAllObject("contentStandard")],
+                Collections:
+                [
+                    new CollectionRule(
+                        Name: "gradeLevels",
+                        MemberSelection: MemberSelection.IncludeAll,
+                        LogicalSchema: null,
+                        Properties: null,
+                        NestedObjects: null,
+                        NestedCollections: null,
+                        Extensions: null,
+                        ItemFilter: null
+                    ),
+                ],
+                Extensions:
+                [
+                    new ExtensionRule(
+                        Name: "sample",
+                        MemberSelection: MemberSelection.IncludeAll,
+                        LogicalSchema: null,
+                        Properties: null,
+                        Objects: null,
+                        Collections: null
+                    ),
+                ]
+            );
+            string body = $$"""
+                {
+                    "schoolId": 1,
+                    "nameOfInstitution": "School",
+                    "contentStandard": { "title": "{{new string('T', 76)}}" },
+                    "gradeLevels": [{ "gradeLevelDescriptor": 9 }],
+                    "localEducationAgencyReference": { "localEducationAgencyId": 2 },
+                    "_ext": { "sample": { "isExemplary": "not a boolean" } }
+                }
+                """;
+
+            _requestInfo = CreateProfiledRequestInfo(body, profile);
+            (_, _errors) = new DocumentValidator(new CompiledSchemaCache()).Validate(_requestInfo);
+        }
+
+        [Test]
+        public void It_does_not_validate_the_excluded_members()
+        {
+            _errors.Should().BeEmpty();
+        }
+
+        [Test]
+        public void It_removes_the_excluded_members_from_the_request_body()
+        {
+            JsonObject body = _requestInfo.ParsedBody.AsObject();
+
+            body.Select(member => member.Key)
+                .Should()
+                .BeEquivalentTo("schoolId", "nameOfInstitution", "localEducationAgencyReference");
         }
     }
 

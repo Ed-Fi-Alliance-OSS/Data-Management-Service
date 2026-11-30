@@ -24,7 +24,9 @@ namespace EdFi.DataManagementService.Core.Middleware;
 ///   </item>
 ///   <item>
 ///     Internal categories (Core/backend contract mismatch, invalid profile definition,
-///     binding-accounting failure) map to <c>urn:ed-fi:api:system</c> (HTTP 500).
+///     binding-accounting failure) map to <c>urn:ed-fi:api:system</c> (HTTP 500), except a
+///     profile that hides a collection item's key members, which maps to
+///     <c>urn:ed-fi:api:data-policy-enforced</c> as the ODS/API's <c>DataPolicyException</c> does.
 ///   </item>
 ///   <item>
 ///     Every other profile-policy failure (creatability violations, generic writable-profile
@@ -77,7 +79,8 @@ internal static class ProfileWriteFailureResponseMapper
     }
 
     private static bool IsServerError(ProfileFailure failure) =>
-        failure.Category
+        failure is not HiddenSemanticIdentityMembersProfileDefinitionFailure
+        && failure.Category
             is ProfileFailureCategory.CoreBackendContractMismatch
                 or ProfileFailureCategory.InvalidProfileDefinition
                 or ProfileFailureCategory.BindingAccountingFailure;

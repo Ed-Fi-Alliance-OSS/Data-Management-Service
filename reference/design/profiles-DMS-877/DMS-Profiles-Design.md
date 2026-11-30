@@ -509,15 +509,25 @@ profile's WriteContentType excludes:
 
 A collection or embedded object listed in an `ExcludeOnly` rule counts as
 excluded, whatever the `memberSelection` of its own element (7.2, 7.4).
-Extensions are not considered (7.5). A request may omit such a member even when
-the resource requires it: schema validation does not require it, so a POST that
-creates the resource reaches this check and returns `data-policy-enforced`, not
-`data-validation-failed`.
+Extensions are not considered (7.5).
+
+Request validation neither requires nor validates a collection, object or
+extension that an `ExcludeOnly` rule lists and the schema declares as that kind
+(an array for `<Collection>`, an object for `<Object>`). A request may omit such
+a member even when the resource requires it, or send a value that would fail
+validation; the write ignores it either way. A POST that creates the resource
+therefore reaches this check and returns `data-policy-enforced`, not
+`data-validation-failed`. Every other required member is still required by
+schema validation, including one that an `IncludeOnly` rule leaves out or a
+`<Property>` rule excludes, and a listed element whose kind does not match the
+schema.
 
 **Note:** Update (PUT) behavior is different, and so is a POST that updates an
-existing resource. Updates are allowed as long as
-key fields are present, even if the profile excludes other required members.
-This is because the existing resource already has those required values stored.
+existing resource. The creatability check does not apply, so an update that
+satisfies schema validation is allowed even if the profile excludes required
+members: the existing resource already has those values stored. Under the rule
+above, an update may omit the required collections and objects that an
+`ExcludeOnly` rule lists; it must still carry every other required member.
 
 If a profile makes a resource non-creatable, a POST that would create a new
 resource returns a **400 Bad Request** with a `DataPolicyException`:
@@ -625,6 +635,13 @@ Excluding a **key field** (part of the collection item's natural key) is
 the incoming item should be matched against. In ODS/API, attempting to
 exclude a key field results in a `DataPolicyException` because the signature
 (identity) of the item cannot be determined without all key fields.
+
+DMS refuses every write under such a profile with **400 Bad Request** and
+`data-policy-enforced`, before it shapes the request. A key field counts as
+excluded when a `<Property>` rule hides it, when it lies under an `<Object>`
+that the collection's `ExcludeOnly` rule lists (such as `assessmentReference`
+on `requiredAssessments`), or when the rule of an `<Object>` it lies under
+leaves it out.
 
 **Key fields for collections** are defined by the `ArrayUniquenessConstraint`
 in the ApiSchema. For example, for addresses, the key fields are:
@@ -908,10 +925,17 @@ elements: a GET leaves it out, a PUT or a POST that updates keeps it as stored,
 including any reference inside it, even when the request omits it, and a POST
 that creates a resource is refused with `data-policy-enforced` when the object
 is required. One exception applies: an object that carries the resource's
-identity, such as `schoolReference` on a StudentSchoolAssociation, stays
-visible and its own rule applies, because a write cannot omit the resource's
-identity. Under an `IncludeOnly` or `IncludeAll` parent, the object is visible
-and its own mode filters its members:
+identity, such as `schoolReference` on a StudentSchoolAssociation, is not
+excluded, because a write cannot omit the resource's identity. Reads and writes
+treat it differently:
+
+- A write applies the object's own rule to its members, and still keeps every
+  identity member the rule leaves out (5.4).
+- A GET returns the whole object, as it returns every root identity member,
+  before any rule is evaluated; the object's own rule does not filter it.
+
+Under an `IncludeOnly` or `IncludeAll` parent, the object is visible and its
+own mode filters its members:
 
 | Mode | Behavior |
 |------|----------|
