@@ -65,6 +65,17 @@ public static class PerfBenchmarkComparisonWriter
         "This is serial latency at concurrency 1, not capacity or throughput.",
     ];
 
+    /// <summary>
+    /// The line <c>comparison.md</c> prints under its result when the comparison carries the
+    /// <c>unqualified</c> label, so a reader of the report alone does not take its warnings as
+    /// proof that the provider detects the declared slowdown.
+    /// </summary>
+    public static string UnqualifiedNote(string provider) =>
+        $"**Unqualified provider:** {provider} is calibrated but not in the profile's "
+        + "`detection.qualifiedProviders`. Its warnings use calibrated thresholds, but it has not shown "
+        + "that it detects the declared slowdown; its demonstrated sensitivity is under \"Where "
+        + "qualification stands\" in the performance harness README.";
+
     private static readonly UTF8Encoding _utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
     private static readonly JsonSerializerOptions _indented = new() { WriteIndented = true, NewLine = "\n" };
@@ -174,6 +185,10 @@ public static class PerfBenchmarkComparisonWriter
                 ? "Qualification eligible.\n\n"
                 : "Not qualification eligible (diagnostic).\n\n"
         );
+        if (result.Labels.Contains(PerfBenchmarkComparisonResult.UnqualifiedLabel))
+        {
+            md.Append(UnqualifiedNote(result.Provider)).Append("\n\n");
+        }
 
         md.Append("## Identities\n\n| Field | Value |\n| --- | --- |\n");
         Row(md, "Run id", result.RunId);

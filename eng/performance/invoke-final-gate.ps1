@@ -310,9 +310,9 @@ if (-not $ReportDirectory) {
     $ReportDirectory = Join-Path $ResultsDirectory 'final-report'
 }
 
-# A measuring run takes the host lock before the build and any measurement, so it never shares
-# the host with a comparison or another wrapper; -ReportOnly measures nothing and skips it.
-$lock = $ReportOnly ? $null : (Open-BenchmarkHostLock)
+# Every run takes the host lock before the build, -ReportOnly included: its build and report run
+# are harness processes too, and either would disturb a comparison side running meanwhile.
+$lock = Open-BenchmarkHostLock
 try {
     # The manifests record HEAD as both the runner and subject commit, so evidence capture
     # refuses dirty/untracked harness or wrapper sources. Unrelated dirty paths elsewhere are
@@ -447,5 +447,5 @@ try {
     Write-Output "Final-gate report written to $ReportDirectory"
 }
 finally {
-    if ($lock) { $lock.Dispose() }
+    $lock.Dispose()
 }

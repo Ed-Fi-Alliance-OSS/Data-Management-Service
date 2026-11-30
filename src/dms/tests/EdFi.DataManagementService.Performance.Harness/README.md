@@ -69,8 +69,8 @@ overridable parameters. Sixty measured iterations make p95 the third-slowest sam
 than the second, so a tail gate needs three host-side stalls to flip instead of two; the
 extra warmups absorb the stalls that cluster in the first measured iterations. The wrapper is
 currently Windows-only: it drives the overlay with PowerShell and robocopy. It first takes the
-benchmark comparison's host lock, as does `invoke-final-gate.ps1` unless `-ReportOnly`, and
-fails while another benchmark run holds it.
+benchmark comparison's host lock, as does `invoke-final-gate.ps1` (`-ReportOnly` too, because
+it still builds and runs the harness), and fails while another benchmark run holds it.
 
 | Variable | Required | Meaning |
 | --- | --- | --- |
@@ -281,10 +281,16 @@ One execution platform is supported, and every comparison checks it:
   `MSSQL_DATA_DIR`, `MSSQL_LOG_DIR` or `mssql.conf` count). The paths are read inside the
   container with the image's `psql` or `sqlcmd` and the connection string's login, so it needs
   a user and password; on PostgreSQL that login must be able to read `data_directory`
-  (a superuser or a member of `pg_read_all_settings`). On PostgreSQL the data directory,
-  `pg_wal` and every tablespace link must each resolve to an existing directory. A setup that
-  cannot read any path fails with exit 1 rather than classify an incomplete list. Each path's type is taken from the mount at or above it, and paths of different types record the storage
-  as `mixed`. A mount nested inside a path with a different type also records `mixed`, and
+  (a superuser or a member of `pg_read_all_settings`). Every path, on both providers, is then
+  resolved inside the container (`readlink -f`) and must exist, so a symlinked `pg_wal`,
+  tablespace or SQL Server data directory is classified by where it points. A path that does
+  not exist as written resolves through the one entry in its directory whose name matches it
+  ignoring case, because SQL Server on Linux matches file names that way: the pinned image
+  reports msdb's files as `MSDBData.mdf` and `MSDBLog.ldf` and stores them in lowercase. A
+  setup that cannot read or resolve any path fails with exit 1 rather than classify an
+  incomplete list.
+  Each path's type is taken from the mount at or above it, and paths of different types record
+  the storage as `mixed`. A mount nested inside a path with a different type also records `mixed`, and
   either way the comparison is invalid. Examples: a `pg_wal` volume inside a bind-mounted
   data directory, a tmpfs inside a volume, or SQL Server's `data` and `log` volumes with
   nothing mounted at `/var/opt/mssql`. A volume nested inside a volume-backed data directory,
@@ -352,8 +358,10 @@ factors.
 
 1. **Setup.** Any failure returns 1 before any side runs. The wrapper:
    - takes the exclusive host lock `%ProgramData%\EdFi\dms-benchmark.lock`, which the
-     paging-baseline and final-gate wrappers also take, so no two harness measurements share
-     the host;
+     paging-baseline and final-gate wrappers also take, so no two harness builds or runs share
+     the host. Where `ProgramData` is unset (Linux and macOS, for the final gate), the lock is
+     `dms-benchmark.lock` in the temp directory (`/tmp` unless `TMPDIR` is set). The lock is
+     per operating system: a WSL shell and Windows on the same machine do not see each other's;
    - requires the harness, profile, module and script to be committed clean;
    - resolves both commits and applies the supported-range and purpose rules;
    - creates the invocation directory;
@@ -390,9 +398,12 @@ Inside a side, the harness:
   about 40% slower on the write: in a same-build calibration on 2026-11-26, the write's pair
   ratios were 0.718–1.405 with it on and 0.959–1.087 with it off, with the reads unchanged.
   That noise hides the DMS code changes the benchmark compares. The trade-off: a change that
-  adds a commit looks cheaper than it would with a flush per commit, but the per-request
-  command counts still show it. `fsync` stays on, and SQL Server keeps full durability,
-  because its write is stable. The paging and final-gate runs keep the server's setting;
+  adds a commit looks cheaper than it would with a flush per commit, and the command counts
+  cannot show it either, because they leave out transaction begin and commit. A PostgreSQL
+  write comparison therefore says nothing about the cost of an added or split transaction,
+  so review a transaction change in the diff itself. `fsync` stays on. SQL Server keeps full
+  durability, because its write is stable, so its write comparison still pays for an added
+  commit. The paging and final-gate runs keep the server's setting;
 - refreshes statistics over every fixture table (`VACUUM (ANALYZE)` on PostgreSQL,
   `UPDATE STATISTICS` on SQL Server);
 - on PostgreSQL, compacts every fixture table with `VACUUM (FULL, ANALYZE)`. The stamp
@@ -609,7 +620,8 @@ Build logs (`build-<commit12>.log`) stay in the results directory.
     `unqualified` marks a calibrated provider missing from `detection.qualifiedProviders`:
     its warnings use the calibrated thresholds, but its qualification set did not pass, so its
     detection sensitivity is the one recorded under the qualification evidence, not the
-    declared target. The label changes neither the result nor the exit code;
+    declared target. The label changes neither the result nor the exit code, and
+    `comparison.md` explains it in one line under the result;
   - the run-plan profile hash, the invalid and not-eligible reasons, and the permitted
     differences;
   - every scenario's statistics, and the calibration, detection, or sizing block.

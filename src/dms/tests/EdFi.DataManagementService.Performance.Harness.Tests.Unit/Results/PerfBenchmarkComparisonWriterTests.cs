@@ -197,6 +197,7 @@ public class Given_A_Comparison
         identities.Should().Contain($"| Harness commit | {ComparisonBuilder.HarnessCommit} |");
         identities.Should().Contain($"| Profile SHA-256 (run plan) | {_plan.ProfileSha256} |");
         identities.Should().Contain("| Labels | uncalibrated |");
+        markdown.Should().NotContain("Unqualified provider");
 
         string scenarios = ComparisonReport.Section(markdown, "Scenarios");
         scenarios
@@ -528,5 +529,51 @@ public class Given_The_Compatibility_Section
         (_, string compatibility, _) = Render(SameBuild());
 
         compatibility.Should().Contain(Agreement);
+    }
+}
+
+[TestFixture]
+public class Given_An_Unqualified_Comparison
+{
+    private static (PerfBenchmarkComparisonResult Result, string Markdown) Render(string provider)
+    {
+        ComparisonBuilder builder = new()
+        {
+            Provider = provider,
+            Purpose = PerfBenchmarkComparison.Candidate,
+        };
+        builder.Profile = ComparisonProfiles.FrozenFor(
+            builder,
+            profile => profile["detection"]!["qualifiedProviders"] = new JsonArray("postgresql")
+        );
+        builder.CandidateRatios[ComparisonBuilder.ZeroSmall] = [.. Enumerable.Repeat(1.5m, builder.Pairs)];
+        PerfBenchmarkComparisonInput input = builder.Build();
+        PerfBenchmarkComparisonResult result = PerfBenchmarkComparison.Compare(input);
+        return (result, PerfBenchmarkComparisonWriter.RenderMarkdown(input.Plan, result));
+    }
+
+    [Test]
+    public void It_explains_the_label_right_under_the_result()
+    {
+        (PerfBenchmarkComparisonResult result, string markdown) = Render("mssql");
+
+        result.Labels.Should().Contain(PerfBenchmarkComparisonResult.UnqualifiedLabel);
+        result.Result.Should().Be(PerfBenchmarkComparisonResult.SuspectedRegression);
+        string beforeIdentities = markdown[..markdown.IndexOf("\n## Identities\n", StringComparison.Ordinal)];
+        beforeIdentities.Should().Contain(PerfBenchmarkComparisonWriter.UnqualifiedNote("mssql"));
+        beforeIdentities
+            .Should()
+            .Contain("mssql is calibrated but not in the profile's `detection.qualifiedProviders`")
+            .And.Contain("has not shown that it detects the declared slowdown")
+            .And.Contain("\"Where qualification stands\" in the performance harness README");
+    }
+
+    [Test]
+    public void It_explains_nothing_for_a_qualified_provider()
+    {
+        (PerfBenchmarkComparisonResult result, string markdown) = Render("postgresql");
+
+        result.Labels.Should().NotContain(PerfBenchmarkComparisonResult.UnqualifiedLabel);
+        markdown.Should().NotContain("Unqualified provider");
     }
 }

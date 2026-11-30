@@ -123,10 +123,18 @@ function Open-BenchmarkHostLock {
         the paging-baseline wrapper and the final-gate wrapper all take it. Exclusivity
         comes from FileShare.None, so the file is opened for reading only: a lock file created
         by an elevated session is read-only to ordinary users (ProgramData's inherited ACL),
-        and a read-write open would deny every other account.
+        and a read-write open would deny every other account. The lock lives under ProgramData
+        when it is set (Windows), otherwise directly in the temp directory (/tmp on Linux unless
+        TMPDIR is set), with no subdirectory another account would have to create files in. The
+        lock is per operating system: a WSL shell and Windows never see each other's.
     #>
-    $directory = Join-Path $env:ProgramData 'EdFi'
-    New-Item -ItemType Directory -Force -Path $directory | Out-Null
+    if ($env:ProgramData) {
+        $directory = Join-Path $env:ProgramData 'EdFi'
+        New-Item -ItemType Directory -Force -Path $directory | Out-Null
+    }
+    else {
+        $directory = [IO.Path]::GetTempPath()
+    }
     $path = Join-Path $directory 'dms-benchmark.lock'
     try {
         return [IO.File]::Open($path, [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::Read, [IO.FileShare]::None)
@@ -458,17 +466,28 @@ function Get-BenchmarkStoragePath {
     .SYNOPSIS
         Every path the database server stores files in, as the running server reports it,
         never as the container's configuration suggests, so files kept outside the configured
-        directory are classified too. PostgreSQL: the server's data_directory (SHOW, so -D or
-        data_directory elsewhere counts) plus the real targets of its pg_wal and each
-        tablespace link (POSTGRES_INITDB_WALDIR or initdb --waldir move the WAL), read with the
-        image's psql; each must resolve to an existing directory, or the read fails (exit 4)
-        rather than return an incomplete list. Only an empty pg_tblspc is skipped. SQL Server: /var/opt/mssql plus every file in sys.master_files and the
-        default data and log paths new databases get (MSSQL_DATA_DIR, MSSQL_LOG_DIR or
-        mssql.conf move them), read with the image's sqlcmd at its maximum output width so no
-        path wraps. Both use the connection string's login inside the container; the password
-        reaches docker exec only through the environment, never the command line. Every
-        non-blank output line must be an absolute path: anything else (an error, a wrapped
-        fragment) throws, as does a failed or empty read, so an unknown layout never passes.
+        directory are classified too, and always resolved: the classifier sees only real
+        locations, for both providers. Three steps:
+
+        1. Read the raw paths. PostgreSQL: the server's data_directory (SHOW, so -D or
+           data_directory elsewhere counts), its pg_wal and each pg_tblspc entry (only an empty
+           pg_tblspc is skipped), read with the image's psql. SQL Server: /var/opt/mssql plus
+           every file in sys.master_files and the default data and log paths new databases get
+           (MSSQL_DATA_DIR, MSSQL_LOG_DIR or mssql.conf move them), read with the image's sqlcmd
+           at its maximum output width so no path wraps. Both use the connection string's login;
+           the password reaches docker exec only through the environment, never the command line.
+        2. Every non-blank raw line must be an absolute path: anything else (an error, a wrapped
+           fragment) throws before it could be resolved against the container's working
+           directory, as does a failed or empty read.
+        3. One shared resolver, inside the container, follows every link (readlink -f): a
+           symlinked pg_wal or tablespace (POSTGRES_INITDB_WALDIR, initdb --waldir) and a
+           symlinked SQL Server directory alike. Each target must exist, so a dangling or
+           missing link fails rather than leave an incomplete list. A path that does not exist
+           as written resolves through the one entry in its directory whose name matches it
+           ignoring case, because SQL Server on Linux matches file names that way (the pinned
+           image reports msdb's files as MSDBData.mdf and MSDBLog.ldf, stored as msdbdata.mdf
+           and msdblog.ldf); no match, or more than one, fails. Only the resolved paths are
+           returned.
     #>
     param(
         [Parameter(Mandatory)][string] $ContainerName,
@@ -493,8 +512,7 @@ function Get-BenchmarkStoragePath {
     else {
         $variable = 'PGPASSWORD'
         $script = 'd=$(psql -h 127.0.0.1 -p 5432 -U "$1" -d postgres -XAtq -c "SHOW data_directory") && [ -n "$d" ] || exit 3; ' +
-        'for p in "$d" "$d/pg_wal" "$d"/pg_tblspc/*; do if [ "$p" = "$d/pg_tblspc/*" ]; then continue; fi; ' +
-        'r=$(readlink -f "$p") && [ -d "$r" ] || exit 4; echo "$r"; done'
+        'for p in "$d" "$d/pg_wal" "$d"/pg_tblspc/*; do if [ "$p" = "$d/pg_tblspc/*" ]; then continue; fi; echo "$p"; done'
         $command = @('sh', '-c', $script, 'sh', $user)
     }
     $saved = [Environment]::GetEnvironmentVariable($variable)
@@ -510,7 +528,18 @@ function Get-BenchmarkStoragePath {
     if ($result.ExitCode -ne 0 -or $paths.Count -eq 0 -or $paths.Count -ne $lines.Count) {
         throw "Cannot read where '$ContainerName' stores its database files (docker exec exit code $($result.ExitCode)); the storage check needs every path, one absolute path per line."
     }
-    return $Mssql ? (@('/var/opt/mssql') + $paths) : $paths
+    $raw = $Mssql ? (@('/var/opt/mssql') + $paths) : $paths
+
+    $resolver = 'for p in "$@"; do r=$(readlink -f "$p") || exit 4; if [ ! -e "$r" ]; then ' +
+    'm=$(ls -A "${r%/*}/" 2>/dev/null | grep -i -x -F -- "${r##*/}"); ' +
+    '[ -n "$m" ] && [ "$(printf "%s\n" "$m" | grep -c .)" = 1 ] || exit 4; ' +
+    'r=$(readlink -f "${r%/*}/$m") && [ -e "$r" ] || exit 4; fi; echo "$r"; done'
+    $resolved = Invoke-BenchmarkDocker -ArgumentList (@('exec', $ContainerName, 'sh', '-c', $resolver, 'sh') + $raw)
+    $targets = @($resolved.Output | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    if ($resolved.ExitCode -ne 0 -or $targets.Count -ne $raw.Count -or @($targets | Where-Object { -not $_.StartsWith('/') }).Count -gt 0) {
+        throw "Cannot resolve where '$ContainerName' stores its database files (docker exec exit code $($resolved.ExitCode)); every path must resolve to an existing file or directory."
+    }
+    return $targets
 }
 
 function Get-BenchmarkDatabaseCpuLimit {
@@ -582,9 +611,11 @@ function Read-BenchmarkProfile {
 function ConvertFrom-BenchmarkInjection {
     <#
     .SYNOPSIS
-        Parses '<scenarioId>=<factor>;...' into an ordinal-sorted dictionary of decimals.
+        Parses '<scenarioId>=<factor>;...' into an ordinal-sorted dictionary of decimals. Each
+        id must be one of ScenarioId (the profile's scenario ids), so a misspelled or empty id
+        fails setup rather than the first candidate side.
     #>
-    param([string] $Text)
+    param([string] $Text, [Parameter(Mandatory)][string[]] $ScenarioId)
     $factors = [Collections.Generic.SortedDictionary[string, decimal]]::new([StringComparer]::Ordinal)
     if ([string]::IsNullOrWhiteSpace($Text)) { return , $factors }
     foreach ($entry in ($Text -split ';' | ForEach-Object Trim | Where-Object { $_ })) {
@@ -592,6 +623,9 @@ function ConvertFrom-BenchmarkInjection {
         $factor = [decimal]0
         if ($parts.Count -ne 2 -or -not [decimal]::TryParse($parts[1], [Globalization.NumberStyles]::AllowDecimalPoint, $script:Invariant, [ref]$factor) -or $factor -le 0 -or $factor -gt 5) {
             throw "-InjectSlowdown entry '$entry' must be <scenarioId>=<factor> with a factor in (0, 5]."
+        }
+        if ($parts[0] -cnotin $ScenarioId) {
+            throw "-InjectSlowdown entry '$entry' names an unknown scenario '$($parts[0])'; the profile's scenarios are $($ScenarioId -join ', ')."
         }
         if ($factors.ContainsKey($parts[0])) { throw "-InjectSlowdown lists '$($parts[0])' twice." }
         $factors[$parts[0]] = $factor
@@ -967,7 +1001,8 @@ function Initialize-BenchmarkComparison {
         -InjectionGiven $injectionGiven -Smoke ([bool]$o.Smoke)
     $injection = $o.Purpose -in @('Detection', 'BoundaryProbe') `
         ? (Get-BenchmarkProfileFactor -BenchmarkProfile $benchmarkProfile -Provider $o.Provider -Purpose $o.Purpose -Smoke:$o.Smoke) `
-        : (ConvertFrom-BenchmarkInjection -Text $o.InjectSlowdown)
+        : (ConvertFrom-BenchmarkInjection -Text $o.InjectSlowdown `
+            -ScenarioId @($benchmarkProfile.comparison.p50Thresholds.($o.Provider).PSObject.Properties.Name))
 
     $now = Get-BenchmarkUtcNow
     $name = '{0}-{1}-{2}-{3}' -f $o.Provider, $o.Purpose, $now.ToString("yyyyMMdd'T'HHmmss'Z'", $script:Invariant), $candidate.Substring(0, 8)

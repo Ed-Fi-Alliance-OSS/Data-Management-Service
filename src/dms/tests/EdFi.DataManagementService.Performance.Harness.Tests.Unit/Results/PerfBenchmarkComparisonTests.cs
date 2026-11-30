@@ -676,7 +676,7 @@ public class Given_A_Sizing_Run
     }
 
     [Test]
-    public void Given_A_Sizing_Run_Whose_Suggested_Factor_Exceeds_5()
+    public void It_is_inconclusive_when_the_suggested_factor_exceeds_5()
     {
         PerfBenchmarkSizing sizing = Sizing(1.10m, factor: 3.0m).Compare().Sizing(ComparisonBuilder.Write);
 
@@ -687,7 +687,7 @@ public class Given_A_Sizing_Run
     }
 
     [Test]
-    public void Given_A_Sizing_Run_Observing_10_Percent_At_Factor_0_20()
+    public void It_suggests_factor_0_40_after_observing_10_percent_at_0_20()
     {
         PerfBenchmarkSizing sizing = Sizing(1.10m).Compare().Sizing(ComparisonBuilder.Write);
 
@@ -697,7 +697,7 @@ public class Given_A_Sizing_Run
     }
 
     [Test]
-    public void Given_A_Sizing_Run_Landing_In_The_Band()
+    public void It_reports_in_band_with_no_detection_verdict_and_no_eligibility()
     {
         PerfBenchmarkComparisonResult result = Sizing(1.20m).Compare();
 
@@ -744,7 +744,7 @@ public class Given_Detection_And_Repeatability_Eligibility
     }
 
     [Test]
-    public void Given_An_Eligible_Detection_Run()
+    public void It_makes_a_frozen_detection_run_eligible()
     {
         PerfBenchmarkComparisonResult result = Eligible(PerfBenchmarkComparison.Detection).Compare();
 
@@ -755,7 +755,7 @@ public class Given_Detection_And_Repeatability_Eligibility
     }
 
     [Test]
-    public void Given_An_Eligible_Repeatability_Run()
+    public void It_makes_a_repeatability_run_eligible()
     {
         PerfBenchmarkComparisonResult result = Eligible(PerfBenchmarkComparison.Repeatability).Compare();
 
@@ -765,7 +765,7 @@ public class Given_Detection_And_Repeatability_Eligibility
     }
 
     [Test]
-    public void Given_A_Detection_Run_With_Non_Frozen_Factors()
+    public void It_makes_a_detection_run_with_non_frozen_factors_ineligible()
     {
         Eligible(
                 PerfBenchmarkComparison.Detection,
@@ -781,7 +781,7 @@ public class Given_Detection_And_Repeatability_Eligibility
     }
 
     [Test]
-    public void Given_A_Detection_Run_Injecting_One_Scenario()
+    public void It_makes_a_detection_run_injecting_one_scenario_ineligible()
     {
         PerfBenchmarkComparisonResult result = Eligible(
                 PerfBenchmarkComparison.Detection,
@@ -796,7 +796,7 @@ public class Given_Detection_And_Repeatability_Eligibility
     }
 
     [Test]
-    public void Given_A_Detection_Run_With_Fewer_Pairs_Than_The_Profile()
+    public void It_makes_a_detection_run_with_fewer_pairs_than_the_profile_ineligible()
     {
         ComparisonBuilder builder = Eligible(PerfBenchmarkComparison.Detection);
         builder.Profile = ComparisonProfiles.FrozenFor(
@@ -811,7 +811,7 @@ public class Given_Detection_And_Repeatability_Eligibility
     }
 
     [Test]
-    public void Given_A_Detection_Run_On_An_Unfrozen_Profile()
+    public void It_makes_a_detection_run_on_an_unfrozen_profile_ineligible()
     {
         ComparisonBuilder builder = Eligible(PerfBenchmarkComparison.Detection);
         builder.Profile = ComparisonProfiles.Provisional();
@@ -823,7 +823,7 @@ public class Given_Detection_And_Repeatability_Eligibility
     }
 
     [Test]
-    public void Given_A_Repeatability_Run_With_Injection()
+    public void It_makes_a_repeatability_run_with_injection_ineligible()
     {
         PerfBenchmarkComparisonResult result = Eligible(
                 PerfBenchmarkComparison.Repeatability,
@@ -836,7 +836,7 @@ public class Given_Detection_And_Repeatability_Eligibility
     }
 
     [Test]
-    public void Given_A_Smoke_Detection_Run()
+    public void It_makes_a_smoke_detection_run_valid_but_not_evidence()
     {
         PerfBenchmarkComparisonResult result = Eligible(PerfBenchmarkComparison.Detection, smoke: true)
             .Compare();
@@ -854,7 +854,7 @@ public class Given_Detection_And_Repeatability_Eligibility
 public class Given_Invalid_Work
 {
     [Test]
-    public void Given_A_Failed_Side()
+    public void It_is_invalid_for_a_failed_side()
     {
         new ComparisonBuilder()
             .EditSide(
@@ -880,7 +880,7 @@ public class Given_Invalid_Work
     }
 
     [Test]
-    public void Given_A_Missing_Side()
+    public void It_is_invalid_for_a_missing_side()
     {
         ComparisonBuilder builder = new();
         builder.OmittedSides.Add((5, "baseline"));
@@ -892,7 +892,7 @@ public class Given_Invalid_Work
     }
 
     [Test]
-    public void Given_Failed_Read_Operations()
+    public void It_is_invalid_for_failed_read_operations()
     {
         new ComparisonBuilder()
             .EditSide(
@@ -920,7 +920,7 @@ public class Given_Invalid_Work
     }
 
     [Test]
-    public void Given_Failed_Write_Operations()
+    public void It_is_invalid_for_failed_write_operations()
     {
         new ComparisonBuilder()
             .EditSide(
@@ -940,7 +940,7 @@ public class Given_Invalid_Work
     }
 
     [Test]
-    public void Given_A_Failed_Write_Verification()
+    public void It_is_invalid_for_a_failed_write_verification()
     {
         new ComparisonBuilder()
             .EditSide(
@@ -964,7 +964,7 @@ public class Given_Invalid_Work
     }
 
     [Test]
-    public void Given_A_Side_Without_Its_Paging_Run()
+    public void It_is_invalid_for_a_side_without_its_paging_run()
     {
         new ComparisonBuilder()
             .EditSide(3, "candidate", side => side with { Reads = null })
@@ -973,7 +973,7 @@ public class Given_Invalid_Work
     }
 
     [Test]
-    public void Given_A_Load_Error()
+    public void It_is_invalid_for_a_load_error()
     {
         PerfBenchmarkComparisonInput input = new ComparisonBuilder().Build();
 
@@ -1239,7 +1239,7 @@ public class Given_An_Injected_Candidate
     }
 
     [Test]
-    public void Given_Injection_On_A_Baseline_Side()
+    public void It_is_invalid_with_injection_on_a_baseline_side()
     {
         new ComparisonBuilder()
             .EditSide(
@@ -1265,7 +1265,7 @@ public class Given_An_Injected_Candidate
     }
 
     [Test]
-    public void Given_An_Injection_Spec_Different_From_The_Run_Plan()
+    public void It_is_invalid_when_the_injection_spec_differs_from_the_run_plan()
     {
         new ComparisonBuilder
         {
@@ -1294,7 +1294,7 @@ public class Given_An_Injected_Candidate
     }
 
     [Test]
-    public void Given_Affected_Counts_Short_For_One_Scenario()
+    public void It_is_invalid_when_one_scenarios_affected_count_falls_short()
     {
         new ComparisonBuilder
         {
@@ -1447,7 +1447,7 @@ public class Given_A_Different_Environment
     }
 
     [Test]
-    public void Given_A_Qualified_Fingerprint_And_A_Later_Run_With_Changed_Connection_Settings()
+    public void It_is_invalid_when_a_later_run_changes_the_qualified_connection_settings()
     {
         ComparisonBuilder builder = new();
         builder.Profile = ComparisonProfiles.FrozenFor(builder);
@@ -1983,7 +1983,7 @@ public class Given_A_Rule_Violated
     }
 
     [Test]
-    public void Given_High_Workload_Cpu_During_Measurement()
+    public void It_does_not_count_high_workload_cpu_during_measurement()
     {
         new ComparisonBuilder()
             .EditSides(
@@ -2005,7 +2005,7 @@ public class Given_A_Rule_Violated
 public class Given_Incomplete_Samples
 {
     [Test]
-    public void Given_Incomplete_Samples_For_Host_Cpu_In_Settle()
+    public void It_is_invalid_for_host_cpu_in_settle()
     {
         // 30 expected at 1 s; 26 left is below 90%.
         new ComparisonBuilder()
@@ -2019,7 +2019,7 @@ public class Given_Incomplete_Samples
     }
 
     [Test]
-    public void Given_Incomplete_Samples_For_Database_Memory_In_Idle()
+    public void It_is_invalid_for_database_memory_in_idle()
     {
         // 5 expected at 2 s; 4 left is below 90%.
         new ComparisonBuilder()
@@ -2053,7 +2053,7 @@ public class Given_Measured_Window_Coverage
     ];
 
     [Test]
-    public void Given_Side_Phase_Completeness_Above_90_Percent_But_No_Samples_In_A_Measured_Window()
+    public void It_is_invalid_without_samples_in_a_measured_window_even_with_a_complete_side_phase()
     {
         // The first cell's window is side seconds 50-53; dropping 49-55 keeps the side phase at
         // 93% (host) and 94% (Docker) complete.
@@ -2070,7 +2070,7 @@ public class Given_Measured_Window_Coverage
     }
 
     [Test]
-    public void Given_A_Gap_Longer_Than_Twice_The_Interval_Inside_A_Measured_Window()
+    public void It_is_invalid_for_a_gap_longer_than_twice_the_interval()
     {
         // The write window is 110-113; dropping 110 and 112 leaves 108 → 114, a 6 s gap.
         new ComparisonBuilder()
@@ -2082,7 +2082,7 @@ public class Given_Measured_Window_Coverage
     }
 
     [Test]
-    public void Given_A_Missing_Bracketing_Sample_At_Window_End()
+    public void It_is_invalid_without_a_bracketing_sample_at_the_window_end()
     {
         // The first cell's window ends at 53; the only Docker sample in [53, 55] is at 54.
         new ComparisonBuilder()
@@ -2092,7 +2092,7 @@ public class Given_Measured_Window_Coverage
     }
 
     [Test]
-    public void Given_A_Measured_Window_Shorter_Than_One_Docker_Interval_With_Bracketing_Samples()
+    public void It_accepts_a_window_shorter_than_one_docker_interval_with_bracketing_samples()
     {
         new ComparisonBuilder()
             .EditSides(side =>
@@ -2116,7 +2116,7 @@ public class Given_Measured_Window_Coverage
     }
 
     [Test]
-    public void Given_Docker_Samples_Every_2s_And_Host_Samples_Every_1s()
+    public void It_judges_each_gap_by_its_own_metrics_interval()
     {
         // A 4 s Docker gap is within 2 × 2 s; the same gap for host samples is beyond 2 × 1 s.
         new ComparisonBuilder()
@@ -2160,7 +2160,7 @@ public class Given_An_Injected_Run
     }
 
     [Test]
-    public void Given_An_Injected_Run_Observing_11_Percent_With_A_10_Percent_Threshold()
+    public void It_flags_11_percent_over_a_10_percent_threshold_but_fails_detection()
     {
         PerfBenchmarkComparisonResult result = Observing(1.11m);
 
@@ -2177,7 +2177,7 @@ public class Given_An_Injected_Run
     }
 
     [Test]
-    public void Given_An_Injected_Run_Observing_20_Percent()
+    public void It_passes_detection_at_20_percent()
     {
         PerfBenchmarkComparisonResult result = Observing(1.20m);
 
@@ -2188,13 +2188,13 @@ public class Given_An_Injected_Run
     }
 
     [Test]
-    public void Given_An_Injected_Run_Observing_40_Percent()
+    public void It_fails_detection_at_40_percent()
     {
         Observing(1.40m).Detection!.Passed.Should().BeFalse();
     }
 
     [Test]
-    public void Given_An_Injected_Run_Flagging_A_Non_Demonstration_Scenario()
+    public void It_fails_detection_when_a_non_demonstration_scenario_is_flagged()
     {
         PerfBenchmarkComparisonResult result = Observing(1.20m, otherRatio: 1.30m);
 

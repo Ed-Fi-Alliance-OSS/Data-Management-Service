@@ -235,6 +235,19 @@ Describe 'Invoke-BenchmarkComparison' {
             $script:DotnetCalls | Should -BeNullOrEmpty
         }
 
+        It 'Given an -InjectSlowdown entry with <Name>' -ForEach @(
+            @{ Name = 'a misspelled scenario id'; Injection = 'student-put-colection-update=1.2' }
+            @{ Name = 'an empty scenario id'; Injection = '=1.2' }
+            @{ Name = 'a scenario id in the wrong case'; Injection = 'Student-Put-Collection-Update=1.2' }
+        ) {
+            $result = Invoke-Comparison @{ Purpose = 'Candidate'; CandidateCommit = $script:Other; InjectSlowdown = $Injection } -Outcome
+
+            $result.ExitCode | Should -Be 1
+            $result.InvocationDirectory | Should -BeNullOrEmpty
+            $script:DotnetCalls | Should -BeNullOrEmpty
+            Should -Invoke -ModuleName BenchmarkComparison Write-Host -ParameterFilter { "$Object" -match 'unknown scenario' }
+        }
+
         It 'Given a build failure' {
             $script:BuildExit = 1
 
@@ -869,23 +882,37 @@ Describe 'Copy-HarnessOverlay' {
 
 Describe 'Host lock in the other harness wrappers' {
     # Each wrapper runs in a child pwsh whose ProgramData points at a directory where this
-    # process holds the lock file open. The child clears the connection-string variables, so a
-    # wrapper that skipped the lock would fail on those instead, and stubs dotnet, so the
-    # report-only case never builds.
+    # process holds the lock file open (or, with -NoProgramData, with ProgramData removed and
+    # the temp directory pointing at a directory where it holds the lock). The child clears the
+    # connection-string variables, so a wrapper that skipped the lock would fail on those
+    # instead, and stubs dotnet to record each call in a marker file.
     BeforeAll {
         $script:LockRoot = Join-Path $TestDrive 'programdata'
         New-Item -ItemType Directory -Force -Path (Join-Path $script:LockRoot 'EdFi') | Out-Null
         $script:HeldLock = [IO.File]::Open((Join-Path $script:LockRoot 'EdFi/dms-benchmark.lock'),
             [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::Read, [IO.FileShare]::None)
+        $script:TempRoot = Join-Path $TestDrive 'temp'
+        New-Item -ItemType Directory -Force -Path $script:TempRoot | Out-Null
+        $script:DotnetMarker = Join-Path $TestDrive 'dotnet-called'
 
-        function script:Invoke-Wrapper([string] $Name, [string] $Arguments) {
-            $command = "`$env:ProgramData = '$script:LockRoot'; " +
+        function script:Get-LockEnvironment([switch] $NoProgramData, [string] $TempRoot = $script:TempRoot) {
+            return $NoProgramData `
+                ? "Remove-Item Env:ProgramData -ErrorAction Ignore; `$env:TMPDIR = '$TempRoot'; `$env:TMP = '$TempRoot'; `$env:TEMP = '$TempRoot'; " `
+                : "`$env:ProgramData = '$script:LockRoot'; "
+        }
+
+        function script:Invoke-Wrapper([string] $Name, [string] $Arguments, [switch] $NoProgramData) {
+            $command = (Get-LockEnvironment -NoProgramData:$NoProgramData) +
             'Remove-Item Env:ConnectionStrings__DatabaseConnection, Env:ConnectionStrings__MssqlAdmin -ErrorAction Ignore; ' +
-            'function dotnet { $global:LASTEXITCODE = 0 }; ' +
+            "function dotnet { Add-Content -LiteralPath '$script:DotnetMarker' -Value (`$args -join ' '); `$global:LASTEXITCODE = 0 }; " +
             "& '$(Join-Path $PSScriptRoot "../$Name")' $Arguments"
             $output = & (Get-Process -Id $PID).Path -NoProfile -NonInteractive -Command $command 2>&1 | Out-String
             return [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $output }
         }
+    }
+
+    BeforeEach {
+        Remove-Item -LiteralPath $script:DotnetMarker -ErrorAction Ignore
     }
 
     AfterAll {
@@ -909,12 +936,42 @@ Describe 'Host lock in the other harness wrappers' {
         $result.Output | Should -Match 'holds the host lock'
     }
 
-    It 'Given the lock is held, a report-only final gate does not need it' {
+    It 'Given the lock is held, a report-only final gate fails before building' {
         $result = Invoke-Wrapper 'invoke-final-gate.ps1' "-ReportOnly -ReportDirectory '$(Join-Path $TestDrive 'report')'"
 
         $result.ExitCode | Should -Not -Be 0
-        $result.Output | Should -Match 'No evidence directories are available'
-        $result.Output | Should -Not -Match 'holds the host lock'
+        $result.Output | Should -Match 'holds the host lock'
+        $script:DotnetMarker | Should -Not -Exist
+    }
+
+    Context 'Without ProgramData (Linux and macOS)' {
+        It 'Given the lock in the temp directory is held, the final-gate wrapper fails on the lock' {
+            $held = [IO.File]::Open((Join-Path $script:TempRoot 'dms-benchmark.lock'),
+                [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::Read, [IO.FileShare]::None)
+            try {
+                $result = Invoke-Wrapper 'invoke-final-gate.ps1' "-Provider postgresql -ResultsDirectory '$TestDrive'" -NoProgramData
+            }
+            finally {
+                $held.Dispose()
+            }
+
+            $result.ExitCode | Should -Not -Be 0
+            $result.Output | Should -Match 'holds the host lock'
+            $result.Output | Should -Not -Match 'because it is null'
+            $script:DotnetMarker | Should -Not -Exist
+        }
+
+        It 'Given the lock is free, it is opened directly in the temp directory' {
+            $tempRoot = Join-Path $TestDrive 'free-temp'
+            New-Item -ItemType Directory -Force -Path $tempRoot | Out-Null
+            $command = (Get-LockEnvironment -NoProgramData -TempRoot $tempRoot) +
+            "Import-Module '$(Join-Path $PSScriptRoot '../BenchmarkComparison.psm1')' -Force; " +
+            '$lock = Open-BenchmarkHostLock; $lock.Name; $lock.Dispose()'
+            $output = & (Get-Process -Id $PID).Path -NoProfile -NonInteractive -Command $command 2>&1 | Out-String
+
+            $LASTEXITCODE | Should -Be 0
+            [IO.Path]::GetFullPath($output.Trim()) | Should -Be ([IO.Path]::GetFullPath((Join-Path $tempRoot 'dms-benchmark.lock')))
+        }
     }
 }
 
@@ -1033,7 +1090,9 @@ Describe 'Get-BenchmarkStorageMountType' {
         # The oracle backs each probe path (every storage path and every mount destination
         # below one) by its deepest covering mount, independently of the helper's base-and-nested
         # rule: the helper must name a type exactly when all probes share it, else 'mixed'.
-        # Half the cases also store files outside the data directory, as an external WAL does.
+        # Half the cases also store files outside the data directory, as an external WAL does:
+        # the server reports $dataPath/pg_wal, a link to /pgwal, so the paths reach the classifier
+        # through Get-BenchmarkStoragePath's shared resolver, and the oracle backs the link's target.
         $dataPath = '/var/lib/postgresql/data'
         $places = @('/var/lib', '/var/lib/postgresql', $dataPath, "$dataPath/pg_wal", "$dataPath/pg_wal/archive",
             "$dataPath/base", "$dataPath-extra", '/backups', '/pgwal', '/pgwal/archive')
@@ -1046,6 +1105,11 @@ Describe 'Get-BenchmarkStorageMountType' {
             @{ Mount = 'bind'; Backing = 'bind' }
             @{ Mount = 'tmpfs'; Backing = 'tmpfs' }
         )
+        $script:PropertyRead = @()
+        Mock -ModuleName BenchmarkComparison Invoke-BenchmarkDocker {
+            if ($ArgumentList[1] -eq '-e') { return [pscustomobject]@{ ExitCode = 0; Output = $script:PropertyRead } }
+            [pscustomobject]@{ ExitCode = 0; Output = @($ArgumentList | Select-Object -Skip 6 | ForEach-Object { $_.EndsWith('/pg_wal') ? '/pgwal' : $_ }) }
+        }
         $random = [Random]::new(1019)
         for ($case = 0; $case -lt 400; $case++) {
             $count = $random.Next(1, 5)
@@ -1083,8 +1147,11 @@ Describe 'Get-BenchmarkStorageMountType' {
             $expected = $backings.Count -eq 1 ? $backings[0] : 'mixed'
 
             $described = (($layout | ForEach-Object { "$($_.Backing)@$($_.Destination)" }) -join ', ') + "; storage $($storage -join ', ')"
+            $script:PropertyRead = $storage.Count -eq 1 ? @($dataPath) : @($dataPath, "$dataPath/pg_wal")
+            $resolved = Get-BenchmarkStoragePath -ContainerName 'pg' -ConnectionString 'Host=x;Username=u;Password=p'
+            $resolved | Should -Be $storage
             $type = Get-BenchmarkStorageMountType -Mounts $mounts.ToArray() -Tmpfs ($tmpfs.Count -gt 0 ? [pscustomobject]$tmpfs : $null) `
-                -Volumes $volumes -StoragePath $storage
+                -Volumes $volumes -StoragePath $resolved
             $type | Should -Be $expected -Because "layout $described"
         }
     }
@@ -1092,18 +1159,37 @@ Describe 'Get-BenchmarkStorageMountType' {
 
 Describe 'Get-BenchmarkStoragePath' {
     BeforeEach {
+        # The read (docker exec -e <password variable> ...) returns ReadResult; the shared
+        # resolver (docker exec <container> sh -c <loop> sh <paths...>) maps each raw path through
+        # Links, like readlink -f, and answers with ResolveExit.
         $script:ExecCalls = [Collections.Generic.List[object]]::new()
-        $script:ExecResult = [pscustomobject]@{ ExitCode = 0; Output = @() }
+        $script:ReadResult = [pscustomobject]@{ ExitCode = 0; Output = @() }
+        $script:Links = @{}
+        $script:ResolveExit = 0
         Mock -ModuleName BenchmarkComparison Invoke-BenchmarkDocker {
             $script:ExecCalls.Add([pscustomobject]@{ Arguments = $ArgumentList; PgPassword = $env:PGPASSWORD; SqlPassword = $env:SQLCMDPASSWORD })
-            $script:ExecResult
+            if ($ArgumentList[1] -eq '-e') {
+                return $script:ReadResult
+            }
+            $targets = @($ArgumentList | Select-Object -Skip 6 | ForEach-Object { $script:Links.ContainsKey($_) ? $script:Links[$_] : $_ })
+            [pscustomobject]@{ ExitCode = $script:ResolveExit; Output = $script:ResolveExit -eq 0 ? $targets : @() }
+        }
+
+        function script:Assert-Resolver($Call, [string] $Container, [string[]] $Raw) {
+            $Call.Arguments[0..3] | Should -Be @('exec', $Container, 'sh', '-c')
+            # readlink -f each path; one that does not exist as written takes the single entry in
+            # its directory matching it ignoring case (SQL Server's msdb files), else exit 4.
+            $Call.Arguments[4] | Should -Match 'readlink -f "\$p"\) \|\| exit 4.*grep -i -x -F.*= 1 \] \|\| exit 4.*\[ -e "\$r" \] \|\| exit 4'
+            $Call.Arguments[5] | Should -Be 'sh'
+            @($Call.Arguments | Select-Object -Skip 6) | Should -Be $Raw
         }
     }
 
     It 'Given PostgreSQL, it asks the server for its data directory and keeps the password off the command line' {
-        # The output the pinned image printed for a server started with -D /alt/data, its WAL
-        # moved to /pgwal and one tablespace; PGDATA is never read.
-        $script:ExecResult = [pscustomobject]@{ ExitCode = 0; Output = @('/alt/data', '/pgwal', '/tblspc', '') }
+        # A server started with -D /alt/data, its WAL linked to /pgwal and one tablespace;
+        # PGDATA is never read.
+        $script:ReadResult = [pscustomobject]@{ ExitCode = 0; Output = @('/alt/data', '/alt/data/pg_wal', '/alt/data/pg_tblspc/16384', '') }
+        $script:Links = @{ '/alt/data/pg_wal' = '/pgwal'; '/alt/data/pg_tblspc/16384' = '/tblspc' }
         $env:PGPASSWORD = 'unrelated'
         try {
             $paths = Get-BenchmarkStoragePath -ContainerName 'pg' -ConnectionString 'Host=x;Port=1;Username=bench;Password=S3cret#1;Database=d'
@@ -1114,7 +1200,7 @@ Describe 'Get-BenchmarkStoragePath' {
         }
 
         $paths | Should -Be @('/alt/data', '/pgwal', '/tblspc')
-        $script:ExecCalls.Count | Should -Be 1
+        $script:ExecCalls.Count | Should -Be 2
         $call = $script:ExecCalls[0]
         $call.PgPassword | Should -Be 'S3cret#1'
         $call.Arguments | Should -Not -Contain 'S3cret#1'
@@ -1122,11 +1208,15 @@ Describe 'Get-BenchmarkStoragePath' {
         $call.Arguments.Count | Should -Be 9
         $call.Arguments[0..5] | Should -Be @('exec', '-e', 'PGPASSWORD', 'pg', 'sh', '-c')
         $call.Arguments[6] | Should -Match 'psql .*-U "\$1" .*SHOW data_directory.*pg_wal.*pg_tblspc'
+        # The read lists raw paths only; resolving them is the shared step's job.
+        $call.Arguments[6] | Should -Not -Match 'readlink'
         $call.Arguments[7..8] | Should -Be @('sh', 'bench')
+        Assert-Resolver -Call $script:ExecCalls[1] -Container 'pg' -Raw @('/alt/data', '/alt/data/pg_wal', '/alt/data/pg_tblspc/16384')
+        $script:ExecCalls[1].PgPassword | Should -Not -Be 'S3cret#1'
     }
 
-    It 'Given SQL Server, it reads the file paths with the SQL login and keeps the password off the command line' {
-        $script:ExecResult = [pscustomobject]@{ ExitCode = 0; Output = @('/sqldata/', '/sqllog/', '/var/opt/mssql/data/master.mdf') }
+    It 'Given SQL Server, it reads the file paths with the SQL login and resolves them with /var/opt/mssql' {
+        $script:ReadResult = [pscustomobject]@{ ExitCode = 0; Output = @('/sqldata/', '/sqllog/', '/var/opt/mssql/data/master.mdf') }
         $env:SQLCMDPASSWORD = 'unrelated'
         try {
             $paths = Get-BenchmarkStoragePath -ContainerName 'sql' -Mssql `
@@ -1138,11 +1228,30 @@ Describe 'Get-BenchmarkStoragePath' {
         }
 
         $paths | Should -Be @('/var/opt/mssql', '/sqldata/', '/sqllog/', '/var/opt/mssql/data/master.mdf')
-        $script:ExecCalls.Count | Should -Be 1
+        $script:ExecCalls.Count | Should -Be 2
         $call = $script:ExecCalls[0]
         $call.SqlPassword | Should -Be 'S3cret#1'
         $call.Arguments | Should -Not -Contain 'S3cret#1'
         ($call.Arguments -join ' ') | Should -Match '^exec -e SQLCMDPASSWORD sql /opt/mssql-tools18/bin/sqlcmd .*-U bench .*-w 65535 .*sys\.master_files'
+        Assert-Resolver -Call $script:ExecCalls[1] -Container 'sql' -Raw @('/var/opt/mssql', '/sqldata/', '/sqllog/', '/var/opt/mssql/data/master.mdf')
+        $script:ExecCalls[1].SqlPassword | Should -Not -Be 'S3cret#1'
+    }
+
+    It 'Given a SQL Server data file behind a symlink in the volume, the storage is classified by its target' {
+        # MSSQL_DATA_DIR=/var/opt/mssql/fast, a link inside the volume to a tmpfs at /mnt/fast:
+        # the server reports the link's path, which alone classifies as the volume.
+        $script:ReadResult = [pscustomobject]@{ ExitCode = 0; Output = @('/var/opt/mssql/data/master.mdf', '/var/opt/mssql/fast/', '/var/opt/mssql/fast/edfi.mdf') }
+        $script:Links = @{ '/var/opt/mssql/fast/' = '/mnt/fast'; '/var/opt/mssql/fast/edfi.mdf' = '/mnt/fast/edfi.mdf' }
+        $mounts = '[{"Type":"volume","Name":"mssql","Destination":"/var/opt/mssql"}]' | ConvertFrom-Json
+        $tmpfs = '{"/mnt/fast":""}' | ConvertFrom-Json
+        $volumes = @{ mssql = ('{"Driver":"local","Options":null}' | ConvertFrom-Json) }
+        $raw = @('/var/opt/mssql', '/var/opt/mssql/data/master.mdf', '/var/opt/mssql/fast/', '/var/opt/mssql/fast/edfi.mdf')
+        Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $tmpfs -Volumes $volumes -StoragePath $raw | Should -Be 'volume'
+
+        $paths = Get-BenchmarkStoragePath -ContainerName 'sql' -Mssql -ConnectionString 'Server=x;User Id=sa;Password=p'
+
+        $paths | Should -Be @('/var/opt/mssql', '/var/opt/mssql/data/master.mdf', '/mnt/fast', '/mnt/fast/edfi.mdf')
+        Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $tmpfs -Volumes $volumes -StoragePath $paths | Should -Be 'mixed'
     }
 
     It 'Given <Name>, it throws' -ForEach @(
@@ -1154,10 +1263,34 @@ Describe 'Get-BenchmarkStoragePath' {
         @{ Name = 'a SQL Server connection string without a login'; Result = [pscustomobject]@{ ExitCode = 0; Output = @('/sqldata/') }; Mssql = $true; Connection = 'Server=x;Integrated Security=true' }
         @{ Name = 'a PostgreSQL connection string without a password'; Result = [pscustomobject]@{ ExitCode = 0; Output = @('/data') }; Mssql = $false; Connection = 'Host=x;Username=u' }
     ) {
-        $script:ExecResult = $Result
+        $script:ReadResult = $Result
 
         { Get-BenchmarkStoragePath -ContainerName 'db' -ConnectionString $Connection -Mssql:$Mssql } |
             Should -Throw '*stores its database files*'
+        # A relative fragment never reaches the resolver, which would turn it into a real path.
+        @($script:ExecCalls | Where-Object { $_.Arguments[1] -ne '-e' }).Count | Should -Be 0
+    }
+
+    It 'Given a path the resolver cannot resolve on <Provider>, it throws' -ForEach @(
+        @{ Provider = 'PostgreSQL'; Mssql = $false; Connection = 'Host=x;Username=u;Password=p'; Output = @('/data', '/data/pg_wal') }
+        @{ Provider = 'SQL Server'; Mssql = $true; Connection = 'Server=x;User Id=sa;Password=p'; Output = @('/var/opt/mssql/fast/edfi.mdf') }
+    ) {
+        # A dangling or missing link: the resolver exits 4.
+        $script:ReadResult = [pscustomobject]@{ ExitCode = 0; Output = $Output }
+        $script:ResolveExit = 4
+
+        { Get-BenchmarkStoragePath -ContainerName 'db' -ConnectionString $Connection -Mssql:$Mssql } |
+            Should -Throw '*every path must resolve*'
+    }
+
+    It 'Given a resolver that returns fewer paths than it was given, it throws' {
+        $script:ReadResult = [pscustomobject]@{ ExitCode = 0; Output = @('/data', '/data/pg_wal') }
+        Mock -ModuleName BenchmarkComparison Invoke-BenchmarkDocker {
+            $ArgumentList[1] -eq '-e' ? $script:ReadResult : [pscustomobject]@{ ExitCode = 0; Output = @('/data') }
+        }
+
+        { Get-BenchmarkStoragePath -ContainerName 'db' -ConnectionString 'Host=x;Username=u;Password=p' } |
+            Should -Throw '*every path must resolve*'
     }
 }
 
