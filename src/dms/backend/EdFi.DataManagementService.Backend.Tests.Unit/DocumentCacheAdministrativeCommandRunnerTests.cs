@@ -2287,7 +2287,7 @@ public class Given_DocumentCacheAdministrativeCommandRunner
         }
     }
 
-    private static DocumentCacheAdministrativeCommandRunner CreateRunner(
+    internal static DocumentCacheAdministrativeCommandRunner CreateRunner(
         IDocumentCacheTargetRegistry registry,
         IDocumentCacheProjectionSupervisor supervisor,
         IDocumentCacheAdministrativeMutex mutex,

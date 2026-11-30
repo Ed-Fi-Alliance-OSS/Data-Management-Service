@@ -809,22 +809,18 @@ public class Given_RepresentationRestampCommand
                 Task.FromResult(DocumentCacheLifecycleReadResult.Success(lifecycle ?? TrackingLifecycle))
             );
         DocumentCacheAdministrativeCommandRunner runner =
-            FixtureHelper<DocumentCacheAdministrativeCommandRunner>(
-                "CreateRunner",
+            Given_DocumentCacheAdministrativeCommandRunner.CreateRunner(
                 registry,
                 supervisor,
                 mutex,
-                null,
-                primitives,
-                null,
-                retryAttempts is null
+                primitives: primitives,
+                providerConcurrencyRetrySettings: retryAttempts is null
                     ? null
                     : FixtureHelper<DeadlockRetrySettings>(
                         "ProviderConcurrencyRetrySettings",
                         retryAttempts.Value
                     ),
-                writeExceptionClassifier,
-                null
+                writeExceptionClassifier: writeExceptionClassifier
             );
         IRepresentationRestampStore store = A.Fake<IRepresentationRestampStore>();
         return new Harness(
