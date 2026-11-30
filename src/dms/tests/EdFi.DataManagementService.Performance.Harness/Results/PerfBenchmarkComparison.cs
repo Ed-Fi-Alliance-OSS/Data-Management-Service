@@ -1337,7 +1337,8 @@ public static class PerfBenchmarkComparison
 
     /// <summary>
     /// Check 8: per scenario, the per-pair ratios and their median against the threshold.
-    /// Computed whenever every pair has both sides' samples, even for an invalid comparison.
+    /// Computed whenever every pair has both sides' samples, even for an invalid comparison,
+    /// whose scenarios then carry the result <c>invalid</c> (see <c>Finish</c>).
     /// </summary>
     private static IReadOnlyList<PerfBenchmarkScenarioComparison> Statistics(
         PerfBenchmarkRunPlan plan,
@@ -1711,6 +1712,17 @@ public static class PerfBenchmarkComparison
         if (!valid)
         {
             result = PerfBenchmarkComparisonResult.Invalid;
+            // The statistics stay as measured, but no scenario of a rejected run gets a verdict:
+            // the CSV's combined rows carry no overall result of their own.
+            scenarios =
+            [
+                .. scenarios.Select(scenario =>
+                    scenario with
+                    {
+                        Result = PerfBenchmarkComparisonResult.Invalid,
+                    }
+                ),
+            ];
         }
         else if (
             scenarios.Any(scenario => scenario.Result == PerfBenchmarkComparisonResult.SuspectedRegression)

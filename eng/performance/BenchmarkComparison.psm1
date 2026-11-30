@@ -151,12 +151,14 @@ function Get-BenchmarkActivePowerScheme {
     return (powercfg /getactivescheme) -join ' '
 }
 
+# A failed query throws, so the side fails: an empty answer would read as "on AC power" or "no
+# competing process". A host without a battery returns no rows and no error.
 function Get-BenchmarkBattery {
-    return @(Get-CimInstance -ClassName Win32_Battery -ErrorAction SilentlyContinue)
+    return @(Get-CimInstance -ClassName Win32_Battery -ErrorAction Stop)
 }
 
 function Get-BenchmarkProcess {
-    return @(Get-CimInstance -ClassName Win32_Process -ErrorAction SilentlyContinue |
+    return @(Get-CimInstance -ClassName Win32_Process -ErrorAction Stop |
             Select-Object ProcessId, CommandLine)
 }
 
@@ -196,7 +198,12 @@ function Get-BenchmarkHostFact {
     # HostConfig.Tmpfs is absent (not null) when no tmpfs is configured.
     $hostConfig = ((Invoke-BenchmarkDocker -ArgumentList @('inspect', $ContainerName, '--format', '{{json .HostConfig}}')).Output -join '') | ConvertFrom-Json
     $tmpfs = $hostConfig.PSObject.Properties['Tmpfs']?.Value
-    $other = (Invoke-BenchmarkDocker -ArgumentList @('ps', '--filter', "name=^$OtherContainerName$", '--format', '{{.Names}}')).Output -join ''
+    # Empty output means "not running" only when docker ps succeeded.
+    $ps = Invoke-BenchmarkDocker -ArgumentList @('ps', '--filter', "name=^$OtherContainerName$", '--format', '{{.Names}}')
+    if ($ps.ExitCode -ne 0) {
+        throw "docker ps failed with exit code $($ps.ExitCode); cannot tell whether '$OtherContainerName' is running."
+    }
+    $other = $ps.Output -join ''
     $competing = @(Get-BenchmarkProcess |
             Where-Object { $_.ProcessId -ne $PID -and "$($_.CommandLine)" -match 'Performance\.Harness' }).Count -gt 0
 
@@ -1038,7 +1045,8 @@ function Initialize-BenchmarkComparison {
         }
         Copy-HarnessOverlay -Worktree $worktree -Commit $harness
         Assert-BenchmarkCleanOverlay -Worktree $worktree
-        $exitCode = Invoke-BenchmarkDotnet -LogPath (Join-Path $o.ResultsDirectory "build-$($commit.Substring(0, 12)).log") `
+        # Named like the worktree (run id and commit), so a later run never overwrites it.
+        $exitCode = Invoke-BenchmarkDotnet -LogPath (Join-Path $o.ResultsDirectory "build-$(Split-Path $worktree -Leaf).log") `
             -ArgumentList @('build', (Join-Path $worktree $script:HarnessProject), '-c', 'Release')
         if ($exitCode -ne 0) {
             throw "Building the harness in '$worktree' failed with exit code $exitCode."

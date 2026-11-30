@@ -337,8 +337,10 @@ public static class PgsqlPlanCapture
                     throw Unsupported("a CREATE statement other than CREATE TEMP TABLE");
                 }
 
-                // The splitter has already rejected literals and comments, so any SELECT
-                // here is genuine query text.
+                // The splitter has rejected comments but keeps plain literals, so a SELECT
+                // inside one refuses the statement too. That is conservative: the generated
+                // CREATE TEMP TABLE statements carry no literal, and a refusal fails loudly
+                // rather than leaving query work out of the EXPLAIN totals.
                 return Regex.IsMatch(sql, @"\bSELECT\b", RegexOptions.IgnoreCase)
                     ? throw Unsupported("a CREATE TEMP TABLE statement containing SELECT")
                     : PgsqlStatementKind.Setup;

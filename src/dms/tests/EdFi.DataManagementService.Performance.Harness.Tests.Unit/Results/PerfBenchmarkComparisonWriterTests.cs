@@ -456,6 +456,48 @@ public class Given_An_Invalid_Comparison
         markdown.Should().Contain("Result: **invalid** (exit code 2)");
         markdown.Should().NotContain("## Calibration");
     }
+
+    [Test]
+    public void It_gives_no_scenario_a_verdict()
+    {
+        // The write is above its threshold, so before this rule it read suspected-regression,
+        // and every other scenario read acceptable.
+        ComparisonBuilder builder = new();
+        builder.CandidateRatios[ComparisonBuilder.Write] = [1.2m, 1.2m, 1.2m, 1.2m, 1.2m];
+        builder.EditSide(
+            2,
+            PerfBenchmarkSideResult.CandidateRole,
+            side => side with { Environment = side.Environment with { CompetingHarnessProcess = true } }
+        );
+        PerfBenchmarkComparisonInput input = builder.Build();
+        PerfBenchmarkComparisonResult result = PerfBenchmarkComparison.Compare(input);
+
+        result.Scenarios.Should().HaveCount(7);
+        result.Scenario(ComparisonBuilder.Write).Flagged.Should().BeTrue();
+
+        JsonObject json = ComparisonReport.Json(result);
+        json["scenarios"]!
+            .AsArray()
+            .Select(scenario => scenario!["result"]!.GetValue<string>())
+            .Should()
+            .AllBe(PerfBenchmarkComparisonResult.Invalid);
+
+        string csv = PerfBenchmarkComparisonWriter.RenderCsv(result);
+        foreach (PerfBenchmarkScenarioComparison scenario in result.Scenarios)
+        {
+            ComparisonReport
+                .CsvRow(csv, scenario.ScenarioId, PerfBenchmarkComparisonWriter.CombinedPair)["result"]
+                .Should()
+                .Be(PerfBenchmarkComparisonResult.Invalid);
+        }
+
+        string scenarios = ComparisonReport.Section(
+            PerfBenchmarkComparisonWriter.RenderMarkdown(input.Plan, result),
+            "Scenarios"
+        );
+        scenarios.Should().NotContain("| acceptable |").And.NotContain("| suspected-regression |");
+        scenarios.Split('\n').Count(line => line.Contains("| invalid |")).Should().Be(7);
+    }
 }
 
 /// <summary>

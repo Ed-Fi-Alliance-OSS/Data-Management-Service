@@ -115,7 +115,9 @@ Describe 'Invoke-BenchmarkComparison' {
         $script:StopCalls = [Collections.Generic.List[object]]::new()
 
         Mock -ModuleName BenchmarkComparison Write-Host { }
-        Mock -ModuleName BenchmarkComparison Open-BenchmarkHostLock { [IO.MemoryStream]::new() }
+        # The stream stands in for the lock file; a disposed one reports CanRead false.
+        $script:Lock = $null
+        Mock -ModuleName BenchmarkComparison Open-BenchmarkHostLock { $script:Lock = [IO.MemoryStream]::new(); $script:Lock }
         # The source profile hashes to 'a' * 64, a worktree's checked-out copy to 'b' * 64.
         Mock -ModuleName BenchmarkComparison Read-BenchmarkProfile {
             $sha = $Path.StartsWith($script:SourceRoot) ? 'a' * 64 : 'b' * 64
@@ -473,6 +475,35 @@ Describe 'Invoke-BenchmarkComparison' {
             $script:RemovedWorktrees | Should -Be $script:AddedWorktrees
         }
 
+        It 'Given two runs of the same commits, each keeps its own build logs, named by run id and commit' {
+            Invoke-Comparison @{ Purpose = 'Candidate'; CandidateCommit = $script:Other } | Should -Be 0
+            Invoke-Comparison @{ Purpose = 'Candidate'; CandidateCommit = $script:Other } | Should -Be 0
+
+            $logs = @($script:DotnetCalls | Where-Object { $_.Arguments -like 'build*' } | ForEach-Object { $_.LogPath })
+            $logs.Count | Should -Be 4
+            @($logs | Sort-Object -Unique).Count | Should -Be 4
+            $logs | ForEach-Object { Split-Path $_ -Parent | Should -Be $script:Results }
+            $expected = foreach ($plan in Get-ChildItem -Path $script:Results -Recurse -Filter 'run-plan.json') {
+                $runId = (Get-Content -Raw -LiteralPath $plan.FullName | ConvertFrom-Json).runId
+                foreach ($commit in $script:Reference, $script:Other) {
+                    "build-$($runId.Substring(4, 8))-$($commit.Substring(0, 12)).log"
+                }
+            }
+            @($logs | ForEach-Object { Split-Path $_ -Leaf } | Sort-Object) | Should -Be @($expected | Sort-Object)
+        }
+
+        It 'Given <Name>, the host lock is released' -ForEach @(
+            @{ Name = 'a successful run'; Break = {}; Expected = 0 }
+            @{ Name = 'a setup failure after the lock'; Break = { $script:DirtySource = $true }; Expected = 1 }
+            @{ Name = 'a failed side'; Break = { $script:SideExits = @{ 1 = 1 }; $script:ComparisonResult = 'invalid'; $script:ComparisonExit = 2 }; Expected = 2 }
+        ) {
+            . $Break
+
+            Invoke-Comparison | Should -Be $Expected
+            $script:Lock | Should -Not -BeNullOrEmpty
+            $script:Lock.CanRead | Should -BeFalse
+        }
+
         It 'Given setup fails after creating the worktrees (<Name>), it removes them' -ForEach @(
             @{ Name = 'a digest mismatch'; Break = { $script:ImageDigest = 'sha256:' + ('f' * 64) } }
             @{ Name = 'unreadable storage paths'; Break = { $script:StorageExecExit = 1 } }
@@ -760,6 +791,7 @@ Describe 'Get-BenchmarkHostFact' {
         $script:OtherRunning = $false
         $script:HostConfigJson = '{"Memory":0,"NanoCpus":0,"CpuQuota":0,"CpuPeriod":0,"CpusetCpus":""}'
         $script:VolumeInspectExit = 0
+        $script:PsExit = 0
 
         Mock -ModuleName BenchmarkComparison Get-BenchmarkActivePowerScheme { $script:PowerScheme }
         Mock -ModuleName BenchmarkComparison Get-BenchmarkBattery { $script:Batteries }
@@ -769,7 +801,7 @@ Describe 'Get-BenchmarkHostFact' {
             switch ($ArgumentList[0]) {
                 'info' { return & $answer 0 '16 16768901120' }
                 'version' { return & $answer 0 '29.0.0' }
-                'ps' { return & $answer 0 ($script:OtherRunning ? 'dms-mssql-integration-2025' : @()) }
+                'ps' { return & $answer $script:PsExit ($script:OtherRunning ? 'dms-mssql-integration-2025' : @()) }
                 'volume' { return & $answer $script:VolumeInspectExit ($script:VolumeInspectExit -eq 0 ? '{"Driver":"local","Options":null}' : @()) }
                 'inspect' {
                     if ($ArgumentList[-1] -eq '{{json .Mounts}}') {
@@ -840,6 +872,38 @@ Describe 'Get-BenchmarkHostFact' {
         $script:VolumeInspectExit = 1
 
         (Get-TestHostFact).storageMountType | Should -Be 'custom-volume'
+    }
+
+    It 'Given docker ps fails, it throws instead of recording the other container as stopped' {
+        $script:PsExit = 1
+
+        { Get-TestHostFact } | Should -Throw -ExpectedMessage "*docker ps failed*dms-mssql-integration-2025*"
+    }
+}
+
+Describe 'Host CIM probes' {
+    # A global function shadows the Get-CimInstance cmdlet inside the module, and it also exists
+    # where the cmdlet does not (Linux CI). It fails the way a broken WMI query does: with a
+    # non-terminating error and no rows, which an empty answer would read as "on AC power" or
+    # "no competing process".
+    BeforeAll {
+        function global:Get-CimInstance {
+            [CmdletBinding()]
+            param([string] $ClassName)
+            Write-Error "The CIM query for $ClassName failed."
+        }
+    }
+
+    AfterAll {
+        Remove-Item -Path Function:Get-CimInstance -ErrorAction Ignore
+    }
+
+    It 'Given the <Probe> query fails, it throws' -ForEach @(
+        @{ Probe = 'Get-BenchmarkBattery'; Class = 'Win32_Battery' }
+        @{ Probe = 'Get-BenchmarkProcess'; Class = 'Win32_Process' }
+    ) {
+        { InModuleScope BenchmarkComparison -Parameters @{ Probe = $Probe } { & $Probe } } |
+            Should -Throw -ExpectedMessage "The CIM query for $Class failed."
     }
 }
 
@@ -942,6 +1006,28 @@ Describe 'Host lock in the other harness wrappers' {
         $result.ExitCode | Should -Not -Be 0
         $result.Output | Should -Match 'holds the host lock'
         $script:DotnetMarker | Should -Not -Exist
+    }
+
+    It 'Given the <Name> wrapper fails after taking a free lock, the same shell can take the lock again' -ForEach @(
+        @{ Name = 'paging-baseline'; Script = 'invoke-traditional-baseline.ps1'; Arguments = "-Provider postgresql -ResultsDirectory '{0}' -WorktreePath '{0}/wt'" }
+        @{ Name = 'final-gate'; Script = 'invoke-final-gate.ps1'; Arguments = "-Provider postgresql -ResultsDirectory '{0}'" }
+    ) {
+        # A free lock of its own, then the wrapper and a second open in one process: a lock the
+        # wrapper leaked would still be held there, and a process exit would hide the leak.
+        $root = Join-Path $TestDrive "free-$([guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory -Force -Path $root | Out-Null
+        $command = "`$env:ProgramData = '$root'; " +
+        'Remove-Item Env:ConnectionStrings__DatabaseConnection, Env:ConnectionStrings__MssqlAdmin -ErrorAction Ignore; ' +
+        "function dotnet { `$global:LASTEXITCODE = 0 }; " +
+        "try { & '$(Join-Path $PSScriptRoot "../$Script")' $($Arguments -f $root) } catch { `"wrapper failed: `$_`" }; " +
+        "Import-Module '$(Join-Path $PSScriptRoot '../BenchmarkComparison.psm1')' -Force; " +
+        '$again = Open-BenchmarkHostLock; "lock taken again"; $again.Dispose()'
+        $output = & (Get-Process -Id $PID).Path -NoProfile -NonInteractive -Command $command 2>&1 | Out-String
+
+        # The wrapper got past the lock: it failed on a later precondition.
+        $output | Should -Match 'wrapper failed: .*(must be set|dirty or untracked)'
+        $output | Should -Match 'lock taken again'
+        $output | Should -Not -Match 'holds the host lock'
     }
 
     Context 'Without ProgramData (Linux and macOS)' {

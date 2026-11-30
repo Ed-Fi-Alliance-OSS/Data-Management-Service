@@ -538,11 +538,16 @@ These rules make a comparison invalid, with the reason:
 | Measured-window coverage, for each scenario's measured window and each metric (`i` = its nominal interval) | a sample in `[start − i, start]`, one in `[end, end + i]`, and no gap over `2 × i` across `[start − i, end + i]` |
 | Competing harness process and the other provider's container running, each checked before the side's settle phase and again after the side exits; tmpfs storage | none |
 
+A check that cannot answer (a failed WMI query for the battery or the processes, or a failed
+`docker ps`) fails the side, so the comparison is invalid rather than assuming a quiet host.
+
 Workload CPU and I/O during measurement never invalidate a run. The limits of these checks:
 
 - the host counter sees the whole WSL2 VM as host load;
 - nothing attributes background activity to its source;
-- the competing-process check matches only harness command lines;
+- the competing-process check matches only harness command lines, and only those the wrapper's
+  account can read: a non-elevated wrapper sees no command line for elevated processes or other
+  accounts' processes, so a harness started by hand from an elevated shell goes unseen;
 - the other-container check knows only the other provider's container name;
 - the lock keeps out the harness's own wrappers, but the process and container checks sample
   only at side boundaries, so anything else that starts and ends within one side is caught
@@ -589,7 +594,8 @@ frozen fingerprint keeps the old settings until the calibration replaces it.
 A scenario is a **suspected regression** when the median of its per-pair
 `candidate p50 / baseline p50` ratios exceeds `1 + threshold`. Profiles 1.0.0 and later carry each
 provider's calibrated per-scenario thresholds (see the qualification evidence); a provisional
-profile uses 10% everywhere. Each provider is compared only with its own baseline.
+profile uses 10% everywhere. Each provider is compared only with its own baseline. An invalid
+comparison still reports each scenario's statistics, but every scenario's result is `invalid`.
 
 ### Artifacts and interpretation
 
@@ -611,7 +617,9 @@ side's timings from passing as another's. The other side files are already tied 
 `benchmark-side.json` and `environment.json` by run, pair and role, and `samples.csv` by the
 measured-window coverage rule.
 
-Build logs (`build-<commit12>.log`) stay in the results directory.
+Build logs (`build-<run8>-<commit12>.log`, one per run and commit) stay in the results directory,
+so a failed setup keeps them too. `<run8>` is the first 8 hex digits after `run-` in
+`run-plan.json`'s `runId`, as in the run's worktree names.
 
 - `comparison.json` (`benchmark-comparison 1.0.0`) carries:
   - the result, exit code, and purpose;

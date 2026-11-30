@@ -150,6 +150,27 @@ public class Given_A_Candidate_Slower_In_One_Scenario
     }
 }
 
+/// <summary>
+/// The README recommends more pairs (<c>-Pairs 10</c>) to reproduce a regression, and with an
+/// even count the median is the mean of the two middle ratios.
+/// </summary>
+[TestFixture]
+public class Given_A_Six_Pair_Candidate
+{
+    [Test]
+    public void It_takes_the_median_as_the_mean_of_the_two_middle_ratios()
+    {
+        ComparisonBuilder builder = new() { CandidateCommit = new string('c', 40), Pairs = 6 };
+        // Sorted: 1.01, 1.02, 1.03, 1.29, 1.30, 1.31.
+        builder.CandidateRatios[ComparisonBuilder.DeepLarge] = [1.30m, 1.01m, 1.31m, 1.02m, 1.03m, 1.29m];
+
+        PerfBenchmarkComparisonResult result = builder.Compare();
+
+        result.ShouldBeValid();
+        result.Scenario(ComparisonBuilder.DeepLarge).MedianP50Ratio.Should().Be(1.16m);
+    }
+}
+
 [TestFixture]
 public class Given_A_Median_Ratio_At_The_Threshold_Boundary
 {
