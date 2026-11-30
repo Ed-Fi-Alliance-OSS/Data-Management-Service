@@ -497,6 +497,7 @@ public static class PerfBenchmarkComparison
             environment.OsFamily,
             environment.Architecture,
             reads is null ? string.Empty : DotnetRuntimeOf(reads.Host.DotnetVersion),
+            reads?.Host.ServerGc ?? false,
             reads?.Host.MachineFingerprint ?? string.Empty,
             reads?.Host.CpuModel ?? string.Empty,
             reads?.Host.LogicalCores ?? 0,

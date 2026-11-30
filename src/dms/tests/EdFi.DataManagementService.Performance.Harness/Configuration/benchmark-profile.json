@@ -1,5 +1,5 @@
 {
-  "profileVersion": "1.0.2",
+  "profileVersion": "1.0.3",
   "workloadDefinitionVersion": "1.0.0",
   "supportedRange": {
     "floorCommit": "df7e23425beef2de46fa98b3b5b48578cb2d3692"
@@ -121,6 +121,7 @@
         "osFamily": "Windows",
         "architecture": "x64",
         "dotnetRuntime": "10.0",
+        "serverGc": false,
         "machineFingerprint": "8a6a4d1c1fb7dda0",
         "cpuModel": "Intel64 Family 6 Model 141 Stepping 1, GenuineIntel",
         "logicalCores": 16,
@@ -266,6 +267,7 @@
         "osFamily": "Windows",
         "architecture": "x64",
         "dotnetRuntime": "10.0",
+        "serverGc": false,
         "machineFingerprint": "8a6a4d1c1fb7dda0",
         "cpuModel": "Intel64 Family 6 Model 141 Stepping 1, GenuineIntel",
         "logicalCores": 16,

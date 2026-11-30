@@ -605,9 +605,21 @@ function Invoke-BenchmarkComparison {
 }
 
 Describe 'Get-BenchmarkStorageMountType' {
+    BeforeAll {
+        # Shaped like `docker volume inspect --format '{{json .}}'`. A default volume reports
+        # null options (Docker 29.9.3); the tmpfs options are those `docker volume create
+        # --opt type=tmpfs --opt device=tmpfs --opt o=size=64m` records.
+        function ConvertTo-TestVolume([string] $Driver = 'local', [string] $Options = 'null') {
+            return "{""Driver"":""$Driver"",""Options"":$Options}" | ConvertFrom-Json
+        }
+        $script:TmpfsOptions = '{"device":"tmpfs","o":"size=64m","type":"tmpfs"}'
+        $script:BindOptions = '{"device":"/mnt/host/pgdata","o":"bind","type":"none"}'
+        $script:Defaults = @{ pgdata = (ConvertTo-TestVolume); wal = (ConvertTo-TestVolume); backup = (ConvertTo-TestVolume); mssql = (ConvertTo-TestVolume) }
+    }
+
     It 'Given a named volume above the data path' {
-        $mounts = '[{"Type":"volume","Destination":"/var/lib/postgresql"}]' | ConvertFrom-Json
-        Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $null -DataPath '/var/lib/postgresql/18/docker' | Should -Be 'volume'
+        $mounts = '[{"Type":"volume","Name":"pgdata","Destination":"/var/lib/postgresql"}]' | ConvertFrom-Json
+        Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $null -Volumes $script:Defaults -DataPath '/var/lib/postgresql/18/docker' | Should -Be 'volume'
     }
 
     It 'Given a bind mount at the data path' {
@@ -621,34 +633,111 @@ Describe 'Get-BenchmarkStorageMountType' {
     }
 
     It 'Given no mount covering the data path' {
-        $mounts = '[{"Type":"volume","Destination":"/backups"}]' | ConvertFrom-Json
-        Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $null -DataPath '/var/opt/mssql' | Should -Be 'container'
+        $mounts = '[{"Type":"volume","Name":"backup","Destination":"/backups"}]' | ConvertFrom-Json
+        Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $null -Volumes $script:Defaults -DataPath '/var/opt/mssql' | Should -Be 'container'
     }
 
     It 'Given a bind mount at the data path with a named volume nested inside it' {
-        $mounts = '[{"Type":"bind","Destination":"/pgdata"},{"Type":"volume","Destination":"/pgdata/pg_wal"}]' | ConvertFrom-Json
-        Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $null -DataPath '/pgdata' | Should -Be 'mixed'
+        $mounts = '[{"Type":"bind","Destination":"/pgdata"},{"Type":"volume","Name":"wal","Destination":"/pgdata/pg_wal"}]' | ConvertFrom-Json
+        Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $null -Volumes $script:Defaults -DataPath '/pgdata' | Should -Be 'mixed'
     }
 
     It 'Given only a named volume nested inside the data path' {
-        $mounts = '[{"Type":"volume","Destination":"/pgdata/pg_wal"}]' | ConvertFrom-Json
-        Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $null -DataPath '/pgdata' | Should -Be 'mixed'
+        $mounts = '[{"Type":"volume","Name":"wal","Destination":"/pgdata/pg_wal"}]' | ConvertFrom-Json
+        Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $null -Volumes $script:Defaults -DataPath '/pgdata' | Should -Be 'mixed'
     }
 
     It 'Given a tmpfs nested inside a volume-backed data path' {
-        $mounts = '[{"Type":"volume","Destination":"/var/lib/postgresql"}]' | ConvertFrom-Json
+        $mounts = '[{"Type":"volume","Name":"pgdata","Destination":"/var/lib/postgresql"}]' | ConvertFrom-Json
         $tmpfs = '{"/var/lib/postgresql/18/docker/pg_stat_tmp":""}' | ConvertFrom-Json
-        Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $tmpfs -DataPath '/var/lib/postgresql/18/docker' | Should -Be 'mixed'
+        Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $tmpfs -Volumes $script:Defaults -DataPath '/var/lib/postgresql/18/docker' | Should -Be 'mixed'
     }
 
     It 'Given a named volume above the data path and another nested inside it' {
-        $mounts = '[{"Type":"volume","Destination":"/var/opt/mssql"},{"Type":"volume","Destination":"/var/opt/mssql/backup/"}]' | ConvertFrom-Json
-        Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $null -DataPath '/var/opt/mssql' | Should -Be 'volume'
+        $mounts = '[{"Type":"volume","Name":"mssql","Destination":"/var/opt/mssql"},{"Type":"volume","Name":"backup","Destination":"/var/opt/mssql/backup/"}]' | ConvertFrom-Json
+        Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $null -Volumes $script:Defaults -DataPath '/var/opt/mssql' | Should -Be 'volume'
     }
 
     It 'Given a sibling path that only shares the data path as a prefix' {
-        $mounts = '[{"Type":"volume","Destination":"/var/opt/mssql"},{"Type":"bind","Destination":"/var/opt/mssql-extra"}]' | ConvertFrom-Json
-        Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $null -DataPath '/var/opt/mssql' | Should -Be 'volume'
+        $mounts = '[{"Type":"volume","Name":"mssql","Destination":"/var/opt/mssql"},{"Type":"bind","Destination":"/var/opt/mssql-extra"}]' | ConvertFrom-Json
+        Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $null -Volumes $script:Defaults -DataPath '/var/opt/mssql' | Should -Be 'volume'
+    }
+
+    It 'Given a volume at the data path backed by <Name>, it records <Expected>' -ForEach @(
+        @{ Name = 'tmpfs driver options'; Driver = 'local'; Options = '{"device":"tmpfs","o":"size=64m","type":"tmpfs"}'; Expected = 'tmpfs' }
+        @{ Name = 'a bind through driver options'; Driver = 'local'; Options = '{"device":"/mnt/host/pgdata","o":"bind","type":"none"}'; Expected = 'custom-volume' }
+        @{ Name = 'another driver'; Driver = 'rexray'; Options = 'null'; Expected = 'custom-volume' }
+        @{ Name = 'the local driver with empty options'; Driver = 'local'; Options = '{}'; Expected = 'volume' }
+    ) {
+        # The container's own mount record is identical for all of them (checked live).
+        $mounts = '[{"Type":"volume","Name":"pgdata","Driver":"local","Destination":"/var/lib/postgresql"}]' | ConvertFrom-Json
+        Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $null -Volumes @{ pgdata = (ConvertTo-TestVolume $Driver $Options) } -DataPath '/var/lib/postgresql/18/docker' |
+            Should -Be $Expected
+    }
+
+    It 'Given a volume whose inspect is unavailable' {
+        $mounts = '[{"Type":"volume","Name":"pgdata","Destination":"/var/lib/postgresql"}]' | ConvertFrom-Json
+        Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $null -Volumes @{} -DataPath '/var/lib/postgresql/18/docker' | Should -Be 'custom-volume'
+    }
+
+    It 'Given a default volume with a tmpfs-backed volume nested inside the data path' {
+        $mounts = '[{"Type":"volume","Name":"pgdata","Destination":"/var/lib/postgresql"},{"Type":"volume","Name":"wal","Destination":"/var/lib/postgresql/18/docker/pg_wal"}]' | ConvertFrom-Json
+        $volumes = @{ pgdata = (ConvertTo-TestVolume); wal = (ConvertTo-TestVolume 'local' $script:TmpfsOptions) }
+        Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $null -Volumes $volumes -DataPath '/var/lib/postgresql/18/docker' | Should -Be 'mixed'
+    }
+
+    It 'Given generated layouts, it records one type exactly when every path under the data directory has that backing' {
+        # The oracle backs each probe path (the data directory and every mount destination
+        # below it) by its deepest covering mount, independently of the helper's base-and-nested
+        # rule: the helper must name a type exactly when all probes share it, else 'mixed'.
+        $dataPath = '/var/lib/postgresql/data'
+        $places = @('/var/lib', '/var/lib/postgresql', $dataPath, "$dataPath/pg_wal", "$dataPath/pg_wal/archive",
+            "$dataPath/base", "$dataPath-extra", '/backups')
+        $kinds = @(
+            @{ Mount = 'volume'; Driver = 'local'; Options = 'null'; Backing = 'volume' }
+            @{ Mount = 'volume'; Driver = 'local'; Options = $script:TmpfsOptions; Backing = 'tmpfs' }
+            @{ Mount = 'volume'; Driver = 'local'; Options = $script:BindOptions; Backing = 'custom-volume' }
+            @{ Mount = 'volume'; Driver = 'rexray'; Options = 'null'; Backing = 'custom-volume' }
+            @{ Mount = 'volume'; Driver = $null; Backing = 'custom-volume' }
+            @{ Mount = 'bind'; Backing = 'bind' }
+            @{ Mount = 'tmpfs'; Backing = 'tmpfs' }
+        )
+        $random = [Random]::new(1019)
+        for ($case = 0; $case -lt 400; $case++) {
+            $count = $random.Next(1, 5)
+            $chosen = @($places | Sort-Object { $random.Next() } | Select-Object -First $count)
+            $mounts = [Collections.Generic.List[object]]::new()
+            $tmpfs = [ordered]@{}
+            $volumes = @{}
+            $layout = [Collections.Generic.List[object]]::new()
+            for ($index = 0; $index -lt $chosen.Count; $index++) {
+                $kind = $kinds[$random.Next($kinds.Count)]
+                $destination = $chosen[$index] + ($random.Next(2) -eq 0 ? '' : '/')
+                if ($kind.Mount -eq 'tmpfs') {
+                    $tmpfs[$destination] = ''
+                }
+                else {
+                    $mounts.Add([pscustomobject]@{ Type = $kind.Mount; Name = "v$index"; Destination = $destination })
+                    if ($kind.Mount -eq 'volume' -and $kind.Driver) {
+                        $volumes["v$index"] = ConvertTo-TestVolume $kind.Driver $kind.Options
+                    }
+                }
+                $layout.Add([pscustomobject]@{ Destination = $chosen[$index]; Backing = $kind.Backing })
+            }
+
+            $probes = @($dataPath) + @($layout | ForEach-Object Destination | Where-Object { $_.StartsWith("$dataPath/") })
+            $backings = @($probes | ForEach-Object {
+                    $probe = $_
+                    $covering = @($layout | Where-Object { $probe -eq $_.Destination -or $probe.StartsWith("$($_.Destination)/") } |
+                            Sort-Object { $_.Destination.Length } -Descending)
+                    $covering.Count -gt 0 ? $covering[0].Backing : 'container'
+                } | Sort-Object -Unique)
+            $expected = $backings.Count -eq 1 ? $backings[0] : 'mixed'
+
+            $described = ($layout | ForEach-Object { "$($_.Backing)@$($_.Destination)" }) -join ', '
+            Get-BenchmarkStorageMountType -Mounts $mounts.ToArray() -Tmpfs ($tmpfs.Count -gt 0 ? [pscustomobject]$tmpfs : $null) `
+                -Volumes $volumes -DataPath $dataPath | Should -Be $expected -Because "layout $described"
+        }
     }
 }
 

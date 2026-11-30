@@ -195,19 +195,26 @@ public static class PerfBenchmarkComparisonWriter
         }
 
         string[] ruleReasons = [.. result.InvalidReasons.Where(IsRuleReason)];
-        string[] conformanceReasons = [.. result.InvalidReasons.Where(reason => !IsRuleReason(reason))];
+        string[] consistencyReasons = [.. result.InvalidReasons.Where(IsConsistencyReason)];
+        string[] conformanceReasons =
+        [
+            .. result.InvalidReasons.Where(reason => !IsRuleReason(reason) && !IsConsistencyReason(reason)),
+        ];
 
         md.Append("\n## Conformance\n\n");
         Bullets(
             md,
             conformanceReasons,
-            "Every run-plan, workload, validity, required-value, consistency, injection and qualified-environment check passed."
+            "Every run-plan, workload, validity, required-value, injection and qualified-environment check passed."
         );
 
         md.Append("\n## Compatibility\n\n");
         Bullets(
             md,
-            [.. result.PermittedDifferences.Select(field => $"Permitted difference: {field}")],
+            [
+                .. consistencyReasons,
+                .. result.PermittedDifferences.Select(field => $"Permitted difference: {field}"),
+            ],
             "The sides agree on every compared field; no permitted difference was observed."
         );
 
@@ -377,6 +384,12 @@ public static class PerfBenchmarkComparisonWriter
     /// reason is a conformance failure.
     /// </summary>
     private static bool IsRuleReason(string reason) => reason.Contains(": rule: ", StringComparison.Ordinal);
+
+    /// <summary>
+    /// A disagreement between the sides, as the comparison's consistency check words it.
+    /// </summary>
+    private static bool IsConsistencyReason(string reason) =>
+        reason.StartsWith("consistency: ", StringComparison.Ordinal);
 
     private static void Bullets(StringBuilder md, IEnumerable<string> lines, string whenEmpty)
     {

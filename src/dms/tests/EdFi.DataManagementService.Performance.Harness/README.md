@@ -275,7 +275,11 @@ One execution platform is supported, and every comparison checks it:
   as `mixed`, and the comparison is invalid. Examples: a `pg_wal` volume inside a bind-mounted
   data directory, a tmpfs inside a volume, or SQL Server's `data` and `log` volumes with
   nothing mounted at `/var/opt/mssql`. A volume nested inside a volume-backed data directory,
-  such as a separate `pg_wal` volume, is still `volume`. The defaults are `dms-postgresql`
+  such as a separate `pg_wal` volume, is still `volume`. A volume counts only by its backing:
+  it must use Docker's `local` driver with no driver options (`docker volume create` without
+  `--opt`, or a compose volume without `driver_opts`). A tmpfs-backed volume records `tmpfs`,
+  and any other driver or option, or a volume `docker volume inspect` cannot read, records
+  `custom-volume`; both make the comparison invalid. The defaults are `dms-postgresql`
   (`postgres:18.6-alpine@sha256:77f585114c32fbca283dc835b0596f4e52b51b4c6662d7810b2f4084f60a1873`)
   and `dms-mssql-integration-2025` (SQL Server 2025
   `@sha256:86cc6144ef39bb0fbed2329e1ad79b13ee82e7b2e4739213a0db0800e668a74a`); pass
@@ -416,10 +420,10 @@ Two different fingerprints are compared:
   differ.
 - **Against qualification**, when the profile sets `qualifiedEnvironments.<provider>`, every
   side's fingerprint must equal it: OS family and architecture, the .NET runtime (major.minor,
-  `dotnetRuntime`), machine fingerprint, CPU model and cores, host memory, power plan and AC
-  state, Docker VM CPUs and memory, the database container's CPU limit, CPU set and memory
-  limit, image digest, server version, database settings, storage mount type, and effective
-  connection settings. It never includes the profile hash or the harness commit, so editing the
+  `dotnetRuntime`), the GC mode (`serverGc`), machine fingerprint, CPU model and cores, host
+  memory, power plan and AC state, Docker VM CPUs and memory, the database container's CPU
+  limit, CPU set and memory limit, image digest, server version, database settings, storage
+  mount type, and effective connection settings. It never includes the profile hash or the harness commit, so editing the
   profile does not invalidate it. When it is null, the result is labelled `uncalibrated`.
 
 The database settings are an explicit list, read as each setting's effective value for the
@@ -441,6 +445,12 @@ captured too:
 A setting off the list is not fingerprinted, so adding one is a deliberate change to this
 contract. Settings are never captured by their source, because an override such as
 `primary_conninfo` can carry credentials and these values are written to the evidence.
+
+The GC mode is the side process's observed `GCSettings.IsServerGC`. The DMS pipeline runs
+inside that process, so server GC changes how the requests being timed allocate and pause. The
+mode follows an inherited `DOTNET_gcServer`, or a subject commit's `ServerGarbageCollection`
+in a shared `Directory.Build.props` (only the harness directory is overlaid), so either can
+change it without anything else changing.
 
 The OS build, the Docker version and the .NET patch are recorded and listed, but they never
 invalidate a qualification: they change with routine servicing of the workstation, and pinning
@@ -673,8 +683,10 @@ demonstration read to `traditional-offset-deep/25` (both below); **1.0.1**, 2026
 re-sized the SQL Server write factor after two failed `Detection` runs (see the qualification
 runs); **1.0.2**, 2026-11-30, adds `detection.qualifiedProviders` (`postgresql` only), so SQL
 Server reports carry the `unqualified` label, and removes `comparison.p95WarningsEnabled`
-(it was off; p95 stays descriptive). 1.0.2 changes no threshold, fingerprint or
-factor, so the runs below stand. It carries:
+(it was off; p95 stays descriptive); **1.0.3**, 2026-11-30, adds the GC mode to both
+fingerprints as `serverGc: false`, the value all 210 run manifests of the retained runs
+record. Neither 1.0.2 nor 1.0.3 changes a threshold, a factor or any other fingerprint value,
+so the runs below stand. It carries:
 
 | | PostgreSQL | SQL Server |
 | --- | --- | --- |

@@ -150,6 +150,9 @@ public sealed record PerfBenchmarkEnvironmentRules(
 /// It never holds the profile hash or the harness commit, so freezing the profile cannot
 /// invalidate it. <see cref="DotnetRuntime" /> is the runtime's major.minor (e.g. <c>10.0</c>):
 /// a patch release is routine servicing, a new major is a new platform.
+/// <see cref="ServerGc" /> is the side process's observed GC mode: the DMS pipeline runs
+/// inside that process, and its mode follows an inherited <c>DOTNET_gcServer</c> or a
+/// subject commit's <c>ServerGarbageCollection</c>.
 /// <see cref="DatabaseCpuset" /> pins which CPUs the database container may use, beside
 /// <see cref="DatabaseCpuLimit" />, how many; empty when it is not pinned.
 /// </summary>
@@ -157,6 +160,7 @@ public sealed record PerfBenchmarkEnvironmentFingerprint(
     string OsFamily,
     string Architecture,
     string DotnetRuntime,
+    bool ServerGc,
     string MachineFingerprint,
     string CpuModel,
     int LogicalCores,

@@ -156,6 +156,18 @@ function Get-BenchmarkHostFact {
     $vmMemory = Get-BenchmarkDockerVmMemory -MemTotalBytes ([long]$memTotal)
     $dockerVersion = ((Invoke-BenchmarkDocker -ArgumentList @('version', '--format', '{{.Server.Version}}')).Output -join '').Trim()
     $mounts = ((Invoke-BenchmarkDocker -ArgumentList @('inspect', $ContainerName, '--format', '{{json .Mounts}}')).Output -join '') | ConvertFrom-Json
+    # A volume's backing (its driver and driver options) is only visible on the volume itself.
+    # A failed inspect leaves the volume out, and the classifier then fails it closed.
+    $volumes = @{}
+    foreach ($mount in @($mounts | Where-Object { $null -ne $_ -and $_.Type -eq 'volume' })) {
+        $name = [string]$mount.PSObject.Properties['Name']?.Value
+        if (-not $name) { continue }
+        $inspected = Invoke-BenchmarkDocker -ArgumentList @('volume', 'inspect', $name, '--format', '{{json .}}')
+        $json = $inspected.Output -join ''
+        if ($inspected.ExitCode -eq 0 -and $json) {
+            $volumes[$name] = $json | ConvertFrom-Json
+        }
+    }
     # HostConfig.Tmpfs is absent (not null) when no tmpfs is configured.
     $hostConfig = ((Invoke-BenchmarkDocker -ArgumentList @('inspect', $ContainerName, '--format', '{{json .HostConfig}}')).Output -join '') | ConvertFrom-Json
     $tmpfs = $hostConfig.PSObject.Properties['Tmpfs']?.Value
@@ -176,7 +188,7 @@ function Get-BenchmarkHostFact {
         databaseCpuset                = Get-BenchmarkDatabaseCpuset -CpusetCpus $hostConfig.CpusetCpus
         # Unlimited (0) containers get the VM's allocation, which is what they can use.
         databaseMemoryLimitBytes      = [long]$hostConfig.Memory -gt 0 ? [long]$hostConfig.Memory : [long]$vmMemory
-        storageMountType              = Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $tmpfs -DataPath $DataPath
+        storageMountType              = Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $tmpfs -Volumes $volumes -DataPath $DataPath
         competingHarnessProcess       = $competing
         otherProviderContainerRunning = -not [string]::IsNullOrWhiteSpace($other)
     }
@@ -380,11 +392,33 @@ function Get-BenchmarkStorageMountType {
         has that same type; otherwise 'mixed'. HostConfig.Tmpfs entries count as tmpfs mounts.
         A nested mount (pg_wal on another volume, or data on a volume under a bind mount) never
         decides the type, so files on other storage cannot pass as volume-backed.
+
+        Volumes (docker volume inspect results, by name) decide what a volume mount is: only a
+        local-driver volume with no driver options is 'volume'. One whose options say tmpfs is
+        'tmpfs'; any other driver or option, or a volume missing from Volumes, is
+        'custom-volume'. A volume is 'volume' by its backing, never by its mount type alone.
     #>
-    param($Mounts, $Tmpfs, [Parameter(Mandatory)][string] $DataPath)
+    param($Mounts, $Tmpfs, [hashtable] $Volumes = @{}, [Parameter(Mandatory)][string] $DataPath)
     $all = [Collections.Generic.List[object]]::new()
     foreach ($mount in @($Mounts)) {
-        if ($null -ne $mount) { $all.Add([pscustomobject]@{ Type = $mount.Type; Destination = $mount.Destination.TrimEnd('/') }) }
+        if ($null -eq $mount) { continue }
+        $type = $mount.Type
+        if ($type -eq 'volume') {
+            $name = [string]$mount.PSObject.Properties['Name']?.Value
+            $volume = $name ? $Volumes[$name] : $null
+            $type = 'custom-volume'
+            if ($null -ne $volume -and $volume.PSObject.Properties['Driver']?.Value -eq 'local') {
+                $options = $volume.PSObject.Properties['Options']?.Value
+                $optionCount = $null -eq $options ? 0 : @($options.PSObject.Properties).Count
+                if ($optionCount -eq 0) {
+                    $type = 'volume'
+                }
+                elseif ($options.PSObject.Properties['type']?.Value -eq 'tmpfs') {
+                    $type = 'tmpfs'
+                }
+            }
+        }
+        $all.Add([pscustomobject]@{ Type = $type; Destination = $mount.Destination.TrimEnd('/') })
     }
     if ($null -ne $Tmpfs) {
         foreach ($name in $Tmpfs.PSObject.Properties.Name) { $all.Add([pscustomobject]@{ Type = 'tmpfs'; Destination = $name.TrimEnd('/') }) }

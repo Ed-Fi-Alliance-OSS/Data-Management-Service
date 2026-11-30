@@ -1002,6 +1002,10 @@ public class Given_A_Mismatch
                 }
         );
         yield return Fingerprint(
+            "serverGc",
+            side => side with { Reads = side.Reads! with { Host = side.Reads.Host with { ServerGc = true } } }
+        );
+        yield return Fingerprint(
             "powerPlan",
             side => side with { Environment = side.Environment with { PowerPlan = "Balanced" } }
         );
@@ -1300,7 +1304,7 @@ public class Given_A_Fingerprint_For_The_Other_Provider_Only
 }
 
 /// <summary>
-/// A calibrated provider whose qualification set failed (SQL Server under profile 1.0.2): its
+/// A calibrated provider whose qualification set failed (SQL Server since profile 1.0.2): its
 /// reports say so, and the label changes neither the verdict nor the exit code.
 /// </summary>
 [TestFixture]
@@ -1508,6 +1512,42 @@ public class Given_A_Different_Environment
         result.ShouldBeValid();
         result.Labels.Should().Contain(PerfBenchmarkComparisonResult.UncalibratedLabel);
         result.Calibration!.Fingerprint.DotnetRuntime.Should().Be("11.0");
+    }
+
+    /// <summary>
+    /// Qualified on workstation GC (as every retained qualification run was), then run on server
+    /// GC: an inherited DOTNET_gcServer or a subject commit's ServerGarbageCollection.
+    /// </summary>
+    private static ComparisonBuilder OnServerGc(ComparisonBuilder builder)
+    {
+        builder.Profile = ComparisonProfiles.FrozenFor(builder);
+        return builder.EditSides(side =>
+            side with
+            {
+                Reads = side.Reads! with { Host = side.Reads.Host with { ServerGc = true } },
+            }
+        );
+    }
+
+    [Test]
+    public void It_is_invalid_on_another_gc_mode()
+    {
+        OnServerGc(new ComparisonBuilder())
+            .Compare()
+            .ShouldBeInvalidBecause("differs from qualifiedEnvironments.postgresql in serverGc.");
+    }
+
+    [Test]
+    public void It_lets_a_calibration_on_another_gc_mode_derive_the_replacement_fingerprint()
+    {
+        PerfBenchmarkComparisonResult result = OnServerGc(
+                new ComparisonBuilder { Purpose = PerfBenchmarkComparison.Calibration }
+            )
+            .Compare();
+
+        result.ShouldBeValid();
+        result.Labels.Should().Contain(PerfBenchmarkComparisonResult.UncalibratedLabel);
+        result.Calibration!.Fingerprint.ServerGc.Should().BeTrue();
     }
 
     private static ComparisonBuilder OnOtherCpu(ComparisonBuilder builder)

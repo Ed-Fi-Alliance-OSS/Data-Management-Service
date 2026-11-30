@@ -37,8 +37,8 @@ public interface IPerfReadObserver
 /// <summary>
 /// The benchmark side's read observer. It keeps attempted and completed counts per cell,
 /// warmup and measured apart, so they survive any exception; it checks that every page
-/// holds exactly the expected students in order and that every item carries the fixture's
-/// hydrated collections; and it records each cell's measured window.
+/// holds exactly the expected students in order and that every item contains its student's
+/// whole fixture document; and it records each cell's measured window.
 /// </summary>
 public sealed class PerfBenchmarkReadObserver : IPerfReadObserver
 {
@@ -128,8 +128,11 @@ public sealed class PerfBenchmarkReadObserver : IPerfReadObserver
 
     /// <summary>
     /// Item <c>i</c> must be the student at ordinal <c>offset + i + 1</c>, by document id
-    /// and by studentUniqueId, and must carry the fixture's hydrated collections. A page of
-    /// the right size holding the wrong students, or skipping any item's hydration, fails.
+    /// and by studentUniqueId, and must contain that student's fixture document: every
+    /// member at every depth with the fixture's value, arrays element by element in order.
+    /// Members the server adds (<c>id</c>, <c>_etag</c>, <c>_lastModifiedDate</c>) are
+    /// allowed. A page of the right size holding the wrong students, or any item missing or
+    /// changing a fixture value, fails.
     /// </summary>
     public static void VerifyPage(PerfExecutedCell cell, int iteration, HttpStatusCode status, string body)
     {
@@ -175,46 +178,67 @@ public sealed class PerfBenchmarkReadObserver : IPerfReadObserver
                 );
             }
 
-            VerifyHydrated(at, index, item!, ordinal);
+            string? mismatch = FirstMismatch(PerfWriteScenarioExecutor.FixtureDocument(ordinal), item, "");
+            if (mismatch is not null)
+            {
+                throw new PerfObservationException(
+                    $"{at}: item {index} {mismatch} is missing or differs from the student's fixture document."
+                );
+            }
         }
     }
 
-    private static void VerifyHydrated(string at, int index, JsonNode item, long ordinal)
+    /// <summary>
+    /// The path of the first expected value that <paramref name="actual" /> lacks or holds
+    /// differently, or null when it contains all of <paramref name="expected" />.
+    /// </summary>
+    private static string? FirstMismatch(JsonNode? expected, JsonNode? actual, string path)
     {
-        JsonObject expected = PerfWriteScenarioExecutor.FixtureDocument(ordinal);
-        if (Text(item["birthSexDescriptor"]) != Text(expected["birthSexDescriptor"]))
+        switch (expected)
         {
-            throw new PerfObservationException(
-                $"{at}: item {index} birthSexDescriptor is not the fixture's."
-            );
-        }
+            case JsonObject expectedObject:
+                if (actual is not JsonObject actualObject)
+                {
+                    return path;
+                }
 
-        foreach (
-            string collection in new[]
-            {
-                "otherNames",
-                "identificationDocuments",
-                "personalIdentificationDocuments",
-                "visas",
-            }
-        )
-        {
-            JsonArray expectedItems = expected[collection]!.AsArray();
-            bool matches =
-                item[collection] is JsonArray actualItems
-                && actualItems.Count == expectedItems.Count
-                && expectedItems
-                    .Select((expectedItem, position) => (expectedItem!.AsObject(), actualItems[position]))
-                    .All(pair =>
-                        pair.Item1.All(property => Text(pair.Item2?[property.Key]) == Text(property.Value))
-                    );
-            if (!matches)
-            {
-                throw new PerfObservationException(
-                    $"{at}: item {index} {collection} must be the fixture's hydrated collection; got "
-                        + $"{item[collection]?.ToJsonString() ?? "nothing"}."
-                );
-            }
+                foreach ((string name, JsonNode? expectedValue) in expectedObject)
+                {
+                    string member = path.Length == 0 ? name : $"{path}.{name}";
+                    if (!actualObject.TryGetPropertyValue(name, out JsonNode? actualValue))
+                    {
+                        return member;
+                    }
+
+                    if (FirstMismatch(expectedValue, actualValue, member) is string mismatch)
+                    {
+                        return mismatch;
+                    }
+                }
+
+                return null;
+
+            case JsonArray expectedArray:
+                if (actual is not JsonArray actualArray || actualArray.Count != expectedArray.Count)
+                {
+                    return path;
+                }
+
+                for (int position = 0; position < expectedArray.Count; position++)
+                {
+                    if (
+                        FirstMismatch(expectedArray[position], actualArray[position], $"{path}[{position}]")
+                        is string mismatch
+                    )
+                    {
+                        return mismatch;
+                    }
+                }
+
+                return null;
+
+            default:
+                return JsonNode.DeepEquals(expected, actual) ? null : path;
         }
     }
 

@@ -456,3 +456,77 @@ public class Given_An_Invalid_Comparison
         markdown.Should().NotContain("## Calibration");
     }
 }
+
+/// <summary>
+/// The Compatibility section reports what the consistency check found: disagreements between
+/// the sides first, then permitted differences, and claims agreement only when there are none.
+/// </summary>
+[TestFixture]
+public class Given_The_Compatibility_Section
+{
+    private const string Agreement = "The sides agree on every compared field";
+
+    /// <summary>
+    /// A same-build run, so the subject commit is not a permitted difference.
+    /// </summary>
+    private static ComparisonBuilder SameBuild() => new() { Purpose = PerfBenchmarkComparison.Calibration };
+
+    private static (PerfBenchmarkComparisonResult Result, string Compatibility, string Conformance) Render(
+        ComparisonBuilder builder
+    )
+    {
+        PerfBenchmarkComparisonInput input = builder.Build();
+        PerfBenchmarkComparisonResult result = PerfBenchmarkComparison.Compare(input);
+        string markdown = PerfBenchmarkComparisonWriter.RenderMarkdown(input.Plan, result);
+        return (
+            result,
+            ComparisonReport.Section(markdown, "Compatibility"),
+            ComparisonReport.Section(markdown, "Conformance")
+        );
+    }
+
+    [Test]
+    public void It_lists_a_disagreement_between_the_sides_and_claims_no_agreement()
+    {
+        (PerfBenchmarkComparisonResult result, string compatibility, string conformance) = Render(
+            SameBuild()
+                .EditSide(
+                    2,
+                    PerfBenchmarkSideResult.CandidateRole,
+                    side => side with { Environment = side.Environment with { DockerVmCpus = 4 } }
+                )
+        );
+
+        result.Result.Should().Be(PerfBenchmarkComparisonResult.Invalid);
+        result.PermittedDifferences.Should().BeEmpty();
+        compatibility
+            .Should()
+            .Contain("- consistency: the sides disagree on fingerprint field dockerVmCpus.")
+            .And.NotContain(Agreement);
+        conformance.Should().NotContain("dockerVmCpus");
+    }
+
+    [Test]
+    public void It_lists_a_permitted_difference_alone()
+    {
+        (PerfBenchmarkComparisonResult result, string compatibility, _) = Render(
+            SameBuild()
+                .EditSide(
+                    2,
+                    PerfBenchmarkSideResult.CandidateRole,
+                    side => side with { Environment = side.Environment with { OsBuild = "10.0.26301.0" } }
+                )
+        );
+
+        result.Result.Should().NotBe(PerfBenchmarkComparisonResult.Invalid);
+        compatibility.Should().Contain("- Permitted difference: osBuild").And.NotContain(Agreement);
+    }
+
+    [Test]
+    public void It_claims_agreement_when_nothing_differs()
+    {
+        (_, string compatibility, _) = Render(SameBuild());
+
+        compatibility.Should().Contain(Agreement);
+    }
+}

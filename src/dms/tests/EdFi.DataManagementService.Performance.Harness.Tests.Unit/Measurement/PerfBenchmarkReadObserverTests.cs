@@ -284,6 +284,136 @@ public class Given_A_Page_Missing_Hydrated_Collections
     }
 }
 
+/// <summary>
+/// Every value of the fixture document, at every depth, is checked on every item: the cases
+/// are enumerated from the document itself, so a value added to the fixture is covered.
+/// </summary>
+[TestFixture]
+public class Given_A_Page_Item_Off_Its_Fixture_Document
+{
+    private const int Interior = 12;
+
+    private sealed record Leaf(string Path, JsonObject Parent, string Name);
+
+    private static List<Leaf> LeavesOf(JsonNode node, string path)
+    {
+        List<Leaf> leaves = [];
+        if (node is JsonObject member)
+        {
+            foreach ((string name, JsonNode? value) in member)
+            {
+                string child = path.Length == 0 ? name : $"{path}.{name}";
+                if (value is JsonObject or JsonArray)
+                {
+                    leaves.AddRange(LeavesOf(value, child));
+                }
+                else
+                {
+                    leaves.Add(new Leaf(child, member, name));
+                }
+            }
+        }
+        else if (node is JsonArray items)
+        {
+            for (int position = 0; position < items.Count; position++)
+            {
+                leaves.AddRange(LeavesOf(items[position]!, $"{path}[{position}]"));
+            }
+        }
+
+        return leaves;
+    }
+
+    private static IEnumerable<TestCaseData> LeafPaths() =>
+        LeavesOf(PerfWriteScenarioExecutor.FixtureDocument(1), "")
+            .Where(leaf => leaf.Path != "studentUniqueId")
+            .Select(leaf => new TestCaseData(leaf.Path).SetArgDisplayNames(leaf.Path));
+
+    private static Action VerifyWith(string path, Action<Leaf> corrupt)
+    {
+        JsonArray page = ReadPageSamples.Page(0, 25);
+        corrupt(LeavesOf(page[Interior]!, "").Single(leaf => leaf.Path == path));
+        return () =>
+            PerfBenchmarkReadObserver.VerifyPage(
+                ReadPageSamples.ZeroSmall,
+                0,
+                HttpStatusCode.OK,
+                page.ToJsonString()
+            );
+    }
+
+    [Test]
+    public void It_enumerates_the_root_and_nested_fixture_values()
+    {
+        LeafPaths()
+            .Select(test => (string)test.Arguments[0]!)
+            .Should()
+            .Contain([
+                "firstName",
+                "lastSurname",
+                "birthDate",
+                "birthSexDescriptor",
+                "visas[0].visaDescriptor",
+            ]);
+    }
+
+    [TestCaseSource(nameof(LeafPaths))]
+    public void It_rejects_an_interior_item_missing_the_value(string path)
+    {
+        VerifyWith(path, leaf => leaf.Parent.Remove(leaf.Name))
+            .Should()
+            .Throw<PerfObservationException>()
+            .WithMessage($"*item {Interior} {path} is missing or differs*");
+    }
+
+    [TestCaseSource(nameof(LeafPaths))]
+    public void It_rejects_an_interior_item_with_another_value(string path)
+    {
+        VerifyWith(path, leaf => leaf.Parent[leaf.Name] = "not-the-fixture-value")
+            .Should()
+            .Throw<PerfObservationException>()
+            .WithMessage($"*item {Interior} {path} is missing or differs*");
+    }
+
+    [Test]
+    public void It_rejects_an_interior_item_without_its_root_names_and_birth_date()
+    {
+        JsonArray page = ReadPageSamples.Page(0, 25);
+        JsonObject item = page[Interior]!.AsObject();
+        item.Remove("firstName");
+        item.Remove("lastSurname");
+        item.Remove("birthDate");
+
+        Action verify = () =>
+            PerfBenchmarkReadObserver.VerifyPage(
+                ReadPageSamples.ZeroSmall,
+                0,
+                HttpStatusCode.OK,
+                page.ToJsonString()
+            );
+
+        verify.Should().Throw<PerfObservationException>().WithMessage("*item 12 firstName*");
+    }
+
+    [Test]
+    public void It_accepts_members_the_server_adds()
+    {
+        JsonArray page = ReadPageSamples.Page(0, 25);
+        page[Interior]!["_etag"] = "5250168731208835753";
+        page[Interior]!["_lastModifiedDate"] = "2026-11-30T12:00:00Z";
+
+        Action verify = () =>
+            PerfBenchmarkReadObserver.VerifyPage(
+                ReadPageSamples.ZeroSmall,
+                0,
+                HttpStatusCode.OK,
+                page.ToJsonString()
+            );
+
+        verify.Should().NotThrow();
+    }
+}
+
 [TestFixture]
 public class Given_A_Verification_Failure_At_Measured_Iteration_7
 {

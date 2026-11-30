@@ -81,6 +81,7 @@ internal static class ProfileTestValues
             ["osFamily"] = "Windows",
             ["architecture"] = "x64",
             ["dotnetRuntime"] = "10.0",
+            ["serverGc"] = false,
             ["machineFingerprint"] = "0f1e2d3c4b5a",
             ["cpuModel"] = "Example CPU",
             ["logicalCores"] = 16,
@@ -297,6 +298,15 @@ public class Given_The_Committed_Benchmark_Profile
         _profile
             .RequiredEnvironment.Should()
             .Be(new PerfBenchmarkRequiredEnvironment("Windows", "x64", true, "volume"));
+    }
+
+    [Test]
+    public void It_pins_workstation_gc_the_qualification_runs_recorded()
+    {
+        // All 210 run manifests of the retained DMS-1019 qualification runs record serverGc false.
+        _profile
+            .Environment.QualifiedEnvironments.Values.Should()
+            .AllSatisfy(value => value!.ServerGc.Should().BeFalse());
     }
 
     [Test]
