@@ -45,15 +45,22 @@ public sealed partial class CdcKafkaAdminAdapter
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(request.Timing.CallTimeout);
         var token = timeout.Token;
-        return await GuardAsync(
+        var call =
+            scope.KafkaCall
+            ?? new CdcKafkaRetirementCall(
+                CdcRetirementStepKind.ConnectSourceOffsets,
+                CdcKafkaOperation.RetirementOffsetInspection
+            );
+        var result = await GuardAsync(
             async () =>
             {
                 string topic = request.WorkerPolicy.OffsetStorageTopic.Value;
                 var inspection = await InspectTopicAsync(request, topic, token);
                 if (inspection is not CdcTransportResult<CdcKafkaTopicEvidence>.Observed observed)
                 {
-                    return Failure<CdcRetirementOffsetState>(
-                        inspection.Diagnostics.FirstOrDefault()?.Failure ?? CdcDeploymentFailure.Unavailable
+                    return new CdcTransportResult<CdcRetirementOffsetState>.Unavailable(
+                        inspection.Diagnostics.FirstOrDefault()
+                            ?? new(CdcDeploymentComponent.Kafka, CdcDeploymentFailure.Unavailable)
                     );
                 }
                 var evidence = observed.Value;
@@ -97,6 +104,10 @@ public sealed partial class CdcKafkaAdminAdapter
                     }
                 }
                 var final = await InspectTopicAsync(request, topic, token);
+                if (final is CdcTransportResult<CdcKafkaTopicEvidence>.Unavailable failed)
+                {
+                    return new CdcTransportResult<CdcRetirementOffsetState>.Unavailable(failed.Diagnostic);
+                }
                 if (
                     final is not CdcTransportResult<CdcKafkaTopicEvidence>.Observed current
                     || !current
@@ -110,6 +121,11 @@ public sealed partial class CdcKafkaAdminAdapter
             },
             cancellationToken
         );
+        return result is CdcTransportResult<CdcRetirementOffsetState>.Unavailable unavailable
+            ? CdcTransportResult<CdcRetirementOffsetState>.Unavailable.FromDiagnostics(
+                call.Diagnostics(unavailable.Diagnostic)
+            )
+            : result;
     }
 
     private CdcRetirementOffsetState ReadRetirementSnapshot(

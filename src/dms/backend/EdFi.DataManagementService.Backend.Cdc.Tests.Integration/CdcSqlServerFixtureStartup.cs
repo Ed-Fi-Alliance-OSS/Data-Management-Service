@@ -51,6 +51,7 @@ internal sealed record CdcSqlServerStartupBudgets(
     TimeSpan Overall
 )
 {
+    public TimeProvider InspectionClock { get; init; } = TimeProvider.System;
     public TimeSpan RecoveryDelay { get; init; } = TimeSpan.FromSeconds(5);
 
     public static CdcSqlServerStartupBudgets Default { get; } =
@@ -108,17 +109,23 @@ internal static class CdcSqlServerFixtureStartup
                 overall.Token.ThrowIfCancellationRequested();
                 bool recorded = false;
                 bool recreate = false;
-                using var inspection = CancellationTokenSource.CreateLinkedTokenSource(overall.Token);
-                inspection.CancelAfter(budgets.Inspection);
+                using var inspectDeadline = new CancellationTokenSource(
+                    budgets.Inspection,
+                    budgets.InspectionClock
+                );
+                using var inspection = CancellationTokenSource.CreateLinkedTokenSource(
+                    overall.Token,
+                    inspectDeadline.Token
+                );
                 try
                 {
                     CdcSqlServerContainerState state = await inspectFailure(inspection.Token);
-                    inspection.Token.ThrowIfCancellationRequested();
+                    overall.Token.ThrowIfCancellationRequested();
                     recreate = attempt == 1 && !keepContainer && state.HasCompleteStartupFailure;
                     signature = state.RecoverySignature;
                     injected = state.Logs.InjectedFailure;
-                    await retainFailure(attempt, state, recreate, inspection.Token);
-                    inspection.Token.ThrowIfCancellationRequested();
+                    await retainFailure(attempt, state, recreate, overall.Token);
+                    overall.Token.ThrowIfCancellationRequested();
                     recorded = true;
                 }
                 catch (Exception)

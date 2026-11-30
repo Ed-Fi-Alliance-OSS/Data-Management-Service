@@ -166,6 +166,37 @@ public sealed class Given_CdcSqlServerFixtureStartup
         _events.Should().Equal(SuccessfulRecoveryEvents);
     }
 
+    internal static string LongFatalLog =>
+        new string('\n', 501)
+        + "This program has encountered a fatal error\nReason: 0x00000004\nLast errno: 2\n"
+        + new string('x', 70000)
+        + " ";
+
+    [TestCase("")]
+    [TestCase("out of memory")]
+    [TestCase("invalid mapping of address")]
+    [TestCase("Error: 701, Severity: 16")]
+    [TestCase("Signal: SIGSEGV")]
+    public async Task It_uses_the_entire_fatal_log_before_replacing_the_container(string finalMarker)
+    {
+        _state = _state with
+        {
+            Logs = CdcSqlServerStartupLogClassifier.Parse(new(0, LongFatalLog + finalMarker, "")),
+        };
+        _state.Logs.FatalReasonCodes.Should().Equal(4U);
+        _state.Logs.LastErrnos.Should().Equal(2);
+        if (finalMarker.Length == 0)
+        {
+            await RunAsync();
+            _events.Should().Equal(SuccessfulRecoveryEvents);
+        }
+        else
+        {
+            Assert.ThrowsAsync<InvalidOperationException>(RunAsync);
+            _events.Should().Equal("start-1", "fresh", "probe-1", "inspect", "retain-1-False");
+        }
+    }
+
     [Test]
     public void It_cancels_the_backoff_without_starting_a_replacement()
     {
@@ -235,7 +266,6 @@ public sealed class Given_CdcSqlServerFixtureStartup
     [TestCase("exit-code")]
     [TestCase("unavailable")]
     [TestCase("truncated")]
-    [TestCase("tail-limit")]
     [TestCase("memory")]
     [TestCase("mapping")]
     [TestCase("sql-error")]
@@ -258,9 +288,6 @@ public sealed class Given_CdcSqlServerFixtureStartup
                     "mapping" => _state.Logs with { MappingMessage = true },
                     "sql-error" => _state.Logs with { SqlErrorNumbers = [701] },
                     "signal" => _state.Logs with { Signals = ["SIGKILL"] },
-                    "tail-limit" => CdcSqlServerStartupLogClassifier.Parse(
-                        new(0, new string('\n', 400) + LsaFailureLog, "")
-                    ),
                     _ => _state.Logs with { FatalMessage = false },
                 },
             },

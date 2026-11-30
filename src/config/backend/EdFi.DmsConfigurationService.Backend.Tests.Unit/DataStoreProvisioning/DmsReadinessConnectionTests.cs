@@ -36,14 +36,15 @@ public class DmsReadinessConnectionTests
     {
         private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
         private readonly List<TcpClient> _clients = [];
+        private readonly CancellationTokenSource _shutdown = new();
         private readonly Task _accepting;
         private volatile bool _disposing;
 
-        public StalledLoginServer()
+        public StalledLoginServer(Func<Task>? afterAccept = null)
         {
             _listener.Start();
             Port = ((IPEndPoint)_listener.LocalEndpoint).Port;
-            _accepting = AcceptAsync();
+            _accepting = AcceptAsync(afterAccept);
         }
 
         public int Port { get; }
@@ -54,25 +55,27 @@ public class DmsReadinessConnectionTests
         public TaskCompletionSource ClientClosed { get; } =
             new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        private async Task AcceptAsync()
+        private async Task AcceptAsync(Func<Task>? afterAccept)
         {
             try
             {
                 while (true)
                 {
-                    TcpClient client = await _listener.AcceptTcpClientAsync();
-                    lock (_clients)
-                    {
-                        _clients.Add(client);
-                    }
+                    TcpClient client = await _listener.AcceptTcpClientAsync(_shutdown.Token);
+                    _clients.Add(client);
 
                     Accepted.TrySetResult();
                     _ = DrainAsync(client);
+                    if (afterAccept is not null)
+                    {
+                        await afterAccept();
+                    }
                 }
             }
-            catch (Exception exception) when (exception is SocketException or ObjectDisposedException)
+            catch (OperationCanceledException exception)
+                when (_shutdown.IsCancellationRequested && exception.CancellationToken == _shutdown.Token)
             {
-                // The listener was stopped.
+                // Disposal canceled the outstanding accept.
             }
         }
 
@@ -103,15 +106,75 @@ public class DmsReadinessConnectionTests
         public async ValueTask DisposeAsync()
         {
             _disposing = true;
-            _listener.Stop();
-            await _accepting;
-            lock (_clients)
+            try
             {
+                await _shutdown.CancelAsync();
+                await _accepting;
+            }
+            finally
+            {
+                _listener.Stop();
+                _shutdown.Dispose();
                 foreach (TcpClient client in _clients)
                 {
                     client.Dispose();
                 }
             }
+        }
+    }
+
+    [TestFixture]
+    public class Given_shutdown_between_accepts
+    {
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task It_closes_every_client_and_preserves_the_accept_outcome(bool injectFault)
+        {
+            var registered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var fault = new SocketException((int)SocketError.NetworkDown);
+            int count = 0;
+            var server = new StalledLoginServer(async () =>
+            {
+                if (++count == 2)
+                {
+                    registered.SetResult();
+                    await release.Task;
+                    if (injectFault)
+                    {
+                        throw fault;
+                    }
+                }
+            });
+            using TcpClient first = new();
+            using TcpClient second = new();
+            try
+            {
+                await first.ConnectAsync(IPAddress.Loopback, server.Port);
+                await second.ConnectAsync(IPAddress.Loopback, server.Port);
+                await registered.Task.WaitAsync(_hangGuard);
+            }
+            finally
+            {
+                var shutdown = server.DisposeAsync().AsTask();
+                release.SetResult();
+                var outcome = await Packaging.Record.ExceptionAsync(() => shutdown.WaitAsync(_hangGuard));
+                if (injectFault)
+                {
+                    outcome.Should().BeSameAs(fault);
+                }
+                else
+                {
+                    outcome.Should().BeNull();
+                }
+            }
+            foreach (var client in new[] { first, second })
+            {
+                (await client.GetStream().ReadAsync(new byte[1]).AsTask().WaitAsync(_hangGuard))
+                    .Should()
+                    .Be(0);
+            }
+            server.ClientClosed.Task.IsCompleted.Should().BeFalse();
         }
     }
 

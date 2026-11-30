@@ -169,19 +169,44 @@ public sealed class Given_CdcSqlServerStartupLogEvidence
     }
 
     [Test]
-    public void It_bounds_each_input_stream_and_reports_truncation()
+    public void It_classifies_markers_split_across_reads_after_long_lines_and_the_former_tail_limit()
     {
         var evidence = CdcSqlServerStartupLogClassifier.Parse(
             new(
                 0,
-                new string('x', 32767) + "This program has encountered a fatal error private-secret",
+                new string('\n', 420)
+                    + new string('x', 65536 - 430)
+                    + "This program has encountered a fatal error private-secret",
                 "Error: 17113, Severity: 16, State: 1.\n"
             )
         );
-        evidence.Truncated.Should().BeTrue();
-        evidence.FatalMessage.Should().BeFalse();
+        evidence.Truncated.Should().BeFalse();
+        evidence.FatalMessage.Should().BeTrue();
         evidence.SqlErrorNumbers.Should().Equal(17113);
         JsonSerializer.Serialize(evidence).Should().NotContain("private");
+    }
+
+    [Test]
+    public void It_hashes_a_long_message_and_collects_markers_through_eof()
+    {
+        string message = new string('x', 80000) + "ASSERT: private";
+        var evidence = CdcSqlServerStartupLogClassifier.Parse(
+            new(
+                0,
+                "Message: " + message + "\nStatus:" + new string(' ', 4000) + "0xc0070102",
+                "Error:" + new string(' ', 70000) + "701,\nSeverity: 17"
+            )
+        );
+        evidence.MessageKind.Should().Be("Assertion");
+        evidence
+            .MessageSha256.Should()
+            .Be(
+                Convert.ToHexStringLower(
+                    System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(message))
+                )
+            );
+        evidence.SqlErrorNumbers.Should().Equal(701);
+        evidence.StatusCodes.Should().Equal("0XC0070102");
     }
 
     [Test]

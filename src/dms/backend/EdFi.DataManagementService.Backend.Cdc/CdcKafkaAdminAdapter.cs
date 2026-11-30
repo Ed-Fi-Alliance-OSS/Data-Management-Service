@@ -532,7 +532,7 @@ public sealed partial class CdcKafkaAdminAdapter
         }
         if (!cluster.AuthorizedOperations.Contains(AclOperation.Describe))
         {
-            throw new KafkaException(new Error(ErrorCode.ClusterAuthorizationFailed));
+            throw new UnauthorizedAccessException();
         }
     }
 
@@ -715,6 +715,11 @@ public sealed partial class CdcKafkaAdminAdapter
     private static CdcTransportResult<T> Unavailable<T>(Exception exception)
         where T : notnull
     {
+        return new CdcTransportResult<T>.Unavailable(ClassifyException(exception));
+    }
+
+    private static CdcDeploymentDiagnostic ClassifyException(Exception exception)
+    {
         // The client wraps per-resource failures in a generic partial-failure exception.
         // Inspect only typed error codes; never include aggregate exception messages or results.
         IEnumerable<ErrorCode> codes = exception switch
@@ -722,13 +727,13 @@ public sealed partial class CdcKafkaAdminAdapter
             CreateTopicsException topics => topics.Results.Select(result => result.Error.Code),
             DescribeConfigsException configs => configs.Results.Select(result => result.Error.Code),
             CreateAclsException acls => acls.Results.Select(result => result.Error.Code),
+            DeleteTopicsException topics => topics.Results.Select(result => result.Error.Code),
+            DeleteAclsException acls => acls.Results.Select(result => result.Error.Code),
             KafkaException kafka => [kafka.Error.Code],
             _ => [],
         };
-        CdcDeploymentFailure[] failures = codes
-            .Where(code => code != ErrorCode.NoError)
-            .Select(Classify)
-            .ToArray();
+        var errors = codes.Where(code => code != ErrorCode.NoError).ToArray();
+        var failures = errors.Select(Classify).ToArray();
         CdcDeploymentFailure failure = exception switch
         {
             TimeoutException or OperationCanceledException => CdcDeploymentFailure.Timeout,
@@ -741,7 +746,10 @@ public sealed partial class CdcKafkaAdminAdapter
                 CdcDeploymentFailure.Conflict,
             _ => CdcDeploymentFailure.Unavailable,
         };
-        return Failure<T>(failure);
+        return new(CdcDeploymentComponent.Kafka, failure)
+        {
+            SourceErrorCode = errors.Length > 0 && Enum.IsDefined(errors[0]) ? errors[0] : null,
+        };
     }
 
     private static CdcDeploymentFailure Classify(ErrorCode code) =>

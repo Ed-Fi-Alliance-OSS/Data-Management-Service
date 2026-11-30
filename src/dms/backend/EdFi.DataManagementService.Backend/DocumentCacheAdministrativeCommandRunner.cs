@@ -567,16 +567,16 @@ internal sealed class DocumentCacheAdministrativeCommandRunner(
             return RecordAdministrativeCommandResult(offlineWriterAdmissionRejection);
         }
 
-        using DocumentCacheAdministrativeCommandTimeoutBudget commandTimeout = new(cancellationToken);
+        using DocumentCacheAdministrativeCommandTimeoutBudget commandTimeout = new(
+            cancellationToken,
+            timeProvider
+        );
         DocumentCacheTargetObservation? initialTargetObservation = targetRegistry.CurrentSnapshot.GetTarget(
             request.TargetKey.TargetKey
         );
         if (initialTargetObservation is not null)
         {
-            commandTimeout.Start(
-                initialTargetObservation.EffectiveSettings.AdministrationWorkflowTimeout,
-                timeProvider.GetUtcNow()
-            );
+            commandTimeout.Start(initialTargetObservation.EffectiveSettings.AdministrationWorkflowTimeout);
         }
 
         PinnedTargetResolution pinnedTargetResolution;
@@ -602,8 +602,7 @@ internal sealed class DocumentCacheAdministrativeCommandRunner(
         DocumentCacheProjectionTargetRuntimeContext targetContext = pinnedTargetResolution.TargetContext!;
         IDisposable pinnedTargetRetention = pinnedTargetResolution.TargetRetention!;
         commandTimeout.Start(
-            targetContext.TargetExecutionContext.EffectiveSettings.AdministrationWorkflowTimeout,
-            timeProvider.GetUtcNow()
+            targetContext.TargetExecutionContext.EffectiveSettings.AdministrationWorkflowTimeout
         );
         DocumentCacheAdministrativeCommandResult? classifiedResult = null;
         try
@@ -1743,7 +1742,8 @@ internal sealed class DocumentCacheAdministrativeCommandRunner(
     }
 
     private sealed class DocumentCacheAdministrativeCommandTimeoutBudget(
-        CancellationToken callerCancellationToken
+        CancellationToken callerCancellationToken,
+        TimeProvider clock
     ) : IDisposable
     {
         private CancellationTokenSource? _timeoutSource;
@@ -1758,16 +1758,15 @@ internal sealed class DocumentCacheAdministrativeCommandRunner(
         public bool IsCallerCancellationRequested =>
             callerCancellationToken.IsCancellationRequested && !IsTimeoutExpired;
 
-        public void Start(TimeSpan workflowTimeout, DateTimeOffset startedAt)
+        public void Start(TimeSpan workflowTimeout)
         {
             if (_timeoutSource is not null)
             {
                 return;
             }
 
-            StartedAt = startedAt;
-            _timeoutSource = new CancellationTokenSource();
-            _timeoutSource.CancelAfter(workflowTimeout);
+            StartedAt = clock.GetUtcNow();
+            _timeoutSource = new CancellationTokenSource(workflowTimeout, clock);
             _linkedSource = CancellationTokenSource.CreateLinkedTokenSource(
                 callerCancellationToken,
                 _timeoutSource.Token

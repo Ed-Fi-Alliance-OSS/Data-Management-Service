@@ -54,10 +54,35 @@ public sealed class CdcArtifactCleanupScope
     [JsonIgnore]
     public IReadOnlyList<CoreCdc.CdcGovernedArtifactName> Inventory { get; }
 
+    internal CdcKafkaRetirementCall? KafkaCall { get; set; }
+
     internal CoreCdc.CdcGovernedArtifactName Artifact(CoreCdc.CdcGovernedArtifactKind kind) =>
         Inventory.Single(item => item.Kind == kind);
 
     public override string ToString() => nameof(CdcArtifactCleanupScope);
+}
+
+// Shared with the controller while its outer wait races the in-flight adapter call.
+internal sealed class CdcKafkaRetirementCall(CdcRetirementStepKind step, CdcKafkaOperation operation)
+{
+    private volatile CdcKafkaOperation _operation = operation;
+    private volatile CdcDeploymentDiagnostic? _deleteFailure;
+
+    public void Enter(CdcKafkaOperation next) => _operation = next;
+
+    public void RecordDeleteFailure(CdcDeploymentDiagnostic diagnostic)
+    {
+        if (diagnostic.SourceErrorCode.HasValue)
+        {
+            _deleteFailure = diagnostic.ForKafkaOperation(_operation, step);
+        }
+    }
+
+    public IReadOnlyList<CdcDeploymentDiagnostic> Diagnostics(CdcDeploymentDiagnostic failure)
+    {
+        var primary = failure.ForKafkaOperation(_operation, step);
+        return _deleteFailure is { } deletion ? [primary, deletion] : [primary];
+    }
 }
 
 /// <summary>
@@ -149,7 +174,8 @@ internal static class CdcArtifactCleanup
     internal static async Task AttemptAsync(
         Func<CancellationToken, Task> effect,
         CdcDeploymentRequest request,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        Action<Exception>? observeFailure = null
     )
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -159,8 +185,9 @@ internal static class CdcArtifactCleanup
         {
             await effect(timeout.Token).WaitAsync(timeout.Token);
         }
-        catch
+        catch (Exception exception)
         {
+            observeFailure?.Invoke(exception);
             cancellationToken.ThrowIfCancellationRequested();
         }
         // Even a lost acknowledgement must be followed by independent live inspection.

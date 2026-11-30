@@ -18,9 +18,7 @@ internal sealed partial class CdcConnectorTemplatePinnedImageFixture
         CancellationToken cancellationToken
     )
     {
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(TimeSpan.FromSeconds(3));
-        CancellationToken token = timeout.Token;
+        CancellationToken token = cancellationToken;
         Dictionary<string, object> evidence = new()
         {
             ["HostState"] = "Unavailable",
@@ -30,7 +28,7 @@ internal sealed partial class CdcConnectorTemplatePinnedImageFixture
             // Docker removes the container cgroup after exit. Do not report a zero usage sample.
             ["ContainerUsageState"] = "UnavailableAfterExit",
         };
-        if (OperatingSystem.IsLinux())
+        if (!token.IsCancellationRequested && OperatingSystem.IsLinux())
         {
             try
             {
@@ -66,6 +64,10 @@ internal sealed partial class CdcConnectorTemplatePinnedImageFixture
                 // Optional diagnostics must not replace the startup failure.
             }
         }
+        if (token.IsCancellationRequested)
+        {
+            return evidence;
+        }
         try
         {
             var config = await docker.RunAllowingFailureAsync(
@@ -80,6 +82,10 @@ internal sealed partial class CdcConnectorTemplatePinnedImageFixture
         catch (Exception)
         {
             // Retain unavailable metadata; never replace the startup error.
+        }
+        if (token.IsCancellationRequested)
+        {
+            return evidence;
         }
         try
         {
@@ -106,6 +112,10 @@ internal sealed partial class CdcConnectorTemplatePinnedImageFixture
         catch (Exception)
         {
             // Retain unavailable metadata; never replace the startup error.
+        }
+        if (token.IsCancellationRequested)
+        {
+            return evidence;
         }
         try
         {

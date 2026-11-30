@@ -21,6 +21,9 @@ function Write-CdcLifecycleQualificationFailure {
             $details.ControllerExitCode = $ControllerExitCode
             try {
                 $envelope = ($ControllerOutput -join "`n") | ConvertFrom-Json -AsHashtable
+                $details.ControllerDiagnostics = @($envelope.diagnostics | Select-Object -First 16 | Where-Object {
+                    $_ -is [Collections.IDictionary]
+                } | ForEach-Object { ConvertTo-CdcControllerDiagnostic $_ })
                 $details.ControllerFailureCodes = @($envelope.diagnostics | ForEach-Object {
                     if ($_ -is [Collections.IDictionary] -and $_.Contains('component') -and $_.Contains('failure')) {
                         [string]$_.component + '/' + [string]$_.failure

@@ -76,6 +76,58 @@ function ConvertTo-CdcRunbookStatusDiagnostic {
     return $safe
 }
 
+# Fixed protocol names from the pinned Confluent.Kafka ErrorCode enum. The exporter also
+# processes reports without the .NET tools installed.
+function ConvertTo-CdcControllerDiagnostic {
+    param([Collections.IDictionary] $Value)
+    if ($Value['component'] -cnotin @('Request','WorkflowState','Projection','ProviderSetup','Kafka','Connect','Worker','Metrics','WriterPublication') -or
+        $Value['failure'] -cnotin @('InvalidInput','Unavailable','Timeout','AuthenticationFailed','Conflict','ValidationFailed') -or
+        $Value['component'] -isnot [string] -or $Value['failure'] -isnot [string]) { return }
+    $safe = [ordered]@{ component = $Value['component']; failure = $Value['failure'] }
+    if ($safe.component -cne 'Kafka') { return $safe }
+    $operations = @('ClientInitialization','TopicLookup','TopicDeleteRequest','TopicAbsenceReadback','AclCleanup','RetirementOffsetInspection')
+    $steps = @('ConnectSourceOffsets','PublicTopicAcls','ProgressTopicAcls','SchemaHistoryTopicAcls','PublicTopic','ProgressTopic','SchemaHistoryTopic')
+    if ($Value['operation'] -is [string] -and $Value['operation'] -cin $operations) { $safe.operation = $Value['operation'] }
+    if ($Value['retirementStep'] -is [string] -and $Value['retirementStep'] -cin $steps) { $safe.retirementStep = $Value['retirementStep'] }
+    $codes = @(
+        'BrokerNotAvailable ClusterAuthorizationFailed ConcurrentTransactions DelegationTokenAuthDisabled' -split ' '
+        'DelegationTokenAuthorizationFailed DelegationTokenExpired DelegationTokenNotFound DelegationTokenOwnerMismatch' -split ' '
+        'DelegationTokenRequestNotAllowed DuplicateResource DuplicateSequenceNumber ElectionNotNeeded' -split ' '
+        'EligibleLeadersNotAvailable FeatureUpdateFailed FencedInstanceId FencedLeaderEpoch FencedMemberEpoch' -split ' '
+        'FetchSessionIdNotFound GroupAuthorizationFailed GroupCoordinatorNotAvailable GroupIdNotFound GroupLoadInProgress' -split ' '
+        'GroupLoadInProress GroupMaxSizeReached GroupSubscribedToTopic IllegalGeneration IllegalSaslState' -split ' '
+        'InconsistentGroupProtocol InconsistentVoterSet InvalidCommitOffsetSize InvalidConfig InvalidFetchSessionEpoch' -split ' '
+        'InvalidGroupId InvalidMsg InvalidMsgSize InvalidPartitions InvalidPrincipalType InvalidProducerEpoch' -split ' '
+        'InvalidProducerIdMapping InvalidRecord InvalidReplicaAssignment InvalidReplicationFactor InvalidRequest' -split ' '
+        'InvalidRequiredAcks InvalidSessionTimeout InvalidTimestamp InvalidTransactionTimeout InvalidTxnState' -split ' '
+        'InvalidUpdateVersion KafkaStorageError LeaderNotAvailable ListenerNotFound Local_AllBrokersDown' -split ' '
+        'Local_Application Local_AssignPartitions Local_AssignmentLost Local_Authentication Local_AutoOffsetReset' -split ' '
+        'Local_BadCompression Local_BadMsg Local_Conflict Local_CritSysResource Local_Destroy Local_ExistingSubscription' -split ' '
+        'Local_FS Local_Fail Local_Fatal Local_Fenced Local_GaplessGuarantee Local_InProgress Local_Inconsistent' -split ' '
+        'Local_Intr Local_InvalidArg Local_InvalidDifferentRecord Local_InvalidType Local_IsrInsuff' -split ' '
+        'Local_KeyDeserialization Local_KeySerialization Local_LogTruncation Local_MaxPollExceeded Local_MsgTimedOut' -split ' '
+        'Local_NoEnt Local_NoOffset Local_NodeUpdate Local_Noop Local_NotConfigured Local_NotImplemented Local_Outdated' -split ' '
+        'Local_Partial Local_PartitionEOF Local_PrevInProgress Local_PurgeInflight Local_PurgeQueue Local_QueueFull' -split ' '
+        'Local_ReadOnly Local_Resolve Local_Retry Local_RevokePartitions Local_Ssl Local_State Local_TimedOut' -split ' '
+        'Local_TimedOutQueue Local_Transport Local_Underflow Local_UnknownBroker Local_UnknownGroup' -split ' '
+        'Local_UnknownPartition Local_UnknownProtocol Local_UnknownTopic Local_UnsupportedFeature' -split ' '
+        'Local_ValueDeserialization Local_ValueSerialization Local_WaitCache Local_WaitCoord LogDirNotFound' -split ' '
+        'MemberIdRequired MsgSizeTooLarge NetworkException NoReassignmentInProgress NonEmptyGroup NotController' -split ' '
+        'NotCoordinatorForGroup NotEnoughReplicas NotEnoughReplicasAfterAppend NotLeaderForPartition' -split ' '
+        'OffsetMetadataTooLarge OffsetNotAvailable OffsetOutOfRange OperationNotAttempted OutOfOrderSequenceNumber' -split ' '
+        'PolicyViolation PreferredLeaderNotAvailable PrincipalDeserializationFailure ProducerFenced' -split ' '
+        'ReassignmentInProgress RebalanceInProgress RecordListTooLarge ReplicaNotAvailable RequestTimedOut' -split ' '
+        'ResourceNotFound SaslAuthenticationFailed SecurityDisabled StaleBrokerEpoch StaleCtrlEpoch StaleMemberEpoch' -split ' '
+        'TelemetryTooLarge ThrottlingQuotaExceeded TopicAlreadyExists TopicAuthorizationFailed TopicDeletionDisabled' -split ' '
+        'TopicException TransactionCoordinatorFenced TransactionalIdAuthorizationFailed UnacceptableCredential Unknown' -split ' '
+        'UnknownLeaderEpoch UnknownMemberId UnknownProducerId UnknownSubscriptionId UnknownTopicId UnknownTopicOrPart' -split ' '
+        'UnreleasedInstanceId UnstableOffsetCommit UnsupportedAssignor UnsupportedCompressionType' -split ' '
+        'UnsupportedForMessageFormat UnsupportedSaslMechanism UnsupportedVersion' -split ' '
+    )
+    if ($Value['kafkaErrorCode'] -is [string] -and $Value['kafkaErrorCode'] -cin $codes) { $safe.kafkaErrorCode = $Value['kafkaErrorCode'] }
+    return $safe
+}
+
 function ConvertTo-CdcRunbookDiagnostic {
     param([Collections.IDictionary] $Value, [switch] $Child)
     $safe = [ordered]@{}
@@ -132,6 +184,12 @@ function ConvertTo-CdcRunbookDiagnostic {
             $_ -is [string] -and $_ -cmatch '^(Request|WorkflowState|Projection|ProviderSetup|Kafka|Connect|Worker|Metrics|WriterPublication)/(InvalidInput|Unavailable|Timeout|AuthenticationFailed|Conflict|ValidationFailed)\z'
         } | Select-Object -Unique -First 16)
         if ($codes.Count -gt 0) { $safe.ControllerFailureCodes = $codes }
+    }
+    if ($Value['ControllerDiagnostics'] -is [array]) {
+        $entries = @($Value.ControllerDiagnostics | Select-Object -First 16 | Where-Object {
+            $_ -is [Collections.IDictionary]
+        } | ForEach-Object { ConvertTo-CdcControllerDiagnostic $_ })
+        if ($entries.Count) { $safe.ControllerDiagnostics = $entries }
     }
     if ($Value['StatusObservation'] -is [Collections.IDictionary]) {
         $safe.StatusObservation = ConvertTo-CdcRunbookStatusDiagnostic $Value.StatusObservation
@@ -228,7 +286,7 @@ function Write-CdcRunbookChildFailure {
         }
         $failures += @($Records | Select-Object -First 8 | ForEach-Object {
             $diagnostic = Get-CdcRunbookErrorDiagnostic $_ -Category ChildProcessFailure -Phase $Phase
-            foreach ($field in @('ControllerOperation', 'ControllerExitCode', 'ControllerFailureCodes')) {
+            foreach ($field in @('ControllerOperation', 'ControllerExitCode', 'ControllerFailureCodes', 'ControllerDiagnostics')) {
                 if ($Details.Contains($field)) { $diagnostic[$field] = $Details[$field] }
             }
             ConvertTo-CdcRunbookDiagnostic $diagnostic -Child

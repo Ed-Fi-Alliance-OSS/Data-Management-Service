@@ -223,6 +223,87 @@ public class Given_CdcArtifactCleanupKafka(CdcProvider provider)
         _filters.Should().BeEmpty();
     }
 
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task It_preserves_the_delete_and_readback_errors_only_when_absence_is_unverified(
+        bool removed
+    )
+    {
+        string name = _scope.Request.Binding.TopicName;
+        A.CallTo(() => _client.DeleteTopicsAsync(A<IEnumerable<string>>._, A<DeleteTopicsOptions>._))
+            .ReturnsLazily(() =>
+            {
+                _deleted.Add(name);
+                if (removed)
+                {
+                    _topics.Remove(name);
+                }
+                throw new DeleteTopicsException([
+                    new() { Topic = name, Error = new(ErrorCode.PolicyViolation, "private-delete") },
+                ]);
+            });
+        _readbackFails = !removed;
+        var result = await Delete(Kind.PublicTopic);
+        if (removed)
+        {
+            result.State.Should().Be(CdcTransportEvidenceState.Observed);
+            result.Diagnostics.Should().BeEmpty();
+        }
+        else
+        {
+            result
+                .Diagnostics.Select(d => d.KafkaErrorCode)
+                .Should()
+                .Equal(ErrorCode.TopicAuthorizationFailed, ErrorCode.PolicyViolation);
+            result
+                .Diagnostics.Select(d => d.Operation)
+                .Should()
+                .Equal(CdcKafkaOperation.TopicAbsenceReadback, CdcKafkaOperation.TopicDeleteRequest);
+            result
+                .Diagnostics.Should()
+                .OnlyContain(d => d.RetirementStep == CdcRetirementStepKind.PublicTopic);
+        }
+    }
+
+    [Test]
+    public async Task It_retains_the_first_failing_acl_result_code_in_broker_order()
+    {
+        A.CallTo(() => _client.DeleteAclsAsync(A<IEnumerable<AclBindingFilter>>._, A<DeleteAclsOptions>._))
+            .ThrowsAsync(
+                new DeleteAclsException([
+                    new() { Error = new(ErrorCode.NoError), AclBindings = [] },
+                    new() { Error = new(ErrorCode.PolicyViolation), AclBindings = [] },
+                    new() { Error = new(ErrorCode.TopicAuthorizationFailed), AclBindings = [] },
+                ])
+            );
+        var result = await Delete(Kind.PublicTopicAcls);
+        result
+            .Diagnostics.Select(d => d.Failure)
+            .Should()
+            .Equal(CdcDeploymentFailure.Unavailable, CdcDeploymentFailure.AuthenticationFailed);
+        result.Diagnostics.Select(d => d.KafkaErrorCode).Should().Equal(null, ErrorCode.PolicyViolation);
+        result
+            .Diagnostics.Should()
+            .OnlyContain(d =>
+                d.Operation == CdcKafkaOperation.AclCleanup
+                && d.RetirementStep == CdcRetirementStepKind.PublicTopicAcls
+            );
+    }
+
+    [Test]
+    public async Task It_omits_a_broker_code_for_locally_inferred_missing_acl_permission()
+    {
+        using var adapter = new CdcKafkaAdminAdapter(_client, _authorization)
+        {
+            DescribeCluster = _ => Task.FromResult(new DescribeClusterResult { AuthorizedOperations = [] }),
+        };
+        var result = await adapter.DeleteAsync(_scope, Kind.PublicTopicAcls, default);
+        var diagnostic = result.Diagnostics.Should().ContainSingle().Subject;
+        diagnostic.Failure.Should().Be(CdcDeploymentFailure.AuthenticationFailed);
+        diagnostic.KafkaErrorCode.Should().BeNull();
+        diagnostic.Operation.Should().Be(CdcKafkaOperation.AclCleanup);
+    }
+
     [Test]
     public async Task It_deletes_only_the_binding_topic_inventory()
     {
