@@ -155,17 +155,9 @@ public sealed class JobLeaseRepository(IOptions<DatabaseOptions> databaseOptions
     // D-6 (A4): one batch of at most @BatchSize rows, skipping locked rows, so a live lease or a row another
     // transaction holds is never touched. A managed job whose CMS success already committed is completed
     // instead, before the batch commits (ManagedJobRetryOutcome.WriteExhaustedAsync).
+    // Materialize the limited selection once so the update cannot rescan it and exceed the batch cap.
     private const string ExhaustBatchSql = """
-        UPDATE "dmscs"."Job" AS j
-        SET "Status" = 'Error',
-            "FinishedAt" = (now() AT TIME ZONE 'UTC'),
-            "ErrorMessage" = @ErrorMessage,
-            "FencingToken" = j."FencingToken" + 1,
-            "LeaseOwner" = NULL,
-            "LeaseExpiresAt" = NULL,
-            "LastModifiedAt" = (now() AT TIME ZONE 'UTC'),
-            "ModifiedBy" = @ModifiedBy
-        WHERE j."Id" IN (
+        WITH exhaust_batch AS MATERIALIZED (
             SELECT "Id"
             FROM "dmscs"."Job"
             WHERE "AttemptCount" >= @MaxAttempts
@@ -176,6 +168,17 @@ public sealed class JobLeaseRepository(IOptions<DatabaseOptions> databaseOptions
             LIMIT @BatchSize
             FOR UPDATE SKIP LOCKED
         )
+        UPDATE "dmscs"."Job" AS j
+        SET "Status" = 'Error',
+            "FinishedAt" = (now() AT TIME ZONE 'UTC'),
+            "ErrorMessage" = @ErrorMessage,
+            "FencingToken" = j."FencingToken" + 1,
+            "LeaseOwner" = NULL,
+            "LeaseExpiresAt" = NULL,
+            "LastModifiedAt" = (now() AT TIME ZONE 'UTC'),
+            "ModifiedBy" = @ModifiedBy
+        FROM exhaust_batch
+        WHERE j."Id" = exhaust_batch."Id"
         RETURNING j."JobId", j."TenantId", j."JobType", j."AttemptCount", j."FinishedAt" AS "DatabaseUtcNow";
         """;
 

@@ -544,6 +544,16 @@ internal static class JobProbeSql
     /// D-6 <c>Exhaust</c> as adopted (A4): one batch of at most <c>@BatchSize</c> rows, skipping locked rows.
     /// </summary>
     public const string Exhaust = """
+        WITH exhaust_batch AS MATERIALIZED (
+            SELECT "Id"
+            FROM "dmscs_probe"."Job"
+            WHERE "AttemptCount" >= @MaxAttempts
+              AND ("Status" = 'Pending'
+                OR ("Status" = 'InProgress' AND "LeaseExpiresAt" <= (now() AT TIME ZONE 'UTC')))
+              AND "Status" IN ('Pending', 'InProgress')
+            LIMIT @BatchSize
+            FOR UPDATE SKIP LOCKED
+        )
         UPDATE "dmscs_probe"."Job" AS j
         SET "Status" = 'Error',
             "FinishedAt" = (now() AT TIME ZONE 'UTC'),
@@ -553,16 +563,8 @@ internal static class JobProbeSql
             "LeaseExpiresAt" = NULL,
             "LastModifiedAt" = (now() AT TIME ZONE 'UTC'),
             "ModifiedBy" = @Owner
-        WHERE j."Id" IN (
-            SELECT "Id"
-            FROM "dmscs_probe"."Job"
-            WHERE "AttemptCount" >= @MaxAttempts
-              AND ("Status" = 'Pending'
-                OR ("Status" = 'InProgress' AND "LeaseExpiresAt" <= (now() AT TIME ZONE 'UTC')))
-              AND "Status" IN ('Pending', 'InProgress')
-            LIMIT @BatchSize
-            FOR UPDATE SKIP LOCKED
-        );
+        FROM exhaust_batch
+        WHERE j."Id" = exhaust_batch."Id";
         """;
 
     /// <summary>D-17: one bounded batch.</summary>
