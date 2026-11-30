@@ -2207,6 +2207,58 @@ public class Given_A_Comparison_Directory
         );
     }
 
+    /// <summary>
+    /// Loads a frozen-profile comparison whose pair 1 candidate manifest records the GC mode as
+    /// <paramref name="serverGc" />, or omits it when null.
+    /// </summary>
+    private PerfBenchmarkComparisonInput LoadWithCandidateGcMode(JsonNode? serverGc)
+    {
+        ComparisonBuilder builder = new();
+        builder.Profile = ComparisonProfiles.FrozenFor(builder);
+        PerfBenchmarkComparisonInput input = builder.Build();
+        ComparisonBuilder.WriteDirectory(_directory, input);
+        string manifest = Directory
+            .GetFiles(
+                PerfBenchmarkComparisonLoader.SideDirectory(_directory, 1, "candidate"),
+                "run-manifest.json",
+                SearchOption.AllDirectories
+            )
+            .Single();
+        JsonNode json = JsonNode.Parse(File.ReadAllText(manifest))!;
+        JsonObject host = json["environment"]!["host"]!.AsObject();
+        host.Remove("serverGc");
+        if (serverGc is not null)
+        {
+            host["serverGc"] = serverGc;
+        }
+
+        File.WriteAllText(manifest, json.ToJsonString());
+        return PerfBenchmarkComparisonLoader.Load(_directory, input.Profile);
+    }
+
+    [Test]
+    public void It_rejects_a_manifest_that_omits_the_gc_mode()
+    {
+        // An omitted bool deserializes as false, so the side passed as workstation GC and
+        // matched the frozen fingerprint: acceptable, exit 0, qualification eligible.
+        PerfBenchmarkComparisonInput loaded = LoadWithCandidateGcMode(null);
+
+        loaded.LoadErrors.Should().ContainSingle(error => error.Contains("environment.host.serverGc"));
+        PerfBenchmarkComparison
+            .Compare(loaded)
+            .ShouldBeInvalidBecause("pair 1 candidate: the planned side is missing");
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void It_loads_an_explicit_gc_mode(bool serverGc)
+    {
+        PerfBenchmarkComparisonInput loaded = LoadWithCandidateGcMode(JsonValue.Create(serverGc));
+
+        loaded.LoadErrors.Should().BeEmpty();
+        loaded.Sides.Should().Contain(side => side.Reads!.Host.ServerGc == serverGc);
+    }
+
     [TestCase(PerfBenchmarkComparison.Candidate)]
     [TestCase(PerfBenchmarkComparison.Calibration)]
     public void It_rejects_a_run_plan_with_no_pairs(string purpose)

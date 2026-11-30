@@ -269,10 +269,17 @@ One execution platform is supported, and every comparison checks it:
 
 - Windows 11 x64 on AC power, with English (en-US) performance counter names; Docker Desktop
   with the WSL2 backend; PowerShell 7; the repository's .NET SDK.
-- The provider's database container running the pinned image, with its whole data directory
-  on Docker **volumes** (never tmpfs or a bind mount). The type is taken from the mount at or
-  above the data directory. A mount nested inside it with a different type records the storage
-  as `mixed`, and the comparison is invalid. Examples: a `pg_wal` volume inside a bind-mounted
+- The provider's database container running the pinned image, with every file the database
+  stores on Docker **volumes** (never tmpfs or a bind mount). Setup reads those paths inside
+  the running container: PostgreSQL's data directory plus the real targets of `pg_wal` and of
+  each tablespace link (so a WAL moved by `POSTGRES_INITDB_WALDIR` counts), and SQL Server's
+  `/var/opt/mssql` plus every file in `sys.master_files` and the default data and log paths
+  (so directories moved by `MSSQL_DATA_DIR`, `MSSQL_LOG_DIR` or `mssql.conf` count). SQL
+  Server's paths are read with the image's `sqlcmd`, so its connection string needs a SQL login
+  (`User Id` and `Password`). A setup that cannot read the paths fails with exit 1. Each path's
+  type is taken from the mount at or above it, and paths of different types record the storage
+  as `mixed`. A mount nested inside a path with a different type also records `mixed`, and
+  either way the comparison is invalid. Examples: a `pg_wal` volume inside a bind-mounted
   data directory, a tmpfs inside a volume, or SQL Server's `data` and `log` volumes with
   nothing mounted at `/var/opt/mssql`. A volume nested inside a volume-backed data directory,
   such as a separate `pg_wal` volume, is still `volume`. A volume counts only by its backing:

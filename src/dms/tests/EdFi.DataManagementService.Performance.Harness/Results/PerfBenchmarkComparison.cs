@@ -1891,9 +1891,8 @@ public static class PerfBenchmarkComparisonLoader
         if (side.ReadRun is { } readRun)
         {
             string runDirectory = Path.Combine(directory, readRun.RunId);
-            PerfRunManifest manifest = PerfArtifactJson.Deserialize<PerfRunManifest>(
-                File.ReadAllText(Path.Combine(runDirectory, "run-manifest.json"))
-            );
+            string manifestJson = File.ReadAllText(Path.Combine(runDirectory, "run-manifest.json"));
+            PerfRunManifest manifest = PerfArtifactJson.Deserialize<PerfRunManifest>(manifestJson);
             PerfResultsDocument results = PerfArtifactJson.Deserialize<PerfResultsDocument>(
                 File.ReadAllText(Path.Combine(runDirectory, PerfBenchmarkReadRunReference.ResultsFileName))
             );
@@ -1906,6 +1905,14 @@ public static class PerfBenchmarkComparisonLoader
             // Commits cannot tell apart the sides of one build, so the side's own record binds
             // the paging run: its manifest and the exact results the side measured.
             List<string> errors = [];
+
+            // The GC mode is fingerprinted, and an omitted bool deserializes as false, so a
+            // manifest that lost the field would pass as workstation GC.
+            if (JsonNode.Parse(manifestJson)?["environment"]?["host"]?["serverGc"] is null)
+            {
+                errors.Add($"{runDirectory}: run-manifest.json must record environment.host.serverGc.");
+            }
+
             if (manifest.Run.RunId != readRun.RunId)
             {
                 errors.Add(

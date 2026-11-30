@@ -143,7 +143,7 @@ function Get-BenchmarkHostFact {
     param(
         [Parameter(Mandatory)][string] $ContainerName,
         [Parameter(Mandatory)][string] $OtherContainerName,
-        [Parameter(Mandatory)][string] $DataPath
+        [Parameter(Mandatory)][string[]] $StoragePath
     )
     $plan = (powercfg /getactivescheme) -join ' '
     $powerPlan = if ($plan -match '\(([^)]+)\)') { $Matches[1] } else { $plan.Trim() }
@@ -188,7 +188,7 @@ function Get-BenchmarkHostFact {
         databaseCpuset                = Get-BenchmarkDatabaseCpuset -CpusetCpus $hostConfig.CpusetCpus
         # Unlimited (0) containers get the VM's allocation, which is what they can use.
         databaseMemoryLimitBytes      = [long]$hostConfig.Memory -gt 0 ? [long]$hostConfig.Memory : [long]$vmMemory
-        storageMountType              = Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $tmpfs -Volumes $volumes -DataPath $DataPath
+        storageMountType              = Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $tmpfs -Volumes $volumes -StoragePath $StoragePath
         competingHarnessProcess       = $competing
         otherProviderContainerRunning = -not [string]::IsNullOrWhiteSpace($other)
     }
@@ -387,18 +387,20 @@ function Wait-BenchmarkCollectorTrailingSample {
 function Get-BenchmarkStorageMountType {
     <#
     .SYNOPSIS
-        The storage backing the whole database data directory: the type of the deepest mount at
-        or above the data path ('container' when none is), provided every mount below the path
-        has that same type; otherwise 'mixed'. HostConfig.Tmpfs entries count as tmpfs mounts.
-        A nested mount (pg_wal on another volume, or data on a volume under a bind mount) never
-        decides the type, so files on other storage cannot pass as volume-backed.
+        The storage backing every path the database stores files in (Get-BenchmarkStoragePath).
+        Each path's type is the type of the deepest mount at or above it ('container' when none
+        is), provided every mount below it has that same type; otherwise 'mixed'. The result is
+        that type when every path has the same one, otherwise 'mixed'. HostConfig.Tmpfs entries
+        count as tmpfs mounts. A nested mount (pg_wal on another volume, or data on a volume
+        under a bind mount) never decides the type, and neither does the data directory alone,
+        so files on other storage cannot pass as volume-backed.
 
         Volumes (docker volume inspect results, by name) decide what a volume mount is: only a
         local-driver volume with no driver options is 'volume'. One whose options say tmpfs is
         'tmpfs'; any other driver or option, or a volume missing from Volumes, is
         'custom-volume'. A volume is 'volume' by its backing, never by its mount type alone.
     #>
-    param($Mounts, $Tmpfs, [hashtable] $Volumes = @{}, [Parameter(Mandatory)][string] $DataPath)
+    param($Mounts, $Tmpfs, [hashtable] $Volumes = @{}, [Parameter(Mandatory)][string[]] $StoragePath)
     $all = [Collections.Generic.List[object]]::new()
     foreach ($mount in @($Mounts)) {
         if ($null -eq $mount) { continue }
@@ -423,12 +425,65 @@ function Get-BenchmarkStorageMountType {
     if ($null -ne $Tmpfs) {
         foreach ($name in $Tmpfs.PSObject.Properties.Name) { $all.Add([pscustomobject]@{ Type = 'tmpfs'; Destination = $name.TrimEnd('/') }) }
     }
-    $path = $DataPath.TrimEnd('/')
-    $base = @($all | Where-Object { $path -eq $_.Destination -or $path.StartsWith($_.Destination + '/') } |
-            Sort-Object { $_.Destination.Length } -Descending | Select-Object -First 1)
-    $type = $base.Count -gt 0 ? $base[0].Type : 'container'
-    $nested = @($all | Where-Object { $_.Destination.StartsWith($path + '/') -and $_.Type -ne $type })
-    return $nested.Count -gt 0 ? 'mixed' : $type
+    $types = @(@(foreach ($storage in $StoragePath) {
+            $path = $storage.TrimEnd('/')
+            $base = @($all | Where-Object { $path -eq $_.Destination -or $path.StartsWith($_.Destination + '/') } |
+                    Sort-Object { $_.Destination.Length } -Descending | Select-Object -First 1)
+            $type = $base.Count -gt 0 ? $base[0].Type : 'container'
+            $nested = @($all | Where-Object { $_.Destination.StartsWith($path + '/') -and $_.Type -ne $type })
+            $nested.Count -gt 0 ? 'mixed' : $type
+        }) | Sort-Object -Unique)
+    return $types.Count -eq 1 ? $types[0] : 'mixed'
+}
+
+function Get-BenchmarkStoragePath {
+    <#
+    .SYNOPSIS
+        Every path the database server stores files in, read inside the running container, so
+        files kept outside the data directory are classified too. PostgreSQL: the data
+        directory plus the real targets of pg_wal and each tablespace link (POSTGRES_INITDB_WALDIR
+        or initdb --waldir move the WAL). SQL Server: /var/opt/mssql plus every file in
+        sys.master_files and the default data and log paths new databases get (MSSQL_DATA_DIR,
+        MSSQL_LOG_DIR or mssql.conf move them), read with the image's sqlcmd using the
+        connection string's SQL login. The password reaches docker exec only through the
+        environment, never the command line. Throws when the paths cannot be read, so an
+        unknown layout never passes.
+    #>
+    param(
+        [Parameter(Mandatory)][string] $ContainerName,
+        [Parameter(Mandatory)][string] $DataPath,
+        [string] $MssqlConnectionString
+    )
+    if (-not $MssqlConnectionString) {
+        $result = Invoke-BenchmarkDocker -ArgumentList @('exec', $ContainerName, 'sh', '-c',
+            'for p in "$1/pg_wal" "$1"/pg_tblspc/*; do if [ -e "$p" ]; then readlink -f "$p"; fi; done', 'sh', $DataPath)
+    }
+    else {
+        $builder = [System.Data.Common.DbConnectionStringBuilder]::new()
+        $builder.PSBase.ConnectionString = $MssqlConnectionString
+        $user = @('user id', 'uid', 'user') | Where-Object { $builder.ContainsKey($_) } | ForEach-Object { [string]$builder[$_] } | Select-Object -First 1
+        $password = @('password', 'pwd') | Where-Object { $builder.ContainsKey($_) } | ForEach-Object { [string]$builder[$_] } | Select-Object -First 1
+        if (-not $user -or -not $password) {
+            throw "The SQL Server connection string needs a SQL login (User Id and Password) to read where '$ContainerName' stores its database files."
+        }
+        $query = "SET NOCOUNT ON; SELECT physical_name FROM sys.master_files UNION " +
+        "SELECT CAST(SERVERPROPERTY('InstanceDefaultDataPath') AS nvarchar(4000)) UNION " +
+        "SELECT CAST(SERVERPROPERTY('InstanceDefaultLogPath') AS nvarchar(4000))"
+        $saved = [Environment]::GetEnvironmentVariable('SQLCMDPASSWORD')
+        [Environment]::SetEnvironmentVariable('SQLCMDPASSWORD', $password)
+        try {
+            $result = Invoke-BenchmarkDocker -ArgumentList @('exec', '-e', 'SQLCMDPASSWORD', $ContainerName,
+                '/opt/mssql-tools18/bin/sqlcmd', '-C', '-S', 'localhost', '-U', $user, '-b', '-h', '-1', '-W', '-Q', $query)
+        }
+        finally {
+            [Environment]::SetEnvironmentVariable('SQLCMDPASSWORD', $saved)
+        }
+    }
+    $paths = @($result.Output | ForEach-Object { $_.Trim() } | Where-Object { $_.StartsWith('/') })
+    if ($result.ExitCode -ne 0 -or $paths.Count -eq 0) {
+        throw "Cannot read where '$ContainerName' stores its database files (docker exec exit code $($result.ExitCode)); the storage check needs every path."
+    }
+    return @($DataPath) + $paths
 }
 
 function Get-BenchmarkDatabaseCpuLimit {
@@ -768,7 +823,7 @@ function Invoke-BenchmarkSide {
             return $false
         }
 
-        $facts = Get-BenchmarkHostFact -ContainerName $Context.ContainerName -OtherContainerName $Context.OtherContainerName -DataPath $Context.DataPath
+        $facts = Get-BenchmarkHostFact -ContainerName $Context.ContainerName -OtherContainerName $Context.OtherContainerName -StoragePath $Context.StoragePath
         Write-BenchmarkEnvironment -SideDirectory $sideDirectory -RunId $Context.RunId -Pair $Side.pair -Role $Side.role -Facts $facts
 
         $settleStart = Get-BenchmarkUtcNow
@@ -912,6 +967,7 @@ function Initialize-BenchmarkComparison {
         $pgData = @($envLines | Where-Object { $_ -like 'PGDATA=*' }) | Select-Object -First 1
         $dataPath = $pgData ? $pgData.Substring(7) : '/var/lib/postgresql/data'
     }
+    $storagePath = Get-BenchmarkStoragePath -ContainerName $container -DataPath $dataPath -MssqlConnectionString ($mssql ? $template : '')
 
     $order = [Collections.Generic.List[object]]::new()
     for ($pair = 1; $pair -le $pairs; $pair++) {
@@ -949,7 +1005,7 @@ function Initialize-BenchmarkComparison {
         Worktrees           = $worktrees
         ContainerName       = $container
         OtherContainerName  = $other
-        DataPath            = $dataPath
+        StoragePath         = $storagePath
         ProviderClass       = $mssql ? 'Mssql' : 'Postgresql'
         InjectionText       = ConvertTo-BenchmarkInjectionText -Factors $injection
         SideEnvironment     = @{
@@ -1064,6 +1120,7 @@ Export-ModuleMember -Function @(
     'Invoke-BenchmarkComparison',
     'Wait-BenchmarkCollectorTrailingSample',
     'Get-BenchmarkStorageMountType',
+    'Get-BenchmarkStoragePath',
     'Get-BenchmarkDatabaseCpuLimit',
     'Get-BenchmarkDatabaseCpuset',
     'Get-BenchmarkDockerVmMemory'

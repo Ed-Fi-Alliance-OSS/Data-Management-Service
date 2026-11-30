@@ -93,6 +93,7 @@ Describe 'Invoke-BenchmarkComparison' {
         $script:ComparisonResult = 'acceptable'
         $script:ComparisonExit = 0
         $script:ImageDigest = $script:Digest
+        $script:StorageExecExit = 0
         $script:CollectorReady = $true
         $script:SampleCalls = 0
         $script:SideExitAt = $null
@@ -135,6 +136,9 @@ Describe 'Invoke-BenchmarkComparison' {
             return & $result 0 @()
         }
         Mock -ModuleName BenchmarkComparison Invoke-BenchmarkDocker {
+            if ($ArgumentList[0] -eq 'exec') {
+                return [pscustomobject]@{ ExitCode = $script:StorageExecExit; Output = @('/var/lib/postgresql/data/pg_wal') }
+            }
             $format = $ArgumentList[-1]
             $output = switch -Wildcard ($format) {
                 '{{.Config.Image}}' { 'postgres:18.6-alpine' }
@@ -227,6 +231,13 @@ Describe 'Invoke-BenchmarkComparison' {
 
         It 'Given a digest mismatch' {
             $script:ImageDigest = 'sha256:' + ('f' * 64)
+
+            Invoke-Comparison | Should -Be 1
+            Get-SideCall | Should -BeNullOrEmpty
+        }
+
+        It 'Given the container''s storage paths cannot be read' {
+            $script:StorageExecExit = 1
 
             Invoke-Comparison | Should -Be 1
             Get-SideCall | Should -BeNullOrEmpty
@@ -619,48 +630,48 @@ Describe 'Get-BenchmarkStorageMountType' {
 
     It 'Given a named volume above the data path' {
         $mounts = '[{"Type":"volume","Name":"pgdata","Destination":"/var/lib/postgresql"}]' | ConvertFrom-Json
-        Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $null -Volumes $script:Defaults -DataPath '/var/lib/postgresql/18/docker' | Should -Be 'volume'
+        Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $null -Volumes $script:Defaults -StoragePath '/var/lib/postgresql/18/docker' | Should -Be 'volume'
     }
 
     It 'Given a bind mount at the data path' {
         $mounts = '[{"Type":"bind","Destination":"/var/opt/mssql"}]' | ConvertFrom-Json
-        Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $null -DataPath '/var/opt/mssql' | Should -Be 'bind'
+        Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $null -StoragePath '/var/opt/mssql' | Should -Be 'bind'
     }
 
     It 'Given a tmpfs over the data path' {
         $tmpfs = '{"/var/lib/postgresql/data":""}' | ConvertFrom-Json
-        Get-BenchmarkStorageMountType -Mounts @() -Tmpfs $tmpfs -DataPath '/var/lib/postgresql/data' | Should -Be 'tmpfs'
+        Get-BenchmarkStorageMountType -Mounts @() -Tmpfs $tmpfs -StoragePath '/var/lib/postgresql/data' | Should -Be 'tmpfs'
     }
 
     It 'Given no mount covering the data path' {
         $mounts = '[{"Type":"volume","Name":"backup","Destination":"/backups"}]' | ConvertFrom-Json
-        Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $null -Volumes $script:Defaults -DataPath '/var/opt/mssql' | Should -Be 'container'
+        Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $null -Volumes $script:Defaults -StoragePath '/var/opt/mssql' | Should -Be 'container'
     }
 
     It 'Given a bind mount at the data path with a named volume nested inside it' {
         $mounts = '[{"Type":"bind","Destination":"/pgdata"},{"Type":"volume","Name":"wal","Destination":"/pgdata/pg_wal"}]' | ConvertFrom-Json
-        Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $null -Volumes $script:Defaults -DataPath '/pgdata' | Should -Be 'mixed'
+        Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $null -Volumes $script:Defaults -StoragePath '/pgdata' | Should -Be 'mixed'
     }
 
     It 'Given only a named volume nested inside the data path' {
         $mounts = '[{"Type":"volume","Name":"wal","Destination":"/pgdata/pg_wal"}]' | ConvertFrom-Json
-        Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $null -Volumes $script:Defaults -DataPath '/pgdata' | Should -Be 'mixed'
+        Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $null -Volumes $script:Defaults -StoragePath '/pgdata' | Should -Be 'mixed'
     }
 
     It 'Given a tmpfs nested inside a volume-backed data path' {
         $mounts = '[{"Type":"volume","Name":"pgdata","Destination":"/var/lib/postgresql"}]' | ConvertFrom-Json
         $tmpfs = '{"/var/lib/postgresql/18/docker/pg_stat_tmp":""}' | ConvertFrom-Json
-        Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $tmpfs -Volumes $script:Defaults -DataPath '/var/lib/postgresql/18/docker' | Should -Be 'mixed'
+        Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $tmpfs -Volumes $script:Defaults -StoragePath '/var/lib/postgresql/18/docker' | Should -Be 'mixed'
     }
 
     It 'Given a named volume above the data path and another nested inside it' {
         $mounts = '[{"Type":"volume","Name":"mssql","Destination":"/var/opt/mssql"},{"Type":"volume","Name":"backup","Destination":"/var/opt/mssql/backup/"}]' | ConvertFrom-Json
-        Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $null -Volumes $script:Defaults -DataPath '/var/opt/mssql' | Should -Be 'volume'
+        Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $null -Volumes $script:Defaults -StoragePath '/var/opt/mssql' | Should -Be 'volume'
     }
 
     It 'Given a sibling path that only shares the data path as a prefix' {
         $mounts = '[{"Type":"volume","Name":"mssql","Destination":"/var/opt/mssql"},{"Type":"bind","Destination":"/var/opt/mssql-extra"}]' | ConvertFrom-Json
-        Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $null -Volumes $script:Defaults -DataPath '/var/opt/mssql' | Should -Be 'volume'
+        Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $null -Volumes $script:Defaults -StoragePath '/var/opt/mssql' | Should -Be 'volume'
     }
 
     It 'Given a volume at the data path backed by <Name>, it records <Expected>' -ForEach @(
@@ -671,28 +682,58 @@ Describe 'Get-BenchmarkStorageMountType' {
     ) {
         # The container's own mount record is identical for all of them (checked live).
         $mounts = '[{"Type":"volume","Name":"pgdata","Driver":"local","Destination":"/var/lib/postgresql"}]' | ConvertFrom-Json
-        Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $null -Volumes @{ pgdata = (ConvertTo-TestVolume $Driver $Options) } -DataPath '/var/lib/postgresql/18/docker' |
+        Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $null -Volumes @{ pgdata = (ConvertTo-TestVolume $Driver $Options) } -StoragePath '/var/lib/postgresql/18/docker' |
             Should -Be $Expected
     }
 
     It 'Given a volume whose inspect is unavailable' {
         $mounts = '[{"Type":"volume","Name":"pgdata","Destination":"/var/lib/postgresql"}]' | ConvertFrom-Json
-        Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $null -Volumes @{} -DataPath '/var/lib/postgresql/18/docker' | Should -Be 'custom-volume'
+        Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $null -Volumes @{} -StoragePath '/var/lib/postgresql/18/docker' | Should -Be 'custom-volume'
     }
 
     It 'Given a default volume with a tmpfs-backed volume nested inside the data path' {
         $mounts = '[{"Type":"volume","Name":"pgdata","Destination":"/var/lib/postgresql"},{"Type":"volume","Name":"wal","Destination":"/var/lib/postgresql/18/docker/pg_wal"}]' | ConvertFrom-Json
         $volumes = @{ pgdata = (ConvertTo-TestVolume); wal = (ConvertTo-TestVolume 'local' $script:TmpfsOptions) }
-        Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $null -Volumes $volumes -DataPath '/var/lib/postgresql/18/docker' | Should -Be 'mixed'
+        Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $null -Volumes $volumes -StoragePath '/var/lib/postgresql/18/docker' | Should -Be 'mixed'
     }
 
-    It 'Given generated layouts, it records one type exactly when every path under the data directory has that backing' {
-        # The oracle backs each probe path (the data directory and every mount destination
-        # below it) by its deepest covering mount, independently of the helper's base-and-nested
+    It 'Given PostgreSQL''s WAL outside a volume-backed data directory on <Name>, it records <Expected>' -ForEach @(
+        @{ Name = 'another default volume'; Mounts = '[{"Type":"volume","Name":"wal","Destination":"/pgwal"}]'; Tmpfs = $null; Expected = 'volume' }
+        @{ Name = 'a tmpfs'; Mounts = '[]'; Tmpfs = '{"/pgwal":""}'; Expected = 'mixed' }
+        @{ Name = 'a bind mount'; Mounts = '[{"Type":"bind","Destination":"/pgwal"}]'; Tmpfs = $null; Expected = 'mixed' }
+        @{ Name = 'the container layer'; Mounts = '[]'; Tmpfs = $null; Expected = 'mixed' }
+    ) {
+        # POSTGRES_INITDB_WALDIR=/pgwal links pg_wal there (checked live on the pinned image).
+        $mounts = @('[{"Type":"volume","Name":"pgdata","Destination":"/var/lib/postgresql"}]' | ConvertFrom-Json) + @($Mounts | ConvertFrom-Json)
+        $type = Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs ($Tmpfs ? ($Tmpfs | ConvertFrom-Json) : $null) -Volumes $script:Defaults `
+            -StoragePath '/var/lib/postgresql/18/docker', '/pgwal'
+        $type | Should -Be $Expected
+    }
+
+    It 'Given SQL Server database files outside a volume-backed /var/opt/mssql on a tmpfs' {
+        # MSSQL_DATA_DIR=/sqldata and MSSQL_LOG_DIR=/sqllog put new databases there (checked live).
+        $mounts = '[{"Type":"volume","Name":"mssql","Destination":"/var/opt/mssql"}]' | ConvertFrom-Json
+        $tmpfs = '{"/sqldata":"","/sqllog":""}' | ConvertFrom-Json
+        $type = Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $tmpfs -Volumes $script:Defaults `
+            -StoragePath '/var/opt/mssql', '/var/opt/mssql/data/master.mdf', '/sqldata/', '/sqldata/probe.mdf', '/sqllog/probe_log.ldf'
+        $type | Should -Be 'mixed'
+    }
+
+    It 'Given SQL Server database files all inside a volume-backed /var/opt/mssql' {
+        $mounts = '[{"Type":"volume","Name":"mssql","Destination":"/var/opt/mssql"}]' | ConvertFrom-Json
+        Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $null -Volumes $script:Defaults `
+            -StoragePath '/var/opt/mssql', '/var/opt/mssql/data/', '/var/opt/mssql/data/master.mdf', '/var/opt/mssql/data/mastlog.ldf' |
+            Should -Be 'volume'
+    }
+
+    It 'Given generated layouts, it records one type exactly when every path the database stores files in has that backing' {
+        # The oracle backs each probe path (every storage path and every mount destination
+        # below one) by its deepest covering mount, independently of the helper's base-and-nested
         # rule: the helper must name a type exactly when all probes share it, else 'mixed'.
+        # Half the cases also store files outside the data directory, as an external WAL does.
         $dataPath = '/var/lib/postgresql/data'
         $places = @('/var/lib', '/var/lib/postgresql', $dataPath, "$dataPath/pg_wal", "$dataPath/pg_wal/archive",
-            "$dataPath/base", "$dataPath-extra", '/backups')
+            "$dataPath/base", "$dataPath-extra", '/backups', '/pgwal', '/pgwal/archive')
         $kinds = @(
             @{ Mount = 'volume'; Driver = 'local'; Options = 'null'; Backing = 'volume' }
             @{ Mount = 'volume'; Driver = 'local'; Options = $script:TmpfsOptions; Backing = 'tmpfs' }
@@ -725,7 +766,11 @@ Describe 'Get-BenchmarkStorageMountType' {
                 $layout.Add([pscustomobject]@{ Destination = $chosen[$index]; Backing = $kind.Backing })
             }
 
-            $probes = @($dataPath) + @($layout | ForEach-Object Destination | Where-Object { $_.StartsWith("$dataPath/") })
+            $storage = $random.Next(2) -eq 0 ? @($dataPath) : @($dataPath, '/pgwal')
+            $probes = @($storage) + @($layout | ForEach-Object Destination | Where-Object {
+                    $destination = $_
+                    @($storage | Where-Object { $destination.StartsWith("$_/") }).Count -gt 0
+                })
             $backings = @($probes | ForEach-Object {
                     $probe = $_
                     $covering = @($layout | Where-Object { $probe -eq $_.Destination -or $probe.StartsWith("$($_.Destination)/") } |
@@ -734,10 +779,66 @@ Describe 'Get-BenchmarkStorageMountType' {
                 } | Sort-Object -Unique)
             $expected = $backings.Count -eq 1 ? $backings[0] : 'mixed'
 
-            $described = ($layout | ForEach-Object { "$($_.Backing)@$($_.Destination)" }) -join ', '
-            Get-BenchmarkStorageMountType -Mounts $mounts.ToArray() -Tmpfs ($tmpfs.Count -gt 0 ? [pscustomobject]$tmpfs : $null) `
-                -Volumes $volumes -DataPath $dataPath | Should -Be $expected -Because "layout $described"
+            $described = (($layout | ForEach-Object { "$($_.Backing)@$($_.Destination)" }) -join ', ') + "; storage $($storage -join ', ')"
+            $type = Get-BenchmarkStorageMountType -Mounts $mounts.ToArray() -Tmpfs ($tmpfs.Count -gt 0 ? [pscustomobject]$tmpfs : $null) `
+                -Volumes $volumes -StoragePath $storage
+            $type | Should -Be $expected -Because "layout $described"
         }
+    }
+}
+
+Describe 'Get-BenchmarkStoragePath' {
+    BeforeEach {
+        $script:ExecCalls = [Collections.Generic.List[object]]::new()
+        $script:ExecResult = [pscustomobject]@{ ExitCode = 0; Output = @() }
+        Mock -ModuleName BenchmarkComparison Invoke-BenchmarkDocker {
+            $script:ExecCalls.Add([pscustomobject]@{ Arguments = $ArgumentList; Password = $env:SQLCMDPASSWORD })
+            $script:ExecResult
+        }
+    }
+
+    It 'Given PostgreSQL, it adds the resolved pg_wal and tablespace targets to the data directory' {
+        # The output the pinned image printed with POSTGRES_INITDB_WALDIR=/pgwal and one tablespace.
+        $script:ExecResult = [pscustomobject]@{ ExitCode = 0; Output = @('/pgwal', '/tblspc', '') }
+
+        $paths = Get-BenchmarkStoragePath -ContainerName 'pg' -DataPath '/var/lib/postgresql/18/docker'
+
+        $paths | Should -Be @('/var/lib/postgresql/18/docker', '/pgwal', '/tblspc')
+        $script:ExecCalls.Count | Should -Be 1
+        $call = $script:ExecCalls[0]
+        $call.Arguments[0..1] | Should -Be @('exec', 'pg')
+        $call.Arguments[-1] | Should -Be '/var/lib/postgresql/18/docker'
+    }
+
+    It 'Given SQL Server, it reads the file paths with the SQL login and keeps the password off the command line' {
+        $script:ExecResult = [pscustomobject]@{ ExitCode = 0; Output = @('/sqldata/', '/sqllog/', '/var/opt/mssql/data/master.mdf') }
+        $env:SQLCMDPASSWORD = 'unrelated'
+        try {
+            $paths = Get-BenchmarkStoragePath -ContainerName 'sql' -DataPath '/var/opt/mssql' `
+                -MssqlConnectionString 'Server=x,1;User Id=bench;Password=S3cret#1;TrustServerCertificate=true'
+            $env:SQLCMDPASSWORD | Should -Be 'unrelated'
+        }
+        finally {
+            $env:SQLCMDPASSWORD = $null
+        }
+
+        $paths | Should -Be @('/var/opt/mssql', '/sqldata/', '/sqllog/', '/var/opt/mssql/data/master.mdf')
+        $script:ExecCalls.Count | Should -Be 1
+        $call = $script:ExecCalls[0]
+        $call.Password | Should -Be 'S3cret#1'
+        $call.Arguments | Should -Not -Contain 'S3cret#1'
+        ($call.Arguments -join ' ') | Should -Match '^exec -e SQLCMDPASSWORD sql /opt/mssql-tools18/bin/sqlcmd .*-U bench .*sys\.master_files'
+    }
+
+    It 'Given <Name>, it throws' -ForEach @(
+        @{ Name = 'a failed docker exec'; Result = [pscustomobject]@{ ExitCode = 1; Output = @('/pgwal') }; Connection = '' }
+        @{ Name = 'no path in the output'; Result = [pscustomobject]@{ ExitCode = 0; Output = @('', 'Msg 18456') }; Connection = '' }
+        @{ Name = 'a SQL Server connection string without a SQL login'; Result = [pscustomobject]@{ ExitCode = 0; Output = @('/sqldata/') }; Connection = 'Server=x;Integrated Security=true' }
+    ) {
+        $script:ExecResult = $Result
+
+        { Get-BenchmarkStoragePath -ContainerName 'db' -DataPath '/data' -MssqlConnectionString $Connection } |
+            Should -Throw '*stores its database files*'
     }
 }
 
