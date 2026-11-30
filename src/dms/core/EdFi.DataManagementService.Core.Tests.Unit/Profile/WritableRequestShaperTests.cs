@@ -424,7 +424,7 @@ public abstract class WritableRequestShaperTests
         IReadOnlyList<string> resourceIdentityJsonPaths
     )
     {
-        var classifier = new ProfileVisibilityClassifier(writeContent, scopes);
+        var classifier = new ProfileVisibilityClassifier(writeContent, scopes, resourceIdentityJsonPaths);
         var addressEngine = new AddressDerivationEngine(scopes);
         return new WritableRequestShaper(
             classifier,
@@ -2220,6 +2220,90 @@ public abstract class WritableRequestShaperTests
         {
             var schoolReference = _result.WritableRequestBody["schoolReference"]!.AsObject();
             schoolReference["schoolId"]!.GetValue<int>().Should().Be(255901107);
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    //  23b. ExcludeOnly profile listing an identity reference as an <Object>:
+    //       the reference carries resource identity, so it stays visible
+    // -----------------------------------------------------------------------
+
+    [TestFixture]
+    public class Given_ExcludeOnly_Profile_Listing_An_Identity_Reference_As_An_Object
+        : WritableRequestShaperTests
+    {
+        private WritableRequestShapingResult _result = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            // The listed object makes $.schoolReference an inlined scope, as the write
+            // middleware's scope discovery does.
+            var profile = new ContentTypeDefinition(
+                MemberSelection: MemberSelection.ExcludeOnly,
+                Properties: [],
+                Objects:
+                [
+                    new ObjectRule(
+                        Name: "schoolReference",
+                        MemberSelection: MemberSelection.IncludeAll,
+                        LogicalSchema: null,
+                        Properties: null,
+                        NestedObjects: null,
+                        Collections: null,
+                        Extensions: null
+                    ),
+                ],
+                Collections: [],
+                Extensions: []
+            );
+
+            IReadOnlyList<CompiledScopeDescriptor> scopes =
+            [
+                .. CalendarFixtureScopes,
+                new(
+                    JsonScope: "$.schoolReference",
+                    ScopeKind: ScopeKind.NonCollection,
+                    ImmediateParentJsonScope: "$",
+                    CollectionAncestorsInOrder: [],
+                    SemanticIdentityRelativePathsInOrder: [],
+                    CanonicalScopeRelativeMemberPaths: ["schoolId"]
+                ),
+            ];
+
+            var shaper = BuildShaper(profile, scopes, CalendarIdentityJsonPaths);
+
+            JsonNode requestBody = JsonNode.Parse(
+                """
+                {
+                    "calendarCode": "CAL-4",
+                    "calendarTypeDescriptor": "uri://ed-fi.org/CalendarType#Student Specific",
+                    "schoolReference": { "schoolId": 255901107 },
+                    "schoolYearTypeReference": { "schoolYear": 2029 }
+                }
+                """
+            )!;
+
+            _result = shaper.Shape(requestBody);
+        }
+
+        [Test]
+        public void It_keeps_the_identity_reference_in_the_shaped_body()
+        {
+            _result.WritableRequestBody["schoolReference"]!["schoolId"]!
+                .GetValue<int>()
+                .Should()
+                .Be(255901107);
+        }
+
+        [Test]
+        public void It_reports_the_identity_reference_scope_as_visible()
+        {
+            _result
+                .RequestScopeStates.Should()
+                .ContainSingle(s => s.Address.JsonScope == "$.schoolReference")
+                .Which.Visibility.Should()
+                .Be(ProfileVisibilityKind.VisiblePresent);
         }
     }
 

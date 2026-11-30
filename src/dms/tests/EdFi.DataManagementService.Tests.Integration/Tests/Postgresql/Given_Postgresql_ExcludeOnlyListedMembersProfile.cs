@@ -29,12 +29,30 @@ public sealed class Given_Postgresql_ExcludeOnlyListedMembersProfile : Postgresq
         ExcludeOnlyListedMembersProfileScenario.It_refuses_a_create_and_accepts_an_update_by_post(Harness);
 
     [Test]
+    public Task It_accepts_a_write_that_omits_the_listed_required_collections() =>
+        ExcludeOnlyListedMembersProfileScenario.It_accepts_a_write_that_omits_the_listed_required_collections(
+            Harness
+        );
+
+    [Test]
     public Task It_leaves_out_and_keeps_the_listed_object() =>
         ExcludeOnlyListedMembersProfileScenario.It_leaves_out_and_keeps_the_listed_object(Harness);
 
     [Test]
     public Task It_refuses_to_create_a_resource_whose_listed_object_is_required() =>
         ExcludeOnlyListedMembersProfileScenario.It_refuses_to_create_a_resource_whose_listed_object_is_required(
+            Harness
+        );
+
+    [Test]
+    public Task It_accepts_a_write_that_omits_the_listed_required_object() =>
+        ExcludeOnlyListedMembersProfileScenario.It_accepts_a_write_that_omits_the_listed_required_object(
+            Harness
+        );
+
+    [Test]
+    public Task It_creates_a_resource_whose_listed_object_carries_its_identity() =>
+        ExcludeOnlyListedMembersProfileScenario.It_creates_a_resource_whose_listed_object_carries_its_identity(
             Harness
         );
 

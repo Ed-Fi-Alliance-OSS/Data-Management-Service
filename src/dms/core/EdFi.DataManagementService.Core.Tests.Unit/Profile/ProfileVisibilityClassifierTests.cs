@@ -895,4 +895,80 @@ public abstract class ProfileVisibilityClassifierTests
                 .BeEquivalentTo("entryTypeDescriptor", "calendarReference", "classPeriods");
         }
     }
+
+    [TestFixture]
+    public class Given_ExcludeOnly_Profile_Listing_An_Object_That_Carries_Resource_Identity
+        : ProfileVisibilityClassifierTests
+    {
+        private ProfileVisibilityClassifier _classifier = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            var profile = new ContentTypeDefinition(
+                MemberSelection: MemberSelection.ExcludeOnly,
+                Properties: [],
+                Objects:
+                [
+                    new ObjectRule(
+                        Name: "calendarReference",
+                        MemberSelection: MemberSelection.IncludeAll,
+                        LogicalSchema: null,
+                        Properties: null,
+                        NestedObjects: null,
+                        Collections: null,
+                        Extensions: null
+                    ),
+                ],
+                Collections:
+                [
+                    new CollectionRule(
+                        Name: "classPeriods",
+                        MemberSelection: MemberSelection.IncludeAll,
+                        LogicalSchema: null,
+                        Properties: null,
+                        NestedObjects: null,
+                        NestedCollections: null,
+                        Extensions: null,
+                        ItemFilter: null
+                    ),
+                ],
+                Extensions: []
+            );
+
+            // The identity path makes calendarReference carry resource identity.
+            _classifier = new ProfileVisibilityClassifier(
+                profile,
+                SharedFixtureScopes,
+                ["$.calendarReference.calendarCode", "$.entryDate"]
+            );
+        }
+
+        [Test]
+        public void It_keeps_the_listed_identity_object_visible()
+        {
+            _classifier
+                .ClassifyScope("$.calendarReference", new JsonObject())
+                .Should()
+                .Be(ProfileVisibilityKind.VisiblePresent);
+        }
+
+        [Test]
+        public void It_still_hides_the_listed_collection()
+        {
+            _classifier
+                .ClassifyScope("$.classPeriods[*]", new JsonObject())
+                .Should()
+                .Be(ProfileVisibilityKind.Hidden);
+        }
+
+        [Test]
+        public void It_leaves_the_identity_object_out_of_the_root_creatability_filter()
+        {
+            _classifier
+                .GetCreatabilityMemberFilter("$")
+                .ExplicitNames.Should()
+                .BeEquivalentTo("classPeriods");
+        }
+    }
 }

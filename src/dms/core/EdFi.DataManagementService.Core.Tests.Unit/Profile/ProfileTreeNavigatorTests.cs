@@ -605,4 +605,36 @@ public abstract class ProfileTreeNavigatorTests
             node!.Value.MemberSelection.Should().Be(MemberSelection.IncludeOnly);
         }
     }
+
+    [TestFixture]
+    public class Given_ExcludeOnly_Root_Listing_An_Object_That_Carries_Resource_Identity
+        : ProfileTreeNavigatorTests
+    {
+        private ProfileTreeNavigator _navigator = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            _navigator = new ProfileTreeNavigator(
+                BuildExcludeOnlyRootListingChildMembers(),
+                ["$.calendarReference.calendarCode", "$.studentReference.studentUniqueId"]
+            );
+        }
+
+        [Test]
+        public void It_applies_the_listed_identity_object_rule()
+        {
+            ProfileTreeNode? node = _navigator.Navigate("$.calendarReference");
+
+            node.Should().NotBeNull();
+            node!.Value.MemberSelection.Should().Be(MemberSelection.IncludeAll);
+        }
+
+        [TestCase("$.classPeriods[*]")]
+        [TestCase("$._ext.sample")]
+        public void It_still_hides_the_other_listed_members(string jsonScope)
+        {
+            _navigator.Navigate(jsonScope).Should().BeNull();
+        }
+    }
 }

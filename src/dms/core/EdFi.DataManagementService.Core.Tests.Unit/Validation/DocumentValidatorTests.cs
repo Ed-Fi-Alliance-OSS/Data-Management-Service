@@ -10,6 +10,7 @@ using EdFi.DataManagementService.Core.External.Frontend;
 using EdFi.DataManagementService.Core.External.Model;
 using EdFi.DataManagementService.Core.Model;
 using EdFi.DataManagementService.Core.Pipeline;
+using EdFi.DataManagementService.Core.Profile;
 using EdFi.DataManagementService.Core.Validation;
 using FluentAssertions;
 using Json.Schema;
@@ -79,6 +80,366 @@ public class DocumentValidatorTests
         return requestInfo;
     }
 
+    // ---------------------------------------------------------------------------------------------
+    // Writable profiles that exclude required collections and objects in full
+    // ---------------------------------------------------------------------------------------------
+
+    private const string ProfiledSchoolSchema = """
+        {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+                "schoolId": { "type": "integer" },
+                "nameOfInstitution": { "type": "string" },
+                "gradeLevels": {
+                    "type": "array",
+                    "minItems": 1,
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": { "gradeLevelDescriptor": { "type": "string" } },
+                        "required": ["gradeLevelDescriptor"]
+                    }
+                },
+                "contentStandard": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": { "title": { "type": "string" } },
+                    "required": ["title"]
+                },
+                "localEducationAgencyReference": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": { "localEducationAgencyId": { "type": "integer" } },
+                    "required": ["localEducationAgencyId"]
+                },
+                "_ext": {
+                    "type": "object",
+                    "properties": {
+                        "sample": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                                "isExemplary": { "type": "boolean" },
+                                "petPreference": {
+                                    "type": "object",
+                                    "additionalProperties": false,
+                                    "properties": { "minimumWeight": { "type": "integer" } },
+                                    "required": ["minimumWeight"]
+                                }
+                            },
+                            "required": ["isExemplary", "petPreference"]
+                        }
+                    }
+                },
+                "addresses": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "additionalProperties": false,
+                        "properties": {
+                            "addressType": { "type": "string" },
+                            "period": {
+                                "type": "object",
+                                "additionalProperties": false,
+                                "properties": { "beginDate": { "type": "string" } },
+                                "required": ["beginDate"]
+                            }
+                        },
+                        "required": ["addressType", "period"]
+                    }
+                }
+            },
+            "required": [
+                "schoolId",
+                "nameOfInstitution",
+                "gradeLevels",
+                "contentStandard",
+                "localEducationAgencyReference"
+            ]
+        }
+        """;
+
+    private static RequestInfo CreateProfiledRequestInfo(
+        string body,
+        ContentTypeDefinition? writeContentType,
+        RequestMethod method = RequestMethod.POST
+    )
+    {
+        var apiSchema = new ApiSchemaBuilder()
+            .WithStartProject()
+            .WithStartResource("School")
+            .WithIdentityJsonPaths(["$.schoolId", "$.localEducationAgencyReference.localEducationAgencyId"])
+            .WithJsonSchemaForInsert(JsonSchema.FromText(ProfiledSchoolSchema))
+            .WithEndResource()
+            .WithEndProject()
+            .ToApiSchemaDocuments();
+
+        var requestInfo = new RequestInfo(
+            new FrontendRequest(
+                Path: "ed-fi/schools",
+                Body: null,
+                Form: null,
+                Headers: [],
+                QueryParameters: [],
+                TraceId: new TraceId("trace"),
+                RouteQualifiers: []
+            ),
+            method,
+            No.ServiceProvider
+        )
+        {
+            ApiSchemaDocuments = apiSchema,
+            ParsedBody = JsonNode.Parse(body)!,
+            PathComponents = new(
+                ProjectEndpointName: new("ed-fi"),
+                EndpointName: new("schools"),
+                Operation: ResourcePathOperation.Collection.Instance
+            ),
+        };
+        requestInfo.ProjectSchema = requestInfo.ApiSchemaDocuments.FindProjectSchemaForProjectNamespace(
+            new("ed-fi")
+        )!;
+        requestInfo.ResourceSchema = new ResourceSchema(
+            requestInfo.ProjectSchema.FindResourceSchemaNodeByEndpointName(new("schools")) ?? new JsonObject()
+        );
+
+        if (writeContentType is not null)
+        {
+            requestInfo.ProfileContext = new ProfileContext(
+                ProfileName: "Test-Profile",
+                ContentType: ProfileContentType.Write,
+                ResourceProfile: new ResourceProfile("School", null, null, writeContentType),
+                WasExplicitlySpecified: true
+            );
+        }
+
+        return requestInfo;
+    }
+
+    private static ObjectRule IncludeAllObject(string name) =>
+        new(
+            Name: name,
+            MemberSelection: MemberSelection.IncludeAll,
+            LogicalSchema: null,
+            Properties: null,
+            NestedObjects: null,
+            Collections: null,
+            Extensions: null
+        );
+
+    /// <summary>
+    /// ExcludeOnly root listing gradeLevels, contentStandard and the identity-bearing
+    /// localEducationAgencyReference, plus addresses, whose own ExcludeOnly rule lists period.
+    /// </summary>
+    private static ContentTypeDefinition ExcludeOnlyListingRequiredMembers() =>
+        new(
+            MemberSelection: MemberSelection.ExcludeOnly,
+            Properties: [],
+            Objects: [IncludeAllObject("contentStandard"), IncludeAllObject("localEducationAgencyReference")],
+            Collections:
+            [
+                new CollectionRule(
+                    Name: "gradeLevels",
+                    MemberSelection: MemberSelection.IncludeAll,
+                    LogicalSchema: null,
+                    Properties: null,
+                    NestedObjects: null,
+                    NestedCollections: null,
+                    Extensions: null,
+                    ItemFilter: null
+                ),
+            ],
+            Extensions: []
+        );
+
+    private static ContentTypeDefinition IncludeAllRootWithAddressesListingPeriod() =>
+        new(
+            MemberSelection: MemberSelection.IncludeAll,
+            Properties: [],
+            Objects: [],
+            Collections:
+            [
+                new CollectionRule(
+                    Name: "addresses",
+                    MemberSelection: MemberSelection.ExcludeOnly,
+                    LogicalSchema: null,
+                    Properties: null,
+                    NestedObjects: [IncludeAllObject("period")],
+                    NestedCollections: null,
+                    Extensions: null,
+                    ItemFilter: null
+                ),
+            ],
+            Extensions: []
+        );
+
+    [TestFixture]
+    public class Given_An_ExcludeOnly_Profile_Listing_Required_Members
+    {
+        private Dictionary<string, string[]> _profiledErrors = null!;
+        private Dictionary<string, string[]> _unprofiledErrors = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            const string Body = """{ "schoolId": 1 }""";
+            var validator = new DocumentValidator(new CompiledSchemaCache());
+
+            (_, _profiledErrors) = validator.Validate(
+                CreateProfiledRequestInfo(Body, ExcludeOnlyListingRequiredMembers(), RequestMethod.PUT)
+            );
+            (_, _unprofiledErrors) = validator.Validate(
+                CreateProfiledRequestInfo(Body, writeContentType: null, RequestMethod.PUT)
+            );
+        }
+
+        [Test]
+        public void It_accepts_omitting_the_listed_collection_and_object()
+        {
+            _profiledErrors.Keys.Should().NotContain(["$.gradeLevels", "$.contentStandard"]);
+        }
+
+        [Test]
+        public void It_still_requires_the_listed_object_that_carries_resource_identity()
+        {
+            _profiledErrors.Keys.Should().Contain("$.localEducationAgencyReference");
+        }
+
+        [Test]
+        public void It_still_reports_a_missing_member_the_profile_does_not_list()
+        {
+            _profiledErrors.Keys.Should().Contain("$.nameOfInstitution");
+        }
+
+        [Test]
+        public void It_requires_the_listed_members_without_the_profile()
+        {
+            _unprofiledErrors.Keys.Should().Contain(["$.gradeLevels", "$.contentStandard"]);
+        }
+    }
+
+    [TestFixture]
+    public class Given_A_Collection_Rule_Excluding_A_Required_Object_In_Each_Item
+    {
+        private Dictionary<string, string[]> _errors = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            const string Body = """
+                {
+                    "schoolId": 1,
+                    "nameOfInstitution": "School",
+                    "gradeLevels": [{ "gradeLevelDescriptor": "First grade" }],
+                    "contentStandard": { "title": "Standard" },
+                    "localEducationAgencyReference": { "localEducationAgencyId": 2 },
+                    "addresses": [{ "addressType": "Physical" }]
+                }
+                """;
+
+            (_, _errors) = new DocumentValidator(new CompiledSchemaCache()).Validate(
+                CreateProfiledRequestInfo(Body, IncludeAllRootWithAddressesListingPeriod())
+            );
+        }
+
+        [Test]
+        public void It_accepts_an_item_that_omits_the_listed_object()
+        {
+            _errors.Should().BeEmpty();
+        }
+    }
+
+    [TestFixture]
+    public class Given_An_Extension_Rule_Excluding_A_Required_Object
+    {
+        /// <summary>
+        /// IncludeAll root whose rule for the sample extension is ExcludeOnly and lists petPreference.
+        /// </summary>
+        private static ContentTypeDefinition ExtensionRuleListingPetPreference() =>
+            new(
+                MemberSelection: MemberSelection.IncludeAll,
+                Properties: [],
+                Objects: [],
+                Collections: [],
+                Extensions:
+                [
+                    new ExtensionRule(
+                        Name: "sample",
+                        MemberSelection: MemberSelection.ExcludeOnly,
+                        LogicalSchema: null,
+                        Properties: null,
+                        Objects: [IncludeAllObject("petPreference")],
+                        Collections: null
+                    ),
+                ]
+            );
+
+        private Dictionary<string, string[]> _profiledErrors = null!;
+        private Dictionary<string, string[]> _unprofiledErrors = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            const string Body = """
+                {
+                    "schoolId": 1,
+                    "nameOfInstitution": "School",
+                    "gradeLevels": [{ "gradeLevelDescriptor": "First grade" }],
+                    "contentStandard": { "title": "Standard" },
+                    "localEducationAgencyReference": { "localEducationAgencyId": 2 },
+                    "_ext": { "sample": { "isExemplary": true } }
+                }
+                """;
+            var validator = new DocumentValidator(new CompiledSchemaCache());
+
+            (_, _profiledErrors) = validator.Validate(
+                CreateProfiledRequestInfo(Body, ExtensionRuleListingPetPreference())
+            );
+            (_, _unprofiledErrors) = validator.Validate(
+                CreateProfiledRequestInfo(Body, writeContentType: null)
+            );
+        }
+
+        [Test]
+        public void It_accepts_an_extension_that_omits_the_listed_object()
+        {
+            _profiledErrors.Should().BeEmpty();
+        }
+
+        [Test]
+        public void It_requires_the_listed_object_without_the_profile()
+        {
+            _unprofiledErrors.Should().NotBeEmpty();
+        }
+    }
+
+    [TestFixture]
+    public class Given_Writes_Under_Different_Profiles
+    {
+        private CountingCompiledSchemaCache _cache = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            const string Body = """{ "schoolId": 1 }""";
+            _cache = new CountingCompiledSchemaCache();
+            var validator = new DocumentValidator(_cache);
+
+            validator.Validate(CreateProfiledRequestInfo(Body, writeContentType: null));
+            validator.Validate(CreateProfiledRequestInfo(Body, ExcludeOnlyListingRequiredMembers()));
+            validator.Validate(CreateProfiledRequestInfo(Body, ExcludeOnlyListingRequiredMembers()));
+            validator.Validate(CreateProfiledRequestInfo(Body, IncludeAllRootWithAddressesListingPeriod()));
+        }
+
+        [Test]
+        public void It_compiles_one_schema_per_distinct_relaxation()
+        {
+            // The unprofiled schema, then one per profile; a repeated profile reuses its schema.
+            _cache.FactoryInvocationCount.Should().Be(3);
+        }
+    }
+
     private sealed class CountingCompiledSchemaCache : ICompiledSchemaCache
     {
         private readonly CompiledSchemaCache _inner = new();
@@ -90,6 +451,7 @@ public class DocumentValidatorTests
             ProjectName projectName,
             ResourceName resourceName,
             RequestMethod method,
+            string variantKey,
             Func<JsonSchema> schemaFactory
         )
         {
@@ -97,6 +459,7 @@ public class DocumentValidatorTests
                 projectName,
                 resourceName,
                 method,
+                variantKey,
                 () =>
                 {
                     Interlocked.Increment(ref _factoryInvocationCount);

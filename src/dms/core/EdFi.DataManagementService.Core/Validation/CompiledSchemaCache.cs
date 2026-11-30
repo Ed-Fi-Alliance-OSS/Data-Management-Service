@@ -20,10 +20,11 @@ internal sealed class CompiledSchemaCache : ICompiledSchemaCache
         ProjectName projectName,
         ResourceName resourceName,
         RequestMethod method,
+        string variantKey,
         Func<JsonSchema> schemaFactory
     )
     {
-        SchemaCacheKey key = new(projectName.Value, resourceName.Value, method);
+        SchemaCacheKey key = new(projectName.Value, resourceName.Value, method, variantKey);
         return _cache.GetOrAdd(key, _ => schemaFactory());
     }
 
@@ -55,7 +56,12 @@ internal sealed class CompiledSchemaCache : ICompiledSchemaCache
 
     private void AddOrUpdate(ProjectName projectName, ResourceSchema resourceSchema, RequestMethod method)
     {
-        SchemaCacheKey key = new(projectName.Value, resourceSchema.ResourceName.Value, method);
+        SchemaCacheKey key = new(
+            projectName.Value,
+            resourceSchema.ResourceName.Value,
+            method,
+            CompiledSchemaVariant.Base
+        );
         _cache.GetOrAdd(key, _ => CompileSchema(resourceSchema, method));
     }
 
@@ -69,6 +75,7 @@ internal sealed class CompiledSchemaCache : ICompiledSchemaCache
     private readonly record struct SchemaCacheKey(
         string ProjectName,
         string ResourceName,
-        RequestMethod Method
+        RequestMethod Method,
+        string VariantKey
     );
 }

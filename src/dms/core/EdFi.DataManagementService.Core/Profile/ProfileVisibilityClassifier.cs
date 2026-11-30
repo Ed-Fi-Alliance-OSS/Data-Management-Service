@@ -67,15 +67,21 @@ public sealed class ProfileVisibilityClassifier
     /// The compiled scope descriptors for the resource; determines which scopes exist
     /// and their structural relationships.
     /// </param>
+    /// <param name="resourceIdentityJsonPaths">
+    /// The resource's identity JSON paths. An object listed in an ExcludeOnly rule stays visible
+    /// when it carries resource identity (see <see cref="ProfileTreeNavigator"/>). Null or empty
+    /// means no object carries identity.
+    /// </param>
     public ProfileVisibilityClassifier(
         ContentTypeDefinition writeContentType,
-        IReadOnlyList<CompiledScopeDescriptor> scopeCatalog
+        IReadOnlyList<CompiledScopeDescriptor> scopeCatalog,
+        IReadOnlyList<string>? resourceIdentityJsonPaths = null
     )
     {
         ArgumentNullException.ThrowIfNull(writeContentType);
         ArgumentNullException.ThrowIfNull(scopeCatalog);
 
-        var navigator = new ProfileTreeNavigator(writeContentType);
+        var navigator = new ProfileTreeNavigator(writeContentType, resourceIdentityJsonPaths);
 
         _cache = new Dictionary<string, CachedScopeEntry>(scopeCatalog.Count);
         _scopeKinds = new Dictionary<string, ScopeKind>(scopeCatalog.Count);
@@ -86,7 +92,7 @@ public sealed class ProfileVisibilityClassifier
             _scopeKinds[scope.JsonScope] = scope.ScopeKind;
 
             ProfileTreeNode? node = navigator.Navigate(scope.JsonScope);
-            bool isHidden = node == null;
+            bool isHidden = node is null;
 
             CollectionItemFilter? itemFilter = null;
             if (!isHidden && scope.ScopeKind == ScopeKind.Collection)
@@ -251,7 +257,7 @@ public sealed class ProfileVisibilityClassifier
     {
         CachedScopeEntry entry = _cache[jsonScope];
 
-        if (entry.IsHidden || entry.Node == null)
+        if (entry.IsHidden || entry.Node is null)
         {
             return new ScopeMemberFilter(MemberSelection.IncludeAll, new HashSet<string>());
         }
@@ -265,7 +271,8 @@ public sealed class ProfileVisibilityClassifier
     /// <summary>
     /// Returns the member filter that creatability checks required members against. It is
     /// <see cref="GetMemberFilter"/> plus, under ExcludeOnly, the names of the collections and
-    /// objects the rule lists, which the rule excludes in full.
+    /// objects the rule lists, which the rule excludes in full. A listed object that carries
+    /// resource identity stays visible, so its name is not added.
     /// </summary>
     /// <remarks>
     /// The listed names stay out of <see cref="GetMemberFilter"/>: each listed member is its own
@@ -289,7 +296,12 @@ public sealed class ProfileVisibilityClassifier
 
         var excludedNames = new HashSet<string>(filter.ExplicitNames);
         excludedNames.UnionWith(node.CollectionsByName.Keys);
-        excludedNames.UnionWith(node.ObjectsByName.Keys);
+        excludedNames.UnionWith(
+            node.ObjectsByName.Keys.Where(name =>
+                !_cache.TryGetValue($"{jsonScope}.{name}", out CachedScopeEntry? objectEntry)
+                || objectEntry.IsHidden
+            )
+        );
         return filter with { ExplicitNames = excludedNames };
     }
 

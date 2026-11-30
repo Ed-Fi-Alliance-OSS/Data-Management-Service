@@ -221,7 +221,11 @@ internal static class ProfileWritePipeline
         // ------------------------------------------------------------------
         // Step 4: C3 — Request-side visibility and writable request shaping
         // ------------------------------------------------------------------
-        var classifier = new ProfileVisibilityClassifier(writeContentType, scopeCatalog);
+        var classifier = new ProfileVisibilityClassifier(
+            writeContentType,
+            scopeCatalog,
+            resourceIdentityJsonPaths
+        );
         var addressEngine = new AddressDerivationEngine(scopeCatalog);
         var shaper = new WritableRequestShaper(
             classifier,

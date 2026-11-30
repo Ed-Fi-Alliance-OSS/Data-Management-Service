@@ -91,9 +91,51 @@ public readonly record struct ProfileTreeNode(
 /// Calling Navigate with "$" returns the root node directly from the ContentTypeDefinition
 /// without consuming any segment-level rules.
 /// </para>
+/// <para>
+/// One exception applies to ExcludeOnly: a listed <c>&lt;Object&gt;</c> that carries resource
+/// identity, such as <c>schoolReference</c> on StudentSchoolAssociation, stays visible and its own
+/// rule applies, because a write cannot omit the resource's identity. Identity paths are
+/// root-anchored and contain no collections, so only objects can carry identity.
+/// </para>
 /// </remarks>
-public sealed class ProfileTreeNavigator(ContentTypeDefinition writeContentType)
+/// <param name="writeContentType">The content type whose rules are navigated.</param>
+/// <param name="resourceIdentityJsonPaths">
+/// The resource's identity JSON paths, such as <c>$.schoolReference.schoolId</c>. Every object
+/// scope that is a strict ancestor of one of them carries resource identity. Null or empty means
+/// no object carries identity.
+/// </param>
+public sealed class ProfileTreeNavigator(
+    ContentTypeDefinition writeContentType,
+    IReadOnlyList<string>? resourceIdentityJsonPaths = null
+)
 {
+    private readonly HashSet<string> _identityBearingScopes = BuildIdentityBearingScopes(
+        resourceIdentityJsonPaths
+    );
+
+    private static HashSet<string> BuildIdentityBearingScopes(IReadOnlyList<string>? identityJsonPaths)
+    {
+        var scopes = new HashSet<string>(StringComparer.Ordinal);
+        if (identityJsonPaths is null)
+        {
+            return scopes;
+        }
+
+        foreach (string identityPath in identityJsonPaths)
+        {
+            for (
+                int dot = identityPath.LastIndexOf('.');
+                dot > 1;
+                dot = identityPath.LastIndexOf('.', dot - 1)
+            )
+            {
+                scopes.Add(identityPath[..dot]);
+            }
+        }
+
+        return scopes;
+    }
+
     /// <summary>
     /// Navigates the profile tree to the node corresponding to the given
     /// compiled <paramref name="jsonScope"/> path.
@@ -120,7 +162,7 @@ public sealed class ProfileTreeNavigator(ContentTypeDefinition writeContentType)
         return Navigate(ProfileTreeNode.From(writeContentType), segments, startIndex);
     }
 
-    private static ProfileTreeNode? Navigate(ProfileTreeNode node, string[] segments, int index)
+    private ProfileTreeNode? Navigate(ProfileTreeNode node, string[] segments, int index)
     {
         if (index >= segments.Length)
         {
@@ -150,7 +192,7 @@ public sealed class ProfileTreeNavigator(ContentTypeDefinition writeContentType)
         return NavigateObject(node, segment, segments, index + 1);
     }
 
-    private static ProfileTreeNode? NavigateCollection(
+    private ProfileTreeNode? NavigateCollection(
         ProfileTreeNode node,
         string name,
         string[] segments,
@@ -175,7 +217,7 @@ public sealed class ProfileTreeNavigator(ContentTypeDefinition writeContentType)
         };
     }
 
-    private static ProfileTreeNode? NavigateObject(
+    private ProfileTreeNode? NavigateObject(
         ProfileTreeNode node,
         string name,
         string[] segments,
@@ -188,8 +230,8 @@ public sealed class ProfileTreeNavigator(ContentTypeDefinition writeContentType)
                 ? Navigate(ProfileTreeNode.From(rule), segments, nextIndex)
                 : null,
 
-            MemberSelection.ExcludeOnly => node.ObjectsByName.ContainsKey(name)
-                ? null
+            MemberSelection.ExcludeOnly => node.ObjectsByName.TryGetValue(name, out ObjectRule? exRule)
+                ? NavigateExcludeOnlyListedObject(exRule, segments, nextIndex)
                 : Navigate(ProfileTreeNode.IncludeAllDefault(), segments, nextIndex),
 
             MemberSelection.IncludeAll => node.ObjectsByName.TryGetValue(name, out ObjectRule? iaRule)
@@ -200,14 +242,30 @@ public sealed class ProfileTreeNavigator(ContentTypeDefinition writeContentType)
         };
     }
 
-    private static ProfileTreeNode? NavigateExtension(
+    /// <summary>
+    /// An ExcludeOnly rule excludes an object it lists, unless the object carries resource
+    /// identity: then its own rule applies.
+    /// </summary>
+    private ProfileTreeNode? NavigateExcludeOnlyListedObject(
+        ObjectRule listedRule,
+        string[] segments,
+        int nextIndex
+    )
+    {
+        string objectScope = string.Join('.', segments, 0, nextIndex);
+        return _identityBearingScopes.Contains(objectScope)
+            ? Navigate(ProfileTreeNode.From(listedRule), segments, nextIndex)
+            : null;
+    }
+
+    private ProfileTreeNode? NavigateExtension(
         ProfileTreeNode node,
         string extensionName,
         string[] segments,
         int nextIndex
     )
     {
-        if (node.ExtensionsByName == null)
+        if (node.ExtensionsByName is null)
         {
             return node.MemberSelection == MemberSelection.IncludeOnly
                 ? null

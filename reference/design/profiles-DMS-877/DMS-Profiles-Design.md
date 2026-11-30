@@ -355,10 +355,18 @@ public static class ProfileResponseFilter
         // Filter top-level properties
         FilterProperties(result, readContent.Properties, readContent.MemberSelection);
 
-        // Filter collections
+        // Filter collections. The parent's mode decides whether a listed collection is
+        // visible (7.2): under ExcludeOnly it is excluded in full, so its own rule never applies.
         foreach (var collectionRule in readContent.Collections)
         {
-            FilterCollection(result, collectionRule);
+            if (readContent.MemberSelection == MemberSelection.ExcludeOnly)
+            {
+                result.AsObject().Remove(collectionRule.Name);
+            }
+            else
+            {
+                FilterCollection(result, collectionRule);
+            }
         }
 
         return result;
@@ -501,7 +509,10 @@ profile's WriteContentType excludes:
 
 A collection or embedded object listed in an `ExcludeOnly` rule counts as
 excluded, whatever the `memberSelection` of its own element (7.2, 7.4).
-Extensions are not considered (7.5).
+Extensions are not considered (7.5). A request may omit such a member even when
+the resource requires it: schema validation does not require it, so a POST that
+creates the resource reaches this check and returns `data-policy-enforced`, not
+`data-validation-failed`.
 
 **Note:** Update (PUT) behavior is different, and so is a POST that updates an
 existing resource. Updates are allowed as long as
@@ -680,8 +691,9 @@ the `memberSelection` of the parent rule that lists it, as in the ODS/API:
 - Under an `ExcludeOnly` parent, the collection is excluded in full, whatever
   its own `memberSelection`, item filter or child elements. A GET leaves it
   out, a PUT or a POST that updates keeps it as stored whatever the request
-  sends for it, and a POST that creates a resource is refused with
-  `data-policy-enforced` when the collection is required (see 6.2.1).
+  sends for it, or when the request omits it, and a POST that creates a
+  resource is refused with `data-policy-enforced` when the collection is
+  required (see 6.2.1).
 
 On a visible collection, the collection's own `memberSelection` applies:
 
@@ -893,10 +905,13 @@ As with collections (7.2), the parent rule decides whether an `<Object>`
 element includes or excludes the object. Under an `ExcludeOnly` parent, a
 listed object is excluded in full, whatever its own `memberSelection` and child
 elements: a GET leaves it out, a PUT or a POST that updates keeps it as stored,
-including any reference inside it, and a POST that creates a resource is
-refused with `data-policy-enforced` when the object is required. Under an
-`IncludeOnly` or `IncludeAll` parent, the object is visible and its own mode
-filters its members:
+including any reference inside it, even when the request omits it, and a POST
+that creates a resource is refused with `data-policy-enforced` when the object
+is required. One exception applies: an object that carries the resource's
+identity, such as `schoolReference` on a StudentSchoolAssociation, stays
+visible and its own rule applies, because a write cannot omit the resource's
+identity. Under an `IncludeOnly` or `IncludeAll` parent, the object is visible
+and its own mode filters its members:
 
 | Mode | Behavior |
 |------|----------|
