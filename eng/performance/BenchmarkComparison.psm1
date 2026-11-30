@@ -375,22 +375,26 @@ function Wait-BenchmarkCollectorTrailingSample {
 function Get-BenchmarkStorageMountType {
     <#
     .SYNOPSIS
-        The mount type backing the database data path: tmpfs if any tmpfs covers it, otherwise
-        the type of the deepest mount at or above it, or 'container' when none does.
+        The storage backing the whole database data directory: the type of the deepest mount at
+        or above the data path ('container' when none is), provided every mount below the path
+        has that same type; otherwise 'mixed'. HostConfig.Tmpfs entries count as tmpfs mounts.
+        A nested mount (pg_wal on another volume, or data on a volume under a bind mount) never
+        decides the type, so files outside the contract cannot pass as one volume.
     #>
-    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'False positive: DataPath is consumed inside the $covers scriptblock.')]
     param($Mounts, $Tmpfs, [Parameter(Mandatory)][string] $DataPath)
-    $covers = { param([string] $destination) $DataPath -eq $destination -or $DataPath.StartsWith($destination.TrimEnd('/') + '/') -or $destination.StartsWith($DataPath.TrimEnd('/') + '/') }
-    if ($null -ne $Tmpfs) {
-        foreach ($name in $Tmpfs.PSObject.Properties.Name) {
-            if (& $covers $name) { return 'tmpfs' }
-        }
+    $all = [Collections.Generic.List[object]]::new()
+    foreach ($mount in @($Mounts)) {
+        if ($null -ne $mount) { $all.Add([pscustomobject]@{ Type = $mount.Type; Destination = $mount.Destination.TrimEnd('/') }) }
     }
-    $matching = @(@($Mounts) | Where-Object { $null -ne $_ -and (& $covers $_.Destination) } |
-            Sort-Object { $_.Destination.Length } -Descending)
-    if ($matching.Count -eq 0) { return 'container' }
-    if (@($matching | Where-Object Type -EQ 'tmpfs').Count -gt 0) { return 'tmpfs' }
-    return $matching[0].Type
+    if ($null -ne $Tmpfs) {
+        foreach ($name in $Tmpfs.PSObject.Properties.Name) { $all.Add([pscustomobject]@{ Type = 'tmpfs'; Destination = $name.TrimEnd('/') }) }
+    }
+    $path = $DataPath.TrimEnd('/')
+    $base = @($all | Where-Object { $path -eq $_.Destination -or $path.StartsWith($_.Destination + '/') } |
+            Sort-Object { $_.Destination.Length } -Descending | Select-Object -First 1)
+    $type = $base.Count -gt 0 ? $base[0].Type : 'container'
+    $nested = @($all | Where-Object { $_.Destination.StartsWith($path + '/') -and $_.Type -ne $type })
+    return $nested.Count -gt 0 ? 'mixed' : $type
 }
 
 function Get-BenchmarkDatabaseCpuLimit {

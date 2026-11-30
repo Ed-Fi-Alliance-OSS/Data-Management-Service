@@ -624,6 +624,32 @@ Describe 'Get-BenchmarkStorageMountType' {
         $mounts = '[{"Type":"volume","Destination":"/backups"}]' | ConvertFrom-Json
         Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $null -DataPath '/var/opt/mssql' | Should -Be 'container'
     }
+
+    It 'Given a bind mount at the data path with a named volume nested inside it' {
+        $mounts = '[{"Type":"bind","Destination":"/pgdata"},{"Type":"volume","Destination":"/pgdata/pg_wal"}]' | ConvertFrom-Json
+        Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $null -DataPath '/pgdata' | Should -Be 'mixed'
+    }
+
+    It 'Given only a named volume nested inside the data path' {
+        $mounts = '[{"Type":"volume","Destination":"/pgdata/pg_wal"}]' | ConvertFrom-Json
+        Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $null -DataPath '/pgdata' | Should -Be 'mixed'
+    }
+
+    It 'Given a tmpfs nested inside a volume-backed data path' {
+        $mounts = '[{"Type":"volume","Destination":"/var/lib/postgresql"}]' | ConvertFrom-Json
+        $tmpfs = '{"/var/lib/postgresql/18/docker/pg_stat_tmp":""}' | ConvertFrom-Json
+        Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $tmpfs -DataPath '/var/lib/postgresql/18/docker' | Should -Be 'mixed'
+    }
+
+    It 'Given a named volume above the data path and another nested inside it' {
+        $mounts = '[{"Type":"volume","Destination":"/var/opt/mssql"},{"Type":"volume","Destination":"/var/opt/mssql/backup/"}]' | ConvertFrom-Json
+        Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $null -DataPath '/var/opt/mssql' | Should -Be 'volume'
+    }
+
+    It 'Given a sibling path that only shares the data path as a prefix' {
+        $mounts = '[{"Type":"volume","Destination":"/var/opt/mssql"},{"Type":"bind","Destination":"/var/opt/mssql-extra"}]' | ConvertFrom-Json
+        Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $null -DataPath '/var/opt/mssql' | Should -Be 'volume'
+    }
 }
 
 Describe 'Get-BenchmarkDatabaseCpuLimit' {
