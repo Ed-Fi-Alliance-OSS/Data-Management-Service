@@ -182,17 +182,31 @@ public sealed class PerfBenchmarkReadObserver : IPerfReadObserver
             if (mismatch is not null)
             {
                 throw new PerfObservationException(
-                    $"{at}: item {index} {mismatch} is missing or differs from the student's fixture document."
+                    $"{at}: item {index} {mismatch} is missing, unexpected or differs from the student's fixture document."
                 );
             }
         }
     }
 
     /// <summary>
-    /// The path of the first expected value that <paramref name="actual" /> lacks or holds
-    /// differently, or null when it contains all of <paramref name="expected" />.
+    /// The members DMS adds to every document it serves, and the only ones a served document
+    /// may hold beyond its expected document, at the root only.
     /// </summary>
-    private static string? FirstMismatch(JsonNode? expected, JsonNode? actual, string path)
+    public static readonly IReadOnlySet<string> ServerMembers = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "id",
+        "_etag",
+        "_lastModifiedDate",
+    };
+
+    /// <summary>
+    /// The path of the first place where <paramref name="actual" /> differs from
+    /// <paramref name="expected" />, or null when they are equal: every member at every depth,
+    /// no member the expected document lacks except <see cref="ServerMembers" /> at the root,
+    /// arrays equal in length and order, leaves by value. The read check applies it to every
+    /// page item and the write check to every written document.
+    /// </summary>
+    public static string? FirstMismatch(JsonNode? expected, JsonNode? actual, string path)
     {
         switch (expected)
         {
@@ -213,6 +227,15 @@ public sealed class PerfBenchmarkReadObserver : IPerfReadObserver
                     if (FirstMismatch(expectedValue, actualValue, member) is string mismatch)
                     {
                         return mismatch;
+                    }
+                }
+
+                foreach ((string name, JsonNode? _) in actualObject)
+                {
+                    bool serverMember = path.Length == 0 && ServerMembers.Contains(name);
+                    if (!expectedObject.ContainsKey(name) && !serverMember)
+                    {
+                        return path.Length == 0 ? name : $"{path}.{name}";
                     }
                 }
 

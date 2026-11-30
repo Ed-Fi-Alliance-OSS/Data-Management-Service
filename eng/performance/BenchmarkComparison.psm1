@@ -84,8 +84,9 @@ function Invoke-BenchmarkDotnet {
 function Copy-HarnessOverlay {
     <#
     .SYNOPSIS
-        Replaces the worktree's harness directory with the source one, so stale files from a
-        reused worktree cannot survive. The target must sit inside the worktree.
+        Replaces the harness directory of a worktree this invocation just created with the
+        source one. Nothing else ever reaches it: worktrees are never reused, so no local edit
+        can be lost. The target must sit inside the worktree.
     #>
     param([Parameter(Mandatory)][string] $SourceRoot, [Parameter(Mandatory)][string] $Worktree)
     $relative = $script:OverlayPrefix -replace '/', [IO.Path]::DirectorySeparatorChar
@@ -439,54 +440,61 @@ function Get-BenchmarkStorageMountType {
 function Get-BenchmarkStoragePath {
     <#
     .SYNOPSIS
-        Every path the database server stores files in, read inside the running container, so
-        files kept outside the data directory are classified too. PostgreSQL: the data
-        directory plus the real targets of pg_wal and each tablespace link (POSTGRES_INITDB_WALDIR
-        or initdb --waldir move the WAL). SQL Server: /var/opt/mssql plus every file in
-        sys.master_files and the default data and log paths new databases get (MSSQL_DATA_DIR,
-        MSSQL_LOG_DIR or mssql.conf move them), read with the image's sqlcmd using the
-        connection string's SQL login. The password reaches docker exec only through the
-        environment, never the command line, and the output width is set to sqlcmd's maximum so
-        no path wraps. Every non-blank output line must be an absolute path: anything else (an
-        error, a wrapped fragment) throws, as does a failed or empty read, so an unknown layout
-        never passes.
+        Every path the database server stores files in, as the running server reports it,
+        never as the container's configuration suggests, so files kept outside the configured
+        directory are classified too. PostgreSQL: the server's data_directory (SHOW, so -D or
+        data_directory elsewhere counts) plus the real targets of its pg_wal and each
+        tablespace link (POSTGRES_INITDB_WALDIR or initdb --waldir move the WAL), read with the
+        image's psql; each must resolve to an existing directory, or the read fails (exit 4)
+        rather than return an incomplete list. Only an empty pg_tblspc is skipped. SQL Server: /var/opt/mssql plus every file in sys.master_files and the
+        default data and log paths new databases get (MSSQL_DATA_DIR, MSSQL_LOG_DIR or
+        mssql.conf move them), read with the image's sqlcmd at its maximum output width so no
+        path wraps. Both use the connection string's login inside the container; the password
+        reaches docker exec only through the environment, never the command line. Every
+        non-blank output line must be an absolute path: anything else (an error, a wrapped
+        fragment) throws, as does a failed or empty read, so an unknown layout never passes.
     #>
     param(
         [Parameter(Mandatory)][string] $ContainerName,
-        [Parameter(Mandatory)][string] $DataPath,
-        [string] $MssqlConnectionString
+        [Parameter(Mandatory)][string] $ConnectionString,
+        [switch] $Mssql
     )
-    if (-not $MssqlConnectionString) {
-        $result = Invoke-BenchmarkDocker -ArgumentList @('exec', $ContainerName, 'sh', '-c',
-            'for p in "$1/pg_wal" "$1"/pg_tblspc/*; do if [ -e "$p" ]; then readlink -f "$p"; fi; done', 'sh', $DataPath)
+    $builder = [System.Data.Common.DbConnectionStringBuilder]::new()
+    $builder.PSBase.ConnectionString = $ConnectionString
+    $user = @('user id', 'username', 'user name', 'userid', 'uid', 'user') | Where-Object { $builder.ContainsKey($_) } |
+        ForEach-Object { [string]$builder[$_] } | Select-Object -First 1
+    $password = @('password', 'pwd', 'psw') | Where-Object { $builder.ContainsKey($_) } | ForEach-Object { [string]$builder[$_] } | Select-Object -First 1
+    if (-not $user -or -not $password) {
+        throw "The connection string needs a login (user and password) to read where '$ContainerName' stores its database files."
     }
-    else {
-        $builder = [System.Data.Common.DbConnectionStringBuilder]::new()
-        $builder.PSBase.ConnectionString = $MssqlConnectionString
-        $user = @('user id', 'uid', 'user') | Where-Object { $builder.ContainsKey($_) } | ForEach-Object { [string]$builder[$_] } | Select-Object -First 1
-        $password = @('password', 'pwd') | Where-Object { $builder.ContainsKey($_) } | ForEach-Object { [string]$builder[$_] } | Select-Object -First 1
-        if (-not $user -or -not $password) {
-            throw "The SQL Server connection string needs a SQL login (User Id and Password) to read where '$ContainerName' stores its database files."
-        }
+    if ($Mssql) {
+        $variable = 'SQLCMDPASSWORD'
         $query = "SET NOCOUNT ON; SELECT physical_name FROM sys.master_files UNION " +
         "SELECT CAST(SERVERPROPERTY('InstanceDefaultDataPath') AS nvarchar(4000)) UNION " +
         "SELECT CAST(SERVERPROPERTY('InstanceDefaultLogPath') AS nvarchar(4000))"
-        $saved = [Environment]::GetEnvironmentVariable('SQLCMDPASSWORD')
-        [Environment]::SetEnvironmentVariable('SQLCMDPASSWORD', $password)
-        try {
-            $result = Invoke-BenchmarkDocker -ArgumentList @('exec', '-e', 'SQLCMDPASSWORD', $ContainerName,
-                '/opt/mssql-tools18/bin/sqlcmd', '-C', '-S', 'localhost', '-U', $user, '-b', '-h', '-1', '-W', '-w', '65535', '-Q', $query)
-        }
-        finally {
-            [Environment]::SetEnvironmentVariable('SQLCMDPASSWORD', $saved)
-        }
+        $command = @('/opt/mssql-tools18/bin/sqlcmd', '-C', '-S', 'localhost', '-U', $user, '-b', '-h', '-1', '-W', '-w', '65535', '-Q', $query)
+    }
+    else {
+        $variable = 'PGPASSWORD'
+        $script = 'd=$(psql -h 127.0.0.1 -p 5432 -U "$1" -d postgres -XAtq -c "SHOW data_directory") && [ -n "$d" ] || exit 3; ' +
+        'for p in "$d" "$d/pg_wal" "$d"/pg_tblspc/*; do if [ "$p" = "$d/pg_tblspc/*" ]; then continue; fi; ' +
+        'r=$(readlink -f "$p") && [ -d "$r" ] || exit 4; echo "$r"; done'
+        $command = @('sh', '-c', $script, 'sh', $user)
+    }
+    $saved = [Environment]::GetEnvironmentVariable($variable)
+    [Environment]::SetEnvironmentVariable($variable, $password)
+    try {
+        $result = Invoke-BenchmarkDocker -ArgumentList (@('exec', '-e', $variable, $ContainerName) + $command)
+    }
+    finally {
+        [Environment]::SetEnvironmentVariable($variable, $saved)
     }
     $lines = @($result.Output | ForEach-Object { $_.Trim() } | Where-Object { $_ })
     $paths = @($lines | Where-Object { $_.StartsWith('/') })
     if ($result.ExitCode -ne 0 -or $paths.Count -eq 0 -or $paths.Count -ne $lines.Count) {
         throw "Cannot read where '$ContainerName' stores its database files (docker exec exit code $($result.ExitCode)); the storage check needs every path, one absolute path per line."
     }
-    return @($DataPath) + $paths
+    return $Mssql ? (@('/var/opt/mssql') + $paths) : $paths
 }
 
 function Get-BenchmarkDatabaseCpuLimit {
@@ -611,7 +619,10 @@ function Get-BenchmarkProfileFactor {
 function Assert-BenchmarkPurpose {
     <#
     .SYNOPSIS
-        The purpose rules. Throws with the first violated rule.
+        The purpose rules. Throws with the first violated rule. Thresholds are calibrated for the
+        median of the profile's comparison.pairs, so no run uses fewer pairs, except -Smoke
+        rehearsals of the non-qualification purposes (never evidence); Repeatability and
+        Detection need at least max(5, comparison.pairs).
     #>
     param(
         [Parameter(Mandatory)][string] $Purpose,
@@ -619,7 +630,9 @@ function Assert-BenchmarkPurpose {
         [Parameter(Mandatory)][string] $CandidateCommit,
         [Parameter(Mandatory)][string] $ApprovedReferenceCommit,
         [Parameter(Mandatory)][int] $Pairs,
-        [bool] $InjectionGiven
+        [Parameter(Mandatory)][int] $ProfilePairs,
+        [bool] $InjectionGiven,
+        [bool] $Smoke
     )
     if ($Purpose -ne 'Candidate' -and ($BaselineCommit -ne $ApprovedReferenceCommit -or $CandidateCommit -ne $ApprovedReferenceCommit)) {
         throw "Purpose $Purpose requires baseline = candidate = the approved reference $ApprovedReferenceCommit."
@@ -630,8 +643,11 @@ function Assert-BenchmarkPurpose {
     if ($Purpose -in @('Detection', 'BoundaryProbe') -and $InjectionGiven) {
         throw "Purpose $Purpose takes its factors from the profile; remove -InjectSlowdown."
     }
-    if ($Purpose -in @('Repeatability', 'Detection') -and $Pairs -lt $script:MinimumQualificationPairs) {
-        throw "Purpose $Purpose needs at least $($script:MinimumQualificationPairs) pairs; got $Pairs."
+    $minimum = $Purpose -in @('Repeatability', 'Detection') `
+        ? [Math]::Max($script:MinimumQualificationPairs, $ProfilePairs) `
+        : ($Smoke ? 1 : $ProfilePairs)
+    if ($Pairs -lt $minimum) {
+        throw "Purpose $Purpose needs at least $minimum pairs (the thresholds are calibrated for the median of $ProfilePairs); got $Pairs."
     }
     if ($Purpose -eq 'Sizing' -and -not $InjectionGiven) {
         throw 'Purpose Sizing requires -InjectSlowdown.'
@@ -882,6 +898,22 @@ function Invoke-BenchmarkSide {
     }
 }
 
+function Remove-BenchmarkWorktree {
+    <#
+    .SYNOPSIS
+        Removes the worktrees this invocation created, after the report or a failure. A failed
+        removal is reported, never thrown: the outcome is already decided.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Internal helper invoked non-interactively; it removes only the worktrees this invocation created.')]
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '', Justification = 'Benchmark tooling intentionally tells the operator on the console how to remove a worktree it could not.')]
+    param([Parameter(Mandatory)][string] $SourceRoot, [string[]] $Path = @())
+    foreach ($worktree in $Path) {
+        if ((Invoke-BenchmarkGit -Repository $SourceRoot -ArgumentList @('worktree', 'remove', '--force', $worktree)).ExitCode -ne 0) {
+            Write-Host "Could not remove the worktree '$worktree'; remove it with: git worktree remove --force $worktree"
+        }
+    }
+}
+
 function Initialize-BenchmarkComparison {
     <#
     .SYNOPSIS
@@ -910,7 +942,8 @@ function Initialize-BenchmarkComparison {
     $pairs = $o.Pairs -gt 0 ? $o.Pairs : [int]$benchmarkProfile.comparison.pairs
     $injectionGiven = -not [string]::IsNullOrWhiteSpace($o.InjectSlowdown)
     Assert-BenchmarkPurpose -Purpose $o.Purpose -BaselineCommit $baseline -CandidateCommit $candidate `
-        -ApprovedReferenceCommit $benchmarkProfile.approvedReferenceCommit -Pairs $pairs -InjectionGiven $injectionGiven
+        -ApprovedReferenceCommit $benchmarkProfile.approvedReferenceCommit -Pairs $pairs -ProfilePairs ([int]$benchmarkProfile.comparison.pairs) `
+        -InjectionGiven $injectionGiven -Smoke ([bool]$o.Smoke)
     $injection = $o.Purpose -in @('Detection', 'BoundaryProbe') `
         ? (Get-BenchmarkProfileFactor -BenchmarkProfile $benchmarkProfile -Provider $o.Provider -Purpose $o.Purpose -Smoke:$o.Smoke) `
         : (ConvertFrom-BenchmarkInjection -Text $o.InjectSlowdown)
@@ -930,14 +963,19 @@ function Initialize-BenchmarkComparison {
         }
     }
 
+    # A fresh worktree per invocation and commit, never reused, so the wrapper deletes only
+    # what this invocation created; the caller removes them when the run ends.
+    $runId = 'run-' + [guid]::NewGuid().ToString('N')
     $worktrees = @{}
     foreach ($commit in @($baseline, $candidate) | Select-Object -Unique) {
-        $worktree = Join-Path $o.WorktreeRoot $commit.Substring(0, 12)
-        if (-not (Test-Path -LiteralPath $worktree)) {
-            if ((Invoke-BenchmarkGit -Repository $o.SourceRoot -ArgumentList @('worktree', 'add', '--detach', $worktree, $commit)).ExitCode -ne 0) {
-                throw "Cannot create the worktree '$worktree' at $commit."
-            }
+        $worktree = Join-Path $o.WorktreeRoot ('{0}-{1}' -f $runId.Substring(4, 8), $commit.Substring(0, 12))
+        if (Test-Path -LiteralPath $worktree) {
+            throw "The worktree path '$worktree' already exists; the wrapper never reuses a worktree."
         }
+        if ((Invoke-BenchmarkGit -Repository $o.SourceRoot -ArgumentList @('worktree', 'add', '--detach', $worktree, $commit)).ExitCode -ne 0) {
+            throw "Cannot create the worktree '$worktree' at $commit."
+        }
+        $o.CreatedWorktrees.Add($worktree)
         $head = ((Invoke-BenchmarkGit -Repository $worktree -ArgumentList @('rev-parse', 'HEAD')).Output -join '').Trim()
         if ($head -ne $commit) {
             throw "The worktree '$worktree' is at '$head', not $commit."
@@ -964,13 +1002,7 @@ function Initialize-BenchmarkComparison {
     $pinned = $mssql `
         ? (ConvertTo-MssqlEndpointPinnedConnectionString -ConnectionString $template -EndpointHost $endpoint.Host -EndpointPort $endpoint.Port) `
         : (ConvertTo-PostgresEndpointPinnedConnectionString -ConnectionString $template -EndpointHost $endpoint.Host -EndpointPort $endpoint.Port)
-    $dataPath = '/var/opt/mssql'
-    if (-not $mssql) {
-        $envLines = (Invoke-BenchmarkDocker -ArgumentList @('inspect', $container, '--format', '{{range .Config.Env}}{{println .}}{{end}}')).Output
-        $pgData = @($envLines | Where-Object { $_ -like 'PGDATA=*' }) | Select-Object -First 1
-        $dataPath = $pgData ? $pgData.Substring(7) : '/var/lib/postgresql/data'
-    }
-    $storagePath = Get-BenchmarkStoragePath -ContainerName $container -DataPath $dataPath -MssqlConnectionString ($mssql ? $template : '')
+    $storagePath = Get-BenchmarkStoragePath -ContainerName $container -ConnectionString $template -Mssql:$mssql
 
     $order = [Collections.Generic.List[object]]::new()
     for ($pair = 1; $pair -le $pairs; $pair++) {
@@ -978,7 +1010,6 @@ function Initialize-BenchmarkComparison {
         $order.Add([ordered]@{ pair = $pair; role = $roles[0]; position = 1 })
         $order.Add([ordered]@{ pair = $pair; role = $roles[1]; position = 2 })
     }
-    $runId = 'run-' + [guid]::NewGuid().ToString('N')
     $plan = [ordered]@{
         schemaVersion   = 'benchmark-run-plan 1.0.0'
         runId           = $runId
@@ -1068,6 +1099,7 @@ function Invoke-BenchmarkComparison {
         Purpose = $Purpose; InjectSlowdown = $InjectSlowdown; PostgresContainerName = $PostgresContainerName
         MssqlContainerName = $MssqlContainerName; ExpectedPostgresDigest = $ExpectedPostgresDigest
         ExpectedMssqlDigest = $ExpectedMssqlDigest; StorageNote = $StorageNote; SourceRoot = $SourceRoot
+        CreatedWorktrees = [Collections.Generic.List[string]]::new()
     }
 
     $lock = $null
@@ -1115,6 +1147,7 @@ function Invoke-BenchmarkComparison {
         return & $outcome $exitCode
     }
     finally {
+        Remove-BenchmarkWorktree -SourceRoot $SourceRoot -Path $options.CreatedWorktrees
         if ($null -ne $lock) { $lock.Dispose() }
     }
 }

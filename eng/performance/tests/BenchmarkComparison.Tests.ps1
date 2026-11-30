@@ -75,6 +75,9 @@ Describe 'Invoke-BenchmarkComparison' {
         # thresholds, no factors, no fingerprints) and set what each one needs, so they don't
         # depend on the calibrated values the committed profile carries.
         $script:BenchmarkProfile.profileVersion = '0.3.0'
+        # The orchestration cases run a few mocked pairs; the pair floor has its own cases,
+        # which set the calibrated count back.
+        $script:BenchmarkProfile.comparison.pairs = 1
         foreach ($profileProvider in 'postgresql', 'mssql') {
             $thresholds = $script:BenchmarkProfile.comparison.p50Thresholds.$profileProvider
             foreach ($profileScenario in @($thresholds.PSObject.Properties.Name)) { $thresholds.$profileScenario = 0.10 }
@@ -94,6 +97,9 @@ Describe 'Invoke-BenchmarkComparison' {
         $script:ComparisonExit = 0
         $script:ImageDigest = $script:Digest
         $script:StorageExecExit = 0
+        $script:AddedWorktrees = [Collections.Generic.List[string]]::new()
+        $script:RemovedWorktrees = [Collections.Generic.List[string]]::new()
+        $script:WorktreeRemoveExit = 0
         $script:CollectorReady = $true
         $script:SampleCalls = 0
         $script:SideExitAt = $null
@@ -129,6 +135,11 @@ Describe 'Invoke-BenchmarkComparison' {
                 }
                 'merge-base' { return & $result ($ArgumentList[3] -in $script:PreFloor ? 1 : 0) @() }
                 'worktree' {
+                    if ($ArgumentList[1] -eq 'remove') {
+                        $script:RemovedWorktrees.Add($ArgumentList[3])
+                        return & $result $script:WorktreeRemoveExit @()
+                    }
+                    $script:AddedWorktrees.Add($ArgumentList[3])
                     New-Item -ItemType Directory -Force -Path $ArgumentList[3] | Out-Null
                     return & $result 0 @()
                 }
@@ -145,7 +156,6 @@ Describe 'Invoke-BenchmarkComparison' {
                 '{{.Image}}' { 'sha256:' + ('e' * 64) }
                 '{{index .RepoDigests 0}}' { "postgres@$($script:ImageDigest)" }
                 '{{json .NetworkSettings.Ports}}' { '{"5432/tcp":[{"HostIp":"0.0.0.0","HostPort":"5432"}],"1433/tcp":[{"HostIp":"127.0.0.1","HostPort":"1433"}]}' }
-                '*Config.Env*' { 'PGDATA=/var/lib/postgresql/data' }
                 default { '' }
             }
             [pscustomobject]@{ ExitCode = 0; Output = @($output) }
@@ -288,6 +298,42 @@ Describe 'Invoke-BenchmarkComparison' {
             $script:DotnetCalls | Should -BeNullOrEmpty
         }
 
+        It 'Given <Purpose> with fewer pairs than the thresholds are calibrated for (Smoke <Smoke>)' -ForEach @(
+            @{ Purpose = 'Candidate'; Smoke = $false }
+            @{ Purpose = 'Calibration'; Smoke = $false }
+            @{ Purpose = 'Sizing'; Smoke = $false }
+            @{ Purpose = 'BoundaryProbe'; Smoke = $false }
+            @{ Purpose = 'Detection'; Smoke = $true }
+        ) {
+            # One same-build PostgreSQL pair measured +11.08% on the write against a 5% threshold
+            # calibrated for the median of five.
+            $script:BenchmarkProfile.comparison.pairs = 5
+            $script:BenchmarkProfile.detection.injectionFactors.postgresql.$script:Write = 0.3
+            $script:BenchmarkProfile.detection.injectionFactors.postgresql.$script:Read = 0.25
+            $parameters = @{ Purpose = $Purpose; Pairs = 4; Smoke = $Smoke }
+            if ($Purpose -eq 'Candidate') { $parameters.CandidateCommit = $script:Other }
+            if ($Purpose -eq 'Sizing') { $parameters.InjectSlowdown = "$script:Write=0.2" }
+
+            $outcome = Invoke-Comparison $parameters -Outcome
+
+            $outcome.ExitCode | Should -Be 1
+            $script:DotnetCalls | Should -BeNullOrEmpty
+        }
+
+        It 'Given a smoke <Purpose> with one pair, it rehearses' -ForEach @(@{ Purpose = 'Candidate' }, @{ Purpose = 'Calibration' }) {
+            $script:BenchmarkProfile.comparison.pairs = 5
+            $parameters = @{ Purpose = $Purpose; Pairs = 1; Smoke = $true }
+            if ($Purpose -eq 'Candidate') { $parameters.CandidateCommit = $script:Other }
+
+            Invoke-Comparison $parameters | Should -Be 0
+        }
+
+        It 'Given Candidate with the calibrated pair count' {
+            $script:BenchmarkProfile.comparison.pairs = 5
+
+            Invoke-Comparison @{ Purpose = 'Candidate'; CandidateCommit = $script:Other; Pairs = 5 } | Should -Be 0
+        }
+
         It 'Given Sizing without -InjectSlowdown' {
             Invoke-Comparison @{ Purpose = 'Sizing' } | Should -Be 1
             $script:DotnetCalls | Should -BeNullOrEmpty
@@ -387,10 +433,48 @@ Describe 'Invoke-BenchmarkComparison' {
             $result.ExitCode | Should -Be 0
             $result.InvocationDirectory | Should -BeLike (Join-Path -Path $script:Location -ChildPath 'relative-results' -AdditionalChildPath '*')
             Join-Path $result.InvocationDirectory 'run-plan.json' | Should -Exist
-            Should -Invoke -ModuleName BenchmarkComparison Invoke-BenchmarkGit -Times 1 -Exactly -ParameterFilter {
-                $ArgumentList[0] -eq 'worktree' -and
-                $ArgumentList[3] -eq (Join-Path -Path $script:Location -ChildPath 'relative-worktrees' -AdditionalChildPath $script:Reference.Substring(0, 12))
-            }
+            $script:AddedWorktrees.Count | Should -Be 1
+            Split-Path $script:AddedWorktrees[0] -Parent | Should -Be (Join-Path -Path $script:Location -ChildPath 'relative-worktrees')
+            Split-Path $script:AddedWorktrees[0] -Leaf | Should -Match "^[0-9a-f]{8}-$($script:Reference.Substring(0, 12))$"
+        }
+
+        It 'Given two runs of two commits, each run creates its own worktrees and removes them at the end' {
+            Invoke-Comparison @{ Purpose = 'Candidate'; CandidateCommit = $script:Other } | Should -Be 0
+            $first = @($script:AddedWorktrees)
+            Invoke-Comparison @{ Purpose = 'Candidate'; CandidateCommit = $script:Other } | Should -Be 0
+
+            $first.Count | Should -Be 2
+            $script:AddedWorktrees.Count | Should -Be 4
+            @($script:AddedWorktrees | Sort-Object -Unique).Count | Should -Be 4
+            $script:RemovedWorktrees | Should -Be $script:AddedWorktrees
+        }
+
+        It 'Given setup fails after creating the worktrees (<Name>), it removes them' -ForEach @(
+            @{ Name = 'a digest mismatch'; Break = { $script:ImageDigest = 'sha256:' + ('f' * 64) } }
+            @{ Name = 'unreadable storage paths'; Break = { $script:StorageExecExit = 1 } }
+            @{ Name = 'a failed build'; Break = { $script:BuildExit = 1 } }
+        ) {
+            . $Break
+
+            Invoke-Comparison @{ Purpose = 'Candidate'; CandidateCommit = $script:Other } | Should -Be 1
+            $script:AddedWorktrees.Count | Should -BeGreaterThan 0
+            $script:RemovedWorktrees | Should -Be $script:AddedWorktrees
+        }
+
+        It 'Given a failed side, the worktrees are still removed after the comparison' {
+            $script:SideExits = @{ 1 = 1 }
+            $script:ComparisonResult = 'invalid'
+            $script:ComparisonExit = 2
+
+            Invoke-Comparison | Should -Be 2
+            $script:RemovedWorktrees | Should -Be $script:AddedWorktrees
+        }
+
+        It 'Given a worktree that cannot be removed, the outcome stands and the command to remove it is printed' {
+            $script:WorktreeRemoveExit = 1
+
+            Invoke-Comparison | Should -Be 0
+            Should -Invoke -ModuleName BenchmarkComparison Write-Host -ParameterFilter { "$Object" -like '*git worktree remove --force*' }
         }
 
         It 'Given a side process that fails, the loop stops and the comparison still decides (2)' {
@@ -792,30 +876,42 @@ Describe 'Get-BenchmarkStoragePath' {
         $script:ExecCalls = [Collections.Generic.List[object]]::new()
         $script:ExecResult = [pscustomobject]@{ ExitCode = 0; Output = @() }
         Mock -ModuleName BenchmarkComparison Invoke-BenchmarkDocker {
-            $script:ExecCalls.Add([pscustomobject]@{ Arguments = $ArgumentList; Password = $env:SQLCMDPASSWORD })
+            $script:ExecCalls.Add([pscustomobject]@{ Arguments = $ArgumentList; PgPassword = $env:PGPASSWORD; SqlPassword = $env:SQLCMDPASSWORD })
             $script:ExecResult
         }
     }
 
-    It 'Given PostgreSQL, it adds the resolved pg_wal and tablespace targets to the data directory' {
-        # The output the pinned image printed with POSTGRES_INITDB_WALDIR=/pgwal and one tablespace.
-        $script:ExecResult = [pscustomobject]@{ ExitCode = 0; Output = @('/pgwal', '/tblspc', '') }
+    It 'Given PostgreSQL, it asks the server for its data directory and keeps the password off the command line' {
+        # The output the pinned image printed for a server started with -D /alt/data, its WAL
+        # moved to /pgwal and one tablespace; PGDATA is never read.
+        $script:ExecResult = [pscustomobject]@{ ExitCode = 0; Output = @('/alt/data', '/pgwal', '/tblspc', '') }
+        $env:PGPASSWORD = 'unrelated'
+        try {
+            $paths = Get-BenchmarkStoragePath -ContainerName 'pg' -ConnectionString 'Host=x;Port=1;Username=bench;Password=S3cret#1;Database=d'
+            $env:PGPASSWORD | Should -Be 'unrelated'
+        }
+        finally {
+            $env:PGPASSWORD = $null
+        }
 
-        $paths = Get-BenchmarkStoragePath -ContainerName 'pg' -DataPath '/var/lib/postgresql/18/docker'
-
-        $paths | Should -Be @('/var/lib/postgresql/18/docker', '/pgwal', '/tblspc')
+        $paths | Should -Be @('/alt/data', '/pgwal', '/tblspc')
         $script:ExecCalls.Count | Should -Be 1
         $call = $script:ExecCalls[0]
-        $call.Arguments[0..1] | Should -Be @('exec', 'pg')
-        $call.Arguments[-1] | Should -Be '/var/lib/postgresql/18/docker'
+        $call.PgPassword | Should -Be 'S3cret#1'
+        $call.Arguments | Should -Not -Contain 'S3cret#1'
+        # One script argument: sh -c <script> sh <user>, so the user arrives as $1.
+        $call.Arguments.Count | Should -Be 9
+        $call.Arguments[0..5] | Should -Be @('exec', '-e', 'PGPASSWORD', 'pg', 'sh', '-c')
+        $call.Arguments[6] | Should -Match 'psql .*-U "\$1" .*SHOW data_directory.*pg_wal.*pg_tblspc'
+        $call.Arguments[7..8] | Should -Be @('sh', 'bench')
     }
 
     It 'Given SQL Server, it reads the file paths with the SQL login and keeps the password off the command line' {
         $script:ExecResult = [pscustomobject]@{ ExitCode = 0; Output = @('/sqldata/', '/sqllog/', '/var/opt/mssql/data/master.mdf') }
         $env:SQLCMDPASSWORD = 'unrelated'
         try {
-            $paths = Get-BenchmarkStoragePath -ContainerName 'sql' -DataPath '/var/opt/mssql' `
-                -MssqlConnectionString 'Server=x,1;User Id=bench;Password=S3cret#1;TrustServerCertificate=true'
+            $paths = Get-BenchmarkStoragePath -ContainerName 'sql' -Mssql `
+                -ConnectionString 'Server=x,1;User Id=bench;Password=S3cret#1;TrustServerCertificate=true'
             $env:SQLCMDPASSWORD | Should -Be 'unrelated'
         }
         finally {
@@ -825,21 +921,23 @@ Describe 'Get-BenchmarkStoragePath' {
         $paths | Should -Be @('/var/opt/mssql', '/sqldata/', '/sqllog/', '/var/opt/mssql/data/master.mdf')
         $script:ExecCalls.Count | Should -Be 1
         $call = $script:ExecCalls[0]
-        $call.Password | Should -Be 'S3cret#1'
+        $call.SqlPassword | Should -Be 'S3cret#1'
         $call.Arguments | Should -Not -Contain 'S3cret#1'
         ($call.Arguments -join ' ') | Should -Match '^exec -e SQLCMDPASSWORD sql /opt/mssql-tools18/bin/sqlcmd .*-U bench .*-w 65535 .*sys\.master_files'
     }
 
     It 'Given <Name>, it throws' -ForEach @(
-        @{ Name = 'a failed docker exec'; Result = [pscustomobject]@{ ExitCode = 1; Output = @('/pgwal') }; Connection = '' }
-        @{ Name = 'no path in the output'; Result = [pscustomobject]@{ ExitCode = 0; Output = @('', 'Msg 18456') }; Connection = '' }
+        @{ Name = 'a failed docker exec'; Result = [pscustomobject]@{ ExitCode = 3; Output = @() }; Mssql = $false; Connection = 'Host=x;Username=u;Password=p' }
+        @{ Name = 'a failed read with a path printed'; Result = [pscustomobject]@{ ExitCode = 1; Output = @('/pgwal') }; Mssql = $false; Connection = 'Host=x;Username=u;Password=p' }
+        @{ Name = 'no path in the output'; Result = [pscustomobject]@{ ExitCode = 0; Output = @('', 'Msg 18456') }; Mssql = $true; Connection = 'Server=x;User Id=sa;Password=p' }
         # sqlcmd's default 80-column wrapping: the first fragment alone would classify as the volume.
-        @{ Name = 'a path wrapped across lines'; Result = [pscustomobject]@{ ExitCode = 0; Output = @('/var/opt/mssql/data/master.mdf', '/var/opt/mssql/data/a_rather_long_directory_name_for_the_be', 'nchmark_database_files/probe.mdf') }; Connection = 'Server=x;User Id=sa;Password=p' }
-        @{ Name = 'a SQL Server connection string without a SQL login'; Result = [pscustomobject]@{ ExitCode = 0; Output = @('/sqldata/') }; Connection = 'Server=x;Integrated Security=true' }
+        @{ Name = 'a path wrapped across lines'; Result = [pscustomobject]@{ ExitCode = 0; Output = @('/var/opt/mssql/data/master.mdf', '/var/opt/mssql/data/a_rather_long_directory_name_for_the_be', 'nchmark_database_files/probe.mdf') }; Mssql = $true; Connection = 'Server=x;User Id=sa;Password=p' }
+        @{ Name = 'a SQL Server connection string without a login'; Result = [pscustomobject]@{ ExitCode = 0; Output = @('/sqldata/') }; Mssql = $true; Connection = 'Server=x;Integrated Security=true' }
+        @{ Name = 'a PostgreSQL connection string without a password'; Result = [pscustomobject]@{ ExitCode = 0; Output = @('/data') }; Mssql = $false; Connection = 'Host=x;Username=u' }
     ) {
         $script:ExecResult = $Result
 
-        { Get-BenchmarkStoragePath -ContainerName 'db' -DataPath '/data' -MssqlConnectionString $Connection } |
+        { Get-BenchmarkStoragePath -ContainerName 'db' -ConnectionString $Connection -Mssql:$Mssql } |
             Should -Throw '*stores its database files*'
     }
 }

@@ -512,3 +512,135 @@ public class Given_Write_Verification_Counts
             .Equal("StudentVisa-row-count: expected 10000, got 9999.");
     }
 }
+
+/// <summary>
+/// The counts prove the intended first-name change landed; the document check proves nothing
+/// else changed. Without it a candidate that also overwrote otherNames[0].lastSurname passed.
+/// </summary>
+[TestFixture]
+public class Given_A_Written_Document_Off_Its_Payload
+{
+    private const long Ordinal = 2273;
+
+    /// <summary>
+    /// The target as the API serves it after a correct PUT: the payload plus server members.
+    /// </summary>
+    private static JsonObject Served()
+    {
+        JsonObject document = PerfWriteScenarioExecutor.PayloadFor(Ordinal);
+        document["id"] = PerfFixtureDefinition.DocumentUuidFor(Ordinal).ToString();
+        document["_etag"] = "5250168731208835753";
+        document["_lastModifiedDate"] = "2026-11-30T12:00:00Z";
+        return document;
+    }
+
+    private static string? Check(JsonNode document) =>
+        PerfWriteScenarioExecutor.DocumentMismatch(Ordinal, HttpStatusCode.OK, document.ToJsonString());
+
+    private static IEnumerable<TestCaseData> LeafPaths() =>
+        JsonLeaf
+            .Of(PerfWriteScenarioExecutor.PayloadFor(Ordinal))
+            .Select(leaf => new TestCaseData(leaf.Path).SetArgDisplayNames(leaf.Path));
+
+    [Test]
+    public void It_accepts_the_payload_with_members_the_server_adds()
+    {
+        Check(Served()).Should().BeNull();
+    }
+
+    /// <summary>
+    /// Containment accepted any member the payload lacks; only the server's own root members
+    /// may be added.
+    /// </summary>
+    [TestCase("otherNames[0]", "middleName", "otherNames[0].middleName")]
+    [TestCase("", "middleName", "middleName")]
+    [TestCase("", "_ext", "_ext")]
+    [TestCase("visas[0]", "_etag", "visas[0]._etag")]
+    public void It_rejects_a_member_the_payload_lacks(string parent, string name, string path)
+    {
+        JsonObject document = Served();
+        JsonObject target = document;
+        if (parent.Length > 0)
+        {
+            string collection = parent[..parent.IndexOf('[', StringComparison.Ordinal)];
+            target = document[collection]![0]!.AsObject();
+        }
+
+        target[name] = "Unexpected";
+
+        Check(document).Should().Contain($"{path} is missing, unexpected or differs");
+    }
+
+    [Test]
+    public void It_rejects_the_right_first_name_with_a_wrong_surname()
+    {
+        JsonObject document = Served();
+        document["otherNames"]![0]!["lastSurname"] = "Overwritten";
+
+        Check(document).Should().Contain("otherNames[0].lastSurname is missing, unexpected or differs");
+    }
+
+    [Test]
+    public void It_rejects_a_target_the_write_never_reached()
+    {
+        JsonObject document = Served();
+        document["otherNames"]![0]!["firstName"] = PerfFixtureDefinition.FirstName;
+
+        Check(document).Should().Contain("otherNames[0].firstName");
+    }
+
+    [Test]
+    public void It_enumerates_the_root_and_nested_payload_values()
+    {
+        LeafPaths()
+            .Select(test => (string)test.Arguments[0]!)
+            .Should()
+            .Contain([
+                "studentUniqueId",
+                "lastSurname",
+                "otherNames[0].firstName",
+                "otherNames[0].lastSurname",
+            ]);
+    }
+
+    [TestCaseSource(nameof(LeafPaths))]
+    public void It_rejects_a_document_missing_the_value(string path)
+    {
+        JsonObject document = Served();
+        JsonLeaf leaf = JsonLeaf.Of(document).Single(leaf => leaf.Path == path);
+        leaf.Parent.Remove(leaf.Name);
+
+        Check(document).Should().Contain($"{path} is missing, unexpected or differs");
+    }
+
+    [TestCaseSource(nameof(LeafPaths))]
+    public void It_rejects_a_document_with_another_value(string path)
+    {
+        JsonObject document = Served();
+        JsonLeaf leaf = JsonLeaf.Of(document).Single(leaf => leaf.Path == path);
+        leaf.Parent[leaf.Name] = "not-the-written-value";
+
+        Check(document).Should().Contain($"{path} is missing, unexpected or differs");
+    }
+
+    [Test]
+    public void It_rejects_an_extra_collection_item()
+    {
+        JsonObject document = Served();
+        document["visas"]!.AsArray().Add(document["visas"]![0]!.DeepClone());
+
+        Check(document).Should().Contain("visas is missing, unexpected or differs");
+    }
+
+    [TestCase(HttpStatusCode.NotFound, "{}", "HTTP 404")]
+    [TestCase(HttpStatusCode.OK, "not json", "not JSON")]
+    [TestCase(HttpStatusCode.OK, "[]", "the document is missing, unexpected or differs")]
+    public void It_rejects_a_response_that_is_not_the_document(
+        HttpStatusCode status,
+        string body,
+        string expected
+    )
+    {
+        PerfWriteScenarioExecutor.DocumentMismatch(Ordinal, status, body).Should().Contain(expected);
+    }
+}

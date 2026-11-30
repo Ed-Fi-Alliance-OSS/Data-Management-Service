@@ -406,12 +406,16 @@ public static class PerfBenchmarkSidePipeline
                     await afterWrites();
                 }
 
-                IReadOnlyList<string> after = await PerfWriteScenarioExecutor.VerifyAsync(
-                    harness.DbConnection,
-                    plan.Provider,
-                    definition,
-                    targets
-                );
+                IReadOnlyList<string> after =
+                [
+                    .. await PerfWriteScenarioExecutor.VerifyAsync(
+                        harness.DbConnection,
+                        plan.Provider,
+                        definition,
+                        targets
+                    ),
+                    .. await PerfWriteScenarioExecutor.VerifyDocumentsAsync(harness.HttpClient, targets),
+                ];
                 return new PerfBenchmarkWriteOutcome(result, before, after);
             },
             () => injection?.AffectedRequests ?? PerfBenchmarkScenarios.AllIds.ToDictionary(id => id, _ => 0)

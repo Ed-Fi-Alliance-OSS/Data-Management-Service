@@ -638,6 +638,18 @@ public static class PerfBenchmarkComparison
             );
         }
 
+        // The thresholds are calibrated for the median of comparison.pairs ratios, so a run with
+        // fewer pairs would judge them, or in Calibration derive them, from too few. Smoke
+        // rehearsals of the non-qualification purposes are exempt: they are never evidence.
+        bool rehearsal = plan.Smoke && plan.Purpose is not (Repeatability or Detection);
+        if (pairs >= 1 && pairs < profile.Comparison.Pairs && !rehearsal)
+        {
+            invalid.Add(
+                $"run plan: {pairs} pairs; the thresholds are calibrated for the median of "
+                    + $"{profile.Comparison.Pairs}, so a {plan.Purpose} run needs at least that many."
+            );
+        }
+
         Dictionary<(int, string), PerfBenchmarkSideEvidence> found = [];
         foreach (PerfBenchmarkSideEvidence side in input.Sides)
         {

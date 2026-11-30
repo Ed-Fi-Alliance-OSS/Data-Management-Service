@@ -270,14 +270,18 @@ One execution platform is supported, and every comparison checks it:
 - Windows 11 x64 on AC power, with English (en-US) performance counter names; Docker Desktop
   with the WSL2 backend; PowerShell 7; the repository's .NET SDK.
 - The provider's database container running the pinned image, with every file the database
-  stores on Docker **volumes** (never tmpfs or a bind mount). Setup reads those paths inside
-  the running container: PostgreSQL's data directory plus the real targets of `pg_wal` and of
-  each tablespace link (so a WAL moved by `POSTGRES_INITDB_WALDIR` counts), and SQL Server's
-  `/var/opt/mssql` plus every file in `sys.master_files` and the default data and log paths
-  (so directories moved by `MSSQL_DATA_DIR`, `MSSQL_LOG_DIR` or `mssql.conf` count). SQL
-  Server's paths are read with the image's `sqlcmd`, so its connection string needs a SQL login
-  (`User Id` and `Password`). A setup that cannot read the paths fails with exit 1. Each path's
-  type is taken from the mount at or above it, and paths of different types record the storage
+  stores on Docker **volumes** (never tmpfs or a bind mount). Setup asks the running server
+  where its files are, never the container's configuration: PostgreSQL's `data_directory`
+  (so a server started with `-D` or `data_directory` elsewhere counts, whatever `PGDATA`
+  says) plus the real targets of its `pg_wal` and of each tablespace link (so a WAL moved by
+  `POSTGRES_INITDB_WALDIR` counts), and SQL Server's `/var/opt/mssql` plus every file in
+  `sys.master_files` and the default data and log paths (so directories moved by
+  `MSSQL_DATA_DIR`, `MSSQL_LOG_DIR` or `mssql.conf` count). The paths are read inside the
+  container with the image's `psql` or `sqlcmd` and the connection string's login, so it needs
+  a user and password; on PostgreSQL that login must be able to read `data_directory`
+  (a superuser or a member of `pg_read_all_settings`). On PostgreSQL the data directory,
+  `pg_wal` and every tablespace link must each resolve to an existing directory. A setup that
+  cannot read any path fails with exit 1 rather than classify an incomplete list. Each path's type is taken from the mount at or above it, and paths of different types record the storage
   as `mixed`. A mount nested inside a path with a different type also records `mixed`, and
   either way the comparison is invalid. Examples: a `pg_wal` volume inside a bind-mounted
   data directory, a tmpfs inside a volume, or SQL Server's `data` and `log` volumes with
@@ -304,9 +308,6 @@ One execution platform is supported, and every comparison checks it:
   equal the profile's, which are the drivers' defaults.
 - The harness directory, `benchmark-profile.json`, the wrapper module and its entry script
   committed clean: the wrapper records the source `HEAD` as the harness commit.
-- Every invocation run from the same kind of session, either always elevated or always not.
-  Git refuses a worktree created by an elevated session when a normal session uses it
-  ("dubious ownership"), so mixing them breaks setup until `-WorktreeRoot` changes.
 
 ### The command and the profile
 
@@ -321,11 +322,11 @@ One execution platform is supported, and every comparison checks it:
 | `-Provider` | `postgresql` (alias `pgsql`) or `mssql`; one provider per invocation. Provider and purpose are case-insensitive; the run records the canonical spelling |
 | `-BaselineCommit` | Mandatory; must be the profile's `approvedReferenceCommit` |
 | `-CandidateCommit` | The build under test; defaults to the baseline |
-| `-Pairs` | Comparison pairs; defaults to the profile's `comparison.pairs` (5) |
+| `-Pairs` | Comparison pairs; defaults to the profile's `comparison.pairs` (5). Fewer fail setup: the thresholds are calibrated for the median of that many pairs. Only `-Smoke` rehearsals of the purposes other than `Repeatability` and `Detection` may use fewer. More pairs are allowed |
 | `-Purpose` | `Candidate` (default), `Calibration`, `Sizing`, `Repeatability`, `Detection` or `BoundaryProbe`; see [calibration, sizing and qualification](#calibration-sizing-and-qualification) |
 | `-InjectSlowdown` | `<scenarioId>=<factor>;...`, the test-only slowdown on candidate sides; only for `Sizing` or `Candidate` |
 | `-Smoke` | Run the profile's `smokeWorkload` instead of its `workload`; a smoke comparison is never evidence |
-| `-WorktreeRoot` | Where one worktree per commit is created and reused; keep it short (`MAX_PATH`). Defaults to `dms-bench` beside the repository |
+| `-WorktreeRoot` | Where each invocation creates a fresh worktree per commit (`<run id prefix>-<commit>`) and removes it when the run ends; keep it short (`MAX_PATH`). Defaults to `dms-bench` beside the repository |
 | `-ResultsDirectory` | Each invocation writes a fresh `<provider>-<purpose>-<yyyyMMddTHHmmssZ>-<candidate8>` directory here |
 
 `Configuration/benchmark-profile.json` is the versioned definition of everything a comparison
@@ -352,7 +353,8 @@ factors.
    - requires the harness, profile, module and script to be committed clean;
    - resolves both commits and applies the supported-range and purpose rules;
    - creates the invocation directory;
-   - creates or reuses one worktree per commit, overlays the harness exactly, and builds it in
+   - creates a fresh worktree per commit (never reused, so no local edit can be lost; each
+     run therefore builds the harness clean), overlays the harness exactly, and builds it in
      Release;
    - checks the container's image digest and rewrites the connection-string endpoint;
    - writes `run-plan.json` with a new `runId`.
@@ -409,8 +411,16 @@ The reads mutate nothing. Each write is a `PUT` of a target student's full fixtu
 with only `otherNames[0].firstName` changed (`Perf` to `PerfUpdated`). Targets are selected
 by a fixed stride with no randomness, and warmup and measured targets are disjoint. A
 set-based check before and after the writes proves that exactly the targeted rows changed and
-that each child table kept its row count. Every request's status, returned page identities,
-hydrated collections, and command count are checked outside the timed window. Provisioning,
+that each child table kept its row count. After the writes, every target, warmup and
+measured, is read back by id and must equal the payload written to it, by the same rule the
+read check applies to every page item against its fixture document: every value at every
+depth, collections equal in length and order, and no member the expected document lacks
+except the server's own `id`, `_etag` and `_lastModifiedDate` at the root. So a write that
+also changed or added anything else, such as `otherNames[0].lastSurname` or
+`otherNames[0].middleName`, fails the side. These
+reads carry no `limit` or `offset`, so the slowdown injection neither delays nor counts them.
+Every request's status, returned page identities, hydrated collections, and command count are
+checked outside the timed window. Provisioning,
 loading, warmup and verification are never timed, and every side starts from a fresh
 database, so no state carries over between sides; the side drops its databases when it
 finishes.
@@ -656,10 +666,10 @@ the injection is the only controlled difference:
 | Purpose | Injection | Pairs | Output |
 | --- | --- | --- | --- |
 | `Calibration` | none | 5 or more | `calibration`: each scenario's derived threshold `max(5%, 2 × median \|pair ratio − 1\|)`, rounded up to a whole percent, with that median deviation, the spread (the largest deviation, descriptive), and the observed fingerprint |
-| `Sizing` | `-InjectSlowdown`, required | 5 | `sizing`: for each demonstration scenario, `in-band` (20% ± 2 pp), `adjust` with `suggestedFactor = factor × 0.20 / observed`, or `inconclusive`; `nextFactor` is always defined |
+| `Sizing` | `-InjectSlowdown`, required | 5 or more | `sizing`: for each demonstration scenario, `in-band` (20% ± 2 pp), `adjust` with `suggestedFactor = factor × 0.20 / observed`, or `inconclusive`; `nextFactor` is always defined |
 | `Repeatability` | none | 5 or more | must show no warnings; qualification evidence |
 | `Detection` | the frozen `detection.injectionFactors` | 5 or more | `detection`: the frozen rule above; qualification evidence |
-| `BoundaryProbe` | the frozen factors × `threshold / 0.20` | the profile's pair count | the outcomes, reported whatever they are |
+| `BoundaryProbe` | the frozen factors × `threshold / 0.20` | the profile's pair count or more | the outcomes, reported whatever they are |
 
 Only `Repeatability` and `Detection` can be `qualificationEligible`, and only with a frozen
 profile, at least five pairs, the full workload, and exactly the injection the purpose
@@ -751,17 +761,24 @@ to the injection moves between days on this host.
   Server report carries the `unqualified` label, so a reader does not take its warnings as
   proof that it detects the declared +20%.
 
-**Validity checks tightened after these runs.** The runs above used the harness as of
-2026-11-28. Two of its validity checks were tightened on 2026-11-30:
+**Validity checks tightened after these runs.** The runs above, made on 2026-11-27 and
+2026-11-28 with five pairs each, used the harness as of those days. Three of its validity
+checks were tightened on 2026-11-30:
 
-- **Paging.** Every item on a page is now compared with its fixture document. The runs above
+- **Paging.** Every item on a page is now equal to its fixture document, apart from the
+  server's root `id`, `_etag` and `_lastModifiedDate`. The runs above
   checked every item's position and identity, but checked the hydrated collections only on
   the first and last items.
-- **Storage.** A volume now counts as `volume` only by its backing (Docker's `local` driver
-  with no options), and a mount of another type nested inside the data directory records
-  `mixed`. The runs above recorded `volume` from the mount type alone.
+- **Writes.** Every written document is now read back by id and must equal its payload by
+  the same rule.
+  The runs above checked only the changed first names and each child table's row count.
+- **Storage.** The server now reports where every database file is (PostgreSQL's
+  `data_directory`, `pg_wal` and tablespaces; SQL Server's `sys.master_files` and default
+  paths), a volume counts as `volume` only by its backing (Docker's `local` driver with no
+  options), and paths of different types record `mixed`. The runs above recorded `volume`
+  from the mount type at the configured data directory alone.
 
-Both checks run outside the timed window, so they can fail a run but never change its
+All three run outside the timed window, so they can fail a run but never change its
 timings. The retained runs were not repeated under the stricter checks.
 
 Rounds 1 to 4 below (profiles 0.1.0 to 0.3.0) did not qualify: three of the four provider and

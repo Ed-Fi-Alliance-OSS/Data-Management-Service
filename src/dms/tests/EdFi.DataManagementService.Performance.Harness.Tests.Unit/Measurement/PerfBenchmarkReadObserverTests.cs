@@ -288,16 +288,15 @@ public class Given_A_Page_Missing_Hydrated_Collections
 /// Every value of the fixture document, at every depth, is checked on every item: the cases
 /// are enumerated from the document itself, so a value added to the fixture is covered.
 /// </summary>
-[TestFixture]
-public class Given_A_Page_Item_Off_Its_Fixture_Document
+/// <summary>
+/// Every scalar value of a JSON document with its path, and the object holding it so a test
+/// can remove or change it.
+/// </summary>
+internal sealed record JsonLeaf(string Path, JsonObject Parent, string Name)
 {
-    private const int Interior = 12;
-
-    private sealed record Leaf(string Path, JsonObject Parent, string Name);
-
-    private static List<Leaf> LeavesOf(JsonNode node, string path)
+    public static List<JsonLeaf> Of(JsonNode node, string path = "")
     {
-        List<Leaf> leaves = [];
+        List<JsonLeaf> leaves = [];
         if (node is JsonObject member)
         {
             foreach ((string name, JsonNode? value) in member)
@@ -305,11 +304,11 @@ public class Given_A_Page_Item_Off_Its_Fixture_Document
                 string child = path.Length == 0 ? name : $"{path}.{name}";
                 if (value is JsonObject or JsonArray)
                 {
-                    leaves.AddRange(LeavesOf(value, child));
+                    leaves.AddRange(Of(value, child));
                 }
                 else
                 {
-                    leaves.Add(new Leaf(child, member, name));
+                    leaves.Add(new JsonLeaf(child, member, name));
                 }
             }
         }
@@ -317,22 +316,29 @@ public class Given_A_Page_Item_Off_Its_Fixture_Document
         {
             for (int position = 0; position < items.Count; position++)
             {
-                leaves.AddRange(LeavesOf(items[position]!, $"{path}[{position}]"));
+                leaves.AddRange(Of(items[position]!, $"{path}[{position}]"));
             }
         }
 
         return leaves;
     }
+}
+
+[TestFixture]
+public class Given_A_Page_Item_Off_Its_Fixture_Document
+{
+    private const int Interior = 12;
 
     private static IEnumerable<TestCaseData> LeafPaths() =>
-        LeavesOf(PerfWriteScenarioExecutor.FixtureDocument(1), "")
+        JsonLeaf
+            .Of(PerfWriteScenarioExecutor.FixtureDocument(1))
             .Where(leaf => leaf.Path != "studentUniqueId")
             .Select(leaf => new TestCaseData(leaf.Path).SetArgDisplayNames(leaf.Path));
 
-    private static Action VerifyWith(string path, Action<Leaf> corrupt)
+    private static Action VerifyWith(string path, Action<JsonLeaf> corrupt)
     {
         JsonArray page = ReadPageSamples.Page(0, 25);
-        corrupt(LeavesOf(page[Interior]!, "").Single(leaf => leaf.Path == path));
+        corrupt(JsonLeaf.Of(page[Interior]!).Single(leaf => leaf.Path == path));
         return () =>
             PerfBenchmarkReadObserver.VerifyPage(
                 ReadPageSamples.ZeroSmall,
@@ -363,7 +369,7 @@ public class Given_A_Page_Item_Off_Its_Fixture_Document
         VerifyWith(path, leaf => leaf.Parent.Remove(leaf.Name))
             .Should()
             .Throw<PerfObservationException>()
-            .WithMessage($"*item {Interior} {path} is missing or differs*");
+            .WithMessage($"*item {Interior} {path} is missing, unexpected or differs*");
     }
 
     [TestCaseSource(nameof(LeafPaths))]
@@ -372,7 +378,7 @@ public class Given_A_Page_Item_Off_Its_Fixture_Document
         VerifyWith(path, leaf => leaf.Parent[leaf.Name] = "not-the-fixture-value")
             .Should()
             .Throw<PerfObservationException>()
-            .WithMessage($"*item {Interior} {path} is missing or differs*");
+            .WithMessage($"*item {Interior} {path} is missing, unexpected or differs*");
     }
 
     [Test]
@@ -393,6 +399,50 @@ public class Given_A_Page_Item_Off_Its_Fixture_Document
             );
 
         verify.Should().Throw<PerfObservationException>().WithMessage("*item 12 firstName*");
+    }
+
+    [TestCase("otherNames", "middleName")]
+    [TestCase("visas", "_etag")]
+    public void It_rejects_an_interior_item_with_a_nested_member_the_fixture_lacks(
+        string collection,
+        string name
+    )
+    {
+        JsonArray page = ReadPageSamples.Page(0, 25);
+        page[Interior]![collection]![0]![name] = "Unexpected";
+
+        Action verify = () =>
+            PerfBenchmarkReadObserver.VerifyPage(
+                ReadPageSamples.ZeroSmall,
+                0,
+                HttpStatusCode.OK,
+                page.ToJsonString()
+            );
+
+        verify
+            .Should()
+            .Throw<PerfObservationException>()
+            .WithMessage($"*item {Interior} {collection}[0].{name} is missing, unexpected or differs*");
+    }
+
+    [Test]
+    public void It_rejects_an_interior_item_with_a_root_member_that_is_not_the_servers()
+    {
+        JsonArray page = ReadPageSamples.Page(0, 25);
+        page[Interior]!["middleName"] = "Unexpected";
+
+        Action verify = () =>
+            PerfBenchmarkReadObserver.VerifyPage(
+                ReadPageSamples.ZeroSmall,
+                0,
+                HttpStatusCode.OK,
+                page.ToJsonString()
+            );
+
+        verify
+            .Should()
+            .Throw<PerfObservationException>()
+            .WithMessage($"*item {Interior} middleName is missing*");
     }
 
     [Test]

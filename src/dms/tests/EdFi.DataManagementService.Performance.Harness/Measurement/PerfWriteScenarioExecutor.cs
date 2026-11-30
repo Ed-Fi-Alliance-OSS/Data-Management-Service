@@ -369,6 +369,67 @@ public static class PerfWriteScenarioExecutor
                 ),
         ];
 
+    /// <summary>
+    /// The difference between a target as the API serves it after the writes and the payload
+    /// the workload PUT, or null when they match. The counts in
+    /// <see cref="VerificationQueries" /> prove that the intended change landed; this proves
+    /// that nothing else in the document changed, by the rule the read check applies to every
+    /// page item (<see cref="PerfBenchmarkReadObserver.FirstMismatch" />).
+    /// </summary>
+    public static string? DocumentMismatch(long ordinal, HttpStatusCode status, string body)
+    {
+        string student = PerfFixtureDefinition.StudentUniqueIdFor(ordinal);
+        if (status != HttpStatusCode.OK)
+        {
+            return $"student {student}: GET returned HTTP {(int)status}.";
+        }
+
+        JsonNode? document;
+        try
+        {
+            document = JsonNode.Parse(body);
+        }
+        catch (System.Text.Json.JsonException)
+        {
+            return $"student {student}: the GET response body is not JSON.";
+        }
+
+        string? path = PerfBenchmarkReadObserver.FirstMismatch(PayloadFor(ordinal), document, "");
+        if (path is null)
+        {
+            return null;
+        }
+
+        string what = path.Length == 0 ? "the document" : path;
+        return $"student {student}: {what} is missing, unexpected or differs from the written payload.";
+    }
+
+    /// <summary>
+    /// GETs every target, warmup and measured, outside the timed window and returns one
+    /// <see cref="DocumentMismatch" /> per target that differs. These GETs carry no
+    /// <c>limit</c>/<c>offset</c>, so the slowdown injection neither delays nor counts them.
+    /// </summary>
+    public static async Task<IReadOnlyList<string>> VerifyDocumentsAsync(
+        HttpClient client,
+        PerfWriteTargets targets
+    )
+    {
+        List<string> mismatches = [];
+        foreach (long ordinal in targets.All)
+        {
+            using HttpResponseMessage response = await client.GetAsync(
+                $"{PerfFixtureDefinition.ResourceEndpoint}/{PerfFixtureDefinition.DocumentUuidFor(ordinal)}"
+            );
+            string body = await response.Content.ReadAsStringAsync();
+            if (DocumentMismatch(ordinal, response.StatusCode, body) is string mismatch)
+            {
+                mismatches.Add(mismatch);
+            }
+        }
+
+        return mismatches;
+    }
+
     public static async Task<IReadOnlyList<string>> VerifyAsync(
         DbConnection connection,
         PerfProvider provider,

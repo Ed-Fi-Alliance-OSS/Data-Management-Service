@@ -508,6 +508,77 @@ public class Given_A_Repeatability_Run_With_Four_Pairs
     }
 }
 
+/// <summary>
+/// The thresholds are calibrated for the median of the profile's five pairs. One same-build
+/// PostgreSQL pair measured +11.08% on the write against a 5% threshold, so a one-pair
+/// candidate could report noise as a suspected regression.
+/// </summary>
+[TestFixture]
+public class Given_A_Run_With_Fewer_Pairs_Than_The_Thresholds_Are_Calibrated_For
+{
+    [Test]
+    public void It_rejects_a_one_pair_candidate_that_would_flag_one_noisy_ratio()
+    {
+        ComparisonBuilder builder = new() { CandidateCommit = new string('c', 40), Pairs = 1 };
+        builder.CandidateRatios[ComparisonBuilder.Write] = [1.1108m];
+
+        builder
+            .Compare()
+            .ShouldBeInvalidBecause("run plan: 1 pairs; the thresholds are calibrated for the median of 5");
+    }
+
+    [TestCase(PerfBenchmarkComparison.Candidate)]
+    [TestCase(PerfBenchmarkComparison.Calibration)]
+    [TestCase(PerfBenchmarkComparison.Repeatability)]
+    public void It_rejects_four_pairs(string purpose)
+    {
+        new ComparisonBuilder
+        {
+            Purpose = purpose,
+            Pairs = 4,
+            CandidateCommit = purpose == PerfBenchmarkComparison.Candidate ? new string('c', 40) : null,
+        }
+            .Compare()
+            .ShouldBeInvalidBecause($"so a {purpose} run needs at least that many");
+    }
+
+    [Test]
+    public void It_accepts_the_calibrated_count()
+    {
+        new ComparisonBuilder { CandidateCommit = new string('c', 40) }
+            .Compare()
+            .ShouldBeValid();
+    }
+
+    [Test]
+    public void It_lets_a_smoke_candidate_rehearse_with_one_pair()
+    {
+        new ComparisonBuilder
+        {
+            CandidateCommit = new string('c', 40),
+            Pairs = 1,
+            Smoke = true,
+        }
+            .Compare()
+            .InvalidReasons.Should()
+            .NotContain(reason => reason.Contains("calibrated for the median"));
+    }
+
+    [Test]
+    public void It_still_rejects_a_smoke_detection_with_four_pairs()
+    {
+        new ComparisonBuilder
+        {
+            Purpose = PerfBenchmarkComparison.Detection,
+            Pairs = 4,
+            Smoke = true,
+        }
+            .Compare()
+            .InvalidReasons.Should()
+            .Contain(reason => reason.Contains("so a Detection run needs at least that many"));
+    }
+}
+
 [TestFixture]
 public class Given_A_Non_Candidate_Purpose_With_Different_Commits
 {
@@ -568,18 +639,22 @@ public class Given_A_Sizing_Run
         decimal factor = 0.20m
     )
     {
+        // The profile's five pairs: a Sizing run with fewer is invalid (thresholds and the
+        // observed increase both come from the median of comparison.pairs).
         ComparisonBuilder builder = new()
         {
             Purpose = PerfBenchmarkComparison.Sizing,
-            Pairs = 2,
             Injection = new Dictionary<string, decimal>
             {
                 [ComparisonBuilder.Write] = factor,
                 [ComparisonBuilder.DemonstrationRead] = 0.20m,
             },
         };
-        builder.CandidateRatios[ComparisonBuilder.Write] = [writeRatio, writeRatio];
-        builder.CandidateRatios[ComparisonBuilder.DemonstrationRead] = [readRatio, readRatio];
+        builder.CandidateRatios[ComparisonBuilder.Write] = [.. Enumerable.Repeat(writeRatio, builder.Pairs)];
+        builder.CandidateRatios[ComparisonBuilder.DemonstrationRead] =
+        [
+            .. Enumerable.Repeat(readRatio, builder.Pairs),
+        ];
         return builder;
     }
 
