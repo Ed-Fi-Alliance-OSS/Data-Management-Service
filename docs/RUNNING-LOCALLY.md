@@ -319,8 +319,13 @@ from these variables:
 | `DMS_PROVISIONING_PSQL_PATH` | PostgreSQL | `psql` 18 executable |
 | `ConnectionStrings__MssqlDmsAdmin` | SQL Server | `sysadmin` connection to SQL Server 2025 or later |
 | `DMS_PROVISIONING_MSSQL_STAGING_PATH`, `DMS_PROVISIONING_MSSQL_STAGING_SERVER_PATH` | SQL Server | A directory the server also sees, as the tests see it and as the server sees it |
-| `DMS_TEMPLATE_PACKAGE_DIRECTORY` | Both | The four `EdFi.Api.{Minimal,Populated}.Template.{PostgreSql,MsSql}` packages, for the real-package tests |
+| `DMS_TEMPLATE_PACKAGE_DIRECTORY` | Both | The selected provider's Minimal and Populated `.nupkg` pair for one Data Standard: `EdFi.Api.{Minimal,Populated}.Template.PostgreSql` or `EdFi.Api.{Minimal,Populated}.Template.MsSql` |
 | `DMS_EXPECTED_EFFECTIVE_SCHEMA_HASH` | Both | Optional: the hash those packages must declare |
+
+Run each provider-specific lane with `Category=DmsProvisioning&Category!=DmsProvisioningCrossEngine`.
+Keep each Data Standard's package pair in a separate directory: selection requires exactly
+one package per engine and template kind. Cross-engine fixtures run separately with
+`Category=DmsProvisioningCrossEngine` and require the additional engine inputs.
 
 Locally a test whose settings are missing is skipped. Under GitHub Actions
 (`GITHUB_ACTIONS=true`) it fails instead, so set that variable to check that a
