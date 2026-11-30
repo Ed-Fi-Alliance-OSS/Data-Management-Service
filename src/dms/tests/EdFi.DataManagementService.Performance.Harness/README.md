@@ -581,8 +581,10 @@ Build logs (`build-<commit12>.log`) stay in the results directory.
 - `comparison.csv` has one row per scenario and pair plus a `combined` row per scenario. The
   `diagnostic_` columns are read diagnostics, blank for the write.
 - `comparison.md` is the human-readable report.
-- **Latency.** p50 drives the verdict. p95 is always reported, but its warnings are off unless
-  the profile enables them, so a regression that only affects the tail can be missed. p99 is
+- **Latency.** p50 drives the verdict. p95 is always reported but never warns, because no
+  provider or scenario has p95 qualification evidence; a regression that only affects the tail
+  can be missed. Warning on p95 would need its own per-provider, per-scenario thresholds and
+  qualification runs. p99 is
   descriptive and limited by the sample size: nearest-rank p99 over 60 read samples is the
   maximum, and over 200 write samples it is the third slowest.
   No throughput is reported: this is serial latency with one request in flight, not capacity.
@@ -668,7 +670,8 @@ never evidence.
 demonstration read to `traditional-offset-deep/25` (both below); **1.0.1**, 2026-11-28,
 re-sized the SQL Server write factor after two failed `Detection` runs (see the qualification
 runs); **1.0.2**, 2026-11-30, adds `detection.qualifiedProviders` (`postgresql` only), so SQL
-Server reports carry the `unqualified` label. 1.0.2 changes no threshold, fingerprint or
+Server reports carry the `unqualified` label, and removes `comparison.p95WarningsEnabled`
+(it was off; p95 stays descriptive). 1.0.2 changes no threshold, fingerprint or
 factor, so the runs below stand. It carries:
 
 | | PostgreSQL | SQL Server |

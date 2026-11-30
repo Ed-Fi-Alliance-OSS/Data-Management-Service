@@ -214,12 +214,6 @@ public class Given_The_Committed_Benchmark_Profile
     }
 
     [Test]
-    public void It_disables_p95_warnings()
-    {
-        _profile.Comparison.P95WarningsEnabled.Should().BeFalse();
-    }
-
-    [Test]
     public void It_compares_five_pairs_by_the_median_of_pair_p50_ratios()
     {
         _profile.Comparison.Pairs.Should().Be(5);

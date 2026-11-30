@@ -278,7 +278,9 @@ public sealed record PerfBenchmarkPairStatistics(
 
 /// <summary>
 /// One scenario's verdict: the median of the per-pair p50 ratios against its threshold.
-/// <see cref="Spread" /> is the largest |pair ratio − 1|.
+/// <see cref="MedianP95Ratio" /> is descriptive only: no provider or scenario has p95
+/// qualification evidence, so p95 never warns. <see cref="Spread" /> is the largest
+/// |pair ratio − 1|.
 /// </summary>
 public sealed record PerfBenchmarkScenarioComparison(
     string ScenarioId,
@@ -287,7 +289,6 @@ public sealed record PerfBenchmarkScenarioComparison(
     decimal MedianP95Ratio,
     decimal Spread,
     bool Flagged,
-    bool P95Flagged,
     string Result,
     string Reason,
     IReadOnlyList<PerfBenchmarkPairStatistics> Pairs
@@ -1383,26 +1384,10 @@ public static class PerfBenchmarkComparison
             decimal medianP95 = Median(pairStatistics.Select(entry => entry.P95Ratio));
             decimal spread = pairStatistics.Max(entry => Math.Abs(entry.P50Ratio - 1));
             bool flagged = medianP50 - 1 > threshold;
-            bool p95Flagged = profile.Comparison.P95WarningsEnabled && medianP95 - 1 > threshold;
-            bool suspected = flagged || p95Flagged;
             string reason = string.Create(
                 CultureInfo.InvariantCulture,
-                $"median p50 ratio {medianP50:0.####} is within 1 + {threshold:0.##}"
+                $"median p50 ratio {medianP50:0.####} {(flagged ? "exceeds" : "is within")} 1 + {threshold:0.##}"
             );
-            if (flagged)
-            {
-                reason = string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"median p50 ratio {medianP50:0.####} exceeds 1 + {threshold:0.##}"
-                );
-            }
-            else if (p95Flagged)
-            {
-                reason = string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"median p95 ratio {medianP95:0.####} exceeds 1 + {threshold:0.##}"
-                );
-            }
             scenarios.Add(
                 new PerfBenchmarkScenarioComparison(
                     scenario,
@@ -1411,8 +1396,7 @@ public static class PerfBenchmarkComparison
                     medianP95,
                     spread,
                     flagged,
-                    p95Flagged,
-                    suspected
+                    flagged
                         ? PerfBenchmarkComparisonResult.SuspectedRegression
                         : PerfBenchmarkComparisonResult.Acceptable,
                     reason,

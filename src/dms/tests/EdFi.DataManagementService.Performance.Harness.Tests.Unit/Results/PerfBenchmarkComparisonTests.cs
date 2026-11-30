@@ -165,12 +165,15 @@ public class Given_A_Median_Ratio_At_The_Threshold_Boundary
     }
 }
 
+/// <summary>
+/// p95 is descriptive only: a tail-only slowdown is reported but never warns.
+/// </summary>
 [TestFixture]
-public class Given_P95_Warnings_Disabled
+public class Given_A_Tail_Only_Slowdown
 {
     // The profile's 60 measured reads: 56 at 10 ms and 4 at 20 ms, so p50 is 10 ms and the
     // nearest-rank p95 (rank 57) is 20 ms.
-    internal static double[] TailHeavy => [.. Enumerable.Repeat(10.0, 56), .. Enumerable.Repeat(20.0, 4)];
+    private static double[] TailHeavy => [.. Enumerable.Repeat(10.0, 56), .. Enumerable.Repeat(20.0, 4)];
 
     [Test]
     public void It_reports_the_p95_ratio_without_a_warning()
@@ -181,31 +184,9 @@ public class Given_P95_Warnings_Disabled
         PerfBenchmarkComparisonResult result = builder.Compare();
 
         result.Scenario(ComparisonBuilder.ZeroSmall).MedianP95Ratio.Should().Be(2m);
-        result.Scenario(ComparisonBuilder.ZeroSmall).P95Flagged.Should().BeFalse();
-        result.Result.Should().Be(PerfBenchmarkComparisonResult.Acceptable);
-    }
-}
-
-[TestFixture]
-public class Given_P95_Warning_Enabled
-{
-    [Test]
-    public void It_flags_the_p95_regression()
-    {
-        ComparisonBuilder builder = new()
-        {
-            Profile = ComparisonProfiles.Edited(profile =>
-                profile["comparison"]!["p95WarningsEnabled"] = true
-            ),
-        };
-        builder.CandidateSamples[ComparisonBuilder.ZeroSmall] = Given_P95_Warnings_Disabled.TailHeavy;
-
-        PerfBenchmarkComparisonResult result = builder.Compare();
-
-        result.Scenario(ComparisonBuilder.ZeroSmall).P95Flagged.Should().BeTrue();
         result.Scenario(ComparisonBuilder.ZeroSmall).Flagged.Should().BeFalse();
-        result.Scenario(ComparisonBuilder.ZeroSmall).Reason.Should().Contain("p95");
-        result.Result.Should().Be(PerfBenchmarkComparisonResult.SuspectedRegression);
+        result.Scenario(ComparisonBuilder.ZeroSmall).Reason.Should().NotContain("p95");
+        result.Result.Should().Be(PerfBenchmarkComparisonResult.Acceptable);
     }
 }
 

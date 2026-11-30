@@ -61,7 +61,6 @@
   "comparison": {
     "pairs": 5,
     "rule": "median-of-pair-p50-ratios",
-    "p95WarningsEnabled": false,
     "p50Thresholds": {
       "postgresql": {
         "traditional-offset-zero/25": 0.05,

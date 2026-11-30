@@ -112,7 +112,6 @@ public sealed record PerfBenchmarkRequiredEnvironment(
 public sealed record PerfBenchmarkComparisonRules(
     int Pairs,
     string Rule,
-    bool P95WarningsEnabled,
     IReadOnlyDictionary<string, IReadOnlyDictionary<string, decimal>> P50Thresholds
 );
 
