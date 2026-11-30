@@ -632,7 +632,7 @@ public class Given_Extension_Table_Derivation_With_Standalone_Extension_Project_
 }
 
 /// <summary>
-/// Test fixture for diagnostics when a resource extension has no eligible base resource.
+/// Test fixture for strict model-building diagnostics when a resource extension has no eligible base resource.
 /// </summary>
 [TestFixture]
 public class Given_Extension_Table_Derivation_Without_An_Eligible_Base
@@ -655,11 +655,12 @@ public class Given_Extension_Table_Derivation_Without_An_Eligible_Base
             );
     }
 
-    [Test]
-    public void It_should_keep_the_missing_base_diagnostic_for_a_case_only_misspelling()
+    [TestCase("MissingSchool")]
+    [TestCase("SchooL")]
+    public void It_should_keep_the_missing_base_diagnostic_for_an_unmatched_name(string resourceName)
     {
         var tpdmProjectSchema = ExtensionTableTestSchemaBuilder.BuildTpdmExtensionProjectSchema();
-        ((JsonObject)tpdmProjectSchema["resourceSchemas"]!["schools"]!)["resourceName"] = "SchooL";
+        ((JsonObject)tpdmProjectSchema["resourceSchemas"]!["schools"]!)["resourceName"] = resourceName;
         var schemaSet = BuildSchemaSet(tpdmProjectSchema);
         var builder = CreateBuilder();
 
@@ -668,7 +669,7 @@ public class Given_Extension_Table_Derivation_Without_An_Eligible_Base
         act.Should()
             .ThrowExactly<InvalidOperationException>()
             .Which.Message.Should()
-            .Be("Resource extension 'TPDM:SchooL' did not match a concrete base resource.");
+            .Be($"Resource extension 'TPDM:{resourceName}' did not match a concrete base resource.");
     }
 
     [Test]
@@ -676,6 +677,7 @@ public class Given_Extension_Table_Derivation_Without_An_Eligible_Base
     {
         var coreProjectSchema = ExtensionTableTestSchemaBuilder.BuildCoreProjectSchema();
         var coreResources = (JsonObject)coreProjectSchema["resourceSchemas"]!;
+        coreResources.Remove("schoolTypeDescriptors");
         coreResources["schools"] = ExtensionTableTestSchemaBuilder.BuildTpdmExtensionProjectSchema()[
             "resourceSchemas"
         ]!["schools"]!.DeepClone();
@@ -695,7 +697,9 @@ public class Given_Extension_Table_Derivation_Without_An_Eligible_Base
     private static EffectiveSchemaSet BuildSchemaSet(JsonObject? tpdmProjectSchema = null)
     {
         var coreProjectSchema = ExtensionTableTestSchemaBuilder.BuildCoreProjectSchema();
-        ((JsonObject)coreProjectSchema["resourceSchemas"]!).Remove("schools");
+        var coreResources = (JsonObject)coreProjectSchema["resourceSchemas"]!;
+        coreResources.Remove("schools");
+        coreResources.Remove("schoolTypeDescriptors");
 
         return CreateSchemaSet(
             (coreProjectSchema, false),
@@ -722,10 +726,7 @@ public class Given_Extension_Table_Derivation_Without_An_Eligible_Base
 
     private static DerivedRelationalModelSetBuilder CreateBuilder()
     {
-        return new DerivedRelationalModelSetBuilder([
-            new BaseTraversalAndDescriptorBindingPass(),
-            new ExtensionTableDerivationPass(),
-        ]);
+        return new DerivedRelationalModelSetBuilder(RelationalModelSetPasses.CreateStrict());
     }
 }
 
