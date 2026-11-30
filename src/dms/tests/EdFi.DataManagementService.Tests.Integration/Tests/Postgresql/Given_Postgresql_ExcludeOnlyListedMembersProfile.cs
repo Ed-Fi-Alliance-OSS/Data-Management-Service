@@ -75,6 +75,10 @@ public sealed class Given_Postgresql_ExcludeOnlyListedMembersProfile : Postgresq
         ExcludeOnlyListedMembersProfileScenario.It_still_requires_a_member_listed_as_another_kind(Harness);
 
     [Test]
+    public Task It_stores_every_member_listed_as_another_kind() =>
+        ExcludeOnlyListedMembersProfileScenario.It_stores_every_member_listed_as_another_kind(Harness);
+
+    [Test]
     public Task It_ignores_a_submitted_listed_object_that_would_fail_validation() =>
         ExcludeOnlyListedMembersProfileScenario.It_ignores_a_submitted_listed_object_that_would_fail_validation(
             Harness
@@ -83,6 +87,18 @@ public sealed class Given_Postgresql_ExcludeOnlyListedMembersProfile : Postgresq
     [Test]
     public Task It_refuses_a_write_whose_profile_excludes_the_collection_item_key() =>
         ExcludeOnlyListedMembersProfileScenario.It_refuses_a_write_whose_profile_excludes_the_collection_item_key(
+            Harness
+        );
+
+    [Test]
+    public Task It_writes_a_collection_whose_IncludeOnly_rule_lists_its_key_reference_as_an_object() =>
+        ExcludeOnlyListedMembersProfileScenario.It_writes_a_collection_whose_IncludeOnly_rule_lists_its_key_reference_as_an_object(
+            Harness
+        );
+
+    [Test]
+    public Task It_rejects_a_malformed_extension_wrapper_as_invalid_data() =>
+        ExcludeOnlyListedMembersProfileScenario.It_rejects_a_malformed_extension_wrapper_as_invalid_data(
             Harness
         );
 }

@@ -52,6 +52,10 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         "application/vnd.ed-fi.graduationplan.requiredassessment-excludes-assessmentreference.writable+json";
     private const string AssessmentReferencePropertyWritable =
         "application/vnd.ed-fi.graduationplan.requiredassessment-excludes-assessmentreference-property.writable+json";
+    private const string AssessmentReferenceIncludedWritable =
+        "application/vnd.ed-fi.graduationplan.requiredassessment-includes-assessmentreference.writable+json";
+    private const string ExtensionObjectWritable =
+        "application/vnd.ed-fi.school.excludeonly-extension-object.writable+json";
     private const string DataValidationFailedType = "urn:ed-fi:api:bad-request:data-validation-failed";
     private const string IdentityReferenceWritable =
         "application/vnd.ed-fi.studentschoolassociation.excludeonly-identity-reference.writable+json";
@@ -265,6 +269,55 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
         stored["nameOfInstitution"]!.GetValue<string>().Should().Be("Original Name");
         GradeDescriptors(stored).Should().HaveCount(4);
+    }
+
+    public static async Task It_stores_every_member_listed_as_another_kind(ApiIntegrationHarness harness)
+    {
+        await SeedDescriptorsAsync(harness);
+
+        // A creating POST with every member is not refused: no element excludes its member.
+        string location;
+        using (
+            HttpResponseMessage createResponse = await SendAsync(
+                harness,
+                HttpMethod.Post,
+                SchoolsEndpoint,
+                SchoolWithCollections(170221),
+                MismatchedKindsWritable
+            )
+        )
+        {
+            createResponse
+                .StatusCode.Should()
+                .Be(HttpStatusCode.Created, await createResponse.Content.ReadAsStringAsync());
+            location = LocationPath(createResponse);
+        }
+
+        JsonObject put = SchoolWithCollections(170221, gradeCount: 2);
+        put["id"] = location.Split('/')[^1];
+        put["nameOfInstitution"] = "Changed Name";
+        put["webSite"] = "https://changed.example.org";
+        using (
+            HttpResponseMessage putResponse = await SendAsync(
+                harness,
+                HttpMethod.Put,
+                location,
+                put,
+                MismatchedKindsWritable
+            )
+        )
+        {
+            putResponse
+                .StatusCode.Should()
+                .Be(HttpStatusCode.NoContent, await putResponse.Content.ReadAsStringAsync());
+        }
+
+        JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
+        stored["nameOfInstitution"]!.GetValue<string>().Should().Be("Changed Name");
+        stored["webSite"]!.GetValue<string>().Should().Be("https://changed.example.org", stored.ToString());
+        GradeDescriptors(stored)
+            .Should()
+            .BeEquivalentTo(GradeDescriptors(put), "an <Object> element does not exclude gradeLevels");
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -936,8 +989,143 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         ApiIntegrationHarness harness
     )
     {
+        await SeedAssessmentKeyedPlanPrerequisitesAsync(harness, 170220);
+        string location = await CreateAsync(
+            harness,
+            GraduationPlansEndpoint,
+            AssessmentKeyedPlan(170220, 24, "DMS-1702-B")
+        );
+
+        JsonObject put = AssessmentKeyedPlan(170220, 30, "DMS-1702-B", "DMS-1702-C");
+        put["id"] = location.Split('/')[^1];
+
+        // The reference is listed as an Object and, as before this change, as a Property.
+        foreach (
+            string writable in new[] { AssessmentReferenceWritable, AssessmentReferencePropertyWritable }
+        )
+        {
+            using HttpResponseMessage response = await SendAsync(
+                harness,
+                HttpMethod.Put,
+                location,
+                put,
+                writable
+            );
+            string body = await response.Content.ReadAsStringAsync();
+            response.StatusCode.Should().Be(HttpStatusCode.BadRequest, writable + ": " + body);
+            JsonNode problem = JsonNode.Parse(body)!;
+            problem["type"]!.GetValue<string>().Should().Be(DataPolicyEnforcedType, writable);
+
+            // The PUT is refused for the hidden key, not for data needed to create the resource.
+            string error = problem["errors"]![0]!.GetValue<string>();
+            error.Should().Contain("assessmentReference.assessmentIdentifier", body);
+            error.Should().Contain("$.requiredAssessments[*]", body);
+        }
+
+        JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
+        stored["totalRequiredCredits"]!.GetValue<decimal>().Should().Be(24);
+        stored["requiredAssessments"]!.AsArray().Should().ContainSingle();
+    }
+
+    public static async Task It_writes_a_collection_whose_IncludeOnly_rule_lists_its_key_reference_as_an_object(
+        ApiIntegrationHarness harness
+    )
+    {
+        await SeedAssessmentKeyedPlanPrerequisitesAsync(harness, 170222);
+
+        // A creating POST, then a PUT that adds an item, both keyed by the listed reference.
+        string location;
+        using (
+            HttpResponseMessage createResponse = await SendAsync(
+                harness,
+                HttpMethod.Post,
+                GraduationPlansEndpoint,
+                AssessmentKeyedPlan(170222, 24, "DMS-1702-B"),
+                AssessmentReferenceIncludedWritable
+            )
+        )
+        {
+            createResponse
+                .StatusCode.Should()
+                .Be(HttpStatusCode.Created, await createResponse.Content.ReadAsStringAsync());
+            location = LocationPath(createResponse);
+        }
+
+        JsonObject put = AssessmentKeyedPlan(170222, 30, "DMS-1702-B", "DMS-1702-C");
+        put["id"] = location.Split('/')[^1];
+        using (
+            HttpResponseMessage putResponse = await SendAsync(
+                harness,
+                HttpMethod.Put,
+                location,
+                put,
+                AssessmentReferenceIncludedWritable
+            )
+        )
+        {
+            putResponse
+                .StatusCode.Should()
+                .Be(HttpStatusCode.NoContent, await putResponse.Content.ReadAsStringAsync());
+        }
+
+        JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
+        stored["totalRequiredCredits"]!.GetValue<decimal>().Should().Be(30);
+        stored["requiredAssessments"]!
+            .AsArray()
+            .Select(item => item!["assessmentReference"]!["assessmentIdentifier"]!.GetValue<string>())
+            .Should()
+            .BeEquivalentTo(["DMS-1702-B", "DMS-1702-C"], stored.ToString());
+    }
+
+    public static async Task It_rejects_a_malformed_extension_wrapper_as_invalid_data(
+        ApiIntegrationHarness harness
+    )
+    {
         await SeedDescriptorsAsync(harness);
-        await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(170220));
+        string location = await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(170223));
+
+        JsonObject create = SchoolWithCollections(170224);
+        create["_ext"] = false;
+        JsonObject put = SchoolWithCollections(170223);
+        put["id"] = location.Split('/')[^1];
+        put["_ext"] = false;
+
+        foreach (
+            (HttpMethod method, string path, JsonObject payload) in new[]
+            {
+                (HttpMethod.Post, SchoolsEndpoint, create),
+                (HttpMethod.Put, location, put),
+            }
+        )
+        {
+            using HttpResponseMessage response = await SendAsync(
+                harness,
+                method,
+                path,
+                payload,
+                ExtensionObjectWritable
+            );
+            string body = await response.Content.ReadAsStringAsync();
+
+            response.StatusCode.Should().Be(HttpStatusCode.BadRequest, $"{method}: {body}");
+            JsonNode problem = JsonNode.Parse(body)!;
+            problem["type"]!.GetValue<string>().Should().Be(DataValidationFailedType, body);
+            problem["validationErrors"]!.AsObject().ContainsKey("$._ext").Should().BeTrue(body);
+        }
+
+        (await GetManyAsync(harness, $"{SchoolsEndpoint}?schoolId=170224")).Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// Creates the school, school year and assessments that <see cref="AssessmentKeyedPlan"/> refers to.
+    /// </summary>
+    private static async Task SeedAssessmentKeyedPlanPrerequisitesAsync(
+        ApiIntegrationHarness harness,
+        long schoolId
+    )
+    {
+        await SeedDescriptorsAsync(harness);
+        await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(schoolId));
         using (
             HttpResponseMessage schoolYear = await SendAsync(
                 harness,
@@ -958,8 +1146,9 @@ internal static class ExcludeOnlyListedMembersProfileScenario
 
         foreach (string assessmentIdentifier in new[] { "DMS-1702-B", "DMS-1702-C" })
         {
-            await CreateAsync(
+            using HttpResponseMessage assessment = await SendAsync(
                 harness,
+                HttpMethod.Post,
                 AssessmentsEndpoint,
                 new JsonObject
                 {
@@ -975,58 +1164,41 @@ internal static class ExcludeOnlyListedMembersProfileScenario
                             ),
                         }
                     ),
-                }
+                },
+                StandardJsonContentType
             );
+            assessment.StatusCode.Should().BeOneOf(HttpStatusCode.Created, HttpStatusCode.OK);
         }
-
-        JsonObject Plan(int totalRequiredCredits, params string[] assessmentIdentifiers) =>
-            new()
-            {
-                ["educationOrganizationReference"] = new JsonObject { ["educationOrganizationId"] = 170220 },
-                ["graduationPlanTypeDescriptor"] = Descriptor("GraduationPlanTypeDescriptor", "Standard"),
-                ["graduationSchoolYearTypeReference"] = new JsonObject { ["schoolYear"] = 2027 },
-                ["totalRequiredCredits"] = totalRequiredCredits,
-                ["requiredAssessments"] = new JsonArray([
-                    .. assessmentIdentifiers.Select(identifier =>
-                        (JsonNode)
-                            new JsonObject
-                            {
-                                ["assessmentReference"] = new JsonObject
-                                {
-                                    ["assessmentIdentifier"] = identifier,
-                                    ["namespace"] = "uri://ed-fi.org/Assessment",
-                                },
-                            }
-                    ),
-                ]),
-            };
-
-        string location = await CreateAsync(harness, GraduationPlansEndpoint, Plan(24, "DMS-1702-B"));
-
-        JsonObject put = Plan(30, "DMS-1702-B", "DMS-1702-C");
-        put["id"] = location.Split('/')[^1];
-
-        // The reference is listed as an Object and, as before this change, as a Property.
-        foreach (
-            string writable in new[] { AssessmentReferenceWritable, AssessmentReferencePropertyWritable }
-        )
-        {
-            using HttpResponseMessage response = await SendAsync(
-                harness,
-                HttpMethod.Put,
-                location,
-                put,
-                writable
-            );
-            string body = await response.Content.ReadAsStringAsync();
-            response.StatusCode.Should().Be(HttpStatusCode.BadRequest, writable + ": " + body);
-            JsonNode.Parse(body)!["type"]!.GetValue<string>().Should().Be(DataPolicyEnforcedType, writable);
-        }
-
-        JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
-        stored["totalRequiredCredits"]!.GetValue<decimal>().Should().Be(24);
-        stored["requiredAssessments"]!.AsArray().Should().ContainSingle();
     }
+
+    /// <summary>
+    /// A graduation plan whose requiredAssessments items are keyed by their assessment reference.
+    /// </summary>
+    private static JsonObject AssessmentKeyedPlan(
+        long schoolId,
+        int totalRequiredCredits,
+        params string[] assessmentIdentifiers
+    ) =>
+        new()
+        {
+            ["educationOrganizationReference"] = new JsonObject { ["educationOrganizationId"] = schoolId },
+            ["graduationPlanTypeDescriptor"] = Descriptor("GraduationPlanTypeDescriptor", "Standard"),
+            ["graduationSchoolYearTypeReference"] = new JsonObject { ["schoolYear"] = 2027 },
+            ["totalRequiredCredits"] = totalRequiredCredits,
+            ["requiredAssessments"] = new JsonArray([
+                .. assessmentIdentifiers.Select(identifier =>
+                    (JsonNode)
+                        new JsonObject
+                        {
+                            ["assessmentReference"] = new JsonObject
+                            {
+                                ["assessmentIdentifier"] = identifier,
+                                ["namespace"] = "uri://ed-fi.org/Assessment",
+                            },
+                        }
+                ),
+            ]),
+        };
 
     // ---------------------------------------------------------------------------------------------
     // HTTP

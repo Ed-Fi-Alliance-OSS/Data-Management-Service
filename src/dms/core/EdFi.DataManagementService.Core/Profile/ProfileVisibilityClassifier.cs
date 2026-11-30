@@ -274,7 +274,9 @@ public sealed class ProfileVisibilityClassifier
     /// Returns the member filter that creatability checks required members against. It is
     /// <see cref="GetMemberFilter"/> plus, under ExcludeOnly, the names of the collections and
     /// objects the rule lists, which the rule excludes in full. A listed object that carries
-    /// resource identity stays visible, so its name is not added.
+    /// resource identity stays visible, so its name is not added. Nor is a listed name whose
+    /// scope the catalog lacks or holds as another kind: the schema does not declare that member
+    /// as the element's kind, so the element is ignored (see <see cref="ContentTypeScopeDiscovery"/>).
     /// </summary>
     /// <remarks>
     /// The listed names stay out of <see cref="GetMemberFilter"/>: each listed member is its own
@@ -297,15 +299,28 @@ public sealed class ProfileVisibilityClassifier
         }
 
         var excludedNames = new HashSet<string>(filter.ExplicitNames);
-        excludedNames.UnionWith(node.CollectionsByName.Keys);
+        excludedNames.UnionWith(
+            node.CollectionsByName.Keys.Where(name =>
+                IsHiddenScopeOfKind($"{jsonScope}.{name}[*]", ScopeKind.Collection)
+            )
+        );
         excludedNames.UnionWith(
             node.ObjectsByName.Keys.Where(name =>
-                !_cache.TryGetValue($"{jsonScope}.{name}", out CachedScopeEntry? objectEntry)
-                || objectEntry.IsHidden
+                IsHiddenScopeOfKind($"{jsonScope}.{name}", ScopeKind.NonCollection)
             )
         );
         return filter with { ExplicitNames = excludedNames };
     }
+
+    /// <summary>
+    /// Returns whether the catalog holds <paramref name="jsonScope"/> as a hidden scope of
+    /// <paramref name="kind"/>. A listed member that the catalog lacks, or holds as another kind,
+    /// is one the schema does not declare as the element's kind, so the element is ignored.
+    /// </summary>
+    private bool IsHiddenScopeOfKind(string jsonScope, ScopeKind kind) =>
+        _cache.TryGetValue(jsonScope, out CachedScopeEntry? entry)
+        && entry.IsHidden
+        && _scopeKinds[jsonScope] == kind;
 
     /// <summary>
     /// All compiled scope JSON paths known to this classifier (the full scope catalog).

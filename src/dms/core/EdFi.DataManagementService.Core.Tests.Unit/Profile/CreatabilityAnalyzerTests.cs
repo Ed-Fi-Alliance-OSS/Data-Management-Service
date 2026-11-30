@@ -853,6 +853,24 @@ public abstract class CreatabilityAnalyzerTests
                     SemanticIdentityRelativePathsInOrder: ["classPeriodName"],
                     CanonicalScopeRelativeMemberPaths: ["classPeriodName"]
                 ),
+                // The listed children, as scope discovery adds them when the schema declares
+                // codes as an array and period as an object.
+                new(
+                    JsonScope: "$.calendarReference.codes[*]",
+                    ScopeKind: ScopeKind.Collection,
+                    ImmediateParentJsonScope: "$.calendarReference",
+                    CollectionAncestorsInOrder: [],
+                    SemanticIdentityRelativePathsInOrder: ["code"],
+                    CanonicalScopeRelativeMemberPaths: ["code"]
+                ),
+                new(
+                    JsonScope: "$.classPeriods[*].period",
+                    ScopeKind: ScopeKind.NonCollection,
+                    ImmediateParentJsonScope: "$.classPeriods[*]",
+                    CollectionAncestorsInOrder: ["$.classPeriods[*]"],
+                    SemanticIdentityRelativePathsInOrder: [],
+                    CanonicalScopeRelativeMemberPaths: ["periodName"]
+                ),
             ];
 
             // Visible children whose own ExcludeOnly rules list a required child, which each
@@ -951,6 +969,8 @@ public abstract class CreatabilityAnalyzerTests
                     ["$"] = ["field1"],
                     ["$.calendarReference"] = ["calendarCode", "codes"],
                     ["$.classPeriods[*]"] = ["classPeriodName", "period"],
+                    ["$.calendarReference.codes[*]"] = [],
+                    ["$.classPeriods[*].period"] = [],
                 }
             );
         }

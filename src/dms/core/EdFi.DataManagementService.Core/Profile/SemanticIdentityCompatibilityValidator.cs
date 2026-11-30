@@ -34,6 +34,11 @@ internal static class SemanticIdentityCompatibilityValidator
     /// <param name="profileDefinition">The profile definition to validate.</param>
     /// <param name="resourceName">The resource name whose compiled scopes are being checked.</param>
     /// <param name="compiledScopes">The compiled scope descriptors for the resource.</param>
+    /// <param name="resourceIdentityJsonPaths">
+    /// The resource's identity JSON paths. An object listed in an ExcludeOnly rule stays visible
+    /// when it carries resource identity (see <see cref="ProfileTreeNavigator"/>), so the
+    /// collections beneath it are checked. Null or empty means no object carries identity.
+    /// </param>
     /// <returns>
     /// An empty list if the profile is valid; one
     /// <see cref="HiddenSemanticIdentityMembersProfileDefinitionFailure"/> per
@@ -42,7 +47,8 @@ internal static class SemanticIdentityCompatibilityValidator
     public static IReadOnlyList<HiddenSemanticIdentityMembersProfileDefinitionFailure> Validate(
         ProfileDefinition profileDefinition,
         string resourceName,
-        IReadOnlyList<CompiledScopeDescriptor> compiledScopes
+        IReadOnlyList<CompiledScopeDescriptor> compiledScopes,
+        IReadOnlyList<string>? resourceIdentityJsonPaths = null
     )
     {
         ArgumentNullException.ThrowIfNull(profileDefinition);
@@ -60,7 +66,7 @@ internal static class SemanticIdentityCompatibilityValidator
             return [];
         }
 
-        var navigator = new ProfileTreeNavigator(writeContent);
+        var navigator = new ProfileTreeNavigator(writeContent, resourceIdentityJsonPaths);
 
         List<HiddenSemanticIdentityMembersProfileDefinitionFailure>? failures = null;
 
@@ -124,6 +130,13 @@ internal static class SemanticIdentityCompatibilityValidator
     /// profile tree node's member selection, or by the <c>&lt;Object&gt;</c> rules
     /// a nested path passes through.
     /// </summary>
+    /// <remarks>
+    /// Under IncludeOnly, an <c>&lt;Object&gt;</c> rule includes the object it names, as in the
+    /// ODS/API, which includes every member a rule names whatever its element kind. So a nested
+    /// path, such as <c>assessmentReference.assessmentIdentifier</c>, whose top-level object is
+    /// listed as an <c>&lt;Object&gt;</c> is not hidden by the property filter; the object's own
+    /// rule decides.
+    /// </remarks>
     private static ImmutableArray<string> GetHiddenSemanticIdentityMembers(
         ProfileTreeNode node,
         ImmutableArray<string> semanticIdentityPaths
@@ -135,7 +148,9 @@ internal static class SemanticIdentityCompatibilityValidator
 
         foreach (string path in semanticIdentityPaths)
         {
-            bool isHidden = !MemberPathVisibility.IsVisible(filter, path) || IsHiddenByObjectRule(node, path);
+            bool isHidden =
+                !(MemberPathVisibility.IsVisible(filter, path) || IsIncludedObjectPath(node, path))
+                || IsHiddenByObjectRule(node, path);
 
             if (isHidden)
             {
@@ -146,6 +161,15 @@ internal static class SemanticIdentityCompatibilityValidator
 
         return hidden?.ToImmutable() ?? [];
     }
+
+    /// <summary>
+    /// Returns whether an IncludeOnly node lists the top-level object of a nested path as an
+    /// <c>&lt;Object&gt;</c>, which includes that object.
+    /// </summary>
+    private static bool IsIncludedObjectPath(ProfileTreeNode node, string path) =>
+        node.MemberSelection == MemberSelection.IncludeOnly
+        && path.Contains('.')
+        && node.ObjectsByName.ContainsKey(MemberPathVisibility.ExtractTopLevelMember(path));
 
     /// <summary>
     /// Returns whether a nested semantic identity path, such as

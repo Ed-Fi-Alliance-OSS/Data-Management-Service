@@ -1189,4 +1189,169 @@ public abstract class SemanticIdentityCompatibilityValidatorTests
                 .BeEquivalentTo("assessmentReference.assessmentIdentifier");
         }
     }
+
+    [TestFixture]
+    public class Given_IncludeOnly_Collection_Rule_Listing_The_Key_Reference_As_An_Object
+        : SemanticIdentityCompatibilityValidatorTests
+    {
+        private IReadOnlyList<HiddenSemanticIdentityMembersProfileDefinitionFailure> _result = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            // As in the ODS/API, an IncludeOnly rule includes the members it lists as <Object>.
+            _result = ValidateRequiredAssessments(
+                MemberSelection.IncludeOnly,
+                new ObjectRule(
+                    Name: "assessmentReference",
+                    MemberSelection: MemberSelection.IncludeAll,
+                    LogicalSchema: null,
+                    Properties: null,
+                    NestedObjects: null,
+                    Collections: null,
+                    Extensions: null
+                )
+            );
+        }
+
+        [Test]
+        public void It_reports_no_hidden_key_member()
+        {
+            _result.Should().BeEmpty();
+        }
+    }
+
+    [TestFixture]
+    public class Given_IncludeOnly_Collection_Rule_Whose_Object_Rule_Leaves_Out_One_Key_Member
+        : SemanticIdentityCompatibilityValidatorTests
+    {
+        private IReadOnlyList<HiddenSemanticIdentityMembersProfileDefinitionFailure> _result = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            _result = ValidateRequiredAssessments(
+                MemberSelection.IncludeOnly,
+                new ObjectRule(
+                    Name: "assessmentReference",
+                    MemberSelection: MemberSelection.IncludeOnly,
+                    LogicalSchema: null,
+                    Properties: [new PropertyRule("namespace")],
+                    NestedObjects: null,
+                    Collections: null,
+                    Extensions: null
+                )
+            );
+        }
+
+        [Test]
+        public void It_reports_the_key_member_the_object_rule_leaves_out()
+        {
+            _result.Should().ContainSingle();
+            _result[0]
+                .HiddenCanonicalMemberPaths.Should()
+                .BeEquivalentTo("assessmentReference.assessmentIdentifier");
+        }
+    }
+
+    /// <summary>
+    /// A periods collection, keyed by periodName, inside the calendarReference object.
+    /// </summary>
+    internal static IReadOnlyList<CompiledScopeDescriptor> CollectionUnderObjectScopes =>
+        [
+            new(
+                JsonScope: "$",
+                ScopeKind: ScopeKind.Root,
+                ImmediateParentJsonScope: null,
+                CollectionAncestorsInOrder: [],
+                SemanticIdentityRelativePathsInOrder: [],
+                CanonicalScopeRelativeMemberPaths: ["entryDate"]
+            ),
+            new(
+                JsonScope: "$.calendarReference",
+                ScopeKind: ScopeKind.NonCollection,
+                ImmediateParentJsonScope: "$",
+                CollectionAncestorsInOrder: [],
+                SemanticIdentityRelativePathsInOrder: [],
+                CanonicalScopeRelativeMemberPaths: ["calendarCode"]
+            ),
+            new(
+                JsonScope: "$.calendarReference.periods[*]",
+                ScopeKind: ScopeKind.Collection,
+                ImmediateParentJsonScope: "$.calendarReference",
+                CollectionAncestorsInOrder: [],
+                SemanticIdentityRelativePathsInOrder: ["periodName"],
+                CanonicalScopeRelativeMemberPaths: ["periodName", "note"]
+            ),
+        ];
+
+    /// <summary>
+    /// An ExcludeOnly root that lists calendarReference, whose periods rule hides the item key.
+    /// </summary>
+    internal static ContentTypeDefinition ExcludeOnlyListingObjectWithKeyHidingCollection() =>
+        new(
+            MemberSelection: MemberSelection.ExcludeOnly,
+            Properties: [],
+            Objects:
+            [
+                new ObjectRule(
+                    Name: "calendarReference",
+                    MemberSelection: MemberSelection.IncludeAll,
+                    LogicalSchema: null,
+                    Properties: null,
+                    NestedObjects: null,
+                    Collections:
+                    [
+                        new CollectionRule(
+                            Name: "periods",
+                            MemberSelection: MemberSelection.IncludeOnly,
+                            LogicalSchema: null,
+                            Properties: [new PropertyRule("note")],
+                            NestedObjects: null,
+                            NestedCollections: null,
+                            Extensions: null,
+                            ItemFilter: null
+                        ),
+                    ],
+                    Extensions: null
+                ),
+            ],
+            Collections: [],
+            Extensions: []
+        );
+
+    [TestFixture]
+    public class Given_ExcludeOnly_Listing_An_Identity_Object_Whose_Collection_Hides_Its_Key
+        : SemanticIdentityCompatibilityValidatorTests
+    {
+        [Test]
+        public void It_reports_the_hidden_key_when_the_object_carries_resource_identity()
+        {
+            IReadOnlyList<HiddenSemanticIdentityMembersProfileDefinitionFailure> result =
+                SemanticIdentityCompatibilityValidator.Validate(
+                    BuildProfile(ExcludeOnlyListingObjectWithKeyHidingCollection()),
+                    ResourceName,
+                    CollectionUnderObjectScopes,
+                    ["$.calendarReference.calendarCode", "$.entryDate"]
+                );
+
+            result.Should().ContainSingle();
+            result[0].JsonScope.Should().Be("$.calendarReference.periods[*]");
+            result[0].HiddenCanonicalMemberPaths.Should().BeEquivalentTo("periodName");
+        }
+
+        [Test]
+        public void It_skips_the_collection_when_the_object_carries_no_identity()
+        {
+            SemanticIdentityCompatibilityValidator
+                .Validate(
+                    BuildProfile(ExcludeOnlyListingObjectWithKeyHidingCollection()),
+                    ResourceName,
+                    CollectionUnderObjectScopes,
+                    ["$.entryDate"]
+                )
+                .Should()
+                .BeEmpty();
+        }
+    }
 }

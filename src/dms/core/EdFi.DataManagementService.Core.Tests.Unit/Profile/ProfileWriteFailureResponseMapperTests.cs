@@ -193,6 +193,20 @@ public abstract class ProfileWriteFailureResponseMapperTests
         {
             TypeOf(_response).Should().Be(DataPolicyEnforcedType);
         }
+
+        [Test]
+        public void It_should_name_the_hidden_key_rather_than_data_needed_to_create()
+        {
+            string error = _response.Body!["errors"]!
+                .AsArray()
+                .Should()
+                .ContainSingle()
+                .Subject!.GetValue<string>();
+            error.Should().Contain("'assessmentReference.assessmentIdentifier'");
+            error.Should().Contain("'$.requiredAssessments[*]'");
+            error.Should().Contain("match request items to stored items");
+            error.Should().NotContain("create the resource");
+        }
     }
 
     [TestFixture]

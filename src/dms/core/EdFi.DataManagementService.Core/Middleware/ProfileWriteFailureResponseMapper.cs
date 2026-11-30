@@ -70,6 +70,27 @@ internal static class ProfileWriteFailureResponseMapper
             );
         }
 
+        // A profile that hides collection item keys refuses every write, a PUT as much as a
+        // create, so its response names the hidden keys rather than data needed to create.
+        List<HiddenSemanticIdentityMembersProfileDefinitionFailure> hiddenKeyFailures =
+        [
+            .. failures.OfType<HiddenSemanticIdentityMembersProfileDefinitionFailure>(),
+        ];
+        if (hiddenKeyFailures.Count > 0)
+        {
+            return new FrontendResponse(
+                StatusCode: 400,
+                Body: FailureResponse.ForDataPolicyEnforcedHiddenCollectionItemKeys(
+                    profileName,
+                    traceId,
+                    hiddenKeyFailures.Select(failure =>
+                        (failure.JsonScope, (IReadOnlyList<string>)failure.HiddenCanonicalMemberPaths)
+                    )
+                ),
+                Headers: []
+            );
+        }
+
         // Creatability and any other profile-policy failures map to data-policy-enforced.
         return new FrontendResponse(
             StatusCode: 400,

@@ -971,4 +971,67 @@ public abstract class ProfileVisibilityClassifierTests
                 .BeEquivalentTo("classPeriods");
         }
     }
+
+    [TestFixture]
+    public class Given_ExcludeOnly_Profile_Listing_Members_As_Another_Kind : ProfileVisibilityClassifierTests
+    {
+        private ProfileVisibilityClassifier _classifier = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            // classPeriods is a collection listed as an <Object>, and calendarReference is an
+            // object listed as a <Collection>. Scope discovery adds no scope for either element.
+            var profile = new ContentTypeDefinition(
+                MemberSelection: MemberSelection.ExcludeOnly,
+                Properties: [new PropertyRule("entryTypeDescriptor")],
+                Objects:
+                [
+                    new ObjectRule(
+                        Name: "classPeriods",
+                        MemberSelection: MemberSelection.IncludeAll,
+                        LogicalSchema: null,
+                        Properties: null,
+                        NestedObjects: null,
+                        Collections: null,
+                        Extensions: null
+                    ),
+                ],
+                Collections:
+                [
+                    new CollectionRule(
+                        Name: "calendarReference",
+                        MemberSelection: MemberSelection.IncludeAll,
+                        LogicalSchema: null,
+                        Properties: null,
+                        NestedObjects: null,
+                        NestedCollections: null,
+                        Extensions: null,
+                        ItemFilter: null
+                    ),
+                ],
+                Extensions: []
+            );
+            _classifier = new ProfileVisibilityClassifier(profile, SharedFixtureScopes);
+        }
+
+        [TestCase("$.calendarReference")]
+        [TestCase("$.classPeriods[*]")]
+        public void It_keeps_the_member_scope_visible(string jsonScope)
+        {
+            _classifier
+                .ClassifyScope(jsonScope, new JsonObject())
+                .Should()
+                .Be(ProfileVisibilityKind.VisiblePresent);
+        }
+
+        [Test]
+        public void It_leaves_the_mismatched_names_out_of_the_root_creatability_filter()
+        {
+            _classifier
+                .GetCreatabilityMemberFilter("$")
+                .ExplicitNames.Should()
+                .BeEquivalentTo("entryTypeDescriptor");
+        }
+    }
 }

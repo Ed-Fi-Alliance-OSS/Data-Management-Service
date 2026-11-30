@@ -508,8 +508,11 @@ profile's WriteContentType excludes:
 - Any required embedded objects (or required members within embedded objects)
 
 A collection or embedded object listed in an `ExcludeOnly` rule counts as
-excluded, whatever the `memberSelection` of its own element (7.2, 7.4).
-Extensions are not considered (7.5).
+excluded, whatever the `memberSelection` of its own element (7.2, 7.4), when the
+schema declares the member as that kind. A listed element whose kind does not
+match the schema, such as an `<Object>` that names a scalar or an array, is
+ignored: it excludes nothing and defines no scope, so the write stores the
+member as sent. Extensions are not considered (7.5).
 
 Request validation neither requires nor validates a collection, object or
 extension that an `ExcludeOnly` rule lists and the schema declares as that kind
@@ -636,12 +639,18 @@ the incoming item should be matched against. In ODS/API, attempting to
 exclude a key field results in a `DataPolicyException` because the signature
 (identity) of the item cannot be determined without all key fields.
 
-DMS refuses every write under such a profile with **400 Bad Request** and
-`data-policy-enforced`, before it shapes the request. A key field counts as
+DMS refuses every write under such a profile, a PUT as well as a POST, with
+**400 Bad Request** and `data-policy-enforced`, before it shapes the request.
+The error names the hidden key members and their collection. Request schema
+validation runs before this check, so a request that also fails schema
+validation, for example a malformed visible member, returns
+`data-validation-failed` instead. A key field counts as
 excluded when a `<Property>` rule hides it, when it lies under an `<Object>`
 that the collection's `ExcludeOnly` rule lists (such as `assessmentReference`
 on `requiredAssessments`), or when the rule of an `<Object>` it lies under
-leaves it out.
+leaves it out. As in the ODS/API, an `IncludeOnly` collection rule includes a
+key reference it lists as an `<Object>`, so listing `assessmentReference` that
+way keeps its key fields visible unless the object's own rule leaves one out.
 
 **Key fields for collections** are defined by the `ArrayUniquenessConstraint`
 in the ApiSchema. For example, for addresses, the key fields are:

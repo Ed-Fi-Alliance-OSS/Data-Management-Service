@@ -356,7 +356,7 @@ public class DocumentValidatorTests
         /// <summary>
         /// IncludeAll root whose rule for the sample extension is ExcludeOnly and lists petPreference.
         /// </summary>
-        private static ContentTypeDefinition ExtensionRuleListingPetPreference() =>
+        internal static ContentTypeDefinition ExtensionRuleListingPetPreference() =>
             new(
                 MemberSelection: MemberSelection.IncludeAll,
                 Properties: [],
@@ -411,6 +411,60 @@ public class DocumentValidatorTests
         public void It_requires_the_listed_object_without_the_profile()
         {
             _unprofiledErrors.Should().NotBeEmpty();
+        }
+    }
+
+    [TestFixture]
+    public class Given_A_Malformed_Extension_Wrapper_Under_An_Extension_Rule_Excluding_An_Object
+    {
+        // The sample extension stays visible and its rule excludes petPreference, so the
+        // validator looks for petPreference under _ext.sample before schema validation.
+        private static string Body(string extensionWrapper) =>
+            $$"""
+                {
+                    "schoolId": 1,
+                    "nameOfInstitution": "School",
+                    "gradeLevels": [{ "gradeLevelDescriptor": "First grade" }],
+                    "contentStandard": { "title": "Standard" },
+                    "localEducationAgencyReference": { "localEducationAgencyId": 2 },
+                    "_ext": {{extensionWrapper}}
+                }
+                """;
+
+        private static Dictionary<string, string[]> Validate(
+            string extensionWrapper,
+            ContentTypeDefinition? writeContentType
+        )
+        {
+            (_, Dictionary<string, string[]> errors) = new DocumentValidator(
+                new CompiledSchemaCache()
+            ).Validate(CreateProfiledRequestInfo(Body(extensionWrapper), writeContentType));
+            return errors;
+        }
+
+        [TestCase("false")]
+        [TestCase("\"text\"")]
+        public void It_reports_the_malformed_wrapper_as_a_validation_error(string extensionWrapper)
+        {
+            Validate(
+                extensionWrapper,
+                Given_An_Extension_Rule_Excluding_A_Required_Object.ExtensionRuleListingPetPreference()
+            )
+                .Keys.Should()
+                .Contain("$._ext");
+        }
+
+        [TestCase("false")]
+        [TestCase("[]")]
+        [TestCase("\"text\"")]
+        public void It_validates_the_wrapper_as_without_the_profile(string extensionWrapper)
+        {
+            Validate(
+                    extensionWrapper,
+                    Given_An_Extension_Rule_Excluding_A_Required_Object.ExtensionRuleListingPetPreference()
+                )
+                .Should()
+                .BeEquivalentTo(Validate(extensionWrapper, writeContentType: null));
         }
     }
 

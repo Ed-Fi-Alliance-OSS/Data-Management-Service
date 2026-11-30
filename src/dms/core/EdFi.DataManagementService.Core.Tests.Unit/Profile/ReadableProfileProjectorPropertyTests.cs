@@ -21,7 +21,8 @@ public class Given_Generated_Readable_Profile_Documents
     public void It_filters_before_removing_members_and_preserves_identity_metadata_and_input(
         [Values("empty", "hidden", "visible", "mixed")] string shape,
         [Values(MemberSelection.IncludeOnly, MemberSelection.ExcludeOnly)] MemberSelection mode,
-        [Values(FilterMode.IncludeOnly, FilterMode.ExcludeOnly)] FilterMode filterMode
+        [Values(FilterMode.IncludeOnly, FilterMode.ExcludeOnly)] FilterMode filterMode,
+        [Values(MemberSelection.IncludeOnly, MemberSelection.ExcludeOnly)] MemberSelection itemsMode
     )
     {
         Generate(shape)
@@ -30,10 +31,14 @@ public class Given_Generated_Readable_Profile_Documents
                 {
                     var source = Source(scenario);
                     var before = source.ToJsonString();
-                    var expected = Expected(scenario, readable: true);
+                    var expected = Expected(
+                        scenario,
+                        readable: true,
+                        childrenExcluded: itemsMode == MemberSelection.ExcludeOnly
+                    );
                     var result = new ReadableProfileProjector().Project(
                         source,
-                        BuildProfile(mode, filterMode),
+                        BuildProfile(mode, filterMode, itemsMode),
                         new HashSet<string> { "schoolId", "schoolReference" }
                     );
                     JsonNode
@@ -51,6 +56,8 @@ public class Given_Generated_Readable_Profile_Documents
                 threads: 1,
                 print: s => JsonSerializer.Serialize(s)
             );
-        TestContext.Out.WriteLine($"CsCheck 5.0.1: {shape}, {mode}, {filterMode}: 100 samples");
+        TestContext.Out.WriteLine(
+            $"CsCheck 5.0.1: {shape}, {mode}, {filterMode}, items {itemsMode}: 100 samples"
+        );
     }
 }

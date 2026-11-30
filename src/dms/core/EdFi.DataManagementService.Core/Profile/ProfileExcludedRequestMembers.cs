@@ -126,8 +126,11 @@ internal static class ProfileExcludedRequestMembers
     // -----------------------------------------------------------------------
 
     /// <summary>
-    /// Visits the members a profile node lists at one scope. Members it does not list are
-    /// visible with no rules below them, so nothing under them is excluded.
+    /// Follows the collection, object and extension rules a profile node lists at one scope, to
+    /// find the members an ExcludeOnly rule excludes in full. Only a listed member can be excluded
+    /// in full, so members the node does not list are not visited. Under IncludeOnly such a member
+    /// is hidden, but, like any member an IncludeOnly rule leaves out, it is still required and
+    /// validated; under ExcludeOnly and IncludeAll it is visible with no rule below it.
     /// </summary>
     private static void WalkScope(
         JsonObject objectSchema,
@@ -281,8 +284,14 @@ internal static class ProfileExcludedRequestMembers
             if (segment == ExtensionPropertyName && index < segments.Length)
             {
                 string extensionName = segments[index++];
+                // Schema validation reports a malformed _ext later; skip an instance whose _ext is
+                // not an object rather than index into it.
                 current = current
-                    .Select(instance => instance[ExtensionPropertyName]?[extensionName])
+                    .Select(instance =>
+                        instance[ExtensionPropertyName] is JsonObject extensions
+                            ? extensions[extensionName]
+                            : null
+                    )
                     .OfType<JsonObject>();
             }
             else if (segment.EndsWith("[*]", StringComparison.Ordinal))

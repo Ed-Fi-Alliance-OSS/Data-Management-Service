@@ -108,7 +108,11 @@ internal class ProfileWritePipelineMiddleware(ILogger<ProfileWritePipelineMiddle
         var tableScopeSet = new HashSet<string>(
             writePlan.TablePlansInDependencyOrder.Select(tp => tp.TableModel.JsonScope.Canonical)
         );
-        var inlinedScopes = ContentTypeScopeDiscovery.DiscoverInlinedScopes(writeContentType, tableScopeSet);
+        var inlinedScopes = ContentTypeScopeDiscovery.DiscoverInlinedScopes(
+            writeContentType,
+            tableScopeSet,
+            requestInfo.ResourceSchema.JsonSchemaForInsert
+        );
         var scopeCatalog = CompiledScopeAdapterFactory.BuildFromWritePlan(writePlan, inlinedScopes);
 
         // Build the per-scope schema-required map by walking jsonSchemaForInsert

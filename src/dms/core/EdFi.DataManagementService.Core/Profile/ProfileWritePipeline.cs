@@ -211,7 +211,12 @@ internal static class ProfileWritePipeline
         );
 
         IReadOnlyList<HiddenSemanticIdentityMembersProfileDefinitionFailure> identityFailures =
-            SemanticIdentityCompatibilityValidator.Validate(syntheticDefinition, resourceName, scopeCatalog);
+            SemanticIdentityCompatibilityValidator.Validate(
+                syntheticDefinition,
+                resourceName,
+                scopeCatalog,
+                resourceIdentityJsonPaths
+            );
 
         if (identityFailures.Count > 0)
         {
