@@ -270,10 +270,12 @@ One execution platform is supported, and every comparison checks it:
 - Windows 11 x64 on AC power, with English (en-US) performance counter names; Docker Desktop
   with the WSL2 backend; PowerShell 7; the repository's .NET SDK.
 - The provider's database container running the pinned image, with its whole data directory
-  on one Docker **volume** (never tmpfs or a bind mount). A mount nested inside the data
-  directory with another type (for example `pg_wal` on its own volume, or SQL Server's `data`
-  and `log` on volumes without one at `/var/opt/mssql`) records the storage as `mixed`, and the
-  comparison is invalid. The defaults are `dms-postgresql`
+  on Docker **volumes** (never tmpfs or a bind mount). The type is taken from the mount at or
+  above the data directory. A mount nested inside it with a different type records the storage
+  as `mixed`, and the comparison is invalid. Examples: a `pg_wal` volume inside a bind-mounted
+  data directory, a tmpfs inside a volume, or SQL Server's `data` and `log` volumes with
+  nothing mounted at `/var/opt/mssql`. A volume nested inside a volume-backed data directory,
+  such as a separate `pg_wal` volume, is still `volume`. The defaults are `dms-postgresql`
   (`postgres:18.6-alpine@sha256:77f585114c32fbca283dc835b0596f4e52b51b4c6662d7810b2f4084f60a1873`)
   and `dms-mssql-integration-2025` (SQL Server 2025
   `@sha256:86cc6144ef39bb0fbed2329e1ad79b13ee82e7b2e4739213a0db0800e668a74a`); pass

@@ -379,7 +379,7 @@ function Get-BenchmarkStorageMountType {
         or above the data path ('container' when none is), provided every mount below the path
         has that same type; otherwise 'mixed'. HostConfig.Tmpfs entries count as tmpfs mounts.
         A nested mount (pg_wal on another volume, or data on a volume under a bind mount) never
-        decides the type, so files outside the contract cannot pass as one volume.
+        decides the type, so files on other storage cannot pass as volume-backed.
     #>
     param($Mounts, $Tmpfs, [Parameter(Mandatory)][string] $DataPath)
     $all = [Collections.Generic.List[object]]::new()
