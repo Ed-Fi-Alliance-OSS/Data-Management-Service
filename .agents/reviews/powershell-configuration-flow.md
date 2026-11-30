@@ -36,20 +36,31 @@ $errors | ForEach-Object { '{0}:{1}:{2}: {3}' -f $path, $_.Extent.StartLineNumbe
 
 **Prove structure with the AST.** `rg` finds candidates; it is not evidence. Claims about scope,
 assignment, forwarding, arguments, and consumers need AST evidence. These queries are starting
-points; run them in the session that produced `$ast`, after setting the two placeholders. A
-value shows only when it is symbolic (a variable, an `ENV:NAME` sentinel, a `ValidateSet`
-member, or a non-text constant); every other literal prints as `<literal withheld>`.
+points; run them in the session that produced `$ast`, after setting the two placeholders. They
+print source text only when it is symbolic: a value that is a variable, an `ENV:NAME` sentinel,
+or a non-text constant prints as written, and a key or member that is a bare identifier prints
+as its name. Every other value prints as `<literal withheld>`, and every other key, member, or
+computed command target prints as its AST node type and location (with the variables a target
+uses); read those locations in the source when the claim needs them.
 
 ```powershell
 $L = 'System.Management.Automation.Language'
 $command = '*callee-name*'      # script, function, or cmdlet whose call sites you trace
 $variable = 'callerVariable'    # variable, without '$', whose writes and splats you trace
-$show = { param($e, $allowed)
+$show = { param($e)    # a value: symbolic text, or withheld
     if ($null -eq $e) { return '(none)' }
     $symbolic = $e -is "$L.VariableExpressionAst" -or
         ($e -is "$L.ConstantExpressionAst" -and $e -isnot "$L.StringConstantExpressionAst") -or
-        ($e -is "$L.StringConstantExpressionAst" -and ($e.Value -match '^ENV:[A-Za-z_]\w*$' -or $e.Value -in $allowed))
+        ($e -is "$L.StringConstantExpressionAst" -and $e.Value -match '^ENV:[A-Za-z_]\w*$')
     if ($symbolic) { $e.Extent.Text } else { '<literal withheld>' } }
+$at = { param($e) '<{0} @{1}:{2}>' -f $e.GetType().Name, $e.Extent.StartLineNumber, $e.Extent.StartColumnNumber }
+$name = { param($e)    # a key or member: a bare identifier or a variable, else its node type and location
+    if ($e -is "$L.StringConstantExpressionAst" -and $e.StringConstantType -eq 'BareWord' -and $e.Value -match '^[A-Za-z_]\w*$') { $e.Value }
+    elseif ($e -is "$L.VariableExpressionAst") { $e.Extent.Text } else { & $at $e } }
+$written = { param($e) # $x, $x.Member, or $x[key], with each key or member rendered by $name
+    if ($e -is "$L.MemberExpressionAst") { '{0}.{1}' -f (& $written $e.Expression), (& $name $e.Member) }
+    elseif ($e -is "$L.IndexExpressionAst") { '{0}[{1}]' -f (& $written $e.Target), (& $name $e.Index) }
+    elseif ($e -is "$L.ConvertExpressionAst") { & $written $e.Child } else { & $name $e } }
 $root = { param($e)    # the variable under $x.Key, $x['Key'], or [type]$x
     while ($e -and $e -isnot "$L.VariableExpressionAst") {
         $e = if ($e -is "$L.MemberExpressionAst") { $e.Expression } elseif ($e -is "$L.IndexExpressionAst") { $e.Target }
@@ -66,14 +77,16 @@ $ast.FindAll({ param($n) $n -is "$L.CommandAst" -and (
         @($n.CommandElements | Where-Object { $_ -is "$L.VariableExpressionAst" -and $_.Splatted -and $_.VariablePath.UserPath -eq $variable }).Count) }, $true) |
     ForEach-Object { [pscustomobject]@{
         Line   = $_.Extent.StartLineNumber
-        Target = if ($_.GetCommandName()) { $_.GetCommandName() } else { "(computed) $($_.CommandElements[0].Extent.Text)" }
+        Target = if ($_.GetCommandName()) { $_.GetCommandName() } else {
+            $t = $_.CommandElements[0]
+            '(computed) {0} uses {1}' -f (& $at $t), (@($t.FindAll({ param($v) $v -is "$L.VariableExpressionAst" }, $true) |
+                ForEach-Object { '$' + $_.VariablePath.UserPath }) -join ',') }
         Named  = @($_.CommandElements | Where-Object { $_ -is "$L.CommandParameterAst" } | ForEach-Object ParameterName) -join ','
         Splats = @($_.CommandElements | Where-Object { $_ -is "$L.VariableExpressionAst" -and $_.Splatted } | ForEach-Object { $_.VariablePath.UserPath }) -join ','
     } } | Format-List
 # Declared parameters and their defaults (for a function, use its body's ParamBlock).
 $ast.ParamBlock.Parameters | ForEach-Object {
-    $allowed = @($_.Attributes | Where-Object { $_.TypeName.Name -eq 'ValidateSet' } | ForEach-Object { $_.PositionalArguments.Value })
-    '{0} = {1}' -f $_.Name, (& $show $_.DefaultValue $allowed) }
+    '{0} = {1}' -f $_.Name, (& $show $_.DefaultValue) }
 # Every write to $variable: whole assignments (with each hashtable branch's key set), member and
 # index writes ($x.Key = ..., $x['Key'] = ...), and Add or Remove calls.
 $ast.FindAll({ param($n)
@@ -84,10 +97,11 @@ $ast.FindAll({ param($n)
         $whole = -not $call -and $_.Left -is "$L.VariableExpressionAst"
         [pscustomobject]@{
             Line  = $_.Extent.StartLineNumber
-            Write = if ($call) { ".$($_.Member.Value)($(@($_.Arguments)[0].Extent.Text))" } elseif ($whole) { 'whole variable' } else { $_.Left.Extent.Text }
+            Write = if ($call) { '{0}.{1}({2})' -f (& $written $_.Expression), $_.Member.Value, (& $name @($_.Arguments)[0]) }
+                elseif ($whole) { 'whole variable' } else { & $written $_.Left }
             Keys  = if ($whole) { @($_.Right.FindAll({ param($h) $h -is "$L.HashtableAst" }, $true) |
-                    ForEach-Object { @($_.KeyValuePairs | ForEach-Object { $_.Item1.Extent.Text }) -join ',' }) -join ' | ' } else { '' }
-            Value = if ($call) { & $show @($_.Arguments)[1] @() } elseif ($whole) { '(see Keys)' } else { & $show (& $value $_.Right) @() }
+                    ForEach-Object { @($_.KeyValuePairs | ForEach-Object { & $name $_.Item1 }) -join ',' }) -join ' | ' } else { '' }
+            Value = if ($call) { & $show @($_.Arguments)[1] } elseif ($whole) { '(see Keys)' } else { & $show (& $value $_.Right) }
         } } | Format-List
 ```
 
