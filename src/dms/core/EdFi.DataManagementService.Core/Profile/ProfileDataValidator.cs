@@ -27,25 +27,46 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
         string ResourceName,
         string ContentTypeName,
         string PathPrefix,
-        ValidationSeverity Severity,
         HashSet<string>? IdentityPaths,
         ResourceSchema? ResourceSchema
     )
     {
         public ValidationContext WithPathPrefix(string newPrefix) => this with { PathPrefix = newPrefix };
 
+        /// <summary>
+        /// Sets the identity paths an ExcludeOnly rule at this level must not exclude. Collection
+        /// segments are written <c>[]</c>, the form <see cref="PathPrefix"/> uses.
+        /// </summary>
         public ValidationContext ForMemberSelection(MemberSelection memberSelection) =>
             this with
             {
-                Severity =
-                    memberSelection == MemberSelection.IncludeOnly
-                        ? ValidationSeverity.Error
-                        : ValidationSeverity.Warning,
                 IdentityPaths =
                     memberSelection == MemberSelection.ExcludeOnly
-                        ? ResourceSchema?.IdentityJsonPaths.Select(jp => jp.Value).ToHashSet()
+                        ? ResourceSchema
+                            ?.IdentityJsonPaths.Select(jp => jp.Value.Replace("[*]", "[]"))
+                            .ToHashSet()
                         : null,
             };
+
+        /// <summary>
+        /// Whether an ExcludeOnly rule at this level that lists <paramref name="memberName"/>
+        /// excludes a resource identity member. A listed property, object or collection is
+        /// excluded in full, so any identity path at or under it counts.
+        /// </summary>
+        public bool ExcludesIdentity(string memberName)
+        {
+            if (IdentityPaths is null)
+            {
+                return false;
+            }
+
+            string memberPath = $"$.{PathPrefix}{memberName}";
+            return IdentityPaths.Any(identityPath =>
+                identityPath == memberPath
+                || identityPath.StartsWith($"{memberPath}.", StringComparison.Ordinal)
+                || identityPath.StartsWith($"{memberPath}[", StringComparison.Ordinal)
+            );
+        }
     }
 
     /// <summary>
@@ -59,7 +80,9 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
     /// <remarks>
     /// Validation Rules:
     /// - IncludeOnly mode: All references must exist (errors if not)
-    /// - ExcludeOnly mode: References may not exist (warnings if not), but identity members cannot be excluded (errors)
+    /// - ExcludeOnly mode: All references must exist and none may be or contain an identity
+    ///   member (errors if not)
+    /// - A Collection or Object rule must name a member of that kind (errors if not)
     /// - Empty profiles are valid
     /// - Multiple resources are validated independently
     /// - Both ReadContentType and WriteContentType are validated
@@ -449,6 +472,34 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
         return true;
     }
 
+    /// <summary>
+    /// Adds an error when an ExcludeOnly rule lists an object or collection that holds a resource
+    /// identity member. The rule excludes the listed member in full, identity included.
+    /// </summary>
+    private static void AddIfExcludesIdentity(
+        string memberName,
+        string memberKindLabel,
+        string location,
+        ValidationContext context,
+        List<ValidationFailure> failures
+    )
+    {
+        if (!context.ExcludesIdentity(memberName))
+        {
+            return;
+        }
+
+        failures.Add(
+            new ValidationFailure(
+                ValidationSeverity.Error,
+                context.ProfileName,
+                context.ResourceName,
+                $"{context.PathPrefix}{memberName}",
+                $"{memberKindLabel} '{memberName}' in {location} ExcludeOnly contains an identity member and cannot be excluded."
+            )
+        );
+    }
+
     private static List<ValidationFailure> ValidateContentTypeMembers(
         ContentTypeDefinition contentType,
         JsonObject schemaProperties,
@@ -463,7 +514,6 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
             resourceName,
             contentTypeName,
             string.Empty,
-            ValidationSeverity.Error,
             null,
             resourceSchema
         );
@@ -483,32 +533,21 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
         failures.AddRange(CollectExtensionResolutionFailures(contentType, schemaProperties, baseContext));
 
         failures.AddRange(
-            contentType.MemberSelection switch
-            {
-                MemberSelection.IncludeOnly => ValidateMembers(
-                    contentType,
-                    schemaProperties,
-                    baseContext.ForMemberSelection(MemberSelection.IncludeOnly)
-                ),
-                MemberSelection.ExcludeOnly => ValidateMembers(
-                    contentType,
-                    schemaProperties,
-                    baseContext.ForMemberSelection(MemberSelection.ExcludeOnly)
-                ),
-                MemberSelection.IncludeAll => ValidateNestedMemberSelection(
-                    contentType,
-                    schemaProperties,
-                    baseContext
-                ),
-                _ => [],
-            }
+            ValidateMembers(
+                contentType,
+                schemaProperties,
+                baseContext.ForMemberSelection(contentType.MemberSelection)
+            )
         );
 
         return failures;
     }
 
     /// <summary>
-    /// Unified validation method for IncludeOnly and ExcludeOnly modes.
+    /// Validates the root rules of a content type. Property rules are checked under IncludeOnly
+    /// and ExcludeOnly; IncludeAll ignores its explicit Property rules, as the projector does.
+    /// Object and Collection rules are checked in every mode, because scope discovery compiles
+    /// a scope for each one whatever its member selection.
     /// </summary>
     private static List<ValidationFailure> ValidateMembers(
         ContentTypeDefinition contentType,
@@ -521,22 +560,23 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
         // Validate properties. Server-generated names are emitted by the
         // pre-pass; skip them here so they do not double-fail or surface a
         // misleading "does not exist" message.
+        IEnumerable<PropertyRule> propertyRules =
+            contentType.MemberSelection == MemberSelection.IncludeAll ? [] : contentType.Properties;
         failures.AddRange(
-            contentType.Properties.SelectMany(property =>
+            propertyRules.SelectMany(property =>
             {
                 if (ServerGeneratedFieldNames.Contains(property.Name))
                 {
                     return Enumerable.Empty<ValidationFailure>();
                 }
 
-                var memberPath = $"$.{context.PathPrefix}{property.Name}";
                 var propertyFailures = new List<ValidationFailure>();
 
                 if (!schemaProperties.ContainsKey(property.Name))
                 {
                     propertyFailures.Add(
                         new ValidationFailure(
-                            context.Severity,
+                            ValidationSeverity.Error,
                             context.ProfileName,
                             context.ResourceName,
                             $"{context.PathPrefix}{property.Name}",
@@ -544,11 +584,11 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
                         )
                     );
                 }
-                else if (context.IdentityPaths?.Contains(memberPath) == true)
+                else if (context.ExcludesIdentity(property.Name))
                 {
                     propertyFailures.Add(
                         new ValidationFailure(
-                            ValidationSeverity.Warning,
+                            ValidationSeverity.Error,
                             context.ProfileName,
                             context.ResourceName,
                             $"{context.PathPrefix}{property.Name}",
@@ -569,23 +609,30 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
                 continue;
             }
 
-            if (!schemaProperties.ContainsKey(obj.Name))
+            JsonObject? nestedProperties = MemberProperties(schemaProperties, obj.Name);
+            if (nestedProperties is null)
             {
                 failures.Add(
                     new ValidationFailure(
-                        context.Severity,
+                        ValidationSeverity.Error,
                         context.ProfileName,
                         context.ResourceName,
                         obj.Name,
-                        $"Object '{obj.Name}' in {context.ContentTypeName} content type does not exist in resource '{context.ResourceName}'."
+                        schemaProperties.ContainsKey(obj.Name)
+                            ? $"Object '{obj.Name}' in {context.ContentTypeName} content type is not an object in resource '{context.ResourceName}'."
+                            : $"Object '{obj.Name}' in {context.ContentTypeName} content type does not exist in resource '{context.ResourceName}'."
                     )
                 );
             }
-            else if (
-                schemaProperties[obj.Name] is JsonObject nestedObj
-                && nestedObj["properties"] is JsonObject nestedProperties
-            )
+            else
             {
+                AddIfExcludesIdentity(
+                    obj.Name,
+                    "Object",
+                    $"{context.ContentTypeName} content type",
+                    context,
+                    failures
+                );
                 failures.AddRange(
                     ValidateObjectRuleMembers(
                         obj,
@@ -604,24 +651,30 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
                 continue;
             }
 
-            if (!schemaProperties.ContainsKey(collection.Name))
+            JsonObject? itemProperties = CollectionItemProperties(schemaProperties, collection.Name);
+            if (itemProperties is null)
             {
                 failures.Add(
                     new ValidationFailure(
-                        context.Severity,
+                        ValidationSeverity.Error,
                         context.ProfileName,
                         context.ResourceName,
                         collection.Name,
-                        $"Collection '{collection.Name}' in {context.ContentTypeName} content type does not exist in resource '{context.ResourceName}'."
+                        schemaProperties.ContainsKey(collection.Name)
+                            ? $"Collection '{collection.Name}' in {context.ContentTypeName} content type is not a collection in resource '{context.ResourceName}'."
+                            : $"Collection '{collection.Name}' in {context.ContentTypeName} content type does not exist in resource '{context.ResourceName}'."
                     )
                 );
             }
-            else if (
-                schemaProperties[collection.Name] is JsonObject collectionObj
-                && collectionObj["items"] is JsonObject itemsNode
-                && itemsNode["properties"] is JsonObject itemProperties
-            )
+            else
             {
+                AddIfExcludesIdentity(
+                    collection.Name,
+                    "Collection",
+                    $"{context.ContentTypeName} content type",
+                    context,
+                    failures
+                );
                 failures.AddRange(
                     ValidateCollectionRuleMembers(
                         collection,
@@ -647,8 +700,7 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
     /// Resolves every extension rule against the schema's <c>_ext.properties</c> at that rule's
     /// own location — at the root and inside objects, collections, and extensions — regardless of
     /// member selection. Canonicalization walks the whole tree and drops any unmatched extension
-    /// rule (including under IncludeAll branches that member-selection validation short-circuits),
-    /// so this is the single source of extension feedback and the traversal mirrors it. Two kinds
+    /// rule, so this is the single source of extension-namespace feedback and the traversal mirrors it. Two kinds
     /// of failure are produced:
     /// <list type="bullet">
     /// <item>An extension whose name does not resolve to a schema key: a non-IncludeAll rule
@@ -793,9 +845,8 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
 
         // Stop when the object itself does not resolve in the schema. The missing object is
         // reported by the member-selection validation (which, like this, descends only into a
-        // resolved node); descending here would treat the object's child extensions as missing
-        // and could escalate a tolerated malformed profile to an error — a loadability change
-        // outside this normalization's scope.
+        // resolved node); descending here would also report the object's child extensions as
+        // missing, which only repeats that failure.
         if (objectProperties is null)
         {
             return;
@@ -839,7 +890,7 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
 
         // Stop when the collection itself does not resolve in the schema (see WalkObjectExtensions):
         // the missing collection is reported by member-selection validation, and descending here
-        // would escalate its child extensions and change loadability outside this change's scope.
+        // would only repeat that failure for its child extensions.
         if (itemProperties is null)
         {
             return;
@@ -904,105 +955,17 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
         // Preserve the enclosing context prefix so error paths under a nested
         // extension (e.g. an Extensions rule inside an Object or Collection)
         // report as "schoolReference._ext.sample.x" rather than "_ext.sample.x".
+        // Use the resolved schema key, as runtime canonicalization does, so identity
+        // paths match whatever casing the profile author used.
         failures.AddRange(
             ValidateExtensionRuleMembers(
                 extension,
                 extensionProperties,
                 context
-                    .WithPathPrefix($"{context.PathPrefix}_ext.{extension.Name}.")
+                    .WithPathPrefix($"{context.PathPrefix}_ext.{canonicalKey}.")
                     .ForMemberSelection(extension.MemberSelection)
             )
         );
-
-        return failures;
-    }
-
-    private static List<ValidationFailure> ValidateNestedMemberSelection(
-        ContentTypeDefinition contentType,
-        JsonObject schemaProperties,
-        ValidationContext context
-    )
-    {
-        var failures = new List<ValidationFailure>();
-
-        // Server-generated rule names are emitted by the pre-pass in
-        // ValidateContentTypeMembers, so skip them here. Schema and member
-        // selection checks below intentionally do not look at
-        // contentType.Properties: under IncludeAll the projector ignores
-        // explicit child Property rules, so emitting "does not exist" warnings
-        // for them would be a behavior change unrelated to the namespace rule.
-        foreach (var obj in contentType.Objects)
-        {
-            if (ServerGeneratedFieldNames.Contains(obj.Name))
-            {
-                continue;
-            }
-
-            if (obj.MemberSelection == MemberSelection.IncludeAll || !schemaProperties.ContainsKey(obj.Name))
-            {
-                continue;
-            }
-
-            if (
-                schemaProperties[obj.Name] is JsonObject objSchema
-                && objSchema["properties"] is JsonObject objProperties
-            )
-            {
-                failures.AddRange(
-                    ValidateObjectRuleMembers(
-                        obj,
-                        objProperties,
-                        context.WithPathPrefix($"{obj.Name}.").ForMemberSelection(obj.MemberSelection)
-                    )
-                );
-            }
-        }
-
-        foreach (var collection in contentType.Collections)
-        {
-            if (ServerGeneratedFieldNames.Contains(collection.Name))
-            {
-                continue;
-            }
-
-            if (
-                collection.MemberSelection == MemberSelection.IncludeAll
-                || !schemaProperties.ContainsKey(collection.Name)
-            )
-            {
-                continue;
-            }
-
-            if (
-                schemaProperties[collection.Name] is JsonObject collectionObj
-                && collectionObj["items"] is JsonObject itemsNode
-                && itemsNode["properties"] is JsonObject itemProperties
-            )
-            {
-                failures.AddRange(
-                    ValidateCollectionRuleMembers(
-                        collection,
-                        itemProperties,
-                        context
-                            .WithPathPrefix($"{collection.Name}[].")
-                            .ForMemberSelection(collection.MemberSelection)
-                    )
-                );
-            }
-        }
-
-        foreach (var extension in contentType.Extensions)
-        {
-            if (ServerGeneratedFieldNames.Contains(extension.Name))
-            {
-                continue;
-            }
-
-            // Validate the members of resolved extensions under an IncludeAll parent.
-            // Existence of unknown extensions is reported separately by
-            // CollectExtensionResolutionFailures, which runs regardless of member selection.
-            failures.AddRange(ValidateExtensionRule(extension, schemaProperties, context));
-        }
 
         return failures;
     }
@@ -1013,16 +976,11 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
         ValidationContext context
     )
     {
-        if (objectRule.MemberSelection == MemberSelection.IncludeAll)
-        {
-            return [];
-        }
-
         var failures = new List<ValidationFailure>();
         var containerName = $"object '{objectRule.Name}'";
 
-        // Validate properties in the object
-        if (objectRule.Properties is not null)
+        // Validate properties in the object. IncludeAll ignores its explicit Property rules.
+        if (objectRule.MemberSelection != MemberSelection.IncludeAll && objectRule.Properties is not null)
         {
             failures.AddRange(
                 ValidateNestedPropertyRules(objectRule.Properties, schemaProperties, context, containerName)
@@ -1081,14 +1039,13 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
                     return Enumerable.Empty<ValidationFailure>();
                 }
 
-                var memberPath = $"$.{context.PathPrefix}{property.Name}";
                 var propertyFailures = new List<ValidationFailure>();
 
                 if (!schemaProperties.ContainsKey(property.Name))
                 {
                     propertyFailures.Add(
                         new ValidationFailure(
-                            context.Severity,
+                            ValidationSeverity.Error,
                             context.ProfileName,
                             context.ResourceName,
                             $"{context.PathPrefix}{property.Name}",
@@ -1096,11 +1053,11 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
                         )
                     );
                 }
-                else if (context.IdentityPaths?.Contains(memberPath) == true)
+                else if (context.ExcludesIdentity(property.Name))
                 {
                     propertyFailures.Add(
                         new ValidationFailure(
-                            ValidationSeverity.Warning,
+                            ValidationSeverity.Error,
                             context.ProfileName,
                             context.ResourceName,
                             $"{context.PathPrefix}{property.Name}",
@@ -1132,36 +1089,40 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
                 continue;
             }
 
-            if (!schemaProperties.ContainsKey(nestedObj.Name))
+            JsonObject? nestedProperties = MemberProperties(schemaProperties, nestedObj.Name);
+            if (nestedProperties is null)
             {
                 failures.Add(
                     new ValidationFailure(
-                        context.Severity,
+                        ValidationSeverity.Error,
                         context.ProfileName,
                         context.ResourceName,
                         $"{context.PathPrefix}{nestedObj.Name}",
-                        $"Nested object '{nestedObj.Name}' in {containerName} ({context.ContentTypeName} content type) does not exist."
+                        schemaProperties.ContainsKey(nestedObj.Name)
+                            ? $"Nested object '{nestedObj.Name}' in {containerName} ({context.ContentTypeName} content type) is not an object."
+                            : $"Nested object '{nestedObj.Name}' in {containerName} ({context.ContentTypeName} content type) does not exist."
                     )
                 );
                 continue;
             }
 
-            if (
-                nestedObj.MemberSelection != MemberSelection.IncludeAll
-                && schemaProperties[nestedObj.Name] is JsonObject nestedObjSchema
-                && nestedObjSchema["properties"] is JsonObject nestedProperties
-            )
-            {
-                failures.AddRange(
-                    ValidateObjectRuleMembers(
-                        nestedObj,
-                        nestedProperties,
-                        context
-                            .WithPathPrefix($"{context.PathPrefix}{nestedObj.Name}.")
-                            .ForMemberSelection(nestedObj.MemberSelection)
-                    )
-                );
-            }
+            AddIfExcludesIdentity(
+                nestedObj.Name,
+                "Nested object",
+                $"{containerName} ({context.ContentTypeName} content type)",
+                context,
+                failures
+            );
+
+            failures.AddRange(
+                ValidateObjectRuleMembers(
+                    nestedObj,
+                    nestedProperties,
+                    context
+                        .WithPathPrefix($"{context.PathPrefix}{nestedObj.Name}.")
+                        .ForMemberSelection(nestedObj.MemberSelection)
+                )
+            );
         }
 
         return failures;
@@ -1183,37 +1144,40 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
                 continue;
             }
 
-            if (!schemaProperties.ContainsKey(collection.Name))
+            JsonObject? itemProperties = CollectionItemProperties(schemaProperties, collection.Name);
+            if (itemProperties is null)
             {
                 failures.Add(
                     new ValidationFailure(
-                        context.Severity,
+                        ValidationSeverity.Error,
                         context.ProfileName,
                         context.ResourceName,
                         $"{context.PathPrefix}{collection.Name}",
-                        $"Collection '{collection.Name}' in {containerName} ({context.ContentTypeName} content type) does not exist."
+                        schemaProperties.ContainsKey(collection.Name)
+                            ? $"Collection '{collection.Name}' in {containerName} ({context.ContentTypeName} content type) is not a collection."
+                            : $"Collection '{collection.Name}' in {containerName} ({context.ContentTypeName} content type) does not exist."
                     )
                 );
                 continue;
             }
 
-            if (
-                collection.MemberSelection != MemberSelection.IncludeAll
-                && schemaProperties[collection.Name] is JsonObject collectionObj
-                && collectionObj["items"] is JsonObject itemsNode
-                && itemsNode["properties"] is JsonObject itemProperties
-            )
-            {
-                failures.AddRange(
-                    ValidateCollectionRuleMembers(
-                        collection,
-                        itemProperties,
-                        context
-                            .WithPathPrefix($"{context.PathPrefix}{collection.Name}[].")
-                            .ForMemberSelection(collection.MemberSelection)
-                    )
-                );
-            }
+            AddIfExcludesIdentity(
+                collection.Name,
+                "Collection",
+                $"{containerName} ({context.ContentTypeName} content type)",
+                context,
+                failures
+            );
+
+            failures.AddRange(
+                ValidateCollectionRuleMembers(
+                    collection,
+                    itemProperties,
+                    context
+                        .WithPathPrefix($"{context.PathPrefix}{collection.Name}[].")
+                        .ForMemberSelection(collection.MemberSelection)
+                )
+            );
         }
 
         return failures;
@@ -1225,16 +1189,14 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
         ValidationContext context
     )
     {
-        if (collectionRule.MemberSelection == MemberSelection.IncludeAll)
-        {
-            return [];
-        }
-
         var failures = new List<ValidationFailure>();
         var containerName = $"collection '{collectionRule.Name}'";
 
-        // Validate properties in collection items
-        if (collectionRule.Properties is not null)
+        // Validate properties in collection items. IncludeAll ignores its explicit Property rules.
+        if (
+            collectionRule.MemberSelection != MemberSelection.IncludeAll
+            && collectionRule.Properties is not null
+        )
         {
             failures.AddRange(
                 ValidateNestedPropertyRules(
@@ -1290,16 +1252,14 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
         ValidationContext context
     )
     {
-        if (extensionRule.MemberSelection == MemberSelection.IncludeAll)
-        {
-            return [];
-        }
-
         var failures = new List<ValidationFailure>();
         var containerName = $"extension '{extensionRule.Name}'";
 
-        // Validate properties in the extension
-        if (extensionRule.Properties is not null)
+        // Validate properties in the extension. IncludeAll ignores its explicit Property rules.
+        if (
+            extensionRule.MemberSelection != MemberSelection.IncludeAll
+            && extensionRule.Properties is not null
+        )
         {
             failures.AddRange(
                 ValidateNestedPropertyRules(

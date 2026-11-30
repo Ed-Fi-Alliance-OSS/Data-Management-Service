@@ -52,7 +52,10 @@ IncludeOnly profiles specify exactly which data elements are allowed. All refere
 
 ### ExcludeOnly Mode
 
-ExcludeOnly profiles specify which data elements are excluded. Non-existent references generate warnings rather than errors.
+ExcludeOnly profiles specify which data elements are excluded. As in the ODS/API, a rule at any
+level that names a member the resource does not have, or that excludes an identity member, makes
+the profile invalid. The only tolerated missing reference is an IncludeAll extension rule; see
+Extension Validation.
 
 #### Resource Validation
 
@@ -60,35 +63,53 @@ ExcludeOnly profiles specify which data elements are excluded. Non-existent refe
 - **Severity**: Error
 - **Example**: `<Resource name="School">` must match an existing resource
 
-#### Property Validation
+#### Property, Object and Collection Validation
 
-- **Rule**: Referenced properties may not exist (logged as warning)
-- **Severity**: Warning
-- **Example**: `<Property name="nonExistentField">` generates a warning but allows profile loading
+- **Rule**: Each `Property`, `Object` and `Collection` rule must name a member of the resource,
+  at the root and inside objects, collections and extensions
+- **Severity**: Error
+- **Example**: `<Collection name="NoSuchCollection" memberSelection="IncludeAll"/>` rejects the
+  profile, as does `<Property name="nonExistentCity"/>` inside an `address` object rule
+
+#### Member Kind Validation
+
+- **Rule**: A `Collection` rule must name a collection and an `Object` rule must name an object,
+  in every member selection mode. A `Property` rule may name a reference.
+- **Severity**: Error
+- **Example**: `<Collection name="webSite"/>` rejects the profile because `webSite` is a scalar
 
 #### Extension Validation
 
-- **Rule**: Referenced extensions may not exist (logged as warning)
-- **Severity**: Warning
-- **Example**: `<Property name="extensionField">` in a non-existent extension generates a warning
-
-#### Nested Object Validation
-
-- **Rule**: Referenced nested properties may not exist (logged as warning)
-- **Severity**: Warning
-- **Example**: `<Property name="address.nonExistentCity">` generates a warning
-
-#### Collection Validation
-
-- **Rule**: Referenced collection properties may not exist (logged as warning)
-- **Severity**: Warning
-- **Example**: `<Property name="students.nonExistentId">` generates a warning
+- **Rule**: An extension rule whose name is not an extension of the resource is an error when it
+  is not IncludeAll. An IncludeAll extension rule that names no extension logs a warning and is
+  dropped, so the profile still loads. Inside an extension that exists, members follow the
+  property, object and collection rules above.
+- **Severity**: Error, or Warning for an IncludeAll rule naming a missing extension
+- **Example**: `<Extension name="Missing" memberSelection="IncludeAll"/>` logs a warning;
+  `<Property name="nonExistentField"/>` inside an existing extension's ExcludeOnly rule rejects
+  the profile
 
 #### Identity Member Exclusion
 
-- **Rule**: Identity members cannot be excluded
-- **Severity**: Warning
-- **Example**: `<Property name="schoolId">` (identity) cannot be excluded - logs a warning but profile still loads
+- **Rule**: Identity members cannot be excluded. An ExcludeOnly rule excludes each property,
+  object and collection it lists in full, so listing a reference or object that holds an identity
+  member also excludes that identity member.
+- **Severity**: Error
+- **Example**: `<Property name="schoolId"/>` rejects a School profile, and
+  `<Object name="schoolReference"/>` rejects a StudentSchoolAssociation profile
+
+### IncludeAll Mode
+
+IncludeAll profiles keep every data element. Validation ignores the `Property` rules of an
+IncludeAll rule, because they select nothing. It still checks every `Object` and `Collection`
+rule, at any depth and whatever its parent's member selection, because DMS builds a scope for
+each one. It also descends into each known object and collection, so an IncludeOnly or
+ExcludeOnly rule nested beneath an IncludeAll rule follows the rules of its own mode.
+
+- **Rule**: `Object` and `Collection` rules must name a member of that kind
+- **Severity**: Error
+- **Example**: `<WriteContentType memberSelection="IncludeAll">` containing
+  `<Collection name="NoSuchCollection" memberSelection="IncludeAll"/>` rejects the profile
 
 ## General Validation Rules
 
@@ -165,14 +186,27 @@ ExcludeOnly profiles specify which data elements are excluded. Non-existent refe
 </Profile>
 ```
 
-### Valid ExcludeOnly Profile with Warning
+### Invalid ExcludeOnly Profile (Error)
 
 ```xml
 <Profile name="SchoolExclude">
   <Resource name="School">
-    <ReadContentType>
-      <Property name="schoolId" memberSelection="ExcludeOnly"/>  <!-- Error: cannot exclude identity -->
-      <Property name="nonExistentField" memberSelection="ExcludeOnly"/>  <!-- Warning: field doesn't exist -->
+    <ReadContentType memberSelection="ExcludeOnly">
+      <Property name="schoolId"/>  <!-- Error: cannot exclude identity -->
+      <Property name="nonExistentField"/>  <!-- Error: field doesn't exist -->
+    </ReadContentType>
+  </Resource>
+</Profile>
+```
+
+### Valid ExcludeOnly Profile with Warning
+
+```xml
+<Profile name="SchoolExcludeWithWarning">
+  <Resource name="School">
+    <ReadContentType memberSelection="ExcludeOnly">
+      <Property name="webSite"/>
+      <Extension name="Missing" memberSelection="IncludeAll"/>  <!-- Warning: extension doesn't exist -->
     </ReadContentType>
   </Resource>
 </Profile>

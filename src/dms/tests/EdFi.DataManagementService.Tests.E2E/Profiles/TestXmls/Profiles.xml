@@ -42,7 +42,7 @@
     <Profile name="Test-Profile-Resource-Non-Creatable">
         <Resource name="School">
             <WriteContentType memberSelection="ExcludeOnly">
-                <Property name="NameOfInstitution" />
+                <Property name="nameOfInstitution" />
                 <!-- Inherited property -->
             </WriteContentType>
         </Resource>
@@ -60,38 +60,25 @@
     </Profile>
 
     <Profile name="Test-Profile-Resource-ExcludeOnly">
+        <!-- The ODS/API sample Sample-Profile-Resource-ExcludeOnly with DMS member names. -->
         <Resource name="School">
             <ReadContentType memberSelection="ExcludeOnly">
-                <Property name="NameOfInstitution" />
-                <!-- Inherited property -->
-                <Property name="OperationalStatusDescriptor" />
-                <!-- Inherited Descriptor property -->
-                <Property name="CharterApprovalSchoolYearTypeReference" />
-                <!-- Property -->
-                <Property name="SchoolTypeDescriptor" />
-                <!-- Descriptor property -->
-                <Property name="AdministrativeFundingControlDescriptor" />
-                <!-- Descriptor property -->
-                <Collection name="EducationOrganizationAddresses" memberSelection="IncludeAll" />
-                <!-- Inherited Collection -->
-                <Collection name="SchoolCategories" memberSelection="IncludeAll" />
-                <!-- Collection -->
+                <Property name="nameOfInstitution" />
+                <Property name="operationalStatusDescriptor" />
+                <Property name="charterApprovalSchoolYearTypeReference" />
+                <Property name="schoolTypeDescriptor" />
+                <Property name="administrativeFundingControlDescriptor" />
+                <Collection name="addresses" memberSelection="IncludeAll" />
+                <Collection name="schoolCategories" memberSelection="IncludeAll" />
             </ReadContentType>
             <WriteContentType memberSelection="ExcludeOnly">
-                <Property name="ShortNameOfInstitution" />
-                <!-- Inherited property -->
-                <Property name="OperationalStatusDescriptor" />
-                <!-- Inherited Descriptor property -->
-                <Property name="WebSite" />
-                <!-- Property -->
-                <Property name="CharterStatusDescriptor" />
-                <!-- Descriptor property -->
-                <Property name="AdministrativeFundingControlDescriptor" />
-                <!-- Descriptor property -->
-                <Collection name="EducationOrganizationInternationalAddresses" memberSelection="IncludeAll" />
-                <!-- Inherited Collection -->
-                <Collection name="SchoolGradeLevels" memberSelection="IncludeAll" />
-                <!-- Collection -->
+                <Property name="shortNameOfInstitution" />
+                <Property name="operationalStatusDescriptor" />
+                <Property name="webSite" />
+                <Property name="charterStatusDescriptor" />
+                <Property name="administrativeFundingControlDescriptor" />
+                <Collection name="internationalAddresses" memberSelection="IncludeAll" />
+                <Collection name="gradeLevels" memberSelection="IncludeAll" />
             </WriteContentType>
         </Resource>
     </Profile>
@@ -117,15 +104,15 @@
     <Profile name="Test-Profile-Resource-References-ExcludeOnly">
         <Resource name="School">
             <ReadContentType memberSelection="ExcludeOnly">
-                <Property name="LocalEducationAgencyReference" />
+                <Property name="localEducationAgencyReference" />
                 <!-- Regular reference -->
-                <Property name="CharterApprovalSchoolYearTypeReference" />
+                <Property name="charterApprovalSchoolYearTypeReference" />
                 <!-- Role-named reference -->
             </ReadContentType>
             <WriteContentType memberSelection="ExcludeOnly">
-                <Property name="LocalEducationAgencyReference" />
+                <Property name="localEducationAgencyReference" />
                 <!-- Regular reference -->
-                <Property name="CharterApprovalSchoolYearTypeReference" />
+                <Property name="charterApprovalSchoolYearTypeReference" />
                 <!-- Role-named reference -->
             </WriteContentType>
         </Resource>
@@ -702,17 +689,17 @@
     <Profile name="StudentSpecialEducationProgramAssociation-Derived-Association-ExcludeOnly">
         <Resource name="StudentSpecialEducationProgramAssociation">
             <ReadContentType memberSelection="ExcludeOnly">
-                <Property name="SpecialEducationSettingDescriptor" />
+                <Property name="specialEducationSettingDescriptor" />
                 <!-- Property -->
-                <Property name="SpecialEducationHoursPerWeek" />
+                <Property name="specialEducationHoursPerWeek" />
                 <!-- Property -->
-                <Property name="EndDate" />
+                <Property name="endDate" />
                 <!-- Inherited property -->
-                <Property name="ReasonExitedDescriptor" />
+                <Property name="reasonExitedDescriptor" />
                 <!-- Inherited descriptor property -->
             </ReadContentType>
             <WriteContentType memberSelection="ExcludeOnly">
-                <Property name="SpecialEducationHoursPerWeek" />
+                <Property name="specialEducationHoursPerWeek" />
             </WriteContentType>
         </Resource>
     </Profile>
@@ -738,9 +725,9 @@
     <Profile name="MinimalStudentSchoolAssociation-ExcludeOnly">
         <Resource name="StudentSchoolAssociation">
             <ReadContentType memberSelection="ExcludeOnly">
-                <Property name="ExitWithdrawDate" />
-                <Property name="PrimarySchool" />
-                <Property name="EntryGradeLevelDescriptor" />
+                <Property name="exitWithdrawDate" />
+                <Property name="primarySchool" />
+                <Property name="entryGradeLevelDescriptor" />
             </ReadContentType>
         </Resource>
     </Profile>
@@ -1015,7 +1002,7 @@
     <Profile name="Resource-with-excluded-required-reference">
         <Resource name="CourseOffering">
             <WriteContentType memberSelection="ExcludeOnly">
-                <Property name="CourseReference" />
+                <Property name="courseReference" />
             </WriteContentType>
         </Resource>
     </Profile>

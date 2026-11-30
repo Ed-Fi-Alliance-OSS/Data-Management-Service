@@ -130,8 +130,8 @@ Feature: Profile Reference Filtering
             Given the claimSet "E2E-NoFurtherAuthRequiredClaimSet" is authorized with profile "Test-Profile-Resource-References-ExcludeOnly" and namespacePrefixes "uri://ed-fi.org"
             When a GET request is made to "/ed-fi/schools/{id}" with profile "Test-Profile-Resource-References-ExcludeOnly" for resource "School"
             Then the profile response status is 200
-             And the response body should contain fields "id, schoolId, localEducationAgencyReference, charterApprovalSchoolYearTypeReference"
-             And the response body should contain fields "nameOfInstitution, shortNameOfInstitution"
+             And the response body should contain fields "id, schoolId, nameOfInstitution, shortNameOfInstitution"
+             And the response body should not contain fields "localEducationAgencyReference, charterApprovalSchoolYearTypeReference"
 
     Rule: IncludeOnly and ExcludeOnly reference rules are enforced on write
 
@@ -259,7 +259,7 @@ Feature: Profile Reference Filtering
             Then the profile response status is 200
              And the response body path "nameOfInstitution" should have value "Write ExcludeOnly Reference Updated"
              And the response body path "shortNameOfInstitution" should have value "WEORU"
-             And the response body path "charterApprovalSchoolYearTypeReference.schoolYear" should have value "2024"
+             And the response body path "charterApprovalSchoolYearTypeReference.schoolYear" should have value "2022"
 
     Rule: IncludeOnly profile preserves server-generated link on a nested collection-scoped reference
 

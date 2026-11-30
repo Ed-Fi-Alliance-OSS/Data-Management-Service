@@ -258,11 +258,6 @@ Feature: The Discovery API provides information about the application version, s
                       "prefix": "Profiles"
                     },
                     {
-                      "name": "E2E-Warning-ExcludeIdentity",
-                      "endpointUri": "{BASE_URL}/metadata/specifications/profiles/E2E-Warning-ExcludeIdentity/resources-spec.json",
-                      "prefix": "Profiles"
-                    },
-                    {
                       "name": "E2E-Test-BellSchedule-ClassPeriods-IncludeOnly",
                       "endpointUri": "{BASE_URL}/metadata/specifications/profiles/E2E-Test-BellSchedule-ClassPeriods-IncludeOnly/resources-spec.json",
                       "prefix": "Profiles"

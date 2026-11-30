@@ -431,10 +431,9 @@ public class ProfileDataValidatorTests
 
             var result = new ProfileDataValidator(_logger).Validate(profile, _effectiveApiSchemaProvider);
 
-            var severity =
-                serverGenerated || memberSelection == MemberSelection.IncludeOnly
-                    ? ValidationSeverity.Error
-                    : ValidationSeverity.Warning;
+            // Only an unknown IncludeAll extension under an ExcludeOnly parent is tolerated.
+            bool tolerated = unknownExtension && memberSelection == MemberSelection.ExcludeOnly;
+            var severity = tolerated ? ValidationSeverity.Warning : ValidationSeverity.Error;
             string contentType = writable ? "write" : "read";
             string? sharedMessage = invalidKind switch
             {
@@ -467,7 +466,7 @@ public class ProfileDataValidatorTests
                         ),
                     }
                 );
-            result.HasErrors.Should().Be(serverGenerated || memberSelection == MemberSelection.IncludeOnly);
+            result.HasErrors.Should().Be(!tolerated);
         }
 
         [Test]
@@ -763,7 +762,7 @@ public class ProfileDataValidatorTests
         }
 
         [Test]
-        public void Validate_should_return_warning_for_ExcludeOnly_excluding_identity_member()
+        public void Validate_should_return_error_for_ExcludeOnly_excluding_identity_member()
         {
             // Arrange
             var validator = new ProfileDataValidator(_logger);
@@ -787,10 +786,10 @@ public class ProfileDataValidatorTests
             var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
 
             // Assert
-            result.IsValid.Should().BeTrue(); // Warnings don't block
-            result.HasErrors.Should().BeFalse();
+            result.IsValid.Should().BeFalse();
+            result.HasErrors.Should().BeTrue();
             result.Failures.Should().HaveCount(1);
-            result.Failures[0].Severity.Should().Be(ValidationSeverity.Warning);
+            result.Failures[0].Severity.Should().Be(ValidationSeverity.Error);
             result.Failures[0].ProfileName.Should().Be("TestProfile");
             result.Failures[0].ResourceName.Should().Be("Student");
             result.Failures[0].MemberName.Should().Be("firstName");
@@ -800,7 +799,7 @@ public class ProfileDataValidatorTests
         }
 
         [Test]
-        public void Validate_should_return_warning_for_ExcludeOnly_with_non_existent_member()
+        public void Validate_should_return_error_for_ExcludeOnly_with_non_existent_member()
         {
             // Arrange
             var validator = new ProfileDataValidator(_logger);
@@ -824,10 +823,10 @@ public class ProfileDataValidatorTests
             var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
 
             // Assert
-            result.IsValid.Should().BeTrue(); // Warnings don't block
-            result.HasErrors.Should().BeFalse();
+            result.IsValid.Should().BeFalse();
+            result.HasErrors.Should().BeTrue();
             result.Failures.Should().HaveCount(1);
-            result.Failures[0].Severity.Should().Be(ValidationSeverity.Warning);
+            result.Failures[0].Severity.Should().Be(ValidationSeverity.Error);
             result.Failures[0].ProfileName.Should().Be("TestProfile");
             result.Failures[0].ResourceName.Should().Be("Student");
             result.Failures[0].MemberName.Should().Be("nonExistentProperty");
@@ -903,7 +902,7 @@ public class ProfileDataValidatorTests
         }
 
         [Test]
-        public void Validate_should_return_warning_for_ExcludeOnly_nested_object_with_nonexistent_property()
+        public void Validate_should_return_error_for_ExcludeOnly_nested_object_with_nonexistent_property()
         {
             // Arrange
             var validator = new ProfileDataValidator(_logger);
@@ -958,10 +957,10 @@ public class ProfileDataValidatorTests
             var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
 
             // Assert
-            result.IsValid.Should().BeTrue(); // Warnings don't block
-            result.HasErrors.Should().BeFalse();
+            result.IsValid.Should().BeFalse();
+            result.HasErrors.Should().BeTrue();
             result.Failures.Should().HaveCount(1);
-            result.Failures[0].Severity.Should().Be(ValidationSeverity.Warning);
+            result.Failures[0].Severity.Should().Be(ValidationSeverity.Error);
             result.Failures[0].ProfileName.Should().Be("TestProfile");
             result.Failures[0].ResourceName.Should().Be("Student");
             result.Failures[0].MemberName.Should().Be("address.nonExistentStreet");
@@ -970,7 +969,7 @@ public class ProfileDataValidatorTests
         }
 
         [Test]
-        public void Validate_should_return_warning_for_ExcludeOnly_nested_object_excluding_identity_member()
+        public void Validate_should_return_error_for_ExcludeOnly_nested_object_excluding_identity_member()
         {
             // Arrange
             var validator = new ProfileDataValidator(_logger);
@@ -1026,10 +1025,10 @@ public class ProfileDataValidatorTests
             var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
 
             // Assert
-            result.IsValid.Should().BeTrue(); // Warnings don't block
-            result.HasErrors.Should().BeFalse();
+            result.IsValid.Should().BeFalse();
+            result.HasErrors.Should().BeTrue();
             result.Failures.Should().HaveCount(1);
-            result.Failures[0].Severity.Should().Be(ValidationSeverity.Warning);
+            result.Failures[0].Severity.Should().Be(ValidationSeverity.Error);
             result.Failures[0].ProfileName.Should().Be("TestProfile");
             result.Failures[0].ResourceName.Should().Be("Student");
             result.Failures[0].MemberName.Should().Be("address.street");
@@ -1111,7 +1110,7 @@ public class ProfileDataValidatorTests
         }
 
         [Test]
-        public void Validate_should_return_warning_for_ExcludeOnly_nested_collection_with_nonexistent_property()
+        public void Validate_should_return_error_for_ExcludeOnly_nested_collection_with_nonexistent_property()
         {
             // Arrange
             var validator = new ProfileDataValidator(_logger);
@@ -1171,10 +1170,10 @@ public class ProfileDataValidatorTests
             var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
 
             // Assert
-            result.IsValid.Should().BeTrue(); // Warnings don't block
-            result.HasErrors.Should().BeFalse();
+            result.IsValid.Should().BeFalse();
+            result.HasErrors.Should().BeTrue();
             result.Failures.Should().HaveCount(1);
-            result.Failures[0].Severity.Should().Be(ValidationSeverity.Warning);
+            result.Failures[0].Severity.Should().Be(ValidationSeverity.Error);
             result.Failures[0].ProfileName.Should().Be("TestProfile");
             result.Failures[0].ResourceName.Should().Be("Student");
             result.Failures[0].MemberName.Should().Be("addresses[].nonExistentZipCode");
@@ -1183,7 +1182,7 @@ public class ProfileDataValidatorTests
         }
 
         [Test]
-        public void Validate_should_return_warning_for_ExcludeOnly_nested_collection_excluding_identity_member()
+        public void Validate_should_return_error_for_ExcludeOnly_nested_collection_excluding_identity_member()
         {
             // Arrange
             var validator = new ProfileDataValidator(_logger);
@@ -1244,10 +1243,10 @@ public class ProfileDataValidatorTests
             var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
 
             // Assert
-            result.IsValid.Should().BeTrue(); // Warnings don't block
-            result.HasErrors.Should().BeFalse();
+            result.IsValid.Should().BeFalse();
+            result.HasErrors.Should().BeTrue();
             result.Failures.Should().HaveCount(1);
-            result.Failures[0].Severity.Should().Be(ValidationSeverity.Warning);
+            result.Failures[0].Severity.Should().Be(ValidationSeverity.Error);
             result.Failures[0].ProfileName.Should().Be("TestProfile");
             result.Failures[0].ResourceName.Should().Be("Student");
             result.Failures[0].MemberName.Should().Be("addresses[].street");
@@ -1380,8 +1379,11 @@ public class ProfileDataValidatorTests
             result.Failures[0].Message.Should().Contain("does not exist");
         }
 
-        [Test]
-        public void Validate_should_return_warning_for_ExcludeOnly_extension_excluding_identity_member()
+        [TestCase("Sample")]
+        [TestCase("sample")]
+        public void Validate_should_return_error_for_ExcludeOnly_extension_excluding_identity_member(
+            string authoredExtensionName
+        )
         {
             // Arrange
             var validator = new ProfileDataValidator(_logger);
@@ -1427,7 +1429,7 @@ public class ProfileDataValidatorTests
                 [],
                 [
                     new ExtensionRule(
-                        "Sample",
+                        authoredExtensionName,
                         MemberSelection.ExcludeOnly,
                         null,
                         [new PropertyRule("identityField")],
@@ -1443,10 +1445,10 @@ public class ProfileDataValidatorTests
             var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
 
             // Assert
-            result.IsValid.Should().BeTrue(); // Warnings don't block
-            result.HasErrors.Should().BeFalse();
+            result.IsValid.Should().BeFalse();
+            result.HasErrors.Should().BeTrue();
             result.Failures.Should().HaveCount(1);
-            result.Failures[0].Severity.Should().Be(ValidationSeverity.Warning);
+            result.Failures[0].Severity.Should().Be(ValidationSeverity.Error);
             result.Failures[0].MemberName.Should().Be("_ext.Sample.identityField");
             result.Failures[0].Message.Should().Contain("identityField");
             result.Failures[0].Message.Should().Contain("identity member");
@@ -2664,13 +2666,12 @@ public class ProfileDataValidatorTests
         }
 
         [Test]
-        public void Validate_should_not_escalate_extension_under_missing_object_in_exclude_only()
+        public void Validate_should_report_only_the_missing_object_in_exclude_only()
         {
             // Arrange — an ExcludeOnly profile references an object absent from the schema, and
             // that object contains an IncludeOnly extension. The missing object is reported by
-            // member-selection validation (warning under ExcludeOnly); the extension pre-pass must
-            // not descend into the missing object and escalate its nested extension to an error,
-            // which would reject a profile that previously loaded (a loadability regression).
+            // member-selection validation as an error; the extension pre-pass must not descend
+            // into the missing object and report its nested extension as well.
             var validator = new ProfileDataValidator(_logger);
             _apiSchemaDocuments = CreateSchemaWithProperties("Student", "firstName");
             A.CallTo(() => _effectiveApiSchemaProvider.Documents).Returns(_apiSchemaDocuments);
@@ -2707,15 +2708,19 @@ public class ProfileDataValidatorTests
             // Act
             var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
 
-            // Assert — profile still loads with feedback: the missing object is a warning and the
-            // nested extension is not escalated to an error.
-            result.HasErrors.Should().BeFalse();
-            result.HasWarnings.Should().BeTrue();
-            result.Failures.Should().NotContain(f => f.MemberName == "nonexistentObject._ext.X");
+            // Assert — the profile is rejected for the missing object alone.
+            result.IsValid.Should().BeFalse();
+            result
+                .Failures.Should()
+                .ContainSingle()
+                .Which.Should()
+                .Match<ValidationFailure>(f =>
+                    f.Severity == ValidationSeverity.Error && f.MemberName == "nonexistentObject"
+                );
         }
 
         [Test]
-        public void Validate_should_not_escalate_extension_under_missing_collection_in_exclude_only()
+        public void Validate_should_report_only_the_missing_collection_in_exclude_only()
         {
             // Arrange — same as the missing-object case, for a collection absent from the schema.
             var validator = new ProfileDataValidator(_logger);
@@ -2755,11 +2760,15 @@ public class ProfileDataValidatorTests
             // Act
             var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
 
-            // Assert — profile still loads with feedback: the missing collection is a warning and
-            // the nested extension is not escalated to an error.
-            result.HasErrors.Should().BeFalse();
-            result.HasWarnings.Should().BeTrue();
-            result.Failures.Should().NotContain(f => f.MemberName == "nonexistentCollection[]._ext.X");
+            // Assert — the profile is rejected for the missing collection alone.
+            result.IsValid.Should().BeFalse();
+            result
+                .Failures.Should()
+                .ContainSingle()
+                .Which.Should()
+                .Match<ValidationFailure>(f =>
+                    f.Severity == ValidationSeverity.Error && f.MemberName == "nonexistentCollection"
+                );
         }
 
         [Test]
@@ -3720,6 +3729,404 @@ public class ProfileDataValidatorTests
                     && f.MemberName == "schoolReference.addresses[].link"
                     && f.Message.Contains("server-generated field")
                 );
+        }
+    }
+
+    /// <summary>
+    /// ExcludeOnly rules the ODS/API rejects at load time (DMS-1703): a rule that names a member
+    /// the resource does not have, or that excludes an identity member, is an error at any level.
+    /// </summary>
+    public class Given_ExcludeOnly_rules_the_ODS_API_rejects
+    {
+        // School: schoolId is an identity member; localEducationAgencyReference holds one too.
+        // addresses is a collection, webSite a scalar, and parent an object holding both kinds.
+        private const string SchoolSchema = """
+            { "type": "object", "properties": {
+                "schoolId": { "type": "integer" },
+                "webSite": { "type": "string" },
+                "localEducationAgencyReference": { "type": "object", "properties": {
+                    "localEducationAgencyId": { "type": "integer" } } },
+                "addresses": { "type": "array", "items": { "type": "object", "properties": {
+                    "city": { "type": "string" },
+                    "periods": { "type": "array", "items": { "type": "object",
+                        "properties": { "beginDate": { "type": "string" } } } } } } },
+                "keys": { "type": "array", "items": { "type": "object", "properties": {
+                    "keyCode": { "type": "string" } } } },
+                "parent": { "type": "object", "properties": {
+                    "note": { "type": "string" },
+                    "rows": { "type": "array", "items": { "type": "object",
+                        "properties": { "known": { "type": "string" } } } },
+                    "parentReference": { "type": "object", "properties": {
+                        "parentId": { "type": "integer" } } } } }
+            } }
+            """;
+
+        private static readonly string[] _identityPaths =
+        [
+            "$.schoolId",
+            "$.localEducationAgencyReference.localEducationAgencyId",
+            "$.keys[*].keyCode",
+            "$.parent.parentReference.parentId",
+        ];
+
+        private IEffectiveApiSchemaProvider _effectiveApiSchemaProvider = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            var apiSchemaDocuments = new ApiSchemaBuilder()
+                .WithStartProject()
+                .WithStartResource("School")
+                .WithEndResource()
+                .WithEndProject()
+                .ToApiSchemaDocuments();
+            var resourceNode = (JsonObject)
+                apiSchemaDocuments
+                    .GetCoreProjectSchema()
+                    .FindResourceSchemaNodeByResourceName(new("School"))!;
+            resourceNode["jsonSchemaForInsert"] = JsonNode.Parse(SchoolSchema);
+            resourceNode["identityJsonPaths"] = new JsonArray([
+                .. _identityPaths.Select(path => (JsonNode)JsonValue.Create(path)),
+            ]);
+
+            _effectiveApiSchemaProvider = A.Fake<IEffectiveApiSchemaProvider>();
+            A.CallTo(() => _effectiveApiSchemaProvider.Documents).Returns(apiSchemaDocuments);
+        }
+
+        private ProfileValidationResult Validate(ContentTypeDefinition content, bool writable = false) =>
+            new ProfileDataValidator(A.Fake<ILogger<ProfileDataValidator>>()).Validate(
+                new ProfileDefinition(
+                    "Repro",
+                    [
+                        new ResourceProfile(
+                            "School",
+                            null,
+                            writable ? null : content,
+                            writable ? content : null
+                        ),
+                    ]
+                ),
+                _effectiveApiSchemaProvider
+            );
+
+        private static ContentTypeDefinition ExcludeOnly(
+            IReadOnlyList<PropertyRule>? properties = null,
+            IReadOnlyList<ObjectRule>? objects = null,
+            IReadOnlyList<CollectionRule>? collections = null
+        ) => new(MemberSelection.ExcludeOnly, properties ?? [], objects ?? [], collections ?? [], []);
+
+        private static ContentTypeDefinition IncludeAll(
+            IReadOnlyList<ObjectRule>? objects = null,
+            IReadOnlyList<CollectionRule>? collections = null
+        ) => new(MemberSelection.IncludeAll, [], objects ?? [], collections ?? [], []);
+
+        private static ObjectRule Object(
+            string name,
+            MemberSelection memberSelection = MemberSelection.IncludeAll,
+            IReadOnlyList<PropertyRule>? properties = null,
+            IReadOnlyList<ObjectRule>? objects = null,
+            IReadOnlyList<CollectionRule>? collections = null
+        ) => new(name, memberSelection, null, properties, objects, collections, null);
+
+        private static CollectionRule Collection(
+            string name,
+            MemberSelection memberSelection = MemberSelection.IncludeAll,
+            IReadOnlyList<PropertyRule>? properties = null,
+            IReadOnlyList<CollectionRule>? collections = null
+        ) => new(name, memberSelection, null, properties, null, collections, null, null);
+
+        private static void ShouldRejectFor(ProfileValidationResult result, string memberName, string message)
+        {
+            result.IsValid.Should().BeFalse();
+            result
+                .Failures.Should()
+                .ContainSingle()
+                .Which.Should()
+                .BeEquivalentTo(
+                    new ValidationFailure(ValidationSeverity.Error, "Repro", "School", memberName, message)
+                );
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void It_rejects_an_unknown_collection_with_its_own_IncludeAll_rule(bool writable)
+        {
+            string contentType = writable ? "write" : "read";
+
+            var result = Validate(ExcludeOnly(collections: [Collection("NoSuchCollection")]), writable);
+
+            ShouldRejectFor(
+                result,
+                "NoSuchCollection",
+                $"Collection 'NoSuchCollection' in {contentType} content type does not exist in resource 'School'."
+            );
+        }
+
+        [Test]
+        public void It_rejects_an_unknown_object()
+        {
+            var result = Validate(ExcludeOnly(objects: [Object("NoSuchObject")]));
+
+            ShouldRejectFor(
+                result,
+                "NoSuchObject",
+                "Object 'NoSuchObject' in read content type does not exist in resource 'School'."
+            );
+        }
+
+        [Test]
+        public void It_rejects_an_unknown_collection_inside_an_ExcludeOnly_collection()
+        {
+            var result = Validate(
+                IncludeAll(
+                    collections:
+                    [
+                        Collection(
+                            "addresses",
+                            MemberSelection.ExcludeOnly,
+                            collections: [Collection("NoSuchCollection")]
+                        ),
+                    ]
+                )
+            );
+
+            ShouldRejectFor(
+                result,
+                "addresses[].NoSuchCollection",
+                "Collection 'NoSuchCollection' in collection 'addresses' (read content type) does not exist."
+            );
+        }
+
+        [Test]
+        public void It_rejects_a_property_rule_naming_a_reference_that_holds_an_identity_member()
+        {
+            var result = Validate(
+                ExcludeOnly(properties: [new PropertyRule("localEducationAgencyReference")])
+            );
+
+            ShouldRejectFor(
+                result,
+                "localEducationAgencyReference",
+                "Property 'localEducationAgencyReference' in read content type ExcludeOnly is an identity member and cannot be excluded."
+            );
+        }
+
+        [Test]
+        public void It_rejects_a_listed_object_that_holds_an_identity_member()
+        {
+            var result = Validate(ExcludeOnly(objects: [Object("localEducationAgencyReference")]));
+
+            ShouldRejectFor(
+                result,
+                "localEducationAgencyReference",
+                "Object 'localEducationAgencyReference' in read content type ExcludeOnly contains an identity member and cannot be excluded."
+            );
+        }
+
+        [Test]
+        public void It_rejects_a_listed_collection_that_holds_an_identity_member()
+        {
+            var result = Validate(ExcludeOnly(collections: [Collection("keys")]));
+
+            ShouldRejectFor(
+                result,
+                "keys",
+                "Collection 'keys' in read content type ExcludeOnly contains an identity member and cannot be excluded."
+            );
+        }
+
+        [Test]
+        public void It_rejects_a_nested_listed_object_that_holds_an_identity_member()
+        {
+            var result = Validate(
+                IncludeAll(
+                    objects:
+                    [
+                        Object("parent", MemberSelection.ExcludeOnly, objects: [Object("parentReference")]),
+                    ]
+                )
+            );
+
+            ShouldRejectFor(
+                result,
+                "parent.parentReference",
+                "Nested object 'parentReference' in object 'parent' (read content type) ExcludeOnly contains an identity member and cannot be excluded."
+            );
+        }
+
+        [Test]
+        public void It_rejects_an_identity_property_inside_an_ExcludeOnly_collection()
+        {
+            var result = Validate(
+                IncludeAll(
+                    collections:
+                    [
+                        Collection(
+                            "keys",
+                            MemberSelection.ExcludeOnly,
+                            properties: [new PropertyRule("keyCode")]
+                        ),
+                    ]
+                )
+            );
+
+            ShouldRejectFor(
+                result,
+                "keys[].keyCode",
+                "Property 'keyCode' in collection 'keys' (read content type) is an identity member and cannot be excluded."
+            );
+        }
+
+        [Test]
+        public void It_accepts_members_that_exist_and_hold_no_identity_member()
+        {
+            var result = Validate(
+                ExcludeOnly(
+                    properties: [new PropertyRule("webSite")],
+                    collections:
+                    [
+                        Collection(
+                            "addresses",
+                            MemberSelection.ExcludeOnly,
+                            collections: [Collection("periods")]
+                        ),
+                    ]
+                )
+            );
+
+            result.Failures.Should().BeEmpty();
+            result.IsValid.Should().BeTrue();
+        }
+
+        [Test]
+        public void It_accepts_an_ExcludeOnly_object_listing_members_that_hold_no_identity_member()
+        {
+            // parent itself holds an identity member, so only its own ExcludeOnly rule may list
+            // members; listing parent under an ExcludeOnly parent would exclude it in full.
+            var result = Validate(
+                IncludeAll(
+                    objects:
+                    [
+                        Object(
+                            "parent",
+                            MemberSelection.ExcludeOnly,
+                            properties: [new PropertyRule("note")],
+                            collections: [Collection("rows")]
+                        ),
+                    ]
+                )
+            );
+
+            result.Failures.Should().BeEmpty();
+            result.IsValid.Should().BeTrue();
+        }
+
+        [TestCase("NoSuchCollection", "does not exist in resource 'School'")]
+        [TestCase("webSite", "is not a collection in resource 'School'")]
+        public void It_rejects_a_collection_rule_that_does_not_resolve_under_an_IncludeAll_root(
+            string name,
+            string reason
+        )
+        {
+            var result = Validate(IncludeAll(collections: [Collection(name)]), writable: true);
+
+            ShouldRejectFor(result, name, $"Collection '{name}' in write content type {reason}.");
+        }
+
+        [Test]
+        public void It_rejects_an_ExcludeOnly_rule_beneath_a_nested_IncludeAll_collection()
+        {
+            var result = Validate(
+                IncludeAll(
+                    collections:
+                    [
+                        Collection(
+                            "addresses",
+                            collections:
+                            [
+                                Collection(
+                                    "periods",
+                                    MemberSelection.ExcludeOnly,
+                                    properties: [new PropertyRule("NoSuchProperty")]
+                                ),
+                            ]
+                        ),
+                    ]
+                )
+            );
+
+            ShouldRejectFor(
+                result,
+                "addresses[].periods[].NoSuchProperty",
+                "Property 'NoSuchProperty' in collection 'periods' (read content type) does not exist."
+            );
+        }
+
+        [Test]
+        public void It_still_ignores_Property_rules_of_an_IncludeAll_rule()
+        {
+            var result = Validate(
+                IncludeAll(
+                    objects: [Object("parent", properties: [new PropertyRule("NoSuchProperty")])],
+                    collections: [Collection("addresses", properties: [new PropertyRule("NoSuchProperty")])]
+                )
+            );
+
+            result.Failures.Should().BeEmpty();
+            result.IsValid.Should().BeTrue();
+        }
+
+        [TestCase(MemberSelection.ExcludeOnly)]
+        [TestCase(MemberSelection.IncludeOnly)]
+        public void It_rejects_a_collection_rule_naming_a_member_that_is_not_a_collection(
+            MemberSelection memberSelection
+        )
+        {
+            var content = new ContentTypeDefinition(memberSelection, [], [], [Collection("webSite")], []);
+
+            var result = Validate(content);
+
+            ShouldRejectFor(
+                result,
+                "webSite",
+                "Collection 'webSite' in read content type is not a collection in resource 'School'."
+            );
+        }
+
+        [TestCase(MemberSelection.ExcludeOnly)]
+        [TestCase(MemberSelection.IncludeOnly)]
+        public void It_rejects_an_object_rule_naming_a_member_that_is_not_an_object(
+            MemberSelection memberSelection
+        )
+        {
+            var content = new ContentTypeDefinition(memberSelection, [], [Object("addresses")], [], []);
+
+            var result = Validate(content);
+
+            ShouldRejectFor(
+                result,
+                "addresses",
+                "Object 'addresses' in read content type is not an object in resource 'School'."
+            );
+        }
+
+        [Test]
+        public void It_rejects_a_nested_collection_rule_naming_a_member_that_is_not_a_collection()
+        {
+            var result = Validate(
+                IncludeAll(
+                    objects:
+                    [
+                        Object("parent", MemberSelection.ExcludeOnly, collections: [Collection("note")]),
+                    ]
+                )
+            );
+
+            ShouldRejectFor(
+                result,
+                "parent.note",
+                "Collection 'note' in object 'parent' (read content type) is not a collection."
+            );
         }
     }
 }
