@@ -329,7 +329,9 @@ public class Given_A_Relational_Write_Session_Rolling_Back
             releaseDispose.SetResult();
             await dispose;
         }
+#pragma warning disable S3966 // Repeated disposal verifies that an abandoned attempt is recorded only once.
         await session.DisposeAsync();
+#pragma warning restore S3966
 
         telemetry.Outcomes.Should().Equal(CanonicalWriteOutcome.Abandoned);
         telemetry.PublishedCounts.Should().BeFalse();

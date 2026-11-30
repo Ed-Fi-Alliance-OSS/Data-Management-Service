@@ -1673,6 +1673,7 @@ public sealed class RelationalModelDdlEmitter(ISqlDialect dialect)
             {
                 writer.AppendLine(";");
             }
+
             return;
         }
 

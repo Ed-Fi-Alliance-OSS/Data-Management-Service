@@ -9,8 +9,13 @@ namespace EdFi.DataManagementService.Backend;
 
 public interface IRelationalWriteSessionFactory
 {
+    /// <summary>Creates an unobserved session for direct SQL and noncanonical work.</summary>
     Task<IRelationalWriteSession> CreateAsync(CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Creates an observed canonical write attempt. Decorators over a real factory must forward
+    /// this overload and its context; the default is for standalone, uninstrumented test doubles.
+    /// </summary>
     Task<IRelationalWriteSession> CreateAsync(
         CanonicalWriteContext context,
         CancellationToken cancellationToken = default
@@ -45,6 +50,7 @@ public interface IRelationalWriteSession : IAsyncDisposable
 
     Task RollbackAsync(CancellationToken cancellationToken = default);
 
+    /// <summary>Tags known applied/no-op work. Decorators over a real session must forward this.</summary>
     void SetCanonicalWriteKind(CanonicalWriteKind kind) { }
 
     /// <summary>
@@ -136,6 +142,11 @@ internal sealed class RelationalWriteSession(
             throw new InvalidOperationException(
                 "Relational write session cannot commit after it has already rolled back."
             );
+        }
+
+        if (_canonicalWriteKind == CanonicalWriteKind.None)
+        {
+            SetCanonicalWriteKind(CanonicalWriteKind.Applied);
         }
 
         try

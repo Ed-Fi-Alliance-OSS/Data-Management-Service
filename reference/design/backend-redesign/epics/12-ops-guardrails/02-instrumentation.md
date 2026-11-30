@@ -30,3 +30,18 @@ Align with the instrumentation suggestions in `reference/design/backend-redesign
 1. Define metric names and dimensions (resource type, dialect, instance id where applicable).
 2. Add timing and counter instrumentation to write transaction boundaries and journaling/stamping touch points.
 3. Add minimal tests that assert metrics/log hooks fire for representative operations.
+
+## Implementation reconciliation
+
+The imported Jira wording above still names the earlier `dms.DocumentChangeEvent` journal.
+The current redesign uses per-resource and shared-descriptor `tracked_changes_*` tables for
+delete tombstones and key changes; see [update tracking](../../design-docs/update-tracking.md).
+The implementation counts those history inserts and actual `dms.Document` stamp updates,
+including synchronous cascade effects, after acknowledged canonical API commits.
+
+[Canonical write telemetry](../../../../../docs/CANONICAL-WRITE-TELEMETRY.md) records metric
+names, dimensions, existing aggregate retry logs, collection prerequisites, and rollout.
+SQL Server observation changes existing trigger bodies without adding persistent database
+objects; PostgreSQL observation leaves generated DDL unchanged. This reconciliation describes
+the implementation and its compatibility requirements; it does not change the acceptance
+criteria above.

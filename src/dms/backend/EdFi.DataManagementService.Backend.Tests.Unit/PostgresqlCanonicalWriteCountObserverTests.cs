@@ -19,12 +19,69 @@ public class Given_PostgresqlCanonicalWriteCountObserver
 {
     [TestCase(false)]
     [TestCase(true)]
-    public async Task It_recovers_a_failed_baseline_or_propagates_when_recovery_fails(bool failRecovery)
+    public async Task It_recovers_a_count_decoding_failure_before_committing(bool failBaseline)
+    {
+        var reader = A.Fake<DbDataReader>();
+        A.CallTo(() => reader.ReadAsync(A<CancellationToken>._)).Returns(true);
+        A.CallTo(() => reader.IsDBNullAsync(A<int>._, A<CancellationToken>._)).Returns(false);
+        A.CallTo(() => reader.GetBoolean(A<int>._)).Returns(true);
+        int sample = 0;
+        A.CallTo(() => reader.GetInt64(2))
+            .ReturnsLazily(() =>
+            {
+                if (++sample == (failBaseline ? 1 : 2))
+                {
+                    throw new InvalidCastException("Unexpected observation result type.");
+                }
+                return 0L;
+            });
+        var connection = new RecordingDbConnection(new RecordingDbCommand(reader));
+        var commands = new List<string>();
+        var observer = new PostgresqlCanonicalWriteCountObserver(
+            CandidateProbePlannerInputs.CreateDescriptorMappingSet(SqlDialect.Pgsql).Model
+        );
+        await using var session = new RelationalWriteSession(
+            connection,
+            await connection.BeginTransactionAsync()
+        );
+        var observedSession = A.Fake<IRelationalWriteSession>();
+        A.CallTo(() => observedSession.CreateCommand(A<RelationalCommand>._))
+            .ReturnsLazily(
+                (RelationalCommand command) =>
+                {
+                    commands.Add(command.CommandText);
+                    return session.CreateCommand(command);
+                }
+            );
+
+        await observer.PrepareAsync(observedSession, CancellationToken.None);
+        CanonicalWriteCountObservation result = await observer.CompleteAsync(
+            observedSession,
+            CanonicalWriteKind.Applied,
+            CancellationToken.None
+        );
+        commands[^2].Should().StartWith("ROLLBACK TO SAVEPOINT ");
+        commands[^1].Should().StartWith("RELEASE SAVEPOINT ");
+        result.Counts.Should().BeNull();
+        result.Reason.Should().Be(CanonicalWriteUnavailableReason.ObservationFailed);
+        await session.CommitAsync();
+        connection.LastTransaction!.CommitCallCount.Should().Be(1);
+    }
+
+    [TestCase(false, false)]
+    [TestCase(true, false)]
+    [TestCase(false, true)]
+    [TestCase(true, true)]
+    public async Task It_recovers_a_failed_baseline_or_propagates_when_recovery_fails(
+        bool failRecovery,
+        bool decodingFailure
+    )
     {
         var model = CandidateProbePlannerInputs.CreateDescriptorMappingSet(SqlDialect.Pgsql).Model;
         var observer = new PostgresqlCanonicalWriteCountObserver(model);
         IRelationalWriteSession session = A.Fake<IRelationalWriteSession>();
-        var failure = new ObservationDbException();
+        Exception failure = decodingFailure ? new InvalidCastException() : new ObservationDbException();
+        var recoveryFailure = new ObservationDbException();
         var commands = new List<string>();
         A.CallTo(() => session.CreateCommand(A<RelationalCommand>._))
             .ReturnsLazily(
@@ -40,7 +97,7 @@ public class Given_PostgresqlCanonicalWriteCountObserver
                         && command.CommandText.StartsWith("ROLLBACK TO SAVEPOINT ", StringComparison.Ordinal)
                     )
                     {
-                        throw new ObservationDbException();
+                        throw recoveryFailure;
                     }
                     return A.Fake<DbCommand>();
                 }
@@ -49,8 +106,9 @@ public class Given_PostgresqlCanonicalWriteCountObserver
         if (failRecovery)
         {
             Func<Task> prepare = () => observer.PrepareAsync(session, CancellationToken.None);
-            (await prepare.Should().ThrowAsync<ObservationDbException>()).Which.Should().BeSameAs(failure);
-            A.CallTo(() => session.ReportDatabaseFailure(failure)).MustHaveHappenedOnceExactly();
+            (await prepare.Should().ThrowAsync<Exception>()).Which.Should().BeSameAs(failure);
+            A.CallTo(() => session.ReportDatabaseFailure(failure as DbException ?? recoveryFailure))
+                .MustHaveHappenedOnceExactly();
         }
         else
         {
@@ -69,6 +127,42 @@ public class Given_PostgresqlCanonicalWriteCountObserver
             commands[^1].Should().StartWith("RELEASE SAVEPOINT ");
             A.CallTo(() => session.ReportDatabaseFailure(A<DbException>._)).MustNotHaveHappened();
         }
+    }
+
+    [Test]
+    public async Task It_propagates_observation_cancellation_without_recovering_or_committing()
+    {
+        var observer = new PostgresqlCanonicalWriteCountObserver(
+            CandidateProbePlannerInputs.CreateDescriptorMappingSet(SqlDialect.Pgsql).Model
+        );
+        var session = A.Fake<IRelationalWriteSession>();
+        var cancellation = new OperationCanceledException();
+        A.CallTo(() => session.CreateCommand(A<RelationalCommand>._))
+            .ReturnsLazily(
+                (RelationalCommand command) =>
+                {
+                    if (command.CommandText.Contains("pg_stat_xact_all_tables", StringComparison.Ordinal))
+                    {
+                        throw cancellation;
+                    }
+                    return A.Fake<DbCommand>();
+                }
+            );
+
+        Func<Task> prepare = () => observer.PrepareAsync(session, CancellationToken.None);
+
+        (await prepare.Should().ThrowAsync<OperationCanceledException>())
+            .Which.Should()
+            .BeSameAs(cancellation);
+        A.CallTo(() =>
+                session.CreateCommand(
+                    A<RelationalCommand>.That.Matches(command =>
+                        command.CommandText.StartsWith("ROLLBACK TO SAVEPOINT ", StringComparison.Ordinal)
+                    )
+                )
+            )
+            .MustNotHaveHappened();
+        A.CallTo(() => session.CommitAsync(A<CancellationToken>._)).MustNotHaveHappened();
     }
 
     [Test]

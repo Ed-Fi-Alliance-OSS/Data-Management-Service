@@ -47,6 +47,15 @@ public class Given_Mssql_Reference_Resolver_Service_Collection_Extensions
             scope.ServiceProvider.GetRequiredService<IRelationalWriteTargetLookupService>();
         var writeExecutor = scope.ServiceProvider.GetRequiredService<IRelationalWriteExecutor>();
         var writeSessionFactory = scope.ServiceProvider.GetRequiredService<IRelationalWriteSessionFactory>();
+        using var secondScope = serviceProvider.CreateScope();
+        secondScope
+            .ServiceProvider.GetRequiredService<ICanonicalWriteTelemetry>()
+            .Should()
+            .BeSameAs(scope.ServiceProvider.GetRequiredService<ICanonicalWriteTelemetry>());
+        secondScope
+            .ServiceProvider.GetRequiredService<MssqlCanonicalWriteCapabilityCache>()
+            .Should()
+            .BeSameAs(scope.ServiceProvider.GetRequiredService<MssqlCanonicalWriteCapabilityCache>());
         var documentHydrator = scope.ServiceProvider.GetRequiredService<IDocumentHydrator>();
         var lookupCommandBuilder =
             scope.ServiceProvider.GetRequiredService<INaturalKeyLookupCommandBuilder>();

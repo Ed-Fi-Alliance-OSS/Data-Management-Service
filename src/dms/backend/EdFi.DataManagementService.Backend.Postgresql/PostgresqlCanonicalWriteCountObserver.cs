@@ -71,7 +71,7 @@ internal sealed class PostgresqlCanonicalWriteCountObserver(DerivedRelationalMod
                 .ConfigureAwait(false);
             return result;
         }
-        catch (DbException exception)
+        catch (Exception exception) when (exception is not OperationCanceledException)
         {
             await RecoverObservationAsync(session, exception, cancellationToken).ConfigureAwait(false);
             return new CanonicalWriteCountObservation(
@@ -171,7 +171,7 @@ internal sealed class PostgresqlCanonicalWriteCountObserver(DerivedRelationalMod
 
     private static async Task RecoverObservationAsync(
         IRelationalWriteSession session,
-        DbException originalException,
+        Exception originalException,
         CancellationToken cancellationToken
     )
     {
@@ -182,9 +182,16 @@ internal sealed class PostgresqlCanonicalWriteCountObserver(DerivedRelationalMod
             await ExecuteAsync(session, $"RELEASE SAVEPOINT {SavepointName};", cancellationToken)
                 .ConfigureAwait(false);
         }
-        catch
+        catch (Exception recoveryException)
         {
-            session.ReportDatabaseFailure(originalException);
+            if (originalException is DbException databaseFailure)
+            {
+                session.ReportDatabaseFailure(databaseFailure);
+            }
+            else if (recoveryException is DbException recoveryFailure)
+            {
+                session.ReportDatabaseFailure(recoveryFailure);
+            }
             ExceptionDispatchInfo.Capture(originalException).Throw();
             throw;
         }

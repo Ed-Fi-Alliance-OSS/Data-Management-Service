@@ -27,7 +27,7 @@ internal sealed class MssqlCanonicalWriteCountObserver : ICanonicalWriteCountObs
     private bool _disposed;
     private CanonicalWriteCountObservation? _completedObservation;
 
-    private MssqlCanonicalWriteCountObserver(
+    internal MssqlCanonicalWriteCountObserver(
         string token,
         CanonicalWriteUnavailableReason? unavailableReason = null
     )
@@ -38,7 +38,7 @@ internal sealed class MssqlCanonicalWriteCountObserver : ICanonicalWriteCountObs
             : new CanonicalWriteCountObservation(null, unavailableReason);
     }
 
-    private MssqlCanonicalWriteCountObserver(
+    internal MssqlCanonicalWriteCountObserver(
         SqlConnection connection,
         string token,
         ISqlServerPoolClearing poolClearing,
@@ -50,30 +50,9 @@ internal sealed class MssqlCanonicalWriteCountObserver : ICanonicalWriteCountObs
         _poolClearing = poolClearing;
         _reportUnavailable = reportUnavailable;
         _handler = OnInfoMessage;
+        connection.InfoMessage += _handler;
+        _subscribed = true;
     }
-
-    internal static MssqlCanonicalWriteCountObserver ForTesting(string token) => new(token);
-
-    internal static MssqlCanonicalWriteCountObserver ForTesting(SqlConnection connection, string token)
-    {
-        ArgumentNullException.ThrowIfNull(connection);
-        var observer = new MssqlCanonicalWriteCountObserver(
-            connection,
-            token,
-            new SqlClientPoolClearing(),
-            _ => { }
-        );
-        connection.InfoMessage += observer._handler;
-        observer._subscribed = true;
-        return observer;
-    }
-
-    internal bool IsSubscribed => _subscribed;
-
-    internal static MssqlCanonicalWriteCountObserver ForTestingUnavailable(
-        string token,
-        CanonicalWriteUnavailableReason reason
-    ) => new(token, reason);
 
     internal static async Task<MssqlCanonicalWriteCountObserver> PrepareAsync(
         SqlConnection connection,
@@ -102,8 +81,6 @@ internal sealed class MssqlCanonicalWriteCountObserver : ICanonicalWriteCountObs
             poolClearing,
             reason => telemetry.RecordUnavailable(context, reason)
         );
-        connection.InfoMessage += observer._handler;
-        observer._subscribed = true;
 
         try
         {
@@ -137,7 +114,13 @@ internal sealed class MssqlCanonicalWriteCountObserver : ICanonicalWriteCountObs
 
     internal void ObserveMessage(string message)
     {
-        if (string.IsNullOrEmpty(message) || !message.StartsWith("DMS1017|", StringComparison.Ordinal))
+        if (
+            string.IsNullOrEmpty(message)
+            || !message.StartsWith(
+                CanonicalWriteObservationProtocol.MessageNamespace,
+                StringComparison.Ordinal
+            )
+        )
         {
             return;
         }
@@ -152,7 +135,6 @@ internal sealed class MssqlCanonicalWriteCountObserver : ICanonicalWriteCountObs
             string[] fields = message.Split('|');
             if (
                 fields.Length != 5
-                || fields[0] != "DMS1017"
                 || fields[1]
                     != CanonicalWriteObservationProtocol.Version.ToString(CultureInfo.InvariantCulture)
                 || !string.Equals(fields[2], _token, StringComparison.Ordinal)
@@ -184,16 +166,6 @@ internal sealed class MssqlCanonicalWriteCountObserver : ICanonicalWriteCountObs
             {
                 _invalid = true;
             }
-        }
-    }
-
-    internal void ObserveMessages(IEnumerable<string> messages)
-    {
-        ArgumentNullException.ThrowIfNull(messages);
-
-        foreach (string message in messages)
-        {
-            ObserveMessage(message);
         }
     }
 
@@ -277,13 +249,10 @@ internal sealed class MssqlCanonicalWriteCountObserver : ICanonicalWriteCountObs
     {
         try
         {
-            List<string> messages = [];
             foreach (SqlError error in eventArgs.Errors)
             {
-                messages.Add(error.Message);
+                ObserveMessage(error.Message);
             }
-
-            ObserveMessages(messages);
         }
         catch
         {

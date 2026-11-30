@@ -20,7 +20,6 @@ internal sealed class MssqlRelationalWriteSessionFactory : IRelationalWriteSessi
     private readonly IDataStoreSelection? _dataStoreSelection;
     private readonly MssqlCanonicalWriteCapabilityCache _capabilityCache;
     private readonly ISqlServerPoolClearing _poolClearing;
-    private readonly ILogger<MssqlRelationalWriteSessionFactory> _logger;
     private readonly ICanonicalWriteTelemetry _telemetry;
     private readonly TimeProvider _timeProvider;
 
@@ -29,10 +28,10 @@ internal sealed class MssqlRelationalWriteSessionFactory : IRelationalWriteSessi
         IMssqlConnectionAcquisition acquisition,
         IOptions<DatabaseOptions> databaseOptions,
         ILogger<MssqlRelationalWriteSessionFactory> logger,
-        MssqlCanonicalWriteCapabilityCache? capabilityCache = null,
-        ISqlServerPoolClearing? poolClearing = null,
-        ICanonicalWriteTelemetry? telemetry = null,
-        TimeProvider? timeProvider = null
+        MssqlCanonicalWriteCapabilityCache capabilityCache,
+        ISqlServerPoolClearing poolClearing,
+        ICanonicalWriteTelemetry telemetry,
+        TimeProvider timeProvider
     )
     {
         ArgumentNullException.ThrowIfNull(dataStoreSelection);
@@ -42,11 +41,10 @@ internal sealed class MssqlRelationalWriteSessionFactory : IRelationalWriteSessi
 
         _isolationLevel = databaseOptions.Value.IsolationLevel;
         _dataStoreSelection = dataStoreSelection;
-        _capabilityCache = capabilityCache ?? new MssqlCanonicalWriteCapabilityCache();
-        _poolClearing = poolClearing ?? new SqlClientPoolClearing();
-        _logger = logger;
-        _telemetry = telemetry ?? new CanonicalWriteTelemetry(_logger);
-        _timeProvider = timeProvider ?? TimeProvider.System;
+        _capabilityCache = capabilityCache ?? throw new ArgumentNullException(nameof(capabilityCache));
+        _poolClearing = poolClearing ?? throw new ArgumentNullException(nameof(poolClearing));
+        _telemetry = telemetry ?? throw new ArgumentNullException(nameof(telemetry));
+        _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
 
         // The same guarded opener the read seams use. It is a no-op here by construction: a mutation
         // always selects the primary, and the guard wraps only a snapshot, so an open failure stays a
@@ -75,54 +73,36 @@ internal sealed class MssqlRelationalWriteSessionFactory : IRelationalWriteSessi
         _dataStoreSelection = dataStoreSelection;
         _capabilityCache = capabilityCache ?? new MssqlCanonicalWriteCapabilityCache();
         _poolClearing = poolClearing ?? new SqlClientPoolClearing();
-        _logger = Microsoft
-            .Extensions
-            .Logging
-            .Abstractions
-            .NullLogger<MssqlRelationalWriteSessionFactory>
-            .Instance;
-        _telemetry = telemetry ?? new CanonicalWriteTelemetry(_logger);
+        _telemetry =
+            telemetry
+            ?? new CanonicalWriteTelemetry(
+                Microsoft.Extensions.Logging.Abstractions.NullLogger<CanonicalWriteTelemetry>.Instance
+            );
         _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
-    public async Task<IRelationalWriteSession> CreateAsync(CancellationToken cancellationToken = default)
-    {
-        var leased = await _openConnectionAsync(cancellationToken).ConfigureAwait(false);
+    public Task<IRelationalWriteSession> CreateAsync(CancellationToken cancellationToken = default) =>
+        CreateSessionAsync(null, cancellationToken);
 
-        try
-        {
-            var transaction = await leased
-                .Connection.BeginTransactionAsync(_isolationLevel, cancellationToken)
-                .ConfigureAwait(false);
-
-            // Ownership of the connection and of the claim it was drawn from both transfer to the
-            // session, which disposes the connection first and releases the claim second.
-            return new RelationalWriteSession(
-                leased.Connection,
-                transaction,
-                MssqlTransactionStateProbe.Instance,
-                ownedLease: leased.Lease
-            );
-        }
-        catch
-        {
-            // Cleanup must not replace the transaction failure the caller needs to see.
-            await MssqlLeasedConnection.DisposeWithoutMaskingAsync(leased).ConfigureAwait(false);
-            throw;
-        }
-    }
-
-    public async Task<IRelationalWriteSession> CreateAsync(
+    public Task<IRelationalWriteSession> CreateAsync(
         CanonicalWriteContext context,
         CancellationToken cancellationToken = default
     )
     {
         ArgumentNullException.ThrowIfNull(context);
+        return CreateSessionAsync(context, cancellationToken);
+    }
+
+    private async Task<IRelationalWriteSession> CreateSessionAsync(
+        CanonicalWriteContext? context,
+        CancellationToken cancellationToken
+    )
+    {
         MssqlLeasedConnection leased = await _openConnectionAsync(cancellationToken).ConfigureAwait(false);
         MssqlCanonicalWriteCountObserver? observer = null;
         try
         {
-            if (_telemetry.IsCountCollectionEnabled)
+            if (context is not null && _telemetry.IsCountCollectionEnabled)
             {
                 observer = await PrepareObserverAsync(leased.Connection, context, cancellationToken)
                     .ConfigureAwait(false);
@@ -133,8 +113,8 @@ internal sealed class MssqlRelationalWriteSessionFactory : IRelationalWriteSessi
             await MssqlLeasedConnection.DisposeWithoutMaskingAsync(leased).ConfigureAwait(false);
             throw;
         }
-        var attempt = new CanonicalWriteAttempt(context, _telemetry, _timeProvider);
-        attempt.BeginStarting();
+        var attempt = context is null ? null : new CanonicalWriteAttempt(context, _telemetry, _timeProvider);
+        attempt?.BeginStarting();
 
         try
         {
@@ -152,7 +132,7 @@ internal sealed class MssqlRelationalWriteSessionFactory : IRelationalWriteSessi
         }
         catch
         {
-            attempt.Complete(CanonicalWriteOutcome.BeginFailed, null);
+            attempt?.Complete(CanonicalWriteOutcome.BeginFailed, null);
             try
             {
                 await (observer?.DisposeAsync() ?? ValueTask.CompletedTask).ConfigureAwait(false);
@@ -174,7 +154,7 @@ internal sealed class MssqlRelationalWriteSessionFactory : IRelationalWriteSessi
     {
         if (_dataStoreSelection is null)
         {
-            return MssqlCanonicalWriteCountObserver.ForTestingUnavailable(
+            return new MssqlCanonicalWriteCountObserver(
                 Guid.NewGuid().ToString("N"),
                 CanonicalWriteUnavailableReason.MetadataUnavailable
             );
@@ -210,7 +190,7 @@ internal sealed class MssqlRelationalWriteSessionFactory : IRelationalWriteSessi
 
         if (connection is not SqlConnection sqlConnection)
         {
-            return MssqlCanonicalWriteCountObserver.ForTestingUnavailable(
+            return new MssqlCanonicalWriteCountObserver(
                 Guid.NewGuid().ToString("N"),
                 capability.Reason ?? CanonicalWriteUnavailableReason.MetadataUnavailable
             );

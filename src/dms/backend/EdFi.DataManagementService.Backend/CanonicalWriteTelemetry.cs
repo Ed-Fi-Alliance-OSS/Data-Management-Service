@@ -34,9 +34,6 @@ internal sealed class CanonicalWriteTelemetry : ICanonicalWriteTelemetry
     public CanonicalWriteTelemetry(ILogger<CanonicalWriteTelemetry> logger, TimeProvider? timeProvider = null)
         : this(SharedMeter, logger, timeProvider) { }
 
-    internal CanonicalWriteTelemetry(ILogger logger)
-        : this(SharedMeter, logger) { }
-
     internal CanonicalWriteTelemetry(Meter meter, ILogger logger, TimeProvider? timeProvider = null)
     {
         ArgumentNullException.ThrowIfNull(meter);
@@ -165,47 +162,49 @@ internal sealed class CanonicalWriteTelemetry : ICanonicalWriteTelemetry
             _ => throw new ArgumentOutOfRangeException(nameof(dialect), dialect, "Unsupported SQL dialect."),
         };
 
-    private static string Label<TEnum>(TEnum value)
-        where TEnum : struct, Enum =>
+    private static string Label(CanonicalWriteOperation value) =>
         value switch
         {
-            CanonicalWriteOperation operation => operation switch
-            {
-                CanonicalWriteOperation.Post => "post",
-                CanonicalWriteOperation.Put => "put",
-                CanonicalWriteOperation.Delete => "delete",
-                _ => throw new ArgumentOutOfRangeException(
-                    nameof(value),
-                    value,
-                    "Unsupported canonical write operation."
-                ),
-            },
-            CanonicalWriteKind kind => kind switch
-            {
-                CanonicalWriteKind.None => "none",
-                CanonicalWriteKind.Applied => "applied",
-                CanonicalWriteKind.NoOp => "noop",
-                _ => throw new ArgumentOutOfRangeException(
-                    nameof(value),
-                    value,
-                    "Unsupported canonical write kind."
-                ),
-            },
-            CanonicalWriteOutcome outcome => outcome switch
-            {
-                CanonicalWriteOutcome.Committed => "committed",
-                CanonicalWriteOutcome.RolledBack => "rolled_back",
-                CanonicalWriteOutcome.BeginFailed => "begin_failed",
-                CanonicalWriteOutcome.CompletionFailed => "completion_failed",
-                CanonicalWriteOutcome.Abandoned => "abandoned",
-                _ => throw new ArgumentOutOfRangeException(
-                    nameof(value),
-                    value,
-                    "Unsupported canonical write outcome."
-                ),
-            },
-            _ => DocumentCacheTelemetryLabel.LowerCamel(value),
+            CanonicalWriteOperation.Post => "post",
+            CanonicalWriteOperation.Put => "put",
+            CanonicalWriteOperation.Delete => "delete",
+            _ => throw new ArgumentOutOfRangeException(
+                nameof(value),
+                value,
+                "Unsupported canonical write operation."
+            ),
         };
+
+    private static string Label(CanonicalWriteKind value) =>
+        value switch
+        {
+            CanonicalWriteKind.None => "none",
+            CanonicalWriteKind.Applied => "applied",
+            CanonicalWriteKind.NoOp => "noop",
+            _ => throw new ArgumentOutOfRangeException(
+                nameof(value),
+                value,
+                "Unsupported canonical write kind."
+            ),
+        };
+
+    private static string Label(CanonicalWriteOutcome value) =>
+        value switch
+        {
+            CanonicalWriteOutcome.Committed => "committed",
+            CanonicalWriteOutcome.RolledBack => "rolled_back",
+            CanonicalWriteOutcome.BeginFailed => "begin_failed",
+            CanonicalWriteOutcome.CompletionFailed => "completion_failed",
+            CanonicalWriteOutcome.Abandoned => "abandoned",
+            _ => throw new ArgumentOutOfRangeException(
+                nameof(value),
+                value,
+                "Unsupported canonical write outcome."
+            ),
+        };
+
+    private static string Label(CanonicalWriteUnavailableReason value) =>
+        DocumentCacheTelemetryLabel.LowerCamel(value);
 
     private void LogFailure(CanonicalWriteContext context, string instrument, Exception exception)
     {

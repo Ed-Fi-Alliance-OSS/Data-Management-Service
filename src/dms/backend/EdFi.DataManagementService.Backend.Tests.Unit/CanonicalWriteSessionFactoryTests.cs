@@ -22,6 +22,51 @@ namespace EdFi.DataManagementService.Backend.Tests.Unit;
 [TestFixture]
 public class Given_CanonicalWriteSessionFactories
 {
+    [Test]
+    public async Task It_preserves_observation_context_and_noop_kind_through_recording_decorators()
+    {
+        using var meter = new Meter("canonical-write-decorator-test");
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, current) =>
+        {
+            if (
+                instrument.Meter == meter
+                && instrument.Name == CanonicalWriteTelemetry.TransactionDurationName
+            )
+            {
+                current.EnableMeasurementEvents(instrument);
+            }
+        };
+        var durations = new List<KeyValuePair<string, object?>[]>();
+        listener.SetMeasurementEventCallback<double>((_, _, tags, _) => durations.Add(tags.ToArray()));
+        listener.Start();
+        var connection = new RecordingDbConnection(
+            new RecordingDbCommand(new DataTable().CreateDataReader())
+        );
+        var recorder = new RelationalWriteSessionCommandRecorder();
+        IRelationalWriteSessionFactory factory = new RecordingRelationalWriteSessionFactory(
+            new PostgresqlRelationalWriteSessionFactory(
+                _ => Task.FromResult<DbConnection>(connection),
+                IsolationLevel.ReadCommitted,
+                new CanonicalWriteTelemetry(meter, NullLogger.Instance)
+            ),
+            recorder
+        );
+
+        await using (var session = await factory.CreateAsync(CreateContext(SqlDialect.Pgsql)))
+        {
+            session.SetCanonicalWriteKind(CanonicalWriteKind.NoOp);
+            await session.RollbackAsync();
+        }
+
+        var tags = durations.Should().ContainSingle().Subject.ToDictionary(tag => tag.Key, tag => tag.Value);
+        tags["resource"].Should().Be("ed-fi.School");
+        tags["operation"].Should().Be("put");
+        tags["outcome"].Should().Be("rolled_back");
+        tags["write_kind"].Should().Be("noop");
+        recorder.ShouldHaveTransactionBoundary(1, 0, 1);
+    }
+
     [TestCase(SqlDialect.Pgsql, true)]
     [TestCase(SqlDialect.Mssql, true)]
     [TestCase(SqlDialect.Pgsql, false)]
@@ -45,7 +90,14 @@ public class Given_CanonicalWriteSessionFactories
             }
         };
         var durations = new List<double>();
-        listener.SetMeasurementEventCallback<double>((_, value, _, _) => durations.Add(value));
+        var kinds = new List<object?>();
+        listener.SetMeasurementEventCallback<double>(
+            (_, value, tags, _) =>
+            {
+                durations.Add(value);
+                kinds.Add(tags.ToArray().Single(tag => tag.Key == "write_kind").Value);
+            }
+        );
         listener.Start();
         var telemetry = new CanonicalWriteTelemetry(meter, NullLogger.Instance);
         var connection = new RecordingDbConnection(
@@ -70,13 +122,16 @@ public class Given_CanonicalWriteSessionFactories
 
         await using (IRelationalWriteSession session = await factory.CreateAsync(context))
         {
-            session.SetCanonicalWriteKind(CanonicalWriteKind.Applied);
             await session.CommitAsync();
         }
 
         connection.CreateCommandCallCount.Should().Be(0);
         connection.LastTransaction!.CommitCallCount.Should().Be(1);
         durations.Should().HaveCount(collectDuration ? 1 : 0);
+        if (collectDuration)
+        {
+            kinds.Should().Equal("applied");
+        }
     }
 
     [Test]
@@ -195,7 +250,7 @@ public class Given_CanonicalWriteSessionFactories
             CanonicalWriteKind kind,
             CanonicalWriteOutcome outcome,
             TimeSpan elapsed
-        ) { }
+        ) => _ = elapsed;
 
         public void RecordCommittedCounts(CanonicalWriteContext context, CanonicalWriteCounts counts) =>
             PublishedCounts.Add(counts);

@@ -12,15 +12,16 @@ internal sealed class CanonicalWriteAttempt(
 )
 {
     private long _startedAt;
-    private int _started;
+    private bool _started;
     private CanonicalWriteKind _kind;
-    private int _completed;
+    private bool _completed;
 
     public void BeginStarting()
     {
-        if (Interlocked.Exchange(ref _started, 1) == 0)
+        if (!_started)
         {
             _startedAt = timeProvider.GetTimestamp();
+            _started = true;
         }
     }
 
@@ -28,12 +29,13 @@ internal sealed class CanonicalWriteAttempt(
 
     public void Complete(CanonicalWriteOutcome outcome, CanonicalWriteCountObservation? observation)
     {
-        if (Interlocked.Exchange(ref _completed, 1) != 0)
+        if (_completed)
         {
             return;
         }
 
-        if (Volatile.Read(ref _started) == 0)
+        _completed = true;
+        if (!_started)
         {
             return;
         }
@@ -41,6 +43,8 @@ internal sealed class CanonicalWriteAttempt(
         TimeSpan elapsed = timeProvider.GetElapsedTime(_startedAt, timeProvider.GetTimestamp());
         try
         {
+            // Keep this boundary even when the default sink contains its own failures:
+            // an injected sink must not turn an acknowledged commit into a write failure.
             telemetry.RecordDuration(context, _kind, outcome, elapsed);
         }
         catch
