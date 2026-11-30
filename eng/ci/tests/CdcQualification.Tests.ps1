@@ -2326,6 +2326,8 @@ function docker { `$global:LASTEXITCODE = 0 }
                 @{ component = 'Kafka'; failure = 'Timeout'; operation = 'TopicAbsenceReadback'; retirementStep = 'PublicTopic'; record = 'private-record' }
                 @{ component = 'Kafka'; failure = 'Unavailable'; operation = 'TopicDeleteRequest'; retirementStep = 'PublicTopic'; kafkaErrorCode = 'PolicyViolation'; message = 'private-broker-message' }
                 @{ component = 'Kafka'; failure = 'Unavailable'; operation = 'private-label'; retirementStep = 'Password=private'; kafkaErrorCode = 'Host=private' }
+                @{ component = 'Request'; failure = 'InvalidInput'; operation = 'ClientInitialization'; retirementStep = 'PublicTopic'; kafkaErrorCode = 'PolicyViolation' }
+                @{ component = 'Request'; failure = 'InvalidInput'; operation = 'TopicLookup' }
             ) + @(1..30 | ForEach-Object { @{ component = 'Kafka'; failure = 'Unavailable' } })
             try { throw 'private-credential' } catch {
                 Write-CdcRunbookChildFailure -Records @($_) -Phase Teardown -Details @{ ControllerDiagnostics = $entries }
@@ -2343,6 +2345,9 @@ function docker { `$global:LASTEXITCODE = 0 }
         $exported[0].operation | Should -Be 'TopicAbsenceReadback'
         $exported[1].kafkaErrorCode | Should -Be 'PolicyViolation'
         $exported[2].PSObject.Properties.Name | Should -Be @('component','failure')
+        $exported[3].PSObject.Properties.Name | Should -Be @('component','failure','operation')
+        $exported[3].operation | Should -Be 'ClientInitialization'
+        $exported[4].PSObject.Properties.Name | Should -Be @('component','failure')
         $json | Should -Not -Match 'private|Password=|Host='
     }
     It 'retains an inner cleanup classification when its caller reports a broader error' {

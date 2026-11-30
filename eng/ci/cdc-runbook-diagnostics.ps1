@@ -84,7 +84,13 @@ function ConvertTo-CdcControllerDiagnostic {
         $Value['failure'] -cnotin @('InvalidInput','Unavailable','Timeout','AuthenticationFailed','Conflict','ValidationFailed') -or
         $Value['component'] -isnot [string] -or $Value['failure'] -isnot [string]) { return }
     $safe = [ordered]@{ component = $Value['component']; failure = $Value['failure'] }
-    if ($safe.component -cne 'Kafka') { return $safe }
+    if ($safe.component -cne 'Kafka') {
+        if ($safe.component -ceq 'Request' -and $safe.failure -ceq 'InvalidInput' -and
+            $Value['operation'] -is [string] -and $Value['operation'] -ceq 'ClientInitialization') {
+            $safe.operation = 'ClientInitialization'
+        }
+        return $safe
+    }
     $operations = @('ClientInitialization','TopicLookup','TopicDeleteRequest','TopicAbsenceReadback','AclCleanup','RetirementOffsetInspection')
     $steps = @('ConnectSourceOffsets','PublicTopicAcls','ProgressTopicAcls','SchemaHistoryTopicAcls','PublicTopic','ProgressTopic','SchemaHistoryTopic')
     if ($Value['operation'] -is [string] -and $Value['operation'] -cin $operations) { $safe.operation = $Value['operation'] }

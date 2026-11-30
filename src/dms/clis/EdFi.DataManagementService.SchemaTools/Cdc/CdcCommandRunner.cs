@@ -465,14 +465,17 @@ public sealed class CdcCommandRunner(IApiSchemaFileLoader loader, EffectiveSchem
             bool invalidInput =
                 component == CdcDeploymentComponent.Request
                 || exception is ArgumentException or JsonException or FormatException;
-            return CdcCommandHost.Failure(
-                name,
-                invalidInput ? 2 : 1,
-                invalidInput ? CdcDeploymentComponent.Request : component,
-                invalidInput
-                    ? CdcDeploymentFailure.InvalidInput
-                    : CdcDeploymentDiagnostic.FromException(component, exception).Failure
-            );
+            var diagnostic = invalidInput
+                ? new CdcDeploymentDiagnostic(
+                    CdcDeploymentComponent.Request,
+                    CdcDeploymentFailure.InvalidInput
+                )
+                : CdcDeploymentDiagnostic.FromException(component, exception);
+            if (invalidInput && initializingRetirement)
+            {
+                diagnostic = diagnostic.ForKafkaOperation(CdcKafkaOperation.ClientInitialization);
+            }
+            return new(name, false, invalidInput ? 2 : 1, [diagnostic]);
         }
     }
 

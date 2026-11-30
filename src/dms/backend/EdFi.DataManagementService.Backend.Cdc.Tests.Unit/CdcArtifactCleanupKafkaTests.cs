@@ -223,13 +223,19 @@ public class Given_CdcArtifactCleanupKafka(CdcProvider provider)
         _filters.Should().BeEmpty();
     }
 
-    [TestCase(false)]
-    [TestCase(true)]
+    [TestCase(false, false)]
+    [TestCase(true, false)]
+    [TestCase(false, true)]
+    [TestCase(true, true)]
     public async Task It_preserves_the_delete_and_readback_errors_only_when_absence_is_unverified(
-        bool removed
+        bool removed,
+        bool faultDuringReadback
     )
     {
         string name = _scope.Request.Binding.TopicName;
+        var error = new DeleteTopicsException([
+            new() { Topic = name, Error = new(ErrorCode.PolicyViolation, "private-delete") },
+        ]);
         A.CallTo(() => _client.DeleteTopicsAsync(A<IEnumerable<string>>._, A<DeleteTopicsOptions>._))
             .ReturnsLazily(() =>
             {
@@ -238,9 +244,20 @@ public class Given_CdcArtifactCleanupKafka(CdcProvider provider)
                 {
                     _topics.Remove(name);
                 }
-                throw new DeleteTopicsException([
-                    new() { Topic = name, Error = new(ErrorCode.PolicyViolation, "private-delete") },
-                ]);
+                if (!faultDuringReadback)
+                {
+                    throw error;
+                }
+                var pending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                A.CallTo(() => _client.GetMetadata(name, A<TimeSpan>._))
+                    .ReturnsLazily(() =>
+                    {
+                        pending.SetException(error);
+                        return removed
+                            ? Metadata(name)
+                            : throw new KafkaException(new Error(ErrorCode.TopicAuthorizationFailed));
+                    });
+                return pending.Task;
             });
         _readbackFails = !removed;
         var result = await Delete(Kind.PublicTopic);

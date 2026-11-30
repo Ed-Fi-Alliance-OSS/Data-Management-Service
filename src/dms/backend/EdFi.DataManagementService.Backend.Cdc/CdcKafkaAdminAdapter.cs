@@ -718,7 +718,7 @@ public sealed partial class CdcKafkaAdminAdapter
         return new CdcTransportResult<T>.Unavailable(ClassifyException(exception));
     }
 
-    private static CdcDeploymentDiagnostic ClassifyException(Exception exception)
+    internal static CdcDeploymentDiagnostic ClassifyException(Exception exception)
     {
         // The client wraps per-resource failures in a generic partial-failure exception.
         // Inspect only typed error codes; never include aggregate exception messages or results.

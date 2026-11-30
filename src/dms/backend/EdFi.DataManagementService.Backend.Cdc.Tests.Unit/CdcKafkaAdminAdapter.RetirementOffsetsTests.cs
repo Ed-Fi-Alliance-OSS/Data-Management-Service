@@ -61,7 +61,6 @@ public partial class Given_CdcKafkaAdminAdapter
     [TestCase("low-changed")]
     [TestCase("cross-partition")]
     [TestCase("duplicate-partitions")]
-    [TestCase("missing-topic")]
     public async Task It_rejects_unverifiable_retirement_offset_storage(string scenario)
     {
         var (adapter, _) = OffsetSnapshot(scenario);
@@ -76,10 +75,15 @@ public partial class Given_CdcKafkaAdminAdapter
         }
     }
 
-    [Test]
-    public async Task It_reports_the_partition_error_when_listing_retirement_offsets_fails()
+    [TestCase("list-offsets-denied", ErrorCode.TopicAuthorizationFailed)]
+    [TestCase("missing-topic", ErrorCode.UnknownTopicOrPart)]
+    [TestCase("missing-topic-at-verification", ErrorCode.UnknownTopicOrPart)]
+    public async Task It_reports_the_broker_error_when_inspecting_retirement_offsets(
+        string scenario,
+        ErrorCode expected
+    )
     {
-        var (adapter, _) = OffsetSnapshot("list-offsets-denied");
+        var (adapter, _) = OffsetSnapshot(scenario);
         using (adapter)
         {
             var result = await adapter.InspectRetirementOffsetsAsync(
@@ -90,7 +94,8 @@ public partial class Given_CdcKafkaAdminAdapter
             diagnostic.Failure.Should().Be(CdcDeploymentFailure.Unavailable);
             diagnostic.RetirementStep.Should().Be(CdcRetirementStepKind.ConnectSourceOffsets);
             diagnostic.Operation.Should().Be(CdcKafkaOperation.RetirementOffsetInspection);
-            diagnostic.KafkaErrorCode.Should().Be(ErrorCode.TopicAuthorizationFailed);
+            diagnostic.KafkaErrorCode.Should().Be(expected);
+            JsonSerializer.Serialize(result).Should().NotContain(Sentinel);
         }
     }
 
@@ -123,6 +128,11 @@ public partial class Given_CdcKafkaAdminAdapter
             plan,
             scenario == "missing-topic" ? ErrorCode.UnknownTopicOrPart : ErrorCode.NoError
         );
+        if (scenario == "missing-topic-at-verification")
+        {
+            A.CallTo(() => _client.GetMetadata(plan.Name, A<TimeSpan>._))
+                .ReturnsNextFromSequence(_metadata, MetadataFor(plan, ErrorCode.UnknownTopicOrPart));
+        }
         _topicConfig = plan.Configuration.ToDictionary(
             pair => pair.Key,
             pair => Config(pair.Key, pair.Value, ConfigSource.DynamicTopicConfig)

@@ -221,6 +221,19 @@ public sealed class Given_CdcSqlServerStartupLogEvidence
         evidence.LastErrnos.Should().Equal(2);
     }
 
+    [Test]
+    public async Task It_retains_memory_evidence_without_finalizing_an_interrupted_message()
+    {
+        using var reader = new InterruptedReader("Message: out of memory");
+        var evidence = await CdcSqlServerStartupLogClassifier.ScanAsync(reader, TextReader.Null, default);
+
+        evidence.State.Should().Be("Incomplete");
+        evidence.Truncated.Should().BeTrue();
+        evidence.MemoryMessage.Should().BeTrue();
+        evidence.MessageKind.Should().Be("NotObserved");
+        evidence.MessageSha256.Should().BeEmpty();
+    }
+
     private sealed class InterruptedReader(string text) : StringReader(text)
     {
         public override ValueTask<int> ReadAsync(

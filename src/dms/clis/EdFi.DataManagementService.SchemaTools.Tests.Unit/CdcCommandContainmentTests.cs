@@ -1425,7 +1425,46 @@ internal partial class Given_Cdc_command_managed_start(Ddl.CdcProvider provider)
             }
         );
         using var output = new StringWriter();
-        int code = await CdcCommandHost.InvokeAsync(
+        int code = await InvokeRetireJsonAsync(runner, output, caller.Token);
+        code.Should().Be(cancelCaller ? 130 : 1);
+        using var document = JsonDocument.Parse(output.ToString());
+        var diagnostic = document.RootElement.GetProperty("diagnostics")[0];
+        if (!cancelCaller)
+        {
+            diagnostic.GetProperty("operation").GetString().Should().Be("ClientInitialization");
+            diagnostic.GetProperty("component").GetString().Should().Be("Kafka");
+            diagnostic.GetProperty("failure").GetString().Should().Be("Timeout");
+            diagnostic.TryGetProperty("retirementStep", out _).Should().BeFalse();
+        }
+    }
+
+    [Test]
+    public async Task It_labels_missing_retirement_bootstrap_servers_as_invalid_initialization_input()
+    {
+        var settings = JsonSerializer.Deserialize<Dictionary<string, string>>(
+            await File.ReadAllTextAsync(_settingsPath)
+        )!;
+        settings.Remove("Cdc:KafkaAdminBootstrapServers");
+        await File.WriteAllTextAsync(_settingsPath, JsonSerializer.Serialize(settings));
+        using var output = new StringWriter();
+        int code = await InvokeRetireJsonAsync(CreateCommandRunner(), output, default);
+
+        code.Should().Be(2);
+        using var document = JsonDocument.Parse(output.ToString());
+        var diagnostic = document.RootElement.GetProperty("diagnostics").EnumerateArray().Single();
+        diagnostic.GetProperty("component").GetString().Should().Be("Request");
+        diagnostic.GetProperty("failure").GetString().Should().Be("InvalidInput");
+        diagnostic.GetProperty("operation").GetString().Should().Be("ClientInitialization");
+        diagnostic.TryGetProperty("retirementStep", out _).Should().BeFalse();
+        diagnostic.TryGetProperty("kafkaErrorCode", out _).Should().BeFalse();
+    }
+
+    private Task<int> InvokeRetireJsonAsync(
+        CdcCommandRunner runner,
+        TextWriter output,
+        CancellationToken token
+    ) =>
+        CdcCommandHost.InvokeAsync(
             [
                 "cdc",
                 "retire",
@@ -1441,19 +1480,8 @@ internal partial class Given_Cdc_command_managed_start(Ddl.CdcProvider provider)
             runner,
             output,
             TextWriter.Null,
-            caller.Token
+            token
         );
-        code.Should().Be(cancelCaller ? 130 : 1);
-        using var document = JsonDocument.Parse(output.ToString());
-        var diagnostic = document.RootElement.GetProperty("diagnostics")[0];
-        if (!cancelCaller)
-        {
-            diagnostic.GetProperty("operation").GetString().Should().Be("ClientInitialization");
-            diagnostic.GetProperty("component").GetString().Should().Be("Kafka");
-            diagnostic.GetProperty("failure").GetString().Should().Be("Timeout");
-            diagnostic.TryGetProperty("retirementStep", out _).Should().BeFalse();
-        }
-    }
 
     [TestCase(false)]
     [TestCase(true)]
@@ -1463,7 +1491,6 @@ internal partial class Given_Cdc_command_managed_start(Ddl.CdcProvider provider)
     {
         await PrepareEarlyCleanupAsync(true);
         var clock = new FakeTimeProvider();
-        var readback = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource<List<DescribeConfigsResult>>(
             TaskCreationOptions.RunContinuationsAsynchronously
         );
@@ -1472,6 +1499,8 @@ internal partial class Given_Cdc_command_managed_start(Ddl.CdcProvider provider)
         string topic = _request.Binding.TopicName;
         bool deleted = false;
         CancellationToken cleanupToken = default;
+        bool? canceledBeforeAdvance = null;
+        bool? canceledAfterAdvance = null;
         A.CallTo(() => client.GetMetadata(topic, A<TimeSpan>._))
             .ReturnsLazily(() =>
             {
@@ -1494,7 +1523,9 @@ internal partial class Given_Cdc_command_managed_start(Ddl.CdcProvider provider)
                 {
                     if (deleted)
                     {
-                        readback.TrySetResult();
+                        canceledBeforeAdvance = cleanupToken.IsCancellationRequested;
+                        clock.Advance(TimeSpan.FromDays(1));
+                        canceledAfterAdvance = cleanupToken.IsCancellationRequested;
                         return release.Task;
                     }
                     return Task.FromResult(
@@ -1549,16 +1580,11 @@ internal partial class Given_Cdc_command_managed_start(Ddl.CdcProvider provider)
         }
         else
         {
-            var bridge = RunWrapperBridgeAsync("local", false, "", cleanup: true, retirementClock: clock);
             try
             {
-                (await Task.WhenAny(bridge, readback.Task).WaitAsync(TimeSpan.FromSeconds(45)))
-                    .Should()
-                    .Be(readback.Task);
-                cleanupToken.IsCancellationRequested.Should().BeFalse();
-                clock.Advance(TimeSpan.FromDays(1));
-                cleanupToken.IsCancellationRequested.Should().BeTrue();
-                await bridge;
+                await RunWrapperBridgeAsync("local", false, "", cleanup: true, retirementClock: clock);
+                canceledBeforeAdvance.Should().BeFalse();
+                canceledAfterAdvance.Should().BeTrue();
                 // Keep only the two sanitized diagnostic views for comparing the real command and export.
                 string path = Path.Combine(
                     TestContext.CurrentContext.WorkDirectory,

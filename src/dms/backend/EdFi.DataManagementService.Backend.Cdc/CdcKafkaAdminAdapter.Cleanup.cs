@@ -71,13 +71,15 @@ public sealed partial class CdcKafkaAdminAdapter
                     call.Enter(CdcKafkaOperation.TopicDeleteRequest);
                     await CdcArtifactCleanup.AttemptAsync(
                         _ =>
-                            _client.DeleteTopicsAsync(
-                                [artifact.Name],
-                                new()
-                                {
-                                    RequestTimeout = request.Timing.CallTimeout,
-                                    OperationTimeout = request.Timing.CallTimeout,
-                                }
+                            call.TrackTopicDelete(
+                                _client.DeleteTopicsAsync(
+                                    [artifact.Name],
+                                    new()
+                                    {
+                                        RequestTimeout = request.Timing.CallTimeout,
+                                        OperationTimeout = request.Timing.CallTimeout,
+                                    }
+                                )
                             ),
                         request,
                         token,

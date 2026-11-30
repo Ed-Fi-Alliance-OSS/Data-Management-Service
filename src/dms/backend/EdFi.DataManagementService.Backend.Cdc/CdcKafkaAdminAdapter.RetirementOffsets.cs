@@ -58,10 +58,7 @@ public sealed partial class CdcKafkaAdminAdapter
                 var inspection = await InspectTopicAsync(request, topic, token);
                 if (inspection is not CdcTransportResult<CdcKafkaTopicEvidence>.Observed observed)
                 {
-                    return new CdcTransportResult<CdcRetirementOffsetState>.Unavailable(
-                        inspection.Diagnostics.FirstOrDefault()
-                            ?? new(CdcDeploymentComponent.Kafka, CdcDeploymentFailure.Unavailable)
-                    );
+                    return OffsetTopicFailure(inspection);
                 }
                 var evidence = observed.Value;
                 if (
@@ -104,13 +101,12 @@ public sealed partial class CdcKafkaAdminAdapter
                     }
                 }
                 var final = await InspectTopicAsync(request, topic, token);
-                if (final is CdcTransportResult<CdcKafkaTopicEvidence>.Unavailable failed)
+                if (final is not CdcTransportResult<CdcKafkaTopicEvidence>.Observed current)
                 {
-                    return new CdcTransportResult<CdcRetirementOffsetState>.Unavailable(failed.Diagnostic);
+                    return OffsetTopicFailure(final);
                 }
                 if (
-                    final is not CdcTransportResult<CdcKafkaTopicEvidence>.Observed current
-                    || !current
+                    !current
                         .Value.PartitionReplicas.Keys.Order()
                         .SequenceEqual(evidence.PartitionReplicas.Keys.Order())
                 )
@@ -126,6 +122,18 @@ public sealed partial class CdcKafkaAdminAdapter
                 call.Diagnostics(unavailable.Diagnostic)
             )
             : result;
+
+        static CdcTransportResult<CdcRetirementOffsetState>.Unavailable OffsetTopicFailure(
+            CdcTransportResult<CdcKafkaTopicEvidence> topic
+        ) =>
+            topic is CdcTransportResult<CdcKafkaTopicEvidence>.Absent
+                ? new(
+                    new(CdcDeploymentComponent.Kafka, CdcDeploymentFailure.Unavailable)
+                    {
+                        SourceErrorCode = ErrorCode.UnknownTopicOrPart,
+                    }
+                )
+                : new(topic.Diagnostics[0]);
     }
 
     private CdcRetirementOffsetState ReadRetirementSnapshot(

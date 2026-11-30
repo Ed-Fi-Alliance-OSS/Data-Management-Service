@@ -108,6 +108,7 @@ internal static partial class CdcSqlServerStartupLogClassifier
                 catch (Exception ex)
                     when (ex is OperationCanceledException or IOException or DecoderFallbackException)
                 {
+                    scanner.ScanText();
                     scanner.ScanCodes(atEndOfStream: false);
                     break;
                 }
@@ -371,7 +372,7 @@ internal static partial class CdcSqlServerStartupLogClassifier
             }
         }
 
-        private void ScanText()
+        public void ScanText()
         {
             string text = _window.ToString();
             Result.Fatal |= Has("This program has encountered a fatal error");

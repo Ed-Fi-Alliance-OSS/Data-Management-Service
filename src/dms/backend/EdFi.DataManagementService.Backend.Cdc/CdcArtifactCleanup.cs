@@ -67,8 +67,11 @@ internal sealed class CdcKafkaRetirementCall(CdcRetirementStepKind step, CdcKafk
 {
     private volatile CdcKafkaOperation _operation = operation;
     private volatile CdcDeploymentDiagnostic? _deleteFailure;
+    private volatile Task? _topicDelete;
 
     public void Enter(CdcKafkaOperation next) => _operation = next;
+
+    public Task TrackTopicDelete(Task task) => _topicDelete = task;
 
     public void RecordDeleteFailure(CdcDeploymentDiagnostic diagnostic)
     {
@@ -81,7 +84,17 @@ internal sealed class CdcKafkaRetirementCall(CdcRetirementStepKind step, CdcKafk
     public IReadOnlyList<CdcDeploymentDiagnostic> Diagnostics(CdcDeploymentDiagnostic failure)
     {
         var primary = failure.ForKafkaOperation(_operation, step);
-        return _deleteFailure is { } deletion ? [primary, deletion] : [primary];
+        var deletion = _deleteFailure;
+        // The bounded wait can expire before the native delete reports its broker error.
+        if (deletion is null && _topicDelete?.Exception?.InnerException is { } error)
+        {
+            var diagnostic = CdcKafkaAdminAdapter.ClassifyException(error);
+            if (diagnostic.SourceErrorCode.HasValue)
+            {
+                deletion = diagnostic.ForKafkaOperation(CdcKafkaOperation.TopicDeleteRequest, step);
+            }
+        }
+        return deletion is null ? [primary] : [primary, deletion];
     }
 }
 
