@@ -21,7 +21,9 @@ package publication.
 
 ## 2. Collect Mechanical Evidence
 
-These checks support the review. Passing them is not a verdict.
+These checks support the review. Passing them is not a verdict. Their output carries rule or
+error IDs and locations only: parser and analyzer messages can quote source text, including a
+credential, so the snippets below never print them.
 
 **Parse and keep the errors.** Never pass `[ref]$null` for the error list.
 
@@ -29,59 +31,98 @@ These checks support the review. Passing them is not a verdict.
 $tokens = $null; $errors = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile(
     (Resolve-Path $path).Path, [ref]$tokens, [ref]$errors)
-$errors | ForEach-Object { '{0}:{1}: {2}' -f $path, $_.Extent.StartLineNumber, $_.Message }
+$errors | ForEach-Object { '{0}:{1}:{2}: {3}' -f $path, $_.Extent.StartLineNumber, $_.Extent.StartColumnNumber, $_.ErrorId }
 ```
 
 **Prove structure with the AST.** `rg` finds candidates; it is not evidence. Claims about scope,
-assignment, forwarding, arguments, and consumers need AST evidence. Run these queries in the
-session that produced `$ast`, after setting the two placeholders:
+assignment, forwarding, arguments, and consumers need AST evidence. These queries are starting
+points; run them in the session that produced `$ast`, after setting the two placeholders. A
+value shows only when it is symbolic (a variable, an `ENV:NAME` sentinel, a `ValidateSet`
+member, or a non-text constant); every other literal prints as `<literal withheld>`.
 
 ```powershell
 $L = 'System.Management.Automation.Language'
-$command = '*callee-name*'          # the script, function, or cmdlet whose call sites you trace
-$variable = '$callerVariable'       # the variable whose assignments you trace (for example, a splat)
-# Call sites of a command, with the named parameters and splats each one passes.
-$ast.FindAll({ param($n) $n -is "$L.CommandAst" -and $n.GetCommandName() -like $command }, $true) |
+$command = '*callee-name*'      # script, function, or cmdlet whose call sites you trace
+$variable = 'callerVariable'    # variable, without '$', whose writes and splats you trace
+$show = { param($e, $allowed)
+    if ($null -eq $e) { return '(none)' }
+    $symbolic = $e -is "$L.VariableExpressionAst" -or
+        ($e -is "$L.ConstantExpressionAst" -and $e -isnot "$L.StringConstantExpressionAst") -or
+        ($e -is "$L.StringConstantExpressionAst" -and ($e.Value -match '^ENV:[A-Za-z_]\w*$' -or $e.Value -in $allowed))
+    if ($symbolic) { $e.Extent.Text } else { '<literal withheld>' } }
+$root = { param($e)    # the variable under $x.Key, $x['Key'], or [type]$x
+    while ($e -and $e -isnot "$L.VariableExpressionAst") {
+        $e = if ($e -is "$L.MemberExpressionAst") { $e.Expression } elseif ($e -is "$L.IndexExpressionAst") { $e.Target }
+            elseif ($e -is "$L.ConvertExpressionAst") { $e.Child } else { $null } }
+    $e }
+$value = { param($s)   # the expression on the right of an assignment
+    if ($s -is "$L.PipelineAst" -and $s.PipelineElements.Count -eq 1) { $s = $s.PipelineElements[0] }
+    if ($s -is "$L.CommandExpressionAst") { $s.Expression } else { $s } }
+# Call sites: the command by name, every invocation that splats $variable, and every invocation
+# with a computed target (& $path, & "$root/$name"). Trace a computed target as a value (sections 3-5).
+$ast.FindAll({ param($n) $n -is "$L.CommandAst" -and (
+        $n.GetCommandName() -like $command -or
+        ($null -eq $n.GetCommandName() -and $n.InvocationOperator -ne 'Unknown') -or
+        @($n.CommandElements | Where-Object { $_ -is "$L.VariableExpressionAst" -and $_.Splatted -and $_.VariablePath.UserPath -eq $variable }).Count) }, $true) |
     ForEach-Object { [pscustomobject]@{
         Line   = $_.Extent.StartLineNumber
+        Target = if ($_.GetCommandName()) { $_.GetCommandName() } else { "(computed) $($_.CommandElements[0].Extent.Text)" }
         Named  = @($_.CommandElements | Where-Object { $_ -is "$L.CommandParameterAst" } | ForEach-Object ParameterName) -join ','
         Splats = @($_.CommandElements | Where-Object { $_ -is "$L.VariableExpressionAst" -and $_.Splatted } | ForEach-Object { $_.VariablePath.UserPath }) -join ','
     } } | Format-List
-# Declared parameters and their defaults. Credential-named parameters are withheld, and
-# credential-shaped fields inside any other default (for example Password=...) are masked.
+# Declared parameters and their defaults (for a function, use its body's ParamBlock).
 $ast.ParamBlock.Parameters | ForEach-Object {
-    $default = if ($_.Name.VariablePath.UserPath -match '(?i)pass|pwd|secret|token|credential|key$') { '<withheld>' }
-        else { [string]$_.DefaultValue -replace '(?i)\b(password|pwd|secret|token|[a-z]*key)\s*=\s*[^;''"]*', '$1=<withheld>' }
-    '{0} = {1}' -f $_.Name, $default }
-# Every assignment to a variable, and the key set of each hashtable it can hold (one set per branch).
-$ast.FindAll({ param($n) $n -is "$L.AssignmentStatementAst" -and $n.Left.Extent.Text -eq $variable }, $true) |
-    ForEach-Object { [pscustomobject]@{
-        Line = $_.Extent.StartLineNumber
-        Keys = @($_.Right.FindAll({ param($h) $h -is "$L.HashtableAst" }, $true) |
-            ForEach-Object { @($_.KeyValuePairs | ForEach-Object { $_.Item1.Extent.Text }) -join ',' }) -join ' | '
-    } } | Format-List
+    $allowed = @($_.Attributes | Where-Object { $_.TypeName.Name -eq 'ValidateSet' } | ForEach-Object { $_.PositionalArguments.Value })
+    '{0} = {1}' -f $_.Name, (& $show $_.DefaultValue $allowed) }
+# Every write to $variable: whole assignments (with each hashtable branch's key set), member and
+# index writes ($x.Key = ..., $x['Key'] = ...), and Add or Remove calls.
+$ast.FindAll({ param($n)
+        ($n -is "$L.AssignmentStatementAst" -and (& $root $n.Left).VariablePath.UserPath -eq $variable) -or
+        ($n -is "$L.InvokeMemberExpressionAst" -and $n.Member.Value -in 'Add', 'Remove' -and (& $root $n.Expression).VariablePath.UserPath -eq $variable) }, $true) |
+    ForEach-Object {
+        $call = $_ -is "$L.InvokeMemberExpressionAst"
+        $whole = -not $call -and $_.Left -is "$L.VariableExpressionAst"
+        [pscustomobject]@{
+            Line  = $_.Extent.StartLineNumber
+            Write = if ($call) { ".$($_.Member.Value)($(@($_.Arguments)[0].Extent.Text))" } elseif ($whole) { 'whole variable' } else { $_.Left.Extent.Text }
+            Keys  = if ($whole) { @($_.Right.FindAll({ param($h) $h -is "$L.HashtableAst" }, $true) |
+                    ForEach-Object { @($_.KeyValuePairs | ForEach-Object { $_.Item1.Extent.Text }) -join ',' }) -join ' | ' } else { '' }
+            Value = if ($call) { & $show @($_.Arguments)[1] @() } elseif ($whole) { '(see Keys)' } else { & $show (& $value $_.Right) @() }
+        } } | Format-List
 ```
 
-The AST proves PowerShell structure only. For Compose interpolation, env files, workflow YAML,
-and runtime configuration, quote the lines and name the rule that governs them.
+The queries do not follow a hashtable passed into or returned from a function, or a target built
+at run time; trace those as values (sections 3-5). The AST proves PowerShell structure only. For
+Compose interpolation, env files, workflow YAML, and runtime configuration, quote the lines and
+name the rule that governs them; quote a line that holds a credential with the value replaced by
+its key name.
 
 **Run the pinned PSScriptAnalyzer on Git-tracked source.** Use the version in
-[`eng/RequiredResources.psd1`](../../eng/RequiredResources.psd1) and the repository runner
+[`eng/RequiredResources.psd1`](../../eng/RequiredResources.psd1) and the rule split from
 [`eng/Invoke-StagedPowerShellAnalysis.ps1`](../../eng/Invoke-StagedPowerShellAnalysis.ps1), in one
-session, from the repository root:
+session, from the repository root. Call the analyzer directly rather than through that runner,
+which prints each finding's message:
 
 ```powershell
 $affectedFiles = @('path/to/changed.ps1', 'path/to/caller.psm1')   # changed files plus AST-derived callers and callees
 if ($affectedFiles.Count -eq 0) { throw 'Set $affectedFiles to the affected surface first.' }
 Import-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -ErrorAction Stop
 if ((Get-Module PSScriptAnalyzer).Version -ne [version]'1.25.0') { throw 'PSScriptAnalyzer 1.25.0 is required.' }
-$files = @(git ls-files -- $affectedFiles | Where-Object { $_ -match '\.ps(1|m1|d1)$' })
+$files = @(git ls-files -- $affectedFiles | Where-Object { $_ -match '\.ps(1|m1|d1)$' -and $_ -notmatch '(^|/)(bin|obj)/' })
 if ($files.Count -eq 0) { throw 'No Git-tracked PowerShell files in $affectedFiles.' }
-& ./eng/Invoke-StagedPowerShellAnalysis.ps1 @files
+$split = 'PSProvideCommentHelp', 'PSReservedCmdletChar'   # run separately, as the runner does
+$analyzerErrors = @()
+$records = foreach ($f in $files) {
+    Invoke-ScriptAnalyzer -Path $f -ExcludeRule $split -ErrorAction SilentlyContinue -ErrorVariable +analyzerErrors
+    foreach ($rule in $split) { Invoke-ScriptAnalyzer -Path $f -IncludeRule $rule -ErrorAction SilentlyContinue -ErrorVariable +analyzerErrors } }
+$found = @($records | ForEach-Object { '{0}:{1}:{2} {3} {4}' -f (Resolve-Path -Relative $_.ScriptPath), $_.Line, $_.Column, $_.Severity, $_.RuleName } | Sort-Object -Unique)
+$found
+$analyzerErrors | ForEach-Object { 'analyzer error: {0}' -f $_.FullyQualifiedErrorId }
+'{0} finding(s), {1} analyzer error(s), {2} file(s)' -f $found.Count, @($analyzerErrors).Count, $files.Count
 ```
 
 `git ls-files` keeps ignored output out (`.derived/`, `.bootstrap*/`, `artifacts/`, `.packages/`,
-test results), and the runner skips `bin/` and `obj/`. Do not cite or analyze generated or
+test results), and the filter skips `bin/` and `obj/`. Do not cite or analyze generated or
 ignored files unless the change produces them and their content is the subject of the claim; say
 so when it is. CI's analyzer settings live in an external workflow and may differ.
 
