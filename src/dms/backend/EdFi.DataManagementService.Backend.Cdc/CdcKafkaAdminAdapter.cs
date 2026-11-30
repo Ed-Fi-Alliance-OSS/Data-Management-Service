@@ -746,9 +746,14 @@ public sealed partial class CdcKafkaAdminAdapter
                 CdcDeploymentFailure.Conflict,
             _ => CdcDeploymentFailure.Unavailable,
         };
+        // ListOffsets reports the partition error separately from its overall partial-failure status.
+        var sourceCode = exception is ListOffsetsException offsets
+            ? offsets.Result.Error.Code
+            : errors.FirstOrDefault();
         return new(CdcDeploymentComponent.Kafka, failure)
         {
-            SourceErrorCode = errors.Length > 0 && Enum.IsDefined(errors[0]) ? errors[0] : null,
+            SourceErrorCode =
+                sourceCode != ErrorCode.NoError && Enum.IsDefined(sourceCode) ? sourceCode : null,
         };
     }
 

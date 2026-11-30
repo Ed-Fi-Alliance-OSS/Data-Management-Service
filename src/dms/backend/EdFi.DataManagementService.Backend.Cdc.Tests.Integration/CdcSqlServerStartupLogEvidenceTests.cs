@@ -210,6 +210,29 @@ public sealed class Given_CdcSqlServerStartupLogEvidence
     }
 
     [Test]
+    public async Task It_retains_only_delimited_codes_when_the_next_read_is_canceled()
+    {
+        using var reader = new InterruptedReader("Reason: 0x00000004\nLast errno: 2\nLast errno: 1");
+        var evidence = await CdcSqlServerStartupLogClassifier.ScanAsync(reader, TextReader.Null, default);
+
+        evidence.State.Should().Be("Incomplete");
+        evidence.Truncated.Should().BeTrue();
+        evidence.FatalReasonCodes.Should().Equal(4U);
+        evidence.LastErrnos.Should().Equal(2);
+    }
+
+    private sealed class InterruptedReader(string text) : StringReader(text)
+    {
+        public override ValueTask<int> ReadAsync(
+            Memory<char> buffer,
+            CancellationToken cancellationToken = default
+        ) =>
+            Peek() < 0
+                ? throw new OperationCanceledException(cancellationToken)
+                : base.ReadAsync(buffer, cancellationToken);
+    }
+
+    [Test]
     public void It_does_not_classify_output_from_a_failed_log_command()
     {
         var evidence = CdcSqlServerStartupLogClassifier.Parse(

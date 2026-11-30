@@ -31,6 +31,7 @@ internal sealed partial class CdcConnectorTemplatePinnedImageFixture : IAsyncDis
     private Dictionary<string, object>? _sqlResources;
     private string? _sqlEvidenceDirectory;
     private CdcSqlServerStartupBudgets _sqlBudgets = CdcSqlServerStartupBudgets.Default;
+    private bool _sqlServerContainerLaunched;
     private int _sqlServerReadinessProbeCount;
     private int _sqlServerReadinessExitCode;
     private string _sqlServerReadinessState = "NotObserved";
@@ -414,11 +415,7 @@ internal sealed partial class CdcConnectorTemplatePinnedImageFixture : IAsyncDis
         CancellationToken cancellationToken
     )
     {
-        if (
-            Provider != CdcProvider.SqlServer
-            || _sqlServerReadinessProbeCount == 0
-            || _sqlServerReadinessExitCode == 0
-        )
+        if (!_sqlServerContainerLaunched)
         {
             return new("NotObserved", 0, false);
         }

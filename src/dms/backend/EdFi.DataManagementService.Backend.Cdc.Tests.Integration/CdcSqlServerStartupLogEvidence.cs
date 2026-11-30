@@ -99,8 +99,18 @@ internal static partial class CdcSqlServerStartupLogClassifier
         {
             while (true)
             {
-                token.ThrowIfCancellationRequested();
-                int count = await reader.ReadAsync(buffer.AsMemory(), token);
+                int count;
+                try
+                {
+                    token.ThrowIfCancellationRequested();
+                    count = await reader.ReadAsync(buffer.AsMemory(), token);
+                }
+                catch (Exception ex)
+                    when (ex is OperationCanceledException or IOException or DecoderFallbackException)
+                {
+                    scanner.ScanCodes(atEndOfStream: false);
+                    break;
+                }
                 if (count == 0)
                 {
                     scanner.Finish();
@@ -110,13 +120,7 @@ internal static partial class CdcSqlServerStartupLogClassifier
                 scanner.Append(buffer.AsSpan(0, count));
             }
         }
-        catch (Exception ex)
-            when (ex
-                    is OperationCanceledException
-                        or IOException
-                        or RegexMatchTimeoutException
-                        or DecoderFallbackException
-            )
+        catch (RegexMatchTimeoutException)
         {
             // Keep only findings already classified. Partial scans never qualify for recovery.
         }
@@ -261,7 +265,7 @@ internal static partial class CdcSqlServerStartupLogClassifier
                 _codes.Append(char.IsWhiteSpace(ch) ? ' ' : ch);
                 if (_codes.Length == Window)
                 {
-                    ScanCodes(final: false);
+                    ScanCodes(atEndOfStream: false);
                     _codes.Remove(0, Window - Overlap);
                     _continuedCodes = true;
                 }
@@ -272,7 +276,7 @@ internal static partial class CdcSqlServerStartupLogClassifier
         public void Finish()
         {
             FinishLine();
-            ScanCodes(final: true);
+            ScanCodes(atEndOfStream: true);
         }
 
         private void FinishLine()
@@ -391,7 +395,7 @@ internal static partial class CdcSqlServerStartupLogClassifier
             bool Has(string marker) => text.Contains(marker, StringComparison.OrdinalIgnoreCase);
         }
 
-        private void ScanCodes(bool final)
+        public void ScanCodes(bool atEndOfStream)
         {
             var text = _codes.ToString();
             Capture(
@@ -418,11 +422,13 @@ internal static partial class CdcSqlServerStartupLogClassifier
             {
                 foreach (Match match in regex.Matches(text))
                 {
-                    // Reconsider trailing partial matches after the next read. Offset zero of an
-                    // overlap is not a known word boundary. That occurrence was scanned previously.
-                    if (
-                        (!_continuedCodes || match.Index > 0) && (final || match.Index < Window - Overlap / 2)
-                    )
+                    // An overlap may begin mid-word. Near the trailing edge, keep only a captured
+                    // value followed by a delimiter. A bare signal label can still acquire a name.
+                    bool complete =
+                        atEndOfStream
+                        || match.Index < text.Length - Overlap / 2
+                        || (match.Groups[1].Success && match.Index + match.Length < text.Length);
+                    if ((!_continuedCodes || match.Index > 0) && complete)
                     {
                         save(match);
                     }

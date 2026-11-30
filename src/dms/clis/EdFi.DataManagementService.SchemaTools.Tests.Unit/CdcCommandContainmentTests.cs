@@ -1471,6 +1471,7 @@ internal partial class Given_Cdc_command_managed_start(Ddl.CdcProvider provider)
         using var adapter = new CdcKafkaAdminAdapter(client, A.Fake<ICdcKafkaAuthorizationInspection>());
         string topic = _request.Binding.TopicName;
         bool deleted = false;
+        CancellationToken cleanupToken = default;
         A.CallTo(() => client.GetMetadata(topic, A<TimeSpan>._))
             .ReturnsLazily(() =>
             {
@@ -1534,6 +1535,7 @@ internal partial class Given_Cdc_command_managed_start(Ddl.CdcProvider provider)
                             )
                         );
                     }
+                    cleanupToken = ct;
                     return adapter.DeleteAsync(scope, kind, ct);
                 }
             );
@@ -1553,12 +1555,14 @@ internal partial class Given_Cdc_command_managed_start(Ddl.CdcProvider provider)
                 (await Task.WhenAny(bridge, readback.Task).WaitAsync(TimeSpan.FromSeconds(45)))
                     .Should()
                     .Be(readback.Task);
+                cleanupToken.IsCancellationRequested.Should().BeFalse();
                 clock.Advance(TimeSpan.FromDays(1));
+                cleanupToken.IsCancellationRequested.Should().BeTrue();
                 await bridge;
                 // Keep only the two sanitized diagnostic views for comparing the real command and export.
                 string path = Path.Combine(
                     TestContext.CurrentContext.WorkDirectory,
-                    $"retirement-diagnostics-{Provider}-{Guid.NewGuid():N}.json"
+                    $"cdc-controller-retirement-diagnostics-{Provider}-{Guid.NewGuid():N}.json"
                 );
                 string bridgePath = Path.Combine(_root, "wrapper-bridge.json");
                 using var cli = JsonDocument.Parse(await File.ReadAllTextAsync(bridgePath + ".cli"));

@@ -57,6 +57,7 @@ internal sealed partial class CdcConnectorTemplatePinnedImageFixture
 
     private async Task LaunchSqlServerContainerAsync(CancellationToken cancellationToken)
     {
+        _sqlServerContainerLaunched = false;
         _failedSqlContainer = new("NotObserved", 0, false);
         _sqlResources = null;
         _sqlServerReadinessProbeCount = 0;
@@ -82,6 +83,7 @@ internal sealed partial class CdcConnectorTemplatePinnedImageFixture
             ],
             cancellationToken
         );
+        _sqlServerContainerLaunched = true;
     }
 
     private Task RecordFreshSqlServerStartAsync(CancellationToken cancellationToken) =>

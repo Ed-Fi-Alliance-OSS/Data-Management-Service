@@ -193,6 +193,7 @@ public sealed class Given_PinnedImageFixtureStartupFailureCleanup
     }
 
     [TestCase("eligible", 1)]
+    [TestCase("first-probe-timeout", 1)]
     [TestCase("resource-timeout", 1)]
     [TestCase("log-timeout", 0)]
     [TestCase("disqualified", 0)]
@@ -229,10 +230,16 @@ public sealed class Given_PinnedImageFixtureStartupFailureCleanup
             return null;
         })
         {
-            ProviderProbe = _ =>
-                launches == 1 || scenario == "replacement-fails"
+            ProviderProbe = token =>
+            {
+                if (launches == 1 && scenario == "first-probe-timeout")
+                {
+                    throw new OperationCanceledException(token);
+                }
+                return launches == 1 || scenario == "replacement-fails"
                     ? new(1, "", "Container is not running")
-                    : new(0, "", ""),
+                    : new(0, "", "");
+            },
             ProviderInspect = _ =>
             {
                 inspections++;
@@ -329,6 +336,11 @@ public sealed class Given_PinnedImageFixtureStartupFailureCleanup
                 json.Should().NotContain("private-detail").And.NotContain(ResourcePrefix);
                 using var doc = JsonDocument.Parse(json);
                 var attempt = doc.RootElement;
+                attempt
+                    .GetProperty("ProbeCount")
+                    .GetInt32()
+                    .Should()
+                    .Be(scenario == "first-probe-timeout" ? 0 : 1);
                 bool first = attempt.GetProperty("Attempt").GetInt32() == 1;
                 attempt
                     .GetProperty("RecreationPermitted")
@@ -973,7 +985,7 @@ public sealed class Given_PinnedImageFixtureStartupFailureCleanup
 
         public IReadOnlyList<string> Commands => _commands;
 
-        public Func<IReadOnlyList<string>, DockerCommandResult> ProviderProbe { get; init; } =
+        public Func<CancellationToken, DockerCommandResult> ProviderProbe { get; init; } =
             _ => new(0, string.Empty, string.Empty);
 
         public Func<CancellationToken, Task<DockerCommandResult>> ProviderInspect { get; init; } =
@@ -1016,7 +1028,7 @@ public sealed class Given_PinnedImageFixtureStartupFailureCleanup
             }
             if (arguments[0] == "exec" && arguments.Contains(ResourcePrefix + "-provider"))
             {
-                return Task.FromResult(ProviderProbe(arguments));
+                return Task.FromResult(ProviderProbe(cancellationToken));
             }
             if (
                 arguments[0] == "inspect"

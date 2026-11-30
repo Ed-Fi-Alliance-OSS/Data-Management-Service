@@ -77,6 +77,24 @@ public partial class Given_CdcKafkaAdminAdapter
     }
 
     [Test]
+    public async Task It_reports_the_partition_error_when_listing_retirement_offsets_fails()
+    {
+        var (adapter, _) = OffsetSnapshot("list-offsets-denied");
+        using (adapter)
+        {
+            var result = await adapter.InspectRetirementOffsetsAsync(
+                CdcArtifactCleanupTestData.Scope(_request),
+                CancellationToken.None
+            );
+            var diagnostic = result.Diagnostics.Should().ContainSingle().Subject;
+            diagnostic.Failure.Should().Be(CdcDeploymentFailure.Unavailable);
+            diagnostic.RetirementStep.Should().Be(CdcRetirementStepKind.ConnectSourceOffsets);
+            diagnostic.Operation.Should().Be(CdcKafkaOperation.RetirementOffsetInspection);
+            diagnostic.KafkaErrorCode.Should().Be(ErrorCode.TopicAuthorizationFailed);
+        }
+    }
+
+    [Test]
     public async Task It_preserves_retirement_offset_inspection_cancellation()
     {
         var (adapter, _) = OffsetSnapshot("timeout");
@@ -227,6 +245,12 @@ public partial class Given_CdcKafkaAdminAdapter
             CreateOffsetConsumer = () => consumer,
             ListOffsets = (specifications, _) =>
             {
+                if (scenario == "list-offsets-denied")
+                {
+                    throw new ListOffsetsException(
+                        new ListOffsetsReport { Error = new(ErrorCode.TopicAuthorizationFailed, Sentinel) }
+                    );
+                }
                 calls++;
                 var spec = specifications.Single();
                 long low = scenario == "low-changed" && calls > 2 ? 1 : 0;
