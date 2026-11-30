@@ -61,11 +61,13 @@ internal static class ProfileFilteringPropertyScenarios
             null,
             null
         );
+        // The items rule includes its nested children rule, so the generated mode filters inside
+        // a visible child. An ExcludeOnly items rule would exclude the children collection in full.
         var items = new CollectionRule(
             "items",
-            mode,
+            MemberSelection.IncludeOnly,
             null,
-            Fields("itemId", "value"),
+            [new("itemId"), new("value")],
             null,
             [children],
             null,

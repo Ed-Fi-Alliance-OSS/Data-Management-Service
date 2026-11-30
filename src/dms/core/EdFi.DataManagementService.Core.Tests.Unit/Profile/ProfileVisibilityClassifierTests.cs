@@ -820,4 +820,79 @@ public abstract class ProfileVisibilityClassifierTests
             _result.Should().BeEmpty();
         }
     }
+
+    [TestFixture]
+    public class Given_ExcludeOnly_Profile_Listing_A_Collection_And_An_Object
+        : ProfileVisibilityClassifierTests
+    {
+        private ProfileVisibilityClassifier _classifier = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            // Both listed members' own rules include them; the ExcludeOnly parent still excludes them.
+            var profile = new ContentTypeDefinition(
+                MemberSelection: MemberSelection.ExcludeOnly,
+                Properties: [new PropertyRule("entryTypeDescriptor")],
+                Objects:
+                [
+                    new ObjectRule(
+                        Name: "calendarReference",
+                        MemberSelection: MemberSelection.IncludeAll,
+                        LogicalSchema: null,
+                        Properties: null,
+                        NestedObjects: null,
+                        Collections: null,
+                        Extensions: null
+                    ),
+                ],
+                Collections:
+                [
+                    new CollectionRule(
+                        Name: "classPeriods",
+                        MemberSelection: MemberSelection.IncludeOnly,
+                        LogicalSchema: null,
+                        Properties: [new PropertyRule("classPeriodName")],
+                        NestedObjects: null,
+                        NestedCollections: null,
+                        Extensions: null,
+                        ItemFilter: null
+                    ),
+                ],
+                Extensions: []
+            );
+            _classifier = new ProfileVisibilityClassifier(profile, SharedFixtureScopes);
+        }
+
+        [TestCase("$.calendarReference")]
+        [TestCase("$.classPeriods[*]")]
+        public void It_classifies_the_listed_scope_as_hidden_even_with_data(string jsonScope)
+        {
+            _classifier.ClassifyScope(jsonScope, new JsonObject()).Should().Be(ProfileVisibilityKind.Hidden);
+        }
+
+        [Test]
+        public void It_reports_no_explicit_child_members_as_visible()
+        {
+            _classifier.GetExplicitChildMemberNames("$").Should().BeEmpty();
+        }
+
+        [Test]
+        public void It_keeps_the_listed_names_out_of_the_root_member_filter()
+        {
+            // Each listed member is its own hidden scope; its paths are not hidden root members.
+            _classifier.GetMemberFilter("$").ExplicitNames.Should().BeEquivalentTo("entryTypeDescriptor");
+        }
+
+        [Test]
+        public void It_hides_the_listed_names_in_the_root_creatability_filter()
+        {
+            ScopeMemberFilter filter = _classifier.GetCreatabilityMemberFilter("$");
+
+            filter.Mode.Should().Be(MemberSelection.ExcludeOnly);
+            filter
+                .ExplicitNames.Should()
+                .BeEquivalentTo("entryTypeDescriptor", "calendarReference", "classPeriods");
+        }
+    }
 }

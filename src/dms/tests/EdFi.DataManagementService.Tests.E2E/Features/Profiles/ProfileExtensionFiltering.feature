@@ -254,7 +254,7 @@ Feature: Profile Extension Filtering
         # DMS-1233: Quarantined until profile extension names are normalized to the
         # schema extension key during profile write processing.
         @ignore
-        Scenario: 09 Extension Excluded write profile applies write payload to extension members
+        Scenario: 09 Extension Excluded write profile keeps the stored extension members
             Given the claimSet "E2E-NoFurtherAuthRequiredClaimSet" is authorized with profile "Sample-Staff-Extension-Excluded" and namespacePrefixes "uri://ed-fi.org, uri://sample.ed-fi.org"
             When a PUT request is made to "/ed-fi/staffs/{id}" with profile "Sample-Staff-Extension-Excluded" for resource "Staff" with body
                   """
@@ -283,10 +283,10 @@ Feature: Profile Extension Filtering
             Given the claimSet "E2E-NoFurtherAuthRequiredClaimSet" is authorized without profiles and namespacePrefixes "uri://ed-fi.org, uri://sample.ed-fi.org"
             When a GET request is made to "/ed-fi/staffs/{id}" without profile header
             Then the profile response status is 200
-             And the response body should not contain path "_ext.sample.firstPetOwnedDate"
-             And the response body path "_ext.sample.petPreference.minimumWeight" should have value "120"
-             And the response body path "_ext.sample.petPreference.maximumWeight" should have value "135"
-             And the response body path "_ext.sample.pets.0.isFixed" should have value "true"
+             And the response body path "_ext.sample.firstPetOwnedDate" should have value "2000-01-01"
+             And the response body path "_ext.sample.petPreference.minimumWeight" should have value "20"
+             And the response body path "_ext.sample.petPreference.maximumWeight" should have value "35"
+             And the response body path "_ext.sample.pets.0.isFixed" should have value "false"
 
         @e2e-ci-shard-2
         Scenario: 10 Extension Include-Only-Deeply write profile is currently unsupported for write content type

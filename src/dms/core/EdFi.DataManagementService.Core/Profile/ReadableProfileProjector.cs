@@ -14,6 +14,12 @@ namespace EdFi.DataManagementService.Core.Profile;
 /// while preserving identity properties. Produces a new document without altering
 /// the input.
 /// </summary>
+/// <remarks>
+/// A rule's member selection decides whether each collection, object and extension it lists is
+/// visible. Under ExcludeOnly, a listed member is excluded in full, whatever its own member
+/// selection, as in the ODS/API. Under IncludeOnly and IncludeAll, a listed member is visible and
+/// its own rule filters it.
+/// </remarks>
 internal sealed class ReadableProfileProjector : IReadableProfileProjector
 {
     private const string IdFieldName = "id";
@@ -120,6 +126,11 @@ internal sealed class ReadableProfileProjector : IReadableProfileProjector
             // Nested objects with explicit rules
             if (contentType.ObjectRulesByName.TryGetValue(name, out ObjectRule? objectRule))
             {
+                if (contentType.MemberSelection == MemberSelection.ExcludeOnly)
+                {
+                    continue;
+                }
+
                 if (value is JsonObject nestedObject)
                 {
                     JsonObject projected = ProjectNestedObject(nestedObject, objectRule);
@@ -134,6 +145,11 @@ internal sealed class ReadableProfileProjector : IReadableProfileProjector
             // Collections with explicit rules
             if (contentType.CollectionRulesByName.TryGetValue(name, out CollectionRule? collectionRule))
             {
+                if (contentType.MemberSelection == MemberSelection.ExcludeOnly)
+                {
+                    continue;
+                }
+
                 if (value is JsonArray collectionArray)
                 {
                     JsonArray projected = ProjectCollection(collectionArray, collectionRule);
@@ -192,6 +208,11 @@ internal sealed class ReadableProfileProjector : IReadableProfileProjector
             // Nested objects with explicit rules
             if (objectRule.NestedObjectRulesByName.TryGetValue(name, out ObjectRule? nestedRule))
             {
+                if (objectRule.MemberSelection == MemberSelection.ExcludeOnly)
+                {
+                    continue;
+                }
+
                 if (value is JsonObject nestedObject)
                 {
                     JsonObject projected = ProjectNestedObject(nestedObject, nestedRule);
@@ -206,6 +227,11 @@ internal sealed class ReadableProfileProjector : IReadableProfileProjector
             // Collections with explicit rules
             if (objectRule.CollectionRulesByName.TryGetValue(name, out CollectionRule? collectionRule))
             {
+                if (objectRule.MemberSelection == MemberSelection.ExcludeOnly)
+                {
+                    continue;
+                }
+
                 if (value is JsonArray collectionArray)
                 {
                     JsonArray projected = ProjectCollection(collectionArray, collectionRule);
@@ -299,6 +325,11 @@ internal sealed class ReadableProfileProjector : IReadableProfileProjector
             // Nested objects with explicit rules
             if (collectionRule.NestedObjectRulesByName.TryGetValue(name, out ObjectRule? nestedRule))
             {
+                if (collectionRule.MemberSelection == MemberSelection.ExcludeOnly)
+                {
+                    continue;
+                }
+
                 if (value is JsonObject nestedObject)
                 {
                     JsonObject projected = ProjectNestedObject(nestedObject, nestedRule);
@@ -318,6 +349,11 @@ internal sealed class ReadableProfileProjector : IReadableProfileProjector
                 )
             )
             {
+                if (collectionRule.MemberSelection == MemberSelection.ExcludeOnly)
+                {
+                    continue;
+                }
+
                 if (value is JsonArray nestedArray)
                 {
                     JsonArray projected = ProjectCollection(nestedArray, nestedCollectionRule);
@@ -364,6 +400,11 @@ internal sealed class ReadableProfileProjector : IReadableProfileProjector
 
             if (extensionRules.TryGetValue(extensionName, out ExtensionRule? extensionRule))
             {
+                if (parentMemberSelection == MemberSelection.ExcludeOnly)
+                {
+                    continue;
+                }
+
                 JsonObject filtered = ProjectExtensionObject(extensionObject, extensionRule);
                 if (filtered.Count > 0)
                 {
@@ -409,6 +450,11 @@ internal sealed class ReadableProfileProjector : IReadableProfileProjector
             // Nested objects with explicit rules
             if (extensionRule.ObjectRulesByName.TryGetValue(name, out ObjectRule? objectRule))
             {
+                if (extensionRule.MemberSelection == MemberSelection.ExcludeOnly)
+                {
+                    continue;
+                }
+
                 if (value is JsonObject nestedObject)
                 {
                     JsonObject projected = ProjectNestedObject(nestedObject, objectRule);
@@ -423,6 +469,11 @@ internal sealed class ReadableProfileProjector : IReadableProfileProjector
             // Collections with explicit rules
             if (extensionRule.CollectionRulesByName.TryGetValue(name, out CollectionRule? collectionRule))
             {
+                if (extensionRule.MemberSelection == MemberSelection.ExcludeOnly)
+                {
+                    continue;
+                }
+
                 if (value is JsonArray collectionArray)
                 {
                     JsonArray projected = ProjectCollection(collectionArray, collectionRule);

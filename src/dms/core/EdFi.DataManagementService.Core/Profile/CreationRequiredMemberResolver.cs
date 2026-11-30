@@ -43,7 +43,7 @@ public static class CreationRequiredMemberResolver
     /// </param>
     /// <param name="memberFilter">
     /// The writable profile's member filter for this scope, from
-    /// <see cref="ProfileVisibilityClassifier.GetMemberFilter"/>.
+    /// <see cref="ProfileVisibilityClassifier.GetCreatabilityMemberFilter"/>.
     /// </param>
     /// <param name="implicitlyVisibleMembers">
     /// Top-level member names that are implicitly visible regardless of the profile

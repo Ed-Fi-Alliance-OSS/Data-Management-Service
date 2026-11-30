@@ -1,0 +1,665 @@
+// SPDX-License-Identifier: Apache-2.0
+// Licensed to the Ed-Fi Alliance under one or more agreements.
+// The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
+// See the LICENSE and NOTICES files in the project root for more information.
+
+using System.Net;
+using System.Text;
+using System.Text.Json.Nodes;
+using FluentAssertions;
+
+namespace EdFi.DataManagementService.Tests.Integration.Scenarios;
+
+/// <summary>
+/// A collection, object or extension that an ExcludeOnly rule lists is excluded in full, whatever the
+/// member selection of its own element, as in the ODS/API (DMS-1702). Runs the Jira reproduction
+/// against Data Standard 5.2 with TPDM through the profiles in
+/// <c>Fixtures/Profiles/AuthoritativeDs52Tpdm</c>.
+/// </summary>
+internal static class ExcludeOnlyListedMembersProfileScenario
+{
+    private const string StandardJsonContentType = "application/json";
+    private const string DataPolicyEnforcedType = "urn:ed-fi:api:data-policy-enforced";
+
+    private const string SchoolsEndpoint = "/data/ed-fi/schools";
+    private const string LearningStandardsEndpoint = "/data/ed-fi/learningStandards";
+    private const string PostSecondaryInstitutionsEndpoint = "/data/ed-fi/postSecondaryInstitutions";
+    private const string AssessmentsEndpoint = "/data/ed-fi/assessments";
+    private const string GraduationPlansEndpoint = "/data/ed-fi/graduationPlans";
+    private const string SchoolYearTypesEndpoint = "/data/ed-fi/schoolYearTypes";
+
+    private const string CollectionsReadable =
+        "application/vnd.ed-fi.school.sample-profile-resource-excludeonly.readable+json";
+    private const string CollectionsWritable =
+        "application/vnd.ed-fi.school.sample-profile-resource-excludeonly.writable+json";
+    private const string LearningStandardReadable =
+        "application/vnd.ed-fi.learningstandard.excludeonly-object-and-extension.readable+json";
+    private const string LearningStandardWritable =
+        "application/vnd.ed-fi.learningstandard.excludeonly-object-and-extension.writable+json";
+    private const string SchoolExtensionReadable =
+        "application/vnd.ed-fi.school.excludeonly-object-and-extension.readable+json";
+    private const string SchoolExtensionWritable =
+        "application/vnd.ed-fi.school.excludeonly-object-and-extension.writable+json";
+    private const string GraduationPlanReadable =
+        "application/vnd.ed-fi.graduationplan.requiredassessment-excludes-performancelevel.readable+json";
+    private const string GraduationPlanWritable =
+        "application/vnd.ed-fi.graduationplan.requiredassessment-excludes-performancelevel.writable+json";
+
+    private static readonly string[] _fourGrades =
+    [
+        "First grade",
+        "Second grade",
+        "Third grade",
+        "Fourth grade",
+    ];
+
+    // ---------------------------------------------------------------------------------------------
+    // Collections (Jira steps 1 to 4)
+    // ---------------------------------------------------------------------------------------------
+
+    public static async Task It_leaves_out_the_listed_collections_on_read(ApiIntegrationHarness harness)
+    {
+        await SeedDescriptorsAsync(harness);
+        string location = await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(170201));
+
+        JsonObject read = await GetAsync(harness, location, CollectionsReadable);
+
+        read.ContainsKey("addresses").Should().BeFalse("the read rule lists addresses: " + read);
+        read.ContainsKey("schoolCategories").Should().BeFalse("the read rule lists schoolCategories");
+        read.ContainsKey("nameOfInstitution").Should().BeFalse("the read rule lists nameOfInstitution");
+        read["gradeLevels"]!.AsArray().Should().HaveCount(4, "the read rule does not list gradeLevels");
+        read["internationalAddresses"]!.AsArray().Should().HaveCount(1);
+        read["webSite"]!.GetValue<string>().Should().Be("https://original.example.org");
+    }
+
+    public static async Task It_keeps_the_listed_collections_as_stored_on_put(ApiIntegrationHarness harness)
+    {
+        await SeedDescriptorsAsync(harness);
+        string location = await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(170202));
+
+        // Same-count changes to both listed collections: four different grades and one changed
+        // international address.
+        JsonObject put = SchoolWithCollections(170202);
+        put["id"] = location.Split('/')[^1];
+        put["gradeLevels"] = GradeLevels("Second grade", "Third grade", "Fourth grade", "Fifth grade");
+        put["internationalAddresses"]![0]!["addressLine1"] = "2 Changed Street";
+        put["nameOfInstitution"] = "Changed Name";
+        put["shortNameOfInstitution"] = "Changed";
+        put["webSite"] = "https://changed.example.org";
+
+        using HttpResponseMessage putResponse = await SendAsync(
+            harness,
+            HttpMethod.Put,
+            location,
+            put,
+            CollectionsWritable
+        );
+        putResponse
+            .StatusCode.Should()
+            .Be(HttpStatusCode.NoContent, await putResponse.Content.ReadAsStringAsync());
+
+        JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
+        AssertListedCollectionsAsSeeded(stored, 170202);
+        stored["nameOfInstitution"]!.GetValue<string>().Should().Be("Changed Name");
+        stored["shortNameOfInstitution"]!.GetValue<string>().Should().Be("Original");
+        stored["webSite"]!.GetValue<string>().Should().Be("https://original.example.org");
+    }
+
+    public static async Task It_refuses_a_create_and_accepts_an_update_by_post(ApiIntegrationHarness harness)
+    {
+        await SeedDescriptorsAsync(harness);
+
+        using (
+            HttpResponseMessage createResponse = await SendAsync(
+                harness,
+                HttpMethod.Post,
+                SchoolsEndpoint,
+                SchoolWithCollections(170203),
+                CollectionsWritable
+            )
+        )
+        {
+            string body = await createResponse.Content.ReadAsStringAsync();
+            createResponse.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
+            JsonNode.Parse(body)!["type"]!.GetValue<string>().Should().Be(DataPolicyEnforcedType);
+        }
+
+        JsonArray afterRefusal = await GetManyAsync(harness, $"{SchoolsEndpoint}?schoolId=170203");
+        afterRefusal.Should().BeEmpty("a refused create must not store the school");
+
+        string location = await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(170204));
+        JsonObject update = SchoolWithCollections(170204, gradeCount: 1, internationalAddresses: false);
+        update["nameOfInstitution"] = "Updated By Post";
+
+        using (
+            HttpResponseMessage updateResponse = await SendAsync(
+                harness,
+                HttpMethod.Post,
+                SchoolsEndpoint,
+                update,
+                CollectionsWritable
+            )
+        )
+        {
+            updateResponse
+                .StatusCode.Should()
+                .Be(HttpStatusCode.OK, await updateResponse.Content.ReadAsStringAsync());
+        }
+
+        JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
+        AssertListedCollectionsAsSeeded(stored, 170204);
+        stored["nameOfInstitution"]!.GetValue<string>().Should().Be("Updated By Post");
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Object (Jira steps 5 to 8)
+    // ---------------------------------------------------------------------------------------------
+
+    public static async Task It_leaves_out_and_keeps_the_listed_object(ApiIntegrationHarness harness)
+    {
+        await SeedDescriptorsAsync(harness);
+        await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(170207));
+        string location = await CreateAsync(
+            harness,
+            LearningStandardsEndpoint,
+            LearningStandard(
+                "DMS-1702-LS-1",
+                "Original description",
+                "A",
+                mandatingEducationOrganizationId: 170207
+            )
+        );
+
+        JsonObject read = await GetAsync(harness, location, LearningStandardReadable);
+        read.ContainsKey("contentStandard").Should().BeFalse("the read rule lists contentStandard: " + read);
+        read["description"]!.GetValue<string>().Should().Be("Original description");
+
+        // The changed object also references an education organization that does not exist, which
+        // must not reach reference resolution.
+        JsonObject put = LearningStandard(
+            "DMS-1702-LS-1",
+            "Changed description",
+            "B",
+            mandatingEducationOrganizationId: 999999999
+        );
+        put["id"] = location.Split('/')[^1];
+        using HttpResponseMessage putResponse = await SendAsync(
+            harness,
+            HttpMethod.Put,
+            location,
+            put,
+            LearningStandardWritable
+        );
+        putResponse
+            .StatusCode.Should()
+            .Be(HttpStatusCode.NoContent, await putResponse.Content.ReadAsStringAsync());
+
+        JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
+        stored["contentStandard"]!["title"]!.GetValue<string>().Should().Be("A");
+        stored["contentStandard"]!["version"]!.GetValue<string>().Should().Be("A-version");
+        stored["contentStandard"]!["mandatingEducationOrganizationReference"]!["educationOrganizationId"]!
+            .GetValue<long>()
+            .Should()
+            .Be(170207, "the reference inside the listed object keeps its stored binding: " + stored);
+        stored["description"]!.GetValue<string>().Should().Be("Changed description");
+    }
+
+    public static async Task It_refuses_to_create_a_resource_whose_listed_object_is_required(
+        ApiIntegrationHarness harness
+    )
+    {
+        await SeedDescriptorsAsync(harness);
+
+        using HttpResponseMessage response = await SendAsync(
+            harness,
+            HttpMethod.Post,
+            LearningStandardsEndpoint,
+            LearningStandard("DMS-1702-LS-2", "New", "A"),
+            LearningStandardWritable
+        );
+        string body = await response.Content.ReadAsStringAsync();
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
+        JsonNode.Parse(body)!["type"]!.GetValue<string>().Should().Be(DataPolicyEnforcedType);
+        (await GetManyAsync(harness, $"{LearningStandardsEndpoint}?learningStandardId=DMS-1702-LS-2"))
+            .Should()
+            .BeEmpty();
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Extension (Jira steps 9 to 11)
+    // ---------------------------------------------------------------------------------------------
+
+    public static async Task It_leaves_out_and_keeps_the_listed_extension(ApiIntegrationHarness harness)
+    {
+        await SeedDescriptorsAsync(harness);
+        await CreateAsync(harness, PostSecondaryInstitutionsEndpoint, PostSecondaryInstitution(1702001));
+
+        JsonObject school = SchoolWithCollections(170205);
+        school["_ext"] = TpdmExtension(1702001);
+        string location = await CreateAsync(harness, SchoolsEndpoint, school);
+
+        JsonObject read = await GetAsync(harness, location, SchoolExtensionReadable);
+        read.ContainsKey("_ext").Should().BeFalse("the read rule lists the only extension: " + read);
+
+        // The omitted _ext and the unresolvable reference both stay out of the write.
+        foreach (JsonObject? ext in new[] { null, TpdmExtension(999999999) })
+        {
+            JsonObject put = SchoolWithCollections(170205);
+            put["id"] = location.Split('/')[^1];
+            put["nameOfInstitution"] = ext is null ? "Changed Without Ext" : "Changed With Unknown Ref";
+            if (ext is not null)
+            {
+                put["_ext"] = ext;
+            }
+
+            using HttpResponseMessage putResponse = await SendAsync(
+                harness,
+                HttpMethod.Put,
+                location,
+                put,
+                SchoolExtensionWritable
+            );
+            putResponse
+                .StatusCode.Should()
+                .Be(HttpStatusCode.NoContent, await putResponse.Content.ReadAsStringAsync());
+
+            JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
+            stored["nameOfInstitution"]!
+                .GetValue<string>()
+                .Should()
+                .Be(put["nameOfInstitution"]!.GetValue<string>());
+            stored["_ext"]!["tpdm"]!["postSecondaryInstitutionReference"]!["postSecondaryInstitutionId"]!
+                .GetValue<long>()
+                .Should()
+                .Be(1702001, "the write rule lists tpdm: " + stored);
+        }
+    }
+
+    public static async Task It_creates_a_school_without_the_listed_extension(ApiIntegrationHarness harness)
+    {
+        await SeedDescriptorsAsync(harness);
+
+        JsonObject school = SchoolWithCollections(170206);
+        school["_ext"] = TpdmExtension(999999999);
+
+        using HttpResponseMessage response = await SendAsync(
+            harness,
+            HttpMethod.Post,
+            SchoolsEndpoint,
+            school,
+            SchoolExtensionWritable
+        );
+        response.StatusCode.Should().Be(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
+
+        JsonObject stored = await GetAsync(harness, LocationPath(response), StandardJsonContentType);
+        stored.ContainsKey("_ext").Should().BeFalse("the listed extension is not written: " + stored);
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Object inside a visible collection item
+    // ---------------------------------------------------------------------------------------------
+
+    public static async Task It_leaves_out_and_keeps_a_listed_object_inside_a_collection_item(
+        ApiIntegrationHarness harness
+    )
+    {
+        await SeedDescriptorsAsync(harness);
+        await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(170208));
+        await CreateAsync(
+            harness,
+            SchoolYearTypesEndpoint,
+            new JsonObject
+            {
+                ["schoolYear"] = 2025,
+                ["currentSchoolYear"] = false,
+                ["schoolYearDescription"] = "2024-2025",
+            }
+        );
+        await CreateAsync(
+            harness,
+            AssessmentsEndpoint,
+            new JsonObject
+            {
+                ["assessmentIdentifier"] = "DMS-1702-A",
+                ["namespace"] = "uri://ed-fi.org/Assessment",
+                ["assessmentTitle"] = "DMS-1702 Assessment",
+                ["academicSubjects"] = new JsonArray(
+                    new JsonObject
+                    {
+                        ["academicSubjectDescriptor"] = Descriptor(
+                            "AcademicSubjectDescriptor",
+                            "Mathematics"
+                        ),
+                    }
+                ),
+            }
+        );
+        string location = await CreateAsync(
+            harness,
+            GraduationPlansEndpoint,
+            GraduationPlan(24, Descriptor("PerformanceLevelDescriptor", "Proficient"), "300")
+        );
+
+        JsonObject read = await GetAsync(harness, location, GraduationPlanReadable);
+        JsonObject readItem = read["requiredAssessments"]![0]!.AsObject();
+        readItem.ContainsKey("assessmentReference").Should().BeTrue("the item stays visible: " + read);
+        readItem.ContainsKey("performanceLevel").Should().BeFalse("the item rule lists performanceLevel");
+
+        // The changed object also names a descriptor that does not exist, which must not reach
+        // descriptor resolution.
+        JsonObject put = GraduationPlan(
+            30,
+            Descriptor("PerformanceLevelDescriptor", "Not Seeded DMS-1702"),
+            "1"
+        );
+        put["id"] = location.Split('/')[^1];
+        using HttpResponseMessage putResponse = await SendAsync(
+            harness,
+            HttpMethod.Put,
+            location,
+            put,
+            GraduationPlanWritable
+        );
+        putResponse
+            .StatusCode.Should()
+            .Be(HttpStatusCode.NoContent, await putResponse.Content.ReadAsStringAsync());
+
+        JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
+        stored["totalRequiredCredits"]!.GetValue<decimal>().Should().Be(30);
+        JsonObject performanceLevel = stored["requiredAssessments"]![0]!["performanceLevel"]!.AsObject();
+        performanceLevel["minimumScore"]!.GetValue<string>().Should().Be("300", "kept as stored: " + stored);
+        performanceLevel["performanceLevelDescriptor"]!
+            .GetValue<string>()
+            .Should()
+            .Be(Descriptor("PerformanceLevelDescriptor", "Proficient"));
+    }
+
+    /// <summary>
+    /// Asserts that the listed gradeLevels and internationalAddresses still hold the values
+    /// <see cref="SchoolWithCollections"/> seeded, so a same-count change to them fails.
+    /// </summary>
+    private static void AssertListedCollectionsAsSeeded(JsonObject stored, long schoolId)
+    {
+        JsonObject seeded = SchoolWithCollections(schoolId);
+
+        GradeDescriptors(stored)
+            .Should()
+            .BeEquivalentTo(GradeDescriptors(seeded), "the write rule lists gradeLevels: " + stored);
+
+        JsonArray storedAddresses = stored["internationalAddresses"]!.AsArray();
+        storedAddresses.Should().ContainSingle("the write rule lists internationalAddresses: " + stored);
+        JsonNode seededAddress = seeded["internationalAddresses"]![0]!;
+        foreach (string field in new[] { "addressTypeDescriptor", "addressLine1", "countryDescriptor" })
+        {
+            storedAddresses[0]![field]!
+                .GetValue<string>()
+                .Should()
+                .Be(seededAddress[field]!.GetValue<string>(), $"{field} is kept as stored");
+        }
+    }
+
+    private static IEnumerable<string> GradeDescriptors(JsonObject school) =>
+        school["gradeLevels"]!.AsArray().Select(item => item!["gradeLevelDescriptor"]!.GetValue<string>());
+
+    // ---------------------------------------------------------------------------------------------
+    // Payloads
+    // ---------------------------------------------------------------------------------------------
+
+    private static JsonArray GradeLevels(params string[] grades) =>
+        new([
+            .. grades.Select(grade =>
+                (JsonNode)
+                    new JsonObject { ["gradeLevelDescriptor"] = Descriptor("GradeLevelDescriptor", grade) }
+            ),
+        ]);
+
+    private static JsonObject GraduationPlan(
+        int totalRequiredCredits,
+        string performanceLevelDescriptor,
+        string minimumScore
+    ) =>
+        new()
+        {
+            ["educationOrganizationReference"] = new JsonObject { ["educationOrganizationId"] = 170208 },
+            ["graduationPlanTypeDescriptor"] = Descriptor("GraduationPlanTypeDescriptor", "Standard"),
+            ["graduationSchoolYearTypeReference"] = new JsonObject { ["schoolYear"] = 2025 },
+            ["totalRequiredCredits"] = totalRequiredCredits,
+            ["requiredAssessments"] = new JsonArray(
+                new JsonObject
+                {
+                    ["assessmentReference"] = new JsonObject
+                    {
+                        ["assessmentIdentifier"] = "DMS-1702-A",
+                        ["namespace"] = "uri://ed-fi.org/Assessment",
+                    },
+                    ["performanceLevel"] = new JsonObject
+                    {
+                        ["performanceLevelDescriptor"] = performanceLevelDescriptor,
+                        ["assessmentReportingMethodDescriptor"] = Descriptor(
+                            "AssessmentReportingMethodDescriptor",
+                            "Scale score"
+                        ),
+                        ["minimumScore"] = minimumScore,
+                    },
+                }
+            ),
+        };
+
+    private static string Descriptor(string type, string codeValue) => $"uri://ed-fi.org/{type}#{codeValue}";
+
+    private static JsonObject SchoolWithCollections(
+        long schoolId,
+        int gradeCount = 4,
+        bool internationalAddresses = true
+    ) =>
+        new()
+        {
+            ["schoolId"] = schoolId,
+            ["nameOfInstitution"] = "Original Name",
+            ["shortNameOfInstitution"] = "Original",
+            ["webSite"] = "https://original.example.org",
+            ["educationOrganizationCategories"] = new JsonArray(
+                new JsonObject
+                {
+                    ["educationOrganizationCategoryDescriptor"] = Descriptor(
+                        "EducationOrganizationCategoryDescriptor",
+                        "School"
+                    ),
+                }
+            ),
+            ["gradeLevels"] = GradeLevels([.. _fourGrades.Take(gradeCount)]),
+            ["internationalAddresses"] = internationalAddresses
+                ? new JsonArray(
+                    new JsonObject
+                    {
+                        ["addressTypeDescriptor"] = Descriptor("AddressTypeDescriptor", "Physical"),
+                        ["addressLine1"] = "1 Rue de la Paix",
+                        ["countryDescriptor"] = Descriptor("CountryDescriptor", "FR"),
+                    }
+                )
+                : new JsonArray(),
+            ["addresses"] = new JsonArray(
+                new JsonObject
+                {
+                    ["addressTypeDescriptor"] = Descriptor("AddressTypeDescriptor", "Physical"),
+                    ["city"] = "Austin",
+                    ["postalCode"] = "78701",
+                    ["stateAbbreviationDescriptor"] = Descriptor("StateAbbreviationDescriptor", "TX"),
+                    ["streetNumberName"] = "1 Main St",
+                }
+            ),
+            ["schoolCategories"] = new JsonArray(
+                new JsonObject
+                {
+                    ["schoolCategoryDescriptor"] = Descriptor("SchoolCategoryDescriptor", "High School"),
+                }
+            ),
+        };
+
+    private static JsonObject LearningStandard(
+        string id,
+        string description,
+        string title,
+        long? mandatingEducationOrganizationId = null
+    )
+    {
+        var contentStandard = new JsonObject { ["title"] = title, ["version"] = $"{title}-version" };
+        if (mandatingEducationOrganizationId is long educationOrganizationId)
+        {
+            contentStandard["mandatingEducationOrganizationReference"] = new JsonObject
+            {
+                ["educationOrganizationId"] = educationOrganizationId,
+            };
+        }
+
+        return new()
+        {
+            ["learningStandardId"] = id,
+            ["namespace"] = "uri://ed-fi.org/LearningStandard",
+            ["description"] = description,
+            ["contentStandard"] = contentStandard,
+            ["gradeLevels"] = new JsonArray(
+                new JsonObject
+                {
+                    ["gradeLevelDescriptor"] = Descriptor("GradeLevelDescriptor", "First grade"),
+                }
+            ),
+            ["academicSubjects"] = new JsonArray(
+                new JsonObject
+                {
+                    ["academicSubjectDescriptor"] = Descriptor("AcademicSubjectDescriptor", "Mathematics"),
+                }
+            ),
+        };
+    }
+
+    private static JsonObject PostSecondaryInstitution(long id) =>
+        new()
+        {
+            ["postSecondaryInstitutionId"] = id,
+            ["nameOfInstitution"] = "Teacher College",
+            ["categories"] = new JsonArray(
+                new JsonObject
+                {
+                    ["educationOrganizationCategoryDescriptor"] = Descriptor(
+                        "EducationOrganizationCategoryDescriptor",
+                        "Post Secondary Institution"
+                    ),
+                }
+            ),
+        };
+
+    private static JsonObject TpdmExtension(long postSecondaryInstitutionId) =>
+        new()
+        {
+            ["tpdm"] = new JsonObject
+            {
+                ["postSecondaryInstitutionReference"] = new JsonObject
+                {
+                    ["postSecondaryInstitutionId"] = postSecondaryInstitutionId,
+                },
+            },
+        };
+
+    private static async Task SeedDescriptorsAsync(ApiIntegrationHarness harness)
+    {
+        (string Type, string Code)[] descriptors =
+        [
+            ("EducationOrganizationCategoryDescriptor", "School"),
+            ("EducationOrganizationCategoryDescriptor", "Post Secondary Institution"),
+            ("AddressTypeDescriptor", "Physical"),
+            ("CountryDescriptor", "FR"),
+            ("StateAbbreviationDescriptor", "TX"),
+            ("SchoolCategoryDescriptor", "High School"),
+            ("AcademicSubjectDescriptor", "Mathematics"),
+            ("GraduationPlanTypeDescriptor", "Standard"),
+            ("PerformanceLevelDescriptor", "Proficient"),
+            ("AssessmentReportingMethodDescriptor", "Scale score"),
+            .. _fourGrades.Select(grade => ("GradeLevelDescriptor", grade)),
+            ("GradeLevelDescriptor", "Fifth grade"),
+        ];
+
+        foreach ((string type, string code) in descriptors)
+        {
+            using HttpResponseMessage response = await SendAsync(
+                harness,
+                HttpMethod.Post,
+                $"/data/ed-fi/{char.ToLowerInvariant(type[0])}{type[1..]}s",
+                new JsonObject
+                {
+                    ["namespace"] = $"uri://ed-fi.org/{type}",
+                    ["codeValue"] = code,
+                    ["shortDescription"] = code,
+                },
+                StandardJsonContentType
+            );
+            response
+                .StatusCode.Should()
+                .BeOneOf(
+                    [HttpStatusCode.Created, HttpStatusCode.OK],
+                    await response.Content.ReadAsStringAsync()
+                );
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // HTTP
+    // ---------------------------------------------------------------------------------------------
+
+    private static async Task<string> CreateAsync(
+        ApiIntegrationHarness harness,
+        string endpoint,
+        JsonObject payload
+    )
+    {
+        using HttpResponseMessage response = await SendAsync(
+            harness,
+            HttpMethod.Post,
+            endpoint,
+            payload,
+            StandardJsonContentType
+        );
+        response.StatusCode.Should().Be(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
+        return LocationPath(response);
+    }
+
+    private static string LocationPath(HttpResponseMessage response) =>
+        response.Headers.Location!.IsAbsoluteUri
+            ? response.Headers.Location!.AbsolutePath
+            : response.Headers.Location!.OriginalString;
+
+    private static async Task<HttpResponseMessage> SendAsync(
+        ApiIntegrationHarness harness,
+        HttpMethod method,
+        string path,
+        JsonObject payload,
+        string contentType
+    )
+    {
+        using var request = new HttpRequestMessage(method, path)
+        {
+            Content = new StringContent(payload.ToJsonString(), Encoding.UTF8, contentType),
+        };
+        return await harness.HttpClient.SendAsync(request);
+    }
+
+    private static async Task<JsonObject> GetAsync(ApiIntegrationHarness harness, string path, string accept)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, path);
+        request.Headers.Accept.Clear();
+        request.Headers.TryAddWithoutValidation("Accept", accept);
+        using HttpResponseMessage response = await harness.HttpClient.SendAsync(request);
+        string body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        return JsonNode.Parse(body)!.AsObject();
+    }
+
+    private static async Task<JsonArray> GetManyAsync(ApiIntegrationHarness harness, string pathAndQuery)
+    {
+        using HttpResponseMessage response = await harness.HttpClient.GetAsync(pathAndQuery);
+        string body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        return JsonNode.Parse(body)!.AsArray();
+    }
+}

@@ -198,7 +198,8 @@ public sealed class ProfileVisibilityClassifier
     /// Returns the member names explicitly included at the specified scope as
     /// <c>&lt;Collection&gt;</c>, <c>&lt;Object&gt;</c>, or <c>&lt;Extension&gt;</c> rules
     /// (as opposed to scalar <c>&lt;Property&gt;</c> rules, which appear in the
-    /// <see cref="ScopeMemberFilter.ExplicitNames"/> set). Empty when the scope is hidden.
+    /// <see cref="ScopeMemberFilter.ExplicitNames"/> set). Empty when the scope is hidden, and
+    /// empty under ExcludeOnly, where the listed members are excluded rather than included.
     /// </summary>
     /// <remarks>
     /// Creatability uses this so that required members included via a collection/object/extension
@@ -217,6 +218,14 @@ public sealed class ProfileVisibilityClassifier
         }
 
         ProfileTreeNode node = entry.Node.Value;
+
+        // An ExcludeOnly rule excludes the collections, objects and extensions it lists, so
+        // none of them is visible.
+        if (node.MemberSelection == MemberSelection.ExcludeOnly)
+        {
+            return _emptyChildMemberNames;
+        }
+
         var names = new HashSet<string>(node.CollectionsByName.Keys);
         names.UnionWith(node.ObjectsByName.Keys);
         if (node.ExtensionsByName is not null)
@@ -251,6 +260,37 @@ public sealed class ProfileVisibilityClassifier
             entry.Node.Value.MemberSelection,
             entry.Node.Value.ExplicitPropertyNames
         );
+    }
+
+    /// <summary>
+    /// Returns the member filter that creatability checks required members against. It is
+    /// <see cref="GetMemberFilter"/> plus, under ExcludeOnly, the names of the collections and
+    /// objects the rule lists, which the rule excludes in full.
+    /// </summary>
+    /// <remarks>
+    /// The listed names stay out of <see cref="GetMemberFilter"/>: each listed member is its own
+    /// hidden scope, and the backend preserves its bindings under that scope rather than as
+    /// hidden member paths of the parent.
+    /// </remarks>
+    /// <param name="jsonScope">The compiled scope identifier.</param>
+    public ScopeMemberFilter GetCreatabilityMemberFilter(string jsonScope)
+    {
+        ScopeMemberFilter filter = GetMemberFilter(jsonScope);
+        CachedScopeEntry entry = _cache[jsonScope];
+
+        if (
+            filter.Mode != MemberSelection.ExcludeOnly
+            || entry.Node is not ProfileTreeNode node
+            || (node.CollectionsByName.Count == 0 && node.ObjectsByName.Count == 0)
+        )
+        {
+            return filter;
+        }
+
+        var excludedNames = new HashSet<string>(filter.ExplicitNames);
+        excludedNames.UnionWith(node.CollectionsByName.Keys);
+        excludedNames.UnionWith(node.ObjectsByName.Keys);
+        return filter with { ExplicitNames = excludedNames };
     }
 
     /// <summary>

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    ExcludeOnly rules that list an embedded object and an extension whose own rules include all
+    their members (DMS-1702). Each listed member is excluded in full. LearningStandard requires
+    contentStandard, so a POST that creates one is refused; a School stays creatable, because
+    creatability does not consider extensions.
+-->
+<Profile name="ExcludeOnly-Object-And-Extension">
+    <Resource name="LearningStandard">
+        <ReadContentType memberSelection="ExcludeOnly">
+            <Object name="contentStandard" memberSelection="IncludeAll" />
+        </ReadContentType>
+        <WriteContentType memberSelection="ExcludeOnly">
+            <Object name="contentStandard" memberSelection="IncludeAll" />
+        </WriteContentType>
+    </Resource>
+    <Resource name="School">
+        <ReadContentType memberSelection="ExcludeOnly">
+            <Extension name="tpdm" memberSelection="IncludeAll" />
+        </ReadContentType>
+        <WriteContentType memberSelection="ExcludeOnly">
+            <Extension name="tpdm" memberSelection="IncludeAll" />
+        </WriteContentType>
+    </Resource>
+</Profile>

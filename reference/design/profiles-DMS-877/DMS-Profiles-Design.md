@@ -499,12 +499,17 @@ profile's WriteContentType excludes:
 - Any required collections (or required members within collection items)
 - Any required embedded objects (or required members within embedded objects)
 
-**Note:** Update (PUT) behavior is different. Updates are allowed as long as
+A collection or embedded object listed in an `ExcludeOnly` rule counts as
+excluded, whatever the `memberSelection` of its own element (7.2, 7.4).
+Extensions are not considered (7.5).
+
+**Note:** Update (PUT) behavior is different, and so is a POST that updates an
+existing resource. Updates are allowed as long as
 key fields are present, even if the profile excludes other required members.
 This is because the existing resource already has those required values stored.
 
-If a profile makes a resource non-creatable, POST requests return a
-**400 Bad Request** with a `DataPolicyException`:
+If a profile makes a resource non-creatable, a POST that would create a new
+resource returns a **400 Bad Request** with a `DataPolicyException`:
 
 ```json
 {
@@ -667,13 +672,45 @@ using the standard `<Property>` element just like scalar properties.
 
 ### 7.2 Collection-Level Rules
 
-Collections can have their own `memberSelection`:
+Whether a `<Collection>` element includes or excludes its collection depends on
+the `memberSelection` of the parent rule that lists it, as in the ODS/API:
+
+- Under an `IncludeOnly` or `IncludeAll` parent, the collection is visible and
+  its own `memberSelection` filters each item.
+- Under an `ExcludeOnly` parent, the collection is excluded in full, whatever
+  its own `memberSelection`, item filter or child elements. A GET leaves it
+  out, a PUT or a POST that updates keeps it as stored whatever the request
+  sends for it, and a POST that creates a resource is refused with
+  `data-policy-enforced` when the collection is required (see 6.2.1).
+
+On a visible collection, the collection's own `memberSelection` applies:
 
 | Value | Behavior |
 |-------|----------|
 | `IncludeAll` | Include entire collection with all items |
 | `IncludeOnly` | Include collection, filter to specified properties |
 | `ExcludeOnly` | Include collection, exclude specified properties |
+
+For example, this rule excludes `addresses`, although the collection's own
+element includes all its members:
+
+```xml
+<ReadContentType memberSelection="ExcludeOnly">
+    <Property name="nameOfInstitution" />
+    <Collection name="addresses" memberSelection="IncludeAll" />
+</ReadContentType>
+```
+
+To keep `addresses` and filter its items, list it under a parent that includes
+it, such as an `IncludeAll` parent:
+
+```xml
+<ReadContentType memberSelection="IncludeAll">
+    <Collection name="addresses" memberSelection="ExcludeOnly">
+        <Property name="nameOfCounty" />
+    </Collection>
+</ReadContentType>
+```
 
 **Note:** `ExcludeAll` is defined in the ODS XSD schema but throws
 `NotImplementedException` at runtime. DMS should not support `ExcludeAll`
@@ -852,6 +889,15 @@ Profiles support filtering properties within nested objects using the
 
 #### Member Selection Modes for Objects
 
+As with collections (7.2), the parent rule decides whether an `<Object>`
+element includes or excludes the object. Under an `ExcludeOnly` parent, a
+listed object is excluded in full, whatever its own `memberSelection` and child
+elements: a GET leaves it out, a PUT or a POST that updates keeps it as stored,
+including any reference inside it, and a POST that creates a resource is
+refused with `data-policy-enforced` when the object is required. Under an
+`IncludeOnly` or `IncludeAll` parent, the object is visible and its own mode
+filters its members:
+
 | Mode | Behavior |
 |------|----------|
 | `IncludeOnly` | Only listed properties/objects/collections included |
@@ -875,7 +921,9 @@ Exclude the `Title` property from the `AssessmentContentStandard` nested object:
 ```
 
 **Behavior:** All properties of `AssessmentContentStandard` are included
-except `Title`.
+except `Title`. The `IncludeAll` parent keeps the object visible; under an
+`ExcludeOnly` parent, the same `<Object>` element would exclude
+`AssessmentContentStandard` in full.
 
 #### Example 2: Include Only Specific Properties from Nested Object
 
@@ -916,6 +964,24 @@ public record ObjectRule(
 
 Ed-Fi extensions are filtered using the `<Extension>` element, which works
 similarly to `<Object>` but targets extension namespaces.
+
+The parent rule decides whether an `<Extension>` element includes or excludes
+the extension:
+
+- Under an `ExcludeOnly` parent, a listed extension is excluded in full,
+  whatever its own `memberSelection` and child elements. A GET leaves it out
+  and omits `_ext` when no extension remains. A PUT or a POST that updates
+  keeps the stored extension data, whatever the request sends for it. A
+  reference the request submits inside the excluded extension is ignored, so
+  it is not resolved. As in the ODS/API,
+  creatability does not consider extensions, so a listed extension does not
+  make a resource non-creatable; a POST that creates the resource stores no
+  data for it.
+- An extension the `ExcludeOnly` parent does not list is included with all its
+  members.
+- Under an `IncludeOnly` parent, only listed extensions are included, and
+  under an `IncludeAll` parent every extension is included. A listed
+  extension's own `memberSelection` filters its members.
 
 #### Extension XML Structure
 
@@ -1592,20 +1658,31 @@ After preserving required properties, apply `MemberSelection` rules:
 
 **ExcludeOnly Mode**:
 
-- Remove only properties explicitly listed in the profile's property collection
+- Remove properties explicitly listed in the profile's property collection
+- Remove the objects and collections listed in the profile's `Objects` and
+  `Collections`, whatever their own `memberSelection` (7.2, 7.4)
 - Exception: Always-included properties cannot be excluded
 
 **IncludeAll Mode**:
 
 - Keep all properties (no filtering applied)
 
-#### 13.5.3 Additional Includes
+#### 13.5.3 Objects, Collections and Extensions
 
-Beyond individual properties, readable schemas must include:
+The schema filter works on the resource's top-level properties. Objects and
+collections listed in `Objects` and `Collections` follow the parent
+`memberSelection`:
 
-- All properties specified in `Objects` collection (nested objects)
-- All properties specified in `Collections` collection (array properties)
-- `_ext` property if the profile has any `Extensions` rules
+- Under `IncludeOnly`, a listed object or collection is kept.
+- Under `ExcludeOnly`, a listed object or collection is removed (13.5.2).
+- Under `IncludeAll`, every object and collection is kept.
+
+The `_ext` property is kept or removed as a whole; the schema does not add or
+remove individual extension namespaces. Under `IncludeOnly`, `_ext` is kept
+when the profile has any `Extensions` rule and removed otherwise. Under
+`ExcludeOnly` and `IncludeAll`, `_ext` is kept, including the schema of an
+extension that an `ExcludeOnly` rule lists, although such an extension is
+excluded at runtime (7.5).
 
 #### 13.5.4 Required Array Updates
 
@@ -1647,16 +1724,19 @@ After applying always-excluded/included rules, apply `MemberSelection` rules:
 
 **ExcludeOnly Mode**:
 
-- Remove only properties explicitly listed in the profile's property collection
+- Remove properties explicitly listed in the profile's property collection
+- Remove the objects and collections listed in the profile's `Objects` and
+  `Collections`, whatever their own `memberSelection` (7.2, 7.4)
 - Exception: Identity properties cannot be excluded
 
 **IncludeAll Mode**:
 
 - Include all properties (except always-excluded fields)
 
-#### 13.6.4 Additional Includes
+#### 13.6.4 Objects, Collections and Extensions
 
-Same rules as readable schemas for Objects, Collections, and Extensions.
+Same rules as readable schemas (13.5.3) for objects, collections and the `_ext`
+property.
 
 #### 13.6.5 Required Array Updates
 

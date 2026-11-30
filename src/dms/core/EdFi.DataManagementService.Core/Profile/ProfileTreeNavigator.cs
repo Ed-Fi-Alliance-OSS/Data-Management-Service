@@ -79,10 +79,12 @@ public readonly record struct ProfileTreeNode(
 /// <item><term>IncludeOnly</term><description>The named member must appear in the parent's rule
 /// dictionary; otherwise null (hidden) is returned.</description></item>
 /// <item><term>ExcludeOnly</term><description>If the named member appears in the parent's rule
-/// dictionary the rule is used; if absent, <see cref="ProfileTreeNode.IncludeAllDefault"/> is
-/// returned (the member is visible with no explicit filtering).</description></item>
-/// <item><term>IncludeAll</term><description>Same as ExcludeOnly: explicit rule if present,
-/// otherwise <see cref="ProfileTreeNode.IncludeAllDefault"/>.</description></item>
+/// dictionary, null (hidden) is returned: an ExcludeOnly rule excludes each collection, object and
+/// extension it lists in full, whatever that member's own member selection, matching the ODS/API.
+/// If absent, <see cref="ProfileTreeNode.IncludeAllDefault"/> is returned (the member is visible
+/// with no explicit filtering).</description></item>
+/// <item><term>IncludeAll</term><description>The explicit rule if present, applied to the member's
+/// contents; otherwise <see cref="ProfileTreeNode.IncludeAllDefault"/>.</description></item>
 /// </list>
 /// </para>
 /// <para>
@@ -161,11 +163,8 @@ public sealed class ProfileTreeNavigator(ContentTypeDefinition writeContentType)
                 ? Navigate(ProfileTreeNode.From(rule), segments, nextIndex)
                 : null,
 
-            MemberSelection.ExcludeOnly => node.CollectionsByName.TryGetValue(
-                name,
-                out CollectionRule? exRule
-            )
-                ? Navigate(ProfileTreeNode.From(exRule), segments, nextIndex)
+            MemberSelection.ExcludeOnly => node.CollectionsByName.ContainsKey(name)
+                ? null
                 : Navigate(ProfileTreeNode.IncludeAllDefault(), segments, nextIndex),
 
             MemberSelection.IncludeAll => node.CollectionsByName.TryGetValue(name, out CollectionRule? iaRule)
@@ -189,8 +188,8 @@ public sealed class ProfileTreeNavigator(ContentTypeDefinition writeContentType)
                 ? Navigate(ProfileTreeNode.From(rule), segments, nextIndex)
                 : null,
 
-            MemberSelection.ExcludeOnly => node.ObjectsByName.TryGetValue(name, out ObjectRule? exRule)
-                ? Navigate(ProfileTreeNode.From(exRule), segments, nextIndex)
+            MemberSelection.ExcludeOnly => node.ObjectsByName.ContainsKey(name)
+                ? null
                 : Navigate(ProfileTreeNode.IncludeAllDefault(), segments, nextIndex),
 
             MemberSelection.IncludeAll => node.ObjectsByName.TryGetValue(name, out ObjectRule? iaRule)
@@ -224,11 +223,8 @@ public sealed class ProfileTreeNavigator(ContentTypeDefinition writeContentType)
                 ? Navigate(ProfileTreeNode.From(rule), segments, nextIndex)
                 : null,
 
-            MemberSelection.ExcludeOnly => node.ExtensionsByName.TryGetValue(
-                extensionName,
-                out ExtensionRule? exRule
-            )
-                ? Navigate(ProfileTreeNode.From(exRule), segments, nextIndex)
+            MemberSelection.ExcludeOnly => node.ExtensionsByName.ContainsKey(extensionName)
+                ? null
                 : Navigate(ProfileTreeNode.IncludeAllDefault(), segments, nextIndex),
 
             MemberSelection.IncludeAll => node.ExtensionsByName.TryGetValue(

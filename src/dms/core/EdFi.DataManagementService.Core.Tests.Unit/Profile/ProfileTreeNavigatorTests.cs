@@ -470,4 +470,139 @@ public abstract class ProfileTreeNavigatorTests
             _result!.Value.MemberSelection.Should().Be(MemberSelection.IncludeAll);
         }
     }
+
+    // -----------------------------------------------------------------------
+    //  ExcludeOnly excludes the collections, objects and extensions it lists
+    // -----------------------------------------------------------------------
+
+    /// <summary>
+    /// ExcludeOnly root listing a property, an object, a collection with a nested collection, and
+    /// an extension. Each listed member's own rule includes it.
+    /// </summary>
+    protected static ContentTypeDefinition BuildExcludeOnlyRootListingChildMembers() =>
+        new(
+            MemberSelection: MemberSelection.ExcludeOnly,
+            Properties: [new PropertyRule("entryTypeDescriptor")],
+            Objects:
+            [
+                new ObjectRule(
+                    Name: "calendarReference",
+                    MemberSelection: MemberSelection.IncludeAll,
+                    LogicalSchema: null,
+                    Properties: null,
+                    NestedObjects: null,
+                    Collections: null,
+                    Extensions: null
+                ),
+            ],
+            Collections:
+            [
+                new CollectionRule(
+                    Name: "classPeriods",
+                    MemberSelection: MemberSelection.ExcludeOnly,
+                    LogicalSchema: null,
+                    Properties: [new PropertyRule("officialAttendancePeriod")],
+                    NestedObjects: null,
+                    NestedCollections:
+                    [
+                        new CollectionRule(
+                            Name: "meetingTimes",
+                            MemberSelection: MemberSelection.IncludeAll,
+                            LogicalSchema: null,
+                            Properties: null,
+                            NestedObjects: null,
+                            NestedCollections: null,
+                            Extensions: null,
+                            ItemFilter: null
+                        ),
+                    ],
+                    Extensions: null,
+                    ItemFilter: null
+                ),
+            ],
+            Extensions:
+            [
+                new ExtensionRule(
+                    Name: "sample",
+                    MemberSelection: MemberSelection.IncludeOnly,
+                    LogicalSchema: null,
+                    Properties: [new PropertyRule("sampleField")],
+                    Objects: null,
+                    Collections: null
+                ),
+            ]
+        );
+
+    [TestFixture]
+    public class Given_ExcludeOnly_Root_Listing_Child_Members : ProfileTreeNavigatorTests
+    {
+        private ProfileTreeNavigator _navigator = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            _navigator = new ProfileTreeNavigator(BuildExcludeOnlyRootListingChildMembers());
+        }
+
+        [TestCase("$.calendarReference")]
+        [TestCase("$.classPeriods[*]")]
+        [TestCase("$.classPeriods[*].meetingTimes[*]")]
+        [TestCase("$._ext.sample")]
+        [TestCase("$._ext.sample.things[*]")]
+        public void It_hides_a_listed_member_and_its_descendants(string jsonScope)
+        {
+            _navigator.Navigate(jsonScope).Should().BeNull();
+        }
+
+        [TestCase("$.sessions[*]")]
+        [TestCase("$.graduationPlanReference")]
+        [TestCase("$._ext.tpdm")]
+        public void It_keeps_an_unlisted_member_visible(string jsonScope)
+        {
+            ProfileTreeNode? node = _navigator.Navigate(jsonScope);
+
+            node.Should().NotBeNull();
+            node!.Value.MemberSelection.Should().Be(MemberSelection.IncludeAll);
+        }
+    }
+
+    [TestFixture]
+    public class Given_ExcludeOnly_Collection_Rule_Listing_A_Nested_Collection : ProfileTreeNavigatorTests
+    {
+        private ProfileTreeNavigator _navigator = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            ContentTypeDefinition writeContent = BuildExcludeOnlyRootListingChildMembers() with
+            {
+                MemberSelection = MemberSelection.IncludeAll,
+            };
+            _navigator = new ProfileTreeNavigator(writeContent);
+        }
+
+        [Test]
+        public void It_keeps_the_collection_visible_under_an_IncludeAll_parent()
+        {
+            ProfileTreeNode? node = _navigator.Navigate("$.classPeriods[*]");
+
+            node.Should().NotBeNull();
+            node!.Value.MemberSelection.Should().Be(MemberSelection.ExcludeOnly);
+        }
+
+        [Test]
+        public void It_hides_the_nested_collection_the_rule_lists()
+        {
+            _navigator.Navigate("$.classPeriods[*].meetingTimes[*]").Should().BeNull();
+        }
+
+        [Test]
+        public void It_applies_the_extension_rule_under_an_IncludeAll_parent()
+        {
+            ProfileTreeNode? node = _navigator.Navigate("$._ext.sample");
+
+            node.Should().NotBeNull();
+            node!.Value.MemberSelection.Should().Be(MemberSelection.IncludeOnly);
+        }
+    }
 }

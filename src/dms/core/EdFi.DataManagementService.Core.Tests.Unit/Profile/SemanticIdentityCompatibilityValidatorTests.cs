@@ -342,7 +342,7 @@ public abstract class SemanticIdentityCompatibilityValidatorTests
     }
 
     [TestFixture]
-    public class Given_ExcludeOnly_Parent_With_Explicit_Collection_SubRule_Hiding_Identity
+    public class Given_IncludeAll_Parent_With_Explicit_Collection_SubRule_Hiding_Identity
         : SemanticIdentityCompatibilityValidatorTests
     {
         private IReadOnlyList<HiddenSemanticIdentityMembersProfileDefinitionFailure> _result = null!;
@@ -350,12 +350,11 @@ public abstract class SemanticIdentityCompatibilityValidatorTests
         [SetUp]
         public void Setup()
         {
-            // ExcludeOnly at root with an explicit collection sub-rule.
-            // The collection IS visible (explicit rules refine, not exclude),
-            // but the sub-rule hides the identity field.
+            // IncludeAll at root with an explicit collection sub-rule.
+            // The collection is visible and its sub-rule hides the identity field.
             ContentTypeDefinition writeContent = new(
-                MemberSelection: MemberSelection.ExcludeOnly,
-                Properties: [new PropertyRule("entryTypeDescriptor")],
+                MemberSelection: MemberSelection.IncludeAll,
+                Properties: [],
                 Objects: [],
                 Collections:
                 [
@@ -396,6 +395,51 @@ public abstract class SemanticIdentityCompatibilityValidatorTests
         public void It_should_identify_the_correct_scope()
         {
             _result[0].JsonScope.Should().Be("$.classPeriods[*]");
+        }
+    }
+
+    [TestFixture]
+    public class Given_ExcludeOnly_Parent_Listing_Collection_With_SubRule_Hiding_Identity
+        : SemanticIdentityCompatibilityValidatorTests
+    {
+        private IReadOnlyList<HiddenSemanticIdentityMembersProfileDefinitionFailure> _result = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            // An ExcludeOnly rule excludes the collection it lists in full, so the sub-rule that
+            // would hide the identity field never applies.
+            ContentTypeDefinition writeContent = new(
+                MemberSelection: MemberSelection.ExcludeOnly,
+                Properties: [new PropertyRule("entryTypeDescriptor")],
+                Objects: [],
+                Collections:
+                [
+                    new CollectionRule(
+                        Name: "classPeriods",
+                        MemberSelection: MemberSelection.IncludeOnly,
+                        LogicalSchema: null,
+                        Properties: [new PropertyRule("officialAttendancePeriod")],
+                        NestedObjects: null,
+                        NestedCollections: null,
+                        Extensions: null,
+                        ItemFilter: null
+                    ),
+                ],
+                Extensions: []
+            );
+
+            _result = SemanticIdentityCompatibilityValidator.Validate(
+                BuildProfile(writeContent),
+                ResourceName,
+                SharedFixtureScopes
+            );
+        }
+
+        [Test]
+        public void It_should_return_no_failures()
+        {
+            _result.Should().BeEmpty();
         }
     }
 
