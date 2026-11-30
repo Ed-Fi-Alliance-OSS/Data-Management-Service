@@ -99,6 +99,7 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'BenchmarkComparison.psm1') -Force
 
 $harnessPrefix = 'src/dms/tests/EdFi.DataManagementService.Performance.Harness'
 $sourceRoot = (Resolve-Path (Join-Path -Path $PSScriptRoot -ChildPath '..' -AdditionalChildPath '..')).Path
@@ -309,134 +310,142 @@ if (-not $ReportDirectory) {
     $ReportDirectory = Join-Path $ResultsDirectory 'final-report'
 }
 
-# The manifests record HEAD as both the runner and subject commit, so evidence capture
-# refuses dirty/untracked harness or wrapper sources. Unrelated dirty paths elsewhere are
-# the in-pipeline dirty-path guard's concern.
-$wrapperRelativePath = [IO.Path]::GetRelativePath($sourceRoot, $PSCommandPath) -replace '\\', '/'
-if (-not $ReportOnly) {
-    Assert-CleanSourceState -Repository $sourceRoot -PathSpec @($harnessPrefix, $wrapperRelativePath)
-}
-
-$runnerCommit = (Invoke-Git -Repository $sourceRoot -ArgumentList @('rev-parse', 'HEAD')).Trim()
-Write-Output "Runner/subject commit: $runnerCommit"
-
-dotnet build $harnessProject -c Release
-if ($LASTEXITCODE -ne 0) {
-    throw 'Building the performance harness failed.'
-}
-
-if (-not $ReportOnly) {
-    # Connection-string templates are provider-specific preconditions: an mssql-only gate
-    # must not demand the PostgreSQL template, and vice versa.
-    if ($Provider -contains 'postgresql') {
-        Assert-EnvironmentVariable -Name 'ConnectionStrings__DatabaseConnection'
-    }
-    if ($Provider -contains 'mssql') {
-        Assert-EnvironmentVariable -Name 'ConnectionStrings__MssqlAdmin'
+# A measuring run takes the host lock before the build and any measurement, so it never shares
+# the host with a comparison or another wrapper; -ReportOnly measures nothing and skips it.
+$lock = $ReportOnly ? $null : (Open-BenchmarkHostLock)
+try {
+    # The manifests record HEAD as both the runner and subject commit, so evidence capture
+    # refuses dirty/untracked harness or wrapper sources. Unrelated dirty paths elsewhere are
+    # the in-pipeline dirty-path guard's concern.
+    $wrapperRelativePath = [IO.Path]::GetRelativePath($sourceRoot, $PSCommandPath) -replace '\\', '/'
+    if (-not $ReportOnly) {
+        Assert-CleanSourceState -Repository $sourceRoot -PathSpec @($harnessPrefix, $wrapperRelativePath)
     }
 
-    # The digest pins which image runs; the endpoint rewrite pins which server is measured.
-    foreach ($selectedProvider in $Provider) {
-        if ($selectedProvider -eq 'postgresql') {
-            $identity = Resolve-ContainerImageIdentity -ContainerName $PostgresContainerName
-            Assert-ExpectedDigest -ContainerName $PostgresContainerName -ActualDigest $identity.Digest -ExpectedDigest $ExpectedPostgresDigest
-            $endpoint = Resolve-ContainerPublishedEndpoint -ContainerName $PostgresContainerName -ContainerPort '5432/tcp'
-            $env:ConnectionStrings__DatabaseConnection = ConvertTo-PostgresEndpointPinnedConnectionString `
-                -ConnectionString $env:ConnectionStrings__DatabaseConnection `
-                -EndpointHost $endpoint.Host -EndpointPort $endpoint.Port
-            $endpointVariableName = 'ConnectionStrings__DatabaseConnection'
-            $primaryFilter = 'FullyQualifiedName~Given_Postgresql_FinalGatePrimaryRun'
-            $descriptorFilter = 'FullyQualifiedName~Given_Postgresql_FinalGateDescriptorRun'
+    $runnerCommit = (Invoke-Git -Repository $sourceRoot -ArgumentList @('rev-parse', 'HEAD')).Trim()
+    Write-Output "Runner/subject commit: $runnerCommit"
+
+    dotnet build $harnessProject -c Release
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Building the performance harness failed.'
+    }
+
+    if (-not $ReportOnly) {
+        # Connection-string templates are provider-specific preconditions: an mssql-only gate
+        # must not demand the PostgreSQL template, and vice versa.
+        if ($Provider -contains 'postgresql') {
+            Assert-EnvironmentVariable -Name 'ConnectionStrings__DatabaseConnection'
+        }
+        if ($Provider -contains 'mssql') {
+            Assert-EnvironmentVariable -Name 'ConnectionStrings__MssqlAdmin'
+        }
+
+        # The digest pins which image runs; the endpoint rewrite pins which server is measured.
+        foreach ($selectedProvider in $Provider) {
+            if ($selectedProvider -eq 'postgresql') {
+                $identity = Resolve-ContainerImageIdentity -ContainerName $PostgresContainerName
+                Assert-ExpectedDigest -ContainerName $PostgresContainerName -ActualDigest $identity.Digest -ExpectedDigest $ExpectedPostgresDigest
+                $endpoint = Resolve-ContainerPublishedEndpoint -ContainerName $PostgresContainerName -ContainerPort '5432/tcp'
+                $env:ConnectionStrings__DatabaseConnection = ConvertTo-PostgresEndpointPinnedConnectionString `
+                    -ConnectionString $env:ConnectionStrings__DatabaseConnection `
+                    -EndpointHost $endpoint.Host -EndpointPort $endpoint.Port
+                $endpointVariableName = 'ConnectionStrings__DatabaseConnection'
+                $primaryFilter = 'FullyQualifiedName~Given_Postgresql_FinalGatePrimaryRun'
+                $descriptorFilter = 'FullyQualifiedName~Given_Postgresql_FinalGateDescriptorRun'
+            }
+            else {
+                $identity = Resolve-ContainerImageIdentity -ContainerName $MssqlContainerName
+                Assert-ExpectedDigest -ContainerName $MssqlContainerName -ActualDigest $identity.Digest -ExpectedDigest $ExpectedMssqlDigest
+                $endpoint = Resolve-ContainerPublishedEndpoint -ContainerName $MssqlContainerName -ContainerPort '1433/tcp'
+                $env:ConnectionStrings__MssqlAdmin = ConvertTo-MssqlEndpointPinnedConnectionString `
+                    -ConnectionString $env:ConnectionStrings__MssqlAdmin `
+                    -EndpointHost $endpoint.Host -EndpointPort $endpoint.Port
+                $endpointVariableName = 'ConnectionStrings__MssqlAdmin'
+                $primaryFilter = 'FullyQualifiedName~Given_Mssql_FinalGatePrimaryRun'
+                $descriptorFilter = 'FullyQualifiedName~Given_Mssql_FinalGateDescriptorRun'
+            }
+
+            Write-Output "Provider $selectedProvider on image $($identity.Tag) @ $($identity.Digest)"
+            Write-Output "Measured endpoint $($endpoint.Host):$($endpoint.Port) rewritten into $endpointVariableName"
+
+            $env:PERF_RESULTS_DIR = $ResultsDirectory
+            $env:PERF_RUNNER_COMMIT = $runnerCommit
+            $env:PERF_FIXTURE = $Fixture
+            $env:PERF_DESCRIPTOR_FIXTURE = $DescriptorFixture
+            $env:PERF_WARMUP_ITERATIONS = "$WarmupIterations"
+            $env:PERF_MEASURED_ITERATIONS = "$MeasuredIterations"
+            $env:PERF_DEEP_OFFSET = "$DeepOffset"
+            $env:PERF_IMAGE_TAG = $identity.Tag
+            $env:PERF_IMAGE_DIGEST = $identity.Digest
+            $env:PERF_STORAGE_NOTE = $StorageNote
+
+            Invoke-HarnessFixture -Filter $primaryFilter -FailureMessage "The $selectedProvider primary final-gate run failed."
+            Invoke-HarnessFixture -Filter $descriptorFilter -FailureMessage "The $selectedProvider descriptor final-gate run failed."
+        }
+    }
+
+    if ($SkipReport) {
+        Write-Output "Final-gate artifacts written under $ResultsDirectory (report skipped)"
+        return
+    }
+
+    # Resolve the evidence directories the report evaluates. After a measurement run the newest
+    # matching run directories are used; -ReportOnly relies on explicit parameters. Baseline
+    # directories are always explicit: they come from the Jira attachment, not the repository.
+    $reportVariables = @{}
+    foreach ($reportProvider in @('postgresql', 'mssql')) {
+        $isSelected = $Provider -contains $reportProvider
+        $primaryParameter = if ($reportProvider -eq 'postgresql') { $PostgresqlPrimaryDirectory } else { $MssqlPrimaryDirectory }
+        $descriptorsParameter = if ($reportProvider -eq 'postgresql') { $PostgresqlDescriptorsDirectory } else { $MssqlDescriptorsDirectory }
+        $baselineParameter = if ($reportProvider -eq 'postgresql') { $PostgresqlBaselineDirectory } else { $MssqlBaselineDirectory }
+
+        if (-not $ReportOnly -and $isSelected) {
+            if (-not $primaryParameter) {
+                $primaryParameter = Find-NewestRunDirectory -Root $ResultsDirectory -Pattern "$reportProvider-final-primary-*"
+            }
+            if (-not $descriptorsParameter) {
+                $descriptorsParameter = Find-NewestRunDirectory -Root $ResultsDirectory -Pattern "$reportProvider-final-descriptors-*"
+            }
+        }
+
+        if (-not $primaryParameter -and -not $descriptorsParameter) {
+            continue
+        }
+        if (-not $baselineParameter) {
+            $suppliedParameter = if ($reportProvider -eq 'postgresql') { '-PostgresqlBaselineDirectory' } else { '-MssqlBaselineDirectory' }
+            throw ("The report step needs the $reportProvider DMS-1391 baseline directory; pass " +
+                "$suppliedParameter. The baseline runs are attached to their Jira story rather " +
+                'than kept in the repository, so extract that attachment first.')
+        }
+
+        $suffix = $reportProvider.ToUpperInvariant()
+        $reportVariables["PERF_BASELINE_DIR_$suffix"] = $baselineParameter
+        $reportVariables["PERF_FINAL_PRIMARY_DIR_$suffix"] = $primaryParameter
+        $reportVariables["PERF_FINAL_DESCRIPTORS_DIR_$suffix"] = $descriptorsParameter
+    }
+
+    if ($reportVariables.Count -eq 0) {
+        throw 'No evidence directories are available for the report step; pass the *Directory parameters.'
+    }
+
+    foreach ($name in @('PERF_BASELINE_DIR_POSTGRESQL', 'PERF_FINAL_PRIMARY_DIR_POSTGRESQL', 'PERF_FINAL_DESCRIPTORS_DIR_POSTGRESQL',
+            'PERF_BASELINE_DIR_MSSQL', 'PERF_FINAL_PRIMARY_DIR_MSSQL', 'PERF_FINAL_DESCRIPTORS_DIR_MSSQL')) {
+        if ($reportVariables.ContainsKey($name)) {
+            [Environment]::SetEnvironmentVariable($name, $reportVariables[$name])
         }
         else {
-            $identity = Resolve-ContainerImageIdentity -ContainerName $MssqlContainerName
-            Assert-ExpectedDigest -ContainerName $MssqlContainerName -ActualDigest $identity.Digest -ExpectedDigest $ExpectedMssqlDigest
-            $endpoint = Resolve-ContainerPublishedEndpoint -ContainerName $MssqlContainerName -ContainerPort '1433/tcp'
-            $env:ConnectionStrings__MssqlAdmin = ConvertTo-MssqlEndpointPinnedConnectionString `
-                -ConnectionString $env:ConnectionStrings__MssqlAdmin `
-                -EndpointHost $endpoint.Host -EndpointPort $endpoint.Port
-            $endpointVariableName = 'ConnectionStrings__MssqlAdmin'
-            $primaryFilter = 'FullyQualifiedName~Given_Mssql_FinalGatePrimaryRun'
-            $descriptorFilter = 'FullyQualifiedName~Given_Mssql_FinalGateDescriptorRun'
-        }
-
-        Write-Output "Provider $selectedProvider on image $($identity.Tag) @ $($identity.Digest)"
-        Write-Output "Measured endpoint $($endpoint.Host):$($endpoint.Port) rewritten into $endpointVariableName"
-
-        $env:PERF_RESULTS_DIR = $ResultsDirectory
-        $env:PERF_RUNNER_COMMIT = $runnerCommit
-        $env:PERF_FIXTURE = $Fixture
-        $env:PERF_DESCRIPTOR_FIXTURE = $DescriptorFixture
-        $env:PERF_WARMUP_ITERATIONS = "$WarmupIterations"
-        $env:PERF_MEASURED_ITERATIONS = "$MeasuredIterations"
-        $env:PERF_DEEP_OFFSET = "$DeepOffset"
-        $env:PERF_IMAGE_TAG = $identity.Tag
-        $env:PERF_IMAGE_DIGEST = $identity.Digest
-        $env:PERF_STORAGE_NOTE = $StorageNote
-
-        Invoke-HarnessFixture -Filter $primaryFilter -FailureMessage "The $selectedProvider primary final-gate run failed."
-        Invoke-HarnessFixture -Filter $descriptorFilter -FailureMessage "The $selectedProvider descriptor final-gate run failed."
-    }
-}
-
-if ($SkipReport) {
-    Write-Output "Final-gate artifacts written under $ResultsDirectory (report skipped)"
-    return
-}
-
-# Resolve the evidence directories the report evaluates. After a measurement run the newest
-# matching run directories are used; -ReportOnly relies on explicit parameters. Baseline
-# directories are always explicit: they come from the Jira attachment, not the repository.
-$reportVariables = @{}
-foreach ($reportProvider in @('postgresql', 'mssql')) {
-    $isSelected = $Provider -contains $reportProvider
-    $primaryParameter = if ($reportProvider -eq 'postgresql') { $PostgresqlPrimaryDirectory } else { $MssqlPrimaryDirectory }
-    $descriptorsParameter = if ($reportProvider -eq 'postgresql') { $PostgresqlDescriptorsDirectory } else { $MssqlDescriptorsDirectory }
-    $baselineParameter = if ($reportProvider -eq 'postgresql') { $PostgresqlBaselineDirectory } else { $MssqlBaselineDirectory }
-
-    if (-not $ReportOnly -and $isSelected) {
-        if (-not $primaryParameter) {
-            $primaryParameter = Find-NewestRunDirectory -Root $ResultsDirectory -Pattern "$reportProvider-final-primary-*"
-        }
-        if (-not $descriptorsParameter) {
-            $descriptorsParameter = Find-NewestRunDirectory -Root $ResultsDirectory -Pattern "$reportProvider-final-descriptors-*"
+            # Remove-Item leaves no blank value behind; a stale directory from an earlier run
+            # in the same shell must not widen this report.
+            Remove-Item -Path "Env:$name" -ErrorAction SilentlyContinue
         }
     }
+    $env:PERF_REPORT_DIR = $ReportDirectory
 
-    if (-not $primaryParameter -and -not $descriptorsParameter) {
-        continue
-    }
-    if (-not $baselineParameter) {
-        $suppliedParameter = if ($reportProvider -eq 'postgresql') { '-PostgresqlBaselineDirectory' } else { '-MssqlBaselineDirectory' }
-        throw ("The report step needs the $reportProvider DMS-1391 baseline directory; pass " +
-            "$suppliedParameter. The baseline runs are attached to their Jira story rather " +
-            'than kept in the repository, so extract that attachment first.')
-    }
+    Invoke-HarnessFixture -Filter 'FullyQualifiedName~Given_FinalGateReportRun' `
+        -FailureMessage 'The final-gate report step failed.'
 
-    $suffix = $reportProvider.ToUpperInvariant()
-    $reportVariables["PERF_BASELINE_DIR_$suffix"] = $baselineParameter
-    $reportVariables["PERF_FINAL_PRIMARY_DIR_$suffix"] = $primaryParameter
-    $reportVariables["PERF_FINAL_DESCRIPTORS_DIR_$suffix"] = $descriptorsParameter
+    Write-Output "Final-gate report written to $ReportDirectory"
 }
-
-if ($reportVariables.Count -eq 0) {
-    throw 'No evidence directories are available for the report step; pass the *Directory parameters.'
+finally {
+    if ($lock) { $lock.Dispose() }
 }
-
-foreach ($name in @('PERF_BASELINE_DIR_POSTGRESQL', 'PERF_FINAL_PRIMARY_DIR_POSTGRESQL', 'PERF_FINAL_DESCRIPTORS_DIR_POSTGRESQL',
-        'PERF_BASELINE_DIR_MSSQL', 'PERF_FINAL_PRIMARY_DIR_MSSQL', 'PERF_FINAL_DESCRIPTORS_DIR_MSSQL')) {
-    if ($reportVariables.ContainsKey($name)) {
-        [Environment]::SetEnvironmentVariable($name, $reportVariables[$name])
-    }
-    else {
-        # Remove-Item leaves no blank value behind; a stale directory from an earlier run
-        # in the same shell must not widen this report.
-        Remove-Item -Path "Env:$name" -ErrorAction SilentlyContinue
-    }
-}
-$env:PERF_REPORT_DIR = $ReportDirectory
-
-Invoke-HarnessFixture -Filter 'FullyQualifiedName~Given_FinalGateReportRun' `
-    -FailureMessage 'The final-gate report step failed.'
-
-Write-Output "Final-gate report written to $ReportDirectory"

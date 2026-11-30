@@ -68,7 +68,9 @@ primary-run iteration plan and deep offset (10 warmups / 60 measured / 450,000) 
 overridable parameters. Sixty measured iterations make p95 the third-slowest sample rather
 than the second, so a tail gate needs three host-side stalls to flip instead of two; the
 extra warmups absorb the stalls that cluster in the first measured iterations. The wrapper is
-currently Windows-only: it drives the overlay with PowerShell and robocopy.
+currently Windows-only: it drives the overlay with PowerShell and robocopy. It first takes the
+benchmark comparison's host lock, as does `invoke-final-gate.ps1` unless `-ReportOnly`, and
+fails while another benchmark run holds it.
 
 | Variable | Required | Meaning |
 | --- | --- | --- |
@@ -349,7 +351,9 @@ factors.
 ### What one invocation does
 
 1. **Setup.** Any failure returns 1 before any side runs. The wrapper:
-   - takes the exclusive host lock `%ProgramData%\EdFi\dms-benchmark.lock`;
+   - takes the exclusive host lock `%ProgramData%\EdFi\dms-benchmark.lock`, which the
+     paging-baseline and final-gate wrappers also take, so no two harness measurements share
+     the host;
    - requires the harness, profile, module and script to be committed clean;
    - resolves both commits and applies the supported-range and purpose rules;
    - creates the invocation directory;
@@ -520,14 +524,17 @@ These rules make a comparison invalid, with the reason:
 | Database memory, any sample | at most 90% of its limit |
 | Completeness, for each metric and each phase window | samples stamped inside it: at least 90% of its duration divided by the metric's nominal interval |
 | Measured-window coverage, for each scenario's measured window and each metric (`i` = its nominal interval) | a sample in `[start − i, start]`, one in `[end, end + i]`, and no gap over `2 × i` across `[start − i, end + i]` |
-| Competing harness process, the other provider's container running, tmpfs storage | none |
+| Competing harness process and the other provider's container running, each checked before the side's settle phase and again after the side exits; tmpfs storage | none |
 
 Workload CPU and I/O during measurement never invalidate a run. The limits of these checks:
 
 - the host counter sees the whole WSL2 VM as host load;
 - nothing attributes background activity to its source;
 - the competing-process check matches only harness command lines;
-- the other-container check knows only the other provider's container name.
+- the other-container check knows only the other provider's container name;
+- the lock keeps out the harness's own wrappers, but the process and container checks sample
+  only at side boundaries, so anything else that starts and ends within one side is caught
+  only through the memory rules.
 
 They catch a noisy or misconfigured host. They do not prove a quiet one.
 

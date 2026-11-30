@@ -117,7 +117,8 @@ function Wait-BenchmarkDelay {
 function Open-BenchmarkHostLock {
     <#
     .SYNOPSIS
-        Takes the exclusive host lock; throws when another comparison holds it. Exclusivity
+        Takes the exclusive host lock; throws when another benchmark run holds it. Comparisons,
+        the paging-baseline wrapper and the final-gate wrapper all take it. Exclusivity
         comes from FileShare.None, so the file is opened for reading only: a lock file created
         by an elevated session is read-only to ordinary users (ProgramData's inherited ACL),
         and a read-write open would deny every other account.
@@ -132,7 +133,7 @@ function Open-BenchmarkHostLock {
         throw "Cannot open the host lock '$path' for reading: $($_.Exception.Message)"
     }
     catch [IO.IOException] {
-        throw "Another benchmark comparison holds the host lock '$path'."
+        throw "Another benchmark run holds the host lock '$path'."
     }
 }
 
@@ -873,6 +874,12 @@ function Invoke-BenchmarkSide {
         if ($trailing.TimedOut) {
             Write-Host "Pair $($Side.pair) $($Side.role): no trailing sample for $($trailing.Missing -join ', ') within $($script:TrailingSampleTimeoutSeconds) s."
         }
+        # A competing process or container still running when the side ends invalidates it too,
+        # so the last side of a run is covered; the other facts keep their pre-side values.
+        $after = Get-BenchmarkHostFact -ContainerName $Context.ContainerName -OtherContainerName $Context.OtherContainerName -StoragePath $Context.StoragePath
+        foreach ($name in 'competingHarnessProcess', 'otherProviderContainerRunning') {
+            $facts[$name] = $facts[$name] -or $after[$name]
+        }
 
         Write-BenchmarkEnvironment -SideDirectory $sideDirectory -RunId $Context.RunId -Pair $Side.pair -Role $Side.role -Facts $facts `
             -Phases @(
@@ -1154,6 +1161,7 @@ function Invoke-BenchmarkComparison {
 
 Export-ModuleMember -Function @(
     'Invoke-BenchmarkComparison',
+    'Open-BenchmarkHostLock',
     'Wait-BenchmarkCollectorTrailingSample',
     'Get-BenchmarkStorageMountType',
     'Get-BenchmarkStoragePath',

@@ -69,6 +69,7 @@ param(
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+Import-Module (Join-Path $PSScriptRoot 'BenchmarkComparison.psm1') -Force
 
 $overlayPrefix = 'src/dms/tests/EdFi.DataManagementService.Performance.Harness'
 $sourceRoot = (Resolve-Path (Join-Path -Path $PSScriptRoot -ChildPath '..' -AdditionalChildPath '..')).Path
@@ -257,105 +258,113 @@ if (-not $WorktreePath) {
     $WorktreePath = Join-Path (Split-Path $sourceRoot -Parent) 'dms-perf-baseline'
 }
 
-Assert-EnvironmentVariable -Name 'ConnectionStrings__DatabaseConnection'
-if ($Provider -contains 'mssql') {
-    Assert-EnvironmentVariable -Name 'ConnectionStrings__MssqlAdmin'
-}
-
-# The manifests record HEAD as the runner commit while the overlay copies working-tree
-# files, so evidence capture refuses dirty/untracked harness or wrapper sources. Unrelated
-# dirty paths elsewhere in the repository stay allowed.
-$wrapperRelativePath = [IO.Path]::GetRelativePath($sourceRoot, $PSCommandPath) -replace '\\', '/'
-Assert-CleanSourceState -Repository $sourceRoot -PathSpec @($overlayPrefix, $wrapperRelativePath)
-
-$runnerCommit = (Invoke-Git -Repository $sourceRoot -ArgumentList @('rev-parse', 'HEAD')).Trim()
-Write-Output "Runner commit:  $runnerCommit"
-Write-Output "Subject commit: $BaselineCommit"
-
-if (Test-Path $WorktreePath) {
-    if (-not $ReuseWorktree) {
-        throw "Worktree path '$WorktreePath' already exists. Pass -ReuseWorktree to reuse it."
+# The host lock comes before the worktree, the build and any measurement: a concurrent build
+# also disturbs a comparison side. The finally releases it when this runs in a long-lived shell.
+$lock = Open-BenchmarkHostLock
+try {
+    Assert-EnvironmentVariable -Name 'ConnectionStrings__DatabaseConnection'
+    if ($Provider -contains 'mssql') {
+        Assert-EnvironmentVariable -Name 'ConnectionStrings__MssqlAdmin'
     }
-}
-else {
-    Invoke-Git -Repository $sourceRoot -ArgumentList @('worktree', 'add', $WorktreePath, $BaselineCommit) | Out-Null
-}
 
-$worktreeHead = (Invoke-Git -Repository $WorktreePath -ArgumentList @('rev-parse', 'HEAD')).Trim()
-if ($worktreeHead -ne $BaselineCommit) {
-    throw "The worktree at '$WorktreePath' is at $worktreeHead, not the expected baseline $BaselineCommit."
-}
+    # The manifests record HEAD as the runner commit while the overlay copies working-tree
+    # files, so evidence capture refuses dirty/untracked harness or wrapper sources. Unrelated
+    # dirty paths elsewhere in the repository stay allowed.
+    $wrapperRelativePath = [IO.Path]::GetRelativePath($sourceRoot, $PSCommandPath) -replace '\\', '/'
+    Assert-CleanSourceState -Repository $sourceRoot -PathSpec @($overlayPrefix, $wrapperRelativePath)
 
-$worktreeResolved = (Resolve-Path $WorktreePath).Path
-$sourceHarness = Join-Path $sourceRoot ($overlayPrefix -replace '/', [IO.Path]::DirectorySeparatorChar)
-$targetHarness = Join-Path $worktreeResolved ($overlayPrefix -replace '/', [IO.Path]::DirectorySeparatorChar)
+    $runnerCommit = (Invoke-Git -Repository $sourceRoot -ArgumentList @('rev-parse', 'HEAD')).Trim()
+    Write-Output "Runner commit:  $runnerCommit"
+    Write-Output "Subject commit: $BaselineCommit"
 
-# The overlay must be exact: a reused worktree may hold stale harness files that robocopy /E
-# would leave in place. Deleting first is safe only after proving the target sits inside the
-# worktree.
-if (-not $targetHarness.StartsWith($worktreeResolved + [IO.Path]::DirectorySeparatorChar)) {
-    throw "Refusing to delete '$targetHarness': it is not inside the worktree '$worktreeResolved'."
-}
-if (Test-Path $targetHarness) {
-    Remove-Item -LiteralPath $targetHarness -Recurse -Force
-}
-
-robocopy $sourceHarness $targetHarness /E /XD bin obj /NFL /NDL /NJH /NJS | Out-Null
-if ($LASTEXITCODE -ge 8) {
-    throw "Copying the harness overlay failed with robocopy exit code $LASTEXITCODE."
-}
-
-Assert-CleanOverlay -Worktree $WorktreePath
-
-$harnessProject = Join-Path $targetHarness 'EdFi.DataManagementService.Performance.Harness.csproj'
-dotnet build $harnessProject -c Release
-if ($LASTEXITCODE -ne 0) {
-    throw 'Building the harness in the baseline worktree failed.'
-}
-
-# The digest pins which image runs; the endpoint rewrite pins which server is measured.
-# The ambient connection strings contribute credentials and options only: their endpoint
-# is replaced with the inspected container's published host binding, so the run cannot
-# lease from a different database than the digest-validated container.
-foreach ($selectedProvider in $Provider) {
-    if ($selectedProvider -eq 'postgresql') {
-        $identity = Resolve-ContainerImageIdentity -ContainerName $PostgresContainerName
-        Assert-ExpectedDigest -ContainerName $PostgresContainerName -ActualDigest $identity.Digest -ExpectedDigest $ExpectedPostgresDigest
-        $endpoint = Resolve-ContainerPublishedEndpoint -ContainerName $PostgresContainerName -ContainerPort '5432/tcp'
-        $env:ConnectionStrings__DatabaseConnection = ConvertTo-PostgresEndpointPinnedConnectionString `
-            -ConnectionString $env:ConnectionStrings__DatabaseConnection `
-            -EndpointHost $endpoint.Host -EndpointPort $endpoint.Port
-        $endpointVariableName = 'ConnectionStrings__DatabaseConnection'
-        $fixtureFilter = 'FullyQualifiedName~Given_Postgresql_TraditionalBaselineRun'
+    if (Test-Path $WorktreePath) {
+        if (-not $ReuseWorktree) {
+            throw "Worktree path '$WorktreePath' already exists. Pass -ReuseWorktree to reuse it."
+        }
     }
     else {
-        $identity = Resolve-ContainerImageIdentity -ContainerName $MssqlContainerName
-        Assert-ExpectedDigest -ContainerName $MssqlContainerName -ActualDigest $identity.Digest -ExpectedDigest $ExpectedMssqlDigest
-        $endpoint = Resolve-ContainerPublishedEndpoint -ContainerName $MssqlContainerName -ContainerPort '1433/tcp'
-        $env:ConnectionStrings__MssqlAdmin = ConvertTo-MssqlEndpointPinnedConnectionString `
-            -ConnectionString $env:ConnectionStrings__MssqlAdmin `
-            -EndpointHost $endpoint.Host -EndpointPort $endpoint.Port
-        $endpointVariableName = 'ConnectionStrings__MssqlAdmin'
-        $fixtureFilter = 'FullyQualifiedName~Given_Mssql_TraditionalBaselineRun'
+        Invoke-Git -Repository $sourceRoot -ArgumentList @('worktree', 'add', $WorktreePath, $BaselineCommit) | Out-Null
     }
 
-    Write-Output "Provider $selectedProvider on image $($identity.Tag) @ $($identity.Digest)"
-    Write-Output "Measured endpoint $($endpoint.Host):$($endpoint.Port) rewritten into $endpointVariableName"
+    $worktreeHead = (Invoke-Git -Repository $WorktreePath -ArgumentList @('rev-parse', 'HEAD')).Trim()
+    if ($worktreeHead -ne $BaselineCommit) {
+        throw "The worktree at '$WorktreePath' is at $worktreeHead, not the expected baseline $BaselineCommit."
+    }
 
-    $env:PERF_RESULTS_DIR = $ResultsDirectory
-    $env:PERF_RUNNER_COMMIT = $runnerCommit
-    $env:PERF_FIXTURE = $Fixture
-    $env:PERF_WARMUP_ITERATIONS = "$WarmupIterations"
-    $env:PERF_MEASURED_ITERATIONS = "$MeasuredIterations"
-    $env:PERF_DEEP_OFFSET = "$DeepOffset"
-    $env:PERF_IMAGE_TAG = $identity.Tag
-    $env:PERF_IMAGE_DIGEST = $identity.Digest
-    $env:PERF_STORAGE_NOTE = $StorageNote
+    $worktreeResolved = (Resolve-Path $WorktreePath).Path
+    $sourceHarness = Join-Path $sourceRoot ($overlayPrefix -replace '/', [IO.Path]::DirectorySeparatorChar)
+    $targetHarness = Join-Path $worktreeResolved ($overlayPrefix -replace '/', [IO.Path]::DirectorySeparatorChar)
 
-    dotnet test $harnessProject -c Release --no-build --filter $fixtureFilter
+    # The overlay must be exact: a reused worktree may hold stale harness files that robocopy /E
+    # would leave in place. Deleting first is safe only after proving the target sits inside the
+    # worktree.
+    if (-not $targetHarness.StartsWith($worktreeResolved + [IO.Path]::DirectorySeparatorChar)) {
+        throw "Refusing to delete '$targetHarness': it is not inside the worktree '$worktreeResolved'."
+    }
+    if (Test-Path $targetHarness) {
+        Remove-Item -LiteralPath $targetHarness -Recurse -Force
+    }
+
+    robocopy $sourceHarness $targetHarness /E /XD bin obj /NFL /NDL /NJH /NJS | Out-Null
+    if ($LASTEXITCODE -ge 8) {
+        throw "Copying the harness overlay failed with robocopy exit code $LASTEXITCODE."
+    }
+
+    Assert-CleanOverlay -Worktree $WorktreePath
+
+    $harnessProject = Join-Path $targetHarness 'EdFi.DataManagementService.Performance.Harness.csproj'
+    dotnet build $harnessProject -c Release
     if ($LASTEXITCODE -ne 0) {
-        throw "The $selectedProvider baseline run failed."
+        throw 'Building the harness in the baseline worktree failed.'
     }
-}
 
-Write-Output "Baseline artifacts written under $ResultsDirectory"
+    # The digest pins which image runs; the endpoint rewrite pins which server is measured.
+    # The ambient connection strings contribute credentials and options only: their endpoint
+    # is replaced with the inspected container's published host binding, so the run cannot
+    # lease from a different database than the digest-validated container.
+    foreach ($selectedProvider in $Provider) {
+        if ($selectedProvider -eq 'postgresql') {
+            $identity = Resolve-ContainerImageIdentity -ContainerName $PostgresContainerName
+            Assert-ExpectedDigest -ContainerName $PostgresContainerName -ActualDigest $identity.Digest -ExpectedDigest $ExpectedPostgresDigest
+            $endpoint = Resolve-ContainerPublishedEndpoint -ContainerName $PostgresContainerName -ContainerPort '5432/tcp'
+            $env:ConnectionStrings__DatabaseConnection = ConvertTo-PostgresEndpointPinnedConnectionString `
+                -ConnectionString $env:ConnectionStrings__DatabaseConnection `
+                -EndpointHost $endpoint.Host -EndpointPort $endpoint.Port
+            $endpointVariableName = 'ConnectionStrings__DatabaseConnection'
+            $fixtureFilter = 'FullyQualifiedName~Given_Postgresql_TraditionalBaselineRun'
+        }
+        else {
+            $identity = Resolve-ContainerImageIdentity -ContainerName $MssqlContainerName
+            Assert-ExpectedDigest -ContainerName $MssqlContainerName -ActualDigest $identity.Digest -ExpectedDigest $ExpectedMssqlDigest
+            $endpoint = Resolve-ContainerPublishedEndpoint -ContainerName $MssqlContainerName -ContainerPort '1433/tcp'
+            $env:ConnectionStrings__MssqlAdmin = ConvertTo-MssqlEndpointPinnedConnectionString `
+                -ConnectionString $env:ConnectionStrings__MssqlAdmin `
+                -EndpointHost $endpoint.Host -EndpointPort $endpoint.Port
+            $endpointVariableName = 'ConnectionStrings__MssqlAdmin'
+            $fixtureFilter = 'FullyQualifiedName~Given_Mssql_TraditionalBaselineRun'
+        }
+
+        Write-Output "Provider $selectedProvider on image $($identity.Tag) @ $($identity.Digest)"
+        Write-Output "Measured endpoint $($endpoint.Host):$($endpoint.Port) rewritten into $endpointVariableName"
+
+        $env:PERF_RESULTS_DIR = $ResultsDirectory
+        $env:PERF_RUNNER_COMMIT = $runnerCommit
+        $env:PERF_FIXTURE = $Fixture
+        $env:PERF_WARMUP_ITERATIONS = "$WarmupIterations"
+        $env:PERF_MEASURED_ITERATIONS = "$MeasuredIterations"
+        $env:PERF_DEEP_OFFSET = "$DeepOffset"
+        $env:PERF_IMAGE_TAG = $identity.Tag
+        $env:PERF_IMAGE_DIGEST = $identity.Digest
+        $env:PERF_STORAGE_NOTE = $StorageNote
+
+        dotnet test $harnessProject -c Release --no-build --filter $fixtureFilter
+        if ($LASTEXITCODE -ne 0) {
+            throw "The $selectedProvider baseline run failed."
+        }
+    }
+
+    Write-Output "Baseline artifacts written under $ResultsDirectory"
+}
+finally {
+    $lock.Dispose()
+}

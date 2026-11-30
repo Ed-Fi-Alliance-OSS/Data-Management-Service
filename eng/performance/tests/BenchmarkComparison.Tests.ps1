@@ -51,6 +51,15 @@ BeforeAll {
         return Get-Content -Raw -LiteralPath $plan.FullName | ConvertFrom-Json
     }
 
+    function script:New-HostFact {
+        return [ordered]@{
+            osFamily = 'Windows'; architecture = 'x64'; osBuild = '10.0.26300'; powerPlan = 'High performance'
+            acPowerOnline = $true; dockerVersion = '29.0.0'; dockerVmCpus = 8; dockerVmMemoryBytes = 16000000000
+            databaseCpuLimit = [decimal]8; databaseMemoryLimitBytes = 16000000000; storageMountType = 'volume'
+            competingHarnessProcess = $false; otherProviderContainerRunning = $false
+        }
+    }
+
     function script:New-Sample {
         param([DateTime] $Stamp, [string[]] $Metric = $script:Metrics)
         return @($Metric | ForEach-Object { [pscustomobject]@{ TimestampUtc = $Stamp; Phase = 'side'; Metric = $_ } })
@@ -186,19 +195,12 @@ Describe 'Invoke-BenchmarkComparison' {
         Mock -ModuleName BenchmarkComparison Stop-BenchmarkCollector {
             $script:StopCalls.Add([pscustomobject]@{ SampleCalls = $script:SampleCalls; Clock = $script:Clock })
         }
-        Mock -ModuleName BenchmarkComparison Get-BenchmarkHostFact {
-            [ordered]@{
-                osFamily = 'Windows'; architecture = 'x64'; osBuild = '10.0.26300'; powerPlan = 'High performance'
-                acPowerOnline = $true; dockerVersion = '29.0.0'; dockerVmCpus = 8; dockerVmMemoryBytes = 16000000000
-                databaseCpuLimit = [decimal]8; databaseMemoryLimitBytes = 16000000000; storageMountType = 'volume'
-                competingHarnessProcess = $false; otherProviderContainerRunning = $false
-            }
-        }
+        Mock -ModuleName BenchmarkComparison Get-BenchmarkHostFact { New-HostFact }
     }
 
     Context 'Setup failures return 1 and run no side' {
         It 'Given the host lock is held' {
-            Mock -ModuleName BenchmarkComparison Open-BenchmarkHostLock { throw 'Another benchmark comparison holds the host lock.' }
+            Mock -ModuleName BenchmarkComparison Open-BenchmarkHostLock { throw 'Another benchmark run holds the host lock.' }
 
             $result = Invoke-Comparison -Outcome
             $result.ExitCode | Should -Be 1
@@ -579,6 +581,34 @@ Describe 'Invoke-BenchmarkComparison' {
             $environment.trailingSampleTimeout | Should -BeFalse
             $environment.storageMountType | Should -Be 'volume'
         }
+
+        It 'Given <Fact> turns true only while a side runs, that side records it' -ForEach @(
+            @{ Fact = 'competingHarnessProcess' }
+            @{ Fact = 'otherProviderContainerRunning' }
+        ) {
+            # Pair 1's baseline runs first, so the second call is its check after the side exits.
+            $script:AppearingFact = $Fact
+            $script:HostFactCalls = 0
+            Mock -ModuleName BenchmarkComparison Get-BenchmarkHostFact {
+                $script:HostFactCalls++
+                $facts = New-HostFact
+                if ($script:HostFactCalls -eq 2) { $facts[$script:AppearingFact] = $true }
+                $facts
+            }
+
+            Invoke-Comparison @{ Pairs = 1 } | Should -Be 0
+
+            $script:HostFactCalls | Should -Be 4
+            $recorded = @{}
+            foreach ($file in Get-ChildItem -Path $script:Results -Recurse -Filter 'environment.json') {
+                $environment = Get-Content -Raw -LiteralPath $file.FullName | ConvertFrom-Json
+                $recorded[$environment.role] = $environment
+            }
+            $recorded['baseline'].$Fact | Should -BeTrue
+            $recorded['candidate'].$Fact | Should -BeFalse
+            # The other facts keep their pre-side values.
+            $recorded['baseline'].storageMountType | Should -Be 'volume'
+        }
     }
 
     Context 'Provider and purpose spelling' {
@@ -662,7 +692,7 @@ function Invoke-BenchmarkComparison {
     param($ResultsDirectory)
     $other = New-Item -ItemType Directory -Force -Path (Join-Path $ResultsDirectory 'postgresql-Calibration-other')
     Set-Content -LiteralPath (Join-Path $other.FullName 'run-plan.json') -Value '{}'
-    Write-Host 'Setup failed; no side ran: Another benchmark comparison holds the host lock.'
+    Write-Host 'Setup failed; no side ran: Another benchmark run holds the host lock.'
     [pscustomobject]@{ ExitCode = 1; InvocationDirectory = $null }
 }
 '@
@@ -696,6 +726,57 @@ function Invoke-BenchmarkComparison {
         $log | Should -Exist
         Get-Content -Raw -LiteralPath $log | Should -Match 'Ran provider pgsql'
         Get-ChildItem -LiteralPath $script:EntryResults -Filter 'wrapper-*.log' | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Host lock in the other harness wrappers' {
+    # Each wrapper runs in a child pwsh whose ProgramData points at a directory where this
+    # process holds the lock file open. The child clears the connection-string variables, so a
+    # wrapper that skipped the lock would fail on those instead, and stubs dotnet, so the
+    # report-only case never builds.
+    BeforeAll {
+        $script:LockRoot = Join-Path $TestDrive 'programdata'
+        New-Item -ItemType Directory -Force -Path (Join-Path $script:LockRoot 'EdFi') | Out-Null
+        $script:HeldLock = [IO.File]::Open((Join-Path $script:LockRoot 'EdFi/dms-benchmark.lock'),
+            [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::Read, [IO.FileShare]::None)
+
+        function script:Invoke-Wrapper([string] $Name, [string] $Arguments) {
+            $command = "`$env:ProgramData = '$script:LockRoot'; " +
+            'Remove-Item Env:ConnectionStrings__DatabaseConnection, Env:ConnectionStrings__MssqlAdmin -ErrorAction Ignore; ' +
+            'function dotnet { $global:LASTEXITCODE = 0 }; ' +
+            "& '$(Join-Path $PSScriptRoot "../$Name")' $Arguments"
+            $output = & (Get-Process -Id $PID).Path -NoProfile -NonInteractive -Command $command 2>&1 | Out-String
+            return [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $output }
+        }
+    }
+
+    AfterAll {
+        $script:HeldLock.Dispose()
+    }
+
+    It 'Given the lock is held, the paging-baseline wrapper fails before creating its worktree' {
+        $worktree = Join-Path $TestDrive 'wt'
+
+        $result = Invoke-Wrapper 'invoke-traditional-baseline.ps1' "-Provider postgresql -ResultsDirectory '$TestDrive' -WorktreePath '$worktree'"
+
+        $result.ExitCode | Should -Not -Be 0
+        $result.Output | Should -Match 'holds the host lock'
+        $worktree | Should -Not -Exist
+    }
+
+    It 'Given the lock is held, the final-gate wrapper fails' {
+        $result = Invoke-Wrapper 'invoke-final-gate.ps1' "-Provider postgresql -ResultsDirectory '$TestDrive'"
+
+        $result.ExitCode | Should -Not -Be 0
+        $result.Output | Should -Match 'holds the host lock'
+    }
+
+    It 'Given the lock is held, a report-only final gate does not need it' {
+        $result = Invoke-Wrapper 'invoke-final-gate.ps1' "-ReportOnly -ReportDirectory '$(Join-Path $TestDrive 'report')'"
+
+        $result.ExitCode | Should -Not -Be 0
+        $result.Output | Should -Match 'No evidence directories are available'
+        $result.Output | Should -Not -Match 'holds the host lock'
     }
 }
 
