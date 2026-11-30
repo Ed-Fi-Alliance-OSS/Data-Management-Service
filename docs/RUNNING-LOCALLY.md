@@ -325,7 +325,9 @@ from these variables:
 Run each provider-specific lane with `Category=DmsProvisioning&Category!=DmsProvisioningCrossEngine`.
 Keep each Data Standard's package pair in a separate directory: selection requires exactly
 one package per engine and template kind. Cross-engine fixtures run separately with
-`Category=DmsProvisioningCrossEngine` and require the additional engine inputs.
+`Category=DmsProvisioningCrossEngine`. For that run, place both providers' Minimal and
+Populated pairs for one Data Standard (four packages total) in the same
+`DMS_TEMPLATE_PACKAGE_DIRECTORY`, and supply both providers' connection and tool settings.
 
 Locally a test whose settings are missing is skipped. Under GitHub Actions
 (`GITHUB_ACTIONS=true`) it fails instead, so set that variable to check that a
@@ -408,7 +410,7 @@ until docker exec dms-provisioning-identity-mssql /opt/mssql-tools18/bin/sqlcmd 
   -S localhost -U sa -P "$SA_PASSWORD" -C -Q 'SELECT 1' > /dev/null 2>&1; do sleep 2; done
 
 docker exec -w /home/dmscms/dms/src/config \
-  -e ConnectionStrings__MssqlDmsAdmin="Server=dms-provisioning-identity-mssql;User Id=sa;Password=$SA_PASSWORD;TrustServerCertificate=true" \
+  -e ConnectionStrings__MssqlDmsAdmin="Server=tcp:dms-provisioning-identity-mssql,1433;User Id=sa;Password=$SA_PASSWORD;TrustServerCertificate=true" \
   -e DMS_PROVISIONING_MSSQL_STAGING_PATH=/var/opt/dms-template-staging \
   -e DMS_PROVISIONING_MSSQL_STAGING_SERVER_PATH=/var/opt/dms-template-staging \
   -e DMS_PROVISIONING_STAGING_GROUP=dmsstaging \
@@ -427,8 +429,9 @@ both test sets to pass with no skips. A skip means a variable is missing. The
 integration fixture fails at setup if it runs as root, or if the shared
 directory is not owned by the test user with group `dmsstaging` and mode `2750`.
 To run every SQL Server test that restores under these identities, also run
-`--filter "Category=DmsProvisioning"` on the integration project in the same
-`docker exec`. Tests that need template packages skip unless
+`--filter "Category=DmsProvisioning&Category!=DmsProvisioningCrossEngine"`
+on the integration project in the same `docker exec`. Keep the explicit `Server=tcp:...` endpoint above
+so the managed recovery fixtures can validate it. Tests that need template packages skip unless
 `DMS_TEMPLATE_PACKAGE_DIRECTORY` is set (see the CI job).
 
 Remove everything afterwards:

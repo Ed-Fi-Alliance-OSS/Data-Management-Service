@@ -8,10 +8,12 @@ using System.Diagnostics.CodeAnalysis;
 namespace EdFi.DmsConfigurationService.Backend.Tests.Unit.DataStoreProvisioning.Packaging;
 
 /// <summary>
-/// How the DMS provisioning integration lanes treat a missing lane setting (Step 5.2). Locally the fixture is
-/// skipped. Under GitHub Actions the <c>run-dms-provisioning-integration-tests</c> job exports every setting, so a
-/// missing one is a broken lane and the fixture fails instead of passing as a skip. Only that job runs the
-/// <c>DmsProvisioning</c> category; every other CI test run excludes it.
+/// Missing settings skip a fixture locally and fail it under GitHub Actions. The
+/// <c>run-dms-provisioning-integration-tests</c> (PostgreSQL) and
+/// <c>run-dms-provisioning-integration-tests-mssql</c> (SQL Server) jobs run
+/// <c>DmsProvisioning</c> while excluding <c>DmsProvisioningCrossEngine</c>. The
+/// <c>run-dms-provisioning-integration-tests-cross-engine</c> job runs the cross-engine
+/// category with both providers' inputs. Other CI test runs exclude provisioning fixtures.
 /// </summary>
 public static class DmsProvisioningLaneRequirement
 {
