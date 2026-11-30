@@ -464,8 +464,13 @@ public static class PerfBenchmarkComparison
             valid && sameBuild && plan.Injection.Count == 0
                 ? CalibrationOf(scenarios, FingerprintOf(sides.Values.First()))
                 : null;
+        // The frozen detection rule judges only the runs made to meet it: Detection runs and
+        // their -Smoke rehearsals. Sizing has its own block; a BoundaryProbe or an injected
+        // Candidate reports its outcomes through the scenario table only.
         PerfBenchmarkDetection? detection =
-            valid && plan.Injection.Count > 0 ? DetectionOf(scenarios, profile) : null;
+            valid && plan.Purpose == Detection && plan.Injection.Count > 0
+                ? DetectionOf(scenarios, profile)
+                : null;
         IReadOnlyList<PerfBenchmarkSizing>? sizing =
             valid && plan.Purpose == Sizing ? SizingOf(scenarios, profile, plan) : null;
 
@@ -528,7 +533,8 @@ public static class PerfBenchmarkComparison
 
     /// <summary>
     /// Each fingerprint field as canonical JSON text, so two fingerprints compare field by field
-    /// with settings in name order.
+    /// with settings in name order. System.Text.Json keeps a decimal's scale, so the CPU limit
+    /// drops its trailing zeros first: <c>16</c> and <c>16.0</c> are the same limit.
     /// </summary>
     public static IReadOnlyDictionary<string, string> FingerprintFields(
         PerfBenchmarkEnvironmentFingerprint fingerprint
@@ -536,6 +542,7 @@ public static class PerfBenchmarkComparison
     {
         PerfBenchmarkEnvironmentFingerprint canonical = fingerprint with
         {
+            DatabaseCpuLimit = fingerprint.DatabaseCpuLimit / 1.0000000000000000000000000000m,
             DatabaseSettings =
             [
                 .. fingerprint.DatabaseSettings.OrderBy(setting => setting.Name, StringComparer.Ordinal),

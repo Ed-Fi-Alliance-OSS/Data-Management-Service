@@ -45,12 +45,20 @@ One request in flight, equivalent on PostgreSQL and SQL Server:
   capacity.
 - Initial p50 thresholds and one rule for combining repeated pair results are configurable,
   documented, and justified by calibration evidence for each provider and scenario. The useful
-  slowdown to detect and its demonstration scenarios are declared before qualification.
-- At least five same-build pairs per provider show no spurious warnings, and the declared
-  test-only slowdown is detected repeatably, above the threshold by a documented margin, through
-  the same measurement and comparison path, with near-boundary probes reported. Qualification
-  evidence states the demonstrated sensitivity and its limitations, and unsuccessful evidence is
-  retained.
+  slowdown to detect and its demonstration scenarios are declared before qualification. The target,
+  the thresholds and the comparison rule are fixed before the qualification comparisons run.
+- At least five same-build pairs per provider show no spurious warnings, and the declared test-only
+  slowdown is detected repeatably, above the threshold by a documented margin, through the same
+  measurement and comparison path, with near-boundary probes reported. The injection method, the
+  target and observed magnitude, the affected scenarios, the pair count and every comparison outcome
+  are recorded. Detecting only an extreme slowdown is insufficient, and the demonstration never adds
+  a slowdown to production behavior or merely alters result files.
+- Qualification evidence states the demonstrated sensitivity and its limitations. When normal
+  variation cannot be told apart from the target slowdown, the profile is reported unqualified or
+  inconclusive and recalibrated before useful detection is claimed; unsuccessful evidence is
+  retained and revised settings identified. Recalibration must still demonstrate the original
+  declared slowdown: raising the warning threshold or enlarging the target merely to pass does not
+  qualify the profile.
 - The comparison distinguishes acceptable results, suspected regressions, and invalid or
   inconclusive comparisons. Timing regressions are advisory; setup failures, incorrect
   workloads, failed or missing work, and incompatible environments return a nonzero exit code.

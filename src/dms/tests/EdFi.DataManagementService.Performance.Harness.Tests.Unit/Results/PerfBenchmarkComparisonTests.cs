@@ -703,8 +703,8 @@ public class Given_A_Sizing_Run
 
         result.ShouldBeValid();
         result.Sizing(ComparisonBuilder.Write).Status.Should().Be(PerfBenchmarkSizing.InBand);
-        result.Detection.Should().NotBeNull();
-        result.Detection!.Passed.Should().BeTrue();
+        // Sizing has its own block; the frozen detection rule judges Detection runs only.
+        result.Detection.Should().BeNull();
         result.QualificationEligible.Should().BeFalse();
         result.NotEligibleReasons.Should().Contain(reason => reason.Contains("diagnostic"));
     }
@@ -1235,7 +1235,7 @@ public class Given_An_Injected_Candidate
 
         result.ShouldBeValid();
         result.Labels.Should().Contain(PerfBenchmarkComparisonResult.DemonstrationLabel);
-        result.Detection.Should().NotBeNull();
+        result.Detection.Should().BeNull();
     }
 
     [Test]
@@ -1537,6 +1537,53 @@ public class Given_A_Different_Environment
 
         result.ShouldBeValid();
         result.Labels.Should().NotContain(PerfBenchmarkComparisonResult.UncalibratedLabel);
+    }
+
+    /// <summary>
+    /// The frozen fingerprint typed as <c>16</c> while the wrapper's ConvertTo-Json writes
+    /// <c>16.0</c>: System.Text.Json keeps each decimal's scale.
+    /// </summary>
+    [Test]
+    public void It_keeps_the_qualification_when_the_cpu_limit_differs_only_in_scale()
+    {
+        ComparisonBuilder builder = new();
+        builder.Profile = ComparisonProfiles.Frozen(
+            builder.Provider,
+            builder.Fingerprint() with
+            {
+                DatabaseCpuLimit = 16m,
+            }
+        );
+        builder.EditSides(side =>
+            side with
+            {
+                Environment = side.Environment with { DatabaseCpuLimit = 16.0m },
+            }
+        );
+
+        PerfBenchmarkComparisonResult result = builder.Compare();
+
+        result.ShouldBeValid();
+        result.Labels.Should().NotContain(PerfBenchmarkComparisonResult.UncalibratedLabel);
+    }
+
+    [Test]
+    public void It_lets_sides_agree_on_a_cpu_limit_that_differs_only_in_scale()
+    {
+        ComparisonBuilder builder = new();
+        builder.EditSides(side =>
+            side with
+            {
+                Environment = side.Environment with { DatabaseCpuLimit = 16.0m },
+            }
+        );
+        builder.EditSide(
+            1,
+            PerfBenchmarkSideResult.BaselineRole,
+            side => side with { Environment = side.Environment with { DatabaseCpuLimit = 16m } }
+        );
+
+        builder.Compare().ShouldBeValid();
     }
 
     [Test]
@@ -2098,7 +2145,11 @@ public class Given_An_Injected_Run
         decimal otherRatio = 1m
     )
     {
-        ComparisonBuilder builder = new() { Injection = ComparisonProfiles.FrozenInjection };
+        ComparisonBuilder builder = new()
+        {
+            Purpose = PerfBenchmarkComparison.Detection,
+            Injection = ComparisonProfiles.FrozenInjection,
+        };
         builder.CandidateRatios[ComparisonBuilder.Write] = [.. Enumerable.Repeat(demonstrationRatio, 5)];
         builder.CandidateRatios[ComparisonBuilder.DemonstrationRead] =
         [
@@ -2149,6 +2200,62 @@ public class Given_An_Injected_Run
 
         result.Detection!.Passed.Should().BeFalse();
         result.Detection.OtherFlaggedScenarios.Should().Equal(ComparisonBuilder.DeepLarge);
+    }
+}
+
+[TestFixture]
+public class Given_A_BoundaryProbe_Run
+{
+    private PerfBenchmarkComparisonResult _result = null!;
+
+    [SetUp]
+    public void Setup()
+    {
+        // The frozen factors scaled by threshold / target (0.10 / 0.20), as the procedure sizes
+        // a probe. Like the retained PostgreSQL probe, the read lands just above its threshold
+        // and is flagged, and the write lands on it and is not (the rule is strictly above).
+        ComparisonBuilder builder = new()
+        {
+            Purpose = PerfBenchmarkComparison.BoundaryProbe,
+            Injection = ComparisonProfiles.FrozenInjection.ToDictionary(
+                entry => entry.Key,
+                entry => entry.Value * 0.10m / 0.20m
+            ),
+        };
+        builder.CandidateRatios[ComparisonBuilder.Write] = [.. Enumerable.Repeat(1.10m, builder.Pairs)];
+        builder.CandidateRatios[ComparisonBuilder.DemonstrationRead] =
+        [
+            .. Enumerable.Repeat(1.11m, builder.Pairs),
+        ];
+        builder.Profile = ComparisonProfiles.FrozenFor(builder);
+        _result = builder.Compare();
+    }
+
+    [Test]
+    public void It_is_valid_and_labelled_demonstration()
+    {
+        _result.ShouldBeValid();
+        _result.Labels.Should().Contain(PerfBenchmarkComparisonResult.DemonstrationLabel);
+    }
+
+    [Test]
+    public void It_is_not_qualification_eligible()
+    {
+        _result.QualificationEligible.Should().BeFalse();
+        _result.NotEligibleReasons.Should().Contain("purpose BoundaryProbe is a diagnostic");
+    }
+
+    [Test]
+    public void It_reports_the_outcomes_in_the_scenario_table()
+    {
+        _result.Scenario(ComparisonBuilder.DemonstrationRead).Flagged.Should().BeTrue();
+        _result.Scenario(ComparisonBuilder.Write).Flagged.Should().BeFalse();
+    }
+
+    [Test]
+    public void It_carries_no_detection_verdict()
+    {
+        _result.Detection.Should().BeNull();
     }
 }
 

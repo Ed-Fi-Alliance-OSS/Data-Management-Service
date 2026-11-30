@@ -205,7 +205,6 @@ public class Given_The_Committed_Benchmark_Profile
         _profile.Detection.Tolerance.Should().Be(0.02m);
         _profile.Detection.Margin.Should().Be(0.05m);
         _profile.Detection.CapAboveTarget.Should().Be(0.05m);
-        _profile.Detection.RequiredRepeats.Should().Be(3);
     }
 
     [Test]
@@ -407,6 +406,17 @@ public class Given_A_Profile_With_An_Unknown_Member : ProfileDefectFixture
     protected override string ExpectedField => "maxConcurrency";
 
     protected override void Corrupt(JsonObject profile) => profile["workload"]!["maxConcurrency"] = 4;
+}
+
+/// <summary>
+/// Removed in 1.0.4: nothing read it, and the strict loader rejects it like any unknown member.
+/// </summary>
+[TestFixture]
+public class Given_A_Profile_Still_Carrying_Detection_RequiredRepeats : ProfileDefectFixture
+{
+    protected override string ExpectedField => "requiredRepeats";
+
+    protected override void Corrupt(JsonObject profile) => profile["detection"]!["requiredRepeats"] = 3;
 }
 
 [TestFixture]

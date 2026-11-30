@@ -127,7 +127,6 @@ public sealed record PerfBenchmarkDetectionRules(
     decimal Tolerance,
     decimal Margin,
     decimal CapAboveTarget,
-    int RequiredRepeats,
     IReadOnlyDictionary<string, IReadOnlyDictionary<string, decimal?>> InjectionFactors,
     IReadOnlyList<string> QualifiedProviders
 );
@@ -474,8 +473,6 @@ public static partial class PerfBenchmarkProfileLoader
                 "detection.tolerance, detection.margin and detection.capAboveTarget must not be negative."
             );
         }
-
-        RequireAtLeast("detection.requiredRepeats", detection.RequiredRepeats, 1, errors);
 
         // A demonstration threshold must leave the full margin under the band's lower edge,
         // so a threshold can never quietly rise to the declared target.

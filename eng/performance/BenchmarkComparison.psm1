@@ -11,9 +11,9 @@
     performance harness, each sampled by a host/Docker collector, then the comparison report.
 
 .DESCRIPTION
-    Every external effect goes through a small function (git, docker, dotnet, the overlay copy,
-    the collector, the clock, host facts and the host lock) so the orchestration can be tested
-    with Pester mocks. Those are the only Windows-only calls; the module imports anywhere.
+    Every external effect goes through a small function (git, docker, dotnet, the overlay
+    checkout, the collector, the clock, host facts and the host lock) so the orchestration can
+    be tested with Pester mocks. Those are the only Windows-only calls; the module imports anywhere.
 
     Invoke-BenchmarkComparison returns { ExitCode; InvocationDirectory }. InvocationDirectory is
     the directory setup created, or $null when setup failed before creating it. ExitCode:
@@ -84,13 +84,15 @@ function Invoke-BenchmarkDotnet {
 function Copy-HarnessOverlay {
     <#
     .SYNOPSIS
-        Replaces the harness directory of a worktree this invocation just created with the
-        source one. Nothing else ever reaches it: worktrees are never reused, so no local edit
-        can be lost. The target must sit inside the worktree.
+        Replaces the harness directory of a worktree this invocation just created with that
+        directory as the harness commit has it, checked out from the shared object store. Only
+        committed files reach the build: an ignored or local file in the source working tree
+        never does, and files the subject commit has there but the harness commit lacks go with
+        the removed target. Worktrees are never reused, so no local edit can be lost. The target
+        must sit inside the worktree.
     #>
-    param([Parameter(Mandatory)][string] $SourceRoot, [Parameter(Mandatory)][string] $Worktree)
+    param([Parameter(Mandatory)][string] $Worktree, [Parameter(Mandatory)][string] $Commit)
     $relative = $script:OverlayPrefix -replace '/', [IO.Path]::DirectorySeparatorChar
-    $source = Join-Path $SourceRoot $relative
     $worktreeRoot = (Resolve-Path -LiteralPath $Worktree).Path
     $target = Join-Path $worktreeRoot $relative
     if (-not $target.StartsWith($worktreeRoot + [IO.Path]::DirectorySeparatorChar)) {
@@ -99,9 +101,9 @@ function Copy-HarnessOverlay {
     if (Test-Path -LiteralPath $target) {
         Remove-Item -LiteralPath $target -Recurse -Force
     }
-    robocopy $source $target /E /XD bin obj /NFL /NDL /NJH /NJS | Out-Null
-    if ($LASTEXITCODE -ge 8) {
-        throw "Copying the harness overlay failed with robocopy exit code $LASTEXITCODE."
+    $checkout = Invoke-BenchmarkGit -Repository $worktreeRoot -ArgumentList @('checkout', $Commit, '--', $script:OverlayPrefix)
+    if ($checkout.ExitCode -ne 0) {
+        throw "Checking out the harness overlay from $Commit failed: $($checkout.Output -join ' ')"
     }
 }
 
@@ -137,6 +139,19 @@ function Open-BenchmarkHostLock {
     }
 }
 
+function Get-BenchmarkActivePowerScheme {
+    return (powercfg /getactivescheme) -join ' '
+}
+
+function Get-BenchmarkBattery {
+    return @(Get-CimInstance -ClassName Win32_Battery -ErrorAction SilentlyContinue)
+}
+
+function Get-BenchmarkProcess {
+    return @(Get-CimInstance -ClassName Win32_Process -ErrorAction SilentlyContinue |
+            Select-Object ProcessId, CommandLine)
+}
+
 function Get-BenchmarkHostFact {
     <#
     .SYNOPSIS
@@ -147,9 +162,9 @@ function Get-BenchmarkHostFact {
         [Parameter(Mandatory)][string] $OtherContainerName,
         [Parameter(Mandatory)][string[]] $StoragePath
     )
-    $plan = (powercfg /getactivescheme) -join ' '
+    $plan = Get-BenchmarkActivePowerScheme
     $powerPlan = if ($plan -match '\(([^)]+)\)') { $Matches[1] } else { $plan.Trim() }
-    $batteries = @(Get-CimInstance -ClassName Win32_Battery -ErrorAction SilentlyContinue)
+    $batteries = @(Get-BenchmarkBattery)
     # BatteryStatus 2: on AC power. A machine without a battery is on AC by definition.
     $acOnline = $batteries.Count -eq 0 -or @($batteries | Where-Object BatteryStatus -EQ 2).Count -gt 0
 
@@ -174,7 +189,7 @@ function Get-BenchmarkHostFact {
     $hostConfig = ((Invoke-BenchmarkDocker -ArgumentList @('inspect', $ContainerName, '--format', '{{json .HostConfig}}')).Output -join '') | ConvertFrom-Json
     $tmpfs = $hostConfig.PSObject.Properties['Tmpfs']?.Value
     $other = (Invoke-BenchmarkDocker -ArgumentList @('ps', '--filter', "name=^$OtherContainerName$", '--format', '{{.Names}}')).Output -join ''
-    $competing = @(Get-CimInstance -ClassName Win32_Process -ErrorAction SilentlyContinue |
+    $competing = @(Get-BenchmarkProcess |
             Where-Object { $_.ProcessId -ne $PID -and "$($_.CommandLine)" -match 'Performance\.Harness' }).Count -gt 0
 
     return [ordered]@{
@@ -930,8 +945,7 @@ function Initialize-BenchmarkComparison {
     param([Parameter(Mandatory)][hashtable] $Options)
     $o = $Options
     Assert-BenchmarkCleanSource -SourceRoot $o.SourceRoot
-    $loaded = Read-BenchmarkProfile -Path (Join-Path $o.SourceRoot $script:ProfilePath)
-    $benchmarkProfile = $loaded.Profile
+    $benchmarkProfile = (Read-BenchmarkProfile -Path (Join-Path $o.SourceRoot $script:ProfilePath)).Profile
 
     $baseline = Resolve-BenchmarkCommit -Repository $o.SourceRoot -Commit $o.BaselineCommit
     $candidate = Resolve-BenchmarkCommit -Repository $o.SourceRoot -Commit ($o.CandidateCommit ? $o.CandidateCommit : $o.BaselineCommit)
@@ -987,7 +1001,7 @@ function Initialize-BenchmarkComparison {
         if ($head -ne $commit) {
             throw "The worktree '$worktree' is at '$head', not $commit."
         }
-        Copy-HarnessOverlay -SourceRoot $o.SourceRoot -Worktree $worktree
+        Copy-HarnessOverlay -Worktree $worktree -Commit $harness
         Assert-BenchmarkCleanOverlay -Worktree $worktree
         $exitCode = Invoke-BenchmarkDotnet -LogPath (Join-Path $o.ResultsDirectory "build-$($commit.Substring(0, 12)).log") `
             -ArgumentList @('build', (Join-Path $worktree $script:HarnessProject), '-c', 'Release')
@@ -996,6 +1010,9 @@ function Initialize-BenchmarkComparison {
         }
         $worktrees[$commit] = $worktree
     }
+    # The hash of the bytes the sides load: a checkout can differ from the source's working
+    # tree (line endings) even when git status is clean, and the sides check this hash.
+    $profileSha256 = (Read-BenchmarkProfile -Path (Join-Path $worktrees[$baseline] $script:ProfilePath)).Sha256
 
     $container = $mssql ? $o.MssqlContainerName : $o.PostgresContainerName
     $identity = Resolve-BenchmarkContainerIdentity -ContainerName $container
@@ -1026,7 +1043,7 @@ function Initialize-BenchmarkComparison {
         baselineCommit  = $baseline
         candidateCommit = $candidate
         harnessCommit   = $harness
-        profileSha256   = $loaded.Sha256
+        profileSha256   = $profileSha256
         injection       = [ordered]@{}
         order           = @($order)
     }

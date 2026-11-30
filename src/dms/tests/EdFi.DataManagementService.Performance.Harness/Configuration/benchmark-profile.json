@@ -1,5 +1,5 @@
 {
-  "profileVersion": "1.0.3",
+  "profileVersion": "1.0.4",
   "workloadDefinitionVersion": "1.0.0",
   "supportedRange": {
     "floorCommit": "df7e23425beef2de46fa98b3b5b48578cb2d3692"
@@ -91,7 +91,6 @@
     "tolerance": 0.02,
     "margin": 0.05,
     "capAboveTarget": 0.05,
-    "requiredRepeats": 3,
     "injectionFactors": {
       "postgresql": {
         "student-put-collection-update": 0.20,

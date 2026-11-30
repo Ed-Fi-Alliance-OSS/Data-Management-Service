@@ -358,7 +358,8 @@ factors.
    - resolves both commits and applies the supported-range and purpose rules;
    - creates the invocation directory;
    - creates a fresh worktree per commit (never reused, so no local edit can be lost; each
-     run therefore builds the harness clean), overlays the harness exactly, and builds it in
+     run therefore builds the harness clean), checks the harness directory out from the
+     harness commit, so ignored or local files never reach the build, and builds it in
      Release;
    - checks the container's image digest and rewrites the connection-string endpoint;
    - writes `run-plan.json` with a new `runId`.
@@ -651,7 +652,7 @@ Detection is declared before any qualification run: a **+20%** client p50 increa
 Server measures that roughly 7.5 ms request too unevenly to demonstrate detection (see the
 qualification evidence). A test-only
 `IStartupFilter` injects it on candidate sides only, busy-waiting `factor × the request's own
-pipeline time` and counting the requests it affected. An injected run detects the declared
+pipeline time` and counting the requests it affected. A `Detection` run detects the declared
 slowdown only when all of these hold:
 
 - both demonstration scenarios are flagged;
@@ -709,8 +710,10 @@ runs); **1.0.2**, 2026-11-30, adds `detection.qualifiedProviders` (`postgresql` 
 Server reports carry the `unqualified` label, and removes `comparison.p95WarningsEnabled`
 (it was off; p95 stays descriptive); **1.0.3**, 2026-11-30, adds the GC mode to both
 fingerprints as `serverGc: false`, the value all 210 run manifests of the retained runs
-record. Neither 1.0.2 nor 1.0.3 changes a threshold, a factor or any other fingerprint value,
-so the runs below stand. It carries:
+record; **1.0.4**, 2026-11-30, removes `detection.requiredRepeats`, which nothing read (the
+three `Detection` runs are the procedure's rule, step 4). None of 1.0.2, 1.0.3 and 1.0.4
+changes a threshold, a factor or any other fingerprint value, so the runs below stand. It
+carries:
 
 | | PostgreSQL | SQL Server |
 | --- | --- | --- |
@@ -730,6 +733,10 @@ so the runs below stand. It carries:
 | `Detection` `20261128T012251Z` | passed: write +22.3%, deep/25 +19.2%, nothing else flagged |
 | `BoundaryProbe` `20261128T030336Z` | factors × 0.05 / 0.20: deep/25 +5.1% flagged, write +5.0% not flagged (the rule is strictly above the 5% threshold) |
 | Invalid, kept | `Repeatability` `20261127T165838Z` (a 3 s gap in the host samples); `Detection` `20261127T201908Z` (idle host CPU 48.9%, a background process) |
+
+The two retained `BoundaryProbe` reports (`20261128T030336Z`, `20261128T145723Z`) also print
+"Frozen detection rule: **failed**". That verdict does not apply to a probe, whose factors aim
+at the threshold rather than the target, and later reports omit it.
 
 SQL Server, profile 1.0.0: `Repeatability` `20261128T044506Z` was acceptable in every scenario
 (−2.5% to +1.2%) and qualification eligible. Both `Detection` runs failed the frozen rule on the

@@ -116,8 +116,10 @@ Describe 'Invoke-BenchmarkComparison' {
 
         Mock -ModuleName BenchmarkComparison Write-Host { }
         Mock -ModuleName BenchmarkComparison Open-BenchmarkHostLock { [IO.MemoryStream]::new() }
+        # The source profile hashes to 'a' * 64, a worktree's checked-out copy to 'b' * 64.
         Mock -ModuleName BenchmarkComparison Read-BenchmarkProfile {
-            [pscustomobject]@{ Profile = $script:BenchmarkProfile; Sha256 = 'a' * 64 }
+            $sha = $Path.StartsWith($script:SourceRoot) ? 'a' * 64 : 'b' * 64
+            [pscustomobject]@{ Profile = $script:BenchmarkProfile; Sha256 = $sha }
         }
         Mock -ModuleName BenchmarkComparison Get-BenchmarkUtcNow { $script:Clock }
         Mock -ModuleName BenchmarkComparison Wait-BenchmarkDelay { $script:Clock = $script:Clock.AddSeconds($Seconds) }
@@ -401,7 +403,14 @@ Describe 'Invoke-BenchmarkComparison' {
                 Should -Be @('1b1', '1c2', '2c1', '2b2', '3b1', '3c2')
             $plan.runId | Should -Match '^run-[0-9a-f]{32}$'
             $plan.harnessCommit | Should -Be $script:Harness
-            $plan.profileSha256 | Should -Be ('a' * 64)
+            # The hash of the bytes the sides load: the baseline worktree's checked-out profile.
+            $plan.profileSha256 | Should -Be ('b' * 64)
+            Should -Invoke -ModuleName BenchmarkComparison Read-BenchmarkProfile -ParameterFilter {
+                $Path -like "$script:WorktreeRoot*$($script:Reference.Substring(0, 12))*"
+            }
+            Should -Invoke -ModuleName BenchmarkComparison Copy-HarnessOverlay -Times 2 -Exactly -ParameterFilter {
+                $Commit -eq $script:Harness
+            }
 
             $sides = Get-SideCall
             @($sides | ForEach-Object { "$($_.Environment['PERF_BENCHMARK_PAIR'])$($_.Environment['PERF_BENCHMARK_ROLE'][0])" }) |
@@ -726,6 +735,135 @@ function Invoke-BenchmarkComparison {
         $log | Should -Exist
         Get-Content -Raw -LiteralPath $log | Should -Match 'Ran provider pgsql'
         Get-ChildItem -LiteralPath $script:EntryResults -Filter 'wrapper-*.log' | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Get-BenchmarkHostFact' {
+    # Every external effect is mocked; the parsing, the filters and the fallbacks run.
+    BeforeEach {
+        $script:PowerScheme = 'Power Scheme GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (Balanced)'
+        $script:Batteries = @()
+        $script:Processes = @()
+        $script:OtherRunning = $false
+        $script:HostConfigJson = '{"Memory":0,"NanoCpus":0,"CpuQuota":0,"CpuPeriod":0,"CpusetCpus":""}'
+        $script:VolumeInspectExit = 0
+
+        Mock -ModuleName BenchmarkComparison Get-BenchmarkActivePowerScheme { $script:PowerScheme }
+        Mock -ModuleName BenchmarkComparison Get-BenchmarkBattery { $script:Batteries }
+        Mock -ModuleName BenchmarkComparison Get-BenchmarkProcess { $script:Processes }
+        Mock -ModuleName BenchmarkComparison Invoke-BenchmarkDocker {
+            $answer = { param($ExitCode, $Output) [pscustomobject]@{ ExitCode = $ExitCode; Output = @($Output) } }
+            switch ($ArgumentList[0]) {
+                'info' { return & $answer 0 '16 16768901120' }
+                'version' { return & $answer 0 '29.0.0' }
+                'ps' { return & $answer 0 ($script:OtherRunning ? 'dms-mssql-integration-2025' : @()) }
+                'volume' { return & $answer $script:VolumeInspectExit ($script:VolumeInspectExit -eq 0 ? '{"Driver":"local","Options":null}' : @()) }
+                'inspect' {
+                    if ($ArgumentList[-1] -eq '{{json .Mounts}}') {
+                        return & $answer 0 '[{"Type":"volume","Name":"pgdata","Destination":"/var/lib/postgresql/data"}]'
+                    }
+                    return & $answer 0 $script:HostConfigJson
+                }
+            }
+            throw "Unexpected docker call: $ArgumentList"
+        }
+
+        function script:Get-TestHostFact {
+            InModuleScope BenchmarkComparison {
+                Get-BenchmarkHostFact -ContainerName 'dms-postgresql' -OtherContainerName 'dms-mssql-integration-2025' `
+                    -StoragePath @('/var/lib/postgresql/data')
+            }
+        }
+    }
+
+    It 'Given a quiet host, it parses powercfg and docker info and falls back to the VM memory' {
+        $facts = Get-TestHostFact
+
+        $facts.powerPlan | Should -Be 'Balanced'
+        $facts.acPowerOnline | Should -BeTrue
+        $facts.dockerVmCpus | Should -Be 16
+        $facts.dockerVmMemoryBytes | Should -Be 17179869184
+        $facts.databaseMemoryLimitBytes | Should -Be 17179869184
+        $facts.storageMountType | Should -Be 'volume'
+        $facts.competingHarnessProcess | Should -BeFalse
+        $facts.otherProviderContainerRunning | Should -BeFalse
+    }
+
+    It 'Given another process running the harness, it records a competing process' {
+        $script:Processes = @([pscustomobject]@{ ProcessId = $PID + 1; CommandLine = 'dotnet test EdFi.DataManagementService.Performance.Harness.csproj' })
+
+        (Get-TestHostFact).competingHarnessProcess | Should -BeTrue
+    }
+
+    It 'Given only this process mentions the harness, it records no competing process' {
+        $script:Processes = @([pscustomobject]@{ ProcessId = $PID; CommandLine = 'pwsh invoke-benchmark-comparison.ps1 Performance.Harness' })
+
+        (Get-TestHostFact).competingHarnessProcess | Should -BeFalse
+    }
+
+    It 'Given the other provider''s container running, it records it' {
+        $script:OtherRunning = $true
+
+        (Get-TestHostFact).otherProviderContainerRunning | Should -BeTrue
+    }
+
+    It 'Given batteries with status <Status>, AC power is <Expected>' -ForEach @(
+        @{ Status = @(2); Expected = $true }
+        @{ Status = @(1, 2); Expected = $true }
+        @{ Status = @(1); Expected = $false }
+    ) {
+        $script:Batteries = @($Status | ForEach-Object { [pscustomobject]@{ BatteryStatus = $_ } })
+
+        (Get-TestHostFact).acPowerOnline | Should -Be $Expected
+    }
+
+    It 'Given a container memory limit, it records that limit' {
+        $script:HostConfigJson = '{"Memory":6442450944,"NanoCpus":0,"CpuQuota":0,"CpuPeriod":0,"CpusetCpus":""}'
+
+        (Get-TestHostFact).databaseMemoryLimitBytes | Should -Be 6442450944
+    }
+
+    It 'Given a volume docker cannot inspect, the storage is custom-volume' {
+        $script:VolumeInspectExit = 1
+
+        (Get-TestHostFact).storageMountType | Should -Be 'custom-volume'
+    }
+}
+
+Describe 'Copy-HarnessOverlay' {
+    # Real git in TestDrive: a repository whose harness directory is committed beside an
+    # ignored file, and a worktree of it with a stale file in that directory.
+    BeforeAll {
+        function script:Invoke-TestGit {
+            param([string] $Repository, [Parameter(ValueFromRemainingArguments)][string[]] $Arguments)
+            $output = git -C $Repository -c user.name=test -c user.email=test@example.invalid -c core.autocrlf=false -c commit.gpgsign=false @Arguments 2>&1
+            if ($LASTEXITCODE -ne 0) { throw "git $Arguments failed: $output" }
+        }
+    }
+
+    It 'Given an ignored file in the source and a stale file in the worktree, only the committed files arrive' {
+        $prefix = 'src/dms/tests/EdFi.DataManagementService.Performance.Harness'
+        $source = Join-Path $TestDrive "overlay-source-$([guid]::NewGuid().ToString('N'))"
+        $harness = Join-Path $source $prefix
+        New-Item -ItemType Directory -Force -Path $harness | Out-Null
+        Invoke-TestGit $source init --quiet
+        Set-Content -LiteralPath (Join-Path $source '.gitignore') -Value '*.user'
+        Set-Content -LiteralPath (Join-Path $harness 'Committed.cs') -Value 'committed'
+        Invoke-TestGit $source add --all
+        Invoke-TestGit $source commit --quiet -m harness
+        $commit = (git -C $source rev-parse HEAD).Trim()
+        Set-Content -LiteralPath (Join-Path $harness 'X.csproj.user') -Value 'ignored'
+        $worktree = Join-Path $TestDrive "overlay-wt-$([guid]::NewGuid().ToString('N'))"
+        Invoke-TestGit $source worktree add --quiet --detach $worktree HEAD
+        Set-Content -LiteralPath (Join-Path $worktree "$prefix/Stale.cs") -Value 'stale'
+
+        InModuleScope BenchmarkComparison -Parameters @{ Worktree = $worktree; Commit = $commit } {
+            Copy-HarnessOverlay -Worktree $Worktree -Commit $Commit
+        }
+
+        Join-Path $worktree "$prefix/Committed.cs" | Should -Exist
+        Join-Path $worktree "$prefix/X.csproj.user" | Should -Not -Exist
+        Join-Path $worktree "$prefix/Stale.cs" | Should -Not -Exist
     }
 }
 
