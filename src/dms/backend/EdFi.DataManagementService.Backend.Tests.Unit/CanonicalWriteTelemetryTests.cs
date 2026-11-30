@@ -29,18 +29,19 @@ public class Given_CanonicalWriteTelemetry
         var telemetry = new CanonicalWriteTelemetry(meter, NullLogger.Instance);
         telemetry.IsCountCollectionEnabled.Should().BeFalse();
 
-        using var listener = new MeterListener();
-        listener.InstrumentPublished = (instrument, current) =>
+        using (var listener = new MeterListener())
         {
-            if (instrument.Meter == meter && instrument.Name == counterName)
+            listener.InstrumentPublished = (instrument, current) =>
             {
-                current.EnableMeasurementEvents(instrument);
-            }
-        };
-        listener.Start();
-        telemetry.IsCountCollectionEnabled.Should().BeTrue();
+                if (instrument.Meter == meter && instrument.Name == counterName)
+                {
+                    current.EnableMeasurementEvents(instrument);
+                }
+            };
+            listener.Start();
+            telemetry.IsCountCollectionEnabled.Should().BeTrue();
+        }
 
-        listener.Dispose();
         telemetry.IsCountCollectionEnabled.Should().BeFalse();
     }
 

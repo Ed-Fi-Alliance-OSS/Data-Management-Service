@@ -167,7 +167,7 @@ public class MssqlIdentityStampCascadeTests
             ),
             capability,
             new SqlClientPoolClearing(),
-            new CanonicalWriteTelemetry(NullLogger.Instance),
+            new CanonicalWriteTelemetry(NullLogger<CanonicalWriteTelemetry>.Instance),
             CancellationToken.None
         );
         await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync();

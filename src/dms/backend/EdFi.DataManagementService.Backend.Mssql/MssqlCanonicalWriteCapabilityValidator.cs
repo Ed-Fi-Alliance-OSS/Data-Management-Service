@@ -14,7 +14,7 @@ internal sealed class MssqlCanonicalWriteCapabilityValidator
 {
     private const string _stampRowsCapture = "SET @dmsCanonicalStampRows += ROWCOUNT_BIG();";
     private const string _historyRowsCapture = "SET @dmsCanonicalHistoryRows += ROWCOUNT_BIG();";
-    private const string _messageFormat = "DMS1017|1|%s|%I64d|%I64d";
+    private const string _messageFormat = CanonicalWriteObservationProtocol.MessagePrefix + "%s|%I64d|%I64d";
     private const string _messageGuard =
         "EXISTS(SELECT1FROM@STAMPED)OR(EXISTS(SELECT1FROMINSERTED)ANDNOTEXISTS(SELECT1FROMDELETED))";
 

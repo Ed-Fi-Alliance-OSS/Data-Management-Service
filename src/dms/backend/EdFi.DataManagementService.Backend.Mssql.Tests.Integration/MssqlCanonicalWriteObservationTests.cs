@@ -130,7 +130,7 @@ public class Given_Mssql_CanonicalWriteObservation
                 ),
                 new CanonicalWriteCapability(true, null),
                 new SqlClientPoolClearing(),
-                new CanonicalWriteTelemetry(NullLogger.Instance),
+                new CanonicalWriteTelemetry(NullLogger<CanonicalWriteTelemetry>.Instance),
                 CancellationToken.None
             );
 
@@ -201,7 +201,7 @@ public class Given_Mssql_CanonicalWriteObservation
             ),
             new CanonicalWriteCapability(true, null),
             poolClearing,
-            new CanonicalWriteTelemetry(NullLogger.Instance),
+            new CanonicalWriteTelemetry(NullLogger<CanonicalWriteTelemetry>.Instance),
             CancellationToken.None
         );
 

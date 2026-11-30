@@ -9,5 +9,6 @@ public static class CanonicalWriteObservationProtocol
 {
     public const int Version = 1;
     public const string SessionContextKey = "edfi.dms.canonical_write";
-    public const string MessagePrefix = "DMS1017|1|";
+    public const string MessageNamespace = "DMS1017|";
+    public const string MessagePrefix = MessageNamespace + "1|";
 }

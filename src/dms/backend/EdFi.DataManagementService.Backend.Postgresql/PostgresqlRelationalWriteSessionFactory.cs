@@ -50,40 +50,34 @@ internal sealed class PostgresqlRelationalWriteSessionFactory : IRelationalWrite
         _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
-    public async Task<IRelationalWriteSession> CreateAsync(CancellationToken cancellationToken = default)
-    {
-        var connection = await _openConnectionAsync(cancellationToken).ConfigureAwait(false);
+    public Task<IRelationalWriteSession> CreateAsync(CancellationToken cancellationToken = default) =>
+        CreateSessionAsync(null, cancellationToken);
 
-        try
-        {
-            var transaction = await connection
-                .BeginTransactionAsync(_isolationLevel, cancellationToken)
-                .ConfigureAwait(false);
-            return new RelationalWriteSession(connection, transaction);
-        }
-        catch
-        {
-            await connection.DisposeAsync().ConfigureAwait(false);
-            throw;
-        }
-    }
-
-    public async Task<IRelationalWriteSession> CreateAsync(
+    public Task<IRelationalWriteSession> CreateAsync(
         CanonicalWriteContext context,
         CancellationToken cancellationToken = default
     )
     {
         ArgumentNullException.ThrowIfNull(context);
+        return CreateSessionAsync(context, cancellationToken);
+    }
+
+    private async Task<IRelationalWriteSession> CreateSessionAsync(
+        CanonicalWriteContext? context,
+        CancellationToken cancellationToken
+    )
+    {
         DbConnection connection = await _openConnectionAsync(cancellationToken).ConfigureAwait(false);
-        var observer = _telemetry.IsCountCollectionEnabled
-            ? new PostgresqlCanonicalWriteCountObserver(context.MappingSet.Model)
-            : null;
-        var attempt = new CanonicalWriteAttempt(context, _telemetry, _timeProvider);
+        var observer =
+            context is not null && _telemetry.IsCountCollectionEnabled
+                ? new PostgresqlCanonicalWriteCountObserver(context.MappingSet.Model)
+                : null;
+        var attempt = context is null ? null : new CanonicalWriteAttempt(context, _telemetry, _timeProvider);
         RelationalWriteSession? session = null;
 
         try
         {
-            attempt.BeginStarting();
+            attempt?.BeginStarting();
             DbTransaction transaction = await connection
                 .BeginTransactionAsync(_isolationLevel, cancellationToken)
                 .ConfigureAwait(false);
@@ -101,7 +95,7 @@ internal sealed class PostgresqlRelationalWriteSessionFactory : IRelationalWrite
         }
         catch
         {
-            attempt.Complete(
+            attempt?.Complete(
                 session is null ? CanonicalWriteOutcome.BeginFailed : CanonicalWriteOutcome.CompletionFailed,
                 null
             );

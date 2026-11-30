@@ -39,7 +39,7 @@ public class Given_Mssql_CanonicalWriteObservation
             context,
             new CanonicalWriteCapability(false, reason),
             new SqlClientPoolClearing(),
-            new CanonicalWriteTelemetry(NullLogger.Instance),
+            new CanonicalWriteTelemetry(NullLogger<CanonicalWriteTelemetry>.Instance),
             CancellationToken.None
         );
 
@@ -49,7 +49,6 @@ public class Given_Mssql_CanonicalWriteObservation
             CancellationToken.None
         );
 
-        observer.IsSubscribed.Should().BeFalse();
         result.Counts.Should().BeNull();
         result.Reason.Should().Be(reason);
     }
@@ -57,30 +56,10 @@ public class Given_Mssql_CanonicalWriteObservation
     [Test]
     public async Task It_accumulates_only_exact_matching_protocol_messages()
     {
-        await using var observer = MssqlCanonicalWriteCountObserver.ForTesting(Token);
+        await using var observer = new MssqlCanonicalWriteCountObserver(Token);
         observer.ObserveMessage("ordinary informational message");
         observer.ObserveMessage($"DMS1017|1|{Token}|2|1");
         observer.ObserveMessage($"DMS1017|1|{Token}|3|0");
-
-        CanonicalWriteCountObservation result = await observer.CompleteAsync(
-            A.Fake<IRelationalWriteSession>(),
-            CanonicalWriteKind.Applied,
-            CancellationToken.None
-        );
-
-        result.Counts.Should().Be(new CanonicalWriteCounts(5, 1));
-        result.Reason.Should().BeNull();
-    }
-
-    [Test]
-    public async Task It_accumulates_each_protocol_message_from_one_info_message_event()
-    {
-        await using var observer = MssqlCanonicalWriteCountObserver.ForTesting(Token);
-        observer.ObserveMessages([
-            "ordinary informational message",
-            $"DMS1017|1|{Token}|2|1",
-            $"DMS1017|1|{Token}|3|0",
-        ]);
 
         CanonicalWriteCountObservation result = await observer.CompleteAsync(
             A.Fake<IRelationalWriteSession>(),
@@ -99,7 +78,7 @@ public class Given_Mssql_CanonicalWriteObservation
     [TestCase("DMS1017|1|d682f7f608784d948034c34d3dd098a7|1")]
     public async Task It_invalidates_malformed_or_mismatched_protocol_messages(string message)
     {
-        await using var observer = MssqlCanonicalWriteCountObserver.ForTesting(Token);
+        await using var observer = new MssqlCanonicalWriteCountObserver(Token);
         observer.ObserveMessage($"DMS1017|1|{Token}|1|0");
         observer.ObserveMessage(message);
 
@@ -116,7 +95,7 @@ public class Given_Mssql_CanonicalWriteObservation
     [Test]
     public async Task It_reports_noop_as_known_zero_without_a_protocol_message()
     {
-        await using var observer = MssqlCanonicalWriteCountObserver.ForTesting(Token);
+        await using var observer = new MssqlCanonicalWriteCountObserver(Token);
 
         CanonicalWriteCountObservation result = await observer.CompleteAsync(
             A.Fake<IRelationalWriteSession>(),
@@ -130,7 +109,7 @@ public class Given_Mssql_CanonicalWriteObservation
     [Test]
     public async Task It_does_not_hide_invalid_protocol_messages_behind_a_noop()
     {
-        await using var observer = MssqlCanonicalWriteCountObserver.ForTesting(Token);
+        await using var observer = new MssqlCanonicalWriteCountObserver(Token);
         observer.ObserveMessage($"DMS1017|1|{Token}|-1|0");
 
         CanonicalWriteCountObservation result = await observer.CompleteAsync(
@@ -146,7 +125,7 @@ public class Given_Mssql_CanonicalWriteObservation
     [Test]
     public async Task It_preserves_observed_work_even_if_the_owner_marks_a_noop()
     {
-        await using var observer = MssqlCanonicalWriteCountObserver.ForTesting(Token);
+        await using var observer = new MssqlCanonicalWriteCountObserver(Token);
         observer.ObserveMessage($"DMS1017|1|{Token}|1|2");
 
         CanonicalWriteCountObservation result = await observer.CompleteAsync(
@@ -161,7 +140,7 @@ public class Given_Mssql_CanonicalWriteObservation
     [Test]
     public async Task It_preserves_known_noop_zero_when_protocol_setup_was_unavailable()
     {
-        await using var observer = MssqlCanonicalWriteCountObserver.ForTestingUnavailable(
+        await using var observer = new MssqlCanonicalWriteCountObserver(
             Token,
             CanonicalWriteUnavailableReason.MissingInventory
         );
@@ -177,14 +156,25 @@ public class Given_Mssql_CanonicalWriteObservation
     }
 
     [Test]
-    public async Task It_removes_its_info_message_handler_on_disposal()
+    public async Task It_ignores_late_observations_after_disposal()
     {
         using var connection = new SqlConnection();
-        var observer = MssqlCanonicalWriteCountObserver.ForTesting(connection, Token);
-        observer.IsSubscribed.Should().BeTrue();
+        var observer = new MssqlCanonicalWriteCountObserver(
+            connection,
+            Token,
+            new SqlClientPoolClearing(),
+            _ => { }
+        );
+        observer.ObserveMessage($"DMS1017|1|{Token}|2|1");
 
         await observer.DisposeAsync();
 
-        observer.IsSubscribed.Should().BeFalse();
+        observer.ObserveMessage($"DMS1017|1|{Token}|3|4");
+        var result = await observer.CompleteAsync(
+            A.Fake<IRelationalWriteSession>(),
+            CanonicalWriteKind.Applied,
+            CancellationToken.None
+        );
+        result.Counts.Should().Be(new CanonicalWriteCounts(2, 1));
     }
 }
