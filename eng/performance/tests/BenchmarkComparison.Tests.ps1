@@ -827,12 +827,14 @@ Describe 'Get-BenchmarkStoragePath' {
         $call = $script:ExecCalls[0]
         $call.Password | Should -Be 'S3cret#1'
         $call.Arguments | Should -Not -Contain 'S3cret#1'
-        ($call.Arguments -join ' ') | Should -Match '^exec -e SQLCMDPASSWORD sql /opt/mssql-tools18/bin/sqlcmd .*-U bench .*sys\.master_files'
+        ($call.Arguments -join ' ') | Should -Match '^exec -e SQLCMDPASSWORD sql /opt/mssql-tools18/bin/sqlcmd .*-U bench .*-w 65535 .*sys\.master_files'
     }
 
     It 'Given <Name>, it throws' -ForEach @(
         @{ Name = 'a failed docker exec'; Result = [pscustomobject]@{ ExitCode = 1; Output = @('/pgwal') }; Connection = '' }
         @{ Name = 'no path in the output'; Result = [pscustomobject]@{ ExitCode = 0; Output = @('', 'Msg 18456') }; Connection = '' }
+        # sqlcmd's default 80-column wrapping: the first fragment alone would classify as the volume.
+        @{ Name = 'a path wrapped across lines'; Result = [pscustomobject]@{ ExitCode = 0; Output = @('/var/opt/mssql/data/master.mdf', '/var/opt/mssql/data/a_rather_long_directory_name_for_the_be', 'nchmark_database_files/probe.mdf') }; Connection = 'Server=x;User Id=sa;Password=p' }
         @{ Name = 'a SQL Server connection string without a SQL login'; Result = [pscustomobject]@{ ExitCode = 0; Output = @('/sqldata/') }; Connection = 'Server=x;Integrated Security=true' }
     ) {
         $script:ExecResult = $Result

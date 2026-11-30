@@ -446,8 +446,10 @@ function Get-BenchmarkStoragePath {
         sys.master_files and the default data and log paths new databases get (MSSQL_DATA_DIR,
         MSSQL_LOG_DIR or mssql.conf move them), read with the image's sqlcmd using the
         connection string's SQL login. The password reaches docker exec only through the
-        environment, never the command line. Throws when the paths cannot be read, so an
-        unknown layout never passes.
+        environment, never the command line, and the output width is set to sqlcmd's maximum so
+        no path wraps. Every non-blank output line must be an absolute path: anything else (an
+        error, a wrapped fragment) throws, as does a failed or empty read, so an unknown layout
+        never passes.
     #>
     param(
         [Parameter(Mandatory)][string] $ContainerName,
@@ -473,15 +475,16 @@ function Get-BenchmarkStoragePath {
         [Environment]::SetEnvironmentVariable('SQLCMDPASSWORD', $password)
         try {
             $result = Invoke-BenchmarkDocker -ArgumentList @('exec', '-e', 'SQLCMDPASSWORD', $ContainerName,
-                '/opt/mssql-tools18/bin/sqlcmd', '-C', '-S', 'localhost', '-U', $user, '-b', '-h', '-1', '-W', '-Q', $query)
+                '/opt/mssql-tools18/bin/sqlcmd', '-C', '-S', 'localhost', '-U', $user, '-b', '-h', '-1', '-W', '-w', '65535', '-Q', $query)
         }
         finally {
             [Environment]::SetEnvironmentVariable('SQLCMDPASSWORD', $saved)
         }
     }
-    $paths = @($result.Output | ForEach-Object { $_.Trim() } | Where-Object { $_.StartsWith('/') })
-    if ($result.ExitCode -ne 0 -or $paths.Count -eq 0) {
-        throw "Cannot read where '$ContainerName' stores its database files (docker exec exit code $($result.ExitCode)); the storage check needs every path."
+    $lines = @($result.Output | ForEach-Object { $_.Trim() } | Where-Object { $_ })
+    $paths = @($lines | Where-Object { $_.StartsWith('/') })
+    if ($result.ExitCode -ne 0 -or $paths.Count -eq 0 -or $paths.Count -ne $lines.Count) {
+        throw "Cannot read where '$ContainerName' stores its database files (docker exec exit code $($result.ExitCode)); the storage check needs every path, one absolute path per line."
     }
     return @($DataPath) + $paths
 }
