@@ -1,0 +1,856 @@
+// SPDX-License-Identifier: Apache-2.0
+// Licensed to the Ed-Fi Alliance under one or more agreements.
+// The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
+// See the LICENSE and NOTICES files in the project root for more information.
+
+using System.Collections.Immutable;
+using System.Text.Json.Nodes;
+using EdFi.DataManagementService.Backend.External;
+using EdFi.DataManagementService.Backend.External.Plans;
+using EdFi.DataManagementService.Backend.Profile;
+using EdFi.DataManagementService.Core.Profile;
+using FluentAssertions;
+using NUnit.Framework;
+using static EdFi.DataManagementService.Backend.Tests.Unit.Profile.ProfileTestDoubles;
+
+namespace EdFi.DataManagementService.Backend.Tests.Unit.Profile;
+
+/// <summary>
+/// A profiled update keeps the data a profile hides under a visible extension, whether the
+/// request sends the extension empty or omits it. The extension row is deleted only when
+/// nothing hidden is stored under it.
+/// </summary>
+public abstract class ProfileSeparateScopeHiddenDataRetentionTests
+{
+    private const long DocumentId = 345L;
+    private const string ExtensionScope = "$._ext.sample";
+
+    private protected RelationalWriteMergeResult Result { get; private set; } = null!;
+
+    private protected static object?[] RowValues(RelationalWriteMergedTableRow row) =>
+        [.. row.Values.Select(value => ((FlattenedWriteValue.Literal)value).Value)];
+
+    private protected RelationalWriteMergedTableState TableState(TableWritePlan tablePlan) =>
+        Result.TablesInDependencyOrder.Single(state =>
+            state.TableWritePlan.TableModel.Table.Equals(tablePlan.TableModel.Table)
+        );
+
+    private protected void Synthesize(
+        ResourceWritePlan plan,
+        JsonObject body,
+        FlattenedWriteSet flattened,
+        RelationalWriteCurrentState currentState,
+        ProfileAppliedWriteRequest request,
+        ProfileAppliedWriteContext context
+    ) =>
+        Result = UnwrapMergeResult(
+            BuildProfileSynthesizer()
+                .Synthesize(
+                    new RelationalWriteProfileMergeRequest(
+                        writePlan: plan,
+                        flattenedWriteSet: flattened,
+                        writableRequestBody: body,
+                        currentState: currentState,
+                        profileRequest: request,
+                        profileAppliedContext: context,
+                        resolvedReferences: EmptyResolvedReferenceSet()
+                    )
+                )
+        );
+
+    private protected static FlattenedWriteSet FlattenedWithoutExtension(ResourceWritePlan plan)
+    {
+        var rootPlan = plan.TablePlansInDependencyOrder[0];
+        return new FlattenedWriteSet(
+            new RootWriteRowBuffer(rootPlan, [new FlattenedWriteValue.Literal("Ada")], rootExtensionRows: [])
+        );
+    }
+
+    /// <summary>
+    /// The extension table holds only its DocumentId key, as Sample's StudentSectionAssociation
+    /// extension does, and its only member is a collection in its own table. Two collection
+    /// rows are stored.
+    /// </summary>
+    public abstract class Given_A_Key_Only_Extension_With_A_Stored_Collection
+        : ProfileSeparateScopeHiddenDataRetentionTests
+    {
+        private protected TableWritePlan ExtensionPlan { get; private set; } = null!;
+        private protected TableWritePlan ChildPlan { get; private set; } = null!;
+
+        protected void Run(bool requestSendsEmptyExtension, params string[] visibleIdentities)
+        {
+            var (plan, extensionPlan, childPlan) = RootExtensionChildCollectionTopologyBuilders.BuildPlan(
+                extensionHoldsOnlyItsKey: true
+            );
+            ExtensionPlan = extensionPlan;
+            ChildPlan = childPlan;
+
+            var body = new JsonObject { ["firstName"] = "Ada" };
+            FlattenedWriteSet flattened;
+            RequestScopeState extensionRequestScope;
+            if (requestSendsEmptyExtension)
+            {
+                // The writable request shaper removed the excluded collection and left an empty
+                // extension object.
+                body["_ext"] = new JsonObject { ["sample"] = new JsonObject() };
+                flattened = RootExtensionChildCollectionTopologyBuilders.BuildFlattenedWriteSet(
+                    plan,
+                    extensionPlan,
+                    rootLiteralsByBindingIndex: ["Ada"],
+                    extensionLiteralsByBindingIndex: [DocumentId],
+                    childCandidates: []
+                );
+                extensionRequestScope = RequestVisiblePresentScope(ExtensionScope);
+            }
+            else
+            {
+                flattened = FlattenedWithoutExtension(plan);
+                extensionRequestScope = RequestVisibleAbsentScope(ExtensionScope, creatable: false);
+            }
+
+            var request = CreateRequest(body, true, RequestVisiblePresentScope("$"), extensionRequestScope);
+            ImmutableArray<VisibleStoredCollectionRow> visibleStoredRows =
+            [
+                .. visibleIdentities.Select(StoredRow),
+            ];
+            var context = new ProfileAppliedWriteContext(
+                request,
+                new JsonObject(),
+                [StoredVisiblePresentScope("$"), StoredVisiblePresentScope(ExtensionScope)],
+                visibleStoredRows
+            );
+            var currentState = RootExtensionChildCollectionTopologyBuilders.BuildCurrentState(
+                plan,
+                rootRowValues: ["Ada"],
+                extensionRowValues: [DocumentId],
+                childRows:
+                [
+                    [901L, DocumentId, 0, "C1"],
+                    [902L, DocumentId, 1, "C2"],
+                ]
+            );
+
+            Synthesize(plan, body, flattened, currentState, request, context);
+        }
+
+        private static VisibleStoredCollectionRow StoredRow(string identity) =>
+            new(
+                new CollectionRowAddress(
+                    RootExtensionChildCollectionTopologyBuilders.ChildScope,
+                    new ScopeInstanceAddress(ExtensionScope, []),
+                    RootExtensionChildCollectionTopologyBuilders.Identity(identity)
+                ),
+                ImmutableArray<string>.Empty
+            );
+
+        protected void AssertTheExtensionRowIsKept()
+        {
+            var extension = TableState(ExtensionPlan);
+            extension.CurrentRows.Should().ContainSingle();
+            extension.MergedRows.Should().ContainSingle("deleting the row would delete the hidden rows");
+            RowValues(extension.MergedRows[0]).Should().Equal(DocumentId);
+        }
+
+        protected void AssertEveryCollectionRowIsKept()
+        {
+            var child = TableState(ChildPlan);
+            child.CurrentRows.Should().HaveCount(2);
+            child.MergedRows.Select(RowValues).Should().BeEquivalentTo(child.CurrentRows.Select(RowValues));
+        }
+    }
+
+    [TestFixture]
+    public class Given_A_Key_Only_Extension_Whose_Collection_Is_Hidden_And_A_Request_With_The_Extension_Empty
+        : Given_A_Key_Only_Extension_With_A_Stored_Collection
+    {
+        [SetUp]
+        public void Setup() => Run(requestSendsEmptyExtension: true);
+
+        [Test]
+        public void It_keeps_the_extension_row() => AssertTheExtensionRowIsKept();
+
+        [Test]
+        public void It_keeps_every_collection_row() => AssertEveryCollectionRowIsKept();
+    }
+
+    [TestFixture]
+    public class Given_A_Key_Only_Extension_Whose_Collection_Is_Hidden_And_A_Request_Without_The_Extension
+        : Given_A_Key_Only_Extension_With_A_Stored_Collection
+    {
+        [SetUp]
+        public void Setup() => Run(requestSendsEmptyExtension: false);
+
+        [Test]
+        public void It_keeps_the_extension_row() => AssertTheExtensionRowIsKept();
+
+        [Test]
+        public void It_keeps_every_collection_row() => AssertEveryCollectionRowIsKept();
+    }
+
+    [TestFixture]
+    public class Given_A_Key_Only_Extension_Whose_Collection_Is_Visible_And_A_Request_Without_The_Extension
+        : Given_A_Key_Only_Extension_With_A_Stored_Collection
+    {
+        [SetUp]
+        public void Setup() => Run(requestSendsEmptyExtension: false, "C1", "C2");
+
+        [Test]
+        public void It_deletes_the_extension_row()
+        {
+            var extension = TableState(ExtensionPlan);
+            extension.CurrentRows.Should().ContainSingle();
+            extension.MergedRows.Should().BeEmpty("nothing hidden is stored under the extension");
+        }
+    }
+
+    /// <summary>
+    /// The profile shows C1 and leaves out C2, as an item filter does. The request omits the
+    /// extension, so the kept extension merges its collection as an empty one.
+    /// </summary>
+    [TestFixture]
+    public class Given_A_Key_Only_Extension_With_One_Visible_And_One_Hidden_Collection_Row_And_A_Request_Without_The_Extension
+        : Given_A_Key_Only_Extension_With_A_Stored_Collection
+    {
+        [SetUp]
+        public void Setup() => Run(requestSendsEmptyExtension: false, "C1");
+
+        [Test]
+        public void It_keeps_the_extension_row() => AssertTheExtensionRowIsKept();
+
+        [Test]
+        public void It_deletes_the_visible_collection_row_and_keeps_the_hidden_one()
+        {
+            var child = TableState(ChildPlan);
+            child.CurrentRows.Select(row => RowValues(row)[3]).Should().BeEquivalentTo(["C1", "C2"]);
+            child.MergedRows.Select(row => RowValues(row)[3]).Should().Equal("C2");
+        }
+    }
+
+    /// <summary>
+    /// The extension holds a visible favoriteColor and a detail object the profile hides, as the
+    /// tpdm extension holds an excluded postSecondaryInstitutionReference. Both live on the
+    /// extension table. The request omits the extension.
+    /// </summary>
+    public abstract class Given_An_Extension_With_A_Hidden_Object_And_A_Request_Without_The_Extension
+        : ProfileSeparateScopeHiddenDataRetentionTests
+    {
+        private const string DetailScope = "$._ext.sample.detail";
+
+        private protected TableWritePlan ExtensionPlan { get; private set; } = null!;
+
+        protected void Run(string? storedDetailField)
+        {
+            var plan = BuildRootPlusRootExtensionPlanWithInlinedDescendantScope();
+            ExtensionPlan = plan.TablePlansInDependencyOrder[1];
+
+            var body = new JsonObject { ["firstName"] = "Ada" };
+            var request = CreateRequest(
+                body,
+                true,
+                RequestVisiblePresentScope("$"),
+                RequestVisibleAbsentScope(ExtensionScope, creatable: false),
+                RequestHiddenScope(DetailScope)
+            );
+            var context = CreateContext(
+                request,
+                new JsonObject(),
+                StoredVisiblePresentScope("$"),
+                StoredVisiblePresentScope(ExtensionScope),
+                new StoredScopeState(
+                    new ScopeInstanceAddress(DetailScope, []),
+                    ProfileVisibilityKind.Hidden,
+                    ["someField"]
+                )
+            );
+            var currentState = BuildCurrentStateWithRootAndExtensionRow(
+                plan,
+                rootRowValues: ["Ada"],
+                extensionRowValues: [DocumentId, "Blue", storedDetailField]
+            );
+
+            Synthesize(plan, body, FlattenedWithoutExtension(plan), currentState, request, context);
+        }
+    }
+
+    [TestFixture]
+    public class Given_A_Stored_Value_In_The_Hidden_Object
+        : Given_An_Extension_With_A_Hidden_Object_And_A_Request_Without_The_Extension
+    {
+        [SetUp]
+        public void Setup() => Run(storedDetailField: "Kept");
+
+        [Test]
+        public void It_keeps_the_extension_row_with_the_visible_member_cleared_and_the_hidden_one_kept()
+        {
+            var extension = TableState(ExtensionPlan);
+            extension.CurrentRows.Should().ContainSingle();
+            extension.MergedRows.Should().ContainSingle();
+            RowValues(extension.MergedRows[0]).Should().Equal(DocumentId, null, "Kept");
+        }
+    }
+
+    [TestFixture]
+    public class Given_No_Stored_Value_In_The_Hidden_Object
+        : Given_An_Extension_With_A_Hidden_Object_And_A_Request_Without_The_Extension
+    {
+        [SetUp]
+        public void Setup() => Run(storedDetailField: null);
+
+        [Test]
+        public void It_deletes_the_extension_row()
+        {
+            var extension = TableState(ExtensionPlan);
+            extension.CurrentRows.Should().ContainSingle();
+            extension.MergedRows.Should().BeEmpty("nothing hidden is stored on the row");
+        }
+    }
+
+    /// <summary>
+    /// The extension's own rule hides hiddenScalar and shows visibleScalar. The request omits
+    /// the extension.
+    /// </summary>
+    [TestFixture]
+    public class Given_An_Extension_With_A_Hidden_Member_And_A_Request_Without_The_Extension
+        : ProfileSeparateScopeHiddenDataRetentionTests
+    {
+        private TableWritePlan _extensionPlan = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            var plan = BuildRootPlusRootExtensionPlan(
+                ExtensionScope,
+                "sample",
+                new RootExtensionBindingSpec(
+                    "VisibleScalar",
+                    RootExtensionBindingKind.Scalar,
+                    RelativePath: "$._ext.sample.visibleScalar"
+                ),
+                new RootExtensionBindingSpec(
+                    "HiddenScalar",
+                    RootExtensionBindingKind.Scalar,
+                    RelativePath: "$._ext.sample.hiddenScalar"
+                )
+            );
+            _extensionPlan = plan.TablePlansInDependencyOrder[1];
+
+            var body = new JsonObject { ["firstName"] = "Ada" };
+            var request = CreateRequest(
+                body,
+                true,
+                RequestVisiblePresentScope("$"),
+                RequestVisibleAbsentScope(ExtensionScope, creatable: false)
+            );
+            var context = CreateContext(
+                request,
+                new JsonObject(),
+                StoredVisiblePresentScope("$"),
+                StoredVisiblePresentScope(ExtensionScope, "hiddenScalar")
+            );
+            var currentState = BuildCurrentStateWithRootAndExtensionRow(
+                plan,
+                rootRowValues: ["Ada"],
+                extensionRowValues: [DocumentId, "Visible", "Hidden"]
+            );
+
+            Synthesize(plan, body, FlattenedWithoutExtension(plan), currentState, request, context);
+        }
+
+        [Test]
+        public void It_keeps_the_extension_row_with_the_visible_member_cleared_and_the_hidden_one_kept()
+        {
+            var extension = TableState(_extensionPlan);
+            extension.CurrentRows.Should().ContainSingle();
+            extension.MergedRows.Should().ContainSingle();
+            RowValues(extension.MergedRows[0]).Should().Equal(DocumentId, null, "Hidden");
+        }
+    }
+
+    /// <summary>
+    /// Two collection items, A and B, each have a stored aligned extension row with two child
+    /// rows. Every child row under A is visible; under B the profile leaves out B2.
+    /// </summary>
+    [TestFixture]
+    public class Given_Two_Aligned_Extension_Rows_Where_Only_One_Holds_A_Hidden_Child_Row
+        : ProfileSeparateScopeHiddenDataRetentionTests
+    {
+        private const long ParentAItemId = 100L;
+        private const long ParentBItemId = 200L;
+
+        private ProfileCollectionWalker _walker = null!;
+        private TableWritePlan _alignedPlan = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            var (plan, parentsPlan, alignedPlan, alignedChildrenPlan) =
+                AlignedExtensionScopeWithChildrenTopologyBuilders.BuildPlan();
+            _alignedPlan = alignedPlan;
+            var rootPlan = plan.TablePlansInDependencyOrder[0];
+
+            var body = new JsonObject
+            {
+                ["parents"] = new JsonArray(
+                    new JsonObject { ["identityField0"] = "A" },
+                    new JsonObject { ["identityField0"] = "B" }
+                ),
+            };
+            var request = AlignedExtensionScopeTopologyBuilders.BuildRequest(
+                body,
+                [
+                    NestedTopologyBuilders.BuildParentRequestItem("A", arrayIndex: 0),
+                    NestedTopologyBuilders.BuildParentRequestItem("B", arrayIndex: 1),
+                ],
+                [
+                    AlignedExtensionScopeTopologyBuilders.BuildRequestScopeState(
+                        "A",
+                        ProfileVisibilityKind.VisibleAbsent,
+                        creatable: false
+                    ),
+                    AlignedExtensionScopeTopologyBuilders.BuildRequestScopeState(
+                        "B",
+                        ProfileVisibilityKind.VisibleAbsent,
+                        creatable: false
+                    ),
+                ]
+            );
+            var context = AlignedExtensionScopeTopologyBuilders.BuildContext(
+                request,
+                [
+                    NestedTopologyBuilders.BuildParentStoredRow("A"),
+                    NestedTopologyBuilders.BuildParentStoredRow("B"),
+                    AlignedExtensionScopeWithChildrenTopologyBuilders.BuildAlignedChildStoredRow("A", "A1"),
+                    AlignedExtensionScopeWithChildrenTopologyBuilders.BuildAlignedChildStoredRow("A", "A2"),
+                    AlignedExtensionScopeWithChildrenTopologyBuilders.BuildAlignedChildStoredRow("B", "B1"),
+                ],
+                [
+                    AlignedExtensionScopeTopologyBuilders.BuildStoredScopeState(
+                        "A",
+                        ProfileVisibilityKind.VisiblePresent
+                    ),
+                    AlignedExtensionScopeTopologyBuilders.BuildStoredScopeState(
+                        "B",
+                        ProfileVisibilityKind.VisiblePresent
+                    ),
+                ]
+            );
+            var currentState = AlignedExtensionScopeWithChildrenTopologyBuilders.BuildCurrentState(
+                rootPlan,
+                parentsPlan,
+                alignedPlan,
+                alignedChildrenPlan,
+                DocumentId,
+                parentRows:
+                [
+                    [ParentAItemId, DocumentId, 1, "A"],
+                    [ParentBItemId, DocumentId, 2, "B"],
+                ],
+                alignedRows:
+                [
+                    [ParentAItemId, "Red"],
+                    [ParentBItemId, "Yellow"],
+                ],
+                alignedChildRows:
+                [
+                    [1001L, ParentAItemId, 1, "A1"],
+                    [1002L, ParentAItemId, 2, "A2"],
+                    [2001L, ParentBItemId, 1, "B1"],
+                    [2002L, ParentBItemId, 2, "B2"],
+                ]
+            );
+            var mergeRequest = new RelationalWriteProfileMergeRequest(
+                writePlan: plan,
+                flattenedWriteSet: NestedTopologyBuilders.BuildFlattenedWriteSet(
+                    rootPlan,
+                    [
+                        NestedTopologyBuilders.BuildParentCandidate(parentsPlan, "A", 0),
+                        NestedTopologyBuilders.BuildParentCandidate(parentsPlan, "B", 1),
+                    ]
+                ),
+                writableRequestBody: body,
+                currentState: currentState,
+                profileRequest: request,
+                profileAppliedContext: context,
+                resolvedReferences: EmptyResolvedReferenceSet()
+            );
+
+            _walker = new ProfileCollectionWalker(
+                mergeRequest,
+                EmptyResolvedReferenceLookups(plan),
+                plan.TablePlansInDependencyOrder.ToDictionary(
+                    tablePlan => tablePlan.TableModel.Table,
+                    tablePlan => new ProfileTableStateBuilder(tablePlan)
+                )
+            );
+        }
+
+        private bool HasHiddenChildRows(string parentIdentity, long parentItemId, string favoriteColor)
+        {
+            FlattenedWriteValue[] values =
+            [
+                new FlattenedWriteValue.Literal(parentItemId),
+                new FlattenedWriteValue.Literal(favoriteColor),
+            ];
+            return _walker.HasHiddenChildCollectionRows(
+                _alignedPlan,
+                AlignedExtensionScopeTopologyBuilders.AlignedScopeAddress(parentIdentity),
+                new CurrentSeparateScopeRowProjection(
+                    new RelationalWriteMergedTableRow(values, values),
+                    new Dictionary<DbColumnName, object?>()
+                )
+            );
+        }
+
+        [Test]
+        public void It_finds_no_hidden_child_row_under_the_item_whose_child_rows_are_all_visible() =>
+            HasHiddenChildRows("A", ParentAItemId, "Red").Should().BeFalse();
+
+        [Test]
+        public void It_finds_the_hidden_child_row_under_the_item_that_holds_it() =>
+            HasHiddenChildRows("B", ParentBItemId, "Yellow").Should().BeTrue();
+    }
+
+    /// <summary>
+    /// Runs the whole profiled merge over two collection items whose aligned extension the
+    /// request omits. Under A every child row is visible; under B the profile leaves out B2.
+    /// </summary>
+    [TestFixture]
+    public class Given_Two_Aligned_Extensions_Omitted_From_The_Request_Where_Only_One_Holds_A_Hidden_Child_Row
+        : ProfileSeparateScopeHiddenDataRetentionTests
+    {
+        private const long ParentAItemId = 100L;
+        private const long ParentBItemId = 200L;
+
+        private TableWritePlan _alignedPlan = null!;
+        private TableWritePlan _alignedChildrenPlan = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            var (plan, parentsPlan, alignedPlan, alignedChildrenPlan) =
+                AlignedExtensionScopeWithChildrenTopologyBuilders.BuildPlan();
+            _alignedPlan = alignedPlan;
+            _alignedChildrenPlan = alignedChildrenPlan;
+            var rootPlan = plan.TablePlansInDependencyOrder[0];
+
+            var body = new JsonObject
+            {
+                ["parents"] = new JsonArray(
+                    new JsonObject { ["identityField0"] = "A" },
+                    new JsonObject { ["identityField0"] = "B" }
+                ),
+            };
+            var request = AlignedExtensionScopeTopologyBuilders.BuildRequest(
+                body,
+                [
+                    NestedTopologyBuilders.BuildParentRequestItem("A", arrayIndex: 0),
+                    NestedTopologyBuilders.BuildParentRequestItem("B", arrayIndex: 1),
+                ],
+                [
+                    AlignedExtensionScopeTopologyBuilders.BuildRequestScopeState(
+                        "A",
+                        ProfileVisibilityKind.VisibleAbsent,
+                        creatable: false
+                    ),
+                    AlignedExtensionScopeTopologyBuilders.BuildRequestScopeState(
+                        "B",
+                        ProfileVisibilityKind.VisibleAbsent,
+                        creatable: false
+                    ),
+                ]
+            );
+            var context = AlignedExtensionScopeTopologyBuilders.BuildContext(
+                request,
+                [
+                    NestedTopologyBuilders.BuildParentStoredRow("A"),
+                    NestedTopologyBuilders.BuildParentStoredRow("B"),
+                    AlignedExtensionScopeWithChildrenTopologyBuilders.BuildAlignedChildStoredRow("A", "A1"),
+                    AlignedExtensionScopeWithChildrenTopologyBuilders.BuildAlignedChildStoredRow("A", "A2"),
+                    AlignedExtensionScopeWithChildrenTopologyBuilders.BuildAlignedChildStoredRow("B", "B1"),
+                ],
+                [
+                    AlignedExtensionScopeTopologyBuilders.BuildStoredScopeState(
+                        "A",
+                        ProfileVisibilityKind.VisiblePresent
+                    ),
+                    AlignedExtensionScopeTopologyBuilders.BuildStoredScopeState(
+                        "B",
+                        ProfileVisibilityKind.VisiblePresent
+                    ),
+                ]
+            );
+            var currentState = AlignedExtensionScopeWithChildrenTopologyBuilders.BuildCurrentState(
+                rootPlan,
+                parentsPlan,
+                alignedPlan,
+                alignedChildrenPlan,
+                DocumentId,
+                parentRows:
+                [
+                    [ParentAItemId, DocumentId, 0, "A"],
+                    [ParentBItemId, DocumentId, 1, "B"],
+                ],
+                alignedRows:
+                [
+                    [ParentAItemId, "Red"],
+                    [ParentBItemId, "Yellow"],
+                ],
+                alignedChildRows:
+                [
+                    [1001L, ParentAItemId, 0, "A1"],
+                    [1002L, ParentAItemId, 1, "A2"],
+                    [2001L, ParentBItemId, 0, "B1"],
+                    [2002L, ParentBItemId, 1, "B2"],
+                ]
+            );
+            var flattened = NestedTopologyBuilders.BuildFlattenedWriteSet(
+                rootPlan,
+                [
+                    NestedTopologyBuilders.BuildParentCandidate(parentsPlan, "A", 0),
+                    NestedTopologyBuilders.BuildParentCandidate(parentsPlan, "B", 1),
+                ]
+            );
+
+            Synthesize(plan, body, flattened, currentState, request, context);
+        }
+
+        [Test]
+        public void It_deletes_the_aligned_row_without_hidden_data_and_clears_the_other()
+        {
+            var aligned = TableState(_alignedPlan);
+            aligned.CurrentRows.Should().HaveCount(2);
+            aligned
+                .MergedRows.Select(RowValues)
+                .Should()
+                .BeEquivalentTo(new object?[][] { [ParentBItemId, null] });
+        }
+
+        [Test]
+        public void It_keeps_only_the_hidden_child_row_under_the_kept_aligned_row()
+        {
+            var children = TableState(_alignedChildrenPlan);
+            children.MergedRows.Select(row => RowValues(row)[3]).Should().Equal("B2");
+        }
+    }
+
+    /// <summary>
+    /// The extension unifies a hidden memberB and a visible memberA into one canonical column.
+    /// As in production plans, the members are alias columns without bindings, so their values
+    /// live only in the canonical and presence columns. The request omits the extension.
+    /// </summary>
+    public abstract class Given_An_Extension_With_Key_Unified_Members_And_A_Request_Without_The_Extension
+        : ProfileSeparateScopeHiddenDataRetentionTests
+    {
+        private protected TableWritePlan ExtensionPlan { get; private set; } = null!;
+        protected int CanonicalIndex { get; private set; }
+        protected int HiddenPresenceIndex { get; private set; }
+
+        /// <param name="extensionRowValues">
+        /// Stored values in column order: DocumentId, canonical, memberB alias, memberB presence,
+        /// memberA alias.
+        /// </param>
+        protected void Run(object?[] extensionRowValues)
+        {
+            var (keyUnifiedPlan, canonicalIndex, presenceIndices) =
+                BuildRootPlusRootExtensionPlanWithKeyUnification([
+                    new KeyUnificationMemberSpec(
+                        "$.memberB",
+                        KeyUnificationMemberSourceKind.Scalar,
+                        PresenceSynthetic: true
+                    ),
+                    new KeyUnificationMemberSpec(
+                        "$.memberA",
+                        KeyUnificationMemberSourceKind.Scalar,
+                        PresenceSynthetic: false
+                    ),
+                ]);
+            CanonicalIndex = canonicalIndex;
+            HiddenPresenceIndex = presenceIndices["$.memberB"];
+
+            // Bindings: DocumentId, canonical, memberB presence, memberB value, memberA value.
+            // Dropping the two member value bindings leaves the indices of the other three
+            // unchanged, because memberA, listed last, has no synthetic presence binding.
+            var doubleExtensionPlan = keyUnifiedPlan.TablePlansInDependencyOrder[1];
+            ExtensionPlan = doubleExtensionPlan with
+            {
+                ColumnBindings =
+                [
+                    .. doubleExtensionPlan.ColumnBindings.Where(binding =>
+                        binding.Source is not WriteValueSource.Scalar
+                    ),
+                ],
+            };
+            var plan = new ResourceWritePlan(
+                keyUnifiedPlan.Model,
+                [keyUnifiedPlan.TablePlansInDependencyOrder[0], ExtensionPlan]
+            );
+
+            var body = new JsonObject { ["firstName"] = "Ada" };
+            var request = CreateRequest(
+                body,
+                true,
+                RequestVisiblePresentScope("$"),
+                RequestVisibleAbsentScope(ExtensionScope, creatable: false)
+            );
+            var context = CreateContext(
+                request,
+                new JsonObject(),
+                StoredVisiblePresentScope("$"),
+                StoredVisiblePresentScope(ExtensionScope, "memberB")
+            );
+            var currentState = BuildCurrentStateWithRootAndExtensionRow(
+                plan,
+                rootRowValues: ["Ada"],
+                extensionRowValues: extensionRowValues
+            );
+
+            Synthesize(plan, body, FlattenedWithoutExtension(plan), currentState, request, context);
+        }
+    }
+
+    [TestFixture]
+    public class Given_The_Hidden_Key_Unified_Member_Is_Stored
+        : Given_An_Extension_With_Key_Unified_Members_And_A_Request_Without_The_Extension
+    {
+        [SetUp]
+        public void Setup() => Run([DocumentId, 7, 7, true, null]);
+
+        [Test]
+        public void It_keeps_the_extension_row_with_the_hidden_member_value()
+        {
+            var extension = TableState(ExtensionPlan);
+            extension.CurrentRows.Should().ContainSingle();
+            extension.MergedRows.Should().ContainSingle("the canonical column still holds memberB");
+            var merged = RowValues(extension.MergedRows[0]);
+            merged[CanonicalIndex].Should().Be(7);
+            merged[HiddenPresenceIndex].Should().Be(true);
+        }
+    }
+
+    [TestFixture]
+    public class Given_Only_The_Visible_Key_Unified_Member_Is_Stored
+        : Given_An_Extension_With_Key_Unified_Members_And_A_Request_Without_The_Extension
+    {
+        [SetUp]
+        public void Setup() => Run([DocumentId, 7, 7, null, 7]);
+
+        [Test]
+        public void It_deletes_the_extension_row()
+        {
+            var extension = TableState(ExtensionPlan);
+            extension.CurrentRows.Should().ContainSingle();
+            extension.MergedRows.Should().BeEmpty("the canonical column holds only the visible memberA");
+        }
+    }
+
+    /// <summary>
+    /// The extension holds a visible favoriteColor and a detail object whose only member is an
+    /// items collection in its own table. Two items are stored, and the request omits the
+    /// extension. Core keys the items by the detail object's address.
+    /// </summary>
+    public abstract class Given_An_Extension_With_An_Object_That_Holds_Only_A_Collection_And_A_Request_Without_The_Extension
+        : ProfileSeparateScopeHiddenDataRetentionTests
+    {
+        private const string DetailScope = "$._ext.sample.detail";
+        private const string ItemsScope = "$._ext.sample.detail.items[*]";
+
+        private protected TableWritePlan ExtensionPlan { get; private set; } = null!;
+        private protected TableWritePlan ItemsPlan { get; private set; } = null!;
+
+        protected void Run(bool detailIsHidden)
+        {
+            var (plan, extensionPlan, itemsPlan) = RootExtensionChildCollectionTopologyBuilders.BuildPlan(
+                childScope: ItemsScope
+            );
+            ExtensionPlan = extensionPlan;
+            ItemsPlan = itemsPlan;
+
+            var body = new JsonObject { ["firstName"] = "Ada" };
+            var request = CreateRequest(
+                body,
+                true,
+                RequestVisiblePresentScope("$"),
+                RequestVisibleAbsentScope(ExtensionScope, creatable: false),
+                detailIsHidden
+                    ? RequestHiddenScope(DetailScope)
+                    : RequestVisibleAbsentScope(DetailScope, creatable: false)
+            );
+            ImmutableArray<VisibleStoredCollectionRow> visibleStoredItems = detailIsHidden
+                ? []
+                : [StoredItem("I1"), StoredItem("I2")];
+            var context = new ProfileAppliedWriteContext(
+                request,
+                new JsonObject(),
+                [
+                    StoredVisiblePresentScope("$"),
+                    StoredVisiblePresentScope(ExtensionScope),
+                    detailIsHidden ? StoredHiddenScope(DetailScope) : StoredVisiblePresentScope(DetailScope),
+                ],
+                visibleStoredItems
+            );
+            var currentState = RootExtensionChildCollectionTopologyBuilders.BuildCurrentState(
+                plan,
+                rootRowValues: ["Ada"],
+                extensionRowValues: [DocumentId, "Blue"],
+                childRows:
+                [
+                    [901L, DocumentId, 0, "I1"],
+                    [902L, DocumentId, 1, "I2"],
+                ]
+            );
+
+            Synthesize(plan, body, FlattenedWithoutExtension(plan), currentState, request, context);
+        }
+
+        private static VisibleStoredCollectionRow StoredItem(string identity) =>
+            new(
+                new CollectionRowAddress(
+                    ItemsScope,
+                    new ScopeInstanceAddress(DetailScope, []),
+                    RootExtensionChildCollectionTopologyBuilders.Identity(identity)
+                ),
+                ImmutableArray<string>.Empty
+            );
+    }
+
+    [TestFixture]
+    public class Given_The_Profile_Hides_The_Object
+        : Given_An_Extension_With_An_Object_That_Holds_Only_A_Collection_And_A_Request_Without_The_Extension
+    {
+        [SetUp]
+        public void Setup() => Run(detailIsHidden: true);
+
+        [Test]
+        public void It_keeps_the_extension_row_with_the_visible_member_cleared()
+        {
+            var extension = TableState(ExtensionPlan);
+            extension.CurrentRows.Should().ContainSingle();
+            extension.MergedRows.Should().ContainSingle();
+            RowValues(extension.MergedRows[0]).Should().Equal(DocumentId, null);
+        }
+
+        [Test]
+        public void It_keeps_every_item()
+        {
+            var items = TableState(ItemsPlan);
+            items.CurrentRows.Should().HaveCount(2);
+            items.MergedRows.Select(RowValues).Should().BeEquivalentTo(items.CurrentRows.Select(RowValues));
+        }
+    }
+
+    [TestFixture]
+    public class Given_The_Profile_Shows_The_Object
+        : Given_An_Extension_With_An_Object_That_Holds_Only_A_Collection_And_A_Request_Without_The_Extension
+    {
+        [SetUp]
+        public void Setup() => Run(detailIsHidden: false);
+
+        [Test]
+        public void It_deletes_the_extension_row()
+        {
+            var extension = TableState(ExtensionPlan);
+            extension.CurrentRows.Should().ContainSingle();
+            extension.MergedRows.Should().BeEmpty("every stored item is visible");
+        }
+    }
+}

@@ -26,14 +26,19 @@ internal enum ProfileSeparateTableMergeOutcome
     /// <summary>
     /// Request-side visible-present with a matched stored visible row. Synthesizer
     /// should emit both a current row and a merged row (update semantics in the
-    /// persister).
+    /// persister). The synthesizer also reports this outcome when it keeps a row the
+    /// decider marked <see cref="Delete"/>, as described there.
     /// </summary>
     Update,
 
     /// <summary>
-    /// Request-side omits the scope (visible-absent/hidden) while the stored side
-    /// has a matched visible row. Synthesizer should emit the current row without
-    /// a merged row (delete semantics in the persister: current + no merged = delete).
+    /// Request-side omits the scope (visible-absent) while the stored side has a
+    /// matched visible row. Synthesizer should emit the current row without a merged
+    /// row (delete semantics in the persister: current + no merged = delete), unless
+    /// hidden data is stored under the row: a hidden member with a stored value, whether
+    /// held by its own binding or by a key-unification canonical column, or a hidden row
+    /// in a child collection. The synthesizer then keeps the row, clears its visible
+    /// bindings, and reports <see cref="Update"/>.
     /// </summary>
     Delete,
 

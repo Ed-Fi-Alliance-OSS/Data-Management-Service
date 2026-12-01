@@ -1033,7 +1033,10 @@ the extension:
   resource non-creatable; a POST that creates the resource stores no data for
   it. A visible extension is different: a write that adds an embedded object
   or collection item inside it still checks that object or item's
-  creatability.
+  creatability. A PUT or a POST that updates and omits a visible extension
+  clears the members the profile shows and keeps the ones it hides, such as an
+  excluded object or the items of an excluded collection; the stored extension
+  is removed only when it holds nothing hidden.
 - An extension the `ExcludeOnly` parent does not list is included with all its
   members.
 - Under an `IncludeOnly` parent, only listed extensions are included, and

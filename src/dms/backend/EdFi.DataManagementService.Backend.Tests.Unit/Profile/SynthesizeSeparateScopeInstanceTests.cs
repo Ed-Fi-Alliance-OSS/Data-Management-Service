@@ -40,7 +40,8 @@ public class Given_SynthesizeSeparateScopeInstance_when_buffer_exists_but_reques
                 requestScope: null,
                 storedScope: null,
                 scenario.CurrentRowProjection,
-                scenario.ResolvedReferenceLookups
+                scenario.ResolvedReferenceLookups,
+                () => false
             );
     }
 
@@ -82,7 +83,8 @@ public class Given_SynthesizeSeparateScopeInstance_when_current_row_exists_but_s
                 requestScope,
                 storedScope: null,
                 scenario.CurrentRowProjection,
-                scenario.ResolvedReferenceLookups
+                scenario.ResolvedReferenceLookups,
+                () => false
             );
     }
 
@@ -123,7 +125,8 @@ public class Given_SynthesizeSeparateScopeInstance_when_visible_absent_has_no_cu
             requestScope,
             storedScope: null,
             scenario.CurrentRowProjection,
-            scenario.ResolvedReferenceLookups
+            scenario.ResolvedReferenceLookups,
+            () => false
         );
     }
 
@@ -158,7 +161,8 @@ public class Given_SynthesizeSeparateScopeInstance_when_visible_absent_buffer_ca
                 requestScope,
                 storedScope: null,
                 scenario.CurrentRowProjection,
-                scenario.ResolvedReferenceLookups
+                scenario.ResolvedReferenceLookups,
+                () => false
             );
     }
 
@@ -200,7 +204,8 @@ public class Given_SynthesizeSeparateScopeInstance_when_hidden_request_has_no_cu
             requestScope,
             storedScope: null,
             scenario.CurrentRowProjection,
-            scenario.ResolvedReferenceLookups
+            scenario.ResolvedReferenceLookups,
+            () => false
         );
     }
 
@@ -234,7 +239,8 @@ public class Given_SynthesizeSeparateScopeInstance_when_visible_present_has_no_c
             requestScope,
             storedScope: null,
             scenario.CurrentRowProjection,
-            scenario.ResolvedReferenceLookups
+            scenario.ResolvedReferenceLookups,
+            () => false
         );
     }
 
@@ -272,7 +278,8 @@ public class Given_SynthesizeSeparateScopeInstance_when_visible_present_is_not_c
             requestScope,
             storedScope: null,
             scenario.CurrentRowProjection,
-            scenario.ResolvedReferenceLookups
+            scenario.ResolvedReferenceLookups,
+            () => false
         );
     }
 
@@ -314,7 +321,8 @@ public class Given_SynthesizeSeparateScopeInstance_when_visible_absent_has_visib
             requestScope,
             storedScope,
             scenario.CurrentRowProjection,
-            scenario.ResolvedReferenceLookups
+            scenario.ResolvedReferenceLookups,
+            () => false
         );
     }
 
@@ -356,7 +364,8 @@ public class Given_SynthesizeSeparateScopeInstance_when_hidden_stored_scope_has_
             requestScope,
             storedScope,
             scenario.CurrentRowProjection,
-            scenario.ResolvedReferenceLookups
+            scenario.ResolvedReferenceLookups,
+            () => false
         );
     }
 
@@ -400,7 +409,8 @@ public class Given_SynthesizeSeparateScopeInstance_when_visible_present_has_no_b
                 requestScope,
                 storedScope: null,
                 scenario.CurrentRowProjection,
-                scenario.ResolvedReferenceLookups
+                scenario.ResolvedReferenceLookups,
+                () => false
             );
     }
 
@@ -438,7 +448,8 @@ public class Given_SynthesizeSeparateScopeInstance_when_update_has_null_scoped_r
                 requestScope,
                 storedScope,
                 scenario.CurrentRowProjection,
-                scenario.ResolvedReferenceLookups
+                scenario.ResolvedReferenceLookups,
+                () => false
             );
     }
 
@@ -534,7 +545,8 @@ public class Given_SynthesizeSeparateScopeInstance_update_with_sibling_scope_sta
                 requestB,
                 storedB,
                 BuildCurrentProjection(separateTable, [DocumentId, "Red"]),
-                EmptyResolvedReferenceLookups(plan)
+                EmptyResolvedReferenceLookups(plan),
+                () => false
             );
     }
 
@@ -1229,7 +1241,8 @@ internal sealed record AlignedSeparateScopeInstanceScenario(
             RequestScope,
             StoredScope,
             CurrentRowProjection,
-            ResolvedReferenceLookups
+            ResolvedReferenceLookups,
+            () => false
         );
 
     public static RequestScopeState BuildRequestScope(ProfileVisibilityKind visibility, bool creatable) =>

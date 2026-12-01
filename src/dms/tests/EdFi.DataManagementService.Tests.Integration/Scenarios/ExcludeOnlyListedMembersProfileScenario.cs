@@ -850,10 +850,11 @@ internal static class ExcludeOnlyListedMembersProfileScenario
 
             JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
             stored["nameOfInstitution"]!.GetValue<string>().Should().Be(name);
-            stored["_ext"]
+            long? storedPostSecondaryInstitutionId = stored["_ext"]
                 ?["tpdm"]?["postSecondaryInstitutionReference"]?[
                     "postSecondaryInstitutionId"
-                ]?.GetValue<long>()
+                ]?.GetValue<long>();
+            storedPostSecondaryInstitutionId
                 .Should()
                 .Be(5931003, $"{name}: the tpdm rule lists the reference: {stored}");
         }

@@ -580,7 +580,9 @@ internal static class ProfileBindingClassificationCore
 
     /// <summary>
     /// Verifies that every stored scope in the profile context <em>relevant to this table</em>
-    /// resolves to at least one ordinary binding on this table, and that every
+    /// resolves to at least one ordinary binding on this table, unless the scope hides no
+    /// member and its members live elsewhere (in a nested scope, or only in child tables),
+    /// and that every
     /// <c>HiddenMemberPath</c> within each such stored scope is matched (per its binding's
     /// <see cref="ProfileMemberGovernanceRules.HiddenPathMatchKind"/>) by at least one binding
     /// under that scope. Throws <see cref="InvalidOperationException"/> otherwise. This
@@ -641,13 +643,21 @@ internal static class ProfileBindingClassificationCore
                 || bindingsUnderScope.Count == 0
             )
             {
-                // A scope whose every binding belongs to a scope nested in it, such as an
-                // extension whose only member is a reference, owns no binding of its own.
+                // A scope can legitimately own no binding of its own when its members live
+                // elsewhere: every binding belongs to a scope nested in it, such as an
+                // extension whose only member is a reference, or its members all live in child
+                // tables, such as an extension table whose only column is its storage-managed
+                // key, or an object whose only member is a collection. A scope with columns
+                // here whose bindings resolve elsewhere still fails, because that signals a
+                // mis-resolved binding path, and so does a scope the write plan does not know.
                 if (
                     storedScope.HiddenMemberPaths.IsDefaultOrEmpty
-                    && bindingsByContainingScope.Keys.Any(bindingScope =>
-                        bindingScope.Length > scopeCanonical.Length
-                        && IsEqualOrSegmentPrefix(scopeCanonical, bindingScope)
+                    && (
+                        MembersLiveOnlyInChildTables(writePlan, tableWritePlan, scopeCanonical)
+                        || bindingsByContainingScope.Keys.Any(bindingScope =>
+                            bindingScope.Length > scopeCanonical.Length
+                            && IsEqualOrSegmentPrefix(scopeCanonical, bindingScope)
+                        )
                     )
                 )
                 {
@@ -682,6 +692,35 @@ internal static class ProfileBindingClassificationCore
                 }
             }
         }
+    }
+
+    /// <summary>
+    /// Returns <c>true</c> when no column on <paramref name="tableWritePlan"/> has a source
+    /// path at or under <paramref name="scopeCanonical"/>, and another table of the resource
+    /// lies under that scope, so the scope's members are stored only in child tables.
+    /// </summary>
+    private static bool MembersLiveOnlyInChildTables(
+        ResourceWritePlan writePlan,
+        TableWritePlan tableWritePlan,
+        string scopeCanonical
+    )
+    {
+        var tableScopeCanonical = tableWritePlan.TableModel.JsonScope.Canonical;
+        var columnStoresScopeData = tableWritePlan.TableModel.Columns.Any(column =>
+            column.SourceJsonPath is { } sourcePath
+            && IsEqualOrSegmentPrefix(
+                scopeCanonical,
+                ToAbsoluteBindingPath(tableScopeCanonical, sourcePath.Canonical)
+            )
+        );
+
+        return !columnStoresScopeData
+            && writePlan.TablePlansInDependencyOrder.Any(plan =>
+            {
+                var childScope = plan.TableModel.JsonScope.Canonical;
+                return childScope.Length > scopeCanonical.Length
+                    && IsEqualOrSegmentPrefix(scopeCanonical, childScope);
+            });
     }
 
     /// <summary>

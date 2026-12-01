@@ -272,7 +272,10 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
                 ParentRequestNode: request.WritableRequestBody
             );
 
-            var walker = new ProfileCollectionWalker(
+            // The walker invokes this delegate only while walking, after construction has
+            // assigned it, so the delegate can ask the walker about hidden child rows.
+            ProfileCollectionWalker walker = null!;
+            walker = new ProfileCollectionWalker(
                 request,
                 resolvedReferenceLookups,
                 tableStateBuilders,
@@ -296,7 +299,14 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
                         requestScope,
                         storedScope,
                         currentRowProjection,
-                        resolvedReferenceLookups
+                        resolvedReferenceLookups,
+                        () =>
+                            currentRowProjection is not null
+                            && walker.HasHiddenChildCollectionRows(
+                                tablePlan,
+                                scopeAddress,
+                                currentRowProjection
+                            )
                     )
             );
 
@@ -332,7 +342,8 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
                     request,
                     tablePlan,
                     [.. parentPhysicalRowIdentityValues],
-                    resolvedReferenceLookups
+                    resolvedReferenceLookups,
+                    walker
                 );
 
                 if (separateTableResult.Rejection is not null)
@@ -553,7 +564,8 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
         RelationalWriteProfileMergeRequest request,
         TableWritePlan tablePlan,
         ImmutableArray<FlattenedWriteValue> parentPhysicalIdentityValues,
-        FlatteningResolvedReferenceLookupSet resolvedReferenceLookups
+        FlatteningResolvedReferenceLookupSet resolvedReferenceLookups,
+        ProfileCollectionWalker walker
     )
     {
         var scope = tablePlan.TableModel.JsonScope.Canonical;
@@ -580,7 +592,10 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
             requestScope,
             storedScope,
             currentRowProjection,
-            resolvedReferenceLookups
+            resolvedReferenceLookups,
+            () =>
+                currentRowProjection is not null
+                && walker.HasHiddenChildCollectionRows(tablePlan, scopeAddress, currentRowProjection)
         );
     }
 
@@ -654,7 +669,8 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
         RequestScopeState? requestScope,
         StoredScopeState? storedScope,
         CurrentSeparateScopeRowProjection? currentRowProjection,
-        FlatteningResolvedReferenceLookupSet resolvedReferenceLookups
+        FlatteningResolvedReferenceLookupSet resolvedReferenceLookups,
+        Func<bool> hasHiddenChildCollectionRows
     )
     {
         ArgumentNullException.ThrowIfNull(request);
@@ -725,7 +741,8 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
         //   - Both sides absent entirely (trivially nothing to do).
         // Skip does NOT cover any matched visible stored row: those cases are routed to the
         // decider so VisiblePresent request → Update and VisibleAbsent request → Delete take
-        // effect. Inconsistent request-side tuples must ALSO reach the decider so they fail
+        // effect (a Delete that would discard hidden data becomes a clearing Update below).
+        // Inconsistent request-side tuples must ALSO reach the decider so they fail
         // closed rather than being silently preserved:
         //   - Hidden/null request paired with a matched visible stored row.
         //   - VisiblePresent request paired with a Hidden stored scope + row (impossible
@@ -765,6 +782,33 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
         }
 
         var outcome = _separateTableDecider.Decide(scope, requestScope, storedScope, storedRowExists);
+
+        // Omitting a visible scope clears what the profile shows in it, but data the profile
+        // hides must survive. When the stored row, or a collection under it, holds hidden data,
+        // keep the row and clear only its visible members, as though the request sent the
+        // scope empty. Callers then walk the child collections in normal mode with no request
+        // items, which deletes the visible rows and keeps the hidden ones.
+        if (outcome is ProfileSeparateTableMergeOutcome.Delete)
+        {
+            var hiddenRetainingState = TryBuildHiddenRetainingState(
+                request,
+                tablePlan,
+                scopeAddress,
+                parentPhysicalIdentityValues,
+                requestScope,
+                storedScope,
+                currentRowProjection,
+                resolvedReferenceLookups,
+                hasHiddenChildCollectionRows
+            );
+            if (hiddenRetainingState is not null)
+            {
+                return SeparateScopeSynthesisResult.Table(
+                    ProfileSeparateTableMergeOutcome.Update,
+                    hiddenRetainingState
+                );
+            }
+        }
 
         return outcome switch
         {
@@ -875,9 +919,6 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
             );
         }
 
-        var projectedCurrentRow = currentRowProjection.ProjectedRow;
-        var currentRowByColumnName = currentRowProjection.ColumnNameProjection;
-
         // Collect non-collection descendant inlined scope states once and feed the same
         // envelope to both the classifier and the resolver. A descendant scope whose owner
         // table is this same physical table contributes its own stored hidden-member paths
@@ -901,9 +942,139 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
             descendantStates
         );
 
+        return BuildOverlaidState(
+            request,
+            tablePlan,
+            scopeAddress,
+            parentPhysicalIdentityValues,
+            separateScopeBuffer.Values,
+            scopedRequestNode,
+            requestScope,
+            storedScope,
+            currentRowProjection,
+            resolvedReferenceLookups,
+            descendantStates,
+            classification
+        );
+    }
+
+    /// <summary>
+    /// Builds the state that keeps a stored visible row whose scope the request omits, when
+    /// deleting the row would discard data the profile hides: a hidden member on the row with
+    /// a stored value, or a hidden row in a collection under it. The kept row has its visible
+    /// members cleared and its hidden members preserved, which is the row an empty scope in
+    /// the request produces. Returns <c>null</c> when nothing hidden is stored, so the caller
+    /// deletes the row.
+    /// </summary>
+    private RelationalWriteMergedTableState? TryBuildHiddenRetainingState(
+        RelationalWriteProfileMergeRequest request,
+        TableWritePlan tablePlan,
+        ScopeInstanceAddress scopeAddress,
+        ImmutableArray<FlattenedWriteValue> parentPhysicalIdentityValues,
+        RequestScopeState? requestScope,
+        StoredScopeState? storedScope,
+        CurrentSeparateScopeRowProjection? currentRowProjection,
+        FlatteningResolvedReferenceLookupSet resolvedReferenceLookups,
+        Func<bool> hasHiddenChildCollectionRows
+    )
+    {
+        if (currentRowProjection is null)
+        {
+            return null;
+        }
+
+        var descendantStates = ProfileSeparateScopeDescendantStates.Collect(
+            request.WritePlan,
+            tablePlan,
+            scopeAddress,
+            request.ProfileRequest,
+            request.ProfileAppliedContext
+        );
+
+        var classification = _separateTableClassifier.Classify(
+            request.WritePlan,
+            tablePlan,
+            scopeAddress,
+            requestScope,
+            storedScope,
+            descendantStates
+        );
+
+        // Stand in for the buffer the flattener emits for an empty scope: no profile data, and
+        // the row's own storage-managed values, which the overlay copies from the buffer.
+        var currentValues = currentRowProjection.ProjectedRow.Values;
+        var emptyScopeValues = new FlattenedWriteValue[tablePlan.ColumnBindings.Length];
+        for (var bindingIndex = 0; bindingIndex < emptyScopeValues.Length; bindingIndex++)
+        {
+            emptyScopeValues[bindingIndex] = IsProfileDataSource(
+                tablePlan.ColumnBindings[bindingIndex].Source
+            )
+                ? new FlattenedWriteValue.Literal(null)
+                : currentValues[bindingIndex];
+        }
+
+        var clearedState = BuildOverlaidState(
+            request,
+            tablePlan,
+            scopeAddress,
+            parentPhysicalIdentityValues,
+            [.. emptyScopeValues],
+            new JsonObject(),
+            requestScope,
+            storedScope,
+            currentRowProjection,
+            resolvedReferenceLookups,
+            descendantStates,
+            classification
+        );
+
+        // The cleared row keeps a value only in a binding the profile hides, or in a
+        // key-unification binding that a hidden member still supplies: the resolver treats
+        // every cleared visible member as absent.
+        var clearedValues = clearedState.MergedRows[0].Values;
+        for (var bindingIndex = 0; bindingIndex < clearedValues.Length; bindingIndex++)
+        {
+            var holdsHiddenData =
+                classification.BindingsByIndex[bindingIndex] is RootBindingDisposition.HiddenPreserved
+                || classification.ResolverOwnedBindingIndices.Contains(bindingIndex);
+            if (
+                holdsHiddenData
+                && clearedValues[bindingIndex] is FlattenedWriteValue.Literal { Value: not null }
+            )
+            {
+                return clearedState;
+            }
+        }
+
+        return hasHiddenChildCollectionRows() ? clearedState : null;
+    }
+
+    /// <summary>
+    /// Overlays <paramref name="bufferValues"/> onto the current row by binding disposition,
+    /// resolves key unification against <paramref name="scopedRequestNode"/>, and returns the
+    /// current row paired with the merged row.
+    /// </summary>
+    private RelationalWriteMergedTableState BuildOverlaidState(
+        RelationalWriteProfileMergeRequest request,
+        TableWritePlan tablePlan,
+        ScopeInstanceAddress scopeAddress,
+        ImmutableArray<FlattenedWriteValue> parentPhysicalIdentityValues,
+        ImmutableArray<FlattenedWriteValue> bufferValues,
+        JsonNode scopedRequestNode,
+        RequestScopeState? requestScope,
+        StoredScopeState? storedScope,
+        CurrentSeparateScopeRowProjection currentRowProjection,
+        FlatteningResolvedReferenceLookupSet resolvedReferenceLookups,
+        ProfileSeparateScopeDescendantStates descendantStates,
+        ProfileSeparateTableBindingClassification classification
+    )
+    {
+        var projectedCurrentRow = currentRowProjection.ProjectedRow;
+        var currentRowByColumnName = currentRowProjection.ColumnNameProjection;
+
         var mergedValues = OverlayByDisposition(
             tablePlan,
-            separateScopeBuffer.Values,
+            bufferValues,
             projectedCurrentRow,
             classification.BindingsByIndex,
             classification.ResolverOwnedBindingIndices

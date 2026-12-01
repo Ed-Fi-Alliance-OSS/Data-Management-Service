@@ -2513,18 +2513,28 @@ internal static class RootExtensionChildCollectionTopologyBuilders
     public const string ExtensionScope = "$._ext.sample";
     public const string ChildScope = "$._ext.sample.children[*]";
 
-    public static (ResourceWritePlan Plan, TableWritePlan ExtensionPlan, TableWritePlan ChildPlan) BuildPlan()
+    /// <param name="extensionHoldsOnlyItsKey">
+    /// When true, the extension table carries only its storage-managed DocumentId column, so
+    /// every extension member lives in the child collection table.
+    /// </param>
+    /// <param name="childScope">The child collection table's JSON scope.</param>
+    public static (ResourceWritePlan Plan, TableWritePlan ExtensionPlan, TableWritePlan ChildPlan) BuildPlan(
+        bool extensionHoldsOnlyItsKey = false,
+        string childScope = ChildScope
+    )
     {
-        var basePlan = BuildRootPlusRootExtensionPlan(
-            extensionBindings: new RootExtensionBindingSpec(
-                "FavoriteColor",
-                RootExtensionBindingKind.Scalar,
-                RelativePath: "$._ext.sample.favoriteColor"
-            )
-        );
+        var basePlan = extensionHoldsOnlyItsKey
+            ? BuildRootPlusRootExtensionPlan()
+            : BuildRootPlusRootExtensionPlan(
+                extensionBindings: new RootExtensionBindingSpec(
+                    "FavoriteColor",
+                    RootExtensionBindingKind.Scalar,
+                    RelativePath: "$._ext.sample.favoriteColor"
+                )
+            );
         var rootPlan = basePlan.TablePlansInDependencyOrder[0];
         var extensionPlan = basePlan.TablePlansInDependencyOrder[1];
-        var childPlan = BuildChildCollectionPlan();
+        var childPlan = BuildChildCollectionPlan(childScope);
 
         var resourceWritePlan = new ResourceWritePlan(
             new RelationalResourceModel(
@@ -2652,7 +2662,7 @@ internal static class RootExtensionChildCollectionTopologyBuilders
         );
     }
 
-    private static TableWritePlan BuildChildCollectionPlan()
+    private static TableWritePlan BuildChildCollectionPlan(string childScope)
     {
         var childItemIdColumn = new DbColumnModel(
             ColumnName: new DbColumnName("ChildItemId"),
@@ -2693,7 +2703,7 @@ internal static class RootExtensionChildCollectionTopologyBuilders
 
         var tableModel = new DbTableModel(
             Table: new DbTableName(_schema, "RootExtensionChildren"),
-            JsonScope: new JsonPathExpression(ChildScope, []),
+            JsonScope: new JsonPathExpression(childScope, []),
             Key: new TableKey(
                 "PK_RootExtensionChildren",
                 [new DbKeyColumn(new DbColumnName("ChildItemId"), ColumnKind.CollectionKey)]

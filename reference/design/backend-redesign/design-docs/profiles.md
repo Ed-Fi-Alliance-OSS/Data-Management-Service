@@ -680,7 +680,7 @@ flowchart TD
     G -->|No| P{RequestScopeState.Visibility}
     P -->|Hidden| Q[Preserve scope/bindings]
     P -->|VisibleAbsent| R{Separate-table scope?}
-    R -->|Yes| S[Delete scoped row]
+    R -->|Yes| S[Delete scoped row, or clear its visible bindings when hidden data is stored under it]
     R -->|No| T[Clear visible bindings and preserve hidden ones]
     P -->|VisiblePresent| U{Visible stored scope exists at the same address?}
     U -->|Yes| V[Update existing scope in place]
@@ -717,7 +717,7 @@ For non-collection scopes, hidden branches care about whether a physical stored 
 | Separate-table scope | `Hidden` | No stored row exists | No | `Preserve` absence; backend does not create or delete anything for that scope |
 | Separate-table scope | `Hidden` | Stored row exists | No | `Preserve` the existing scoped row unchanged |
 | Separate-table scope | `VisibleAbsent` | No visible stored scope exists | No | `Delete/Clear` is a no-op because there is no visible row to delete |
-| Separate-table scope | `VisibleAbsent` | Visible stored scope exists | No | `Delete` the existing scoped row |
+| Separate-table scope | `VisibleAbsent` | Visible stored scope exists | No | `Delete` the existing scoped row. When the row holds a stored value of a hidden member (in a hidden-governed binding, or in a key-unification canonical column a hidden member supplies), or a collection under it holds a stored row the profile does not show, keep the row instead: clear its visible bindings, preserve its hidden ones, and merge child collections as though the request sent them empty |
 | Separate-table scope | `VisiblePresent` | No visible stored scope exists | Yes | `Insert` when `Creatable=true`; otherwise reject before DML |
 | Separate-table scope | `VisiblePresent` | Visible stored scope exists | No | `Update` the existing scoped row in place using hidden-member overlay |
 | Inlined scope | `Hidden` | No stored bindings currently materialized for that scope surface | No | `Preserve` the owning row unchanged for that scope surface |
@@ -781,7 +781,7 @@ Normative rules:
 - **Matched visible non-collection scopes stored in separate tables**
   - backend updates the existing row using the same compiled-binding overlay model,
   - preserves columns governed by `HiddenMemberPaths`, and
-  - deletes the row only when the scope state is `VisibleAbsent`.
+  - deletes the row only when the scope state is `VisibleAbsent` and nothing hidden is stored under it; otherwise it keeps the row, clears its visible bindings, and preserves its hidden bindings and hidden child-collection rows.
 
 - **Inlined parent/root-row scopes**
   - the parent/root row is updated in place,

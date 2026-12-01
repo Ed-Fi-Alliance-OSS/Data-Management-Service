@@ -230,8 +230,8 @@ public class DocumentValidatorTests
         );
 
     /// <summary>
-    /// ExcludeOnly root listing gradeLevels, contentStandard and the identity-bearing
-    /// localEducationAgencyReference, plus addresses, whose own ExcludeOnly rule lists period.
+    /// ExcludeOnly root listing the gradeLevels collection, the contentStandard object and the
+    /// identity-bearing localEducationAgencyReference object.
     /// </summary>
     private static ContentTypeDefinition ExcludeOnlyListingRequiredMembers() =>
         new(
@@ -254,6 +254,10 @@ public class DocumentValidatorTests
             Extensions: []
         );
 
+    /// <summary>
+    /// IncludeAll root with an addresses rule whose own ExcludeOnly selection lists the period
+    /// object.
+    /// </summary>
     private static ContentTypeDefinition IncludeAllRootWithAddressesListingPeriod() =>
         new(
             MemberSelection: MemberSelection.IncludeAll,

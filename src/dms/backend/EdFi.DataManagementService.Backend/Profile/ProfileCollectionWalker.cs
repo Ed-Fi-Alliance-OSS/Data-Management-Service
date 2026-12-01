@@ -930,6 +930,80 @@ internal sealed class ProfileCollectionWalker
         }
     }
 
+    /// <summary>
+    /// Returns <c>true</c> when a collection directly under the stored separate-scope row
+    /// holds a row that the profile does not show, either because the collection is hidden
+    /// or because an item filter leaves the row out. Deleting the separate-scope row would
+    /// delete that row with it.
+    /// </summary>
+    /// <remarks>
+    /// Core lists every visible stored row, and each one is also a current row, so a parent
+    /// instance with more current rows than visible stored rows holds a hidden row. Rows
+    /// nested deeper need no check: their parent is a direct child row, which is either
+    /// hidden itself or visible and deleted along with its descendants.
+    /// </remarks>
+    internal bool HasHiddenChildCollectionRows(
+        TableWritePlan separateScopeTablePlan,
+        ScopeInstanceAddress separateScopeAddress,
+        CurrentSeparateScopeRowProjection currentRowProjection
+    )
+    {
+        ArgumentNullException.ThrowIfNull(separateScopeTablePlan);
+        ArgumentNullException.ThrowIfNull(separateScopeAddress);
+        ArgumentNullException.ThrowIfNull(currentRowProjection);
+
+        var separateScopeContext = new ProfileCollectionWalkerContext(
+            ContainingScopeAddress: separateScopeAddress,
+            ParentPhysicalIdentityValues: RelationalWriteMergeSupport.ExtractPhysicalRowIdentityValues(
+                separateScopeTablePlan,
+                currentRowProjection.ProjectedRow.Values
+            ),
+            RequestSubstructure: null,
+            ParentRequestNode: null
+        );
+
+        foreach (var childTablePlan in EnumerateDirectChildCollectionScopes(separateScopeContext))
+        {
+            if (childTablePlan.TableModel.IdentityMetadata.TableKind is DbTableKind.CollectionExtensionScope)
+            {
+                continue;
+            }
+
+            var currentIndexKey = (
+                childTablePlan.TableModel.Table,
+                new ParentIdentityKey(ProjectParentValuesForChildLookup(childTablePlan, separateScopeContext))
+            );
+            if (
+                !_currentCollectionRowsByTableAndParentIdentity.TryGetValue(
+                    currentIndexKey,
+                    out var currentRows
+                )
+            )
+            {
+                continue;
+            }
+
+            var childJsonScope = childTablePlan.TableModel.JsonScope.Canonical;
+            var visibleIndexKey = (
+                childJsonScope,
+                ResolveEffectiveChildParentScopeAddress(separateScopeContext, childJsonScope)
+            );
+            var visibleStoredRowCount = _visibleStoredRowsByChildScopeAndParent.TryGetValue(
+                visibleIndexKey,
+                out var visibleStoredRows
+            )
+                ? visibleStoredRows.Length
+                : 0;
+
+            if (currentRows.Count > visibleStoredRowCount)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private CurrentSeparateScopeRowProjection? TryLookupCurrentSeparateScopeRowProjection(
         TableWritePlan tablePlan,
         ProfileCollectionWalkerContext parentContext
