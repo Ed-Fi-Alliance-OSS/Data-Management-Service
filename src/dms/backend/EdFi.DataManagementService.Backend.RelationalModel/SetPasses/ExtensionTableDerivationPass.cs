@@ -47,9 +47,11 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
         ArgumentNullException.ThrowIfNull(context);
 
         var concreteResourceSchemas = context.EnumerateConcreteResourceSchemasInNameOrder().ToArray();
+        HashSet<QualifiedResourceName> excludedStandaloneResources = [];
         var baseResourcesByName = SetPassHelpers.BuildExtensionBaseResourceLookup(
             context,
-            static (index, model) => new ResourceEntry(index, model)
+            static (index, model) => new ResourceEntry(index, model),
+            excludedStandaloneResources
         );
         Dictionary<string, JsonObject> apiSchemaRootsByProjectEndpoint = new(StringComparer.Ordinal);
 
@@ -77,7 +79,8 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
                 resourceContext.ResourceName,
                 resource,
                 baseResourcesByName,
-                static entry => entry.Model.ResourceKey.Resource
+                static entry => entry.Model.ResourceKey.Resource,
+                excludedStandaloneResources
             );
             var baseModel = context.ConcreteResourcesInNameOrder[baseEntry.Index];
             var baseSchemaContext = concreteResourceSchemas[baseEntry.Index];

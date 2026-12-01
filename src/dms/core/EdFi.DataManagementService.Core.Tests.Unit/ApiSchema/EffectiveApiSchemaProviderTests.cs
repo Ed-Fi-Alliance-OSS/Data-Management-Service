@@ -297,6 +297,180 @@ public class EffectiveApiSchemaProviderTests
     }
 
     [TestFixture]
+    public class Given_Resource_Extension_Base_Diagnostics : EffectiveApiSchemaProviderTests
+    {
+        [TestCase(false)]
+        [TestCase(true)]
+        public void It_should_explain_an_unsupported_standalone_base_regardless_of_project_order(
+            bool extensionFirst
+        )
+        {
+            var core = BuildCoreSchema("Contact", BuildCoreContactsJsonSchemaForInsert());
+            var standalone = BuildStandaloneProject("Authz");
+            var extension = BuildExtensionSchema(
+                "School",
+                BuildExtensionProperties(),
+                projectName: "AuthzExt"
+            );
+            var originalCore = core.DeepClone();
+            var originalStandalone = standalone.DeepClone();
+            var originalExtension = extension.DeepClone();
+            var provider = CreateProvider();
+            JsonNode[] extensions = extensionFirst ? [extension, standalone] : [standalone, extension];
+
+            Action act = () => provider.Initialize(new ApiSchemaDocumentNodes(core, extensions));
+
+            act.Should()
+                .ThrowExactly<InvalidOperationException>()
+                .Which.Message.Should()
+                .Be(
+                    "Resource extension 'AuthzExt:School' matches standalone extension-project resources: Authz:School. "
+                        + "Standalone extension-project resources are unsupported as resource-extension bases. "
+                        + "Select a core resource as the base."
+                );
+            provider.IsInitialized.Should().BeFalse();
+            JsonNode.DeepEquals(core, originalCore).Should().BeTrue();
+            JsonNode.DeepEquals(standalone, originalStandalone).Should().BeTrue();
+            JsonNode.DeepEquals(extension, originalExtension).Should().BeTrue();
+        }
+
+        [TestCase("MissingSchool")]
+        [TestCase("SchooL")]
+        public void It_should_distinguish_a_missing_base_from_standalone_and_extension_only_names(
+            string resourceName
+        )
+        {
+            var core = BuildCoreSchema("Contact", BuildCoreContactsJsonSchemaForInsert());
+            var standalone = BuildStandaloneProject("Authz");
+            var extension = BuildExtensionSchema(
+                resourceName,
+                BuildExtensionProperties(),
+                projectName: "AuthzExt"
+            );
+            var otherExtension = BuildExtensionSchema(resourceName, new JsonObject(), projectName: "Other");
+            var provider = CreateProvider();
+
+            Action act = () =>
+                provider.Initialize(
+                    new ApiSchemaDocumentNodes(core, [extension, standalone, otherExtension])
+                );
+
+            act.Should()
+                .ThrowExactly<InvalidOperationException>()
+                .Which.Message.Should()
+                .Be($"Resource extension 'AuthzExt:{resourceName}' did not match a concrete base resource.");
+            provider.IsInitialized.Should().BeFalse();
+        }
+
+        [Test]
+        public void It_should_list_all_matching_standalone_resources_in_ordinal_order()
+        {
+            var core = BuildCoreSchema("Contact", BuildCoreContactsJsonSchemaForInsert());
+            var extension = BuildExtensionSchema(
+                "School",
+                BuildExtensionProperties(),
+                projectName: "AuthzExt"
+            );
+            var provider = CreateProvider();
+
+            Action act = () =>
+                provider.Initialize(
+                    new ApiSchemaDocumentNodes(
+                        core,
+                        [extension, BuildStandaloneProject("Zeta"), BuildStandaloneProject("Alpha")]
+                    )
+                );
+
+            act.Should()
+                .ThrowExactly<InvalidOperationException>()
+                .Which.Message.Should()
+                .Be(
+                    "Resource extension 'AuthzExt:School' matches standalone extension-project resources: Alpha:School, Zeta:School. "
+                        + "Standalone extension-project resources are unsupported as resource-extension bases. "
+                        + "Select a core resource as the base."
+                );
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void It_should_merge_into_the_core_homograph_and_preserve_the_standalone_resource(
+            bool extensionFirst
+        )
+        {
+            var core = BuildCoreSchema(
+                "School",
+                new JsonObject { ["type"] = "object", ["properties"] = new JsonObject() }
+            );
+            var originalCore = core.DeepClone();
+            var standalone = BuildStandaloneProject("Authz");
+            var originalStandalone = standalone.DeepClone();
+            var extension = BuildExtensionSchema(
+                "School",
+                BuildExtensionProperties(),
+                projectName: "AuthzExt"
+            );
+            var provider = CreateProvider();
+            JsonNode[] extensions = extensionFirst ? [extension, standalone] : [standalone, extension];
+
+            provider.Initialize(new ApiSchemaDocumentNodes(core, extensions));
+
+            provider.IsInitialized.Should().BeTrue();
+            GetResourceSchema(provider, "School")["jsonSchemaForInsert"]!["properties"]!["_ext"]![
+                "properties"
+            ]!["authzext"]!["properties"]!["extensionValue"]!["type"]!
+                .GetValue<string>()
+                .Should()
+                .Be("string");
+            var standaloneResource = provider
+                .Documents.GetExtensionProjectSchemas()
+                .Single(project => project.ProjectName.Value == "Authz")
+                .GetAllResourceSchemaNodes()
+                .Single();
+            standaloneResource["jsonSchemaForInsert"]!["properties"]!["_ext"].Should().BeNull();
+            JsonNode.DeepEquals(core, originalCore).Should().BeTrue();
+            JsonNode.DeepEquals(standalone, originalStandalone).Should().BeTrue();
+        }
+
+        private static JsonNode BuildStandaloneProject(string projectName)
+        {
+            var schema = BuildCoreSchema(
+                "School",
+                new JsonObject
+                {
+                    ["type"] = "object",
+                    ["properties"] = new JsonObject
+                    {
+                        ["standaloneValue"] = new JsonObject { ["type"] = "string" },
+                    },
+                }
+            );
+            schema["projectSchema"]!["projectName"] = projectName;
+            schema["projectSchema"]!["isExtensionProject"] = true;
+            return schema;
+        }
+
+        private static JsonObject BuildExtensionProperties() =>
+            new()
+            {
+                ["_ext"] = new JsonObject
+                {
+                    ["type"] = "object",
+                    ["properties"] = new JsonObject
+                    {
+                        ["authzext"] = new JsonObject
+                        {
+                            ["type"] = "object",
+                            ["properties"] = new JsonObject
+                            {
+                                ["extensionValue"] = new JsonObject { ["type"] = "string" },
+                            },
+                        },
+                    },
+                },
+            };
+    }
+
+    [TestFixture]
     public class Given_Sample_Extension_Merging_Into_Core_Contacts : EffectiveApiSchemaProviderTests
     {
         private EffectiveApiSchemaProvider _provider = null!;
