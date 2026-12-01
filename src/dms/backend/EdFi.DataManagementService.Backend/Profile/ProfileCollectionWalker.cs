@@ -2572,8 +2572,9 @@ internal sealed class ProfileCollectionWalker
         // last entry of the descendant's ancestor-collection-instance chain). The expander
         // only consumes states whose immediate collection ancestor matches the scope being
         // expanded; without this index it would re-scan every stored scope state for every
-        // collection scope. Empty-path / empty-ancestor states are filtered up front so
-        // they never enter the cache.
+        // collection scope. Empty-ancestor states, and visible states without hidden paths, are
+        // filtered up front so they never enter the cache. A hidden state is kept even without
+        // hidden paths, because the expander preserves every column under it.
         var statesByOwningCollectionScope = new Dictionary<string, ImmutableArray<StoredScopeState>>(
             StringComparer.Ordinal
         );
@@ -2583,7 +2584,7 @@ internal sealed class ProfileCollectionWalker
         foreach (var state in storedScopeStates)
         {
             if (
-                state.HiddenMemberPaths.IsDefaultOrEmpty
+                (state.HiddenMemberPaths.IsDefaultOrEmpty && state.Visibility != ProfileVisibilityKind.Hidden)
                 || state.Address.AncestorCollectionInstances.IsDefaultOrEmpty
             )
             {

@@ -325,9 +325,12 @@ public enum FilterMode { IncludeOnly, ExcludeOnly }
 │  │    if MemberSelection == ExcludeOnly:  │                                 │
 │  │      remove if in profile list         │                                 │
 │  │                                        │                                 │
-│  │  For each collection:                  │                                 │
-│  │    apply collection-level rules        │                                 │
-│  │    apply item-level filters            │                                 │
+│  │  For each collection the profile lists:│                                 │
+│  │    if parent is ExcludeOnly:           │                                 │
+│  │      remove the whole collection       │                                 │
+│  │    otherwise:                          │                                 │
+│  │      apply collection-level rules      │                                 │
+│  │      apply item-level filters          │                                 │
 │  └────────┬───────────────────────────────┘                                 │
 │           │                                                                 │
 │           ▼                                                                 │

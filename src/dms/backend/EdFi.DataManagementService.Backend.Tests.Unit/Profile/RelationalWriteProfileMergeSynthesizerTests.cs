@@ -9881,3 +9881,206 @@ public class Given_ProfileSynthesizer_with_a_child_validation_failure
             .Contain("Ada");
     }
 }
+
+/// <summary>
+/// A matched child row whose <c>period</c> object is hidden in full, for example because an
+/// ExcludeOnly rule lists it. The object's only stored column belongs to an object nested in it,
+/// <c>period.detail.beginDate</c>, so the hidden scope state names no member paths. The merge must
+/// keep that column as stored while it still writes the visible scalar.
+/// </summary>
+[TestFixture]
+public class Given_nested_matched_update_with_a_hidden_object_that_has_only_nested_columns
+{
+    private const long DocumentId = 345L;
+    private const long ParentAItemId = 100L;
+    private const long ChildA1ItemId = 1001L;
+    private const string StoredBeginDate = "2020-01-01";
+    private const string StoredScalarValue = "stored-visible-scalar";
+    private const string RequestScalarValue = "request-visible-scalar";
+
+    private ProfileMergeOutcome _outcome;
+    private TableWritePlan _childrenPlan = null!;
+
+    [SetUp]
+    public void Setup()
+    {
+        var (basePlan, parentsPlan, extraScalarChildrenPlan) =
+            NestedTopologyBuilders.BuildRootParentsAndChildrenPlanWithExtraChildScalar();
+        var rootPlan = basePlan.TablePlansInDependencyOrder[0];
+
+        var beginDateType = new RelationalScalarType(ScalarKind.String, MaxLength: 60);
+        var beginDateColumn = new DbColumnModel(
+            ColumnName: new DbColumnName("PeriodDetailBeginDate"),
+            Kind: ColumnKind.Scalar,
+            ScalarType: beginDateType,
+            IsNullable: true,
+            SourceJsonPath: new JsonPathExpression(
+                $"{NestedTopologyBuilders.ChildrenScope}.period.detail.beginDate",
+                []
+            ),
+            TargetResource: null
+        );
+        var childrenTable = extraScalarChildrenPlan.TableModel with
+        {
+            Columns = [.. extraScalarChildrenPlan.TableModel.Columns, beginDateColumn],
+        };
+        _childrenPlan = extraScalarChildrenPlan with
+        {
+            TableModel = childrenTable,
+            BulkInsertBatching = new BulkInsertBatchingInfo(1000, childrenTable.Columns.Count, 65535),
+            ColumnBindings =
+            [
+                .. extraScalarChildrenPlan.ColumnBindings,
+                new WriteColumnBinding(
+                    beginDateColumn,
+                    new WriteValueSource.Scalar(
+                        new JsonPathExpression(
+                            "$.period.detail.beginDate",
+                            [
+                                new JsonPathSegment.Property("period"),
+                                new JsonPathSegment.Property("detail"),
+                                new JsonPathSegment.Property("beginDate"),
+                            ]
+                        ),
+                        beginDateType
+                    ),
+                    "PeriodDetailBeginDate"
+                ),
+            ],
+        };
+        var plan = new ResourceWritePlan(
+            basePlan.Model with
+            {
+                TablesInDependencyOrder =
+                [
+                    rootPlan.TableModel,
+                    parentsPlan.TableModel,
+                    _childrenPlan.TableModel,
+                ],
+            },
+            [rootPlan, parentsPlan, _childrenPlan]
+        );
+
+        // The request leaves out the hidden period object.
+        var body = new JsonObject
+        {
+            ["parents"] = new JsonArray(
+                new JsonObject
+                {
+                    ["identityField0"] = "A",
+                    ["children"] = new JsonArray(
+                        new JsonObject { ["identityField0"] = "A1", ["scalarField1"] = RequestScalarValue }
+                    ),
+                }
+            ),
+        };
+
+        var childCandidate = NestedTopologyBuilders.BuildChildCandidate(
+            _childrenPlan,
+            "A1",
+            0,
+            scalarFieldValue: RequestScalarValue
+        );
+        var parentCandidate = NestedTopologyBuilders.BuildParentCandidate(
+            parentsPlan,
+            "A",
+            0,
+            nestedChildren: [childCandidate]
+        );
+
+        var request = NestedTopologyBuilders.BuildRequest(
+            body,
+            [
+                NestedTopologyBuilders.BuildParentRequestItem("A", arrayIndex: 0),
+                NestedTopologyBuilders.BuildChildRequestItem(
+                    parentSemanticIdentity: "A",
+                    childIdentity: "A1",
+                    parentArrayIndex: 0,
+                    childArrayIndex: 0
+                ),
+            ]
+        );
+
+        var hiddenPeriod = new StoredScopeState(
+            new ScopeInstanceAddress(
+                $"{NestedTopologyBuilders.ChildrenScope}.period",
+                [
+                    new AncestorCollectionInstance(
+                        NestedTopologyBuilders.ParentsScope,
+                        NestedTopologyBuilders.Identity("A")
+                    ),
+                    new AncestorCollectionInstance(
+                        NestedTopologyBuilders.ChildrenScope,
+                        NestedTopologyBuilders.Identity("A1")
+                    ),
+                ]
+            ),
+            ProfileVisibilityKind.Hidden,
+            []
+        );
+        var context = new ProfileAppliedWriteContext(
+            request,
+            new JsonObject(),
+            [hiddenPeriod],
+            [
+                NestedTopologyBuilders.BuildParentStoredRow("A"),
+                NestedTopologyBuilders.BuildChildStoredRow("A", "A1"),
+            ]
+        );
+        var currentState = NestedTopologyBuilders.BuildCurrentState(
+            rootPlan,
+            parentsPlan,
+            _childrenPlan,
+            DocumentId,
+            parentRows:
+            [
+                [ParentAItemId, DocumentId, 1, "A"],
+            ],
+            childRows:
+            [
+                [ChildA1ItemId, ParentAItemId, 1, "A1", StoredScalarValue, StoredBeginDate],
+            ]
+        );
+
+        _outcome = BuildProfileSynthesizer()
+            .Synthesize(
+                new RelationalWriteProfileMergeRequest(
+                    writePlan: plan,
+                    flattenedWriteSet: NestedTopologyBuilders.BuildFlattenedWriteSet(
+                        rootPlan,
+                        [parentCandidate]
+                    ),
+                    writableRequestBody: body,
+                    currentState: currentState,
+                    profileRequest: request,
+                    profileAppliedContext: context,
+                    resolvedReferences: EmptyResolvedReferenceSet()
+                )
+            );
+    }
+
+    private ImmutableArray<FlattenedWriteValue> MergedChildValues() =>
+        [
+            .. _outcome
+                .MergeResult!.TablesInDependencyOrder.Single(s =>
+                    s.TableWritePlan.TableModel.Table == _childrenPlan.TableModel.Table
+                )
+                .MergedRows.Single()
+                .Values,
+        ];
+
+    [Test]
+    public void It_returns_success() => _outcome.IsRejection.Should().BeFalse();
+
+    [Test]
+    public void It_keeps_the_stored_value_nested_in_the_hidden_object()
+    {
+        ((FlattenedWriteValue.Literal)MergedChildValues()[5]).Value.Should().Be(StoredBeginDate);
+    }
+
+    [Test]
+    public void It_writes_the_visible_scalar()
+    {
+        ((FlattenedWriteValue.Literal)MergedChildValues()[4]).Value.Should().Be(RequestScalarValue);
+    }
+}
