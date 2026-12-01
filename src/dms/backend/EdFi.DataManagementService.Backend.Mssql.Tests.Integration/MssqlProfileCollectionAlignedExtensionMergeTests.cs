@@ -1986,3 +1986,111 @@ internal class Given_a_ProfileCollectionAlignedExtension_update_request_reorderi
             .And.NotBe(seededIdByCode["ExtChildBeta"]);
     }
 }
+
+/// <summary>
+/// A PUT omits an aligned extension whose stored row holds alignedHiddenScalar, which the profile
+/// hides, so the row is kept. With the schema requiring alignedVisibleScalar and children, both
+/// keep their stored values; without it, the visible scalar is cleared and the visible children
+/// are deleted.
+/// </summary>
+[TestFixture(true)]
+[TestFixture(false)]
+[Category("DatabaseIntegration")]
+[Category("MssqlIntegration")]
+internal class Given_a_ProfileCollectionAlignedExtension_update_request_omitting_an_aligned_extension_that_holds_hidden_data(
+    bool schemaRequiresTheVisibleMembers
+) : MssqlProfileCollectionAlignedExtensionFixtureBase
+{
+    private UpdateResult _putResult = null!;
+    private AlignedRow? _alignedRow;
+    private IReadOnlyList<AlignedChildRow> _childRows = null!;
+
+    [OneTimeSetUp]
+    public async Task ScenarioOneTimeSetUp()
+    {
+        var seedBody = CreateParentResourceBody(
+            ParentResourceId,
+            new ParentInput(
+                ParentCode,
+                "Seed Parent",
+                new AlignedInput(
+                    "StoredVisible",
+                    "StoredHidden",
+                    Children:
+                    [
+                        new AlignedChildInput("ChildA", "ValueA"),
+                        new AlignedChildInput("ChildB", "ValueB"),
+                    ]
+                )
+            )
+        );
+        await SeedAsync(seedBody, "mssql-profile-collection-aligned-omitted-hidden-data-seed");
+
+        var writeBody = CreateParentResourceBody(
+            ParentResourceId,
+            new ParentInput(ParentCode, "Updated Parent")
+        );
+        var profileContext = CreateProfileContext(
+            writeBody,
+            [RequestParent()],
+            [RequestAligned(ProfileVisibilityKind.VisibleAbsent, creatable: false)],
+            [StoredParent()],
+            [
+                new StoredAlignedScope(
+                    ParentCode,
+                    ProfileVisibilityKind.VisiblePresent,
+                    ["alignedHiddenScalar"]
+                ),
+            ],
+            [
+                new StoredAlignedChildRow(ParentCode, "ChildA", []),
+                new StoredAlignedChildRow(ParentCode, "ChildB", []),
+            ]
+        );
+        if (schemaRequiresTheVisibleMembers)
+        {
+            profileContext = profileContext with
+            {
+                SchemaRequiredMemberPathsByTableScope = RequiredMemberPathsRequiringAlignedVisibleMembers(),
+            };
+        }
+
+        _putResult = await ExecuteProfiledPutAsync(
+            writeBody,
+            profileContext,
+            "mssql-profile-collection-aligned-omitted-hidden-data-put"
+        );
+        _alignedRow = await MssqlProfileCollectionAlignedExtensionSupport.TryReadAlignedRowAsync(
+            Database,
+            DocumentUuid
+        );
+        _childRows = await MssqlProfileCollectionAlignedExtensionSupport.ReadAlignedChildRowsAsync(
+            Database,
+            DocumentUuid
+        );
+    }
+
+    [Test]
+    public void It_returns_update_success() =>
+        _putResult.Should().BeOfType<UpdateResult.UpdateSuccess>(FormatResult(_putResult));
+
+    [Test]
+    public void It_keeps_the_aligned_extension_row_with_its_hidden_member()
+    {
+        _alignedRow.Should().NotBeNull();
+        _alignedRow!.AlignedHiddenScalar.Should().Be("StoredHidden");
+    }
+
+    [Test]
+    public void It_keeps_the_visible_member_only_when_the_schema_requires_it() =>
+        _alignedRow!
+            .AlignedVisibleScalar.Should()
+            .Be(schemaRequiresTheVisibleMembers ? "StoredVisible" : null);
+
+    [Test]
+    public void It_keeps_the_visible_children_only_when_the_schema_requires_them() =>
+        _childRows
+            .Select(row => row.ChildCode)
+            .Should()
+            .BeEquivalentTo(schemaRequiresTheVisibleMembers ? ["ChildA", "ChildB"] : Array.Empty<string>());
+}

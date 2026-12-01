@@ -203,7 +203,11 @@ internal class ProfileWritePipelineMiddleware(ILogger<ProfileWritePipelineMiddle
             Request: result.Request,
             ProfileName: profileContext.ProfileName,
             CompiledScopeCatalog: scopeCatalog,
-            StoredStateProjectionInvoker: invoker
+            StoredStateProjectionInvoker: invoker,
+            SchemaRequiredMemberPathsByTableScope: EffectiveSchemaRequiredMembersBuilder.BuildRequiredMemberPathsByTableScope(
+                requestInfo.ResourceSchema.JsonSchemaForInsert,
+                tableScopeSet
+            )
         );
 
         await next();

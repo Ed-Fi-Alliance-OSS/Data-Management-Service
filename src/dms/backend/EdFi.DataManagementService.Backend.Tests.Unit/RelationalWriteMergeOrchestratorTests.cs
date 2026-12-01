@@ -567,3 +567,48 @@ public class Given_RelationalWriteMergeOrchestrator_with_a_profile_write_context
             .MustHaveHappenedOnceExactly();
     }
 }
+
+[TestFixture]
+public class Given_RelationalWriteMergeOrchestrator_with_schema_required_member_paths_on_the_profile_write_context
+{
+    private RelationalWriteMergeOrchestratorTestSupport.Harness _harness = null!;
+    private IReadOnlyDictionary<string, IReadOnlySet<string>> _requiredMemberPaths = null!;
+
+    [SetUp]
+    public void Setup()
+    {
+        _harness = RelationalWriteMergeOrchestratorTestSupport.CreateHarness();
+        _requiredMemberPaths = new Dictionary<string, IReadOnlySet<string>>
+        {
+            ["$._ext.sample"] = new HashSet<string> { "onBusRoute" },
+        };
+        var profileRequest = _harness.ProfileRequest with
+        {
+            ProfileWriteContext = _harness.ProfileRequest.ProfileWriteContext! with
+            {
+                SchemaRequiredMemberPathsByTableScope = _requiredMemberPaths,
+            },
+        };
+
+        _harness.Sut.Resolve(
+            profileRequest,
+            profileRequest.TargetContext,
+            currentState: null,
+            RelationalWriteMergeOrchestratorTestSupport.CreateResolvedReferences(),
+            allowMissingDocumentReferencesForPrecedence: false
+        );
+    }
+
+    [Test]
+    public void It_passes_the_paths_to_the_profile_merge()
+    {
+        A.CallTo(() =>
+                _harness.ProfileSynthesizer.Synthesize(
+                    A<RelationalWriteProfileMergeRequest>.That.Matches(request =>
+                        ReferenceEquals(request.RequiredMemberPathsByTableScope, _requiredMemberPaths)
+                    )
+                )
+            )
+            .MustHaveHappenedOnceExactly();
+    }
+}

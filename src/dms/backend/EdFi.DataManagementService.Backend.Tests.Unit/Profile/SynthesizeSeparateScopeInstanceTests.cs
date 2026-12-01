@@ -41,7 +41,7 @@ public class Given_SynthesizeSeparateScopeInstance_when_buffer_exists_but_reques
                 storedScope: null,
                 scenario.CurrentRowProjection,
                 scenario.ResolvedReferenceLookups,
-                () => false
+                () => ImmutableHashSet<string>.Empty
             );
     }
 
@@ -84,7 +84,7 @@ public class Given_SynthesizeSeparateScopeInstance_when_current_row_exists_but_s
                 storedScope: null,
                 scenario.CurrentRowProjection,
                 scenario.ResolvedReferenceLookups,
-                () => false
+                () => ImmutableHashSet<string>.Empty
             );
     }
 
@@ -126,7 +126,7 @@ public class Given_SynthesizeSeparateScopeInstance_when_visible_absent_has_no_cu
             storedScope: null,
             scenario.CurrentRowProjection,
             scenario.ResolvedReferenceLookups,
-            () => false
+            () => ImmutableHashSet<string>.Empty
         );
     }
 
@@ -162,7 +162,7 @@ public class Given_SynthesizeSeparateScopeInstance_when_visible_absent_buffer_ca
                 storedScope: null,
                 scenario.CurrentRowProjection,
                 scenario.ResolvedReferenceLookups,
-                () => false
+                () => ImmutableHashSet<string>.Empty
             );
     }
 
@@ -205,7 +205,7 @@ public class Given_SynthesizeSeparateScopeInstance_when_hidden_request_has_no_cu
             storedScope: null,
             scenario.CurrentRowProjection,
             scenario.ResolvedReferenceLookups,
-            () => false
+            () => ImmutableHashSet<string>.Empty
         );
     }
 
@@ -240,7 +240,7 @@ public class Given_SynthesizeSeparateScopeInstance_when_visible_present_has_no_c
             storedScope: null,
             scenario.CurrentRowProjection,
             scenario.ResolvedReferenceLookups,
-            () => false
+            () => ImmutableHashSet<string>.Empty
         );
     }
 
@@ -279,7 +279,7 @@ public class Given_SynthesizeSeparateScopeInstance_when_visible_present_is_not_c
             storedScope: null,
             scenario.CurrentRowProjection,
             scenario.ResolvedReferenceLookups,
-            () => false
+            () => ImmutableHashSet<string>.Empty
         );
     }
 
@@ -322,7 +322,7 @@ public class Given_SynthesizeSeparateScopeInstance_when_visible_absent_has_visib
             storedScope,
             scenario.CurrentRowProjection,
             scenario.ResolvedReferenceLookups,
-            () => false
+            () => ImmutableHashSet<string>.Empty
         );
     }
 
@@ -365,7 +365,7 @@ public class Given_SynthesizeSeparateScopeInstance_when_hidden_stored_scope_has_
             storedScope,
             scenario.CurrentRowProjection,
             scenario.ResolvedReferenceLookups,
-            () => false
+            () => ImmutableHashSet<string>.Empty
         );
     }
 
@@ -410,7 +410,7 @@ public class Given_SynthesizeSeparateScopeInstance_when_visible_present_has_no_b
                 storedScope: null,
                 scenario.CurrentRowProjection,
                 scenario.ResolvedReferenceLookups,
-                () => false
+                () => ImmutableHashSet<string>.Empty
             );
     }
 
@@ -449,7 +449,7 @@ public class Given_SynthesizeSeparateScopeInstance_when_update_has_null_scoped_r
                 storedScope,
                 scenario.CurrentRowProjection,
                 scenario.ResolvedReferenceLookups,
-                () => false
+                () => ImmutableHashSet<string>.Empty
             );
     }
 
@@ -546,7 +546,7 @@ public class Given_SynthesizeSeparateScopeInstance_update_with_sibling_scope_sta
                 storedB,
                 BuildCurrentProjection(separateTable, [DocumentId, "Red"]),
                 EmptyResolvedReferenceLookups(plan),
-                () => false
+                () => ImmutableHashSet<string>.Empty
             );
     }
 
@@ -1242,7 +1242,7 @@ internal sealed record AlignedSeparateScopeInstanceScenario(
             StoredScope,
             CurrentRowProjection,
             ResolvedReferenceLookups,
-            () => false
+            () => ImmutableHashSet<string>.Empty
         );
 
     public static RequestScopeState BuildRequestScope(ProfileVisibilityKind visibility, bool creatable) =>

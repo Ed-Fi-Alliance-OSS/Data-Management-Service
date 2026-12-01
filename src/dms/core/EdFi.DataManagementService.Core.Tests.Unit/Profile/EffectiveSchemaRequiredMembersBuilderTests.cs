@@ -397,4 +397,118 @@ public abstract class EffectiveSchemaRequiredMembersBuilderTests
                 .Equal("activityCode", "activityNote");
         }
     }
+
+    /// <summary>
+    /// An address collection whose items carry a Sample extension like Sample's Contact address
+    /// extension: it requires onBusRoute and the schoolDistricts collection, and holds an
+    /// optional period object that requires beginDate.
+    /// </summary>
+    [TestFixture]
+    [Parallelizable]
+    public class Given_Table_Scopes_For_Required_Member_Paths : EffectiveSchemaRequiredMembersBuilderTests
+    {
+        private IReadOnlyDictionary<string, IReadOnlySet<string>> _result = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            JsonNode schema = JsonNode.Parse(
+                """
+                {
+                  "type": "object",
+                  "properties": {
+                    "contactUniqueId": { "type": "string" },
+                    "addresses": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "city": { "type": "string" },
+                          "periods": {
+                            "type": "array",
+                            "items": {
+                              "type": "object",
+                              "properties": { "beginDate": { "type": "string" } },
+                              "required": ["beginDate"]
+                            }
+                          },
+                          "_ext": {
+                            "type": "object",
+                            "properties": {
+                              "sample": {
+                                "type": "object",
+                                "properties": {
+                                  "onBusRoute": { "type": "boolean" },
+                                  "complex": { "type": "string" },
+                                  "period": {
+                                    "type": "object",
+                                    "properties": {
+                                      "beginDate": { "type": "string" },
+                                      "endDate": { "type": "string" }
+                                    },
+                                    "required": ["beginDate"]
+                                  },
+                                  "schoolDistricts": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": { "schoolDistrict": { "type": "string" } },
+                                      "required": ["schoolDistrict"]
+                                    }
+                                  }
+                                },
+                                "required": ["onBusRoute", "schoolDistricts"]
+                              }
+                            }
+                          }
+                        },
+                        "required": ["city", "periods"]
+                      }
+                    }
+                  },
+                  "required": ["contactUniqueId"]
+                }
+                """
+            )!;
+
+            _result = EffectiveSchemaRequiredMembersBuilder.BuildRequiredMemberPathsByTableScope(
+                schema,
+                ["$", "$.addresses[*]", "$.addresses[*]._ext.sample"]
+            );
+        }
+
+        [Test]
+        public void It_lists_the_required_members_and_required_collections_of_the_extension_scope() =>
+            _result["$.addresses[*]._ext.sample"]
+                .Should()
+                .BeEquivalentTo("onBusRoute", "schoolDistricts", "period.beginDate");
+
+        [Test]
+        public void It_names_a_required_collection_without_descending_into_it_and_skips_extensions() =>
+            _result["$.addresses[*]"].Should().BeEquivalentTo("city", "periods");
+
+        [Test]
+        public void It_does_not_descend_into_a_collection_from_the_root() =>
+            _result["$"].Should().BeEquivalentTo("contactUniqueId");
+    }
+
+    [TestFixture]
+    [Parallelizable]
+    public class Given_A_Table_Scope_Not_Locatable_For_Required_Member_Paths
+        : EffectiveSchemaRequiredMembersBuilderTests
+    {
+        [Test]
+        public void It_fails_closed()
+        {
+            JsonNode schema = JsonNode.Parse("""{ "type": "object", "properties": {} }""")!;
+
+            Action act = () =>
+                EffectiveSchemaRequiredMembersBuilder.BuildRequiredMemberPathsByTableScope(
+                    schema,
+                    ["$.missing[*]"]
+                );
+
+            act.Should().Throw<InvalidOperationException>().WithMessage("*$.missing[*]*");
+        }
+    }
 }

@@ -194,6 +194,9 @@ internal sealed class RelationalWriteMergeOrchestrator(
                 resolvedReferences,
                 allowMissingDocumentReferencesForPrecedence
             )
+            {
+                RequiredMemberPathsByTableScope = profileWriteContext.SchemaRequiredMemberPathsByTableScope,
+            }
         );
 
         var profileFailureResult = profileMergeOutcome switch

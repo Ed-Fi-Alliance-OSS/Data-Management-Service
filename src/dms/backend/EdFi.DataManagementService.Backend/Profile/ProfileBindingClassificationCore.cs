@@ -846,6 +846,30 @@ internal static class ProfileBindingClassificationCore
             ),
         };
 
+    /// <summary>
+    /// Returns the governing path of the binding at <paramref name="bindingIndex"/> relative to
+    /// its table's scope, such as <c>onBusRoute</c>, or <c>schoolReference</c> for every binding
+    /// of that reference.
+    /// </summary>
+    internal static string ResolveTableRelativeGoverningPath(
+        ResourceWritePlan writePlan,
+        TableWritePlan tableWritePlan,
+        int bindingIndex
+    )
+    {
+        var tableScope = tableWritePlan.TableModel.JsonScope.Canonical;
+        var governingPath = ResolveBindingGoverningPath(
+            writePlan,
+            tableWritePlan.ColumnBindings[bindingIndex],
+            bindingIndex,
+            tableWritePlan
+        );
+        return ProfileScopePathHelpers.StripScopePrefix(
+            ToAbsoluteBindingPath(tableScope, governingPath),
+            tableScope
+        );
+    }
+
     internal static string FormatTable(TableWritePlan tableWritePlan) =>
         $"{tableWritePlan.TableModel.Table.Schema.Value}.{tableWritePlan.TableModel.Table.Name}";
 

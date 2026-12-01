@@ -41,7 +41,9 @@ public abstract class ProfileSeparateScopeHiddenDataRetentionTests
         FlattenedWriteSet flattened,
         RelationalWriteCurrentState currentState,
         ProfileAppliedWriteRequest request,
-        ProfileAppliedWriteContext context
+        ProfileAppliedWriteContext context,
+        string[]? requiredExtensionMemberPaths = null,
+        string requiredPathsTableScope = ExtensionScope
     ) =>
         Result = UnwrapMergeResult(
             BuildProfileSynthesizer()
@@ -55,6 +57,14 @@ public abstract class ProfileSeparateScopeHiddenDataRetentionTests
                         profileAppliedContext: context,
                         resolvedReferences: EmptyResolvedReferenceSet()
                     )
+                    {
+                        RequiredMemberPathsByTableScope = new Dictionary<string, IReadOnlySet<string>>
+                        {
+                            [requiredPathsTableScope] = new HashSet<string>(
+                                requiredExtensionMemberPaths ?? []
+                            ),
+                        },
+                    }
                 )
         );
 
@@ -484,14 +494,18 @@ public abstract class ProfileSeparateScopeHiddenDataRetentionTests
             );
         }
 
-        private bool HasHiddenChildRows(string parentIdentity, long parentItemId, string favoriteColor)
+        private IReadOnlySet<string> ScopesWithHiddenRows(
+            string parentIdentity,
+            long parentItemId,
+            string favoriteColor
+        )
         {
             FlattenedWriteValue[] values =
             [
                 new FlattenedWriteValue.Literal(parentItemId),
                 new FlattenedWriteValue.Literal(favoriteColor),
             ];
-            return _walker.HasHiddenChildCollectionRows(
+            return _walker.FindChildCollectionScopesWithHiddenRows(
                 _alignedPlan,
                 AlignedExtensionScopeTopologyBuilders.AlignedScopeAddress(parentIdentity),
                 new CurrentSeparateScopeRowProjection(
@@ -503,20 +517,24 @@ public abstract class ProfileSeparateScopeHiddenDataRetentionTests
 
         [Test]
         public void It_finds_no_hidden_child_row_under_the_item_whose_child_rows_are_all_visible() =>
-            HasHiddenChildRows("A", ParentAItemId, "Red").Should().BeFalse();
+            ScopesWithHiddenRows("A", ParentAItemId, "Red").Should().BeEmpty();
 
         [Test]
         public void It_finds_the_hidden_child_row_under_the_item_that_holds_it() =>
-            HasHiddenChildRows("B", ParentBItemId, "Yellow").Should().BeTrue();
+            ScopesWithHiddenRows("B", ParentBItemId, "Yellow")
+                .Should()
+                .Equal(AlignedExtensionScopeWithChildrenTopologyBuilders.AlignedChildrenScope);
     }
 
     /// <summary>
     /// Runs the whole profiled merge over two collection items whose aligned extension the
     /// request omits. Under A every child row is visible; under B the profile leaves out B2.
     /// </summary>
-    [TestFixture]
-    public class Given_Two_Aligned_Extensions_Omitted_From_The_Request_Where_Only_One_Holds_A_Hidden_Child_Row
-        : ProfileSeparateScopeHiddenDataRetentionTests
+    [TestFixture(false)]
+    [TestFixture(true)]
+    public class Given_Two_Aligned_Extensions_Omitted_From_The_Request_Where_Only_One_Holds_A_Hidden_Child_Row(
+        bool schemaRequiresFavoriteColor
+    ) : ProfileSeparateScopeHiddenDataRetentionTests
     {
         private const long ParentAItemId = 100L;
         private const long ParentBItemId = 200L;
@@ -611,18 +629,31 @@ public abstract class ProfileSeparateScopeHiddenDataRetentionTests
                 ]
             );
 
-            Synthesize(plan, body, flattened, currentState, request, context);
+            Synthesize(
+                plan,
+                body,
+                flattened,
+                currentState,
+                request,
+                context,
+                requiredExtensionMemberPaths: schemaRequiresFavoriteColor ? ["favoriteColor"] : [],
+                requiredPathsTableScope: AlignedExtensionScopeTopologyBuilders.AlignedScope
+            );
         }
 
         [Test]
         public void It_deletes_the_aligned_row_without_hidden_data_and_clears_the_other()
         {
+            // A required favoriteColor keeps its stored value only on the kept row, and never
+            // keeps the row under A on its own.
             var aligned = TableState(_alignedPlan);
             aligned.CurrentRows.Should().HaveCount(2);
             aligned
                 .MergedRows.Select(RowValues)
                 .Should()
-                .BeEquivalentTo(new object?[][] { [ParentBItemId, null] });
+                .BeEquivalentTo(
+                    new object?[][] { [ParentBItemId, schemaRequiresFavoriteColor ? "Yellow" : null] }
+                );
         }
 
         [Test]
@@ -851,6 +882,488 @@ public abstract class ProfileSeparateScopeHiddenDataRetentionTests
             var extension = TableState(ExtensionPlan);
             extension.CurrentRows.Should().ContainSingle();
             extension.MergedRows.Should().BeEmpty("every stored item is visible");
+        }
+    }
+
+    /// <summary>
+    /// The extension holds a visible requiredScalar, which the schema requires, a visible
+    /// optionalScalar, and a hiddenScalar the profile hides. The request omits the extension.
+    /// </summary>
+    public abstract class Given_An_Extension_With_A_Required_Visible_Member_And_A_Request_Without_The_Extension
+        : ProfileSeparateScopeHiddenDataRetentionTests
+    {
+        private protected TableWritePlan ExtensionPlan { get; private set; } = null!;
+
+        protected void Run(string? storedHiddenScalar)
+        {
+            // Scope-relative binding paths, as the write-plan compiler emits them.
+            var plan = BuildRootPlusRootExtensionPlanWithScopeRelativeBindingPaths(
+                ExtensionScope,
+                "sample",
+                new RootExtensionBindingSpec(
+                    "RequiredScalar",
+                    RootExtensionBindingKind.Scalar,
+                    RelativePath: "$._ext.sample.requiredScalar"
+                ),
+                new RootExtensionBindingSpec(
+                    "OptionalScalar",
+                    RootExtensionBindingKind.Scalar,
+                    RelativePath: "$._ext.sample.optionalScalar"
+                ),
+                new RootExtensionBindingSpec(
+                    "HiddenScalar",
+                    RootExtensionBindingKind.Scalar,
+                    RelativePath: "$._ext.sample.hiddenScalar"
+                )
+            );
+            ExtensionPlan = plan.TablePlansInDependencyOrder[1];
+
+            var body = new JsonObject { ["firstName"] = "Ada" };
+            var request = CreateRequest(
+                body,
+                true,
+                RequestVisiblePresentScope("$"),
+                RequestVisibleAbsentScope(ExtensionScope, creatable: false)
+            );
+            var context = CreateContext(
+                request,
+                new JsonObject(),
+                StoredVisiblePresentScope("$"),
+                StoredVisiblePresentScope(ExtensionScope, "hiddenScalar")
+            );
+            var currentState = BuildCurrentStateWithRootAndExtensionRow(
+                plan,
+                rootRowValues: ["Ada"],
+                extensionRowValues: [DocumentId, "Required", "Optional", storedHiddenScalar]
+            );
+
+            Synthesize(
+                plan,
+                body,
+                FlattenedWithoutExtension(plan),
+                currentState,
+                request,
+                context,
+                requiredExtensionMemberPaths: ["requiredScalar"]
+            );
+        }
+    }
+
+    [TestFixture]
+    public class Given_The_Hidden_Member_Is_Stored_Beside_The_Required_One
+        : Given_An_Extension_With_A_Required_Visible_Member_And_A_Request_Without_The_Extension
+    {
+        [SetUp]
+        public void Setup() => Run(storedHiddenScalar: "Hidden");
+
+        [Test]
+        public void It_keeps_the_required_member_clears_the_optional_one_and_keeps_the_hidden_one()
+        {
+            var extension = TableState(ExtensionPlan);
+            extension.CurrentRows.Should().ContainSingle();
+            extension.MergedRows.Should().ContainSingle();
+            RowValues(extension.MergedRows[0]).Should().Equal(DocumentId, "Required", null, "Hidden");
+        }
+    }
+
+    [TestFixture]
+    public class Given_Only_The_Required_Member_Is_Stored
+        : Given_An_Extension_With_A_Required_Visible_Member_And_A_Request_Without_The_Extension
+    {
+        [SetUp]
+        public void Setup() => Run(storedHiddenScalar: null);
+
+        [Test]
+        public void It_deletes_the_extension_row()
+        {
+            var extension = TableState(ExtensionPlan);
+            extension.CurrentRows.Should().ContainSingle();
+            extension.MergedRows.Should().BeEmpty("a stored required value alone does not keep the row");
+        }
+    }
+
+    /// <summary>
+    /// The extension holds favoriteColor, which the profile hides, and a children collection the
+    /// schema requires. Both stored children are visible. The request omits the extension.
+    /// </summary>
+    [TestFixture]
+    public class Given_An_Extension_With_A_Required_Visible_Collection_And_A_Request_Without_The_Extension
+        : ProfileSeparateScopeHiddenDataRetentionTests
+    {
+        private TableWritePlan _extensionPlan = null!;
+        private TableWritePlan _childPlan = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            var (plan, extensionPlan, childPlan) = RootExtensionChildCollectionTopologyBuilders.BuildPlan();
+            _extensionPlan = extensionPlan;
+            _childPlan = childPlan;
+
+            var body = new JsonObject { ["firstName"] = "Ada" };
+            var request = CreateRequest(
+                body,
+                true,
+                RequestVisiblePresentScope("$"),
+                RequestVisibleAbsentScope(ExtensionScope, creatable: false)
+            );
+            var context = new ProfileAppliedWriteContext(
+                request,
+                new JsonObject(),
+                [StoredVisiblePresentScope("$"), StoredVisiblePresentScope(ExtensionScope, "favoriteColor")],
+                [StoredChild("C1"), StoredChild("C2")]
+            );
+            var currentState = RootExtensionChildCollectionTopologyBuilders.BuildCurrentState(
+                plan,
+                rootRowValues: ["Ada"],
+                extensionRowValues: [DocumentId, "Blue"],
+                childRows:
+                [
+                    [901L, DocumentId, 0, "C1"],
+                    [902L, DocumentId, 1, "C2"],
+                ]
+            );
+
+            Synthesize(
+                plan,
+                body,
+                FlattenedWithoutExtension(plan),
+                currentState,
+                request,
+                context,
+                requiredExtensionMemberPaths: ["children"]
+            );
+        }
+
+        private static VisibleStoredCollectionRow StoredChild(string identity) =>
+            new(
+                new CollectionRowAddress(
+                    RootExtensionChildCollectionTopologyBuilders.ChildScope,
+                    new ScopeInstanceAddress(ExtensionScope, []),
+                    RootExtensionChildCollectionTopologyBuilders.Identity(identity)
+                ),
+                ImmutableArray<string>.Empty
+            );
+
+        [Test]
+        public void It_keeps_the_extension_row_with_its_hidden_member()
+        {
+            var extension = TableState(_extensionPlan);
+            extension.MergedRows.Should().ContainSingle();
+            RowValues(extension.MergedRows[0]).Should().Equal(DocumentId, "Blue");
+        }
+
+        [Test]
+        public void It_keeps_every_row_of_the_required_collection_as_stored()
+        {
+            var children = TableState(_childPlan);
+            children.CurrentRows.Should().HaveCount(2);
+            children
+                .MergedRows.Select(RowValues)
+                .Should()
+                .BeEquivalentTo(children.CurrentRows.Select(RowValues));
+        }
+    }
+
+    /// <summary>
+    /// The extension unifies a visible memberA, which the schema requires, and a hidden memberB
+    /// into one canonical column. memberA has a synthetic presence column. Both members are
+    /// stored, and the request omits the extension.
+    /// </summary>
+    [TestFixture]
+    public class Given_A_Required_Key_Unified_Member_And_A_Request_Without_The_Extension
+        : ProfileSeparateScopeHiddenDataRetentionTests
+    {
+        private TableWritePlan _extensionPlan = null!;
+        private int _canonicalIndex;
+        private int _requiredPresenceIndex;
+
+        [SetUp]
+        public void Setup()
+        {
+            var (keyUnifiedPlan, canonicalIndex, presenceIndices) =
+                BuildRootPlusRootExtensionPlanWithKeyUnification([
+                    new KeyUnificationMemberSpec(
+                        "$.memberA",
+                        KeyUnificationMemberSourceKind.Scalar,
+                        PresenceSynthetic: true
+                    ),
+                    new KeyUnificationMemberSpec(
+                        "$.memberB",
+                        KeyUnificationMemberSourceKind.Scalar,
+                        PresenceSynthetic: false
+                    ),
+                ]);
+            _canonicalIndex = canonicalIndex;
+            _requiredPresenceIndex = presenceIndices["$.memberA"];
+
+            // Bindings: DocumentId, canonical, memberA presence, memberA value, memberB value.
+            // Dropping the two member value bindings leaves the other indices unchanged.
+            var doubleExtensionPlan = keyUnifiedPlan.TablePlansInDependencyOrder[1];
+            _extensionPlan = doubleExtensionPlan with
+            {
+                ColumnBindings =
+                [
+                    .. doubleExtensionPlan.ColumnBindings.Where(binding =>
+                        binding.Source is not WriteValueSource.Scalar
+                    ),
+                ],
+            };
+            var plan = new ResourceWritePlan(
+                keyUnifiedPlan.Model,
+                [keyUnifiedPlan.TablePlansInDependencyOrder[0], _extensionPlan]
+            );
+
+            var body = new JsonObject { ["firstName"] = "Ada" };
+            var request = CreateRequest(
+                body,
+                true,
+                RequestVisiblePresentScope("$"),
+                RequestVisibleAbsentScope(ExtensionScope, creatable: false)
+            );
+            var context = CreateContext(
+                request,
+                new JsonObject(),
+                StoredVisiblePresentScope("$"),
+                StoredVisiblePresentScope(ExtensionScope, "memberB")
+            );
+
+            // Columns: DocumentId, canonical, memberA alias, memberA presence, memberB alias.
+            var currentState = BuildCurrentStateWithRootAndExtensionRow(
+                plan,
+                rootRowValues: ["Ada"],
+                extensionRowValues: [DocumentId, 7, 7, true, 7]
+            );
+
+            Synthesize(
+                plan,
+                body,
+                FlattenedWithoutExtension(plan),
+                currentState,
+                request,
+                context,
+                requiredExtensionMemberPaths: ["memberA"]
+            );
+        }
+
+        [Test]
+        public void It_keeps_the_required_member_present_with_its_stored_value()
+        {
+            var extension = TableState(_extensionPlan);
+            extension.MergedRows.Should().ContainSingle();
+            var merged = RowValues(extension.MergedRows[0]);
+            merged[_canonicalIndex].Should().Be(7);
+            merged[_requiredPresenceIndex].Should().Be(true);
+        }
+    }
+
+    /// <summary>
+    /// The extension holds a hiddenScalar the profile hides, and an optional detail object that
+    /// requires min and max. The request omits the extension, so the row is kept. Paths use the
+    /// scope-relative form the write-plan compiler emits.
+    /// </summary>
+    public abstract class Given_An_Extension_With_An_Optional_Object_That_Requires_Its_Members
+        : ProfileSeparateScopeHiddenDataRetentionTests
+    {
+        private protected TableWritePlan ExtensionPlan { get; private set; } = null!;
+
+        protected void Run(string? storedHiddenDetailNote)
+        {
+            var plan = BuildRootPlusRootExtensionPlanWithScopeRelativeBindingPaths(
+                ExtensionScope,
+                "sample",
+                new RootExtensionBindingSpec(
+                    "HiddenScalar",
+                    RootExtensionBindingKind.Scalar,
+                    RelativePath: "$._ext.sample.hiddenScalar"
+                ),
+                new RootExtensionBindingSpec(
+                    "DetailMin",
+                    RootExtensionBindingKind.Scalar,
+                    RelativePath: "$._ext.sample.detail.min"
+                ),
+                new RootExtensionBindingSpec(
+                    "DetailMax",
+                    RootExtensionBindingKind.Scalar,
+                    RelativePath: "$._ext.sample.detail.max"
+                ),
+                new RootExtensionBindingSpec(
+                    "DetailNote",
+                    RootExtensionBindingKind.Scalar,
+                    RelativePath: "$._ext.sample.detail.note"
+                )
+            );
+            ExtensionPlan = plan.TablePlansInDependencyOrder[1];
+
+            var body = new JsonObject { ["firstName"] = "Ada" };
+            var request = CreateRequest(
+                body,
+                true,
+                RequestVisiblePresentScope("$"),
+                RequestVisibleAbsentScope(ExtensionScope, creatable: false)
+            );
+            var context = CreateContext(
+                request,
+                new JsonObject(),
+                StoredVisiblePresentScope("$"),
+                StoredVisiblePresentScope(ExtensionScope, "hiddenScalar", "detail.note")
+            );
+            var currentState = BuildCurrentStateWithRootAndExtensionRow(
+                plan,
+                rootRowValues: ["Ada"],
+                extensionRowValues: [DocumentId, "Hidden", "1", "5", storedHiddenDetailNote]
+            );
+
+            // detail itself is optional, so only the members it requires are listed.
+            Synthesize(
+                plan,
+                body,
+                FlattenedWithoutExtension(plan),
+                currentState,
+                request,
+                context,
+                requiredExtensionMemberPaths: ["detail.min", "detail.max"]
+            );
+        }
+    }
+
+    [TestFixture]
+    public class Given_The_Optional_Object_Holds_No_Hidden_Data
+        : Given_An_Extension_With_An_Optional_Object_That_Requires_Its_Members
+    {
+        [SetUp]
+        public void Setup() => Run(storedHiddenDetailNote: null);
+
+        [Test]
+        public void It_clears_the_object_in_full()
+        {
+            var extension = TableState(ExtensionPlan);
+            extension.MergedRows.Should().ContainSingle();
+            RowValues(extension.MergedRows[0]).Should().Equal(DocumentId, "Hidden", null, null, null);
+        }
+    }
+
+    [TestFixture]
+    public class Given_The_Optional_Object_Holds_Hidden_Data
+        : Given_An_Extension_With_An_Optional_Object_That_Requires_Its_Members
+    {
+        [SetUp]
+        public void Setup() => Run(storedHiddenDetailNote: "Note");
+
+        [Test]
+        public void It_keeps_the_members_the_object_requires()
+        {
+            var extension = TableState(ExtensionPlan);
+            extension.MergedRows.Should().ContainSingle();
+            RowValues(extension.MergedRows[0]).Should().Equal(DocumentId, "Hidden", "1", "5", "Note");
+        }
+    }
+
+    /// <summary>
+    /// The extension unifies a single visible memberA, which the schema requires, into a canonical
+    /// column, and holds a hiddenScalar the profile hides. memberA is the canonical value's only
+    /// stored source. The request omits the extension.
+    /// </summary>
+    [TestFixture]
+    public class Given_A_Required_Key_Unified_Member_That_Is_The_Only_Source_Of_Its_Canonical_Value
+        : ProfileSeparateScopeHiddenDataRetentionTests
+    {
+        private TableWritePlan _extensionPlan = null!;
+        private int _canonicalIndex;
+        private int _presenceIndex;
+
+        [SetUp]
+        public void Setup()
+        {
+            var (keyUnifiedPlan, canonicalIndex, presenceIndices) =
+                BuildRootPlusRootExtensionPlanWithKeyUnification([
+                    new KeyUnificationMemberSpec(
+                        "$.memberA",
+                        KeyUnificationMemberSourceKind.Scalar,
+                        PresenceSynthetic: true
+                    ),
+                ]);
+            _canonicalIndex = canonicalIndex;
+            _presenceIndex = presenceIndices["$.memberA"];
+
+            // Bindings: DocumentId, canonical, memberA presence, memberA value. Drop the member
+            // value binding, which production does not bind, and append a hidden scalar.
+            var doubleExtensionPlan = keyUnifiedPlan.TablePlansInDependencyOrder[1];
+            var hiddenColumn = new DbColumnModel(
+                ColumnName: new DbColumnName("HiddenScalar"),
+                Kind: ColumnKind.Scalar,
+                ScalarType: new RelationalScalarType(ScalarKind.String, 30),
+                IsNullable: true,
+                SourceJsonPath: null,
+                TargetResource: null
+            );
+            _extensionPlan = doubleExtensionPlan with
+            {
+                TableModel = doubleExtensionPlan.TableModel with
+                {
+                    Columns = [.. doubleExtensionPlan.TableModel.Columns, hiddenColumn],
+                },
+                ColumnBindings =
+                [
+                    .. doubleExtensionPlan.ColumnBindings.Where(binding =>
+                        binding.Source is not WriteValueSource.Scalar
+                    ),
+                    new WriteColumnBinding(
+                        hiddenColumn,
+                        new WriteValueSource.Scalar(
+                            new JsonPathExpression("$.hiddenScalar", []),
+                            new RelationalScalarType(ScalarKind.String, 30)
+                        ),
+                        "HiddenScalar"
+                    ),
+                ],
+            };
+            var plan = new ResourceWritePlan(
+                keyUnifiedPlan.Model,
+                [keyUnifiedPlan.TablePlansInDependencyOrder[0], _extensionPlan]
+            );
+
+            var body = new JsonObject { ["firstName"] = "Ada" };
+            var request = CreateRequest(
+                body,
+                true,
+                RequestVisiblePresentScope("$"),
+                RequestVisibleAbsentScope(ExtensionScope, creatable: false)
+            );
+            var context = CreateContext(
+                request,
+                new JsonObject(),
+                StoredVisiblePresentScope("$"),
+                StoredVisiblePresentScope(ExtensionScope, "hiddenScalar")
+            );
+
+            // Columns: DocumentId, canonical, memberA alias, memberA presence, HiddenScalar.
+            var currentState = BuildCurrentStateWithRootAndExtensionRow(
+                plan,
+                rootRowValues: ["Ada"],
+                extensionRowValues: [DocumentId, 7, 7, true, "Hidden"]
+            );
+
+            Synthesize(
+                plan,
+                body,
+                FlattenedWithoutExtension(plan),
+                currentState,
+                request,
+                context,
+                requiredExtensionMemberPaths: ["memberA"]
+            );
+        }
+
+        [Test]
+        public void It_keeps_the_canonical_value_and_presence_of_the_required_member()
+        {
+            var extension = TableState(_extensionPlan);
+            extension.MergedRows.Should().ContainSingle();
+            var merged = RowValues(extension.MergedRows[0]);
+            merged[_canonicalIndex].Should().Be(7);
+            merged[_presenceIndex].Should().Be(true);
+            merged[^1].Should().Be("Hidden");
         }
     }
 }

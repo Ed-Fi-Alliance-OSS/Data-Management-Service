@@ -38,7 +38,7 @@ internal enum ProfileSeparateTableMergeOutcome
     /// hidden data is stored under the row: a hidden member with a stored value, whether
     /// held by its own binding or by a key-unification canonical column, or a hidden row
     /// in a child collection. The synthesizer then keeps the row, clears its visible
-    /// bindings, and reports <see cref="Update"/>.
+    /// bindings except those the schema requires, and reports <see cref="Update"/>.
     /// </summary>
     Delete,
 

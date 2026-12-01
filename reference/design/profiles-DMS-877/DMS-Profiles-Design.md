@@ -648,8 +648,10 @@ the incoming item should be matched against. In ODS/API, attempting to
 exclude a key field results in a `DataPolicyException` because the signature
 (identity) of the item cannot be determined without all key fields.
 
-DMS refuses every write under such a profile, a PUT as well as a POST, before
-it shapes the request. The refusal is currently reported as a server error;
+DMS refuses every write under a profile that keeps a collection visible but
+hides one of its key fields, a PUT as well as a POST, before it shapes the
+request. A collection that the profile excludes in full is not checked, because
+a write keeps its items as stored and never matches them. The refusal is currently reported as a server error;
 DMS-1703 decides how DMS answers a profile the ODS/API rejects. Request schema
 validation runs before this check, so a request that also fails schema
 validation returns `data-validation-failed` instead. A key field counts as
@@ -1036,7 +1038,15 @@ the extension:
   creatability. A PUT or a POST that updates and omits a visible extension
   clears the members the profile shows and keeps the ones it hides, such as an
   excluded object or the items of an excluded collection; the stored extension
-  is removed only when it holds nothing hidden.
+  is removed only when it holds nothing hidden. When the extension is kept, the
+  members the schema requires also keep their stored values, including the
+  items of a required collection, so the stored document stays valid. A
+  required member of an optional object inside the extension is kept only when
+  that object is kept for its own hidden data. For example, a profile that
+  excludes `schoolDistricts` from the Sample address extension keeps the
+  required `onBusRoute` when a write omits the extension. Until DMS-1742 is
+  fixed, that particular update fails earlier with HTTP 500, because Sample's
+  address items are keyed by descriptors.
 - An extension the `ExcludeOnly` parent does not list is included with all its
   members.
 - Under an `IncludeOnly` parent, only listed extensions are included, and

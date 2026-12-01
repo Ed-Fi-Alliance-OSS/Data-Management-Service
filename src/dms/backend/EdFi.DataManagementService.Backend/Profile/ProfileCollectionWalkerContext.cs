@@ -65,4 +65,12 @@ internal sealed record ProfileCollectionWalkerContext(
     ImmutableArray<FlattenedWriteValue> ParentPhysicalIdentityValues,
     object? RequestSubstructure,
     JsonNode? ParentRequestNode
-);
+)
+{
+    /// <summary>
+    /// Child collection scopes whose stored rows a normal-mode walk keeps as stored, because
+    /// the parent is a stored row kept although the request omits it, and the schema requires
+    /// these collections. Default or empty for every other parent.
+    /// </summary>
+    public ImmutableArray<string> PreservedChildCollectionScopes { get; init; }
+}
