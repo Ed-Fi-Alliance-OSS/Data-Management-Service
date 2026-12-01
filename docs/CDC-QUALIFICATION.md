@@ -222,8 +222,10 @@ first failed cleanup step (or last started step if interrupted), and cleanup pro
   runtime/bootstrap cleanup, image removal, resource verification, and final state cleanup.
   A `Running` checkpoint without a completion can indicate an interrupted child process;
   consult `Process` for its exit code, failure kind and timeout status.
-- `ChildFailures` retains the existing lifecycle diagnostics, including controller exit codes
-  and fixed failure classifications, before outer catches replace their error messages.
+- `ChildFailures` retains controller exit codes and fixed failure classifications before
+  outer catches replace their error messages. Each child failure's `ControllerDiagnostics`
+  preserves the ordered, sanitized controller entries, including the retirement operation,
+  artifact step, and Kafka error code when available.
 - `RemainingResources` is a fresh, bounded observation after cleanup, including failures.
   It is separate from `RuntimeInputs.OwnedCounts`, which is the **pre-cleanup** inventory.
   A missing count means its probe failed or did not run, not that no resources remain.
@@ -259,11 +261,11 @@ The manually dispatched connector-template smoke job in [on-dms-pullrequest.yml]
 
 ## SQL Server fixture startup recovery and diagnostics
 
-Before database provisioning or scenario work, the pinned-image fixture permits one SQL Server container recreation when Docker reports an exited container with exit code 1 and the complete, untruncated log sample contains SQL Server's fatal-error message. A Docker OOM kill or any memory, address-mapping, SQL-error, or signal marker rules out recreation. The exact LSA initialization timeout and reason 2 / errno 11 retain their diagnostic labels. Other reason/errno pairs, including the observed 2/2 crash, qualify under the same checks.
+Before database provisioning or scenario work, the pinned-image fixture permits one SQL Server container recreation when Docker reports an exited container with exit code 1 and a scan of both standard output and standard error through end of stream finds SQL Server's fatal-error message. An incomplete scan blocks recreation. A Docker OOM kill or any memory, address-mapping, SQL-error, or signal marker rules out recreation. The exact LSA initialization timeout and reason 2 / errno 11 retain their diagnostic labels. Other reason/errno pairs, including the observed 2/2 crash, qualify under the same checks.
 
 The fixture retains the first failure, removes only the unprovisioned SQL Server container, waits five seconds, and requires the replacement to pass SQL Server and Agent readiness. Both attempts share the existing 200-second overall deadline. A second failure, failed evidence retention/removal, caller cancellation, or `CDC_CONNECTOR_TEMPLATE_KEEP_CONTAINERS=true` prevents further recreation. Failures after provisioning and CDC assertions are never retried by this mechanism.
 
-`admission-evidence-sql-fresh-*.json` records the initial container launch as soon as `docker run --detach` succeeds, before the first readiness probe. The fixture writes a `sql-startup` attachment for each failed attempt and a `sql-recovery` attachment when a replacement reaches readiness. The suite's `qualification.json` and CI step summary include these counts even on passing runs.
+`admission-evidence-sql-fresh-*.json` records the initial container launch as soon as `docker run --detach` succeeds, before the first readiness probe. When recovery inspects a failed attempt, the fixture writes a `sql-startup` attachment. It writes a `sql-recovery` attachment when a replacement reaches readiness. The suite's `qualification.json` and CI step summary include these counts even on passing runs.
 
 - `SqlFirstAttemptCrashes / SqlFreshStarts` measures the frequency of observed initial exits with a SQL Server fatal message. Each successful initial launch contributes once to the denominator. A suite with no fresh-start records has a null denominator, including suites from older runs.
 - `SqlFirstAttemptCrashCodes` groups those crashes by decimal reason/errno (for example, `2/2` or `2/11`). A missing or ambiguous code is reported as `unknown`.
@@ -271,7 +273,13 @@ The fixture retains the first failure, removes only the unprovisioned SQL Server
 
 Offline tests exercise recovery ordering, unfamiliar codes, and exclusions. Ordinary live suites exercise the same fixture. See the [coverage boundary](#permanent-live-coverage-reductions-dms-1577) for the dedicated forced-recreation tests.
 
-Published crash evidence includes numeric status/parameter codes, an allowlisted module/offset stack, a fixed message classification and message SHA-256, and the SQL build stamp. Arbitrary messages, paths and logs remain unpublished. Failed startup attempts also sample host memory/swap, task and PID limits, configured container memory/CPU/PID/ulimit settings, the image's SQL version label, and available disk space on the local Docker data filesystem. Resource collection is best-effort, bounded to three seconds inside the five-second inspection deadline. Container usage after exit is explicitly unavailable because its cgroup has already been removed; `OomKilled=false` does not rule out every allocation failure.
+Published crash evidence includes numeric status/parameter codes, an allowlisted module/offset stack, a fixed message classification and message SHA-256, and the SQL build stamp. Arbitrary messages, paths and logs remain unpublished. Failed startup attempts also sample host memory/swap, task and PID limits, configured container memory/CPU/PID/ulimit settings, the image's SQL version label, and available disk space on the local Docker data filesystem. Container inspection, the full log scan, and resource collection share one five-second Docker budget per failed attempt. Resources use the time remaining after the scan. Resource collection can time out after a complete qualifying scan and still permit recreation. Container usage after exit is explicitly unavailable because its cgroup has already been removed; `OomKilled=false` does not rule out every allocation failure.
+
+The general startup-failure attachment reuses that attempt's snapshot, including partial
+results. If startup ends before an acknowledged, unready container was inspected and the
+caller is still active, the fixture spends the unused inspection budget before cleanup.
+This can add up to five seconds after the overall startup deadline. Recovery has already
+ended at that point.
 
 If failures recur, compare repeated fresh starts of the pinned image on the normal and a larger runner, then compare a newer pinned SQL Server 2025 CU with the same runner settings. Keep the complete CDC matrix as the acceptance check for an image change. Measure failure frequency rather than treating one successful retry as proof of a fix.
 

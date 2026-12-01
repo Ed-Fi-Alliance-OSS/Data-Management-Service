@@ -45,15 +45,21 @@ public sealed partial class CdcKafkaAdminAdapter
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(request.Timing.CallTimeout);
         var token = timeout.Token;
-        return await GuardAsync(
+        var call =
+            scope.KafkaCall
+            ?? new CdcKafkaRetirementCall(
+                CdcRetirementStepKind.ConnectSourceOffsets,
+                CdcKafkaOperation.RetirementOffsetInspection
+            );
+        var result = await GuardAsync(
             async () =>
             {
                 string topic = request.WorkerPolicy.OffsetStorageTopic.Value;
                 var inspection = await InspectTopicAsync(request, topic, token);
                 if (inspection is not CdcTransportResult<CdcKafkaTopicEvidence>.Observed observed)
                 {
-                    return Failure<CdcRetirementOffsetState>(
-                        inspection.Diagnostics.FirstOrDefault()?.Failure ?? CdcDeploymentFailure.Unavailable
+                    return new CdcTransportResult<CdcRetirementOffsetState>.Unavailable(
+                        OffsetTopicFailure(inspection)
                     );
                 }
                 var evidence = observed.Value;
@@ -97,9 +103,17 @@ public sealed partial class CdcKafkaAdminAdapter
                     }
                 }
                 var final = await InspectTopicAsync(request, topic, token);
+                if (final is not CdcTransportResult<CdcKafkaTopicEvidence>.Observed current)
+                {
+                    return new CdcTransportResult<CdcRetirementOffsetState>.Unavailable(
+                        new(CdcDeploymentComponent.Kafka, CdcDeploymentFailure.Unavailable)
+                        {
+                            SourceErrorCode = OffsetTopicFailure(final).SourceErrorCode,
+                        }
+                    );
+                }
                 if (
-                    final is not CdcTransportResult<CdcKafkaTopicEvidence>.Observed current
-                    || !current
+                    !current
                         .Value.PartitionReplicas.Keys.Order()
                         .SequenceEqual(evidence.PartitionReplicas.Keys.Order())
                 )
@@ -110,6 +124,19 @@ public sealed partial class CdcKafkaAdminAdapter
             },
             cancellationToken
         );
+        return result is CdcTransportResult<CdcRetirementOffsetState>.Unavailable unavailable
+            ? CdcTransportResult<CdcRetirementOffsetState>.Unavailable.FromDiagnostics(
+                call.Diagnostics(unavailable.Diagnostic)
+            )
+            : result;
+
+        static CdcDeploymentDiagnostic OffsetTopicFailure(CdcTransportResult<CdcKafkaTopicEvidence> topic) =>
+            topic is CdcTransportResult<CdcKafkaTopicEvidence>.Absent
+                ? new(CdcDeploymentComponent.Kafka, CdcDeploymentFailure.Unavailable)
+                {
+                    SourceErrorCode = ErrorCode.UnknownTopicOrPart,
+                }
+                : topic.Diagnostics[0];
     }
 
     private CdcRetirementOffsetState ReadRetirementSnapshot(

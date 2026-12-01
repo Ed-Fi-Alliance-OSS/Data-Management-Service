@@ -2671,14 +2671,31 @@ outside the binding.
 
 ### Partial cleanup and rejection actions
 
-Diagnostics use `component`, `failure` and sanitized `message`; codes below are
-[production classifications](../../src/dms/backend/EdFi.DataManagementService.Backend.Cdc/CdcDeploymentResults.cs),
-not finer-grained invented incident names. A timeout can occur before an operation
-ID is returned; retained controller state, rather than a recreated response, owns retry.
+Each `cdc retire --json` diagnostic includes `component`, `failure`, and a sanitized
+`message`. A timeout can occur before the command returns an operation ID. Preserve
+the controller state for retry. [Production classifications](../../src/dms/backend/EdFi.DataManagementService.Backend.Cdc/CdcDeploymentResults.cs)
+
+For a Kafka retirement failure, `operation` identifies the call and `retirementStep`
+identifies the artifact being processed. Final verification reports the step for the
+artifact it was checking. The step is omitted before artifact processing begins.
+
+| `operation` | Applicable `retirementStep` |
+| --- | --- |
+| `ClientInitialization` | Omitted |
+| `TopicLookup`, `TopicDeleteRequest`, `TopicAbsenceReadback` | `PublicTopic`, `ProgressTopic`, `SchemaHistoryTopic` |
+| `AclCleanup` | `PublicTopicAcls`, `ProgressTopicAcls`, `SchemaHistoryTopicAcls` |
+| `RetirementOffsetInspection` | `ConnectSourceOffsets` |
+
+`kafkaErrorCode` appears only when Kafka supplied a typed error code. For example,
+if a public-topic delete returns `PolicyViolation` and its absence readback times
+out after Kafka returned `TopicAuthorizationFailed`, the first diagnostic reports
+`TopicAbsenceReadback` with `TopicAuthorizationFailed`. The second reports
+`TopicDeleteRequest` with `PolicyViolation`. Both identify `PublicTopic`. A
+readback that confirms absence lets cleanup continue even if the delete reported an error.
 
 | Observation | Action and completion boundary |
 | --- | --- |
-| `Request` / `InvalidInput`, missing destructive flag, zero or mismatched generation | Compare the invocation with the originally selected identity. Correct only an invocation error; never edit binding identity or change generation. No cleanup completion is established. |
+| `Request` / `InvalidInput` | If `operation` is `ClientInitialization`, correct the missing or invalid Kafka admin client settings in the file passed to `--settings`. For a missing `--destructive-cleanup` flag or a zero or mismatched generation, correct the invocation. Retry with the originally selected binding identity and generation. No cleanup completion is established. |
 | `WorkflowState` / `ValidationFailed`, absent/corrupt/contradictory provenance or missing binding before the controller's durable state-deletion intent | Preserve evidence and use [unsupported provenance](#unsupported-provenance). Stop/escalate; no state recreation, history deletion, force/import operation or independent provisioning as recovery. |
 | `Connect`, `Kafka`, `ProviderSetup` or `Worker` / `Unavailable`, `AuthenticationFailed`, `Timeout`, `Conflict` or `ValidationFailed` | Keep services reachable and preserve surviving artifacts. Owner corrects availability/access for the original scope, then repeats the same retirement. Unverified stop, retained offsets, wrong physical source, shared provider artifacts or unsupported ownership cannot be bypassed by raw Connect calls or manual SQL. |
 | Nonzero result after some artifacts were removed, or lost response/cancellation | Preserve root/settings and retry the same invocation only when independent cleanup prerequisites can again be met. Controller reobserves effects and retains its original operation; missing connector, partially absent topics or an old checkpoint alone is insufficient. Require the full successful result before proceeding to later cleanup. |

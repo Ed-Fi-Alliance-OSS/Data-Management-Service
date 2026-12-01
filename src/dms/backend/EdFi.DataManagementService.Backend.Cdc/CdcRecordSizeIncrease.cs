@@ -97,11 +97,12 @@ public sealed class CdcRecordSizeIncrease
         var previous = previousTarget.Request;
         var component = CdcDeploymentComponent.WorkflowState;
         CdcControllerTargetStatus lastObservation = null!;
+        using var waitDeadline = new CancellationTokenSource(previous.Timing.WaitTimeout, _time);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(
             cancellationToken,
-            operationDeadline
+            operationDeadline,
+            waitDeadline.Token
         );
-        timeout.CancelAfter(previous.Timing.WaitTimeout);
         var token = timeout.Token;
         try
         {
@@ -557,8 +558,8 @@ public sealed class CdcRecordSizeIncrease
 
         async Task<T> Call<T>(Func<CancellationToken, Task<T>> action)
         {
-            using var call = CancellationTokenSource.CreateLinkedTokenSource(token);
-            call.CancelAfter(previous.Timing.CallTimeout);
+            using var deadline = new CancellationTokenSource(previous.Timing.CallTimeout, _time);
+            using var call = CancellationTokenSource.CreateLinkedTokenSource(token, deadline.Token);
             var result = await action(call.Token).WaitAsync(call.Token);
             call.Token.ThrowIfCancellationRequested();
             return result;

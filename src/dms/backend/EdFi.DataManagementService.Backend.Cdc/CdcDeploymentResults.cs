@@ -5,6 +5,7 @@
 
 using System.Runtime.ExceptionServices;
 using System.Text.Json.Serialization;
+using Confluent.Kafka;
 
 namespace EdFi.DataManagementService.Backend.Cdc;
 
@@ -33,6 +34,16 @@ public enum CdcDeploymentFailure
     IncompatibleDocumentCachePhysicalSchema,
 }
 
+public enum CdcKafkaOperation
+{
+    ClientInitialization,
+    TopicLookup,
+    TopicDeleteRequest,
+    TopicAbsenceReadback,
+    AclCleanup,
+    RetirementOffsetInspection,
+}
+
 /// <summary>Only allow-listed classifications cross the workflow output boundary.</summary>
 public sealed class CdcDeploymentDiagnostic
 {
@@ -48,6 +59,23 @@ public sealed class CdcDeploymentDiagnostic
 
     public CdcDeploymentComponent Component { get; }
     public CdcDeploymentFailure Failure { get; }
+    public CdcKafkaOperation? Operation { get; private init; }
+    public CdcRetirementStepKind? RetirementStep { get; private init; }
+    internal ErrorCode? SourceErrorCode { get; init; }
+    public ErrorCode? KafkaErrorCode => Operation.HasValue ? SourceErrorCode : null;
+
+    public CdcDeploymentDiagnostic ForKafkaOperation(
+        CdcKafkaOperation operation,
+        CdcRetirementStepKind? step = null,
+        CdcDeploymentFailure? failure = null
+    ) =>
+        new(Component, failure ?? Failure)
+        {
+            Operation = operation,
+            RetirementStep = step,
+            SourceErrorCode = SourceErrorCode,
+        };
+
     public string Message =>
         Failure switch
         {

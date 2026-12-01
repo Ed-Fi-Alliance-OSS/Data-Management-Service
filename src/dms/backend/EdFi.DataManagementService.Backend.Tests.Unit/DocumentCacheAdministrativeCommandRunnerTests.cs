@@ -21,6 +21,7 @@ using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
 using Npgsql;
 using NUnit.Framework;
 
@@ -148,23 +149,24 @@ public class Given_DocumentCacheAdministrativeCommandRunner
     [Test]
     public async Task It_bounds_mutex_acquisition_with_the_administration_workflow_timeout()
     {
+        var expiry = new WorkflowExpiry();
         DocumentCacheTargetExecutionContext executionContext = ExecutionContext(
             generation: 1,
-            workflowTimeout: TimeSpan.FromMilliseconds(30)
+            workflowTimeout: WorkflowExpiry.Duration
         );
         DocumentCacheProjectionTargetRuntimeContext runtimeContext = RuntimeContext(executionContext);
-        var mutex = new RecordingAdministrativeMutex(acquireDelay: TimeSpan.FromMilliseconds(500));
+        var mutex = new RecordingAdministrativeMutex(beforeAcquireCompletes: expiry.WaitForCancellation);
         MutableTargetRegistry registry = RegistryFor(executionContext);
         DocumentCacheAdministrativeCommandRunner runner = CreateRunner(
             registry,
             new StubProjectionSupervisor([runtimeContext]),
-            mutex
+            mutex,
+            timeProvider: expiry.Clock
         );
 
-        DocumentCacheAdministrativeCommandResult result = await runner.ExecuteAsync(
-            Request(),
-            SucceedingWorkflow.Instance
-        );
+        var command = runner.ExecuteAsync(Request(), SucceedingWorkflow.Instance);
+        await expiry.AdvanceAtBoundaryAsync();
+        var result = await command;
 
         result.Status.Should().Be(DocumentCacheAdministrativeCommandStatus.FailedNoMutation);
         result
@@ -187,9 +189,10 @@ public class Given_DocumentCacheAdministrativeCommandRunner
     [Test]
     public async Task It_bounds_administrative_target_retention_with_the_administration_workflow_timeout()
     {
+        var expiry = new WorkflowExpiry();
         DocumentCacheTargetExecutionContext executionContext = ExecutionContext(
             generation: 1,
-            workflowTimeout: TimeSpan.FromMilliseconds(30)
+            workflowTimeout: WorkflowExpiry.Duration
         );
         DocumentCacheProjectionTargetRuntimeContext runtimeContext = RuntimeContext(executionContext);
         var mutex = new RecordingAdministrativeMutex();
@@ -198,15 +201,15 @@ public class Given_DocumentCacheAdministrativeCommandRunner
             new DelayingAdministrativeTargetRetainerProjectionSupervisor(
                 EligibleObservation(executionContext),
                 runtimeContext,
-                TimeSpan.FromMilliseconds(500)
+                expiry.WaitForCancellation
             ),
-            mutex
+            mutex,
+            timeProvider: expiry.Clock
         );
 
-        DocumentCacheAdministrativeCommandResult result = await runner.ExecuteAsync(
-            Request(),
-            SucceedingWorkflow.Instance
-        );
+        var command = runner.ExecuteAsync(Request(), SucceedingWorkflow.Instance);
+        await expiry.AdvanceAtBoundaryAsync();
+        var result = await command;
 
         result.Status.Should().Be(DocumentCacheAdministrativeCommandStatus.FailedNoMutation);
         result.Classification.Should().Be(DocumentCacheAdministrativeCommandClassification.WorkflowTimeout);
@@ -224,32 +227,37 @@ public class Given_DocumentCacheAdministrativeCommandRunner
     [Test]
     public async Task It_classifies_provider_command_timeout_after_expired_workflow_budget_as_workflow_timeout()
     {
+        var expiry = new WorkflowExpiry();
         DocumentCacheTargetExecutionContext executionContext = ExecutionContext(
             generation: 1,
             providerToken: RelationalProviderToken.SqlServer,
-            workflowTimeout: TimeSpan.FromMilliseconds(30)
+            workflowTimeout: WorkflowExpiry.Duration
         );
         DocumentCacheAdministrativeCommandRunner runner = CreateRunner(
             RegistryFor(executionContext),
             new StubProjectionSupervisor([RuntimeContext(executionContext)]),
-            new RecordingAdministrativeMutex(providerToken: RelationalProviderToken.SqlServer)
+            new RecordingAdministrativeMutex(providerToken: RelationalProviderToken.SqlServer),
+            timeProvider: expiry.Clock
         );
         var workflow = new DelegatingWorkflow(
             preflight: static (context, _) => Task.FromResult(context.EligiblePreflightResult()),
-            execute: static async (context, cancellationToken) =>
+            execute: async (context, cancellationToken) =>
             {
                 context.EnterPhase(DocumentCacheAdministrativeCommandPhase.StampDocuments);
 
                 // Wait for the workflow budget token so the provider timeout is thrown only after the
                 // budget has expired, independent of timer callback ordering on a loaded machine.
-                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken)
+                await expiry
+                    .WaitForCancellation(cancellationToken)
                     .ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
 
                 throw CreateSqlException(-2, "Execution Timeout Expired.");
             }
         );
 
-        DocumentCacheAdministrativeCommandResult result = await runner.ExecuteAsync(Request(), workflow);
+        var command = runner.ExecuteAsync(Request(), workflow);
+        await expiry.AdvanceAtBoundaryAsync();
+        var result = await command;
 
         result.Status.Should().Be(DocumentCacheAdministrativeCommandStatus.FailedNoMutation);
         result.Classification.Should().Be(DocumentCacheAdministrativeCommandClassification.WorkflowTimeout);
@@ -569,30 +577,34 @@ public class Given_DocumentCacheAdministrativeCommandRunner
     [Test]
     public async Task It_classifies_workflow_timeout_after_mutation_as_incomplete_retryable()
     {
+        var expiry = new WorkflowExpiry();
         DocumentCacheTargetExecutionContext executionContext = ExecutionContext(
             generation: 1,
-            workflowTimeout: TimeSpan.FromMilliseconds(30)
+            workflowTimeout: WorkflowExpiry.Duration
         );
         DocumentCacheProjectionTargetRuntimeContext runtimeContext = RuntimeContext(executionContext);
         DocumentCacheAdministrativeCommandRunner runner = CreateRunner(
             RegistryFor(executionContext),
             new StubProjectionSupervisor([runtimeContext]),
-            new RecordingAdministrativeMutex()
+            new RecordingAdministrativeMutex(),
+            timeProvider: expiry.Clock
         );
         var workflow = new DelegatingWorkflow(
             preflight: static (context, _) => Task.FromResult(context.EligiblePreflightResult()),
-            execute: static async (context, cancellationToken) =>
+            execute: async (context, cancellationToken) =>
             {
                 context.EnterPhase(DocumentCacheAdministrativeCommandPhase.SeedBaseline);
                 context.MarkMutated(
                     new DocumentCacheLifecycleObservation(DocumentCacheLifecycleState.Rebuilding, false)
                 );
-                await Task.Delay(TimeSpan.FromSeconds(5), cancellationToken).ConfigureAwait(false);
+                await expiry.WaitForCancellation(cancellationToken).ConfigureAwait(false);
                 return context.Completed();
             }
         );
 
-        DocumentCacheAdministrativeCommandResult result = await runner.ExecuteAsync(Request(), workflow);
+        var command = runner.ExecuteAsync(Request(), workflow);
+        await expiry.AdvanceAtBoundaryAsync();
+        var result = await command;
 
         result.Status.Should().Be(DocumentCacheAdministrativeCommandStatus.IncompleteRetryable);
         result.Classification.Should().Be(DocumentCacheAdministrativeCommandClassification.WorkflowTimeout);
@@ -615,16 +627,19 @@ public class Given_DocumentCacheAdministrativeCommandRunner
         bool transactionMutates
     )
     {
+        var expiry = new WorkflowExpiry();
         DocumentCacheTargetExecutionContext executionContext = ExecutionContext(
             generation: 1,
-            workflowTimeout: TimeSpan.FromMilliseconds(20)
+            workflowTimeout: WorkflowExpiry.Duration
         );
         DocumentCacheProjectionTargetRuntimeContext runtimeContext = RuntimeContext(executionContext);
+        var commit = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         List<CancellationToken> transactionTokens = [];
         DocumentCacheAdministrativeCommandRunner runner = CreateRunner(
             RegistryFor(executionContext),
             new StubProjectionSupervisor([runtimeContext]),
-            new RecordingAdministrativeMutex()
+            new RecordingAdministrativeMutex(),
+            timeProvider: expiry.Clock
         );
         var workflow = new DelegatingWorkflow(
             preflight: static (context, _) => Task.FromResult(context.EligiblePreflightResult()),
@@ -638,8 +653,8 @@ public class Given_DocumentCacheAdministrativeCommandRunner
                         async (_, transactionCancellationToken) =>
                         {
                             transactionTokens.Add(transactionCancellationToken);
-                            await Task.Delay(TimeSpan.FromMilliseconds(80), transactionCancellationToken)
-                                .ConfigureAwait(false);
+                            expiry.Entered.SetResult(cancellationToken);
+                            await commit.Task;
 
                             if (transactionMutates)
                             {
@@ -662,7 +677,10 @@ public class Given_DocumentCacheAdministrativeCommandRunner
             }
         );
 
-        DocumentCacheAdministrativeCommandResult result = await runner.ExecuteAsync(Request(), workflow);
+        var command = runner.ExecuteAsync(Request(), workflow);
+        await expiry.AdvanceAtBoundaryAsync();
+        commit.SetResult();
+        var result = await command;
 
         transactionTokens.Should().ContainSingle().Which.Should().Be(CancellationToken.None);
         result.Status.Should().Be(DocumentCacheAdministrativeCommandStatus.Completed);
@@ -1287,19 +1305,21 @@ public class Given_DocumentCacheAdministrativeCommandRunner
     [Test]
     public async Task It_preserves_baseline_high_water_context_when_workflow_timeout_expires()
     {
+        var expiry = new WorkflowExpiry();
         DocumentCacheTargetExecutionContext executionContext = ExecutionContext(
             generation: 1,
-            workflowTimeout: TimeSpan.FromMilliseconds(30)
+            workflowTimeout: WorkflowExpiry.Duration
         );
         DocumentCacheProjectionTargetRuntimeContext runtimeContext = RuntimeContext(executionContext);
         DocumentCacheAdministrativeCommandRunner runner = CreateRunner(
             RegistryFor(executionContext),
             new StubProjectionSupervisor([runtimeContext]),
-            new RecordingAdministrativeMutex()
+            new RecordingAdministrativeMutex(),
+            timeProvider: expiry.Clock
         );
         var workflow = new DelegatingWorkflow(
             preflight: static (context, _) => Task.FromResult(context.EligiblePreflightResult()),
-            execute: static async (context, cancellationToken) =>
+            execute: async (context, cancellationToken) =>
             {
                 context.EnterPhase(DocumentCacheAdministrativeCommandPhase.SeedBaseline);
                 context.AddPhaseDiagnostic(
@@ -1309,12 +1329,14 @@ public class Given_DocumentCacheAdministrativeCommandRunner
                     affectedDocumentIds: [10, 11, 12]
                 );
 
-                await Task.Delay(TimeSpan.FromSeconds(5), cancellationToken).ConfigureAwait(false);
+                await expiry.WaitForCancellation(cancellationToken).ConfigureAwait(false);
                 return context.Completed();
             }
         );
 
-        DocumentCacheAdministrativeCommandResult result = await runner.ExecuteAsync(Request(), workflow);
+        var command = runner.ExecuteAsync(Request(), workflow);
+        await expiry.AdvanceAtBoundaryAsync();
+        var result = await command;
 
         result.Status.Should().Be(DocumentCacheAdministrativeCommandStatus.FailedNoMutation);
         result.Classification.Should().Be(DocumentCacheAdministrativeCommandClassification.WorkflowTimeout);
@@ -1496,28 +1518,32 @@ public class Given_DocumentCacheAdministrativeCommandRunner
     [Test]
     public async Task It_keeps_final_timeout_diagnostic_when_repeated_phase_diagnostics_reach_the_cap()
     {
+        var expiry = new WorkflowExpiry();
         DocumentCacheTargetExecutionContext executionContext = ExecutionContext(
             generation: 1,
-            workflowTimeout: TimeSpan.FromMilliseconds(30)
+            workflowTimeout: WorkflowExpiry.Duration
         );
         DocumentCacheAdministrativeCommandRunner runner = CreateRunner(
             RegistryFor(executionContext),
             new StubProjectionSupervisor([RuntimeContext(executionContext)]),
-            new RecordingAdministrativeMutex()
+            new RecordingAdministrativeMutex(),
+            timeProvider: expiry.Clock
         );
         var workflow = new DelegatingWorkflow(
             preflight: static (context, _) => Task.FromResult(context.EligiblePreflightResult()),
-            execute: static async (context, cancellationToken) =>
+            execute: async (context, cancellationToken) =>
             {
                 context.EnterPhase(DocumentCacheAdministrativeCommandPhase.SeedBaseline);
                 AddBackpressureDiagnostics(context, count: 5);
 
-                await Task.Delay(TimeSpan.FromSeconds(5), cancellationToken).ConfigureAwait(false);
+                await expiry.WaitForCancellation(cancellationToken).ConfigureAwait(false);
                 return context.Completed();
             }
         );
 
-        DocumentCacheAdministrativeCommandResult result = await runner.ExecuteAsync(Request(), workflow);
+        var command = runner.ExecuteAsync(Request(), workflow);
+        await expiry.AdvanceAtBoundaryAsync();
+        var result = await command;
 
         result.Status.Should().Be(DocumentCacheAdministrativeCommandStatus.FailedNoMutation);
         result.Classification.Should().Be(DocumentCacheAdministrativeCommandClassification.WorkflowTimeout);
@@ -1531,9 +1557,10 @@ public class Given_DocumentCacheAdministrativeCommandRunner
                 DocumentCacheAdministrativeDiagnosticCategory.WorkflowTimeout
             );
         result
-            .PhaseDiagnostics.Select(diagnostic => diagnostic.Message)
+            .PhaseDiagnostics.Take(2)
+            .Select(diagnostic => diagnostic.Message)
             .Should()
-            .Contain("Backpressure observation 4.", "Backpressure observation 5.");
+            .Equal("Backpressure observation 4.", "Backpressure observation 5.");
         result
             .PhaseDiagnostics.Should()
             .ContainSingle(diagnostic =>
@@ -2236,7 +2263,31 @@ public class Given_DocumentCacheAdministrativeCommandRunner
         result.CacheAheadRecoveryRequired.Should().BeTrue();
     }
 
-    private static DocumentCacheAdministrativeCommandRunner CreateRunner(
+    private sealed class WorkflowExpiry
+    {
+        public static readonly TimeSpan Duration = TimeSpan.FromMinutes(1);
+        public FakeTimeProvider Clock { get; } = new(ObservedAt);
+        public TaskCompletionSource<CancellationToken> Entered { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task WaitForCancellation(CancellationToken token)
+        {
+            Entered.SetResult(token);
+            return Task.Delay(Timeout.InfiniteTimeSpan, token);
+        }
+
+        public async Task AdvanceAtBoundaryAsync()
+        {
+            var token = await Entered.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            token.IsCancellationRequested.Should().BeFalse();
+            Clock.Advance(Duration);
+            token
+                .IsCancellationRequested.Should()
+                .BeTrue("the workflow budget elapsed on the runner's clock");
+        }
+    }
+
+    internal static DocumentCacheAdministrativeCommandRunner CreateRunner(
         IDocumentCacheTargetRegistry registry,
         IDocumentCacheProjectionSupervisor supervisor,
         IDocumentCacheAdministrativeMutex mutex,
@@ -2245,12 +2296,12 @@ public class Given_DocumentCacheAdministrativeCommandRunner
         ILogger<DocumentCacheAdministrativeCommandRunner>? logger = null,
         DeadlockRetrySettings? providerConcurrencyRetrySettings = null,
         IRelationalWriteExceptionClassifier? writeExceptionClassifier = null,
-        IDocumentCacheProviderCommandTimeoutClassifier? providerCommandTimeoutClassifier = null
+        IDocumentCacheProviderCommandTimeoutClassifier? providerCommandTimeoutClassifier = null,
+        TimeProvider? timeProvider = null
     )
     {
-        DocumentCacheProjectionObservationStore defaultObservationStore = new(
-            new FixedTimeProvider(ObservedAt)
-        );
+        timeProvider ??= new FixedTimeProvider(ObservedAt);
+        DocumentCacheProjectionObservationStore defaultObservationStore = new(timeProvider);
         IDocumentCacheProjectionObservationSink sink = observationSink ?? defaultObservationStore;
 
         return new(
@@ -2259,7 +2310,7 @@ public class Given_DocumentCacheAdministrativeCommandRunner
             mutex,
             primitives ?? new StubAdministrativePrimitives(mutex.ProviderToken),
             sink,
-            new FixedTimeProvider(ObservedAt),
+            timeProvider,
             providerCommandTimeoutClassifier ?? ProviderCommandTimeoutClassifierFor(mutex.ProviderToken),
             logger ?? NullLogger<DocumentCacheAdministrativeCommandRunner>.Instance,
             telemetry: null,
@@ -3080,7 +3131,7 @@ public class Given_DocumentCacheAdministrativeCommandRunner
     private sealed class DelayingAdministrativeTargetRetainerProjectionSupervisor(
         DocumentCacheTargetObservation targetObservation,
         DocumentCacheProjectionTargetRuntimeContext targetContext,
-        TimeSpan retainDelay
+        Func<CancellationToken, Task> retain
     ) : IDocumentCacheProjectionSupervisor, IDocumentCacheProjectionAdministrativeTargetRetainer
     {
         public ImmutableArray<DocumentCacheProjectionTargetRuntimeContext> CurrentTargetContexts { get; } =
@@ -3097,7 +3148,7 @@ public class Given_DocumentCacheAdministrativeCommandRunner
         )
         {
             targetKey.Should().Be(targetContext.TargetKey);
-            await Task.Delay(retainDelay, cancellationToken).ConfigureAwait(false);
+            await retain(cancellationToken).ConfigureAwait(false);
 
             return new(targetObservation, targetContext, targetContext.TryRetainForAdministrativeCommand());
         }
@@ -3171,7 +3222,6 @@ public class Given_DocumentCacheAdministrativeCommandRunner
 
     private sealed class RecordingAdministrativeMutex(
         RelationalProviderToken? providerToken = null,
-        TimeSpan? acquireDelay = null,
         Exception? acquireException = null,
         Exception? disposeException = null,
         Func<CancellationToken, Task>? beforeAcquireCompletes = null,
@@ -3192,11 +3242,6 @@ public class Given_DocumentCacheAdministrativeCommandRunner
         )
         {
             AcquireCount++;
-
-            if (acquireDelay is not null)
-            {
-                await Task.Delay(acquireDelay.Value, cancellationToken).ConfigureAwait(false);
-            }
 
             if (beforeAcquireCompletes is not null)
             {

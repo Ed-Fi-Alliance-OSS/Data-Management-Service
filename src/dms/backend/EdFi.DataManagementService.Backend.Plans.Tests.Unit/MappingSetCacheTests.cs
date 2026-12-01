@@ -57,40 +57,64 @@ public class Given_MappingSetCache
         compileInvocationCount.Should().Be(1);
     }
 
-    [Test]
-    public async Task It_should_evict_faulted_entry_and_retry_compilation()
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task It_should_evict_before_a_waiter_can_observe_failure(bool explicitZero)
     {
         var key = CreateMappingSetKey(new string('b', 64), SqlDialect.Mssql, "v1");
-        var compiledMappingSet = CreateMappingSet(key);
-        var compileInvocationCount = 0;
+        var replacement = CreateMappingSet(key);
+        using var releaseCompiler = new ManualResetEventSlim();
+        using var releasePublisher = new ManualResetEventSlim();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int compilations = 0;
 
-        var cache = new MappingSetCache(
-            async (_, _) =>
+        Task<MappingSet> Compile(MappingSetKey _, CancellationToken token)
+        {
+            if (Interlocked.Increment(ref compilations) == 1)
             {
-                var invocationCount = Interlocked.Increment(ref compileInvocationCount);
-                await Task.Yield();
+                started.SetResult();
+                releaseCompiler.Wait();
+                throw new InvalidOperationException("first compilation failed");
+            }
+            return Task.FromResult(replacement);
+        }
 
-                if (invocationCount == 1)
-                {
-                    throw new InvalidOperationException("failed to compile mapping set");
-                }
+        var cache = explicitZero
+            ? new MappingSetCache(Compile, failureCooldown: TimeSpan.Zero)
+            {
+                FailurePublished = releasePublisher.Wait,
+            }
+            : new MappingSetCache(Compile) { FailurePublished = releasePublisher.Wait };
+        // The synchronous compiler keeps the initiating call on this thread until publication finishes.
+        var publisher = Task.Run(() => cache.GetOrCreateAsync(key));
+        try
+        {
+            await started.Task;
+            var waiters = Enumerable.Range(0, 2).Select(_ => cache.GetOrCreateAsync(key)).ToArray();
+            releaseCompiler.Set();
+            foreach (var waiter in waiters)
+            {
+                Func<Task> observe = () => waiter;
+                await observe
+                    .Should()
+                    .ThrowAsync<InvalidOperationException>()
+                    .WithMessage("first compilation failed");
+            }
 
-                return compiledMappingSet;
-            },
-            failureCooldown: TimeSpan.Zero
-        );
-
-        var firstAct = async () => await cache.GetOrCreateAsync(key, CancellationToken.None);
-        await firstAct
-            .Should()
-            .ThrowAsync<InvalidOperationException>()
-            .WithMessage("failed to compile mapping set");
-
-        // With zero cooldown, eviction is synchronous — retry works immediately.
-        var secondResult = await cache.GetOrCreateAsync(key, CancellationToken.None);
-        secondResult.Should().BeSameAs(compiledMappingSet);
-
-        compileInvocationCount.Should().Be(2);
+            (await cache.GetOrCreateAsync(key)).Should().BeSameAs(replacement);
+        }
+        finally
+        {
+            releaseCompiler.Set();
+            releasePublisher.Set();
+            Func<Task> observe = () => publisher;
+            await observe
+                .Should()
+                .ThrowAsync<InvalidOperationException>()
+                .WithMessage("first compilation failed");
+        }
+        (await cache.GetOrCreateAsync(key)).Should().BeSameAs(replacement);
+        compilations.Should().Be(2);
     }
 
     [Test]

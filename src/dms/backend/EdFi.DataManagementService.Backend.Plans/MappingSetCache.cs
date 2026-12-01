@@ -49,7 +49,7 @@ public sealed class MappingSetCache(
         CancellationToken cancellationToken = default
     )
     {
-        var createdEntry = new CacheEntry();
+        var createdEntry = new CacheEntry(FailurePublished);
         var cacheEntry = _cache.GetOrAdd(key, createdEntry);
 
         if (ReferenceEquals(cacheEntry, createdEntry))
@@ -64,7 +64,9 @@ public sealed class MappingSetCache(
         return await cacheEntry.WaitAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    private sealed class CacheEntry
+    internal Action? FailurePublished { get; init; }
+
+    private sealed class CacheEntry(Action? failurePublished)
     {
         private readonly TaskCompletionSource<MappingSet> _completionSource = new(
             TaskCreationOptions.RunContinuationsAsynchronously
@@ -118,14 +120,16 @@ public sealed class MappingSetCache(
             }
             catch (Exception ex)
             {
-                _completionSource.TrySetException(ex);
-
                 if (failureCooldown <= TimeSpan.Zero)
                 {
                     // Evict synchronously so the very next call retries immediately.
                     cache.TryRemove(new KeyValuePair<MappingSetKey, CacheEntry>(key, this));
                 }
-                else
+
+                _completionSource.TrySetException(ex);
+                failurePublished?.Invoke();
+
+                if (failureCooldown > TimeSpan.Zero)
                 {
                     // Keep the faulted entry cached for the cooldown period to prevent
                     // retry storms, then evict so a fresh retry can happen.

@@ -73,14 +73,20 @@ public sealed class CdcBindingRetirement
         CdcDeploymentRequest request,
         long generation,
         bool destructiveCleanup,
-        CancellationToken cancellationToken = default
+        CancellationToken cancellationToken = default,
+        CancellationToken operationDeadline = default
     )
     {
         ArgumentNullException.ThrowIfNull(request);
         var component = CdcDeploymentComponent.Request;
         Guid operationId = Guid.Empty;
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(request.Timing.WaitTimeout);
+        CdcKafkaRetirementCall? activeKafka = null;
+        using var waitDeadline = new CancellationTokenSource(request.Timing.WaitTimeout, _time);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(
+            cancellationToken,
+            operationDeadline,
+            waitDeadline.Token
+        );
         var token = timeout.Token;
         try
         {
@@ -200,7 +206,10 @@ public sealed class CdcBindingRetirement
                 request.Binding.ToCompleteBindingIdentity(),
                 names.Inventory.GovernedArtifacts,
                 requireAbsence: neverReserved
-            );
+            )
+            {
+                Clock = _time,
+            };
             Dictionary<CdcGovernedArtifactKind, CdcGovernedArtifact> evidence = [];
             foreach (var step in RetirementSteps(request.Binding.Provider))
             {
@@ -370,6 +379,10 @@ public sealed class CdcBindingRetirement
                             else
                             {
                                 component = CdcDeploymentComponent.Kafka;
+                                scope.KafkaCall = activeKafka = new(
+                                    step,
+                                    CdcKafkaOperation.RetirementOffsetInspection
+                                );
                                 var retained = RequireObserved(
                                     await CallAsync(t => _kafka.InspectRetirementOffsetsAsync(scope, t), ct)
                                 );
@@ -400,6 +413,16 @@ public sealed class CdcBindingRetirement
                         CdcDeploymentComponent.ProviderSetup => _provider,
                         _ => _kafka,
                     };
+                    if (component == CdcDeploymentComponent.Kafka)
+                    {
+                        var op = kind
+                            is CdcGovernedArtifactKind.PublicTopic
+                                or CdcGovernedArtifactKind.ProgressTopic
+                                or CdcGovernedArtifactKind.SchemaHistoryTopic
+                            ? CdcKafkaOperation.TopicLookup
+                            : CdcKafkaOperation.AclCleanup;
+                        scope.KafkaCall = activeKafka = new(step, op);
+                    }
                     artifact = RequireObserved(await adapter.DeleteAsync(scope, kind, ct).WaitAsync(ct));
                 }
                 Require(
@@ -408,6 +431,7 @@ public sealed class CdcBindingRetirement
                         && Enum.IsDefined(artifact.CleanupState)
                         && (!neverReserved || artifact.CleanupState == CdcCleanupState.NotFound)
                 );
+                scope.KafkaCall = activeKafka = null;
                 // Rebuild safe proof text; transport diagnostic strings never enter the journal/result.
                 evidence[kind] = new(
                     kind,
@@ -420,9 +444,12 @@ public sealed class CdcBindingRetirement
         catch (Exception exception)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            if (exception is CleanupEvidenceException evidence)
+            {
+                return new(false, operationId, evidence.Diagnostics);
+            }
             var diagnostic = exception switch
             {
-                CleanupEvidenceException evidence => evidence.Diagnostic,
                 OperationCanceledException or TimeoutException => new(
                     component,
                     CdcDeploymentFailure.Timeout
@@ -430,11 +457,17 @@ public sealed class CdcBindingRetirement
                 CdcWorkflowStateException => new(component, CdcDeploymentFailure.ValidationFailed),
                 _ => CdcDeploymentDiagnostic.FromException(component, exception),
             };
-            return new(false, operationId, [diagnostic]);
+            return new(
+                false,
+                operationId,
+                component == CdcDeploymentComponent.Kafka && activeKafka is not null
+                    ? activeKafka.Diagnostics(diagnostic)
+                    : [diagnostic]
+            );
         }
 
         async Task<T> CallAsync<T>(Func<CancellationToken, Task<T>> call, CancellationToken ct) =>
-            await call(ct).WaitAsync(request.Timing.CallTimeout, ct);
+            await call(ct).WaitAsync(request.Timing.CallTimeout, _time, ct);
     }
 
     private static T RequireObserved<T>(CdcTransportResult<T> result)
@@ -443,7 +476,7 @@ public sealed class CdcBindingRetirement
         {
             CdcTransportResult<T>.Observed observed => observed.Value,
             CdcTransportResult<T>.Unavailable unavailable => throw new CleanupEvidenceException(
-                unavailable.Diagnostic
+                unavailable.Diagnostics
             ),
             _ => throw new CdcWorkflowStateException(CdcWorkflowStateFailure.Contradictory),
         };
@@ -453,8 +486,9 @@ public sealed class CdcBindingRetirement
         "S3871",
         Justification = "Private control flow caught inside the controller."
     )]
-    private sealed class CleanupEvidenceException(CdcDeploymentDiagnostic diagnostic) : Exception
+    private sealed class CleanupEvidenceException(IReadOnlyList<CdcDeploymentDiagnostic> diagnostics)
+        : Exception
     {
-        internal CdcDeploymentDiagnostic Diagnostic { get; } = diagnostic;
+        internal IReadOnlyList<CdcDeploymentDiagnostic> Diagnostics { get; } = diagnostics;
     }
 }

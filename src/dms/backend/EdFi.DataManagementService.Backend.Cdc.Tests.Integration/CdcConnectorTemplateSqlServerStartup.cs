@@ -16,7 +16,7 @@ internal sealed partial class CdcConnectorTemplatePinnedImageFixture
             launchContainer: LaunchSqlServerContainerAsync,
             recordFreshStart: RecordFreshSqlServerStartAsync,
             waitForReadiness: WaitForSqlServerAsync,
-            inspectFailure: ReadFailedSqlServerContainerStateAsync,
+            inspectFailure: InspectFailedSqlServerAsync,
             retainFailure: RetainSqlServerStartupAttemptAsync,
             removeContainer: async token =>
             {
@@ -25,8 +25,9 @@ internal sealed partial class CdcConnectorTemplatePinnedImageFixture
             },
             keepContainer: _settings.KeepContainers,
             cancellationToken: cancellationToken,
-            budgets: CdcSqlServerStartupBudgets.Default
+            budgets: _sqlBudgets
         );
+        _sqlInspectionPending = false;
         if (result.Attempts > 1)
         {
             await AttachSqlServerEvidenceAsync(
@@ -47,6 +48,9 @@ internal sealed partial class CdcConnectorTemplatePinnedImageFixture
 
     private async Task LaunchSqlServerContainerAsync(CancellationToken cancellationToken)
     {
+        _sqlInspectionPending = false;
+        _failedSqlContainer = new("NotObserved", 0, false);
+        _sqlResources = null;
         _sqlServerReadinessProbeCount = 0;
         _sqlServerReadinessExitCode = 0;
         _sqlServerReadinessState = "NotObserved";
@@ -70,6 +74,23 @@ internal sealed partial class CdcConnectorTemplatePinnedImageFixture
             ],
             cancellationToken
         );
+        _sqlInspectionPending = true;
+    }
+
+    private async Task<CdcSqlServerContainerState> InspectFailedSqlServerAsync(CancellationToken token)
+    {
+        if (_sqlInspectionPending)
+        {
+            _sqlInspectionPending = false;
+            _failedSqlContainer = await ReadFailedSqlServerContainerStateAsync(token);
+            _sqlResources = await ReadSqlServerStartupResourcesAsync(
+                _docker,
+                _settings.ProviderImage,
+                ProviderContainerName,
+                token
+            );
+        }
+        return _failedSqlContainer;
     }
 
     private Task RecordFreshSqlServerStartAsync(CancellationToken cancellationToken) =>
@@ -99,12 +120,7 @@ internal sealed partial class CdcConnectorTemplatePinnedImageFixture
                 Container = container,
                 RecreationPermitted = recreationPermitted,
                 Signature = container.RecoverySignature,
-                Resources = await ReadSqlServerStartupResourcesAsync(
-                    _docker,
-                    _settings.ProviderImage,
-                    ProviderContainerName,
-                    cancellationToken
-                ),
+                Resources = _sqlResources,
             },
             "Sanitized SQL Server fixture startup attempt",
             cancellationToken
@@ -119,15 +135,18 @@ internal sealed partial class CdcConnectorTemplatePinnedImageFixture
     )
     {
         // The Contract lane also exercises this fixture with simulated Docker commands.
-        if (_docker is not DockerCli { IsOffline: false })
+        if (_sqlEvidenceDirectory is null && _docker is not DockerCli { IsOffline: false })
         {
             return;
         }
         string path = Path.Combine(
-            TestContext.CurrentContext.WorkDirectory,
+            _sqlEvidenceDirectory ?? TestContext.CurrentContext.WorkDirectory,
             $"admission-evidence-sql-{kind}-{Guid.NewGuid():N}.json"
         );
         await File.WriteAllTextAsync(path, JsonSerializer.Serialize(evidence), cancellationToken);
-        TestContext.AddTestAttachment(path, description);
+        if (_sqlEvidenceDirectory is null)
+        {
+            TestContext.AddTestAttachment(path, description);
+        }
     }
 }

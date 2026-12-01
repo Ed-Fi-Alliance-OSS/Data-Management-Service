@@ -167,7 +167,7 @@ public sealed class Given_PinnedImageFixtureStartupFailureCleanup
             },
         };
 
-        Assert.CatchAsync<OperationCanceledException>(async () =>
+        var canceled = Assert.CatchAsync<OperationCanceledException>(async () =>
             await CdcConnectorTemplatePinnedImageFixture.StartAsync(
                 CdcProvider.SqlServer,
                 BuildSettings(),
@@ -178,6 +178,8 @@ public sealed class Given_PinnedImageFixtureStartupFailureCleanup
             )
         );
 
+        canceled!.CancellationToken.Should().Be(cancellation.Token);
+        docker.Commands.Should().NotContain(c => c.StartsWith("allow inspect") || c.StartsWith("allow logs"));
         AssertCleanupCommandsWereRun(docker);
         Directory.GetFiles(directory, freshStarts).Should().BeEquivalentTo(freshStartsBefore);
         string path = Directory.GetFiles(directory, pattern).Except(before).Should().ContainSingle().Subject;
@@ -190,28 +192,214 @@ public sealed class Given_PinnedImageFixtureStartupFailureCleanup
         readiness.GetProperty("State").GetString().Should().Be(expectedState);
     }
 
-    [Test]
+    [TestCase("eligible", 1)]
+    [TestCase("first-probe-timeout", 1)]
+    [TestCase("resource-timeout", 1)]
+    [TestCase("log-timeout", 0)]
+    [TestCase("disqualified", 0)]
+    [TestCase("keep", 0)]
+    [TestCase("replacement-fails", 1)]
     [NonParallelizable]
-    public async Task It_recovers_a_simulated_sql_startup_crash_without_publishing_qualification_evidence()
+    public async Task It_attaches_one_snapshot_per_failed_attempt_before_removal(
+        string scenario,
+        int replacements
+    )
     {
-        string directory = TestContext.CurrentContext.WorkDirectory;
-        const string pattern = "admission-evidence-sql-*.json";
-        string[] before = Directory.GetFiles(directory, pattern);
+        string directory = Directory.CreateTempSubdirectory("dms-sql-attempt-").FullName;
+        var inspectionClock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
         int launches = 0;
-        List<int> probedLaunches = [];
-        var docker = new RecordingDockerCli(arguments =>
+        int inspections = 0;
+        int logs = 0;
+        int attachmentsAtReplacement = 0;
+        bool sawLogTimeout = false;
+        bool sawResourceTimeout = false;
+        var docker = new RecordingDockerCli(args =>
         {
-            if (arguments[0] == "run" && arguments.Contains($"{ResourcePrefix}-provider"))
+            if (args[0] == "run" && args.Contains(ResourcePrefix + "-provider"))
             {
                 launches++;
+            }
+            if (
+                args[0] == "rm"
+                && args.Contains(ResourcePrefix + "-provider")
+                && attachmentsAtReplacement == 0
+            )
+            {
+                attachmentsAtReplacement = Directory.GetFiles(directory, "*-startup-*.json").Length;
             }
             return null;
         })
         {
+            ProviderProbe = token =>
+            {
+                if (launches == 1 && scenario == "first-probe-timeout")
+                {
+                    throw new OperationCanceledException(token);
+                }
+                return launches == 1 || scenario == "replacement-fails"
+                    ? new(1, "", "Container is not running")
+                    : new(0, "", "");
+            },
+            ProviderInspect = _ =>
+            {
+                inspections++;
+                return Task.FromResult(
+                    new DockerCommandResult(0, """{"Status":"exited","ExitCode":1,"OOMKilled":false}""", "")
+                );
+            },
+            ProviderLogs = async token =>
+            {
+                logs++;
+                if (scenario == "log-timeout")
+                {
+                    try
+                    {
+                        inspectionClock.Advance(CdcSqlServerStartupBudgets.Default.Inspection);
+                        await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                    }
+                    finally
+                    {
+                        sawLogTimeout = token.IsCancellationRequested;
+                    }
+                }
+                return new(
+                    0,
+                    Given_CdcSqlServerFixtureStartup.LongFatalLog,
+                    scenario == "disqualified" || launches == 2 ? "out of memory private-detail" : ""
+                );
+            },
+            ProviderResources = async token =>
+            {
+                if (scenario == "resource-timeout")
+                {
+                    try
+                    {
+                        inspectionClock.Advance(CdcSqlServerStartupBudgets.Default.Inspection);
+                        await Task.Delay(Timeout.InfiniteTimeSpan, token);
+                    }
+                    finally
+                    {
+                        sawResourceTimeout = token.IsCancellationRequested;
+                    }
+                }
+                return new(0, "{}", "");
+            },
+        };
+        try
+        {
+            var run = CdcConnectorTemplatePinnedImageFixture.StartAsync(
+                CdcProvider.SqlServer,
+                BuildSettings() with
+                {
+                    KeepContainers = scenario == "keep",
+                },
+                docker,
+                ResourcePrefix,
+                default,
+                applyPrerequisitePolicy: false,
+                waitForConnect: (_, _) => Task.CompletedTask,
+                sqlEvidenceDirectory: directory,
+                sqlBudgets: CdcSqlServerStartupBudgets.Default with
+                {
+                    Clock = inspectionClock,
+                    RecoveryDelay = TimeSpan.Zero,
+                }
+            );
+            if (replacements == 1 && scenario != "replacement-fails")
+            {
+                await using var fixture = await run;
+            }
+            else
+            {
+                Func<Task> act = () => run;
+                await act.Should().ThrowAsync<InvalidOperationException>();
+            }
+            launches.Should().Be(1 + replacements);
+            int failures = scenario == "replacement-fails" ? 2 : 1;
+            inspections.Should().Be(failures);
+            logs.Should().Be(failures);
+            sawResourceTimeout.Should().Be(scenario == "resource-timeout");
+            sawLogTimeout.Should().Be(scenario == "log-timeout");
+            docker
+                .Commands.Where(c => c.StartsWith("allow logs"))
+                .Should()
+                .OnlyContain(c => c == "allow logs " + ResourcePrefix + "-provider");
+            if (replacements != 0)
+            {
+                attachmentsAtReplacement.Should().Be(1);
+            }
+            string[] paths = Directory.GetFiles(directory, "*-startup-*.json");
+            paths.Should().HaveCount(failures);
+            foreach (var path in paths)
+            {
+                string json = await File.ReadAllTextAsync(path);
+                json.Should().NotContain("private-detail").And.NotContain(ResourcePrefix);
+                using var doc = JsonDocument.Parse(json);
+                var attempt = doc.RootElement;
+                attempt
+                    .GetProperty("ProbeCount")
+                    .GetInt32()
+                    .Should()
+                    .Be(scenario == "first-probe-timeout" ? 0 : 1);
+                bool first = attempt.GetProperty("Attempt").GetInt32() == 1;
+                attempt
+                    .GetProperty("RecreationPermitted")
+                    .GetBoolean()
+                    .Should()
+                    .Be(first && replacements == 1);
+                var evidence = attempt.GetProperty("Container").GetProperty("Logs");
+                if (scenario == "log-timeout")
+                {
+                    evidence.GetProperty("State").GetString().Should().NotBe("Observed");
+                }
+                else
+                {
+                    evidence.GetProperty("FatalReasonCodes")[0].GetInt32().Should().Be(4);
+                    evidence.GetProperty("LastErrnos")[0].GetInt32().Should().Be(2);
+                    evidence
+                        .GetProperty("MemoryMessage")
+                        .GetBoolean()
+                        .Should()
+                        .Be(!first || scenario == "disqualified");
+                }
+                if (scenario == "resource-timeout")
+                {
+                    attempt
+                        .GetProperty("Resources")
+                        .GetProperty("ContainerLimitsState")
+                        .GetString()
+                        .Should()
+                        .Be("Unavailable");
+                }
+                string retained = Path.Combine(
+                    TestContext.CurrentContext.WorkDirectory,
+                    $"simulated-sql-{scenario}-{Guid.NewGuid():N}.json"
+                );
+                File.Copy(path, retained);
+                TestContext.AddTestAttachment(retained, "Simulated SQL Server startup attempt");
+            }
+        }
+        finally
+        {
+            Directory.Delete(directory, true);
+        }
+    }
+
+    [Test]
+    [NonParallelizable]
+    public async Task It_collects_the_uninspected_sql_attempt_after_the_overall_deadline()
+    {
+        string directory = TestContext.CurrentContext.WorkDirectory;
+        const string pattern = "admission-evidence-startup-*.json";
+        string[] before = Directory.GetFiles(directory, pattern);
+        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
+        var budgets = CdcSqlServerStartupBudgets.Default with { Clock = clock };
+        var docker = new RecordingDockerCli(_ => null)
+        {
             ProviderProbe = _ =>
             {
-                probedLaunches.Add(launches);
-                return launches == 1 ? new(1, "", "Container is not running") : new(0, "", "");
+                clock.Advance(budgets.Overall);
+                return new(1, "SQL Server Agent has not finished startup.", "");
             },
             ProviderInspect = _ =>
                 Task.FromResult(
@@ -219,22 +407,49 @@ public sealed class Given_PinnedImageFixtureStartupFailureCleanup
                 ),
             ProviderLogs = _ =>
                 Task.FromResult(
-                    new DockerCommandResult(0, Given_CdcSqlServerFixtureStartup.ReasonTwoFailureLog, "")
+                    new DockerCommandResult(
+                        0,
+                        Given_CdcSqlServerFixtureStartup.LongFatalLog,
+                        "private-detail"
+                    )
                 ),
+            ProviderResources = _ => Task.FromResult(new DockerCommandResult(0, """{"Memory":4096}""", "")),
         };
 
-        await using var fixture = await CdcConnectorTemplatePinnedImageFixture.StartAsync(
-            CdcProvider.SqlServer,
-            BuildSettings(),
-            docker,
-            ResourcePrefix,
-            CancellationToken.None,
-            applyPrerequisitePolicy: false,
-            waitForConnect: (_, _) => Task.CompletedTask
+        Assert.CatchAsync<OperationCanceledException>(async () =>
+            await CdcConnectorTemplatePinnedImageFixture.StartAsync(
+                CdcProvider.SqlServer,
+                BuildSettings(),
+                docker,
+                ResourcePrefix,
+                default,
+                applyPrerequisitePolicy: false,
+                sqlBudgets: budgets
+            )
         );
 
-        probedLaunches.Should().Equal(1, 2);
-        Directory.GetFiles(directory, pattern).Should().BeEquivalentTo(before);
+        string path = Directory.GetFiles(directory, pattern).Except(before).Single();
+        string json = await File.ReadAllTextAsync(path);
+        json.Should().NotContain("private-detail").And.NotContain(ResourcePrefix);
+        using var attachment = JsonDocument.Parse(json);
+        var readiness = attachment.RootElement.GetProperty("SqlServerReadiness");
+        readiness.GetProperty("State").GetString().Should().Be("AgentStarting");
+        var container = readiness.GetProperty("Container");
+        container.GetProperty("Status").GetString().Should().Be("exited");
+        container.GetProperty("Logs").GetProperty("FatalReasonCodes")[0].GetInt32().Should().Be(4);
+        readiness.GetProperty("Resources").GetProperty("ContainerMemory").GetInt64().Should().Be(4096);
+        var commands = docker.Commands.ToList();
+        commands
+            .Count(c => c.StartsWith("run run") && c.Contains(ResourcePrefix + "-provider"))
+            .Should()
+            .Be(1);
+        commands.Count(c => c.Contains("{{json .State}}")).Should().Be(1);
+        commands.Count(c => c.StartsWith("allow logs")).Should().Be(1);
+        commands
+            .FindIndex(c => c.Contains("{{json .HostConfig}}"))
+            .Should()
+            .BeLessThan(commands.FindIndex(c => c.StartsWith("allow rm")));
+        AssertCleanupCommandsWereRun(docker);
     }
 
     [TestCase("exited")]
@@ -244,7 +459,7 @@ public sealed class Given_PinnedImageFixtureStartupFailureCleanup
     [TestCase("failure")]
     [TestCase("cancellation")]
     [NonParallelizable]
-    public async Task It_records_bounded_container_state_before_cleanup_despite_startup_cancellation(
+    public async Task It_records_bounded_container_state_before_cleanup_after_readiness_failure(
         string scenario
     )
     {
@@ -252,14 +467,12 @@ public sealed class Given_PinnedImageFixtureStartupFailureCleanup
         const string pattern = "admission-evidence-startup-*.json";
         string[] before = Directory.GetFiles(directory, pattern);
         const string privateDetails = "private-inspect-error-and-configuration";
-        using var cancellation = new CancellationTokenSource();
         bool inspected = false;
         var docker = new RecordingDockerCli(_ => null)
         {
             ProviderProbe = _ =>
             {
-                cancellation.Cancel();
-                return new(1, string.Empty, privateDetails);
+                return new(1, string.Empty, "Container is not running " + privateDetails);
             },
             ProviderInspect = token =>
             {
@@ -290,13 +503,13 @@ public sealed class Given_PinnedImageFixtureStartupFailureCleanup
             },
         };
 
-        Assert.CatchAsync<OperationCanceledException>(async () =>
+        Assert.ThrowsAsync<InvalidOperationException>(async () =>
             await CdcConnectorTemplatePinnedImageFixture.StartAsync(
                 CdcProvider.SqlServer,
                 BuildSettings(),
                 docker,
                 ResourcePrefix,
-                cancellation.Token,
+                CancellationToken.None,
                 applyPrerequisitePolicy: false
             )
         );
@@ -335,15 +548,13 @@ public sealed class Given_PinnedImageFixtureStartupFailureCleanup
         string directory = TestContext.CurrentContext.WorkDirectory;
         string[] before = Directory.GetFiles(directory, pattern);
         const string secret = "private-log-host-path-password";
-        using var cancellation = new CancellationTokenSource();
         CancellationToken inspectToken = default;
         int logCalls = 0;
         var docker = new RecordingDockerCli(_ => null)
         {
             ProviderProbe = _ =>
             {
-                cancellation.Cancel();
-                return new(1, string.Empty, secret);
+                return new(1, string.Empty, "Container is not running " + secret);
             },
             ProviderInspect = token =>
             {
@@ -374,22 +585,21 @@ public sealed class Given_PinnedImageFixtureStartupFailureCleanup
                 );
             },
         };
-        var exception = Assert.CatchAsync<OperationCanceledException>(async () =>
+        Assert.ThrowsAsync<InvalidOperationException>(async () =>
             await CdcConnectorTemplatePinnedImageFixture.StartAsync(
                 CdcProvider.SqlServer,
                 BuildSettings(),
                 docker,
                 ResourcePrefix,
-                cancellation.Token,
+                CancellationToken.None,
                 applyPrerequisitePolicy: false
             )
         );
-        exception!.CancellationToken.Should().Be(cancellation.Token);
         logCalls.Should().Be(1);
         AssertCleanupCommandsWereRun(docker);
         docker
             .Commands.ToList()
-            .FindIndex(c => c.StartsWith("allow logs --tail 400", StringComparison.Ordinal))
+            .FindIndex(c => c.StartsWith("allow logs ", StringComparison.Ordinal))
             .Should()
             .BeLessThan(
                 docker.Commands.ToList().FindIndex(c => c.StartsWith("allow rm", StringComparison.Ordinal))
@@ -497,8 +707,9 @@ public sealed class Given_PinnedImageFixtureStartupFailureCleanup
         AssertCleanupCommandsWereRun(docker);
     }
 
-    [Test]
-    public void It_disposes_partially_started_resources_when_startup_assertion_fails()
+    [TestCase(CdcProvider.Postgresql)]
+    [TestCase(CdcProvider.SqlServer)]
+    public void It_disposes_partially_started_resources_when_startup_assertion_fails(CdcProvider provider)
     {
         var failure = new AssertionException("startup assertion");
         var docker = new RecordingDockerCli(arguments =>
@@ -506,7 +717,7 @@ public sealed class Given_PinnedImageFixtureStartupFailureCleanup
         );
         AssertionException actual = Assert.ThrowsAsync<AssertionException>(async () =>
             await CdcConnectorTemplatePinnedImageFixture.StartAsync(
-                CdcProvider.Postgresql,
+                provider,
                 BuildSettings(),
                 docker,
                 ResourcePrefix,
@@ -514,6 +725,9 @@ public sealed class Given_PinnedImageFixtureStartupFailureCleanup
             )
         )!;
         actual.Should().BeSameAs(failure);
+        docker
+            .Commands.Should()
+            .NotContain(c => c.Contains("{{json .State}}") || c.Contains("{{json .HostConfig}}"));
         AssertCleanupCommandsWereRun(docker);
     }
 
@@ -842,7 +1056,7 @@ public sealed class Given_PinnedImageFixtureStartupFailureCleanup
 
         public IReadOnlyList<string> Commands => _commands;
 
-        public Func<IReadOnlyList<string>, DockerCommandResult> ProviderProbe { get; init; } =
+        public Func<CancellationToken, DockerCommandResult> ProviderProbe { get; init; } =
             _ => new(0, string.Empty, string.Empty);
 
         public Func<CancellationToken, Task<DockerCommandResult>> ProviderInspect { get; init; } =
@@ -852,6 +1066,9 @@ public sealed class Given_PinnedImageFixtureStartupFailureCleanup
             _ => Task.FromResult(new DockerCommandResult(0, string.Empty, string.Empty));
 
         public bool IsOffline => false;
+
+        public Func<CancellationToken, Task<DockerCommandResult>> ProviderResources { get; init; } =
+            _ => Task.FromResult(new DockerCommandResult(0, "{}", ""));
 
         public Task RequireDockerAsync(CancellationToken cancellationToken) => Task.CompletedTask;
 
@@ -882,11 +1099,19 @@ public sealed class Given_PinnedImageFixtureStartupFailureCleanup
             }
             if (arguments[0] == "exec" && arguments.Contains(ResourcePrefix + "-provider"))
             {
-                return Task.FromResult(ProviderProbe(arguments));
+                return Task.FromResult(ProviderProbe(cancellationToken));
             }
-            if (arguments[0] == "inspect" && arguments.Contains(ResourcePrefix + "-provider"))
+            if (
+                arguments[0] == "inspect"
+                && arguments.Contains("{{json .State}}")
+                && arguments.Contains(ResourcePrefix + "-provider")
+            )
             {
                 return ProviderInspect(cancellationToken);
+            }
+            if (arguments.Contains("{{json .HostConfig}}"))
+            {
+                return ProviderResources(cancellationToken);
             }
             if (arguments[0] == "logs" && arguments.Contains(ResourcePrefix + "-provider"))
             {

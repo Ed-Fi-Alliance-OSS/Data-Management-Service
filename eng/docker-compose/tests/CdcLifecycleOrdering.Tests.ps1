@@ -490,6 +490,7 @@ while (-not (Test-Path $response)) {
 $result = [IO.File]::ReadAllText($response)
 [IO.File]::Delete($response)
 $result
+if (Test-Path "$env:DMS_T57_BRIDGE.exit") { exit ([int](Get-Content "$env:DMS_T57_BRIDGE.exit" -Raw)) }
 exit ([int]($result | ConvertFrom-Json).exitCode)
 '@ | Set-Content $script:bridgeTool
             if ($bridge.Live) {
@@ -579,6 +580,45 @@ Export-ModuleMember -Function Resolve-DmsSchemaTool
             }
             if ($bridge.Cleanup) {
                 Remove-Item (Join-Path $script:resources 'worker') -Force
+                if ($bridge.RetirementTimeout) {
+                    # Load the checkout copy so its repository-relative operation and source lists resolve.
+                    $sanitizer = (Resolve-Path (Join-Path $PSScriptRoot '../../ci/cdc-runbook-diagnostics.ps1')).Path
+                    ". '$($sanitizer.Replace("'", "''"))'" | Set-Content (Join-Path $TestDrive 'ci/cdc-runbook-diagnostics.ps1')
+                    Import-Module (Join-Path $PSScriptRoot '../../ci/cdc-qualification.psm1') -Force
+                    $child = Join-Path $TestDrive 'retire-child.json'
+                    $raw = New-Item -ItemType Directory (Join-Path $TestDrive 'raw')
+                    $export = New-Item -ItemType Directory (Join-Path $TestDrive 'export')
+                    $script:runbookProgress = @{}
+                    $script:runbookCase = 'cdc-pg-bootstrap-local'
+                    $env:CDC_RUNBOOK_CHILD_FAILURE_PATH = $child
+                    $env:CDC_RUNBOOK_CHILD_FAILURE_PHASE = 'Teardown'
+                    $env:CDC_RUNBOOK_EVIDENCE_DIRECTORY = $raw.FullName
+                    Set-CdcRunbookOperation -Operation cdc-stack-teardown -Phase Teardown
+                    { Invoke-TestLifecycle @{ d = $true; v = $true } $project } | Should -Throw '*unverified evidence*'
+                    (Read-TestDeployment $project).Phase | Should -Be 'Retiring'
+                    $script:trace | Should -Not -Contain 'down-volumes'
+                    $result = [pscustomobject]@{ ExitCode = [int](Get-Content "$env:DMS_T57_BRIDGE.exit" -Raw); FailureKind = 'None' }
+                    $result.ExitCode | Should -Be 1
+                    Complete-CdcRunbookOperation $result
+                    Read-CdcRunbookChildFailure -Path $child -Result $result -Required
+                    $report = Get-CdcRunbookPesterReport -Tests @([pscustomobject]@{ ExpandedName = 'CDC-DOC cdc-pg-bootstrap-local'; Result = 'Failed' }) -QualificationProfile PostgresqlSetup -ProgressPath (Join-Path $raw 'runbook-progress.json')
+                    Export-CdcRunbookReport -Report $report -RawDirectory $raw -Destination $export -FileName 'cdc-runbook-live-setup.json'
+                    $json = Get-Content (Join-Path $export 'cdc-runbook-live-setup.json') -Raw
+                    $failure = ($json | ConvertFrom-Json -NoEnumerate)[0].Operations[0].ChildFailures[0]
+                    $failure.Phase | Should -Be 'Teardown'
+                    $failure.ControllerExitCode | Should -Be 1
+                    $cli = Get-Content "$env:DMS_T57_BRIDGE.cli" -Raw | ConvertFrom-Json
+                    $failure.ControllerFailureCodes | Should -Be @($cli.diagnostics | ForEach-Object { "$($_.component)/$($_.failure)" })
+                    @($failure.ControllerDiagnostics).Count | Should -Be $cli.diagnostics.Count
+                    for ($i = 0; $i -lt $cli.diagnostics.Count; $i++) {
+                        foreach ($key in 'component','failure','operation','retirementStep','kafkaErrorCode') {
+                            $failure.ControllerDiagnostics[$i].$key | Should -BeExactly $cli.diagnostics[$i].$key
+                        }
+                    }
+                    $json | Should -Not -Match 'private-delete|private-record|private-broker'
+                    $json | Set-Content "$env:DMS_T57_BRIDGE.report"
+                    return
+                }
                 if ($bridge.RetryCleanup) {
                     { Invoke-TestLifecycle @{ d = $true; v = $true } $project } | Should -Throw '*unverified evidence*'
                     (Read-TestDeployment $project).Phase | Should -Be 'Retiring'

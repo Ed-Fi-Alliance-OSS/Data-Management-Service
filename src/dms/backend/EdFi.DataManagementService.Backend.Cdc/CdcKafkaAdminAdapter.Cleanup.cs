@@ -16,21 +16,27 @@ public sealed partial class CdcKafkaAdminAdapter
     /// Never deletes principals, group grants, shared worker storage, wildcard or prefixed ACLs.
     /// Unexpected grants on the retiring topic reject; inherited grants require their own owner.
     /// </summary>
-    public Task<CdcTransportResult<CoreCdc.CdcGovernedArtifact>> DeleteAsync(
+    public async Task<CdcTransportResult<CoreCdc.CdcGovernedArtifact>> DeleteAsync(
         CdcArtifactCleanupScope scope,
         CoreCdc.CdcGovernedArtifactKind kind,
         CancellationToken cancellationToken
-    ) =>
-        CdcArtifactCleanup.GuardAsync(
+    )
+    {
+        bool topic =
+            kind
+            is CoreCdc.CdcGovernedArtifactKind.PublicTopic
+                or CoreCdc.CdcGovernedArtifactKind.ProgressTopic
+                or CoreCdc.CdcGovernedArtifactKind.SchemaHistoryTopic;
+        var operation = topic ? CdcKafkaOperation.TopicLookup : CdcKafkaOperation.AclCleanup;
+        var call =
+            scope.KafkaCall
+            ?? new CdcKafkaRetirementCall(Enum.Parse<CdcRetirementStepKind>(kind.ToString()), operation);
+        call.Enter(operation);
+        var result = await CdcArtifactCleanup.GuardAsync(
             scope,
             CdcDeploymentComponent.Kafka,
             async token =>
             {
-                bool topic =
-                    kind
-                    is CoreCdc.CdcGovernedArtifactKind.PublicTopic
-                        or CoreCdc.CdcGovernedArtifactKind.ProgressTopic
-                        or CoreCdc.CdcGovernedArtifactKind.SchemaHistoryTopic;
                 bool acls =
                     kind
                     is CoreCdc.CdcGovernedArtifactKind.PublicTopicAcls
@@ -48,7 +54,7 @@ public sealed partial class CdcKafkaAdminAdapter
                 var request = scope.Request;
                 if (topic)
                 {
-                    var before = await InspectTopicAsync(request, artifact.Name, token);
+                    var before = await InspectTopicAsync(request, artifact.Name, token, scope.Clock, call);
                     if (before is CdcTransportResult<CdcKafkaTopicEvidence>.Absent)
                     {
                         return CdcArtifactCleanup.Removed(artifact, false);
@@ -59,28 +65,30 @@ public sealed partial class CdcKafkaAdminAdapter
                         || before is not CdcTransportResult<CdcKafkaTopicEvidence>.Observed
                     )
                     {
-                        return CdcArtifactCleanup.Failure(
-                            CdcDeploymentComponent.Kafka,
-                            before.Diagnostics.FirstOrDefault()?.Failure ?? CdcDeploymentFailure.Unavailable
-                        );
+                        return InspectionFailure(before.Diagnostics);
                     }
 
+                    call.Enter(CdcKafkaOperation.TopicDeleteRequest);
                     await CdcArtifactCleanup.AttemptAsync(
                         _ =>
-                            _client.DeleteTopicsAsync(
-                                [artifact.Name],
-                                new()
-                                {
-                                    RequestTimeout = request.Timing.CallTimeout,
-                                    OperationTimeout = request.Timing.CallTimeout,
-                                }
+                            call.TrackDelete(
+                                _client.DeleteTopicsAsync(
+                                    [artifact.Name],
+                                    new()
+                                    {
+                                        RequestTimeout = request.Timing.CallTimeout,
+                                        OperationTimeout = request.Timing.CallTimeout,
+                                    }
+                                )
                             ),
-                        request,
-                        token
+                        scope,
+                        token,
+                        ex => call.RecordDeleteFailure(ClassifyException(ex))
                     );
+                    call.Enter(CdcKafkaOperation.TopicAbsenceReadback);
                     while (true)
                     {
-                        var after = await InspectTopicAsync(request, artifact.Name, token);
+                        var after = await InspectTopicAsync(request, artifact.Name, token, scope.Clock, call);
                         if (after is CdcTransportResult<CdcKafkaTopicEvidence>.Absent)
                         {
                             return CdcArtifactCleanup.Removed(artifact, true);
@@ -88,14 +96,10 @@ public sealed partial class CdcKafkaAdminAdapter
 
                         if (after is not CdcTransportResult<CdcKafkaTopicEvidence>.Observed)
                         {
-                            return CdcArtifactCleanup.Failure(
-                                CdcDeploymentComponent.Kafka,
-                                after.Diagnostics.FirstOrDefault()?.Failure
-                                    ?? CdcDeploymentFailure.Unavailable
-                            );
+                            return InspectionFailure(after.Diagnostics);
                         }
 
-                        await Task.Delay(request.Timing.PollInterval, token);
+                        await Task.Delay(request.Timing.PollInterval, scope.Clock, token);
                     }
                 }
                 var allowed = CdcDeploymentKafkaPolicy
@@ -108,10 +112,7 @@ public sealed partial class CdcKafkaAdminAdapter
                 var inspection = await InspectAclsAsync(request, token);
                 if (inspection is not CdcTransportResult<CdcKafkaAclEvidence>.Observed evidence)
                 {
-                    return CdcArtifactCleanup.Failure(
-                        CdcDeploymentComponent.Kafka,
-                        inspection.Diagnostics.FirstOrDefault()?.Failure ?? CdcDeploymentFailure.Unavailable
-                    );
+                    return InspectionFailure(inspection.Diagnostics);
                 }
 
                 var grants = Applicable(evidence.Value, artifact.Name);
@@ -132,42 +133,54 @@ public sealed partial class CdcKafkaAdminAdapter
                 }
 
                 await CdcArtifactCleanup.AttemptAsync(
-                    async _ =>
-                    {
-                        await _client.DeleteAclsAsync(
-                            grants.Select(grant => new AclBindingFilter
-                            {
-                                PatternFilter = new()
+                    _ =>
+                        call.TrackDelete(
+                            _client.DeleteAclsAsync(
+                                grants.Select(grant => new AclBindingFilter
                                 {
-                                    Type = ResourceType.Topic,
-                                    Name = grant.ResourceName,
-                                    ResourcePatternType = ResourcePatternType.Literal,
-                                },
-                                EntryFilter = new()
-                                {
-                                    Principal = grant.Principal,
-                                    Host = grant.Host,
-                                    Operation = ParseEnum<AclOperation>(grant.Operation.ToString()),
-                                    PermissionType = AclPermissionType.Allow,
-                                },
-                            }),
-                            new() { RequestTimeout = request.Timing.CallTimeout }
-                        );
-                    },
-                    request,
-                    token
+                                    PatternFilter = new()
+                                    {
+                                        Type = ResourceType.Topic,
+                                        Name = grant.ResourceName,
+                                        ResourcePatternType = ResourcePatternType.Literal,
+                                    },
+                                    EntryFilter = new()
+                                    {
+                                        Principal = grant.Principal,
+                                        Host = grant.Host,
+                                        Operation = ParseEnum<AclOperation>(grant.Operation.ToString()),
+                                        PermissionType = AclPermissionType.Allow,
+                                    },
+                                }),
+                                new() { RequestTimeout = request.Timing.CallTimeout }
+                            )
+                        ),
+                    scope,
+                    token,
+                    ex => call.RecordDeleteFailure(ClassifyException(ex))
                 );
                 var final = await InspectAclsAsync(request, token);
                 return
                     final is CdcTransportResult<CdcKafkaAclEvidence>.Observed verified
                     && Applicable(verified.Value, artifact.Name).Length == 0
                     ? CdcArtifactCleanup.Removed(artifact, true)
-                    : CdcArtifactCleanup.Failure(
-                        CdcDeploymentComponent.Kafka,
-                        final.Diagnostics.FirstOrDefault()?.Failure ?? CdcDeploymentFailure.Unavailable
-                    );
+                    : InspectionFailure(final.Diagnostics);
             },
             cancellationToken
+        );
+        return result is CdcTransportResult<CoreCdc.CdcGovernedArtifact>.Unavailable failed
+            ? CdcTransportResult<CoreCdc.CdcGovernedArtifact>.Unavailable.FromDiagnostics(
+                call.Diagnostics(failed.Diagnostic)
+            )
+            : result;
+    }
+
+    private static CdcTransportResult<CoreCdc.CdcGovernedArtifact> InspectionFailure(
+        IReadOnlyList<CdcDeploymentDiagnostic> diagnostics
+    ) =>
+        new CdcTransportResult<CoreCdc.CdcGovernedArtifact>.Unavailable(
+            diagnostics.FirstOrDefault()
+                ?? new(CdcDeploymentComponent.Kafka, CdcDeploymentFailure.Unavailable)
         );
 
     private static CdcKafkaAclGrant[] Applicable(CdcKafkaAclEvidence evidence, string topic) =>

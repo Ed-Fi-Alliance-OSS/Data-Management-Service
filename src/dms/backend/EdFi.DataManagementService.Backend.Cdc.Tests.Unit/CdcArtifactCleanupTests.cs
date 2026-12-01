@@ -17,7 +17,7 @@ internal static class CdcArtifactCleanupTestData
 {
     internal const string SourceIdentity = "f81d4fae-7dec-11d0-a765-00a0c91e6bf6";
 
-    internal static CdcArtifactCleanupScope Scope(CdcDeploymentRequest request) =>
+    internal static CdcArtifactCleanupScope Scope(CdcDeploymentRequest request, TimeProvider? clock = null) =>
         new(
             request,
             request.Binding.ToCompleteBindingIdentity(),
@@ -26,7 +26,10 @@ internal static class CdcArtifactCleanupTestData
                     request.Binding.ToCompleteBindingIdentity()
                 )
                 .Inventory!.GovernedArtifacts
-        );
+        )
+        {
+            Clock = clock ?? TimeProvider.System,
+        };
 
     internal static CdcDeploymentRequest WithTiming(CdcDeploymentRequest request) =>
         new(

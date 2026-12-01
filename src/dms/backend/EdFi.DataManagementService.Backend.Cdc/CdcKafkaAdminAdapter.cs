@@ -160,6 +160,14 @@ public sealed partial class CdcKafkaAdminAdapter
         CdcDeploymentRequest request,
         string topic,
         CancellationToken cancellationToken
+    ) => InspectTopicAsync(request, topic, cancellationToken, TimeProvider.System);
+
+    private Task<CdcTransportResult<CdcKafkaTopicEvidence>> InspectTopicAsync(
+        CdcDeploymentRequest request,
+        string topic,
+        CancellationToken cancellationToken,
+        TimeProvider clock,
+        CdcKafkaRetirementCall? lookup = null
     ) =>
         GuardAsync(
             async () =>
@@ -168,26 +176,19 @@ public sealed partial class CdcKafkaAdminAdapter
                 {
                     return Failure<CdcKafkaTopicEvidence>(CdcDeploymentFailure.InvalidInput);
                 }
-                Metadata metadata = await CallAsync(
-                    () => Task.Run(() => _client.GetMetadata(topic, request.Timing.CallTimeout)),
+                TopicMetadata actual = await CallAsync(
+                    () => Task.Run(() => ReadTopicMetadata(topic, request.Timing.CallTimeout)),
                     request,
-                    cancellationToken
+                    cancellationToken,
+                    clock,
+                    lookup
                 );
-                TopicMetadata actual = metadata.Topics.Single(item => item.Topic == topic);
                 if (actual.Error.Code == ErrorCode.UnknownTopicOrPart)
                 {
                     return new CdcTransportResult<CdcKafkaTopicEvidence>.Absent();
                 }
-                ThrowIfError(actual.Error);
-                if (
-                    actual.Partitions.Count == 0
-                    || actual.Partitions.Exists(partition => partition.Error.IsError)
-                )
+                if (actual.Partitions.Count == 0)
                 {
-                    foreach (PartitionMetadata partition in actual.Partitions)
-                    {
-                        ThrowIfError(partition.Error);
-                    }
                     return Failure<CdcKafkaTopicEvidence>(CdcDeploymentFailure.Unavailable);
                 }
                 Dictionary<int, IReadOnlyList<int>> replicas = actual.Partitions.ToDictionary(
@@ -204,10 +205,12 @@ public sealed partial class CdcKafkaAdminAdapter
                     return Failure<CdcKafkaTopicEvidence>(CdcDeploymentFailure.Unavailable);
                 }
                 ConfigResource resource = new() { Type = ResourceType.Topic, Name = topic };
-                List<DescribeConfigsResult> configs = await DescribeConfigsAsync(
-                    [resource],
+                List<DescribeConfigsResult> configs = await CallAsync(
+                    () => DescribeConfigAsync(resource, request),
                     request,
-                    cancellationToken
+                    cancellationToken,
+                    clock,
+                    lookup
                 );
                 DescribeConfigsResult config = ExactConfig(configs, resource);
                 Dictionary<string, CdcKafkaConfigurationValue> values = [];
@@ -232,8 +235,24 @@ public sealed partial class CdcKafkaAdminAdapter
                 }
                 return new CdcTransportResult<CdcKafkaTopicEvidence>.Observed(new(topic, replicas, values));
             },
-            cancellationToken
+            cancellationToken,
+            lookup
         );
+
+    private TopicMetadata ReadTopicMetadata(string topic, TimeSpan timeout)
+    {
+        var actual = _client.GetMetadata(topic, timeout).Topics.Single(item => item.Topic == topic);
+        // Kafka returns topic and partition errors in metadata. Surface them on the tracked task.
+        if (actual.Error.Code != ErrorCode.UnknownTopicOrPart)
+        {
+            ThrowIfError(actual.Error);
+            foreach (var partition in actual.Partitions)
+            {
+                ThrowIfError(partition.Error);
+            }
+        }
+        return actual;
+    }
 
     public Task<CdcTransportResult<CdcKafkaBrokerEvidence>> InspectBrokersAsync(
         CdcDeploymentRequest request,
@@ -532,7 +551,7 @@ public sealed partial class CdcKafkaAdminAdapter
         }
         if (!cluster.AuthorizedOperations.Contains(AclOperation.Describe))
         {
-            throw new KafkaException(new Error(ErrorCode.ClusterAuthorizationFailed));
+            throw new UnauthorizedAccessException();
         }
     }
 
@@ -559,6 +578,11 @@ public sealed partial class CdcKafkaAdminAdapter
         return metadata;
     }
 
+    private Task<List<DescribeConfigsResult>> DescribeConfigAsync(
+        ConfigResource resource,
+        CdcDeploymentRequest request
+    ) => _client.DescribeConfigsAsync([resource], new() { RequestTimeout = request.Timing.CallTimeout });
+
     private Task<List<DescribeConfigsResult>> DescribeConfigsAsync(
         ConfigResource[] resources,
         CdcDeploymentRequest request,
@@ -570,12 +594,7 @@ public sealed partial class CdcKafkaAdminAdapter
                 // librdkafka routes broker resources to that broker and accepts at most one
                 // per native request. Keep all lookups inside the same cancellable call budget.
                 var results = await Task.WhenAll(
-                    resources.Select(resource =>
-                        _client.DescribeConfigsAsync(
-                            [resource],
-                            new() { RequestTimeout = request.Timing.CallTimeout }
-                        )
-                    )
+                    resources.Select(resource => DescribeConfigAsync(resource, request))
                 );
                 return results.SelectMany(result => result).ToList();
             },
@@ -679,16 +698,25 @@ public sealed partial class CdcKafkaAdminAdapter
     private static async Task<T> CallAsync<T>(
         Func<Task<T>> call,
         CdcDeploymentRequest request,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        TimeProvider? clock = null,
+        CdcKafkaRetirementCall? lookup = null
     )
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return await CdcOperationDrain.Track(call()).WaitAsync(request.Timing.CallTimeout, cancellationToken);
+        var task = CdcOperationDrain.Track(call());
+        lookup?.TrackLookup(task);
+        return await task.WaitAsync(
+            request.Timing.CallTimeout,
+            clock ?? TimeProvider.System,
+            cancellationToken
+        );
     }
 
     private static async Task<CdcTransportResult<T>> GuardAsync<T>(
         Func<Task<CdcTransportResult<T>>> action,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        CdcKafkaRetirementCall? lookup = null
     )
         where T : notnull
     {
@@ -699,8 +727,10 @@ public sealed partial class CdcKafkaAdminAdapter
         }
         catch (Exception exception)
         {
+            var diagnostic = ClassifyException(exception);
+            lookup?.RecordLookupFailure(diagnostic);
             cancellationToken.ThrowIfCancellationRequested();
-            return Unavailable<T>(exception);
+            return new CdcTransportResult<T>.Unavailable(diagnostic);
         }
     }
 
@@ -715,6 +745,11 @@ public sealed partial class CdcKafkaAdminAdapter
     private static CdcTransportResult<T> Unavailable<T>(Exception exception)
         where T : notnull
     {
+        return new CdcTransportResult<T>.Unavailable(ClassifyException(exception));
+    }
+
+    internal static CdcDeploymentDiagnostic ClassifyException(Exception exception)
+    {
         // The client wraps per-resource failures in a generic partial-failure exception.
         // Inspect only typed error codes; never include aggregate exception messages or results.
         IEnumerable<ErrorCode> codes = exception switch
@@ -722,13 +757,13 @@ public sealed partial class CdcKafkaAdminAdapter
             CreateTopicsException topics => topics.Results.Select(result => result.Error.Code),
             DescribeConfigsException configs => configs.Results.Select(result => result.Error.Code),
             CreateAclsException acls => acls.Results.Select(result => result.Error.Code),
+            DeleteTopicsException topics => topics.Results.Select(result => result.Error.Code),
+            DeleteAclsException acls => acls.Results.Select(result => result.Error.Code),
             KafkaException kafka => [kafka.Error.Code],
             _ => [],
         };
-        CdcDeploymentFailure[] failures = codes
-            .Where(code => code != ErrorCode.NoError)
-            .Select(Classify)
-            .ToArray();
+        var errors = codes.Where(code => code != ErrorCode.NoError).ToArray();
+        var failures = errors.Select(Classify).ToArray();
         CdcDeploymentFailure failure = exception switch
         {
             TimeoutException or OperationCanceledException => CdcDeploymentFailure.Timeout,
@@ -741,7 +776,15 @@ public sealed partial class CdcKafkaAdminAdapter
                 CdcDeploymentFailure.Conflict,
             _ => CdcDeploymentFailure.Unavailable,
         };
-        return Failure<T>(failure);
+        // ListOffsets reports the partition error separately from its overall partial-failure status.
+        var sourceCode = exception is ListOffsetsException offsets
+            ? offsets.Result.Error.Code
+            : errors.FirstOrDefault();
+        return new(CdcDeploymentComponent.Kafka, failure)
+        {
+            SourceErrorCode =
+                sourceCode != ErrorCode.NoError && Enum.IsDefined(sourceCode) ? sourceCode : null,
+        };
     }
 
     private static CdcDeploymentFailure Classify(ErrorCode code) =>

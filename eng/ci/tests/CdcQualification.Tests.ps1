@@ -2347,6 +2347,46 @@ function docker { `$global:LASTEXITCODE = 0 }
         $failure.Phase | Should -Be 'Teardown'
         $json | Should -Not -Match ([regex]::Escape($Guard))
     }
+    It 'exports ordered controller diagnostics using only bounded protocol fields' {
+        . (Join-Path $PSScriptRoot '../cdc-runbook-diagnostics.ps1')
+        $path = Join-Path $script:private 'controller-errors.json'
+        $savedPath = $env:CDC_RUNBOOK_CHILD_FAILURE_PATH
+        try {
+            $env:CDC_RUNBOOK_CHILD_FAILURE_PATH = $path
+            $entries = @(
+                @{ component = 'Kafka'; failure = 'Timeout'; operation = 'TopicAbsenceReadback'; retirementStep = 'PublicTopic'; record = 'private-record' }
+                @{ component = 'Kafka'; failure = 'Unavailable'; operation = 'TopicDeleteRequest'; retirementStep = 'PublicTopic'; kafkaErrorCode = 'PolicyViolation'; message = 'private-broker-message' }
+                @{ component = 'Kafka'; failure = 'Unavailable'; operation = 'private-label'; retirementStep = 'Password=private'; kafkaErrorCode = 'Host=private' }
+                @{ component = 'Request'; failure = 'InvalidInput'; operation = 'ClientInitialization'; retirementStep = 'PublicTopic'; kafkaErrorCode = 'PolicyViolation' }
+                @{ component = 'Request'; failure = 'InvalidInput'; operation = 'TopicLookup' }
+                @{ component = 'Kafka'; failure = 'Timeout'; operation = 'ClientInitialization'; kafkaErrorCode = 'SaslAuthenticationFailed' }
+            ) + @(1..30 | ForEach-Object { @{ component = 'Kafka'; failure = 'Unavailable' } })
+            try { throw 'private-credential' } catch {
+                Write-CdcRunbookChildFailure -Records @($_) -Phase Teardown -Details @{ ControllerDiagnostics = $entries }
+            }
+        } finally { $env:CDC_RUNBOOK_CHILD_FAILURE_PATH = $savedPath }
+        Set-CdcRunbookOperation -Operation cdc-stack-teardown -Phase Teardown
+        $result = [pscustomobject]@{ ExitCode = 1; FailureKind = 'None' }
+        Complete-CdcRunbookOperation $result
+        Read-CdcRunbookChildFailure -Path $path -Result $result -Required
+        $report = Get-CdcRunbookPesterReport -Tests @([pscustomobject]@{ ExpandedName = 'CDC-DOC cdc-managed-start'; Result = 'Failed' }) -QualificationProfile MssqlLifecycle -ProgressPath (Join-Path $script:private 'runbook-progress.json')
+        Export-CdcRunbookReport -Report $report -RawDirectory $script:private -Destination $script:published -FileName 'cdc-runbook-live-lifecycle.json'
+        $json = Get-Content (Join-Path $script:published 'cdc-runbook-live-lifecycle.json') -Raw
+        $exported = ($json | ConvertFrom-Json -NoEnumerate)[0].Operations[0].ChildFailures[0].ControllerDiagnostics
+        $exported.Count | Should -Be 16
+        $exported[0].operation | Should -Be 'TopicAbsenceReadback'
+        $exported[1].kafkaErrorCode | Should -Be 'PolicyViolation'
+        $exported[2].PSObject.Properties.Name | Should -Be @('component','failure')
+        $exported[3].PSObject.Properties.Name | Should -Be @('component','failure','operation')
+        $exported[3].operation | Should -Be 'ClientInitialization'
+        $exported[4].PSObject.Properties.Name | Should -Be @('component','failure')
+        $exported[5].PSObject.Properties.Name | Should -Be @('component','failure','operation','kafkaErrorCode')
+        $exported[5].component | Should -Be 'Kafka'
+        $exported[5].failure | Should -Be 'Timeout'
+        $exported[5].operation | Should -Be 'ClientInitialization'
+        $exported[5].kafkaErrorCode | Should -Be 'SaslAuthenticationFailed'
+        $json | Should -Not -Match 'private|Password=|Host='
+    }
     It 'retains an inner cleanup classification when its caller reports a broader error' {
         . (Join-Path $PSScriptRoot '../cdc-runbook-diagnostics.ps1')
         $lifecycle = Import-Module (Join-Path $PSScriptRoot '../../docker-compose/cdc-lifecycle.psm1') -Force -PassThru

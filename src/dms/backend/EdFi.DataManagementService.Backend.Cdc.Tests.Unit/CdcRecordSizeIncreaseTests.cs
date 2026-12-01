@@ -10,6 +10,7 @@ using EdFi.DataManagementService.Core.DocumentCache.Cdc;
 using FakeItEasy;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
 using NUnit.Framework;
 using Ddl = EdFi.DataManagementService.Backend.Ddl;
 
@@ -172,9 +173,9 @@ internal class Given_CdcRecordSizeIncrease(Ddl.CdcProvider provider) : CdcReadin
         Fake.ClearRecordedCalls(_runtime);
     }
 
-    private void ResetIncrease()
+    private void ResetIncrease(ICdcBindingLifecycleService? bindings = null)
     {
-        var bindings = _services.GetRequiredService<ICdcBindingLifecycleService>();
+        bindings ??= _services.GetRequiredService<ICdcBindingLifecycleService>();
         _validation = new(
             _store,
             bindings,
@@ -185,9 +186,9 @@ internal class Given_CdcRecordSizeIncrease(Ddl.CdcProvider provider) : CdcReadin
             _worker,
             _metrics,
             _positions,
-            TimeProvider.System
+            ObservationTime
         );
-        _increase = new(_store, bindings, _kafka, _sizes, _connect, _validation, TimeProvider.System);
+        _increase = new(_store, bindings, _kafka, _sizes, _connect, _validation, ObservationTime);
     }
 
     private CdcKafkaBrokerEvidence Brokers() =>
@@ -233,14 +234,16 @@ internal class Given_CdcRecordSizeIncrease(Ddl.CdcProvider provider) : CdcReadin
 
     private Task<CdcRecordSizeIncreaseResult> Execute(
         CancellationToken token = default,
-        CancellationToken operationDeadline = default
+        CancellationToken operationDeadline = default,
+        Action<CancellationToken>? onConfirmation = null
     ) =>
         _increase.IncreaseAsync(
             new(_request, _runtime, 1000),
             _scope,
             Ceiling,
-            (invocation, _) =>
+            (invocation, outer) =>
             {
+                onConfirmation?.Invoke(outer);
                 _confirmations++;
                 _confirmation = _confirmChange(
                     new(
@@ -648,12 +651,57 @@ internal class Given_CdcRecordSizeIncrease(Ddl.CdcProvider provider) : CdcReadin
         );
     }
 
+    [Test]
+    public async Task It_expires_the_initial_binding_call_at_its_own_deadline()
+    {
+        ShortTiming(1000);
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        ReplaceObservationTime(clock);
+        var bindings = A.Fake<ICdcBindingLifecycleService>();
+        var entered = new TaskCompletionSource<CancellationToken>(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        A.CallTo(() => bindings.ExactMatchBindingAsync(A<CdcBinding>._, A<CancellationToken>._))
+            .ReturnsLazily(
+                async Task<CdcBindingLifecycleResult> (CdcBinding binding, CancellationToken ct) =>
+                {
+                    entered.SetResult(ct);
+                    await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                    throw new InvalidOperationException();
+                }
+            );
+        ResetIncrease(bindings);
+        using var caller = new CancellationTokenSource();
+        var command = Execute(caller.Token);
+        try
+        {
+            var call = await entered.Task.WaitAsync(TimeSpan.FromSeconds(30));
+            clock.Advance(_request.Timing.CallTimeout);
+            _request.Timing.CallTimeout.Should().BeLessThan(_request.Timing.WaitTimeout);
+            call.IsCancellationRequested.Should().BeTrue();
+            (await command)
+                .Diagnostics.Should()
+                .ContainSingle(d => d.Failure == CdcDeploymentFailure.Timeout);
+        }
+        finally
+        {
+            await caller.CancelAsync();
+        }
+    }
+
     [TestCase(false)]
     [TestCase(true)]
     public async Task It_contains_terminal_loss_during_rollout_and_after_final_completion(bool final)
     {
         ShortTiming(1000);
-        using var deadline = new CancellationTokenSource();
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        ReplaceObservationTime(clock);
+        ResetIncrease();
+        var stopping = new TaskCompletionSource<CancellationToken>(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var remaining = _request.Timing.CallTimeout / 2;
+        CancellationToken outer = default;
         _onCall = name =>
         {
             if (!final && name == "broker-after")
@@ -680,13 +728,27 @@ internal class Given_CdcRecordSizeIncrease(Ddl.CdcProvider provider) : CdcReadin
                     _stopped = true;
                     if (++stops == 2)
                     {
-                        await deadline.CancelAsync();
+                        stopping.SetResult(ct);
                         await Task.Delay(Timeout.InfiniteTimeSpan, ct);
                     }
                     return Observed(new CdcTransportAcknowledgement());
                 }
             );
-        var result = await Execute(operationDeadline: deadline.Token);
+        var command = Execute(onConfirmation: token =>
+        {
+            outer = token;
+            clock.Advance(_request.Timing.WaitTimeout - remaining);
+        });
+        (await Task.WhenAny(command, stopping.Task).WaitAsync(TimeSpan.FromSeconds(30)))
+            .Should()
+            .Be(stopping.Task);
+        var stop = await stopping.Task;
+        clock.Advance(remaining);
+        outer.IsCancellationRequested.Should().BeTrue();
+        stop.IsCancellationRequested.Should().BeFalse();
+        clock.Advance(_request.Timing.CallTimeout - remaining);
+        stop.IsCancellationRequested.Should().BeTrue();
+        var result = await command;
         result.Succeeded.Should().BeFalse();
         result.Ready.Should().BeFalse();
         result.Observation.Status.SourceHistory.Continuity.Should().Be(CdcSourceHistoryContinuity.Lost);
@@ -715,6 +777,8 @@ internal class Given_CdcRecordSizeIncrease(Ddl.CdcProvider provider) : CdcReadin
     )
     {
         ShortTiming(100);
+        var clock = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        ReplaceObservationTime(clock);
         _identity = new('b', 64);
         if (boundary == "operation-wait")
         {
@@ -735,11 +799,23 @@ internal class Given_CdcRecordSizeIncrease(Ddl.CdcProvider provider) : CdcReadin
         }
         using var caller = new CancellationTokenSource();
         using var deadline = new CancellationTokenSource();
+        bool aged = false;
+        string? observedBoundary = null;
+        bool? cancelledAtOuterExpiry = null;
+        bool? cancelledAtBoundary = null;
         var real = _services.GetRequiredService<ICdcBindingLifecycleService>();
         var bindings = A.Fake<ICdcBindingLifecycleService>();
         A.CallTo(() => bindings.ExactMatchBindingAsync(A<CdcBinding>._, A<CancellationToken>._))
             .ReturnsLazily(
-                (CdcBinding binding, CancellationToken ct) => real.ExactMatchBindingAsync(binding, ct)
+                (CdcBinding binding, CancellationToken ct) =>
+                {
+                    if (boundary == "operation-wait" && !aged)
+                    {
+                        clock.Advance(_request.Timing.WaitTimeout / 2);
+                        aged = true;
+                    }
+                    return real.ExactMatchBindingAsync(binding, ct);
+                }
             );
         A.CallTo(() => bindings.LatchSourceHistoryLossAsync(A<CdcIncident>._, A<CancellationToken>._))
             .ReturnsLazily(
@@ -747,11 +823,24 @@ internal class Given_CdcRecordSizeIncrease(Ddl.CdcProvider provider) : CdcReadin
                 {
                     if (boundary is "latch" or "operation-wait")
                     {
-                        if (boundary == "latch")
+                        observedBoundary = boundary;
+                        if (boundary == "operation-wait")
+                        {
+                            clock.Advance(_request.Timing.WaitTimeout / 2);
+                            cancelledAtOuterExpiry = ct.IsCancellationRequested;
+                            clock.Advance(_request.Timing.CallTimeout / 2);
+                        }
+                        else
                         {
                             Expire();
+                            if (!cancelCaller)
+                            {
+                                cancelledAtOuterExpiry = ct.IsCancellationRequested;
+                                clock.Advance(_request.Timing.CallTimeout);
+                            }
                         }
-                        await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                        cancelledAtBoundary = ct.IsCancellationRequested;
+                        ct.ThrowIfCancellationRequested();
                     }
                     return await real.LatchSourceHistoryLossAsync(incident, ct);
                 }
@@ -760,7 +849,7 @@ internal class Given_CdcRecordSizeIncrease(Ddl.CdcProvider provider) : CdcReadin
         int readBacks = 0;
         A.CallTo(() => _connect.StopAsync(A<CdcDeploymentRequest>._, A<CancellationToken>._))
             .ReturnsLazily(
-                async (CdcDeploymentRequest _, CancellationToken ct) =>
+                (CdcDeploymentRequest _, CancellationToken ct) =>
                 {
                     stops++;
                     _stopped = true;
@@ -770,36 +859,49 @@ internal class Given_CdcRecordSizeIncrease(Ddl.CdcProvider provider) : CdcReadin
                     }
                     if (boundary == "stop")
                     {
+                        observedBoundary = "stop";
                         Expire();
-                        await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                        if (!cancelCaller)
+                        {
+                            cancelledAtOuterExpiry = ct.IsCancellationRequested;
+                            clock.Advance(_request.Timing.CallTimeout);
+                        }
+                        cancelledAtBoundary = ct.IsCancellationRequested;
+                        ct.ThrowIfCancellationRequested();
                     }
                     return Observed(new CdcTransportAcknowledgement());
                 }
             );
-        _onCall = name =>
-        {
-            if (name == "status" && _stopped)
-            {
-                readBacks++;
-                if (boundary == "read-back")
+        A.CallTo(() => _connect.ReadStatusAsync(A<CdcDeploymentRequest>._, A<CancellationToken>._))
+            .WhenArgumentsMatch(_ => _stopped)
+            .ReturnsLazily(
+                (CdcDeploymentRequest _, CancellationToken ct) =>
                 {
-                    Expire();
+                    readBacks++;
+                    if (boundary == "read-back")
+                    {
+                        observedBoundary = "read-back";
+                        Expire();
+                        cancelledAtBoundary = ct.IsCancellationRequested;
+                        ct.ThrowIfCancellationRequested();
+                    }
+                    var status = Status();
+                    return Observed(
+                        new CdcConnectStatus(
+                            status.Runtime with
+                            {
+                                ConnectorState = CdcConnectorRuntimeState.Stopped,
+                                SoleTaskState = CdcConnectorRuntimeState.Stopped,
+                                TaskCount = 0,
+                                RunningTaskCount = 0,
+                            },
+                            status.WorkerId,
+                            []
+                        )
+                    );
                 }
-            }
-        };
-        _validation = new(
-            _store,
-            bindings,
-            _provider,
-            _templates,
-            _kafka,
-            _connect,
-            _worker,
-            _metrics,
-            _positions,
-            TimeProvider.System
-        );
-        _increase = new(_store, bindings, _kafka, _sizes, _connect, _validation, TimeProvider.System);
+            );
+        ResetIncrease(bindings);
         async Task Run()
         {
             var result = await _increase.IncreaseAsync(
@@ -824,7 +926,16 @@ internal class Given_CdcRecordSizeIncrease(Ddl.CdcProvider provider) : CdcReadin
                 );
             observation.Containment.Should().Be(CdcConnectorContainmentState.Stopped);
             stops.Should().Be(1);
-            readBacks.Should().BeGreaterThan(0);
+            readBacks.Should().Be(1);
+            if (boundary == "read-back")
+            {
+                result
+                    .Diagnostics.Should()
+                    .NotContain(d =>
+                        d.Component == CdcDeploymentComponent.Connect
+                        && d.Failure == CdcDeploymentFailure.Timeout
+                    );
+            }
             if (boundary != "read-back")
             {
                 result
@@ -850,6 +961,19 @@ internal class Given_CdcRecordSizeIncrease(Ddl.CdcProvider provider) : CdcReadin
         else
         {
             await Run();
+        }
+        observedBoundary.Should().Be(boundary);
+        cancelledAtBoundary.Should().Be(cancelCaller || boundary != "read-back");
+        if (!cancelCaller && boundary is "operation-wait" or "latch" or "stop")
+        {
+            cancelledAtOuterExpiry.Should().BeFalse();
+        }
+        await TestContext.Out.WriteLineAsync(
+            $"Containment phase={observedBoundary} outcome={(cancelCaller ? "CallerCancelled" : "Stopped")}"
+        );
+        if (boundary is "stop" or "read-back")
+        {
+            (await real.ExactMatchBindingAsync(_request.Binding)).State!.Incident.Should().NotBeNull();
         }
         _effects.Should().BeEmpty();
         ReadJournal().HasPendingRecordSizeIncrease.Should().BeFalse();

@@ -26,6 +26,12 @@ namespace EdFi.DataManagementService.SchemaTools.Cdc;
 public sealed class CdcCommandRunner(IApiSchemaFileLoader loader, EffectiveSchemaSetBuilder schemaBuilder)
     : ICdcCommandRunner
 {
+    internal delegate CdcTransportResult<CdcKafkaAdminAdapter> KafkaClientFactory(
+        AdminClientConfig config,
+        ICdcKafkaAuthorizationInspection authorization,
+        ICdcKafkaBrokerSizeDeployment sizes
+    );
+    internal KafkaClientFactory CreateKafka { get; init; } = CdcKafkaAdminAdapter.Create;
     internal TimeProvider Clock { get; init; } = TimeProvider.System;
 
     // Narrow host seams retain the production command/controllers in transport and initialization tests.
@@ -87,6 +93,7 @@ public sealed class CdcCommandRunner(IApiSchemaFileLoader loader, EffectiveSchem
     {
         string name = CdcCommandHost.Name(invocation.Operation);
         CdcDeploymentComponent component = CdcDeploymentComponent.Request;
+        bool initializingRetirement = false;
         try
         {
             var config = CdcCommandConfiguration.Load(invocation.SettingsPath);
@@ -148,22 +155,49 @@ public sealed class CdcCommandRunner(IApiSchemaFileLoader loader, EffectiveSchem
                 config.Project,
                 config.BrokerSizeOverride
             );
+            if (invocation.Operation == CdcCommandOperation.Retire)
+            {
+                ct.ThrowIfCancellationRequested();
+            }
             component = CdcDeploymentComponent.Kafka;
+            initializingRetirement = invocation.Operation == CdcCommandOperation.Retire;
             var adminConfig = new AdminClientConfig(config.Properties("Cdc:KafkaAdminProperties"));
             adminConfig.BootstrapServers = config.Required("Cdc:KafkaAdminBootstrapServers");
-            using var kafka = Require(
-                await Task.FromResult(
-                    CdcKafkaAdminAdapter.Create(
-                        adminConfig,
-                        new CdcComposeKafkaAuthorizationInspection(
-                            config.Project,
-                            adminConfig.BootstrapServers,
-                            request.ConnectorPolicy.KafkaBootstrapServers
-                        ),
-                        sizes
-                    )
-                )
+            var created = CreateKafka(
+                adminConfig,
+                new CdcComposeKafkaAuthorizationInspection(
+                    config.Project,
+                    adminConfig.BootstrapServers,
+                    request.ConnectorPolicy.KafkaBootstrapServers
+                ),
+                sizes
             );
+            using var kafka = created is CdcTransportResult<CdcKafkaAdminAdapter>.Observed observedKafka
+                ? observedKafka.Value
+                : null;
+            token.ThrowIfCancellationRequested();
+            if (initializingRetirement && created is CdcTransportResult<CdcKafkaAdminAdapter>.Unavailable)
+            {
+                CdcDeploymentFailure? failure = deadline.IsCancellationRequested
+                    ? CdcDeploymentFailure.Timeout
+                    : null;
+                throw new CdcCommandEvidenceException(
+                    created
+                        .Diagnostics.Select(d =>
+                            d.ForKafkaOperation(CdcKafkaOperation.ClientInitialization, failure: failure)
+                        )
+                        .ToArray()
+                );
+            }
+            if (initializingRetirement)
+            {
+                ct.ThrowIfCancellationRequested();
+            }
+            if (kafka is null)
+            {
+                throw new CdcCommandEvidenceException(created.Diagnostics);
+            }
+            initializingRetirement = false;
             var setup = provider.GetRequiredService<ICdcProviderSetupService>();
             var templates = provider.GetRequiredService<ICdcConnectorTemplateService>();
             var positions = provider
@@ -201,7 +235,13 @@ public sealed class CdcCommandRunner(IApiSchemaFileLoader loader, EffectiveSchem
                             ),
                         }
                     )
-                    .RetireAsync(request, invocation.Generation, invocation.DestructiveCleanup, ct);
+                    .RetireAsync(
+                        request,
+                        invocation.Generation,
+                        invocation.DestructiveCleanup,
+                        token,
+                        deadline.Token
+                    );
                 return Result(result.Succeeded, result, result.Diagnostics);
             }
             if (!deferProjection)
@@ -409,13 +449,20 @@ public sealed class CdcCommandRunner(IApiSchemaFileLoader loader, EffectiveSchem
                     value.Targets.SelectMany(t => t.Diagnostics).ToArray()
                 );
         }
-        catch (OperationCanceledException) when (!token.IsCancellationRequested)
-        {
-            return CdcCommandHost.Failure(name, 1, component, CdcDeploymentFailure.Timeout);
-        }
         catch (OperationCanceledException)
         {
-            throw;
+            token.ThrowIfCancellationRequested();
+            var failure = new CdcDeploymentDiagnostic(component, CdcDeploymentFailure.Timeout);
+            return new(
+                name,
+                false,
+                1,
+                [
+                    initializingRetirement
+                        ? failure.ForKafkaOperation(CdcKafkaOperation.ClientInitialization)
+                        : failure,
+                ]
+            );
         }
         catch (CdcCommandEvidenceException exception)
         {
@@ -426,14 +473,17 @@ public sealed class CdcCommandRunner(IApiSchemaFileLoader loader, EffectiveSchem
             bool invalidInput =
                 component == CdcDeploymentComponent.Request
                 || exception is ArgumentException or JsonException or FormatException;
-            return CdcCommandHost.Failure(
-                name,
-                invalidInput ? 2 : 1,
-                invalidInput ? CdcDeploymentComponent.Request : component,
-                invalidInput
-                    ? CdcDeploymentFailure.InvalidInput
-                    : CdcDeploymentDiagnostic.FromException(component, exception).Failure
-            );
+            var diagnostic = invalidInput
+                ? new CdcDeploymentDiagnostic(
+                    CdcDeploymentComponent.Request,
+                    CdcDeploymentFailure.InvalidInput
+                )
+                : CdcDeploymentDiagnostic.FromException(component, exception);
+            if (invalidInput && initializingRetirement)
+            {
+                diagnostic = diagnostic.ForKafkaOperation(CdcKafkaOperation.ClientInitialization);
+            }
+            return new(name, false, invalidInput ? 2 : 1, [diagnostic]);
         }
     }
 

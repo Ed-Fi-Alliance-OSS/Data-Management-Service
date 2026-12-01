@@ -27,6 +27,11 @@ namespace EdFi.DataManagementService.Backend.Cdc.Tests.Integration;
 internal sealed partial class CdcConnectorTemplatePinnedImageFixture : IAsyncDisposable
 {
     private string _startupStage = "configure-resources";
+    private CdcSqlServerContainerState _failedSqlContainer = new("NotObserved", 0, false);
+    private Dictionary<string, object>? _sqlResources;
+    private string? _sqlEvidenceDirectory;
+    private CdcSqlServerStartupBudgets _sqlBudgets = CdcSqlServerStartupBudgets.Default;
+    private bool _sqlInspectionPending;
     private int _sqlServerReadinessProbeCount;
     private int _sqlServerReadinessExitCode;
     private string _sqlServerReadinessState = "NotObserved";
@@ -265,7 +270,9 @@ internal sealed partial class CdcConnectorTemplatePinnedImageFixture : IAsyncDis
         bool offlineKafka = false,
         Func<Exception, string, Task> writeStartupFailureEvidence = null!,
         bool isolateSourceProducer = false,
-        Func<CdcConnectorTemplatePinnedImageFixture, CancellationToken, Task> waitForConnect = null!
+        Func<CdcConnectorTemplatePinnedImageFixture, CancellationToken, Task> waitForConnect = null!,
+        string? sqlEvidenceDirectory = null,
+        CdcSqlServerStartupBudgets? sqlBudgets = null
     )
     {
         // Allocate before constructing service resources so a failed reservation cannot leak them.
@@ -280,6 +287,8 @@ internal sealed partial class CdcConnectorTemplatePinnedImageFixture : IAsyncDis
         );
         try
         {
+            fixture._sqlEvidenceDirectory = sqlEvidenceDirectory;
+            fixture._sqlBudgets = sqlBudgets ?? CdcSqlServerStartupBudgets.Default;
             fixture._isolateSourceProducer = isolateSourceProducer;
             fixture._controllerComposeKafka = composeKafka;
             if (exposeBroker)
@@ -314,6 +323,19 @@ internal sealed partial class CdcConnectorTemplatePinnedImageFixture : IAsyncDis
         {
             try
             {
+                if (fixture._sqlInspectionPending && !cancellationToken.IsCancellationRequested)
+                {
+                    // Recovery ended before this attempt used its inspection budget.
+                    using var deadline = new CancellationTokenSource(
+                        fixture._sqlBudgets.Inspection,
+                        fixture._sqlBudgets.Clock
+                    );
+                    using var inspection = CancellationTokenSource.CreateLinkedTokenSource(
+                        cancellationToken,
+                        deadline.Token
+                    );
+                    await fixture.InspectFailedSqlServerAsync(inspection.Token);
+                }
                 await (writeStartupFailureEvidence ?? fixture.WriteStartupFailureEvidenceAsync)(
                     ex,
                     fixture._startupStage
@@ -393,7 +415,8 @@ internal sealed partial class CdcConnectorTemplatePinnedImageFixture : IAsyncDis
                         Attempts = _sqlServerReadinessProbeCount,
                         LastExitCode = _sqlServerReadinessExitCode,
                         State = _sqlServerReadinessState,
-                        Container = await ReadFailedSqlServerContainerStateAsync(),
+                        Container = _failedSqlContainer,
+                        Resources = _sqlResources,
                     },
                     Locations = locations,
                 }
@@ -402,27 +425,12 @@ internal sealed partial class CdcConnectorTemplatePinnedImageFixture : IAsyncDis
         TestContext.AddTestAttachment(path, "Sanitized pinned-image fixture startup failure locations");
     }
 
-    private async Task<CdcSqlServerContainerState> ReadFailedSqlServerContainerStateAsync()
-    {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        return await ReadFailedSqlServerContainerStateAsync(timeout.Token);
-    }
-
     private async Task<CdcSqlServerContainerState> ReadFailedSqlServerContainerStateAsync(
         CancellationToken cancellationToken
     )
     {
-        if (
-            Provider != CdcProvider.SqlServer
-            || _sqlServerReadinessProbeCount == 0
-            || _sqlServerReadinessExitCode == 0
-        )
-        {
-            return new("NotObserved", 0, false);
-        }
-
-        // Startup cancellation must not erase the evidence. Bound this read separately, then always
-        // clean up. Never retain State.Error, container configuration, or raw inspect output.
+        // The attempt shares one inspection budget across state, logs, and resources.
+        // Retain only allowlisted state fields and sanitized log evidence.
         try
         {
             var result = await _docker.RunAllowingFailureAsync(
@@ -476,11 +484,7 @@ internal sealed partial class CdcConnectorTemplatePinnedImageFixture : IAsyncDis
         // container state, replace the original startup exception, or prevent cleanup.
         try
         {
-            var result = await _docker.RunAllowingFailureAsync(
-                ["logs", "--tail", "400", ProviderContainerName],
-                cancellationToken
-            );
-            return CdcSqlServerStartupLogClassifier.Parse(result);
+            return await _docker.ScanSqlServerLogsAsync(ProviderContainerName, cancellationToken);
         }
         catch (Exception)
         {
@@ -3373,6 +3377,20 @@ internal sealed record CdcConnectorTemplateSmokeSettings(
 internal interface IDockerCli
 {
     bool IsOffline { get; }
+    async Task<CdcSqlServerStartupLogEvidence> ScanSqlServerLogsAsync(
+        string container,
+        CancellationToken token
+    )
+    {
+        var result = await RunAllowingFailureAsync(["logs", container], token);
+        return result.ExitCode == 0
+            ? await CdcSqlServerStartupLogClassifier.ScanAsync(
+                new StringReader(result.StandardOutput),
+                new StringReader(result.StandardError),
+                token
+            )
+            : CdcSqlServerStartupLogEvidence.Empty("Unavailable");
+    }
 
     Task RequireDockerAsync(CancellationToken cancellationToken);
 
@@ -3432,6 +3450,53 @@ internal sealed class DockerCli : IDockerCli
             return new DockerCommandResult(0, string.Empty, string.Empty);
         }
 
+        var (exitCode, output) = await ReadProcessAsync(
+            arguments,
+            process =>
+                Task.WhenAll(
+                    process.StandardOutput.ReadToEndAsync(cancellationToken),
+                    process.StandardError.ReadToEndAsync(cancellationToken)
+                ),
+            cancellationToken
+        );
+        return new(
+            exitCode,
+            DockerCommandResult.Sanitize(output[0]),
+            DockerCommandResult.Sanitize(output[1])
+        );
+    }
+
+    public async Task<CdcSqlServerStartupLogEvidence> ScanSqlServerLogsAsync(
+        string container,
+        CancellationToken token
+    )
+    {
+        var (exitCode, evidence) = await ReadProcessAsync(
+            ["logs", container],
+            process =>
+                CdcSqlServerStartupLogClassifier.ScanAsync(
+                    process.StandardOutput,
+                    process.StandardError,
+                    token
+                ),
+            token,
+            retainPartialOutput: true
+        );
+        if (token.IsCancellationRequested)
+        {
+            return evidence with { State = "Incomplete", Truncated = true };
+        }
+        return exitCode == 0 ? evidence : CdcSqlServerStartupLogEvidence.Empty("Unavailable");
+    }
+
+    private static async Task<(int ExitCode, T Output)> ReadProcessAsync<T>(
+        IReadOnlyList<string> arguments,
+        Func<Process, Task<T>> read,
+        CancellationToken token,
+        bool retainPartialOutput = false
+    )
+    {
+        token.ThrowIfCancellationRequested();
         using var process = new Process();
         process.StartInfo.FileName = "docker";
         process.StartInfo.RedirectStandardOutput = true;
@@ -3443,35 +3508,25 @@ internal sealed class DockerCli : IDockerCli
         }
 
         process.Start();
-        Task<string> stdout = process.StandardOutput.ReadToEndAsync(cancellationToken);
-        Task<string> stderr = process.StandardError.ReadToEndAsync(cancellationToken);
+        var output = read(process);
         try
         {
-            await process.WaitForExitAsync(cancellationToken);
+            await process.WaitForExitAsync(token);
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (retainPartialOutput && token.IsCancellationRequested)
+        {
+            // The scanner returns its bounded partial findings after cancellation.
+        }
+        finally
         {
             if (!process.HasExited)
             {
                 process.Kill(entireProcessTree: true);
+                await process.WaitForExitAsync(CancellationToken.None);
             }
-
-            await process.WaitForExitAsync(CancellationToken.None);
-            try
-            {
-                await Task.WhenAll(stdout, stderr);
-            }
-            catch (OperationCanceledException)
-            { /* Canceled readers have been observed. */
-            }
-            throw;
+            await ((Task)output).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
-
-        return new DockerCommandResult(
-            process.ExitCode,
-            DockerCommandResult.Sanitize(await stdout),
-            DockerCommandResult.Sanitize(await stderr)
-        );
+        return (process.ExitCode, await output);
     }
 }
 
