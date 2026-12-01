@@ -1997,6 +1997,7 @@ internal class Given_a_ProfileCollectionAlignedExtension_update_request_reorderi
 [TestFixture(false)]
 [Category("DatabaseIntegration")]
 [Category("MssqlIntegration")]
+[Category(MssqlCiShards.Shard2)]
 internal class Given_a_ProfileCollectionAlignedExtension_update_request_omitting_an_aligned_extension_that_holds_hidden_data(
     bool schemaRequiresTheVisibleMembers
 ) : MssqlProfileCollectionAlignedExtensionFixtureBase
