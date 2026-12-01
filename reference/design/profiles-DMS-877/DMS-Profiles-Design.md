@@ -729,7 +729,12 @@ the `memberSelection` of the parent rule that lists it, as in the ODS/API:
   out, a PUT or a POST that updates keeps it as stored whatever the request
   sends for it, or when the request omits it, and a POST that creates a
   resource is refused with `data-policy-enforced` when the collection is
-  required (see 6.2.1).
+  required (see 6.2.1). An excluded collection inside a visible collection
+  item is kept only as long as that item is. A write that matches the item
+  keeps the excluded collection. A write that removes the item deletes it with
+  everything stored under it, excluded collection included, whether the write
+  leaves the item out, sends its collection empty, or omits the visible
+  extension that holds the item's collection (7.5).
 
 On a visible collection, the collection's own `memberSelection` applies:
 
@@ -1039,14 +1044,18 @@ the extension:
   clears the members the profile shows and keeps the ones it hides, such as an
   excluded object or the items of an excluded collection; the stored extension
   is removed only when it holds nothing hidden. When the extension is kept, the
-  members the schema requires also keep their stored values, including the
-  items of a required collection, so the stored document stays valid. A
-  required member of an optional object inside the extension is kept only when
-  that object is kept for its own hidden data. For example, a profile that
-  excludes `schoolDistricts` from the Sample address extension keeps the
-  required `onBusRoute` when a write omits the extension. Until DMS-1742 is
-  fixed, that particular update fails earlier with HTTP 500, because Sample's
-  address items are keyed by descriptors.
+  members the schema requires keep their stored values, so the stored document
+  stays valid, and its visible collections are merged as though the request
+  sent them empty, except that a required collection keeps its items. A
+  visible item removed this way is deleted with everything stored under it,
+  including a collection the profile excludes inside the item (7.2), so such a
+  collection does not keep the extension. A required member of an optional
+  object inside the extension is kept only when that object is kept for its
+  own hidden data. For example, a profile that excludes `schoolDistricts` from
+  the Sample address extension keeps the required `onBusRoute` when a write
+  omits the extension. Until DMS-1742 is fixed, that particular update fails
+  earlier with HTTP 500, because Sample's address items are keyed by
+  descriptors.
 - An extension the `ExcludeOnly` parent does not list is included with all its
   members.
 - Under an `IncludeOnly` parent, only listed extensions are included, and

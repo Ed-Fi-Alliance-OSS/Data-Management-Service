@@ -41,6 +41,7 @@ public enum FixtureKey
     AuthorizationQuery,
     AuthoritativeDs52,
     AuthoritativeDs52Tpdm,
+    AuthoritativeDs52Sample,
     CursorPartitionContract,
     SchemaRestampSource,
     SchemaRestampTarget,

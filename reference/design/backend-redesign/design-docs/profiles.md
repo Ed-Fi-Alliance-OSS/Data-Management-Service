@@ -128,6 +128,7 @@ The relational redesign must preserve these behaviors:
   - hidden 1:1 scopes are not deleted because they are absent from the filtered request,
   - hidden extension data is preserved under the same rules as base data.
 - These rules apply recursively to nested collections, common types, and `_ext` sites.
+- Hidden data stays only as long as the row that holds it. Deleting an omitted visible collection item deletes everything stored under that item, including descendants the profile hides; a matched item keeps them.
 - Readable profiles preserve server-generated metadata fields, but the served `_etag` is composed
   for the representation after profile selection and includes that profile's `profileCode`.
   Profile-specific served validators do not create profile-specific write-concurrency state:
@@ -674,7 +675,7 @@ flowchart TD
     K -->|Yes| L[Insert new visible row]
     K -->|No| X
     H -->|No| M{Stored row is visible under the profile?}
-    M -->|Yes| N[Delete omitted visible row, unless a kept parent row's schema requires the collection]
+    M -->|Yes| N[Delete omitted visible row with everything under it, hidden descendants included, unless a kept parent row's schema requires the collection]
     M -->|No| O[Preserve hidden row]
 
     G -->|No| P{RequestScopeState.Visibility}
@@ -717,7 +718,7 @@ For non-collection scopes, hidden branches care about whether a physical stored 
 | Separate-table scope | `Hidden` | No stored row exists | No | `Preserve` absence; backend does not create or delete anything for that scope |
 | Separate-table scope | `Hidden` | Stored row exists | No | `Preserve` the existing scoped row unchanged |
 | Separate-table scope | `VisibleAbsent` | No visible stored scope exists | No | `Delete/Clear` is a no-op because there is no visible row to delete |
-| Separate-table scope | `VisibleAbsent` | Visible stored scope exists | No | `Delete` the existing scoped row. When the row holds a stored value of a hidden member (in a hidden-governed binding, or in a key-unification canonical column a hidden member supplies), or a collection under it holds a stored row the profile does not show, keep the row instead: clear its visible bindings, preserve its hidden ones, and merge child collections as though the request sent them empty, except that a member the schema requires of its parent object keeps its stored value, and a required child collection keeps its stored rows, when that parent object survives in the kept row: the scope itself always survives, and a nested object survives when it still holds hidden data or its own parent requires it and survives. The kept row then still reads back as a valid document |
+| Separate-table scope | `VisibleAbsent` | Visible stored scope exists | No | `Delete` the existing scoped row. When the row holds a stored value of a hidden member (in a hidden-governed binding, or in a key-unification canonical column a hidden member supplies), or a collection directly under it holds a stored row the profile does not show, keep the row instead: clear its visible bindings, preserve its hidden ones, and merge child collections as though the request sent them empty, except that a member the schema requires of its parent object keeps its stored value, and a required child collection keeps its stored rows, when that parent object survives in the kept row: the scope itself always survives, and a nested object survives when it still holds hidden data or its own parent requires it and survives. The kept row then still reads back as a valid document. Hidden rows under a visible child-collection item do not keep the row; they are deleted with that item (see the collection outcome table) |
 | Separate-table scope | `VisiblePresent` | No visible stored scope exists | Yes | `Insert` when `Creatable=true`; otherwise reject before DML |
 | Separate-table scope | `VisiblePresent` | Visible stored scope exists | No | `Update` the existing scoped row in place using hidden-member overlay |
 | Inlined scope | `Hidden` | No stored bindings currently materialized for that scope surface | No | `Preserve` the owning row unchanged for that scope surface |
@@ -742,7 +743,7 @@ For collection scopes, backend classifies each row candidate or stored row by co
 | --- | --- | --- |
 | Visible request item matches a visible stored row at the same `CollectionRowAddress` | No | `Update` the matched row in place; preserve hidden-member-governed bindings on that row |
 | Visible request item has no visible stored-row match at the same parent address | Yes | `Insert` when `VisibleRequestCollectionItem.Creatable=true`; otherwise reject before DML |
-| Visible stored row has no visible request item match | No | `Delete` the omitted visible row, unless the collection is one the schema requires under a separate-table row kept although the request omits its scope; then `Preserve` it |
+| Visible stored row has no visible request item match | No | `Delete` the omitted visible row with everything stored under it, including descendants the profile hides, unless the collection is one the schema requires under a separate-table row kept although the request omits its scope; then `Preserve` it |
 | Hidden stored row has no visible request item match | No | `Preserve` the hidden row unchanged |
 
 Additional collection-state clarifications:
@@ -760,7 +761,8 @@ The state machine above is normative:
 - Exactly one execution family applies to any addressed root/scope/item instance.
 - Exactly one outcome applies after visibility, current visible state, and creatability are evaluated.
 - `Creatable` is consulted only on the create branch; it is never used to block updates to already visible matched data.
-- Hidden data always takes the `Preserve` branch, never the `Delete/Clear` branch.
+- A hidden scope or collection row that the dispatcher reaches always takes the `Preserve` branch, never the `Delete/Clear` branch.
+- When a visible collection row takes the `Delete` branch, the dispatcher does not reach the rows stored under it: they are deleted with that row, hidden or not.
 - Whole-document no-op detection MUST replay this same dispatcher and its post-merge synthesis rules rather than inventing compare-only semantics.
 
 ## Hidden-Member Preservation Execution Model
@@ -920,7 +922,7 @@ Related redesign discussion:
 - hidden stored rows are persisted rows excluded from that scope instance by the writable profile,
 - backend matches visible stored rows to request candidates by compiled semantic identity,
 - matched rows keep their existing `CollectionItemId`,
-- hidden rows are never deleted or updated,
+- hidden rows are never deleted or updated on their own; a hidden row is deleted only with a visible ancestor row the request omits,
 - hidden columns on matched rows are preserved by applying the compiled-binding overlay model to the existing row identity,
 - a change to the semantic identity is treated as `delete old visible row + insert new visible row`, not as an in-place rename,
 - unmatched visible inserts require Core to have marked the scope/item creatable.
