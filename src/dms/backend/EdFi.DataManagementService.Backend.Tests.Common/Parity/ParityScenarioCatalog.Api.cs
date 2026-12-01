@@ -553,6 +553,11 @@ public static partial class ParityScenarioCatalog
             "It_updates_a_school_whose_visible_extension_lists_its_only_reference"
         ),
         ListedMembers(
+            "OmittedObjectKeptByListedCollection",
+            "PUT and a POST that updates, omitting an optional object whose ExcludeOnly rule lists a collection with stored items, keep the listed collection and the object's required title, and remove an object that holds nothing hidden, leaving a document that validates on readback.",
+            "It_keeps_the_required_title_when_an_update_omits_a_content_standard_with_listed_authors"
+        ),
+        ListedMembers(
             "ListedExtensionCreate",
             "A create through the profile does not write the listed extension.",
             "It_creates_a_school_without_the_listed_extension"

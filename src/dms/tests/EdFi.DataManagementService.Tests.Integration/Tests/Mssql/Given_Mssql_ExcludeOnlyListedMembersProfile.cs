@@ -79,6 +79,12 @@ public sealed class Given_Mssql_ExcludeOnlyListedMembersProfile : MssqlApiIntegr
         );
 
     [Test]
+    public Task It_keeps_the_required_title_when_an_update_omits_a_content_standard_with_listed_authors() =>
+        ExcludeOnlyListedMembersProfileScenario.It_keeps_the_required_title_when_an_update_omits_a_content_standard_with_listed_authors(
+            Harness
+        );
+
+    [Test]
     public Task It_creates_a_school_without_the_listed_extension() =>
         ExcludeOnlyListedMembersProfileScenario.It_creates_a_school_without_the_listed_extension(Harness);
 

@@ -63,6 +63,8 @@ internal static class ExcludeOnlyListedMembersProfileScenario
     private const string ExtensionObjectWritable =
         "application/vnd.ed-fi.school.excludeonly-extension-object.writable+json";
     private const string DataValidationFailedType = "urn:ed-fi:api:bad-request:data-validation-failed";
+    private const string ContentStandardExcludesAuthorsWritable =
+        "application/vnd.ed-fi.assessment.assessment-contentstandard-excludes-authors.writable+json";
     private const string IdentityReferenceWritable =
         "application/vnd.ed-fi.studentschoolassociation.excludeonly-identity-reference.writable+json";
 
@@ -858,6 +860,120 @@ internal static class ExcludeOnlyListedMembersProfileScenario
                 .Should()
                 .Be(5931003, $"{name}: the tpdm rule lists the reference: {stored}");
         }
+    }
+
+    public static async Task It_keeps_the_required_title_when_an_update_omits_a_content_standard_with_listed_authors(
+        ApiIntegrationHarness harness
+    )
+    {
+        await SeedDescriptorsAsync(harness);
+
+        foreach (HttpMethod method in new[] { HttpMethod.Put, HttpMethod.Post })
+        {
+            // The listed authors are excluded, so they are kept as stored, and contentStandard
+            // with them. contentStandard must then keep its required title.
+            string withAuthors = await CreateAsync(
+                harness,
+                AssessmentsEndpoint,
+                AssessmentWithContentStandard($"LISTED-AUTHORS-{method.Method}", withAuthors: true)
+            );
+            // Nothing the profile hides is stored under contentStandard, so it is removed whole.
+            string withoutAuthors = await CreateAsync(
+                harness,
+                AssessmentsEndpoint,
+                AssessmentWithContentStandard($"NO-AUTHORS-{method.Method}", withAuthors: false)
+            );
+
+            foreach (string location in new[] { withAuthors, withoutAuthors })
+            {
+                JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
+                JsonObject update = AssessmentWithContentStandard(
+                    stored["assessmentIdentifier"]!.GetValue<string>(),
+                    withAuthors: false
+                );
+                update.Remove("contentStandard");
+                update["assessmentTitle"] = "Updated";
+                string path = AssessmentsEndpoint;
+                HttpStatusCode expectedStatus = HttpStatusCode.OK;
+                if (method == HttpMethod.Put)
+                {
+                    update["id"] = location.Split('/')[^1];
+                    path = location;
+                    expectedStatus = HttpStatusCode.NoContent;
+                }
+
+                using HttpResponseMessage response = await SendAsync(
+                    harness,
+                    method,
+                    path,
+                    update,
+                    ContentStandardExcludesAuthorsWritable
+                );
+                response
+                    .StatusCode.Should()
+                    .Be(expectedStatus, $"{method}: {await response.Content.ReadAsStringAsync()}");
+            }
+
+            JsonObject keptAssessment = await GetAsync(harness, withAuthors, StandardJsonContentType);
+            keptAssessment["assessmentTitle"]!.GetValue<string>().Should().Be("Updated");
+            string? keptTitle = keptAssessment["contentStandard"]?["title"]?.GetValue<string>();
+            keptTitle
+                .Should()
+                .Be("Standard Title", $"{method}: contentStandard requires title: {keptAssessment}");
+            keptAssessment["contentStandard"]!["authors"]!
+                .AsArray()
+                .Select(author => author!["author"]!.GetValue<string>())
+                .Should()
+                .Equal(["Author One"], $"{method}: the rule lists authors");
+            keptAssessment["contentStandard"]!
+                .AsObject()
+                .ContainsKey("version")
+                .Should()
+                .BeFalse($"{method}: version is visible and optional: {keptAssessment}");
+
+            JsonObject clearedAssessment = await GetAsync(harness, withoutAuthors, StandardJsonContentType);
+            clearedAssessment
+                .ContainsKey("contentStandard")
+                .Should()
+                .BeFalse($"{method}: nothing hidden keeps contentStandard: {clearedAssessment}");
+
+            // The readback is a valid document: submitting it again without a profile succeeds.
+            keptAssessment.Remove("_etag");
+            keptAssessment.Remove("_lastModifiedDate");
+            using HttpResponseMessage resubmit = await SendAsync(
+                harness,
+                HttpMethod.Put,
+                withAuthors,
+                keptAssessment,
+                StandardJsonContentType
+            );
+            resubmit
+                .StatusCode.Should()
+                .Be(HttpStatusCode.NoContent, $"{method}: {await resubmit.Content.ReadAsStringAsync()}");
+        }
+    }
+
+    private static JsonObject AssessmentWithContentStandard(string assessmentIdentifier, bool withAuthors)
+    {
+        var contentStandard = new JsonObject { ["title"] = "Standard Title", ["version"] = "1.0" };
+        if (withAuthors)
+        {
+            contentStandard["authors"] = new JsonArray(new JsonObject { ["author"] = "Author One" });
+        }
+
+        return new()
+        {
+            ["assessmentIdentifier"] = assessmentIdentifier,
+            ["namespace"] = "uri://ed-fi.org/Assessment",
+            ["assessmentTitle"] = "Original",
+            ["academicSubjects"] = new JsonArray(
+                new JsonObject
+                {
+                    ["academicSubjectDescriptor"] = Descriptor("AcademicSubjectDescriptor", "Mathematics"),
+                }
+            ),
+            ["contentStandard"] = contentStandard,
+        };
     }
 
     public static async Task It_creates_a_school_without_the_listed_extension(ApiIntegrationHarness harness)

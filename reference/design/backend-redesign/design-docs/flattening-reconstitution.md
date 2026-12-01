@@ -605,7 +605,7 @@ Within a single transaction:
 3. For each non-root 1:1 scope:
    - `InsertSql` when the scope is visible and present, the row is newly present, and Core marked the scope creatable
    - `UpdateSql` when the scope is visible and present and the scope already exists; build the final row by overlaying visible request/resolved values onto the stored row using compiled bindings plus `HiddenMemberPaths`
-   - `DeleteByParentSql` when the scope is visible and absent
+   - `DeleteByParentSql` when the scope is visible and absent and nothing hidden is stored under the row; when hidden data is stored under it, `UpdateSql` keeps the row instead and clears its visible bindings, except that a member the schema requires of an object surviving in the kept row keeps its stored value and a required child collection keeps its rows (see the separate-table `VisibleAbsent` outcome in [profiles.md](profiles.md))
    - when the scope is inlined into the parent/root row and is visible and absent, clear only the visible compiled bindings for that scope and preserve bindings governed by `HiddenMemberPaths`
    - preserve the scoped row or inlined stored values when the scope is hidden
 4. For each collection scope (depth-first, parent before child descendants):

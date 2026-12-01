@@ -1264,9 +1264,15 @@ public abstract class ProfileSeparateScopeHiddenDataRetentionTests
     /// column, and holds a hiddenScalar the profile hides. memberA is the canonical value's only
     /// stored source. The request omits the extension.
     /// </summary>
-    [TestFixture]
-    public class Given_A_Required_Key_Unified_Member_That_Is_The_Only_Source_Of_Its_Canonical_Value
-        : ProfileSeparateScopeHiddenDataRetentionTests
+    /// <remarks>
+    /// With a non-nullable canonical column, deciding on the cleared row through the resolver
+    /// would trip its non-nullable guardrail before the stored value was kept.
+    /// </remarks>
+    [TestFixture(true)]
+    [TestFixture(false)]
+    public class Given_A_Required_Key_Unified_Member_That_Is_The_Only_Source_Of_Its_Canonical_Value(
+        bool canonicalIsNullable
+    ) : ProfileSeparateScopeHiddenDataRetentionTests
     {
         private TableWritePlan _extensionPlan = null!;
         private int _canonicalIndex;
@@ -1276,13 +1282,16 @@ public abstract class ProfileSeparateScopeHiddenDataRetentionTests
         public void Setup()
         {
             var (keyUnifiedPlan, canonicalIndex, presenceIndices) =
-                BuildRootPlusRootExtensionPlanWithKeyUnification([
-                    new KeyUnificationMemberSpec(
-                        "$.memberA",
-                        KeyUnificationMemberSourceKind.Scalar,
-                        PresenceSynthetic: true
-                    ),
-                ]);
+                BuildRootPlusRootExtensionPlanWithKeyUnification(
+                    [
+                        new KeyUnificationMemberSpec(
+                            "$.memberA",
+                            KeyUnificationMemberSourceKind.Scalar,
+                            PresenceSynthetic: true
+                        ),
+                    ],
+                    canonicalIsNullable: canonicalIsNullable
+                );
             _canonicalIndex = canonicalIndex;
             _presenceIndex = presenceIndices["$.memberA"];
 
@@ -1365,5 +1374,381 @@ public abstract class ProfileSeparateScopeHiddenDataRetentionTests
             merged[_presenceIndex].Should().Be(true);
             merged[^1].Should().Be("Hidden");
         }
+    }
+
+    /// <summary>
+    /// The extension holds an optional detail object that requires label. Its detail.code is a
+    /// key-unified member the profile hides, stored, so its value lives only in the shared
+    /// canonical column. The request omits the extension.
+    /// </summary>
+    [TestFixture]
+    public class Given_An_Optional_Object_Kept_Only_By_A_Hidden_Key_Unified_Member
+        : ProfileSeparateScopeHiddenDataRetentionTests
+    {
+        private TableWritePlan _extensionPlan = null!;
+        private int _canonicalIndex;
+        private int _presenceIndex;
+
+        [SetUp]
+        public void Setup()
+        {
+            var (keyUnifiedPlan, canonicalIndex, presenceIndices) =
+                BuildRootPlusRootExtensionPlanWithKeyUnification([
+                    new KeyUnificationMemberSpec(
+                        "$.detail.code",
+                        KeyUnificationMemberSourceKind.Scalar,
+                        PresenceSynthetic: true
+                    ),
+                ]);
+            _canonicalIndex = canonicalIndex;
+            _presenceIndex = presenceIndices["$.detail.code"];
+
+            // Bindings: DocumentId, canonical, detail.code presence, detail.code value. Drop the
+            // member value binding, which production does not bind, and append detail.label.
+            var doubleExtensionPlan = keyUnifiedPlan.TablePlansInDependencyOrder[1];
+            var labelColumn = new DbColumnModel(
+                ColumnName: new DbColumnName("DetailLabel"),
+                Kind: ColumnKind.Scalar,
+                ScalarType: new RelationalScalarType(ScalarKind.String, 30),
+                IsNullable: true,
+                SourceJsonPath: null,
+                TargetResource: null
+            );
+            _extensionPlan = doubleExtensionPlan with
+            {
+                TableModel = doubleExtensionPlan.TableModel with
+                {
+                    Columns = [.. doubleExtensionPlan.TableModel.Columns, labelColumn],
+                },
+                ColumnBindings =
+                [
+                    .. doubleExtensionPlan.ColumnBindings.Where(binding =>
+                        binding.Source is not WriteValueSource.Scalar
+                    ),
+                    new WriteColumnBinding(
+                        labelColumn,
+                        new WriteValueSource.Scalar(
+                            new JsonPathExpression("$.detail.label", []),
+                            new RelationalScalarType(ScalarKind.String, 30)
+                        ),
+                        "DetailLabel"
+                    ),
+                ],
+            };
+            var plan = new ResourceWritePlan(
+                keyUnifiedPlan.Model,
+                [keyUnifiedPlan.TablePlansInDependencyOrder[0], _extensionPlan]
+            );
+
+            var body = new JsonObject { ["firstName"] = "Ada" };
+            var request = CreateRequest(
+                body,
+                true,
+                RequestVisiblePresentScope("$"),
+                RequestVisibleAbsentScope(ExtensionScope, creatable: false)
+            );
+            var context = CreateContext(
+                request,
+                new JsonObject(),
+                StoredVisiblePresentScope("$"),
+                StoredVisiblePresentScope(ExtensionScope, "detail.code")
+            );
+
+            // Columns: DocumentId, canonical, detail.code alias, detail.code presence, DetailLabel.
+            var currentState = BuildCurrentStateWithRootAndExtensionRow(
+                plan,
+                rootRowValues: ["Ada"],
+                extensionRowValues: [DocumentId, 7, 7, true, "Label"]
+            );
+
+            // detail itself is optional, so only the member it requires is listed.
+            Synthesize(
+                plan,
+                body,
+                FlattenedWithoutExtension(plan),
+                currentState,
+                request,
+                context,
+                requiredExtensionMemberPaths: ["detail.label"]
+            );
+        }
+
+        [Test]
+        public void It_keeps_the_extension_row_with_the_hidden_member_and_the_required_label()
+        {
+            var extension = TableState(_extensionPlan);
+            extension.MergedRows.Should().ContainSingle("the hidden detail.code is stored");
+            var merged = RowValues(extension.MergedRows[0]);
+            merged[_canonicalIndex].Should().Be(7);
+            merged[_presenceIndex].Should().Be(true);
+            merged[^1].Should().Be("Label", "the hidden detail.code keeps detail, which requires label");
+        }
+    }
+
+    /// <summary>
+    /// Returns the key-unification double's extension plan shaped like a compiled plan: the
+    /// member value bindings, which production does not bind, are dropped, and one scalar binding
+    /// is appended at the end so the other binding indices are unchanged.
+    /// </summary>
+    private protected static TableWritePlan CompiledShapeWithScalar(
+        TableWritePlan doubleExtensionPlan,
+        string columnName,
+        string scopeRelativePath
+    )
+    {
+        var column = new DbColumnModel(
+            ColumnName: new DbColumnName(columnName),
+            Kind: ColumnKind.Scalar,
+            ScalarType: new RelationalScalarType(ScalarKind.String, 30),
+            IsNullable: true,
+            SourceJsonPath: null,
+            TargetResource: null
+        );
+        return doubleExtensionPlan with
+        {
+            TableModel = doubleExtensionPlan.TableModel with
+            {
+                Columns = [.. doubleExtensionPlan.TableModel.Columns, column],
+            },
+            ColumnBindings =
+            [
+                .. doubleExtensionPlan.ColumnBindings.Where(binding =>
+                    binding.Source is not WriteValueSource.Scalar
+                ),
+                new WriteColumnBinding(
+                    column,
+                    new WriteValueSource.Scalar(
+                        new JsonPathExpression(scopeRelativePath, []),
+                        new RelationalScalarType(ScalarKind.String, 30)
+                    ),
+                    columnName
+                ),
+            ],
+        };
+    }
+
+    /// <summary>
+    /// The profile has its own rule for the extension's detail object, so detail has its own
+    /// scope states. detail.code is a key-unified member, required, with a non-nullable canonical
+    /// column; hiddenScalar is hidden and stored. The request omits the extension.
+    /// </summary>
+    [TestFixture]
+    public class Given_A_Required_Key_Unified_Member_Under_An_Object_With_Its_Own_Scope
+        : ProfileSeparateScopeHiddenDataRetentionTests
+    {
+        private TableWritePlan _extensionPlan = null!;
+        private int _canonicalIndex;
+
+        [SetUp]
+        public void Setup()
+        {
+            var (keyUnifiedPlan, canonicalIndex, _) = BuildRootPlusRootExtensionPlanWithKeyUnification(
+                [
+                    new KeyUnificationMemberSpec(
+                        "$.detail.code",
+                        KeyUnificationMemberSourceKind.Scalar,
+                        PresenceSynthetic: false
+                    ),
+                ],
+                canonicalIsNullable: false
+            );
+            _canonicalIndex = canonicalIndex;
+            _extensionPlan = CompiledShapeWithScalar(
+                keyUnifiedPlan.TablePlansInDependencyOrder[1],
+                "HiddenScalar",
+                "$.hiddenScalar"
+            );
+            var plan = new ResourceWritePlan(
+                keyUnifiedPlan.Model,
+                [keyUnifiedPlan.TablePlansInDependencyOrder[0], _extensionPlan]
+            );
+
+            var body = new JsonObject { ["firstName"] = "Ada" };
+            var request = CreateRequest(
+                body,
+                true,
+                RequestVisiblePresentScope("$"),
+                RequestVisibleAbsentScope(ExtensionScope, creatable: false),
+                RequestVisibleAbsentScope($"{ExtensionScope}.detail", creatable: false)
+            );
+            var context = CreateContext(
+                request,
+                new JsonObject(),
+                StoredVisiblePresentScope("$"),
+                StoredVisiblePresentScope(ExtensionScope, "hiddenScalar"),
+                StoredVisiblePresentScope($"{ExtensionScope}.detail")
+            );
+
+            // Columns: DocumentId, canonical, detail.code alias, HiddenScalar.
+            var currentState = BuildCurrentStateWithRootAndExtensionRow(
+                plan,
+                rootRowValues: ["Ada"],
+                extensionRowValues: [DocumentId, 7, 7, "Hidden"]
+            );
+
+            Synthesize(
+                plan,
+                body,
+                FlattenedWithoutExtension(plan),
+                currentState,
+                request,
+                context,
+                requiredExtensionMemberPaths: ["detail", "detail.code"]
+            );
+        }
+
+        [Test]
+        public void It_keeps_the_canonical_value_of_the_required_member()
+        {
+            var merged = RowValues(TableState(_extensionPlan).MergedRows.Single());
+            merged[_canonicalIndex].Should().Be(7);
+            merged[^1].Should().Be("Hidden");
+        }
+    }
+
+    /// <summary>
+    /// The profile has its own rule for the extension's detail object, and that rule hides the
+    /// key-unified detail.code, which is stored. detail requires label. The request omits the
+    /// extension.
+    /// </summary>
+    [TestFixture]
+    public class Given_A_Hidden_Key_Unified_Member_Governed_By_The_Scope_Of_Its_Object
+        : ProfileSeparateScopeHiddenDataRetentionTests
+    {
+        private TableWritePlan _extensionPlan = null!;
+        private int _canonicalIndex;
+
+        [SetUp]
+        public void Setup()
+        {
+            var (keyUnifiedPlan, canonicalIndex, _) = BuildRootPlusRootExtensionPlanWithKeyUnification([
+                new KeyUnificationMemberSpec(
+                    "$.detail.code",
+                    KeyUnificationMemberSourceKind.Scalar,
+                    PresenceSynthetic: true
+                ),
+            ]);
+            _canonicalIndex = canonicalIndex;
+            _extensionPlan = CompiledShapeWithScalar(
+                keyUnifiedPlan.TablePlansInDependencyOrder[1],
+                "DetailLabel",
+                "$.detail.label"
+            );
+            var plan = new ResourceWritePlan(
+                keyUnifiedPlan.Model,
+                [keyUnifiedPlan.TablePlansInDependencyOrder[0], _extensionPlan]
+            );
+
+            var body = new JsonObject { ["firstName"] = "Ada" };
+            var request = CreateRequest(
+                body,
+                true,
+                RequestVisiblePresentScope("$"),
+                RequestVisibleAbsentScope(ExtensionScope, creatable: false),
+                RequestVisibleAbsentScope($"{ExtensionScope}.detail", creatable: false)
+            );
+            var context = CreateContext(
+                request,
+                new JsonObject(),
+                StoredVisiblePresentScope("$"),
+                StoredVisiblePresentScope(ExtensionScope),
+                StoredVisiblePresentScope($"{ExtensionScope}.detail", "code")
+            );
+
+            // Columns: DocumentId, canonical, detail.code alias, detail.code presence, DetailLabel.
+            var currentState = BuildCurrentStateWithRootAndExtensionRow(
+                plan,
+                rootRowValues: ["Ada"],
+                extensionRowValues: [DocumentId, 7, 7, true, "Label"]
+            );
+
+            Synthesize(
+                plan,
+                body,
+                FlattenedWithoutExtension(plan),
+                currentState,
+                request,
+                context,
+                requiredExtensionMemberPaths: ["detail.label"]
+            );
+        }
+
+        [Test]
+        public void It_keeps_the_hidden_member_and_the_required_label()
+        {
+            var merged = RowValues(TableState(_extensionPlan).MergedRows.Single());
+            merged[_canonicalIndex].Should().Be(7);
+            merged[^1].Should().Be("Label");
+        }
+    }
+
+    /// <summary>
+    /// The extension unifies a required memberA into a non-nullable canonical column and holds a
+    /// visible scalar. Nothing the profile hides is stored, and the request omits the extension.
+    /// </summary>
+    [TestFixture]
+    public class Given_A_Non_Nullable_Canonical_And_Nothing_Hidden_Under_An_Omitted_Extension
+        : ProfileSeparateScopeHiddenDataRetentionTests
+    {
+        private TableWritePlan _extensionPlan = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            var (keyUnifiedPlan, _, _) = BuildRootPlusRootExtensionPlanWithKeyUnification(
+                [
+                    new KeyUnificationMemberSpec(
+                        "$.memberA",
+                        KeyUnificationMemberSourceKind.Scalar,
+                        PresenceSynthetic: false
+                    ),
+                ],
+                canonicalIsNullable: false
+            );
+            _extensionPlan = CompiledShapeWithScalar(
+                keyUnifiedPlan.TablePlansInDependencyOrder[1],
+                "VisibleScalar",
+                "$.visibleScalar"
+            );
+            var plan = new ResourceWritePlan(
+                keyUnifiedPlan.Model,
+                [keyUnifiedPlan.TablePlansInDependencyOrder[0], _extensionPlan]
+            );
+
+            var body = new JsonObject { ["firstName"] = "Ada" };
+            var request = CreateRequest(
+                body,
+                true,
+                RequestVisiblePresentScope("$"),
+                RequestVisibleAbsentScope(ExtensionScope, creatable: false)
+            );
+            var context = CreateContext(
+                request,
+                new JsonObject(),
+                StoredVisiblePresentScope("$"),
+                StoredVisiblePresentScope(ExtensionScope)
+            );
+
+            // Columns: DocumentId, canonical, memberA alias, VisibleScalar.
+            var currentState = BuildCurrentStateWithRootAndExtensionRow(
+                plan,
+                rootRowValues: ["Ada"],
+                extensionRowValues: [DocumentId, 7, 7, "Visible"]
+            );
+
+            Synthesize(
+                plan,
+                body,
+                FlattenedWithoutExtension(plan),
+                currentState,
+                request,
+                context,
+                requiredExtensionMemberPaths: ["memberA"]
+            );
+        }
+
+        [Test]
+        public void It_deletes_the_extension_row() =>
+            TableState(_extensionPlan).MergedRows.Should().BeEmpty("nothing hidden is stored under it");
     }
 }
