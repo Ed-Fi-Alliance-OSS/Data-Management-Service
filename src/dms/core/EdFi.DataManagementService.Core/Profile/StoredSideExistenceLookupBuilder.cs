@@ -286,6 +286,7 @@ public static class StoredSideExistenceLookupBuilder
                 addressEngine,
                 scopesByJsonScope,
                 classifiedScopes,
+                walkedScopes,
                 []
             );
         }
@@ -427,6 +428,7 @@ public static class StoredSideExistenceLookupBuilder
                 addressEngine,
                 scopesByJsonScope,
                 classifiedScopes,
+                walkedScopes,
                 itemHandledChildScopes
             );
         }
@@ -503,6 +505,7 @@ public static class StoredSideExistenceLookupBuilder
         AddressDerivationEngine addressEngine,
         IReadOnlyDictionary<string, CompiledScopeDescriptor> scopesByJsonScope,
         List<StoredScopeState> classifiedScopes,
+        HashSet<string> walkedScopes,
         HashSet<string> handledChildScopes
     )
     {
@@ -526,6 +529,7 @@ public static class StoredSideExistenceLookupBuilder
             );
 
             classifiedScopes.Add(new StoredScopeState(address, visibility, hiddenPaths));
+            walkedScopes.Add(childScope);
 
             // Recursively emit for this absent scope's own children
             EmitAbsentChildScopeStates(
@@ -535,6 +539,7 @@ public static class StoredSideExistenceLookupBuilder
                 addressEngine,
                 scopesByJsonScope,
                 classifiedScopes,
+                walkedScopes,
                 []
             );
         }

@@ -3,7 +3,7 @@
 **Status:** Accepted — implemented in the relational backend; the three design docs
 (`update-tracking.md`, `transactions-and-concurrency.md`, `flattening-reconstitution.md`) have been
 updated to match. \
-**Date:** 2026-06-30 (accepted 2026-07-03; last amended 2026-09-30) \
+**Date:** 2026-06-30 (accepted 2026-07-03; last amended 2026-11-30) \
 **Deciders:** Development team (signed off 2026-07-08). \
 **Author:** Stephen Fuqua, with analysis assistance from Claude Opus 4.8 and Claude Opus 5.5 (Claude Code).
 The 2026-07-10 amendment was authored by Brad Banister, with implementation assistance from Codex.

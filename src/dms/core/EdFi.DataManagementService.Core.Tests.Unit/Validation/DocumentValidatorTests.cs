@@ -163,14 +163,15 @@ public class DocumentValidatorTests
     private static RequestInfo CreateProfiledRequestInfo(
         string body,
         ContentTypeDefinition? writeContentType,
-        RequestMethod method = RequestMethod.POST
+        RequestMethod method = RequestMethod.POST,
+        string schema = ProfiledSchoolSchema
     )
     {
         var apiSchema = new ApiSchemaBuilder()
             .WithStartProject()
             .WithStartResource("School")
             .WithIdentityJsonPaths(["$.schoolId", "$.localEducationAgencyReference.localEducationAgencyId"])
-            .WithJsonSchemaForInsert(JsonSchema.FromText(ProfiledSchoolSchema))
+            .WithJsonSchemaForInsert(JsonSchema.FromText(schema))
             .WithEndResource()
             .WithEndProject()
             .ToApiSchemaDocuments();
@@ -589,6 +590,107 @@ public class DocumentValidatorTests
             body.Select(member => member.Key)
                 .Should()
                 .BeEquivalentTo("schoolId", "nameOfInstitution", "localEducationAgencyReference");
+        }
+    }
+
+    [TestFixture]
+    public class Given_Excluded_Members_Whose_Schema_Omits_Their_Type
+    {
+        private const string UntypedSchema = """
+            {
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "additionalProperties": false,
+                "type": "object",
+                "properties": {
+                    "schoolId": { "type": "integer" },
+                    "contentStandard": {
+                        "additionalProperties": false,
+                        "properties": { "title": { "type": "string", "maxLength": 75 } },
+                        "required": ["title"]
+                    },
+                    "gradeLevels": {
+                        "items": {
+                            "additionalProperties": false,
+                            "properties": { "gradeLevelDescriptor": { "type": "string" } },
+                            "required": ["gradeLevelDescriptor"]
+                        },
+                        "minItems": 1
+                    }
+                },
+                "required": ["schoolId", "contentStandard", "gradeLevels"]
+            }
+            """;
+
+        private static ContentTypeDefinition ExcludeOnlyListingBoth() =>
+            new(
+                MemberSelection: MemberSelection.ExcludeOnly,
+                Properties: [],
+                Objects: [IncludeAllObject("contentStandard")],
+                Collections:
+                [
+                    new CollectionRule(
+                        Name: "gradeLevels",
+                        MemberSelection: MemberSelection.IncludeAll,
+                        LogicalSchema: null,
+                        Properties: null,
+                        NestedObjects: null,
+                        NestedCollections: null,
+                        Extensions: null,
+                        ItemFilter: null
+                    ),
+                ],
+                Extensions: []
+            );
+
+        private Dictionary<string, string[]> _omittedErrors = null!;
+        private Dictionary<string, string[]> _invalidErrors = null!;
+        private RequestInfo _invalidRequest = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            var validator = new DocumentValidator(new CompiledSchemaCache());
+
+            (_, _omittedErrors) = validator.Validate(
+                CreateProfiledRequestInfo(
+                    """{ "schoolId": 1 }""",
+                    ExcludeOnlyListingBoth(),
+                    RequestMethod.POST,
+                    UntypedSchema
+                )
+            );
+
+            _invalidRequest = CreateProfiledRequestInfo(
+                $$"""
+                {
+                    "schoolId": 1,
+                    "contentStandard": { "title": "{{new string('T', 76)}}" },
+                    "gradeLevels": [{ "gradeLevelDescriptor": 9 }]
+                }
+                """,
+                ExcludeOnlyListingBoth(),
+                RequestMethod.POST,
+                UntypedSchema
+            );
+            (_, _invalidErrors) = validator.Validate(_invalidRequest);
+        }
+
+        [Test]
+        public void It_accepts_omitting_the_required_listed_members()
+        {
+            _omittedErrors.Should().BeEmpty();
+        }
+
+        [Test]
+        public void It_does_not_validate_the_submitted_listed_members()
+        {
+            _invalidErrors.Should().BeEmpty();
+        }
+
+        [Test]
+        public void It_removes_the_submitted_listed_members_from_the_request_body()
+        {
+            _invalidRequest.ParsedBody.AsObject().Select(member => member.Key).Should().Equal("schoolId");
         }
     }
 

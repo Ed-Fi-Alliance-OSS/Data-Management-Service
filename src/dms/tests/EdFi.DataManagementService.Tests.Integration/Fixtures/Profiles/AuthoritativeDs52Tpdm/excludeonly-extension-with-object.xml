@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    An ExcludeOnly rule that lists an extension declaring a rule for its own object. The listed
+    extension is excluded in full, object included, so updates keep it as stored.
+-->
+<Profile name="ExcludeOnly-Extension-With-Object">
+    <Resource name="School">
+        <WriteContentType memberSelection="ExcludeOnly">
+            <Extension name="tpdm" memberSelection="IncludeAll">
+                <Object name="postSecondaryInstitutionReference" memberSelection="IncludeAll" />
+            </Extension>
+        </WriteContentType>
+    </Resource>
+</Profile>

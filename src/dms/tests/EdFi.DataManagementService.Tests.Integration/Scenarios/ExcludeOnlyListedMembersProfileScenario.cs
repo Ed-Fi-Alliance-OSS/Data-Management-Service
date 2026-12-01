@@ -58,6 +58,8 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         "application/vnd.ed-fi.graduationplan.requiredassessment-excludes-assessmentreference-property.writable+json";
     private const string AssessmentReferenceIncludedWritable =
         "application/vnd.ed-fi.graduationplan.requiredassessment-includes-assessmentreference.writable+json";
+    private const string ExtensionWithObjectWritable =
+        "application/vnd.ed-fi.school.excludeonly-extension-with-object.writable+json";
     private const string ExtensionObjectWritable =
         "application/vnd.ed-fi.school.excludeonly-extension-object.writable+json";
     private const string DataValidationFailedType = "urn:ed-fi:api:bad-request:data-validation-failed";
@@ -692,12 +694,25 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         JsonObject read = await GetAsync(harness, location, SchoolExtensionReadable);
         read.ContainsKey("_ext").Should().BeFalse("the read rule lists the only extension: " + read);
 
-        // The omitted _ext and the unresolvable reference both stay out of the write.
-        foreach (JsonObject? ext in new[] { null, TpdmExtension(999999999) })
+        // The omitted _ext and the unresolvable reference both stay out of the write, also when the
+        // listed extension declares a rule for its object.
+        foreach (
+            (string contentType, JsonObject? ext, string name) in new[]
+            {
+                (SchoolExtensionWritable, (JsonObject?)null, "Changed Without Ext"),
+                (SchoolExtensionWritable, TpdmExtension(999999999), "Changed With Unknown Ref"),
+                (ExtensionWithObjectWritable, null, "Changed Without Ext Object Rule"),
+                (
+                    ExtensionWithObjectWritable,
+                    TpdmExtension(999999999),
+                    "Changed With Unknown Ref Object Rule"
+                ),
+            }
+        )
         {
             JsonObject put = SchoolWithCollections(593105);
             put["id"] = location.Split('/')[^1];
-            put["nameOfInstitution"] = ext is null ? "Changed Without Ext" : "Changed With Unknown Ref";
+            put["nameOfInstitution"] = name;
             if (ext is not null)
             {
                 put["_ext"] = ext;
@@ -708,7 +723,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
                 HttpMethod.Put,
                 location,
                 put,
-                SchoolExtensionWritable
+                contentType
             );
             putResponse
                 .StatusCode.Should()
@@ -737,11 +752,24 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         school["_ext"] = TpdmExtension(5931002);
         string location = await CreateAsync(harness, SchoolsEndpoint, school);
 
-        // The omitted _ext and the unresolvable reference both stay out of the write.
-        foreach (JsonObject? ext in new[] { null, TpdmExtension(999999999) })
+        // The omitted _ext and the unresolvable reference both stay out of the write, also when the
+        // listed extension declares a rule for its object.
+        foreach (
+            (string contentType, JsonObject? ext, string name) in new[]
+            {
+                (SchoolExtensionWritable, (JsonObject?)null, "Posted Without Ext"),
+                (SchoolExtensionWritable, TpdmExtension(999999999), "Posted With Unknown Ref"),
+                (ExtensionWithObjectWritable, null, "Posted Without Ext Object Rule"),
+                (
+                    ExtensionWithObjectWritable,
+                    TpdmExtension(999999999),
+                    "Posted With Unknown Ref Object Rule"
+                ),
+            }
+        )
         {
             JsonObject update = SchoolWithCollections(593228);
-            update["nameOfInstitution"] = ext is null ? "Posted Without Ext" : "Posted With Unknown Ref";
+            update["nameOfInstitution"] = name;
             if (ext is not null)
             {
                 update["_ext"] = ext;
@@ -752,7 +780,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
                 HttpMethod.Post,
                 SchoolsEndpoint,
                 update,
-                SchoolExtensionWritable
+                contentType
             );
             updateResponse
                 .StatusCode.Should()

@@ -328,11 +328,12 @@ variantKey = schemaEpoch "." format "." profileCode "." linkFlag "." contentCodi
    when a release changes what a profile leaves out of a response under an unchanged definition; it
    covers changes to the server's projection logic only. Editing a profile's definition in the
    Configuration Service under the same name changes neither `profileCode` nor `schemaEpoch`, so a tag
-   served before the edit still matches. This hashes only the tiny, static profile-name descriptor, so
-   it upholds the no-representation-hash rule; it is deterministic and stable across processes and
-   engines, and needs no profile catalog to enumerate. (See
-   the ContentVersion ADR's 2026-07-08 `profileCode`-hash amendment; the earlier "compile-time index"
-   form was never implemented because a `MappingSet` exposes no enumerable profile catalog.)
+   served before the edit still matches. This hashes only the profile name and the revision number,
+   never the representation, so it upholds the no-representation-hash rule; it is deterministic and
+   stable across processes and engines, and needs no profile catalog to enumerate. (See the
+   ContentVersion ADR's 2026-07-08 `profileCode`-hash and 2026-11-30 projection-revision amendments;
+   the earlier "compile-time index" form was never implemented because a `MappingSet` exposes no
+   enumerable profile catalog.)
 4. **`linkFlag`** — `l` when `DataManagement:ResourceLinks:Enabled` is true, `n` when false.
 5. **`contentCoding`** — a stable code for the selected HTTP response content coding: `i` =
    identity, `b` = Brotli (`br`), and `g` = gzip. Selection comes from the registered ASP.NET Core
