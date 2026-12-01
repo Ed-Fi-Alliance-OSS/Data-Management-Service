@@ -1,12 +1,11 @@
 # Kafka startup and persistence
 
-The shipped digest-pinned Kafka 4.3.2 broker uses a single-node, combined
+The shipped digest-pinned Kafka 4.4.0 broker uses a single-node, combined
 broker/controller KRaft deployment in
 [kafka-broker.compose.yml](../eng/docker-compose/kafka-broker.compose.yml) and its
 [CDC overlay](../eng/docker-compose/kafka-cdc.compose.yml). Qualification covers
 fresh startup and current-image recreation with retained storage for PostgreSQL
-and SQL Server connectors. The image security disposition is separate:
-[Kafka image security assessment](KAFKA-IMAGE-SECURITY.md).
+and SQL Server connectors. The [Kafka image security assessment](KAFKA-IMAGE-SECURITY.md) records the scan of the previous 4.3.2 image.
 
 ## Retained managed deployments
 
@@ -40,7 +39,7 @@ and [state preservation](../reference/cdc-documentation/operations-runbook.md#pr
   the shared worker. Establish verified connector shutdown before stopping the
   broker. Maintain writer exclusion until fresh readiness succeeds.
 
-Fresh storage uses `metadata.version=4.3-IV0`. Persistence tests check that it
+Fresh storage uses `metadata.version=4.4-IV2`. Persistence tests check that it
 survives broker recreation using `kafka-features.sh --bootstrap-server <broker>
 describe`. These tests do not change feature levels or qualify binary upgrades,
 downgrades, multi-node deployments or restoring CDC state from backups.
