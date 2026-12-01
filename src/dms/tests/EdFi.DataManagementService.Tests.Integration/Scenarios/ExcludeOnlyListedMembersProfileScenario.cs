@@ -798,6 +798,67 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         }
     }
 
+    public static async Task It_updates_a_school_whose_visible_extension_lists_its_only_reference(
+        ApiIntegrationHarness harness
+    )
+    {
+        await SeedDescriptorsAsync(harness);
+        await CreateAsync(harness, PostSecondaryInstitutionsEndpoint, PostSecondaryInstitution(5931003));
+
+        JsonObject school = SchoolWithCollections(593229);
+        school["_ext"] = TpdmExtension(5931003);
+        string location = await CreateAsync(harness, SchoolsEndpoint, school);
+        string id = location.Split('/')[^1];
+
+        // tpdm stays visible and its rule lists postSecondaryInstitutionReference, the only member
+        // tpdm has. Sending the reference leaves an empty tpdm object; omitting _ext leaves tpdm
+        // absent. Either way the stored reference is kept.
+        foreach (
+            (HttpMethod method, string path, JsonObject? ext, string name) in new[]
+            {
+                (HttpMethod.Put, location, TpdmExtension(999999999), "Put With Ext"),
+                (HttpMethod.Put, location, (JsonObject?)null, "Put Without Ext"),
+                (HttpMethod.Post, SchoolsEndpoint, TpdmExtension(999999999), "Posted With Ext"),
+                (HttpMethod.Post, SchoolsEndpoint, null, "Posted Without Ext"),
+            }
+        )
+        {
+            JsonObject update = SchoolWithCollections(593229);
+            if (method == HttpMethod.Put)
+            {
+                update["id"] = id;
+            }
+            update["nameOfInstitution"] = name;
+            if (ext is not null)
+            {
+                update["_ext"] = ext;
+            }
+
+            using HttpResponseMessage response = await SendAsync(
+                harness,
+                method,
+                path,
+                update,
+                ExtensionObjectWritable
+            );
+            response
+                .StatusCode.Should()
+                .Be(
+                    method == HttpMethod.Put ? HttpStatusCode.NoContent : HttpStatusCode.OK,
+                    $"{name}: {await response.Content.ReadAsStringAsync()}"
+                );
+
+            JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
+            stored["nameOfInstitution"]!.GetValue<string>().Should().Be(name);
+            stored["_ext"]
+                ?["tpdm"]?["postSecondaryInstitutionReference"]?[
+                    "postSecondaryInstitutionId"
+                ]?.GetValue<long>()
+                .Should()
+                .Be(5931003, $"{name}: the tpdm rule lists the reference: {stored}");
+        }
+    }
+
     public static async Task It_creates_a_school_without_the_listed_extension(ApiIntegrationHarness harness)
     {
         await SeedDescriptorsAsync(harness);

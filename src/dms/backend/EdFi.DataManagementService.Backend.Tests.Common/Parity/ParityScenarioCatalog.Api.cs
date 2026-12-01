@@ -548,6 +548,11 @@ public static partial class ParityScenarioCatalog
             "It_accepts_an_update_by_post_and_keeps_the_listed_extension"
         ),
         ListedMembers(
+            "VisibleExtensionListingItsOnlyReference",
+            "PUT and a POST that updates keep a visible extension's listed reference, its only member, whether the request sends or omits it, while a visible field changes.",
+            "It_updates_a_school_whose_visible_extension_lists_its_only_reference"
+        ),
+        ListedMembers(
             "ListedExtensionCreate",
             "A create through the profile does not write the listed extension.",
             "It_creates_a_school_without_the_listed_extension"

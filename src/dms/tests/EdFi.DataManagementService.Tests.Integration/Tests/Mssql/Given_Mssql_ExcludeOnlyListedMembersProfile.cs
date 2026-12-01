@@ -73,6 +73,12 @@ public sealed class Given_Mssql_ExcludeOnlyListedMembersProfile : MssqlApiIntegr
         );
 
     [Test]
+    public Task It_updates_a_school_whose_visible_extension_lists_its_only_reference() =>
+        ExcludeOnlyListedMembersProfileScenario.It_updates_a_school_whose_visible_extension_lists_its_only_reference(
+            Harness
+        );
+
+    [Test]
     public Task It_creates_a_school_without_the_listed_extension() =>
         ExcludeOnlyListedMembersProfileScenario.It_creates_a_school_without_the_listed_extension(Harness);
 

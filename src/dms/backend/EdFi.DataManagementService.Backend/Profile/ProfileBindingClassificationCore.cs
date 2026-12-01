@@ -641,6 +641,19 @@ internal static class ProfileBindingClassificationCore
                 || bindingsUnderScope.Count == 0
             )
             {
+                // A scope whose every binding belongs to a scope nested in it, such as an
+                // extension whose only member is a reference, owns no binding of its own.
+                if (
+                    storedScope.HiddenMemberPaths.IsDefaultOrEmpty
+                    && bindingsByContainingScope.Keys.Any(bindingScope =>
+                        bindingScope.Length > scopeCanonical.Length
+                        && IsEqualOrSegmentPrefix(scopeCanonical, bindingScope)
+                    )
+                )
+                {
+                    continue;
+                }
+
                 throw new InvalidOperationException(
                     $"Stored scope '{scopeCanonical}' on table '{FormatTable(tableWritePlan)}' "
                         + "does not resolve to any binding. This indicates upstream "
