@@ -11,9 +11,25 @@ direct-DB support". Implementation stories:
 ## Summary
 
 The ticket asked how DMS can stamp `ContentVersion` once per API write and still stamp changes made directly
-in SQL. **It can, with a change to the generated triggers alone.** The stamp triggers record which document
-they already stamped in the current transaction and skip later firings for it. The API's write path does not
-change, and the `StampToken` column the ticket proposed is not needed.
+in SQL. **A change to the generated triggers alone does that for every create, and for every update that
+keeps the document's key.** The stamp triggers record which document they already stamped in the current
+transaction and skip later firings for it. The API's write path does not change, and the `StampToken` column
+the ticket proposed is not needed.
+
+What that does not cover, all of it detailed under
+[stage 1](#stage-1-one-stamp-per-document-per-transaction) and in DMS-1723:
+
+- **Two kinds of identity-changing PUT still allocate a second version.** One also removes collection rows
+  (derived from the code, not run). The other, on PostgreSQL only, changes a key that cascades and also
+  changes its own collection rows (measured).
+- **Cascades.** A referencing document reached through one of its tables is stamped once, as on `main`. One
+  reached through two of its tables, by statements that touch several documents, is still stamped twice.
+- **Two ways the prototype can miss a stamp, both through direct SQL only.** On SQL Server its marker does
+  not name the database (measured). On both engines a root row inserted for a document row that an earlier
+  transaction committed makes later changes skip (derived, not run). DMS-1723 requires both to be fixed.
+- **Four more decisions are left to the story:** when the version is allocated in a long transaction, an
+  unreadable marker on PostgreSQL, roots without key-change tracking, and whether to accept the two PUT
+  cases above.
 
 Measuring DMS against the ODS/API on the same machine found three defects that cost more than the stamps do.
 Five changes are recommended, one story each:
@@ -22,7 +38,7 @@ Five changes are recommended, one story each:
 | --- | --- | --- | --- |
 | [A](#defect-a-write-parameter-declarations-on-sql-server). Declare SQL Server write parameters from the column, not the value | [DMS-1721](DMS-1721-mssql-write-parameter-declarations.md) | 146 -> about 1,350 when string lengths vary; no change when they do not | Not affected |
 | [B](#defect-b-nested-collection-index-order). Lead the nested-collection support index with the root document id | [DMS-1722](DMS-1722-nested-collection-root-locator-index.md) | 685 -> 1,362 | 1,500 -> 1,755 |
-| [Stage 1](#stage-1-one-stamp-per-document-per-transaction). Stamp a document at most once per transaction | [DMS-1723](DMS-1723-stamp-once-per-transaction.md) | 611 -> 685 | 1,251 -> 1,500 |
+| [Stage 1](#stage-1-one-stamp-per-document-per-transaction). Stop stamping a document once per statement | [DMS-1723](DMS-1723-stamp-once-per-transaction.md) | 611 -> 685 | 1,251 -> 1,500 |
 | [C](#defect-c-unstable-natural-key-lookup-plan). Resolve natural-key references before the POST target lookup | [DMS-1724](DMS-1724-mssql-post-target-lookup.md) | 2,083-2,226 -> 2,936-3,117 loading a million attendance events; no change where the plan was already good | Not affected |
 | [E](#defect-e-reference-lookup-planned-on-every-request-on-postgresql). Run the PostgreSQL reference lookup on a cached index-probe plan | [DMS-1727](DMS-1727-pgsql-reference-lookup-plan.md) | Not affected | 2,614-3,315 -> 3,246-3,690 loading a million rows of root-only resources |
 
@@ -58,7 +74,7 @@ per-statement check, bringing back `dms.ReferentialIdentity`, and a schema redes
 
 - One developer machine (8 cores, 16 threads) runs the load driver, the API and the database together. SQL
   Server 2025 and PostgreSQL 18 are installed natively.
-- DMS is at `df7e23425` (`main`, 2026-11-25). The ODS/API is built from its `main` branch with change queries
+- DMS is at `df7e23425` (`main`, 2026-11-20). The ODS/API is built from its `main` branch with change queries
   on. Both run Data Standard 5.2 as Kestrel processes with Server GC and take the same external load driver.
 - The workload writes `StudentEducationOrganizationAssociation` documents with 24 collection rows, four of
   the collections nested. A block starts from a fresh database and API process. It runs seven scenarios one
@@ -70,6 +86,7 @@ per-statement check, bringing back `dms.ReferentialIdentity`, and a schema redes
   attendance events, `Grade`, `StudentSectionAssociation`), 8 workers loading a million documents, then
   creates, updates, POSTs of existing documents and deletes against the loaded table. One block per cell.
 - Every resource uses `NoFurtherAuthorizationRequired` on both systems unless stated.
+- The driver, the builds and the raw results are attached to the ticket (see [Prototypes](#prototypes)).
 - The ODS/API on PostgreSQL runs with the Npgsql settings that DMS forces in code (`NoResetOnClose=true`,
   `AutoPrepareMinUsages=3`, `MaxAutoPrepare=256`). As shipped it did 1,243-1,347 requests/s instead of 2,649.
 
@@ -90,9 +107,46 @@ Limits of this setup:
 
 ## Stamp design
 
-Today each statement that changes a root, collection or extension row fires that table's stamp trigger,
-which allocates a version from `dms.ChangeVersionSequence`, updates `dms.Document` and rewrites the root's
-stamps. The workload's create allocates 12 versions and its update 6.
+### Current behavior
+
+Every table of a resource has a stamp trigger, and so has `dms.Descriptor`. A new `dms.Document` row gets
+its first `ContentVersion` from a column default. What a trigger firing does on `main`:
+
+| Table | Insert | Update | Delete |
+| --- | --- | --- | --- |
+| Root | Copies the version the document row already has and sets both timestamps. Allocates nothing | Allocates a version when a stored value changed. Writes a key-change row when an identity column changed | Allocates a version and writes the tombstone with it |
+| Collection, nested collection, extension (`_ext`) | Allocates one version per owning document and copies it to the root | The same, for rows whose stored values changed. A row moved to another document stamps both | The same. Skipped when the root row is already gone |
+| `dms.Descriptor` | As a root insert | Allocates a version when a stored value changed | Allocates a version and writes the tombstone |
+
+- **PostgreSQL.** A root table has one row-level `BEFORE INSERT OR UPDATE OR DELETE` trigger, which sets the
+  root's stamp columns in place. Every other resource table has three statement-level `AFTER` triggers
+  (insert, update, delete) with transition tables, so a multi-row statement allocates once per owning
+  document. `dms.Descriptor` has a row-level `AFTER` trigger.
+- **SQL Server.** Every table has one `AFTER INSERT, UPDATE, DELETE` trigger. It collects the stamped
+  documents in a table variable, `@stamped`, and updates the root's stamp columns from it.
+- On both engines a collection or extension trigger's update of the root's stamp columns fires the root
+  trigger again.
+
+Guards in today's triggers:
+
+- **No-op rule.** A null-safe comparison of every stored column. The three stamp columns are left out, so a
+  stamp-only update of the root is not a change. SQL Server compares strings as `varbinary`, so a change of
+  case or of trailing spaces counts.
+- **`UPDATE(column)` pre-filter** (SQL Server, root and descriptor). The stamping statement is skipped
+  outright on a pure insert and on a stamp-only re-firing, so that it takes no locks on `dms.Document`. The
+  comparison stays authoritative. Collection and extension triggers have no such guard, because their
+  inserts must stamp.
+- **`@stamped` guard** (SQL Server). The root's stamp columns are updated only when `@stamped` has rows,
+  which bounds recursion when `RECURSIVE_TRIGGERS` is on.
+- **`FORCESEEK`** (SQL Server) on that update, so that a cached plan cannot scan the root or descriptor table
+  and lock rows of other documents.
+- **Root-existence check** (collection and extension triggers, both engines). No stamp when the root row is
+  gone, so a cascaded delete cannot move the version past the root's tombstone.
+- **Transaction clock** (SQL Server). The first stamp of a transaction stores its timestamp in the session
+  context and later stamps reuse it. PostgreSQL's `now()` is the transaction start time already.
+
+The workload's create therefore allocates 12 versions (one by the document row, 11 by its collection
+statements) and fires stamp triggers 23 times. Its update allocates 6.
 
 ### The ticket's proposal
 
@@ -109,11 +163,69 @@ compared by the triggers against the current transaction. It is not safe as writ
 ### Stage 1: one stamp per document per transaction
 
 The triggers keep a marker in session state instead of a column: transaction-local settings on PostgreSQL,
-session-context keys on SQL Server. A firing skips when the marker names its document and `dms.Document`
-still holds the marker's version. Session state is not rolled back with a savepoint, and that version check
-is what makes a rollback safe. A firing that writes a tracked-change row always allocates a fresh version.
-[DMS-1723](DMS-1723-stamp-once-per-transaction.md) holds the full contract and the four points the prototype
-left open.
+session-context keys on SQL Server. The marker names one document and the version it was stamped with. A
+firing skips when all its rows belong to that document and `dms.Document` still holds that version. A firing
+that writes a tracked-change row always allocates a fresh version, and records it as the marker.
+[DMS-1723](DMS-1723-stamp-once-per-transaction.md) holds the full contract and the points the prototype left
+open.
+
+Why the version is checked against `dms.Document`:
+
+- **SQL Server.** Session context is not rolled back with a savepoint, so the marker can name a version that
+  was rolled back. The check catches that.
+- **PostgreSQL.** Transaction-local settings are rolled back with the savepoint (checked), so that case
+  cannot arise there. The check is kept so that the marker is never trusted without the row agreeing.
+
+**The prototype can miss a stamp on SQL Server.** Its marker does not name the database, and session
+context belongs to the connection. One transaction changed the same document id in two identically built
+databases; the document in the second already held the version the first was given, and its change was not
+stamped. `main` stamps it. DMS-1723 requires the database in the marker. PostgreSQL is not affected,
+because a session there has one database.
+
+**The marker holds one document, so "once per transaction" holds only while a transaction's statements stay
+on one document.** Every API create does, and every update that leaves the document's key alone. A
+document is stamped again:
+
+- when another document is stamped in between: changing A, B and A again allocates 3 versions, 2 of them
+  for A;
+- by every multi-document statement that touches it, which takes today's set-based path and records no
+  marker. The statements of an identity cascade are of that kind when they reach several documents. One
+  exception: on PostgreSQL the root trigger fires per row, so a statement over several roots leaves the
+  marker of the last root, and that root's later changes are not stamped again (checked: two versions,
+  then none for that root and one for the other; SQL Server two, one and one);
+- by a delete or an identity change of its own root after an earlier stamp, for the tracked-change row. An
+  identity-changing PUT that also removes collection rows should be such a case, because the API deletes
+  those rows first; that follows from the code and was not run;
+- on PostgreSQL, by its next statement after its own key change has cascaded. The cascade's firings replace
+  the marker when they reach another document through its root, or exactly one document through a
+  collection. Through the API, a PUT that renames a session and adds a row to one of its collections
+  allocates 3 versions for 2 documents there, as on `main`, and 2 on SQL Server.
+
+Each of those stamps is one that `main` makes too, and the root's version equals the document's in every
+case checked.
+
+**Cascades.** The ticket asked for exactly one stamp per referencing document, through root and child
+cascade paths. The results are the same on both engines (versions allocated / documents changed). The
+first row is the API scenario; the others are key changes made in direct SQL:
+
+| Key change | `main` | Stage 1 |
+| --- | --- | --- |
+| A session with six dependent documents, each reached through its root | 7 / 7 | 7 / 7 |
+| A class period held in the collection of one bell schedule, and of three | 2 / 2, 4 / 4 | 2 / 2, 4 / 4 |
+| Two class periods in one statement, both held by one bell schedule | 5 / 5 | 5 / 5 |
+| A graduation plan that one association names in its root and in a collection | 3 / 2 | 2 / 2 |
+| The same plan named that way by two associations | 5 / 3 | 5 / 3 |
+
+- A cascade that reaches a document through one table, root or collection, stamps it once. That is so on
+  `main` already.
+- A cascade that reaches a document through two of its tables stamps it twice on `main`. Stage 1 removes
+  the second stamp when the cascade statements touch only that document, and keeps it when they touch
+  several. Of the 27 tables that Data Standard 5.2 cascades key changes from, 4 can reach one document
+  through two of its tables.
+- Stamping once there too would need a set of every document stamped in the transaction, kept in a
+  temporary table or a growing session value on every write. That was not built.
+- Stage 1 does not make a cascade faster. The session cascade takes 2.91 ms on `main` and 2.94 with stage 1
+  on SQL Server, and 2.85-2.98 against 3.04-3.07 on PostgreSQL.
 
 | 8 workers | `main` | Stage 1 |
 | --- | --- | --- |
@@ -122,9 +234,55 @@ left open.
 | PostgreSQL requests/s | 1,251 | 1,500 |
 | PostgreSQL WAL bytes per request | 19,650 | 8,199 |
 
-With the prototype the SQL Server API integration suite passes (1,143 tests). The PostgreSQL run did not
-finish: 824 passed, two teardown timeouts, then a hang. Two SQL Server tests that assert one version per
-statement fail by design. 23 direct-SQL cases were checked on SQL Server.
+Work per request for one create with collections and one update of several collections, from the first
+campaign (Docker, 5 blocks per build; stage 2 and the disabled triggers are described below):
+
+| Create / update | `main` | Stage 1 | Stage 2 | Stamp triggers disabled |
+| --- | --- | --- | --- | --- |
+| Versions allocated | 12 / 6 | 1 / 1 | 1 / 1 | 1 / 0 |
+| Stamp-trigger executions | 23 / 11 | 12 / 6 | 12 / 7 | 0 / 0 |
+| Projection-enqueue trigger executions | 12 / 6 | 1 / 1 | 1 / 1 | 1 / 0 |
+| `dms.Document` updates (PostgreSQL) | 11 / 6 | 0 / 1 | 0 / 1 | 0 / 0 |
+| WAL bytes (PostgreSQL) | 29,044 / 9,211 | 13,720 / 2,239 | 13,727 / 2,485 | 13,713 / 837 |
+
+The first three rows are the same on both engines. The projection was disabled in every run, so the enqueue
+trigger fired but queued no work.
+
+SQL Server `tempdb` per request under load (native, 8 workers):
+
+| Build | Log bytes | Transactions | Write transactions |
+| --- | --- | --- | --- |
+| `main` | 10,081 | 105-111 | 26-28 |
+| Stage 1 | 824 | 27.5 | 2.0 |
+| Stage 2 | 413 | 28.0 | 1.0 |
+| Leaner trigger body (below) | 16 | 25.5 | 0.0 |
+| Stamp triggers disabled | 1 | 4.0 | 0.0 |
+| ODS/API | 0 | 0.5 | not recorded |
+
+- `main`'s transaction counts come from two single blocks of builds without stage 1; the other rows are
+  means of 3 to 5 blocks.
+- The DMS-1236 campaign measured 1.09 KB of `tempdb` log per Volume request with the stamps on and 0.02 KB
+  with them off. This workload writes 24 collection rows per document, so `main` logs about nine times more.
+- Stage 1 removes 92% of the log. What is left is the table variable of the one remaining stamp.
+
+Tests run with the prototype:
+
+- **API integration suite, SQL Server:** passes (1,143 tests).
+- **API integration suite, PostgreSQL:** a first run of the stage 1 build did not finish (824 passed, two
+  teardown timeouts, then a hang) and was not investigated. Six later full runs on PostgreSQL for Linux, of
+  builds whose trigger code is identical, completed with 1,157 tests each. Five had no failure; one had the
+  unexplained failure described under
+  [defect E](#defect-e-reference-lookup-planned-on-every-request-on-postgresql).
+- **Two SQL Server backend integration tests fail by design.** One asserts that the collection and
+  extension inserts of a creating transaction allocate a version each. The other asserts that a stamp-only
+  re-firing of the root trigger evaluates the `UPDATE(column)` guard; with the marker that re-firing returns
+  before the guard.
+- **23 direct-SQL cases, SQL Server only:** no-op, collection insert, update and delete, two documents,
+  multi-document statements, savepoint rollbacks, root delete, identity cascade. No extension table, no root
+  insert and no projection work.
+- **6 direct-SQL cascade cases, both engines, `main` and stage 1:** the class-period and graduation-plan
+  rows of the table above.
+- No run of the PostgreSQL backend integration project is on record.
 
 ### Alternatives measured
 
@@ -132,8 +290,9 @@ statement fail by design. 23 direct-SQL cases were checked on SQL Server.
 1,325 and 1,370 for stage 1 on SQL Server. It saves about 0.2 ms of statement CPU per update and spends it
 again on its own stamp block.
 
-**A leaner SQL Server trigger body** (scalar variables, one packed session value). The gain is at the edge of
-the spread between blocks, and it adds a second code path to every trigger:
+**A leaner SQL Server trigger body** (scalar variables instead of the table variables, one packed session
+value). It removes the rest of the `tempdb` log (824 to 16 bytes per request). The throughput gain is at the
+edge of the spread between blocks, and it adds a second code path to every trigger:
 
 | 8 workers, on top of A and B | Requests/s | SQL Server CPU per request |
 | --- | --- | --- |
@@ -145,9 +304,23 @@ the spread between blocks, and it adds a second code path to every trigger:
 throughput. About half of the check's cost is the firing itself, which no design with a trigger per table
 removes.
 
-Disabling every stamp trigger gave +14-18% in one session and +25% in another. That is the ceiling for
-further stamp work on SQL Server, and it is not a shippable state. The ceiling was not measured on
-PostgreSQL.
+**The ceiling: every stamp trigger disabled.** Not a shippable state, because no change is stamped and no
+tombstone is written. The first campaign measured it on both engines (Docker, where a slow log flush holds
+throughput down; 5 blocks per build):
+
+| 8 workers, requests/s | `main` | Stage 1 | Stage 2 | Stamp triggers disabled |
+| --- | --- | --- | --- | --- |
+| PostgreSQL | 499 | 540 | 528 | 578 |
+| SQL Server | 258 | 318 | 323 | 342 |
+
+- Stage 1 recovers 51% of what disabling the triggers gains on PostgreSQL and 72% on SQL Server; stage 2
+  recovers 36% and 77%.
+- Natively on SQL Server, on top of A and B, disabling the triggers gave +14-18% over stage 1 in one session
+  and +25% in another. The native runs did not repeat the disabled-triggers build on PostgreSQL.
+
+**The ODS shape** (stamp triggers on root tables only, with the API touching the root on every write) was
+not built. The disabled-triggers build is its upper bound, since the ODS shape still stamps once per write.
+It also stops stamping direct SQL changes to collection and extension rows, which the ticket rules out.
 
 ## DMS against the ODS/API
 
@@ -232,6 +405,10 @@ table.
 Leading the index with the root-scope locator columns took SQL Server from 685 to 1,362 requests/s and
 PostgreSQL from 1,500 to 1,755.
 
+The prototype reorders the index on 35 tables of the DS 5.2 fixture, 38 with TPDM. In the sample fixture it
+reorders 41 and adds an index on three collection-aligned extension tables, whose foreign key was covered
+by a unique constraint and had no support index of its own.
+
 At 200,000 documents the difference is far larger, on both engines and for reads as well:
 
 | 200,000 documents with collections | SQL Server, `main` | With the fixes | PostgreSQL, `main` | With the fixes |
@@ -259,6 +436,37 @@ combine them in any order. PostgreSQL evaluates the subqueries first and seeks o
 A prototype assigns each reference and descriptor lookup to a batch-local variable first, and then searches
 the root table with plain values on every key column. It passed the SQL Server API integration suite.
 
+The prototype splits one statement into several, and under read committed snapshot isolation each statement
+reads its own snapshot. A referenced document whose identity change commits between a lookup and the search
+therefore makes the POST find a document whose natural key is no longer the request's. Checked with two
+sessions on stand-in tables that use the capture's lock hints, not through the API:
+
+| A referenced document is renamed | `main` | Prototype | Prototype with the key re-checked in the search |
+| --- | --- | --- | --- |
+| and committed before the POST | No document | No document | No document |
+| and still uncommitted when the POST's statement starts | The renamed document | The renamed document | The renamed document |
+| and committed between the lookup and the search | Cannot happen | The renamed document | No document |
+
+`main` already has the middle case: its statement reads its snapshot, waits for the document lock and returns
+the row. The prototype adds the last one. DMS-1724 requires the search to add no such case, and a
+two-session test.
+
+The re-check was then built into the prototype and measured on SQL Server, on the five resources below at a
+million rows and on the collection workload:
+
+- It adds 1-3 microseconds of database CPU to the search on a create and about 5 on a POST of an existing
+  document. The whole lookup stays at 30-60 microseconds on the loaded table, where the build without the
+  prototype spent 370-1,040.
+- Throughput is unchanged: 3,060 against 3,042 requests/s over eight million-row pairs, and 1,382 against
+  1,349 over four pairs of the collection workload. Single pairs range from 8% lower to 14% higher; the
+  three that differed most were repeated in the opposite order and then differed by under 1%.
+- The search statement was compiled once per load on every resource. Its plan, captured on
+  StudentSchoolAttendanceEvent, is one seek on the natural-key index with every key column, then one
+  primary-key seek per re-checked reference, which runs only when a document was found. A create reads 2-3
+  pages from the first rows to the millionth.
+- The SQL Server API integration suite passes with it.
+- Descriptor lookups are not re-checked, because a descriptor's identity cannot change.
+
 | SQL Server, million-row load, requests/s | ODS/API | DMS with A, B and stage 1 | With the prototype | Lookup per POST, ms |
 | --- | --- | --- | --- | --- |
 | StudentSchoolAttendanceEvent | 5,988 | 2,200 | 2,936 | 0.71 -> 0.04 |
@@ -269,6 +477,8 @@ the root table with plain values on every key column. It passed the SQL Server A
 
 - With the prototype the attendance loads no longer slow down as the table grows, and a POST of an existing
   document on the loaded table takes 1.6-1.8 ms instead of 2.1-2.5.
+- Without the prototype the result is not stable from run to run. In a later campaign the same build loaded
+  StudentSectionAttendanceEvent at 584 requests/s, with 6.4 ms per POST in the lookup.
 - Nothing measured got slower: the two resources whose plan was already good, a nearly empty table
   (3,344 against 3,512 requests/s over three pairs), the collection workload under load (1,355 against 1,368
   over eight pairs) and PostgreSQL (unchanged SQL).
@@ -327,6 +537,9 @@ the next `ANALYZE`. With the three settings off the only plan left is an index p
   and showed no difference; with the prototype the cost is the same in every run.
 - The prototype passed the PostgreSQL API integration suite in two of three full runs. One run had one
   failure, a paged descriptor read that answered 500; it did not recur and is not explained.
+- The prototype sets the four settings back with `TO DEFAULT`. That loses a value the session or the
+  transaction had set before the lookup, for the rest of that transaction (checked in psql). DMS-1727
+  requires the earlier values to be kept.
 - Not measured: a single document with hundreds of references to one small table, where a hash join could
   beat the pinned plan; and relationship-based authorization.
 
@@ -435,6 +648,69 @@ ticket-sized changes on this setup.
   and 2.66 against 1.13 here. There throughput followed latency, a round trip cost about 0.5 ms and DMS makes
   fewer, and most documents were small.
 
+## Ticket acceptance criteria
+
+Where each criterion of DMS-1575 stands. "Not done" means the spike has no result for it.
+
+1. **Baseline with the DMS-1019 harness and the Volume tests, both engines.** Not done as written. The spike
+   measured with its own load driver on one machine ([Method](#method)); the Volume test was not rerun.
+   Recorded per scenario: versions allocated, stamp-trigger and enqueue-trigger executions, `dms.Document`
+   updates, log bytes, median and p95 latency ([stage 1](#stage-1-one-stamp-per-document-per-transaction)).
+   Not reported: p99, deadlock retries (no request failed) and dead tuples.
+2. **A ceiling with the triggers disabled on both engines.** Done on SQL Server, natively and on Docker. On
+   PostgreSQL on Docker only ([Alternatives measured](#alternatives-measured)).
+3. **Current stamp behavior per table shape and dialect, with its guards.** Done:
+   [Current behavior](#current-behavior).
+4. **Marker prototype on both dialects, proven with integration coverage.** The prototype exists on both
+   engines and was measured through the API. The spike wrote no integration test; DMS-1723 carries each
+   proof as an acceptance criterion:
+   - one version and one execution of the enqueue trigger per API write: measured for creates and for
+     updates that keep the key, with the projection disabled. Two kinds of identity-changing PUT allocate
+     two versions (DMS-1723, open points 5 and 6);
+   - root version equal to the document version: 23 direct-SQL cases, SQL Server only;
+   - a cascade stamps every referencing document exactly once: met for a document reached through one
+     table, root or collection, as on `main`. **Not met** for a document reached through two of its tables
+     by statements that touch several documents; see
+     [stage 1](#stage-1-one-stamp-per-document-per-transaction);
+   - direct SQL on root, collection and nested collection rows: checked on SQL Server. Extension rows were
+     not checked, and on PostgreSQL only the cascade cases were;
+   - stamp-only updates of the root allocate nothing, and the representation-restamp utility: not tested;
+   - root-delete tombstone order: one root delete checked (one version, one tombstone); the order itself
+     not tested;
+   - the trailing `ContentVersion` read and its `DocumentCacheEnqueueOutcome`: not tested on its own. The
+     API integration suites pass.
+5. **SQL Server token source.** Decided: no persisted token. The marker lives in the session context and is
+   keyed by `CURRENT_TRANSACTION_ID()`. Whether those ids repeat after a restart does not matter, because
+   session context does not outlive the connection and a hit also needs the version check.
+6. **Whether the no-op rule moves to C#.** It does not. The comparison stays in the triggers, and a firing
+   that hits the marker skips it. The cases where the API's comparison and the database's differ (collation,
+   trailing spaces, precision) were not listed, because nothing depends on the API's comparison.
+7. **The marker check stays a primary-key seek on a new database and after statistics move.** Not captured
+   (see [Not verified](#not-verified)). DMS-1723 requires it as a test.
+8. **`tempdb` log bytes and transactions per SQL Server variant.** Done:
+   [stage 1](#stage-1-one-stamp-per-document-per-transaction).
+9. **Each secondary optimization measured on its own.** One of six was:
+   - a one-column guard on the root re-firing: not measured. With stage 1 a create no longer re-fires the
+     root trigger (23 to 12 stamp-trigger executions), and the re-firing left in an update returns early;
+   - comparing values only after a marker miss: stage 1 does this in every trigger but the PostgreSQL root
+     trigger, which compares first. Dropping the comparison, and the `EXCEPT` and `IS DISTINCT FROM` forms:
+     not measured;
+   - row-level instead of statement-level collection triggers on PostgreSQL: not measured;
+   - skipping the document stamp on a root delete: not measured;
+   - removing the table variables on SQL Server: measured as the
+     [leaner trigger body](#alternatives-measured), +4%;
+   - re-firing of the identity triggers: `dms.ReferentialIdentity` has since been removed; the
+     abstract-identity triggers were not measured, and the workload's resource has none.
+
+   After the ceiling and the leaner body showed that all remaining stamp work is worth 14-25% on SQL Server
+   at most, the time went to defects A, B, C and E, which cost more.
+10. **Affected tests and design statements.** DMS-1723 lists the tests and passages that change, and those
+    the ticket named that do not.
+11. **Comparison with the ODS shape, with numbers.** Not built. Its upper bound is the disabled-triggers
+    build ([Alternatives measured](#alternatives-measured)).
+12. **Implementation tickets.** Five stories, listed at the top. C# write-path stamping and a token protocol
+    need no ticket, because stage 1 changes only the triggers.
+
 ## Not verified
 
 - No golden fixture or unit test was updated for any prototype, and no test suite was run for A or B alone.
@@ -443,8 +719,13 @@ ticket-sized changes on this setup.
 - Defect A, stage 2 and the trigger alternatives are single blocks or 2-3 repeats, not campaigns. The
   million-row results for defects C and E are one block per cell. The build with A, B and stage 1 together
   was not campaigned.
-- For defect C: a referenced document changing identity between the variable assignments and the capture
-  was not tested, and the data is synthetic (every student has an event every day).
+- For defect C: a referenced document changing identity during a POST was checked on stand-in tables only
+  (see defect C). The re-check built into the prototype was measured and passed the integration suite, but
+  was not put through the two-session check. What the API does after it has found a renamed document was
+  read from the code, not run. The data is synthetic (every student has an event every day).
+- For stage 1: no measurement ran with the projection enabled. No direct-SQL case covers an extension
+  table, and only the six cascade cases ran on PostgreSQL. The plan of the marker's version check was not
+  captured; it is one lookup by primary key and costs about 2 microseconds.
 - The read results and the 200,000-document results for defect B are one block per cell. The two `main`
   blocks behind them ended with errors in one read phase after their measurements were taken.
 - The `dms.ReferentialIdentity` comparison covers one resource type and a database that fits in memory.
@@ -456,6 +737,14 @@ ticket-sized changes on this setup.
 No prototype code is in the repository. The stage 1 prototype and its 23-case behaviour check are attached
 to [DMS-1723](https://edfi.atlassian.net/browse/DMS-1723). The prototypes for A and B are about 20 and 30
 lines, and DMS-1721 and DMS-1722 describe them under "Implementation guidance". The prototype for C (five
-files, about 130 lines) is attached to [DMS-1724](https://edfi.atlassian.net/browse/DMS-1724). The prototype for E (one
-file, about 50 lines) is attached to [DMS-1727](https://edfi.atlassian.net/browse/DMS-1727). The load driver, the test harness and the raw results are not in the
-repository either.
+files, about 130 lines) and the key re-check as a second patch (two files) are attached to
+[DMS-1724](https://edfi.atlassian.net/browse/DMS-1724). The prototype for E (one
+file, about 50 lines) is attached to [DMS-1727](https://edfi.atlassian.net/browse/DMS-1727).
+
+The load driver, the test harness and the raw results are not in the repository either. They are attached
+to [DMS-1575](https://edfi.atlassian.net/browse/DMS-1575) as two archives that unpack into one folder:
+
+- `DMS-1575-perf-tools.zip`: the load driver, the harness, the runner and analysis scripts, one patch per
+  measured build with its base commit, and a README with the commands for every campaign and check.
+- `DMS-1575-raw-results.zip`: the result of every block, with its log and analysis files, and the SQL
+  experiments with their output.

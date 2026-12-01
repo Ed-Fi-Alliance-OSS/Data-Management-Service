@@ -1,11 +1,12 @@
-# DMS-1723: Stamp a document at most once per transaction
+# DMS-1723: Stop stamping a document once per statement
 
 ## Summary
 
-Every table of a resource has a stamp trigger. Each statement that changes a row allocates a new version,
-updates `dms.Document` and rewrites the root's stamps, so one API write allocates up to 12 versions. Make the
-generated `*_Stamp` triggers stamp a document once per transaction: the first stamp records a marker, and
-later firings in the same transaction that touch only that document return without stamping.
+Every table of a resource has a stamp trigger. Each statement that changes a collection or extension row
+allocates a new version, updates `dms.Document` and rewrites the root's stamps, so one API write allocates up
+to 12 versions. Make the generated `*_Stamp` triggers stamp a document once for the consecutive statements
+of a transaction: the first stamp records a marker, and later firings in the same transaction that touch
+only that document return without stamping.
 
 - **Engines:** PostgreSQL and SQL Server.
 - **Kind of change:** generated DDL (triggers). No new column and no change to the C# write path. Writes made
@@ -14,6 +15,10 @@ later firings in the same transaction that touch only that document return witho
   Versions per write went from up to 12 to 1, and a write load from 611 to 685 requests/s on SQL Server and
   from 1,251 to 1,500 on PostgreSQL. The prototype is attached to
   [DMS-1723](https://edfi.atlassian.net/browse/DMS-1723) as `stamp-once-per-transaction.patch`.
+- **Limit:** the marker holds one document. Every API create is stamped once, and so is every update apart
+  from two kinds of identity-changing PUT (open points 5 and 6). A transaction that alternates between
+  documents, a multi-document statement and an identity cascade get no more stamps than today, and mostly
+  the same number (see the design).
 
 ## Design: a transaction-scoped marker
 
@@ -24,12 +29,35 @@ later firings in the same transaction that touch only that document return witho
   `dms.MarkerContentVersion`, separate from the stamp clock's keys. A firing is already stamped when the
   transaction id equals `CURRENT_TRANSACTION_ID()`, every row of `inserted` and `deleted` belongs to the marker
   document, and a primary-key seek on `dms.Document` confirms the version.
-- **The version check is required.** Session state survives a rollback to a savepoint; comparing against
-  `dms.Document` is what makes that safe.
+- **The SQL Server marker must also name its database.** Session context belongs to the connection, and one
+  transaction can change two DMS databases. Add the database (`DB_ID()`) to the marker and require it for a
+  hit. The prototype does not: with two identically built databases, a document changed in the second was
+  not stamped, because the first database had left a marker with the same document id and the second
+  document already held that version. PostgreSQL is not affected; a session there has one database.
+- **The version check.** On SQL Server it is required: session context survives a rollback to a savepoint,
+  and comparing against `dms.Document` is what makes that safe. PostgreSQL rolls transaction-local settings
+  back with the savepoint, so that case cannot arise there. Keep the check on PostgreSQL as well, so that
+  the marker is never trusted without the row agreeing.
 - **A firing that writes a tracked-change row always allocates a fresh version.** Tombstones and key changes
   are keyed by `ChangeVersion` alone.
-- The marker holds one document. A statement that stamps several documents takes today's set-based path and
-  records no marker.
+- **A firing that allocates a version for one document records it as the marker**, also when it allocated
+  that version for a key-change row. Otherwise the statements after it would stamp again. A root delete
+  records nothing.
+- **The marker holds one document.** A firing that stamps several documents takes today's set-based path
+  and records no marker. That is the case for a statement over collection rows of several documents on both
+  engines, and for a statement over several roots on SQL Server. A document is therefore stamped again when
+  another document is stamped in between (A, B, A allocates three versions), and by each multi-document
+  statement that touches it. `main` makes every one of those stamps too. Exactly one stamp per document in
+  those cases would need a set of all documents stamped in the transaction, which this story does not add.
+- **A statement over several roots on PostgreSQL.** The root trigger there fires once per row, so the
+  statement records a marker for each root in turn and leaves the marker of the last one. A later change of
+  that root in the transaction is not stamped again; a later change of the other roots is. The spike ran
+  it: two versions for two roots, then none for the root stamped last and one for the other. On SQL Server
+  the same statements allocate two, one and one.
+- **Identity cascades.** A document that a cascade reaches through one table, root or collection, is
+  stamped once, as on `main`. A document reached through two of its tables is stamped once when the cascade
+  statements touch only that document, and once per table when they touch several, as on `main`. The spike
+  checked both on both engines (see the findings).
 
 ## Scope
 
@@ -37,7 +65,7 @@ later firings in the same transaction that touch only that document return witho
 
 - Stamp-trigger rendering in `RelationalModelDdlEmitter` for both dialects: root, collection, nested
   collection and extension tables.
-- Four points the prototype left open. Each needs a decision, an implementation and a test:
+- Six points the prototype left open. Each needs a decision, an implementation and a test:
   1. **A root INSERT trusts an existing version.** If the `dms.Document` row was inserted in an earlier
      transaction, the root insert records that committed version as the marker and later child changes in the
      transaction are not stamped. Only manual or bulk SQL can do this. Record the marker only when the
@@ -49,6 +77,22 @@ later firings in the same transaction that touch only that document return witho
      a cast. Treat an unreadable marker as absent.
   4. **Roots without key-change tracking** (for example `School`) skip on a marker hit even when identity
      columns change. The contract allows it; confirm that it is wanted.
+  5. **An identity-changing PUT that also removes collection rows allocates two versions.** The API deletes
+     collection rows before it updates the root. The delete stamps the document, and the root update then
+     allocates a second version for its key-change row. This follows from the statement order and the
+     prototype's code and was not run. Accept it, or let a key-change firing reuse a version that no
+     tracked-change row carries yet.
+  6. **On PostgreSQL an identity cascade replaces the marker of the document being written.** The root
+     trigger there fires before the row is updated and records the marker. The cascade then fires the stamp
+     triggers of the referencing documents, and they record their own. That happens when the cascade
+     reaches a document through its root, and when it reaches exactly one document through a collection
+     table. A later statement of the same request on the renamed document is then stamped again. Through
+     the API, a PUT that renames a session and adds a row to one of its collections allocates one version
+     more than it changes documents (3 for 2, and 5 for 4), as on `main`. On SQL Server the renamed
+     document still holds the marker after the cascade in the six cases checked, and the same PUT allocates
+     one version per document. Accept it, or change the marker so that a cascade cannot replace it, for
+     example by keeping the marker of the first document a transaction stamps. That was not built, and it
+     would give up the saving for a document a cascade reaches through two of its tables.
 - Regenerated golden DDL for every authoritative fixture set, both dialects.
 - The design-document edits below.
 
@@ -57,49 +101,98 @@ later firings in the same transaction that touch only that document return witho
 - The `dms.Descriptor` stamp trigger, unless the same rule applies with no further design.
 - The C# write path, the alternatives the spike rejected, and any change to what counts as a representation
   change.
+- One stamp per document across multi-document statements and cascades.
 
 ## Design documents to update
 
 | Document | Section | Edit |
 | --- | --- | --- |
 | `change-queries.md` | Concrete-resource version mirror, invariants 3, 5 and 6 | Invariant 3 says one sequence value per affected document per trigger fire. Restate it per transaction for single-document firings and keep "never twice in one fire". Add the marker contract, the version check, the tracked-change exception, and the alternatives the spike rejected ([the ticket's proposal](stamp-trigger-findings.md#the-tickets-proposal) and [those measured](stamp-trigger-findings.md#alternatives-measured)) |
+| `change-queries.md` | Concrete-resource version mirror, the paragraph "The mirror `ContentVersion` default is a non-null sentinel" | It says that updates, deletes, child writes and `_ext` writes allocate a fresh version. Add the marker exception |
 | `update-tracking.md` | Stamping rules, "Stamp updates" | One content stamp per document per transaction; when the version is allocated; the multi-document case |
+| `update-tracking.md` | "Initialization on insert" | It says that child and extension inserts allocate a fresh version, also in the creating transaction. In the creating transaction they now allocate nothing |
+
+Read and not affected:
+
+- `09-change-version-mirror-model.md`: client DML still never sets the mirror columns.
+- `transactions-and-concurrency.md` and `cdc/0001-relational-cdc-projector-and-sources.md`, "Transactional
+  Enqueue": SQL Server still needs nested triggers, and the enqueue trigger still records every version
+  change. It fires once per write instead of once per statement.
+- `GetMaxChangeVersionTests` advances the sequence itself, and `Given_Mssql_DeadlockGraphSignatures` parses
+  hand-written graphs. Neither depends on the trigger bodies.
 
 ## Acceptance criteria
 
 1. A create or an update of one document through the API allocates exactly one `ContentVersion`, whatever the
-   number of collection and extension tables it changes.
+   number of collection and extension tables it changes, and fires the projection-enqueue trigger once. This
+   includes an identity-changing PUT: its root update allocates the version its key-change row carries, and
+   no later statement allocates another. Open points 5 and 6 are the two exceptions, until they are
+   decided.
 2. After commit, `<root>.ContentVersion` equals `dms.Document.ContentVersion` for every document, and every
    stamp in one transaction carries the same `ContentLastModifiedAt`.
-3. A statement that changes no stored value allocates nothing and leaves the stamps unchanged.
+3. A statement that changes no stored value allocates nothing and leaves the stamps unchanged. That includes
+   a stamp-only update of the root's mirror columns, and the representation-restamp utility works unchanged.
 4. A delete and an identity change each allocate a fresh version and write their tracked-change row with it,
-   also when the document was already stamped in the transaction.
+   also when the document was already stamped in the transaction. Every delete writes its tracked-change
+   row, and the collection rows a root delete cascades to do not move the version past the root's tombstone.
 5. After `ROLLBACK` to a savepoint that contained a document's stamp, the next change to that document in the
    transaction is stamped again.
-6. A statement that changes rows of several documents stamps each of them. Two documents changed alternately
-   in one transaction both end with a mirror equal to their document version.
+6. A statement that changes rows of several documents stamps each of them once. Two documents changed
+   alternately in one transaction (A, B, A) both end with a mirror equal to their document version, and the
+   transaction allocates three versions. After a statement that changes several roots, a later change of
+   any of those roots is stamped again, except, on PostgreSQL, a change of the root whose marker the
+   statement left. After a statement that changes collection rows of several documents, a later change of
+   any of those documents is stamped again on both engines.
 7. The marker never carries into another transaction on the same connection, including a pooled connection
-   that is not reset.
-8. The same rules hold for SQL issued directly against the tables, without the API.
-9. The identity-cascade path allocates the same number of versions as on `main`.
-10. Each of the four open points under Scope is decided, implemented and covered by a test.
+   that is not reset. On SQL Server it never carries into another database either: a transaction that
+   changes the same document id in two DMS databases stamps the document in each, also when the second
+   document already holds the version the first was given.
+8. The same rules hold for SQL issued directly against a root, collection, nested collection or extension
+   (`_ext`) table, without the API: the owning document is stamped once, its version change reaches the
+   projection-enqueue trigger, and a root delete or identity change writes its tracked-change row.
+9. An identity cascade stamps a referencing document once when it reaches the document through one table,
+   root or collection. When it reaches the document through two of its tables, it stamps the document once
+   if the cascade statements touch only that document, and no more often than `main` otherwise. Every
+   key-change row is written with the old values.
+10. Through the API with the projection enabled, a write that changes several tables queues projection work
+    once, and the trailing `ContentVersion` read in `RelationalWriteSecondCommandPhase` returns the final
+    version and the correct `DocumentCacheEnqueueOutcome`.
+11. On both engines the marker's version check reads `dms.Document` through a primary-key seek, on a newly
+    provisioned database and on a loaded one.
+12. Each of the six open points under Scope is decided, implemented and covered by a test.
 
 ## Test requirements
 
 - **Golden fixtures**: regenerated; the diff is confined to stamp triggers.
 - **Integration** (`Backend.Postgresql.Tests.Integration`, `Backend.Mssql.Tests.Integration`): one test per
-  criterion 1 to 9, driven by direct SQL so that the triggers are tested without the API. The spike's 23
-  cases are in `make-stamp-behaviour-check.py`, attached to the ticket (SQL Server only).
-- **Two existing SQL Server tests encode the old behavior and fail under the prototype.** Rewrite them to the
-  new contract; do not delete them:
-  `MssqlChildStampingCardinalityTests.It_keeps_creation_and_last_modified_equal_when_a_creating_transaction_inserts_children`
-  and
-  `MssqlGeneratedDdlAuthoritativeSmokeTests.It_should_not_run_the_root_affected_docs_update_when_a_child_insert_re_fires_the_root_stamp_trigger`.
+  criterion 1 to 9 and 11, driven by direct SQL so that the triggers are tested without the API. The spike's
+  23 cases are in `make-stamp-behaviour-check.py`, attached to the ticket. They run on SQL Server only and
+  have no extension-table, root-insert or projection case. For criterion 9 the spike ran six more cases on
+  both engines: a class period held in the collection of one and of three bell schedules, and a graduation
+  plan that one and two student school associations name in their root and in a collection. Criterion 6
+  needs a case the 23 do not have, on both engines: one statement that changes two roots, followed by a
+  root change and a collection change of each. Criterion 7 needs a SQL Server case with two databases built
+  alike: commit a change of one document in the second, then in one transaction change that document id in
+  the first and in the second. It fails against the prototype.
+- **Two existing SQL Server tests fail under the prototype.** Rewrite them; do not delete them:
+  - `MssqlChildStampingCardinalityTests.It_keeps_creation_and_last_modified_equal_when_a_creating_transaction_inserts_children`
+    asserts that the collection and extension inserts of a creating transaction allocate one version each.
+    Under the new contract they allocate none.
+  - `MssqlGeneratedDdlAuthoritativeSmokeTests.It_should_not_run_the_root_affected_docs_update_when_a_child_insert_re_fires_the_root_stamp_trigger`
+    asserts that a stamp-only re-firing of the root trigger evaluates the `UPDATE(column)` guard of
+    invariant 6 and does not run the stamping statement. With the marker, that re-firing returns before the
+    guard. Keep both guard assertions for a re-firing without a marker hit, which a collection statement
+    over two documents causes, and add an assertion for the marker exit.
+
   Check `PostgresqlChildStampingCardinalityTests` for the same assumptions.
 - **Concurrency**: the existing SQL Server deadlock and recursion coverage for stamp triggers stays green. The
   skip path must not scan or take update locks on `dms.Document` beyond the one seek.
-- **API integration** (`Tests.Integration`, both engines): full suites pass. The spike's PostgreSQL run did
-  not finish, so a complete PostgreSQL run is required here.
+- **API integration** (`Tests.Integration`, both engines): full suites pass, and one new case covers
+  criterion 10. A second new case covers open point 6: a PUT that renames a document whose key cascades,
+  and adds a row to one of that document's collections, asserting the versions allocated per document. The
+  spike's first PostgreSQL run of the prototype hung after 824 tests and was not investigated; six later
+  full runs of builds with the same trigger code completed. If a run hangs, capture the blocked sessions
+  before stopping it.
 - **Change queries**: a test that reads `availableChangeVersions` and the change-query endpoints while a
   multi-statement transaction is open, for open point 2.
 
@@ -107,14 +200,16 @@ later firings in the same transaction that touch only that document return witho
 
 The attached prototype applies to `main` at `b9b12be24`. It changes `RelationalModelDdlEmitter.cs` and adds
 `MssqlDocumentStampMarker.cs` and `PgsqlDocumentStampMarker.cs`. It implements the marker contract on both
-engines and was measured through the API. It updated no fixture and no test, and it has the four open points.
+engines and was measured through the API. It updated no fixture and no test, and it has the six open points.
+Its SQL Server marker also lacks the database (see the design): that is a defect to fix, not a decision.
 
 ## Release and deployment
 
-- Trigger DDL is emitted with `CREATE OR ALTER` and `CREATE OR REPLACE`, and no mapping-version bump is
-  needed. A database with the old triggers stays correct and keeps stamping per statement; startup validation
-  does not detect it. Say in the deployment notes how an existing database gets the new triggers:
-  reprovisioning, or re-running the generated trigger DDL.
+- Trigger DDL can be run again over an existing database: `CREATE OR ALTER TRIGGER` on SQL Server;
+  `CREATE OR REPLACE FUNCTION`, then `DROP TRIGGER IF EXISTS` and `CREATE TRIGGER`, on PostgreSQL. No
+  mapping-version bump is needed. A database with the old triggers stays correct and keeps stamping per
+  statement; startup validation does not detect it. Say in the deployment notes how an existing database
+  gets the new triggers: reprovisioning, or re-running the generated trigger DDL.
 - PostgreSQL needs no server configuration: custom setting names with a prefix are accepted as placeholders,
   including on managed services.
 - Rebuild the Minimal and Populated template packages on both engines and update consumer pins. Share that

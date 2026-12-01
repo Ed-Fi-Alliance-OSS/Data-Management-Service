@@ -54,8 +54,10 @@ does not depend on how large the referenced tables were when it was built.
    table has grown.
 3. The lookup returns the same rows as before for every group shape: concrete target, abstract target,
    descriptor target, descriptor inside a target's identity, and key-unified columns.
-4. A statement that follows the lookup in the same command or transaction runs with the session's planner
-   settings, and so does the next transaction on the same pooled connection.
+4. A statement that follows the lookup in the same command or transaction runs with the planner settings
+   that were in force before the lookup, and so does the next transaction on the same pooled connection.
+   That includes values the session set with `SET` and values the enclosing transaction set with
+   `SET LOCAL`.
 5. No path raises a PostgreSQL warning, including a lookup sent outside a transaction.
 6. Every command returns the same result sets as before, and a POST create stays at two commands.
 7. SQL Server command text is byte-identical to before.
@@ -70,7 +72,10 @@ does not depend on how large the referenced tables were when it was built.
 - **Integration** (`Backend.Postgresql.Tests.Integration`): one test each for criteria 1, 2, 4 and 5, read
   from `pg_prepared_statements`, `EXPLAIN` and `SHOW`. For criterion 2, prepare and run the lookup against a
   target table of a few analyzed rows, load rows, and explain the prepared statement again. The tests fail
-  when the change is reverted.
+  when the change is reverted. For criterion 4, run the lookup with non-default values of the four
+  settings in force, set once with `SET` in the session and once with `SET LOCAL` in the transaction, and
+  read them back after the lookup in the same transaction and after it ends. That test fails against the
+  prototype.
 - **API integration** (`Tests.Integration`, both engines): full suites pass.
 
 ## Implementation guidance (non-binding)
@@ -80,6 +85,16 @@ The spike's prototype is attached to this ticket (one file, about 50 lines). It 
 `enable_mergejoin = off`, and sets all four back with `TO DEFAULT` after the statement. `SET LOCAL` returns
 no result set. The prototype carries an environment switch that the product does not need.
 
+- **The prototype's reset is a defect.** `SET LOCAL ... TO DEFAULT` gives a setting its session default, not
+  the value it had before the lookup. When the session has changed one of the four settings with `SET`, or
+  the transaction with `SET LOCAL`, every statement after the lookup runs with the default until the
+  transaction ends. Checked in psql on PostgreSQL 18: with `plan_cache_mode = force_custom_plan` set by the
+  session or by the transaction, it read `auto` after the lookup for the rest of the transaction. A value
+  given as a connection option is kept. Criterion 4 requires the earlier values. Two ways restored them in
+  psql;
+  neither was tried through the API or timed: a savepoint before the settings and `ROLLBACK TO SAVEPOINT`
+  after the lookup, or saving the four values in transaction-local custom settings and writing them back
+  with `set_config`.
 - All three `enable_` settings are needed. Forcing the cached plan alone leaves a plan built on a small table
   as a hash join over a sequential scan, which then cost 27 ms per lookup at 500,000 rows until the next
   `ANALYZE`. `enable_seqscan = off` alone gives a full index scan.

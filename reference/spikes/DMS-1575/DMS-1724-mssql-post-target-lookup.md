@@ -29,6 +29,12 @@ a batch-local variable first, and search the root table with plain values on eve
   each key column with a parameter or one of those variables.
 - The lookups stay inside the capture's logical statement: one result set, the same ordinal, no extra round
   trip, on the composite path and on the ordered-segments path.
+- Consistency between the lookups and the capture. Today they are one statement and read one snapshot. As
+  separate statements under read committed snapshot isolation they read different snapshots, so a
+  referenced document's identity change can commit between them. This story must not add that case.
+- Not in scope: `main` already returns a document whose key has changed when the identity change is still
+  uncommitted as the capture statement starts. The statement reads its snapshot, waits for the document
+  lock and returns the row. The requirement here is to be no worse than `main`.
 - The variable names are reserved in the composite command like the carrier's own variables.
 - Unit tests and database tests that assert or embed the SQL Server predicate text.
 - The design-document edits below.
@@ -49,9 +55,9 @@ a batch-local variable first, and search the root table with plain values on eve
 
 ## Acceptance criteria
 
-1. On SQL Server, for a resource whose natural key holds a reference or a descriptor, the root-table predicate
-   of the POST capture statement contains no subquery, and the statement reads the root table through one
-   seek on `UX_<R>_NK` that uses every key column.
+1. On SQL Server, for a resource whose natural key holds a reference or a descriptor, the POST capture
+   statement compares every key column of the root table with a parameter or a variable, and reads the root
+   table through one seek on `UX_<R>_NK` that uses every key column.
 2. The capture statement's logical reads do not grow with the number of rows in the root table.
 3. A lookup that matches more than one row fails the request. It never picks a row.
 4. A reference or descriptor that does not exist yields no target, and the request reports it as before.
@@ -59,8 +65,11 @@ a batch-local variable first, and search the root table with plain values on eve
    id, on a small table and on a populated one.
 6. Two concurrent POSTs of the same new natural key end as before: one document, and the existing conflict
    handling for the other request.
-7. A referenced document that changes identity between the variable assignments and the capture cannot
-   produce a duplicate: `UX_<R>_NK` rejects it and the request follows the existing conflict handling.
+7. Splitting the lookups adds no case in which the capture returns a document whose natural key differs
+   from the request's. When a referenced document's identity change commits after its variable was assigned
+   and before the capture, the capture returns no target and the request continues as it does on `main`
+   when no document matches. It cannot produce a duplicate either: `UX_<R>_NK` rejects it and the request
+   follows the existing conflict handling.
 8. Every logical statement still returns exactly one result set, and a POST create stays at two commands.
 9. SQL for PostgreSQL, and for keys of scalars only on both engines, is byte-identical to before.
 
@@ -74,17 +83,35 @@ a batch-local variable first, and search the root table with plain values on eve
   the predicate. Add one that loads enough rows to make a prefix seek visible and asserts flat logical reads
   for the capture statement; it fails when the change is reverted. Add the more-than-one-match and the
   missing-reference cases against real tables.
+- **Concurrency** (`Backend.Mssql.Tests.Integration`), for criterion 7: two sessions, ordered by explicit
+  signals. Session 1 runs the lookups. Session 2 changes the identity of a referenced document and commits;
+  in a second case it also gives the old identity to another document. Session 1 then runs the capture and
+  must get no target. The test fails against the prototype.
 - **API integration** (`Tests.Integration`, both engines): full suites pass.
 
 ## Implementation guidance (non-binding)
 
-The spike's prototype is attached to this ticket (five files, about 130 lines). It passed the SQL Server API
-integration suite and changed no unit test.
+The spike's prototype is attached to this ticket (`create-lookup-hoisted-references.patch`, five files, about
+130 lines). It passed the SQL Server API integration suite and changed no unit test. A second patch on top of
+it (`create-lookup-key-recheck.patch`, two files) adds the key re-check described below.
 
 - The predicate builder returns `SET @v = (SELECT ...)` statements in front of the predicate, separated by a
   marker comment. `SET` with a scalar subquery keeps the more-than-one-row error; `SELECT @v = ...` would not.
-- `RelationalWriteFirstPhase` renames the parameters over the whole text, then splits it, and the SQL Server
-  carrier emits the statements ahead of the capture `SELECT`.
+- `CompositeRelationalWriteFirstPhase` (in `RelationalWriteFirstPhase.cs`) renames the parameters over the
+  whole text, then splits it, and the SQL Server carrier emits the statements ahead of the capture `SELECT`.
+- The first patch alone does not meet criterion 7. One way to meet it and keep the root predicate flat:
+  repeat each reference's key comparison inside the capture statement, by primary key, as
+  `EXISTS (SELECT 1 FROM <target> WHERE DocumentId = @v AND <key columns> = <parameters>)`. Holding locks
+  on the referenced rows from the lookups would also work, but every POST would then lock the documents it
+  references.
+- That re-check was tried in two ways. On stand-in tables with the capture's lock hints it returned no
+  target when the change committed in between, and behaved as `main` does when the change was still
+  uncommitted. Built into the prototype (the second patch), it added 1-3 microseconds per create and about
+  5 per POST of an existing document on million-row tables, and passed the SQL Server API integration
+  suite. Its plan, captured on one attendance resource, still meets criteria 1 and 2: one seek on
+  `UX_<R>_NK` with every key column, then one primary-key seek per re-checked reference, run only when a
+  document was found. The built form was not raced with two sessions. Descriptor lookups need no re-check,
+  because a descriptor's identity cannot change.
 - Two alternatives fail: `FORCESEEK` naming three or more key columns is rejected for this statement (error
   8622), and `OPTION (LOOP JOIN)` made the lookup slower.
 
