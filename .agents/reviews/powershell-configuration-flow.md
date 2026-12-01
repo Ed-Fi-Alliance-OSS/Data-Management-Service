@@ -151,6 +151,14 @@ test results), and the filter skips `bin/` and `obj/`. Do not cite or analyze ge
 ignored files unless the change produces them and their content is the subject of the claim; say
 so when it is. CI's analyzer settings live in an external workflow and may differ.
 
+**Attempt every applicable check and report the outcome.** Set the snippet placeholders. Before
+the findings, give one line each for parsing with captured errors, AST evidence for structural
+claims, pinned PSScriptAnalyzer with the loaded-version check, and keys-only listing when `.env`
+files are on the traced path. Preserve the guide's output rules when adapting AST queries. Mark
+each check `ran`, `refused` (brief redacted reason), or `failed` (error ID if available). If a
+required check was skipped, refused, or failed to complete, start the report with
+`REVIEW INCOMPLETE: <check>`. Structural claims still require AST evidence.
+
 ## 3. Definition and Value Pass
 
 For each value that selects a database, engine, endpoint, credential key, package, or Data
