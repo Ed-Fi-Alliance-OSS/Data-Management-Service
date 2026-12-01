@@ -616,7 +616,7 @@ Within a single transaction:
    - insert unmatched visible request candidates only when Core marked the corresponding request collection item creatable
    - reserve any needed `CollectionItemId`s from `dms.CollectionItemIdSequence` using the table's `CollectionKeyPreallocationPlan`
    - update matched rows in place using `CollectionMergePlan.UpdateByStableRowIdentitySql`, with `CollectionMergePlan.StableRowIdentityBindingIndex` targeting the matched row and the same compiled-binding overlay model preserving bindings governed by `HiddenMemberPaths`
-   - delete omitted visible rows using `CollectionMergePlan.DeleteByStableRowIdentitySql`
+   - delete omitted visible rows using `CollectionMergePlan.DeleteByStableRowIdentitySql`, except under a separate-table row kept although the request omits its scope: there a child collection the schema requires keeps its stored rows (see the separate-table `VisibleAbsent` outcome in [profiles.md](profiles.md))
    - bulk insert newly created rows
    - recompute `Ordinal` for the stored sibling set using the deterministic post-merge sibling-order rule below and `CollectionMergePlan.OrdinalBindingIndex`
    - project hydrated current rows for guarded no-op detection using `CollectionMergePlan.CompareBindingIndexesInOrder` rather than SQL parsing or column-name re-derivation

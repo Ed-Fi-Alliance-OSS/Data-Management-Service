@@ -558,6 +558,11 @@ public static partial class ParityScenarioCatalog
             "It_keeps_the_required_title_when_an_update_omits_a_content_standard_with_listed_authors"
         ),
         ListedMembers(
+            "ListedKeyUnifiedReference",
+            "PUT and a POST that updates keep a Survey's listed schoolYearTypeReference, whose school year shares a non-nullable column with an absent sessionReference, whether the request sends or omits it.",
+            "It_keeps_the_stored_school_year_when_an_update_lists_a_key_unified_reference"
+        ),
+        ListedMembers(
             "ListedExtensionCreate",
             "A create through the profile does not write the listed extension.",
             "It_creates_a_school_without_the_listed_extension"

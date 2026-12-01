@@ -65,6 +65,9 @@ internal static class ExcludeOnlyListedMembersProfileScenario
     private const string DataValidationFailedType = "urn:ed-fi:api:bad-request:data-validation-failed";
     private const string ContentStandardExcludesAuthorsWritable =
         "application/vnd.ed-fi.assessment.assessment-contentstandard-excludes-authors.writable+json";
+    private const string SurveysEndpoint = "/data/ed-fi/surveys";
+    private const string SurveySchoolYearExcludedWritable =
+        "application/vnd.ed-fi.survey.survey-excludes-schoolyeartypereference.writable+json";
     private const string IdentityReferenceWritable =
         "application/vnd.ed-fi.studentschoolassociation.excludeonly-identity-reference.writable+json";
 
@@ -975,6 +978,86 @@ internal static class ExcludeOnlyListedMembersProfileScenario
             ["contentStandard"] = contentStandard,
         };
     }
+
+    public static async Task It_keeps_the_stored_school_year_when_an_update_lists_a_key_unified_reference(
+        ApiIntegrationHarness harness
+    )
+    {
+        foreach (int year in new[] { 2027, 2028 })
+        {
+            using HttpResponseMessage schoolYear = await SendAsync(
+                harness,
+                HttpMethod.Post,
+                SchoolYearTypesEndpoint,
+                new JsonObject
+                {
+                    ["schoolYear"] = year,
+                    ["currentSchoolYear"] = false,
+                    ["schoolYearDescription"] = $"{year - 1}-{year}",
+                },
+                StandardJsonContentType
+            );
+            schoolYear.StatusCode.Should().BeOneOf(HttpStatusCode.Created, HttpStatusCode.OK);
+        }
+
+        // The listed schoolYearTypeReference is excluded, so the request may send or omit it, and a
+        // sent value is ignored. Its schoolYear shares a non-nullable column with the absent
+        // sessionReference, so the update must take the school year from storage.
+        foreach (HttpMethod method in new[] { HttpMethod.Put, HttpMethod.Post })
+        {
+            foreach (bool sendsReference in new[] { true, false })
+            {
+                string name = $"{method.Method}-{(sendsReference ? "SENT" : "OMITTED")}";
+                JsonObject create = Survey($"LISTED-SCHOOL-YEAR-{name}", "Original");
+                create["schoolYearTypeReference"] = new JsonObject { ["schoolYear"] = 2027 };
+                string location = await CreateAsync(harness, SurveysEndpoint, create);
+
+                JsonObject update = Survey($"LISTED-SCHOOL-YEAR-{name}", "Updated");
+                if (sendsReference)
+                {
+                    update["schoolYearTypeReference"] = new JsonObject { ["schoolYear"] = 2028 };
+                }
+                string path = SurveysEndpoint;
+                HttpStatusCode expectedStatus = HttpStatusCode.OK;
+                if (method == HttpMethod.Put)
+                {
+                    update["id"] = location.Split('/')[^1];
+                    path = location;
+                    expectedStatus = HttpStatusCode.NoContent;
+                }
+
+                using (
+                    HttpResponseMessage response = await SendAsync(
+                        harness,
+                        method,
+                        path,
+                        update,
+                        SurveySchoolYearExcludedWritable
+                    )
+                )
+                {
+                    response
+                        .StatusCode.Should()
+                        .Be(expectedStatus, $"{name}: {await response.Content.ReadAsStringAsync()}");
+                }
+
+                JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
+                stored["surveyTitle"]!.GetValue<string>().Should().Be("Updated", $"{name}: {stored}");
+                int? storedSchoolYear = stored["schoolYearTypeReference"]?["schoolYear"]?.GetValue<int>();
+                storedSchoolYear
+                    .Should()
+                    .Be(2027, $"{name}: the rule lists schoolYearTypeReference: {stored}");
+            }
+        }
+    }
+
+    private static JsonObject Survey(string surveyIdentifier, string title) =>
+        new()
+        {
+            ["surveyIdentifier"] = surveyIdentifier,
+            ["namespace"] = "uri://ed-fi.org/Survey",
+            ["surveyTitle"] = title,
+        };
 
     public static async Task It_creates_a_school_without_the_listed_extension(ApiIntegrationHarness harness)
     {

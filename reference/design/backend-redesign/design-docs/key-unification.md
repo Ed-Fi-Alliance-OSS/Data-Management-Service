@@ -634,6 +634,10 @@ In addition to conflict detection, flattening MUST apply the following required 
 2. **Canonical nullability**:
    - If `CanonicalColumn.IsNullable = false`, the canonical value computed for the class MUST be non-null; otherwise
      the write MUST fail closed.
+   - Under a write profile, for the root row of an existing document, the profile merge applies this check instead
+     of flattening. The shaped request omits a member the profile hides, so flattening alone can compute a null
+     canonical value that the merge then takes from the stored row (see [profiles.md](profiles.md)). The check
+     still runs before any DML is issued.
 
 **DDL generation**
 

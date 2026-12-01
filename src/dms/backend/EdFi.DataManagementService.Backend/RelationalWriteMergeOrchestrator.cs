@@ -179,7 +179,11 @@ internal sealed class RelationalWriteMergeOrchestrator(
                 // presence. The synthesizer must still see an empty visible-present
                 // extension buffer so Insert/Update overlay can run.
                 emitEmptyExtensionBuffers: true,
-                allowMissingDocumentReferencesForPrecedence: allowMissingDocumentReferencesForPrecedence
+                allowMissingDocumentReferencesForPrecedence: allowMissingDocumentReferencesForPrecedence,
+                // A hidden key-unification member is absent from the shaped request, so for an
+                // existing document the merge takes its value from the stored row and checks
+                // the final canonical value itself.
+                deferRootNonNullableKeyUnificationCheck: currentState is not null
             )
         );
 

@@ -167,7 +167,8 @@ public sealed record FlatteningInput
         ResolvedReferenceSet resolvedReferences,
         bool emitEmptyExtensionBuffers = false,
         bool validateStorageCollapsedCollectionIdentityUniqueness = false,
-        bool allowMissingDocumentReferencesForPrecedence = false
+        bool allowMissingDocumentReferencesForPrecedence = false,
+        bool deferRootNonNullableKeyUnificationCheck = false
     )
     {
         OperationKind = operationKind;
@@ -180,6 +181,7 @@ public sealed record FlatteningInput
         ValidateStorageCollapsedCollectionIdentityUniqueness =
             validateStorageCollapsedCollectionIdentityUniqueness;
         AllowMissingDocumentReferencesForPrecedence = allowMissingDocumentReferencesForPrecedence;
+        DeferRootNonNullableKeyUnificationCheck = deferRootNonNullableKeyUnificationCheck;
     }
 
     /// <summary>
@@ -241,6 +243,14 @@ public sealed record FlatteningInput
     /// reference values.
     /// </summary>
     public bool AllowMissingDocumentReferencesForPrecedence { get; init; }
+
+    /// <summary>
+    /// When true, a null key-unification canonical value on the root row does not fail the
+    /// non-nullable check during flattening. The profile merge of an existing document sets this:
+    /// a member the profile hides is absent from the shaped request, so only the merge can take
+    /// its value from the stored row, and the merge repeats the check on the final row.
+    /// </summary>
+    public bool DeferRootNonNullableKeyUnificationCheck { get; init; }
 }
 
 /// <summary>

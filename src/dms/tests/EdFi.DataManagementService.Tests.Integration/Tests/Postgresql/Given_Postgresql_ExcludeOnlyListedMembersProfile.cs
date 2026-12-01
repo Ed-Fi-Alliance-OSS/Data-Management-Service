@@ -85,6 +85,12 @@ public sealed class Given_Postgresql_ExcludeOnlyListedMembersProfile : Postgresq
         );
 
     [Test]
+    public Task It_keeps_the_stored_school_year_when_an_update_lists_a_key_unified_reference() =>
+        ExcludeOnlyListedMembersProfileScenario.It_keeps_the_stored_school_year_when_an_update_lists_a_key_unified_reference(
+            Harness
+        );
+
+    [Test]
     public Task It_creates_a_school_without_the_listed_extension() =>
         ExcludeOnlyListedMembersProfileScenario.It_creates_a_school_without_the_listed_extension(Harness);
 

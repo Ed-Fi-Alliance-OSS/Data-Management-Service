@@ -131,6 +131,7 @@ public class Given_The_Parity_Scenario_Catalog
         "Api/ExcludeOnlyListedMembersProfile/ListedExtensionUpdateByPost",
         "Api/ExcludeOnlyListedMembersProfile/VisibleExtensionListingItsOnlyReference",
         "Api/ExcludeOnlyListedMembersProfile/OmittedObjectKeptByListedCollection",
+        "Api/ExcludeOnlyListedMembersProfile/ListedKeyUnifiedReference",
         "Api/ExcludeOnlyListedMembersProfile/ListedExtensionCreate",
         "Api/ExcludeOnlyListedMembersProfile/ListedObjectInCollectionItem",
         "Api/ExcludeOnlyListedMembersProfile/AnotherKindStillRequired",

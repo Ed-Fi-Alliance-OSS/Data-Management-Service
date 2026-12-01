@@ -612,3 +612,101 @@ public class Given_RelationalWriteMergeOrchestrator_with_schema_required_member_
             .MustHaveHappenedOnceExactly();
     }
 }
+
+[TestFixture(true)]
+[TestFixture(false)]
+public class Given_RelationalWriteMergeOrchestrator_with_a_profile_write_context_for_an_existing_or_new_document(
+    bool documentExists
+)
+{
+    private RelationalWriteMergeOrchestratorTestSupport.Harness _harness = null!;
+
+    [SetUp]
+    public void Setup()
+    {
+        _harness = RelationalWriteMergeOrchestratorTestSupport.CreateHarness();
+        var profileWriteContext = _harness.ProfileRequest.ProfileWriteContext!;
+        var invoker = A.Fake<IStoredStateProjectionInvoker>();
+        A.CallTo(() =>
+                invoker.ProjectStoredState(
+                    A<JsonNode>._,
+                    A<ProfileAppliedWriteRequest>._,
+                    A<IReadOnlyList<CompiledScopeDescriptor>>._
+                )
+            )
+            .Returns(
+                new ProfileAppliedWriteContext(
+                    profileWriteContext.Request,
+                    JsonNode.Parse("""{"schoolId":155901}""")!,
+                    [
+                        new StoredScopeState(
+                            new ScopeInstanceAddress("$", []),
+                            ProfileVisibilityKind.VisiblePresent,
+                            []
+                        ),
+                    ],
+                    []
+                )
+            );
+        var readMaterializer = A.Fake<IRelationalReadMaterializer>();
+        A.CallTo(() => readMaterializer.Materialize(A<RelationalReadMaterializationRequest>._))
+            .Returns(JsonNode.Parse("""{"schoolId":155901}""")!);
+        var sut = new RelationalWriteMergeOrchestrator(
+            _harness.Flattener,
+            readMaterializer,
+            A.Fake<IRelationalWriteNoProfileMergeSynthesizer>(),
+            _harness.ProfileSynthesizer
+        );
+
+        var request = _harness.ProfileRequest with
+        {
+            ProfileWriteContext = profileWriteContext with { StoredStateProjectionInvoker = invoker },
+        };
+        RelationalWriteTargetContext targetContext = documentExists
+            ? new RelationalWriteTargetContext.ExistingDocument(345L, new DocumentUuid(Guid.NewGuid()), 44L)
+            : request.TargetContext;
+        var currentState = documentExists
+            ? new RelationalWriteCurrentState(
+                new DocumentMetadataRow(
+                    345L,
+                    Guid.NewGuid(),
+                    44L,
+                    new DateTimeOffset(2026, 4, 2, 12, 0, 0, TimeSpan.Zero),
+                    1
+                ),
+                [
+                    new HydratedTableRows(
+                        request.WritePlan.Model.Root,
+                        [
+                            [345L, 155901, "Lincoln High"],
+                        ]
+                    ),
+                ],
+                []
+            )
+            : null;
+
+        var boundary = sut.Resolve(
+            request,
+            targetContext,
+            currentState,
+            RelationalWriteMergeOrchestratorTestSupport.CreateResolvedReferences(),
+            allowMissingDocumentReferencesForPrecedence: false
+        );
+
+        boundary.ImmediateResult.Should().BeNull();
+    }
+
+    [Test]
+    public void It_defers_the_root_non_nullable_key_unification_check_only_for_an_existing_document()
+    {
+        A.CallTo(() =>
+                _harness.Flattener.Flatten(
+                    A<FlatteningInput>.That.Matches(input =>
+                        input.DeferRootNonNullableKeyUnificationCheck == documentExists
+                    )
+                )
+            )
+            .MustHaveHappenedOnceExactly();
+    }
+}
