@@ -309,9 +309,10 @@ public class Given_A_Failure_Before_Any_Read : SidePipelineFixture
         new() { PrepareFailure = new InvalidOperationException("no EffectiveSchemaHash") };
 
     [Test]
-    public void It_fails_the_side_in_the_reads_phase_without_facts()
+    public void It_fails_the_side_in_the_prepare_phase_without_facts()
     {
-        Written.Status.Phase.Should().Be(PerfBenchmarkSideStatus.ReadsPhase);
+        Written.Status.Phase.Should().Be(PerfBenchmarkSideStatus.PreparePhase);
+        Written.Status.Reason.Should().Be("no EffectiveSchemaHash");
         Written.OwnershipPublished.Should().BeFalse();
         Written.EffectiveLogLevel.Should().BeEmpty();
     }

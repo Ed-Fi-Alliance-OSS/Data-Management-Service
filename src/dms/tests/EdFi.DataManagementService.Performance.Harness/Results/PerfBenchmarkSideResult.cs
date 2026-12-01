@@ -56,11 +56,18 @@ public sealed record PerfBenchmarkSideStatus(string State, string? Phase = null,
     public const string Completed = "completed";
     public const string Failed = "failed";
 
+    public const string PreparePhase = "prepare";
     public const string ReadsPhase = "reads";
     public const string PostReadPhase = "post-read";
     public const string WritesPhase = "writes";
 
-    public static readonly IReadOnlyList<string> Phases = [ReadsPhase, PostReadPhase, WritesPhase];
+    public static readonly IReadOnlyList<string> Phases =
+    [
+        PreparePhase,
+        ReadsPhase,
+        PostReadPhase,
+        WritesPhase,
+    ];
 }
 
 /// <summary>

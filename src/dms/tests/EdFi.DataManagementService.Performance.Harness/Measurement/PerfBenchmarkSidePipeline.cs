@@ -276,7 +276,7 @@ public static class PerfBenchmarkSidePipeline
                 plan,
                 new PerfBenchmarkSideStatus(
                     PerfBenchmarkSideStatus.Failed,
-                    FailedPhase(writing, observer.AllReadsCompleted),
+                    FailedPhase(facts is not null, writing, observer.AllReadsCompleted),
                     failure.Message
                 ),
                 facts ?? PerfBenchmarkSideFacts.Unknown,
@@ -300,11 +300,18 @@ public static class PerfBenchmarkSidePipeline
     }
 
     /// <summary>
-    /// A read that did not complete fails the reads; when every planned read completed, the
-    /// failure came after them (plan replay, environment capture, artifacts).
+    /// A failure before the side's facts were captured (ownership and the required values)
+    /// fails the prepare phase; a read that did not complete fails the reads; when every
+    /// planned read completed, the failure came after them (plan replay, environment capture,
+    /// artifacts); then the writes.
     /// </summary>
-    public static string FailedPhase(bool writing, bool allReadsCompleted)
+    public static string FailedPhase(bool prepared, bool writing, bool allReadsCompleted)
     {
+        if (!prepared)
+        {
+            return PerfBenchmarkSideStatus.PreparePhase;
+        }
+
         if (writing)
         {
             return PerfBenchmarkSideStatus.WritesPhase;

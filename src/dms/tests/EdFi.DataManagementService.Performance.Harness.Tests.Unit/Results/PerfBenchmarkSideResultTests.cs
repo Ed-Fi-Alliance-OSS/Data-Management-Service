@@ -183,6 +183,24 @@ public class Given_A_Side_Result
     }
 
     [Test]
+    public void It_accepts_a_side_that_failed_while_preparing()
+    {
+        SideResultSamples
+            .Errors(
+                SideResultSamples.FailedInReads() with
+                {
+                    Status = new PerfBenchmarkSideStatus(
+                        PerfBenchmarkSideStatus.Failed,
+                        PerfBenchmarkSideStatus.PreparePhase,
+                        "The database records no EffectiveSchemaHash."
+                    ),
+                }
+            )
+            .Should()
+            .BeEmpty();
+    }
+
+    [Test]
     public void It_rejects_an_unknown_failure_phase()
     {
         SideResultSamples

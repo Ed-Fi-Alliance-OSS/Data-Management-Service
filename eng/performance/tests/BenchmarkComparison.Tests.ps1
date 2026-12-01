@@ -127,7 +127,7 @@ Describe 'Invoke-BenchmarkComparison' {
         Mock -ModuleName BenchmarkComparison Wait-BenchmarkDelay { $script:Clock = $script:Clock.AddSeconds($Seconds) }
         Mock -ModuleName BenchmarkComparison Copy-HarnessOverlay { }
         Mock -ModuleName BenchmarkComparison Invoke-BenchmarkGit {
-            $result = { param($ExitCode, $Output) [pscustomobject]@{ ExitCode = $ExitCode; Output = @($Output) } }
+            $result = { param($ExitCode, $Output) [pscustomobject]@{ ExitCode = $ExitCode; Output = @($Output); Error = @() } }
             switch ($ArgumentList[0]) {
                 'status' {
                     if ($Repository -eq $script:SourceRoot) {
@@ -855,7 +855,16 @@ Describe 'Get-BenchmarkHostFact' {
     It 'Given batteries with status <Status>, AC power is <Expected>' -ForEach @(
         @{ Status = @(2); Expected = $true }
         @{ Status = @(1, 2); Expected = $true }
+        @{ Status = @(3); Expected = $true }
+        @{ Status = @(6); Expected = $true }
+        @{ Status = @(7); Expected = $true }
+        @{ Status = @(8); Expected = $true }
+        @{ Status = @(9); Expected = $true }
+        @{ Status = @(1, 6); Expected = $true }
         @{ Status = @(1); Expected = $false }
+        @{ Status = @(4); Expected = $false }
+        @{ Status = @(5); Expected = $false }
+        @{ Status = @(11); Expected = $false }
     ) {
         $script:Batteries = @($Status | ForEach-Object { [pscustomobject]@{ BatteryStatus = $_ } })
 
@@ -941,6 +950,109 @@ Describe 'Copy-HarnessOverlay' {
         Join-Path $worktree "$prefix/Committed.cs" | Should -Exist
         Join-Path $worktree "$prefix/X.csproj.user" | Should -Not -Exist
         Join-Path $worktree "$prefix/Stale.cs" | Should -Not -Exist
+    }
+
+    It 'Given a commit git cannot check out, the failure names what git reported' {
+        $prefix = 'src/dms/tests/EdFi.DataManagementService.Performance.Harness'
+        $source = Join-Path $TestDrive "overlay-bad-$([guid]::NewGuid().ToString('N'))"
+        New-Item -ItemType Directory -Force -Path (Join-Path $source $prefix) | Out-Null
+        Invoke-TestGit $source init --quiet
+        Set-Content -LiteralPath (Join-Path $source "$prefix/Committed.cs") -Value 'committed'
+        Invoke-TestGit $source add --all
+        Invoke-TestGit $source commit --quiet -m harness
+
+        { InModuleScope BenchmarkComparison -Parameters @{ Worktree = $source } {
+                Copy-HarnessOverlay -Worktree $Worktree -Commit ('0' * 40)
+            } } | Should -Throw -ExpectedMessage "*harness overlay from $('0' * 40) failed: *$('0' * 40)*"
+    }
+}
+
+Describe 'Git output with warnings on stderr' {
+    # Real git in TestDrive. Git writes traces and warnings to stderr even when it succeeds, so
+    # the clean-tree checks and the commit lookup must read standard output only.
+    BeforeAll {
+        $script:GitRepo = Join-Path $TestDrive "stderr-$([guid]::NewGuid().ToString('N'))"
+        $harnessDirectory = Join-Path $script:GitRepo 'src/dms/tests/EdFi.DataManagementService.Performance.Harness'
+        New-Item -ItemType Directory -Force -Path $harnessDirectory | Out-Null
+        function script:Invoke-StderrGit {
+            param([Parameter(ValueFromRemainingArguments)][string[]] $Arguments)
+            $output = git -C $script:GitRepo -c user.name=test -c user.email=test@example.invalid -c core.autocrlf=false -c commit.gpgsign=false @Arguments 2>&1
+            if ($LASTEXITCODE -ne 0) { throw "git $Arguments failed: $output" }
+        }
+        Invoke-StderrGit init --quiet
+        Set-Content -LiteralPath (Join-Path $harnessDirectory 'Committed.cs') -Value 'first'
+        Invoke-StderrGit add --all
+        Invoke-StderrGit commit --quiet -m first
+        Set-Content -LiteralPath (Join-Path $harnessDirectory 'Committed.cs') -Value 'second'
+        Invoke-StderrGit add --all
+        Invoke-StderrGit commit --quiet -m second
+        $script:GitHead = (git -C $script:GitRepo rev-parse HEAD).Trim()
+        # One name for a branch and a lightweight tag on different commits: git resolves it to
+        # the tag and warns that the name is ambiguous.
+        Invoke-StderrGit branch amb HEAD~1
+        Invoke-StderrGit update-ref refs/tags/amb HEAD
+    }
+
+    Context 'With GIT_TRACE set' {
+        BeforeEach {
+            $script:SavedTrace = $env:GIT_TRACE
+            $env:GIT_TRACE = '1'
+        }
+
+        AfterEach {
+            $env:GIT_TRACE = $script:SavedTrace
+        }
+
+        It 'Given a trace on stderr, the commit lookup still resolves HEAD' {
+            InModuleScope BenchmarkComparison -Parameters @{ Repository = $script:GitRepo } {
+                Resolve-BenchmarkCommit -Repository $Repository -Commit 'HEAD'
+            } | Should -Be $script:GitHead
+        }
+
+        It 'Given a trace on stderr, <Check> still finds a clean repository clean' -ForEach @(
+            @{ Check = 'Assert-BenchmarkCleanSource'; Parameter = 'SourceRoot' }
+            @{ Check = 'Assert-BenchmarkCleanOverlay'; Parameter = 'Worktree' }
+        ) {
+            { InModuleScope BenchmarkComparison -Parameters @{ Check = $Check; Arguments = @{ $Parameter = $script:GitRepo } } {
+                    & $Check @Arguments
+                } } | Should -Not -Throw
+        }
+    }
+
+    It 'Given an ambiguous refname, git warns on stderr and the commit still resolves' {
+        $result = InModuleScope BenchmarkComparison -Parameters @{ Repository = $script:GitRepo } {
+            Invoke-BenchmarkGit -Repository $Repository -ArgumentList @('rev-parse', '--verify', 'amb^{commit}')
+        }
+        $result.Error -join ' ' | Should -Match 'ambiguous'
+        $result.Output | Should -Be @($script:GitHead)
+
+        InModuleScope BenchmarkComparison -Parameters @{ Repository = $script:GitRepo } {
+            Resolve-BenchmarkCommit -Repository $Repository -Commit 'amb'
+        } | Should -Be $script:GitHead
+    }
+}
+
+Describe 'Module error preference' {
+    It 'Given a cmdlet fails inside the module, the module stops instead of continuing' {
+        { InModuleScope BenchmarkComparison -Parameters @{ Path = (Join-Path $TestDrive 'missing-item') } {
+                Remove-Item -LiteralPath $Path
+                'continued'
+            } } | Should -Throw -ExpectedMessage '*missing-item*'
+    }
+
+    It 'Given PSNativeCommandUseErrorActionPreference is on globally, a failing git still returns its exit code' {
+        $saved = $global:PSNativeCommandUseErrorActionPreference
+        $global:PSNativeCommandUseErrorActionPreference = $true
+        try {
+            $result = InModuleScope BenchmarkComparison -Parameters @{ Repository = $TestDrive } {
+                Invoke-BenchmarkGit -Repository $Repository -ArgumentList @('rev-parse', '--verify', 'definitely-not-a-ref')
+            }
+        }
+        finally {
+            $global:PSNativeCommandUseErrorActionPreference = $saved
+        }
+
+        $result.ExitCode | Should -Not -Be 0
     }
 }
 

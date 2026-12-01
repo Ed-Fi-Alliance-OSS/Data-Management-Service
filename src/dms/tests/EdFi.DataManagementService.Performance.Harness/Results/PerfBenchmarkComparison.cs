@@ -1893,8 +1893,16 @@ public static class PerfBenchmarkComparisonLoader
             {
                 sides.Add(LoadSide(directory));
             }
+            // InvalidOperationException: a paging artifact that is just "null"
+            // (PerfArtifactJson.Deserialize). UnauthorizedAccessException is not an IOException.
             catch (Exception exception)
-                when (exception is PerfArtifactValidationException or IOException or JsonException)
+                when (exception
+                        is PerfArtifactValidationException
+                            or IOException
+                            or JsonException
+                            or InvalidOperationException
+                            or UnauthorizedAccessException
+                )
             {
                 errors.Add($"pair {planned.Pair} {planned.Role}: unreadable artifacts: {exception.Message}");
             }

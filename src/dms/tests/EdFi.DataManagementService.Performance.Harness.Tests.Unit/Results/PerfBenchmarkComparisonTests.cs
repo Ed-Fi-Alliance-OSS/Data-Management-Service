@@ -2507,6 +2507,36 @@ public class Given_A_Comparison_Directory
             .ShouldBeInvalidBecause("pair 2 baseline: the planned side is missing");
     }
 
+    // The paging reader throws InvalidOperationException on a document that is just null, which
+    // escaped the loader: the report step failed (wrapper exit 1, no comparison.json) instead of
+    // listing the side as unreadable.
+    [TestCase("run-manifest.json")]
+    [TestCase("results.json")]
+    public void It_reports_a_paging_artifact_that_is_null_as_a_load_error(string fileName)
+    {
+        PerfBenchmarkComparisonInput input = new ComparisonBuilder().Build();
+        ComparisonBuilder.WriteDirectory(_directory, input);
+        string file = Directory
+            .GetFiles(
+                PerfBenchmarkComparisonLoader.SideDirectory(_directory, 2, "candidate"),
+                fileName,
+                SearchOption.AllDirectories
+            )
+            .Single();
+        File.WriteAllText(file, "null");
+
+        PerfBenchmarkComparisonInput loaded = PerfBenchmarkComparisonLoader.Load(_directory, input.Profile);
+
+        loaded
+            .LoadErrors.Should()
+            .ContainSingle()
+            .Which.Should()
+            .Contain("pair 2 candidate: unreadable artifacts");
+        PerfBenchmarkComparisonResult result = PerfBenchmarkComparison.Compare(loaded);
+        result.ShouldBeInvalidBecause("pair 2 candidate: the planned side is missing");
+        result.ExitCode.Should().Be(2);
+    }
+
     [Test]
     public void It_rejects_paging_rows_from_another_build_than_the_manifest()
     {

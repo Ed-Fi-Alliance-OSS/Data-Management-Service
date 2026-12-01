@@ -23,6 +23,10 @@
 #>
 
 Set-StrictMode -Version Latest
+# A failed cmdlet stops the run instead of being printed and ignored. Native exit codes stay
+# data, read through $LASTEXITCODE, even when a profile turns this preference on globally.
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $false
 
 $script:OverlayPrefix = 'src/dms/tests/EdFi.DataManagementService.Performance.Harness'
 $script:HarnessProject = "$script:OverlayPrefix/EdFi.DataManagementService.Performance.Harness.csproj"
@@ -42,9 +46,20 @@ $script:Invariant = [Globalization.CultureInfo]::InvariantCulture
 # ------------------------------------------------------------------ external effects (mockable)
 
 function Invoke-BenchmarkGit {
+    <#
+    .SYNOPSIS
+        Runs git and returns its exit code, its standard output lines (Output) and its error
+        output lines (Error). Callers parse Output only: git writes warnings and traces to
+        stderr even when it succeeds.
+    #>
     param([Parameter(Mandatory)][string] $Repository, [Parameter(Mandatory)][string[]] $ArgumentList)
-    $output = @(git -C $Repository @ArgumentList 2>&1 | ForEach-Object { "$_" })
-    return [pscustomobject]@{ ExitCode = $LASTEXITCODE; Output = $output }
+    $records = @(git -C $Repository @ArgumentList 2>&1)
+    $exitCode = $LASTEXITCODE
+    return [pscustomobject]@{
+        ExitCode = $exitCode
+        Output   = @($records | Where-Object { $_ -isnot [Management.Automation.ErrorRecord] } | ForEach-Object { "$_" })
+        Error    = @($records | Where-Object { $_ -is [Management.Automation.ErrorRecord] } | ForEach-Object { "$_" })
+    }
 }
 
 function Invoke-BenchmarkDocker {
@@ -103,7 +118,7 @@ function Copy-HarnessOverlay {
     }
     $checkout = Invoke-BenchmarkGit -Repository $worktreeRoot -ArgumentList @('checkout', $Commit, '--', $script:OverlayPrefix)
     if ($checkout.ExitCode -ne 0) {
-        throw "Checking out the harness overlay from $Commit failed: $($checkout.Output -join ' ')"
+        throw "Checking out the harness overlay from $Commit failed: $($checkout.Error -join ' ')"
     }
 }
 
@@ -175,8 +190,10 @@ function Get-BenchmarkHostFact {
     $plan = Get-BenchmarkActivePowerScheme
     $powerPlan = if ($plan -match '\(([^)]+)\)') { $Matches[1] } else { $plan.Trim() }
     $batteries = @(Get-BenchmarkBattery)
-    # BatteryStatus 2: on AC power. A machine without a battery is on AC by definition.
-    $acOnline = $batteries.Count -eq 0 -or @($batteries | Where-Object BatteryStatus -EQ 2).Count -gt 0
+    # Win32_Battery.BatteryStatus: 2 on AC, 3 fully charged, 6-9 charging all mean external
+    # power; 1 (discharging), 4 and 5 (low, critical), 10 and 11 stay off AC. A machine without
+    # a battery is on AC by definition.
+    $acOnline = $batteries.Count -eq 0 -or @($batteries | Where-Object { $_.BatteryStatus -in 2, 3, 6, 7, 8, 9 }).Count -gt 0
 
     $info = (Invoke-BenchmarkDocker -ArgumentList @('info', '--format', '{{.NCPU}} {{.MemTotal}}')).Output -join ''
     $vmCpus, $memTotal = $info.Trim() -split '\s+'
