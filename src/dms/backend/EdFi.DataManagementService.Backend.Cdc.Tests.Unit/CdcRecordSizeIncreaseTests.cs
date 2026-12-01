@@ -840,7 +840,7 @@ internal class Given_CdcRecordSizeIncrease(Ddl.CdcProvider provider) : CdcReadin
                             }
                         }
                         cancelledAtBoundary = ct.IsCancellationRequested;
-                        await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                        ct.ThrowIfCancellationRequested();
                     }
                     return await real.LatchSourceHistoryLossAsync(incident, ct);
                 }
@@ -849,7 +849,7 @@ internal class Given_CdcRecordSizeIncrease(Ddl.CdcProvider provider) : CdcReadin
         int readBacks = 0;
         A.CallTo(() => _connect.StopAsync(A<CdcDeploymentRequest>._, A<CancellationToken>._))
             .ReturnsLazily(
-                async (CdcDeploymentRequest _, CancellationToken ct) =>
+                (CdcDeploymentRequest _, CancellationToken ct) =>
                 {
                     stops++;
                     _stopped = true;
@@ -867,7 +867,7 @@ internal class Given_CdcRecordSizeIncrease(Ddl.CdcProvider provider) : CdcReadin
                             clock.Advance(_request.Timing.CallTimeout);
                         }
                         cancelledAtBoundary = ct.IsCancellationRequested;
-                        await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                        ct.ThrowIfCancellationRequested();
                     }
                     return Observed(new CdcTransportAcknowledgement());
                 }

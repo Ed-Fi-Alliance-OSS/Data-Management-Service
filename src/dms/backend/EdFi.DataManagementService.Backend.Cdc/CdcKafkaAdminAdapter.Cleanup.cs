@@ -54,7 +54,7 @@ public sealed partial class CdcKafkaAdminAdapter
                 var request = scope.Request;
                 if (topic)
                 {
-                    var before = await InspectTopicAsync(request, artifact.Name, token);
+                    var before = await InspectTopicAsync(request, artifact.Name, token, scope.Clock);
                     if (before is CdcTransportResult<CdcKafkaTopicEvidence>.Absent)
                     {
                         return CdcArtifactCleanup.Removed(artifact, false);
@@ -88,7 +88,7 @@ public sealed partial class CdcKafkaAdminAdapter
                     call.Enter(CdcKafkaOperation.TopicAbsenceReadback);
                     while (true)
                     {
-                        var after = await InspectTopicAsync(request, artifact.Name, token);
+                        var after = await InspectTopicAsync(request, artifact.Name, token, scope.Clock, call);
                         if (after is CdcTransportResult<CdcKafkaTopicEvidence>.Absent)
                         {
                             return CdcArtifactCleanup.Removed(artifact, true);
@@ -99,7 +99,7 @@ public sealed partial class CdcKafkaAdminAdapter
                             return InspectionFailure(after.Diagnostics);
                         }
 
-                        await Task.Delay(request.Timing.PollInterval, token);
+                        await Task.Delay(request.Timing.PollInterval, scope.Clock, token);
                     }
                 }
                 var allowed = CdcDeploymentKafkaPolicy

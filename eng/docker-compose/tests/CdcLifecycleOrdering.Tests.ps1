@@ -607,11 +607,10 @@ Export-ModuleMember -Function Resolve-DmsSchemaTool
                     $cli = Get-Content "$env:DMS_T57_BRIDGE.cli" -Raw | ConvertFrom-Json
                     @($failure.ControllerDiagnostics).Count | Should -Be 2
                     foreach ($i in 0,1) {
-                        foreach ($key in 'component','failure','operation','retirementStep') {
+                        foreach ($key in 'component','failure','operation','retirementStep','kafkaErrorCode') {
                             $failure.ControllerDiagnostics[$i].$key | Should -BeExactly $cli.diagnostics[$i].$key
                         }
                     }
-                    $failure.ControllerDiagnostics[1].kafkaErrorCode | Should -BeExactly $cli.diagnostics[1].kafkaErrorCode
                     $json | Should -Not -Match 'private-delete|private-record|private-broker'
                     $json | Set-Content "$env:DMS_T57_BRIDGE.report"
                     return

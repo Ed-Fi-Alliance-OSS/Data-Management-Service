@@ -206,7 +206,10 @@ public sealed class CdcBindingRetirement
                 request.Binding.ToCompleteBindingIdentity(),
                 names.Inventory.GovernedArtifacts,
                 requireAbsence: neverReserved
-            );
+            )
+            {
+                Clock = _time,
+            };
             Dictionary<CdcGovernedArtifactKind, CdcGovernedArtifact> evidence = [];
             foreach (var step in RetirementSteps(request.Binding.Provider))
             {
@@ -464,7 +467,7 @@ public sealed class CdcBindingRetirement
         }
 
         async Task<T> CallAsync<T>(Func<CancellationToken, Task<T>> call, CancellationToken ct) =>
-            await call(ct).WaitAsync(request.Timing.CallTimeout, ct);
+            await call(ct).WaitAsync(request.Timing.CallTimeout, _time, ct);
     }
 
     private static T RequireObserved<T>(CdcTransportResult<T> result)

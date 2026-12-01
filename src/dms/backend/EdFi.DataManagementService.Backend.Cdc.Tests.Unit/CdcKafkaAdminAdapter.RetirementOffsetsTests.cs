@@ -77,10 +77,17 @@ public partial class Given_CdcKafkaAdminAdapter
 
     [TestCase("list-offsets-denied", ErrorCode.TopicAuthorizationFailed)]
     [TestCase("missing-topic", ErrorCode.UnknownTopicOrPart)]
+    [TestCase(
+        "denied-at-lookup",
+        ErrorCode.TopicAuthorizationFailed,
+        CdcDeploymentFailure.AuthenticationFailed
+    )]
+    [TestCase("denied-at-verification", ErrorCode.TopicAuthorizationFailed)]
     [TestCase("missing-topic-at-verification", ErrorCode.UnknownTopicOrPart)]
     public async Task It_reports_the_broker_error_when_inspecting_retirement_offsets(
         string scenario,
-        ErrorCode expected
+        ErrorCode expected,
+        CdcDeploymentFailure expectedFailure = CdcDeploymentFailure.Unavailable
     )
     {
         var (adapter, _) = OffsetSnapshot(scenario);
@@ -91,7 +98,7 @@ public partial class Given_CdcKafkaAdminAdapter
                 CancellationToken.None
             );
             var diagnostic = result.Diagnostics.Should().ContainSingle().Subject;
-            diagnostic.Failure.Should().Be(CdcDeploymentFailure.Unavailable);
+            diagnostic.Failure.Should().Be(expectedFailure);
             diagnostic.RetirementStep.Should().Be(CdcRetirementStepKind.ConnectSourceOffsets);
             diagnostic.Operation.Should().Be(CdcKafkaOperation.RetirementOffsetInspection);
             diagnostic.KafkaErrorCode.Should().Be(expected);
@@ -126,12 +133,25 @@ public partial class Given_CdcKafkaAdminAdapter
         }
         _metadata = MetadataFor(
             plan,
-            scenario == "missing-topic" ? ErrorCode.UnknownTopicOrPart : ErrorCode.NoError
+            scenario switch
+            {
+                "missing-topic" => ErrorCode.UnknownTopicOrPart,
+                "denied-at-lookup" => ErrorCode.TopicAuthorizationFailed,
+                _ => ErrorCode.NoError,
+            }
         );
-        if (scenario == "missing-topic-at-verification")
+        if (scenario is "missing-topic-at-verification" or "denied-at-verification")
         {
             A.CallTo(() => _client.GetMetadata(plan.Name, A<TimeSpan>._))
-                .ReturnsNextFromSequence(_metadata, MetadataFor(plan, ErrorCode.UnknownTopicOrPart));
+                .ReturnsNextFromSequence(
+                    _metadata,
+                    MetadataFor(
+                        plan,
+                        scenario == "denied-at-verification"
+                            ? ErrorCode.TopicAuthorizationFailed
+                            : ErrorCode.UnknownTopicOrPart
+                    )
+                );
         }
         _topicConfig = plan.Configuration.ToDictionary(
             pair => pair.Key,

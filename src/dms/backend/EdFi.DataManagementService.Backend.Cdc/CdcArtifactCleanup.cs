@@ -70,37 +70,57 @@ internal sealed class CdcKafkaRetirementCall(CdcRetirementStepKind step, CdcKafk
     private volatile CdcKafkaOperation _operation = operation;
     private volatile CdcDeploymentDiagnostic? _deleteFailure;
     private volatile Task? _deleteTask;
+    private volatile Task? _readbackTask;
+    private volatile CdcDeploymentDiagnostic? _readbackFailure;
 
     public void Enter(CdcKafkaOperation next) => _operation = next;
 
     public Task TrackDelete(Task task) => _deleteTask = task;
 
-    public void RecordDeleteFailure(CdcDeploymentDiagnostic diagnostic)
-    {
-        if (diagnostic.SourceErrorCode.HasValue)
-        {
-            _deleteFailure = diagnostic.ForKafkaOperation(_operation, step);
-        }
-    }
+    public void TrackReadback(Task task) => _readbackTask = task;
+
+    public void RecordDeleteFailure(CdcDeploymentDiagnostic diagnostic) => _deleteFailure = diagnostic;
+
+    public void RecordReadbackFailure(CdcDeploymentDiagnostic diagnostic) => _readbackFailure = diagnostic;
 
     public IReadOnlyList<CdcDeploymentDiagnostic> Diagnostics(CdcDeploymentDiagnostic failure)
     {
-        var primary = failure.ForKafkaOperation(_operation, step);
-        var deletion = _deleteFailure;
-        // The bounded wait can expire before the native delete reports its broker error.
-        if (deletion is null && _deleteTask?.Exception?.InnerException is { } error)
+        var active = _operation;
+        var deletion = BrokerFailure(_deleteFailure, _deleteTask);
+        if (active == CdcKafkaOperation.TopicDeleteRequest)
+        {
+            return [(deletion ?? failure).ForKafkaOperation(active, step, failure.Failure)];
+        }
+
+        var primary =
+            active == CdcKafkaOperation.TopicAbsenceReadback && !failure.SourceErrorCode.HasValue
+                ? BrokerFailure(_readbackFailure, _readbackTask) ?? failure
+                : failure;
+        var diagnostic = primary.ForKafkaOperation(active, step, failure.Failure);
+        if (deletion is null)
+        {
+            return [diagnostic];
+        }
+        var deleteOperation =
+            active == CdcKafkaOperation.AclCleanup
+                ? CdcKafkaOperation.AclCleanup
+                : CdcKafkaOperation.TopicDeleteRequest;
+        return [diagnostic, deletion.ForKafkaOperation(deleteOperation, step)];
+    }
+
+    // A bounded wait can finish before the adapter observes a faulted native operation.
+    private static CdcDeploymentDiagnostic? BrokerFailure(CdcDeploymentDiagnostic? observed, Task? task)
+    {
+        if (observed?.SourceErrorCode is not null)
+        {
+            return observed;
+        }
+        if (task?.Exception?.InnerException is { } error)
         {
             var diagnostic = CdcKafkaAdminAdapter.ClassifyException(error);
-            if (diagnostic.SourceErrorCode.HasValue)
-            {
-                var deleteOperation =
-                    primary.Operation == CdcKafkaOperation.AclCleanup
-                        ? CdcKafkaOperation.AclCleanup
-                        : CdcKafkaOperation.TopicDeleteRequest;
-                deletion = diagnostic.ForKafkaOperation(deleteOperation, step);
-            }
+            return diagnostic.SourceErrorCode.HasValue ? diagnostic : null;
         }
-        return deletion is null ? [primary] : [primary, deletion];
+        return null;
     }
 }
 

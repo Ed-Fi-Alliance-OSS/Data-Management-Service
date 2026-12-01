@@ -74,7 +74,7 @@ public class Given_CdcArtifactCleanupKafka(CdcProvider provider)
                 {
                     if (_readbackFails && _deleted.Count > 0)
                     {
-                        throw new KafkaException(new Error(ErrorCode.TopicAuthorizationFailed, "secret"));
+                        return Metadata(topic, ErrorCode.TopicAuthorizationFailed);
                     }
                     return Metadata(topic);
                 }
@@ -163,14 +163,14 @@ public class Given_CdcArtifactCleanupKafka(CdcProvider provider)
         _client.Dispose();
     }
 
-    private Metadata Metadata(string topic) =>
+    private Metadata Metadata(string topic, ErrorCode? error = null) =>
         new(
             [new(0, "private-broker", 9092)],
             [
                 new(
                     topic,
                     [new(0, 0, [0], [0], new(ErrorCode.NoError))],
-                    new(_topics.Contains(topic) ? ErrorCode.NoError : ErrorCode.UnknownTopicOrPart)
+                    new(error ?? (_topics.Contains(topic) ? ErrorCode.NoError : ErrorCode.UnknownTopicOrPart))
                 ),
             ],
             0,
@@ -262,6 +262,7 @@ public class Given_CdcArtifactCleanupKafka(CdcProvider provider)
                 _clock.Advance(_scope.Request.Timing.CallTimeout);
                 return pending.Task;
             });
+        _scope.KafkaCall = new(CdcRetirementStepKind.PublicTopic, CdcKafkaOperation.TopicLookup);
         _readbackFails = !removed;
         var result = await Delete(Kind.PublicTopic);
         if (removed)
@@ -282,6 +283,80 @@ public class Given_CdcArtifactCleanupKafka(CdcProvider provider)
             result
                 .Diagnostics.Should()
                 .OnlyContain(d => d.RetirementStep == CdcRetirementStepKind.PublicTopic);
+            // The controller can time out after the adapter has already classified the metadata error.
+            _scope
+                .KafkaCall.Diagnostics(new(CdcDeploymentComponent.Kafka, CdcDeploymentFailure.Timeout))
+                .Select(d => d.KafkaErrorCode)
+                .Should()
+                .Equal(ErrorCode.TopicAuthorizationFailed, ErrorCode.PolicyViolation);
+        }
+    }
+
+    [TestCase(CdcKafkaOperation.TopicDeleteRequest, ErrorCode.PolicyViolation)]
+    [TestCase(CdcKafkaOperation.TopicAbsenceReadback, ErrorCode.TopicAuthorizationFailed)]
+    public void It_reports_the_faulted_native_operation_when_the_deadline_wins(
+        CdcKafkaOperation operation,
+        ErrorCode code
+    )
+    {
+        var call = new CdcKafkaRetirementCall(CdcRetirementStepKind.PublicTopic, operation);
+        var pending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (operation == CdcKafkaOperation.TopicDeleteRequest)
+        {
+            call.TrackDelete(pending.Task);
+        }
+        else
+        {
+            call.TrackReadback(pending.Task);
+        }
+        pending.SetException(new KafkaException(new Error(code)));
+
+        var diagnostics = call.Diagnostics(new(CdcDeploymentComponent.Kafka, CdcDeploymentFailure.Timeout));
+        var diagnostic = diagnostics.Should().ContainSingle().Subject;
+        diagnostic.Operation.Should().Be(operation);
+        diagnostic.RetirementStep.Should().Be(CdcRetirementStepKind.PublicTopic);
+        diagnostic.Failure.Should().Be(CdcDeploymentFailure.Timeout);
+        diagnostic.KafkaErrorCode.Should().Be(code);
+    }
+
+    [Test]
+    public async Task It_reports_a_pending_readback_without_a_broker_code_at_the_deadline()
+    {
+        var pending = new TaskCompletionSource<List<DescribeConfigsResult>>(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        A.CallTo(() => _client.DeleteTopicsAsync(A<IEnumerable<string>>._, A<DeleteTopicsOptions>._))
+            .ReturnsLazily(() =>
+            {
+                A.CallTo(() =>
+                        _client.DescribeConfigsAsync(
+                            A<IEnumerable<ConfigResource>>._,
+                            A<DescribeConfigsOptions>._
+                        )
+                    )
+                    .ReturnsLazily(() =>
+                    {
+                        _clock.Advance(_scope.Request.Timing.WaitTimeout);
+                        return pending.Task;
+                    });
+                throw new KafkaException(new Error(ErrorCode.PolicyViolation));
+            });
+        try
+        {
+            var result = await Delete(Kind.PublicTopic);
+            result
+                .Diagnostics.Select(d => d.Operation)
+                .Should()
+                .Equal(CdcKafkaOperation.TopicAbsenceReadback, CdcKafkaOperation.TopicDeleteRequest);
+            result
+                .Diagnostics.Select(d => d.Failure)
+                .Should()
+                .Equal(CdcDeploymentFailure.Timeout, CdcDeploymentFailure.Unavailable);
+            result.Diagnostics.Select(d => d.KafkaErrorCode).Should().Equal(null, ErrorCode.PolicyViolation);
+        }
+        finally
+        {
+            pending.SetResult([]);
         }
     }
 

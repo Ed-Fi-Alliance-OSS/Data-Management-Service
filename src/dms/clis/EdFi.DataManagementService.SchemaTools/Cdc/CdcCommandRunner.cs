@@ -155,9 +155,9 @@ public sealed class CdcCommandRunner(IApiSchemaFileLoader loader, EffectiveSchem
                 config.Project,
                 config.BrokerSizeOverride
             );
+            ct.ThrowIfCancellationRequested();
             component = CdcDeploymentComponent.Kafka;
             initializingRetirement = invocation.Operation == CdcCommandOperation.Retire;
-            ct.ThrowIfCancellationRequested();
             var adminConfig = new AdminClientConfig(config.Properties("Cdc:KafkaAdminProperties"));
             adminConfig.BootstrapServers = config.Required("Cdc:KafkaAdminBootstrapServers");
             var created = CreateKafka(
@@ -443,8 +443,9 @@ public sealed class CdcCommandRunner(IApiSchemaFileLoader loader, EffectiveSchem
                     value.Targets.SelectMany(t => t.Diagnostics).ToArray()
                 );
         }
-        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        catch (OperationCanceledException)
         {
+            token.ThrowIfCancellationRequested();
             var failure = new CdcDeploymentDiagnostic(component, CdcDeploymentFailure.Timeout);
             return new(
                 name,
@@ -456,11 +457,6 @@ public sealed class CdcCommandRunner(IApiSchemaFileLoader loader, EffectiveSchem
                         : failure,
                 ]
             );
-        }
-        catch (OperationCanceledException)
-        {
-            token.ThrowIfCancellationRequested();
-            throw;
         }
         catch (CdcCommandEvidenceException exception)
         {

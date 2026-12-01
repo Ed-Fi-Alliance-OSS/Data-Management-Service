@@ -160,6 +160,14 @@ public sealed partial class CdcKafkaAdminAdapter
         CdcDeploymentRequest request,
         string topic,
         CancellationToken cancellationToken
+    ) => InspectTopicAsync(request, topic, cancellationToken, TimeProvider.System);
+
+    private Task<CdcTransportResult<CdcKafkaTopicEvidence>> InspectTopicAsync(
+        CdcDeploymentRequest request,
+        string topic,
+        CancellationToken cancellationToken,
+        TimeProvider clock,
+        CdcKafkaRetirementCall? readback = null
     ) =>
         GuardAsync(
             async () =>
@@ -171,7 +179,9 @@ public sealed partial class CdcKafkaAdminAdapter
                 Metadata metadata = await CallAsync(
                     () => Task.Run(() => _client.GetMetadata(topic, request.Timing.CallTimeout)),
                     request,
-                    cancellationToken
+                    cancellationToken,
+                    clock,
+                    readback
                 );
                 TopicMetadata actual = metadata.Topics.Single(item => item.Topic == topic);
                 if (actual.Error.Code == ErrorCode.UnknownTopicOrPart)
@@ -204,10 +214,12 @@ public sealed partial class CdcKafkaAdminAdapter
                     return Failure<CdcKafkaTopicEvidence>(CdcDeploymentFailure.Unavailable);
                 }
                 ConfigResource resource = new() { Type = ResourceType.Topic, Name = topic };
-                List<DescribeConfigsResult> configs = await DescribeConfigsAsync(
-                    [resource],
+                List<DescribeConfigsResult> configs = await CallAsync(
+                    () => DescribeConfigAsync(resource, request),
                     request,
-                    cancellationToken
+                    cancellationToken,
+                    clock,
+                    readback
                 );
                 DescribeConfigsResult config = ExactConfig(configs, resource);
                 Dictionary<string, CdcKafkaConfigurationValue> values = [];
@@ -232,7 +244,8 @@ public sealed partial class CdcKafkaAdminAdapter
                 }
                 return new CdcTransportResult<CdcKafkaTopicEvidence>.Observed(new(topic, replicas, values));
             },
-            cancellationToken
+            cancellationToken,
+            readback
         );
 
     public Task<CdcTransportResult<CdcKafkaBrokerEvidence>> InspectBrokersAsync(
@@ -559,6 +572,11 @@ public sealed partial class CdcKafkaAdminAdapter
         return metadata;
     }
 
+    private Task<List<DescribeConfigsResult>> DescribeConfigAsync(
+        ConfigResource resource,
+        CdcDeploymentRequest request
+    ) => _client.DescribeConfigsAsync([resource], new() { RequestTimeout = request.Timing.CallTimeout });
+
     private Task<List<DescribeConfigsResult>> DescribeConfigsAsync(
         ConfigResource[] resources,
         CdcDeploymentRequest request,
@@ -570,12 +588,7 @@ public sealed partial class CdcKafkaAdminAdapter
                 // librdkafka routes broker resources to that broker and accepts at most one
                 // per native request. Keep all lookups inside the same cancellable call budget.
                 var results = await Task.WhenAll(
-                    resources.Select(resource =>
-                        _client.DescribeConfigsAsync(
-                            [resource],
-                            new() { RequestTimeout = request.Timing.CallTimeout }
-                        )
-                    )
+                    resources.Select(resource => DescribeConfigAsync(resource, request))
                 );
                 return results.SelectMany(result => result).ToList();
             },
@@ -679,16 +692,25 @@ public sealed partial class CdcKafkaAdminAdapter
     private static async Task<T> CallAsync<T>(
         Func<Task<T>> call,
         CdcDeploymentRequest request,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        TimeProvider? clock = null,
+        CdcKafkaRetirementCall? readback = null
     )
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return await CdcOperationDrain.Track(call()).WaitAsync(request.Timing.CallTimeout, cancellationToken);
+        var task = CdcOperationDrain.Track(call());
+        readback?.TrackReadback(task);
+        return await task.WaitAsync(
+            request.Timing.CallTimeout,
+            clock ?? TimeProvider.System,
+            cancellationToken
+        );
     }
 
     private static async Task<CdcTransportResult<T>> GuardAsync<T>(
         Func<Task<CdcTransportResult<T>>> action,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        CdcKafkaRetirementCall? readback = null
     )
         where T : notnull
     {
@@ -699,8 +721,10 @@ public sealed partial class CdcKafkaAdminAdapter
         }
         catch (Exception exception)
         {
+            var diagnostic = ClassifyException(exception);
+            readback?.RecordReadbackFailure(diagnostic);
             cancellationToken.ThrowIfCancellationRequested();
-            return Unavailable<T>(exception);
+            return new CdcTransportResult<T>.Unavailable(diagnostic);
         }
     }
 
