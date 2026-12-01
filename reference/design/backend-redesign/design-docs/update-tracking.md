@@ -324,8 +324,9 @@ variantKey = schemaEpoch "." format "." profileCode "." linkFlag "." contentCodi
    (`j` = `application/json` today; reserve e.g. `x` for XML). MUST NOT be derived from the raw
    media-type string at runtime.
 3. **`profileCode`** — `_` when no readable profile applies; otherwise the first 8 lowercase hex
-   characters of `SHA-256(UTF-8(profileName))` — a hash of the readable profile's *name*, never the
-   document. This hashes only the tiny, static profile-name descriptor, so it upholds the
+   characters of `SHA-256(UTF-8(profileName "\n" projectionRevision))` — a hash of the readable
+   profile's *name* and the server's projection revision, never the document. The revision increments
+   when a release changes what a profile leaves out of a response under an unchanged definition. This hashes only the tiny, static profile-name descriptor, so it upholds the
    no-representation-hash rule; it is deterministic and stable across processes and engines, needs no
    profile catalog to enumerate, and a profile-*definition* change still rotates `schemaEpoch`. (See
    the ContentVersion ADR's 2026-07-08 `profileCode`-hash amendment; the earlier "compile-time index"

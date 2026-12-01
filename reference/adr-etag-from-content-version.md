@@ -24,6 +24,7 @@ are deliberately omitted; the implementation is the source of truth for those.
 | 2026-07-08 | `profileCode` clarified as a hash of the profile *name*. |
 | 2026-07-10 | Content coding added to the served etag. |
 | 2026-09-30 | `If-None-Match` restricted to conditional GET; the write create-guard was withdrawn (DMS-1576). |
+| 2026-11-30 | `profileCode` hashes a projection revision with the profile name, so a release that changes what a profile leaves out invalidates the tags served before it. |
 
 The sections below describe the current, consolidated design.
 
@@ -185,9 +186,12 @@ ETag       = DQUOTE etag-value DQUOTE               ; quotes are HTTP framing on
 2. **`format`** — a stable code for the response media type, from a fixed registry. Today `j` =
    `application/json`; further codes (e.g. `x` for XML) are reserved for future formats.
 3. **`profileCode`** — `_` when no profile applies; otherwise the first 8 hex characters of
-   `SHA-256(profileName)`. This hashes only the tiny, static profile name, never the representation, so
-   it upholds the decision to stop hashing document bodies. (A compile-time profile index was
-   considered, but the mapping model exposes no stable profile catalog to assign one.)
+   `SHA-256(profileName "\n" projectionRevision)`. The projection revision is a number the server
+   increments when a release changes what a profile leaves out of a response under an unchanged
+   definition, so a conditional `GET` with a tag served before that release no longer answers `304`.
+   This hashes only the tiny, static profile name and revision, never the representation, so it
+   upholds the decision to stop hashing document bodies. (A compile-time profile index was considered,
+   but the mapping model exposes no stable profile catalog to assign one.)
 4. **`linkFlag`** — `l` when links are emitted, `n` otherwise.
 5. **`contentCoding`** — `i` identity, `b` Brotli, `g` gzip, taken from the coding the response
    compression middleware selected. A new coding requires registering a new stable code.

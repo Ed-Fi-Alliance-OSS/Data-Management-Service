@@ -79,7 +79,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
     public static async Task It_leaves_out_the_listed_collections_on_read(ApiIntegrationHarness harness)
     {
         await SeedDescriptorsAsync(harness);
-        string location = await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(170201));
+        string location = await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(593101));
 
         JsonObject read = await GetAsync(harness, location, CollectionsReadable);
 
@@ -94,11 +94,11 @@ internal static class ExcludeOnlyListedMembersProfileScenario
     public static async Task It_keeps_the_listed_collections_as_stored_on_put(ApiIntegrationHarness harness)
     {
         await SeedDescriptorsAsync(harness);
-        string location = await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(170202));
+        string location = await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(593102));
 
         // Same-count changes to both listed collections: four different grades and one changed
         // international address.
-        JsonObject put = SchoolWithCollections(170202);
+        JsonObject put = SchoolWithCollections(593102);
         put["id"] = location.Split('/')[^1];
         put["gradeLevels"] = GradeLevels("Second grade", "Third grade", "Fourth grade", "Fifth grade");
         put["internationalAddresses"]![0]!["addressLine1"] = "2 Changed Street";
@@ -118,7 +118,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
             .Be(HttpStatusCode.NoContent, await putResponse.Content.ReadAsStringAsync());
 
         JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
-        AssertListedCollectionsAsSeeded(stored, 170202);
+        AssertListedCollectionsAsSeeded(stored, 593102);
         stored["nameOfInstitution"]!.GetValue<string>().Should().Be("Changed Name");
         stored["shortNameOfInstitution"]!.GetValue<string>().Should().Be("Original");
         stored["webSite"]!.GetValue<string>().Should().Be("https://original.example.org");
@@ -129,11 +129,11 @@ internal static class ExcludeOnlyListedMembersProfileScenario
     )
     {
         await SeedDescriptorsAsync(harness);
-        string location = await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(170225));
+        string location = await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(593125));
 
         // Reproduction step 3: three gradeLevels, an empty internationalAddresses, and new values for
         // nameOfInstitution, shortNameOfInstitution and webSite.
-        JsonObject put = SchoolWithCollections(170225, gradeCount: 3, internationalAddresses: false);
+        JsonObject put = SchoolWithCollections(593125, gradeCount: 3, internationalAddresses: false);
         put["id"] = location.Split('/')[^1];
         put["nameOfInstitution"] = "Changed Name";
         put["shortNameOfInstitution"] = "Changed";
@@ -151,7 +151,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
             .Be(HttpStatusCode.NoContent, await putResponse.Content.ReadAsStringAsync());
 
         JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
-        AssertListedCollectionsAsSeeded(stored, 170225);
+        AssertListedCollectionsAsSeeded(stored, 593125);
         stored["nameOfInstitution"]!.GetValue<string>().Should().Be("Changed Name");
         stored["shortNameOfInstitution"]!.GetValue<string>().Should().Be("Original");
         stored["webSite"]!.GetValue<string>().Should().Be("https://original.example.org");
@@ -166,7 +166,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
                 harness,
                 HttpMethod.Post,
                 SchoolsEndpoint,
-                SchoolWithCollections(170203),
+                SchoolWithCollections(593103),
                 CollectionsWritable
             )
         )
@@ -176,11 +176,11 @@ internal static class ExcludeOnlyListedMembersProfileScenario
             JsonNode.Parse(body)!["type"]!.GetValue<string>().Should().Be(DataPolicyEnforcedType);
         }
 
-        JsonArray afterRefusal = await GetManyAsync(harness, $"{SchoolsEndpoint}?schoolId=170203");
+        JsonArray afterRefusal = await GetManyAsync(harness, $"{SchoolsEndpoint}?schoolId=593103");
         afterRefusal.Should().BeEmpty("a refused create must not store the school");
 
-        string location = await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(170204));
-        JsonObject update = SchoolWithCollections(170204, gradeCount: 1, internationalAddresses: false);
+        string location = await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(593104));
+        JsonObject update = SchoolWithCollections(593104, gradeCount: 1, internationalAddresses: false);
         update["nameOfInstitution"] = "Updated By Post";
 
         using (
@@ -199,7 +199,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         }
 
         JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
-        AssertListedCollectionsAsSeeded(stored, 170204);
+        AssertListedCollectionsAsSeeded(stored, 593104);
         stored["nameOfInstitution"]!.GetValue<string>().Should().Be("Updated By Post");
     }
 
@@ -208,10 +208,10 @@ internal static class ExcludeOnlyListedMembersProfileScenario
     )
     {
         await SeedDescriptorsAsync(harness);
-        string location = await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(170213));
+        string location = await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(593113));
 
         // gradeLevels is required, but the profile lists it, so the write keeps it as stored.
-        JsonObject put = SchoolWithCollections(170213);
+        JsonObject put = SchoolWithCollections(593113);
         put.Remove("gradeLevels");
         put.Remove("internationalAddresses");
         put["id"] = location.Split('/')[^1];
@@ -232,10 +232,10 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         }
 
         JsonObject afterPut = await GetAsync(harness, location, StandardJsonContentType);
-        AssertListedCollectionsAsSeeded(afterPut, 170213);
+        AssertListedCollectionsAsSeeded(afterPut, 593113);
         afterPut["nameOfInstitution"]!.GetValue<string>().Should().Be("Put Without Collections");
 
-        JsonObject update = SchoolWithCollections(170213);
+        JsonObject update = SchoolWithCollections(593113);
         update.Remove("gradeLevels");
         update.Remove("internationalAddresses");
         update["nameOfInstitution"] = "Post Without Collections";
@@ -255,10 +255,10 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         }
 
         JsonObject afterUpdate = await GetAsync(harness, location, StandardJsonContentType);
-        AssertListedCollectionsAsSeeded(afterUpdate, 170213);
+        AssertListedCollectionsAsSeeded(afterUpdate, 593113);
         afterUpdate["nameOfInstitution"]!.GetValue<string>().Should().Be("Post Without Collections");
 
-        JsonObject create = SchoolWithCollections(170214);
+        JsonObject create = SchoolWithCollections(593114);
         create.Remove("gradeLevels");
         using (
             HttpResponseMessage createResponse = await SendAsync(
@@ -275,17 +275,17 @@ internal static class ExcludeOnlyListedMembersProfileScenario
             JsonNode.Parse(body)!["type"]!.GetValue<string>().Should().Be(DataPolicyEnforcedType);
         }
 
-        (await GetManyAsync(harness, $"{SchoolsEndpoint}?schoolId=170214")).Should().BeEmpty();
+        (await GetManyAsync(harness, $"{SchoolsEndpoint}?schoolId=593114")).Should().BeEmpty();
     }
 
     public static async Task It_still_requires_a_member_listed_as_another_kind(ApiIntegrationHarness harness)
     {
         await SeedDescriptorsAsync(harness);
-        string location = await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(170218));
+        string location = await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(593118));
 
         foreach (string omitted in new[] { "nameOfInstitution", "gradeLevels" })
         {
-            JsonObject put = SchoolWithCollections(170218);
+            JsonObject put = SchoolWithCollections(593118);
             put.Remove(omitted);
             put["id"] = location.Split('/')[^1];
             using HttpResponseMessage response = await SendAsync(
@@ -319,7 +319,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
                 harness,
                 HttpMethod.Post,
                 SchoolsEndpoint,
-                SchoolWithCollections(170221),
+                SchoolWithCollections(593121),
                 MismatchedKindsWritable
             )
         )
@@ -330,7 +330,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
             location = LocationPath(createResponse);
         }
 
-        JsonObject put = SchoolWithCollections(170221, gradeCount: 2);
+        JsonObject put = SchoolWithCollections(593121, gradeCount: 2);
         put["id"] = location.Split('/')[^1];
         put["nameOfInstitution"] = "Changed Name";
         put["webSite"] = "https://changed.example.org";
@@ -367,14 +367,14 @@ internal static class ExcludeOnlyListedMembersProfileScenario
             harness,
             HttpMethod.Post,
             SchoolsEndpoint,
-            SchoolWithCollections(170226),
+            SchoolWithCollections(593126),
             IncludeOnlyMismatchedKindsWritable
         );
         string body = await response.Content.ReadAsStringAsync();
 
         response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
         JsonNode.Parse(body)!["type"]!.GetValue<string>().Should().Be(DataPolicyEnforcedType, body);
-        (await GetManyAsync(harness, $"{SchoolsEndpoint}?schoolId=170226")).Should().BeEmpty();
+        (await GetManyAsync(harness, $"{SchoolsEndpoint}?schoolId=593126")).Should().BeEmpty();
     }
 
     public static async Task It_refuses_a_put_whose_profile_lists_an_unknown_collection(
@@ -382,9 +382,9 @@ internal static class ExcludeOnlyListedMembersProfileScenario
     )
     {
         await SeedDescriptorsAsync(harness);
-        string location = await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(170227));
+        string location = await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(593127));
 
-        JsonObject put = SchoolWithCollections(170227, internationalAddresses: false);
+        JsonObject put = SchoolWithCollections(593127, internationalAddresses: false);
         put["id"] = location.Split('/')[^1];
         using HttpResponseMessage response = await SendAsync(
             harness,
@@ -409,7 +409,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
     public static async Task It_leaves_out_and_keeps_the_listed_object(ApiIntegrationHarness harness)
     {
         await SeedDescriptorsAsync(harness);
-        await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(170207));
+        await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(593107));
         string location = await CreateAsync(
             harness,
             LearningStandardsEndpoint,
@@ -417,7 +417,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
                 "LISTED-MEMBERS-LS-1",
                 "Original description",
                 "A",
-                mandatingEducationOrganizationId: 170207
+                mandatingEducationOrganizationId: 593107
             )
         );
 
@@ -451,7 +451,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         stored["contentStandard"]!["mandatingEducationOrganizationReference"]!["educationOrganizationId"]!
             .GetValue<long>()
             .Should()
-            .Be(170207, "the reference inside the listed object keeps its stored binding: " + stored);
+            .Be(593107, "the reference inside the listed object keeps its stored binding: " + stored);
         stored["description"]!.GetValue<string>().Should().Be("Changed description");
     }
 
@@ -482,7 +482,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
     )
     {
         await SeedDescriptorsAsync(harness);
-        await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(170215));
+        await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(593115));
         string location = await CreateAsync(
             harness,
             LearningStandardsEndpoint,
@@ -490,7 +490,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
                 "LISTED-MEMBERS-LS-3",
                 "Original description",
                 "A",
-                mandatingEducationOrganizationId: 170215
+                mandatingEducationOrganizationId: 593115
             )
         );
 
@@ -514,7 +514,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         }
 
         JsonObject afterPut = await GetAsync(harness, location, StandardJsonContentType);
-        AssertContentStandardAsSeeded(afterPut, 170215);
+        AssertContentStandardAsSeeded(afterPut, 593115);
         afterPut["description"]!.GetValue<string>().Should().Be("Put description");
 
         JsonObject update = LearningStandard("LISTED-MEMBERS-LS-3", "Post description", "B");
@@ -535,7 +535,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         }
 
         JsonObject afterUpdate = await GetAsync(harness, location, StandardJsonContentType);
-        AssertContentStandardAsSeeded(afterUpdate, 170215);
+        AssertContentStandardAsSeeded(afterUpdate, 593115);
         afterUpdate["description"]!.GetValue<string>().Should().Be("Post description");
 
         JsonObject create = LearningStandard("LISTED-MEMBERS-LS-4", "New", "A");
@@ -565,7 +565,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
     )
     {
         await SeedDescriptorsAsync(harness);
-        await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(170219));
+        await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(593119));
         string location = await CreateAsync(
             harness,
             LearningStandardsEndpoint,
@@ -573,7 +573,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
                 "LISTED-MEMBERS-LS-5",
                 "Original description",
                 "A",
-                mandatingEducationOrganizationId: 170219
+                mandatingEducationOrganizationId: 593119
             )
         );
 
@@ -598,7 +598,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         }
 
         JsonObject afterPut = await GetAsync(harness, location, StandardJsonContentType);
-        AssertContentStandardAsSeeded(afterPut, 170219);
+        AssertContentStandardAsSeeded(afterPut, 593119);
         afterPut["description"]!.GetValue<string>().Should().Be("Put description");
 
         using (
@@ -617,7 +617,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         }
 
         JsonObject afterUpdate = await GetAsync(harness, location, StandardJsonContentType);
-        AssertContentStandardAsSeeded(afterUpdate, 170219);
+        AssertContentStandardAsSeeded(afterUpdate, 593119);
         afterUpdate["description"]!.GetValue<string>().Should().Be("Post description");
 
         using (
@@ -641,7 +641,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
     )
     {
         await SeedDescriptorsAsync(harness);
-        await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(170212));
+        await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(593112));
         await CreateAsync(
             harness,
             StudentsEndpoint,
@@ -661,7 +661,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
             new JsonObject
             {
                 ["studentReference"] = new JsonObject { ["studentUniqueId"] = "LISTED-MEMBERS-S-1" },
-                ["schoolReference"] = new JsonObject { ["schoolId"] = 170212 },
+                ["schoolReference"] = new JsonObject { ["schoolId"] = 593112 },
                 ["entryDate"] = "2026-08-01",
                 ["entryGradeLevelDescriptor"] = Descriptor("GradeLevelDescriptor", "First grade"),
             },
@@ -673,7 +673,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         stored["schoolReference"]!["schoolId"]!
             .GetValue<long>()
             .Should()
-            .Be(170212, "the listed reference carries the association's identity: " + stored);
+            .Be(593112, "the listed reference carries the association's identity: " + stored);
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -683,10 +683,10 @@ internal static class ExcludeOnlyListedMembersProfileScenario
     public static async Task It_leaves_out_and_keeps_the_listed_extension(ApiIntegrationHarness harness)
     {
         await SeedDescriptorsAsync(harness);
-        await CreateAsync(harness, PostSecondaryInstitutionsEndpoint, PostSecondaryInstitution(1702001));
+        await CreateAsync(harness, PostSecondaryInstitutionsEndpoint, PostSecondaryInstitution(5931001));
 
-        JsonObject school = SchoolWithCollections(170205);
-        school["_ext"] = TpdmExtension(1702001);
+        JsonObject school = SchoolWithCollections(593105);
+        school["_ext"] = TpdmExtension(5931001);
         string location = await CreateAsync(harness, SchoolsEndpoint, school);
 
         JsonObject read = await GetAsync(harness, location, SchoolExtensionReadable);
@@ -695,7 +695,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         // The omitted _ext and the unresolvable reference both stay out of the write.
         foreach (JsonObject? ext in new[] { null, TpdmExtension(999999999) })
         {
-            JsonObject put = SchoolWithCollections(170205);
+            JsonObject put = SchoolWithCollections(593105);
             put["id"] = location.Split('/')[^1];
             put["nameOfInstitution"] = ext is null ? "Changed Without Ext" : "Changed With Unknown Ref";
             if (ext is not null)
@@ -722,7 +722,51 @@ internal static class ExcludeOnlyListedMembersProfileScenario
             stored["_ext"]!["tpdm"]!["postSecondaryInstitutionReference"]!["postSecondaryInstitutionId"]!
                 .GetValue<long>()
                 .Should()
-                .Be(1702001, "the write rule lists tpdm: " + stored);
+                .Be(5931001, "the write rule lists tpdm: " + stored);
+        }
+    }
+
+    public static async Task It_accepts_an_update_by_post_and_keeps_the_listed_extension(
+        ApiIntegrationHarness harness
+    )
+    {
+        await SeedDescriptorsAsync(harness);
+        await CreateAsync(harness, PostSecondaryInstitutionsEndpoint, PostSecondaryInstitution(5931002));
+
+        JsonObject school = SchoolWithCollections(593228);
+        school["_ext"] = TpdmExtension(5931002);
+        string location = await CreateAsync(harness, SchoolsEndpoint, school);
+
+        // The omitted _ext and the unresolvable reference both stay out of the write.
+        foreach (JsonObject? ext in new[] { null, TpdmExtension(999999999) })
+        {
+            JsonObject update = SchoolWithCollections(593228);
+            update["nameOfInstitution"] = ext is null ? "Posted Without Ext" : "Posted With Unknown Ref";
+            if (ext is not null)
+            {
+                update["_ext"] = ext;
+            }
+
+            using HttpResponseMessage updateResponse = await SendAsync(
+                harness,
+                HttpMethod.Post,
+                SchoolsEndpoint,
+                update,
+                SchoolExtensionWritable
+            );
+            updateResponse
+                .StatusCode.Should()
+                .Be(HttpStatusCode.OK, await updateResponse.Content.ReadAsStringAsync());
+
+            JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
+            stored["nameOfInstitution"]!
+                .GetValue<string>()
+                .Should()
+                .Be(update["nameOfInstitution"]!.GetValue<string>());
+            stored["_ext"]!["tpdm"]!["postSecondaryInstitutionReference"]!["postSecondaryInstitutionId"]!
+                .GetValue<long>()
+                .Should()
+                .Be(5931002, "the write rule lists tpdm: " + stored);
         }
     }
 
@@ -730,7 +774,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
     {
         await SeedDescriptorsAsync(harness);
 
-        JsonObject school = SchoolWithCollections(170206);
+        JsonObject school = SchoolWithCollections(593106);
         school["_ext"] = TpdmExtension(999999999);
 
         using HttpResponseMessage response = await SendAsync(
@@ -755,7 +799,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
     )
     {
         await SeedDescriptorsAsync(harness);
-        await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(170208));
+        await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(593108));
         await CreateAsync(
             harness,
             SchoolYearTypesEndpoint,
@@ -881,7 +925,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
     ) =>
         new()
         {
-            ["educationOrganizationReference"] = new JsonObject { ["educationOrganizationId"] = 170208 },
+            ["educationOrganizationReference"] = new JsonObject { ["educationOrganizationId"] = 593108 },
             ["graduationPlanTypeDescriptor"] = Descriptor("GraduationPlanTypeDescriptor", "Standard"),
             ["graduationSchoolYearTypeReference"] = new JsonObject { ["schoolYear"] = 2025 },
             ["totalRequiredCredits"] = totalRequiredCredits,
@@ -1071,14 +1115,14 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         ApiIntegrationHarness harness
     )
     {
-        await SeedAssessmentKeyedPlanPrerequisitesAsync(harness, 170220);
+        await SeedAssessmentKeyedPlanPrerequisitesAsync(harness, 593120);
         string location = await CreateAsync(
             harness,
             GraduationPlansEndpoint,
-            AssessmentKeyedPlan(170220, 24, "LISTED-MEMBERS-B")
+            AssessmentKeyedPlan(593120, 24, "LISTED-MEMBERS-B")
         );
 
-        JsonObject put = AssessmentKeyedPlan(170220, 30, "LISTED-MEMBERS-B", "LISTED-MEMBERS-C");
+        JsonObject put = AssessmentKeyedPlan(593120, 30, "LISTED-MEMBERS-B", "LISTED-MEMBERS-C");
         put["id"] = location.Split('/')[^1];
 
         // The reference is listed as an Object and, as before this change, as a Property.
@@ -1109,7 +1153,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         ApiIntegrationHarness harness
     )
     {
-        await SeedAssessmentKeyedPlanPrerequisitesAsync(harness, 170222);
+        await SeedAssessmentKeyedPlanPrerequisitesAsync(harness, 593122);
 
         // A creating POST, then a PUT that adds an item, both keyed by the listed reference.
         string location;
@@ -1118,7 +1162,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
                 harness,
                 HttpMethod.Post,
                 GraduationPlansEndpoint,
-                AssessmentKeyedPlan(170222, 24, "LISTED-MEMBERS-B"),
+                AssessmentKeyedPlan(593122, 24, "LISTED-MEMBERS-B"),
                 AssessmentReferenceIncludedWritable
             )
         )
@@ -1129,7 +1173,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
             location = LocationPath(createResponse);
         }
 
-        JsonObject put = AssessmentKeyedPlan(170222, 30, "LISTED-MEMBERS-B", "LISTED-MEMBERS-C");
+        JsonObject put = AssessmentKeyedPlan(593122, 30, "LISTED-MEMBERS-B", "LISTED-MEMBERS-C");
         put["id"] = location.Split('/')[^1];
         using (
             HttpResponseMessage putResponse = await SendAsync(
@@ -1160,11 +1204,11 @@ internal static class ExcludeOnlyListedMembersProfileScenario
     )
     {
         await SeedDescriptorsAsync(harness);
-        string location = await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(170223));
+        string location = await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(593123));
 
-        JsonObject create = SchoolWithCollections(170224);
+        JsonObject create = SchoolWithCollections(593124);
         create["_ext"] = false;
-        JsonObject put = SchoolWithCollections(170223);
+        JsonObject put = SchoolWithCollections(593123);
         put["id"] = location.Split('/')[^1];
         put["_ext"] = false;
 
@@ -1191,7 +1235,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
             problem["validationErrors"]!.AsObject().ContainsKey("$._ext").Should().BeTrue(body);
         }
 
-        (await GetManyAsync(harness, $"{SchoolsEndpoint}?schoolId=170224")).Should().BeEmpty();
+        (await GetManyAsync(harness, $"{SchoolsEndpoint}?schoolId=593124")).Should().BeEmpty();
     }
 
     /// <summary>

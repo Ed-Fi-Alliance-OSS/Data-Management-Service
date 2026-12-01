@@ -67,6 +67,12 @@ public sealed class Given_Mssql_ExcludeOnlyListedMembersProfile : MssqlApiIntegr
         ExcludeOnlyListedMembersProfileScenario.It_leaves_out_and_keeps_the_listed_extension(Harness);
 
     [Test]
+    public Task It_accepts_an_update_by_post_and_keeps_the_listed_extension() =>
+        ExcludeOnlyListedMembersProfileScenario.It_accepts_an_update_by_post_and_keeps_the_listed_extension(
+            Harness
+        );
+
+    [Test]
     public Task It_creates_a_school_without_the_listed_extension() =>
         ExcludeOnlyListedMembersProfileScenario.It_creates_a_school_without_the_listed_extension(Harness);
 
