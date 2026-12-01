@@ -157,4 +157,52 @@ public abstract class ContentTypeScopeDiscoveryTests
                 ]);
         }
     }
+
+    [TestFixture]
+    public class Given_A_Schema_That_Omits_The_Type_Of_Its_Objects_And_Arrays : ContentTypeScopeDiscoveryTests
+    {
+        private IReadOnlyList<(string JsonScope, ScopeKind Kind)> _discovered = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            JsonNode untypedSchema = JsonNode.Parse(
+                """
+                {
+                  "type": "object",
+                  "properties": {
+                    "requiredAssessments": {
+                      "items": {
+                        "properties": {
+                          "performanceLevel": { "properties": { "minimumScore": { "type": "string" } } }
+                        }
+                      }
+                    }
+                  }
+                }
+                """
+            )!;
+            var contentType = new ContentTypeDefinition(
+                MemberSelection.IncludeAll,
+                [],
+                [],
+                [Collection("requiredAssessments", [Object("performanceLevel")])],
+                []
+            );
+
+            _discovered = ContentTypeScopeDiscovery.DiscoverInlinedScopes(
+                contentType,
+                new HashSet<string> { "$", "$.requiredAssessments[*]" },
+                untypedSchema
+            );
+        }
+
+        [Test]
+        public void It_classifies_them_by_their_items_and_properties()
+        {
+            _discovered
+                .Should()
+                .BeEquivalentTo([("$.requiredAssessments[*].performanceLevel", ScopeKind.NonCollection)]);
+        }
+    }
 }

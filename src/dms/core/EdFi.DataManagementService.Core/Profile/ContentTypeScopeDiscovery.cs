@@ -60,7 +60,7 @@ internal static class ContentTypeScopeDiscovery
         foreach (var obj in objects)
         {
             JsonObject? objectSchema = MemberSchema(parentSchema, obj.Name);
-            if (objectSchema is not null && !IsOfType(objectSchema, "object"))
+            if (objectSchema is not null && !ProfileSchemaKind.IsObject(objectSchema))
             {
                 continue;
             }
@@ -96,11 +96,7 @@ internal static class ContentTypeScopeDiscovery
             JsonObject? itemSchema = collectionSchema?["items"] as JsonObject;
             if (
                 collectionSchema is not null
-                && (
-                    !IsOfType(collectionSchema, "array")
-                    || itemSchema is null
-                    || !IsOfType(itemSchema, "object")
-                )
+                && (!ProfileSchemaKind.IsArray(collectionSchema) || itemSchema is null)
             )
             {
                 continue;
@@ -153,7 +149,4 @@ internal static class ContentTypeScopeDiscovery
     /// </summary>
     private static JsonObject? MemberSchema(JsonNode? parentSchema, string name) =>
         parentSchema?["properties"]?[name] as JsonObject;
-
-    private static bool IsOfType(JsonObject schema, string type) =>
-        schema["type"] is JsonValue value && value.TryGetValue(out string? actual) && actual == type;
 }

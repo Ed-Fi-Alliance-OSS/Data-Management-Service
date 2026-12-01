@@ -317,18 +317,20 @@ variantKey = schemaEpoch "." format "." profileCode "." linkFlag "." contentCodi
 ```
 
 1. **`schemaEpoch`** — the first 8 lowercase hex characters of the in-force `EffectiveSchemaHash`.
-   Captures every rendering input that is not the document state itself (resource field set/ordering
-   and all profile *definitions*). A schema or profile-definition change rotates this segment,
-   correctly invalidating prior `_etag` values whose bytes are no longer reproducible.
+   Captures the schema's rendering inputs (resource field set/ordering). A schema change rotates this
+   segment, correctly invalidating prior `_etag` values whose bytes are no longer reproducible.
 2. **`format`** — a stable code for the response media type from a fixed server-side registry
    (`j` = `application/json` today; reserve e.g. `x` for XML). MUST NOT be derived from the raw
    media-type string at runtime.
 3. **`profileCode`** — `_` when no readable profile applies; otherwise the first 8 lowercase hex
    characters of `SHA-256(UTF-8(profileName "\n" projectionRevision))` — a hash of the readable
    profile's *name* and the server's projection revision, never the document. The revision increments
-   when a release changes what a profile leaves out of a response under an unchanged definition. This hashes only the tiny, static profile-name descriptor, so it upholds the
-   no-representation-hash rule; it is deterministic and stable across processes and engines, needs no
-   profile catalog to enumerate, and a profile-*definition* change still rotates `schemaEpoch`. (See
+   when a release changes what a profile leaves out of a response under an unchanged definition; it
+   covers changes to the server's projection logic only. Editing a profile's definition in the
+   Configuration Service under the same name changes neither `profileCode` nor `schemaEpoch`, so a tag
+   served before the edit still matches. This hashes only the tiny, static profile-name descriptor, so
+   it upholds the no-representation-hash rule; it is deterministic and stable across processes and
+   engines, and needs no profile catalog to enumerate. (See
    the ContentVersion ADR's 2026-07-08 `profileCode`-hash amendment; the earlier "compile-time index"
    form was never implemented because a `MappingSet` exposes no enumerable profile catalog.)
 4. **`linkFlag`** — `l` when `DataManagement:ResourceLinks:Enabled` is true, `n` when false.

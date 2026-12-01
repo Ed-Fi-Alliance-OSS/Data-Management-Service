@@ -514,7 +514,8 @@ excluded, whatever the `memberSelection` of its own element (7.2, 7.4), when the
 schema declares the member as that kind. A listed element whose kind does not
 match the schema, such as an `<Object>` that names a scalar or an array, is
 ignored: it excludes nothing and defines no scope, so the write stores the
-member as sent. Extensions are not considered (7.5).
+member as sent. A listed extension does not make the resource non-creatable
+(7.5).
 
 Request validation neither requires nor validates a collection, object or
 extension that an `ExcludeOnly` rule lists and the schema declares as that kind
@@ -528,11 +529,14 @@ schema validation, including one that an `IncludeOnly` rule leaves out or a
 schema.
 
 **Note:** Update (PUT) behavior is different, and so is a POST that updates an
-existing resource. The creatability check does not apply, so an update that
-satisfies schema validation is allowed even if the profile excludes required
-members: the existing resource already has those values stored. Under the rule
-above, an update may omit the required collections and objects that an
-`ExcludeOnly` rule lists; it must still carry every other required member.
+existing resource. The creatability check on the resource itself does not
+apply, so an update that satisfies schema validation is allowed even if the
+profile excludes required members: the existing resource already has those
+values stored. Under the rule above, an update may omit the required
+collections and objects that an `ExcludeOnly` rule lists; it must still carry
+every other required member. An update still checks creatability for each
+visible embedded object or collection item it adds that is not stored yet,
+including one inside a visible extension.
 
 If a profile makes a resource non-creatable, a POST that would create a new
 resource returns a **400 Bad Request** with a `DataPolicyException`:
@@ -1022,10 +1026,11 @@ the extension:
   and omits `_ext` when no extension remains. A PUT or a POST that updates
   keeps the stored extension data, whatever the request sends for it. A
   reference the request submits inside the excluded extension is ignored, so
-  it is not resolved. As in the ODS/API,
-  creatability does not consider extensions, so a listed extension does not
-  make a resource non-creatable; a POST that creates the resource stores no
-  data for it.
+  it is not resolved. As in the ODS/API, a listed extension does not make a
+  resource non-creatable; a POST that creates the resource stores no data for
+  it. A visible extension is different: a write that adds an embedded object
+  or collection item inside it still checks that object or item's
+  creatability.
 - An extension the `ExcludeOnly` parent does not list is included with all its
   members.
 - Under an `IncludeOnly` parent, only listed extensions are included, and

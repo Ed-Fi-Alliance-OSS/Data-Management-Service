@@ -179,16 +179,18 @@ etag-value = ContentVersion "-" variantKey
 ETag       = DQUOTE etag-value DQUOTE               ; quotes are HTTP framing only
 ```
 
-1. **`schemaEpoch`** — the first 8 hex characters of the in-force `EffectiveSchemaHash`. It captures every
-   rendering input that is not document state, including the resource's field set and profile
-   *definitions*. A schema or profile-definition change rotates it, correctly invalidating etags whose
-   bytes are no longer reproducible.
+1. **`schemaEpoch`** — the first 8 hex characters of the in-force `EffectiveSchemaHash`. It captures the
+   schema's rendering inputs, such as the resource's field set. A schema change rotates it, correctly
+   invalidating etags whose bytes are no longer reproducible.
 2. **`format`** — a stable code for the response media type, from a fixed registry. Today `j` =
    `application/json`; further codes (e.g. `x` for XML) are reserved for future formats.
 3. **`profileCode`** — `_` when no profile applies; otherwise the first 8 hex characters of
    `SHA-256(profileName "\n" projectionRevision)`. The projection revision is a number the server
    increments when a release changes what a profile leaves out of a response under an unchanged
    definition, so a conditional `GET` with a tag served before that release no longer answers `304`.
+   The revision covers changes to the server's projection logic only. Editing a profile's definition
+   in the Configuration Service under the same name changes neither `profileCode` nor `schemaEpoch`,
+   so a tag served before the edit still matches.
    This hashes only the tiny, static profile name and revision, never the representation, so it
    upholds the decision to stop hashing document bodies. (A compile-time profile index was considered,
    but the mapping model exposes no stable profile catalog to assign one.)
@@ -238,8 +240,8 @@ binds clients, not the server.
 - **Why `profileCode` is ignored (2026-07-04).** The legacy ODS/API accepts an etag from a
   profile-filtered read as `If-Match` for a full write. An asymmetric read-only profile forces exactly
   that pattern, so profile sensitivity would produce a `412` the client cannot avoid. It also added no
-  lost-update protection. `schemaEpoch` stays significant because a schema or profile-definition change
-  genuinely changes reproducible bytes.
+  lost-update protection. `schemaEpoch` stays significant because a schema change genuinely changes
+  reproducible bytes.
 - **Strong only.** Weak (`W/`) tags are rejected.
 - **Quoted and unquoted accepted (2026-07-05).** The legacy ODS/API accepts both forms, so the DMS
   does too on input. This is safe because tags contain no whitespace, commas, or quotes. The DMS still

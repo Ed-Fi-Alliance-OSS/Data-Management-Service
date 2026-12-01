@@ -149,7 +149,7 @@ internal static class ProfileExcludedRequestMembers
         {
             if (
                 properties[collectionName] is JsonObject collectionSchema
-                && IsOfType(collectionSchema, "array")
+                && ProfileSchemaKind.IsArray(collectionSchema)
                 && collectionSchema["items"] is JsonObject itemSchema
             )
             {
@@ -167,7 +167,7 @@ internal static class ProfileExcludedRequestMembers
 
         foreach (string objectName in node.ObjectsByName.Keys)
         {
-            if (properties[objectName] is JsonObject memberSchema && IsOfType(memberSchema, "object"))
+            if (properties[objectName] is JsonObject memberSchema && ProfileSchemaKind.IsObject(memberSchema))
             {
                 VisitMember(
                     objectSchema,
@@ -230,9 +230,6 @@ internal static class ProfileExcludedRequestMembers
             new ExcludedRequestMember(parentScope, memberName, IsRequired(parentSchema, memberName))
         );
     }
-
-    private static bool IsOfType(JsonObject schema, string type) =>
-        schema["type"] is JsonValue value && value.TryGetValue(out string? actual) && actual == type;
 
     private static bool IsRequired(JsonObject objectSchema, string memberName) =>
         objectSchema["required"] is JsonArray required
