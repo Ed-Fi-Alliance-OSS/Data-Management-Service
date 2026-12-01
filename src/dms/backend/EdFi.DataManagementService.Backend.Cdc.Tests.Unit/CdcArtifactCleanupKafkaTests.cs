@@ -163,13 +163,17 @@ public class Given_CdcArtifactCleanupKafka(CdcProvider provider)
         _client.Dispose();
     }
 
-    private Metadata Metadata(string topic, ErrorCode? error = null) =>
+    private Metadata Metadata(
+        string topic,
+        ErrorCode? error = null,
+        ErrorCode partitionError = ErrorCode.NoError
+    ) =>
         new(
             [new(0, "private-broker", 9092)],
             [
                 new(
                     topic,
-                    [new(0, 0, [0], [0], new(ErrorCode.NoError))],
+                    [new(0, 0, [0], [0], new(partitionError))],
                     new(error ?? (_topics.Contains(topic) ? ErrorCode.NoError : ErrorCode.UnknownTopicOrPart))
                 ),
             ],
@@ -292,6 +296,7 @@ public class Given_CdcArtifactCleanupKafka(CdcProvider provider)
         }
     }
 
+    [TestCase(CdcKafkaOperation.TopicLookup, ErrorCode.TopicAuthorizationFailed)]
     [TestCase(CdcKafkaOperation.TopicDeleteRequest, ErrorCode.PolicyViolation)]
     [TestCase(CdcKafkaOperation.TopicAbsenceReadback, ErrorCode.TopicAuthorizationFailed)]
     public void It_reports_the_faulted_native_operation_when_the_deadline_wins(
@@ -307,7 +312,7 @@ public class Given_CdcArtifactCleanupKafka(CdcProvider provider)
         }
         else
         {
-            call.TrackReadback(pending.Task);
+            call.TrackLookup(pending.Task);
         }
         pending.SetException(new KafkaException(new Error(code)));
 
@@ -317,6 +322,37 @@ public class Given_CdcArtifactCleanupKafka(CdcProvider provider)
         diagnostic.RetirementStep.Should().Be(CdcRetirementStepKind.PublicTopic);
         diagnostic.Failure.Should().Be(CdcDeploymentFailure.Timeout);
         diagnostic.KafkaErrorCode.Should().Be(code);
+    }
+
+    [TestCase(ErrorCode.TopicAuthorizationFailed, ErrorCode.NoError)]
+    [TestCase(ErrorCode.NoError, ErrorCode.TopicAuthorizationFailed)]
+    public async Task It_retains_a_returned_metadata_error_after_the_lookup_wait_expires(
+        ErrorCode topicError,
+        ErrorCode partitionError
+    )
+    {
+        string topic = _scope.Request.Binding.TopicName;
+        var reply = new TaskCompletionSource<Metadata>(TaskCreationOptions.RunContinuationsAsynchronously);
+        A.CallTo(() => _client.GetMetadata(topic, A<TimeSpan>._))
+            .ReturnsLazily(() => reply.Task.GetAwaiter().GetResult());
+        var call = _scope.KafkaCall = new(CdcRetirementStepKind.PublicTopic, CdcKafkaOperation.TopicLookup);
+        using var nativeCalls = new CdcOperationDrain();
+        try
+        {
+            var lookup = Delete(Kind.PublicTopic);
+            _clock.Advance(_scope.Request.Timing.CallTimeout);
+            var timeout = (await lookup).Diagnostics.Single();
+            timeout.Failure.Should().Be(CdcDeploymentFailure.Timeout);
+            timeout.KafkaErrorCode.Should().BeNull();
+        }
+        finally
+        {
+            reply.SetResult(Metadata(topic, topicError, partitionError));
+            await nativeCalls.DrainAsync();
+        }
+        var diagnostic = call.Diagnostics(new(CdcDeploymentComponent.Kafka, CdcDeploymentFailure.Timeout))
+            .Single();
+        diagnostic.KafkaErrorCode.Should().Be(ErrorCode.TopicAuthorizationFailed);
     }
 
     [Test]

@@ -54,7 +54,7 @@ public sealed partial class CdcKafkaAdminAdapter
                 var request = scope.Request;
                 if (topic)
                 {
-                    var before = await InspectTopicAsync(request, artifact.Name, token, scope.Clock);
+                    var before = await InspectTopicAsync(request, artifact.Name, token, scope.Clock, call);
                     if (before is CdcTransportResult<CdcKafkaTopicEvidence>.Absent)
                     {
                         return CdcArtifactCleanup.Removed(artifact, false);

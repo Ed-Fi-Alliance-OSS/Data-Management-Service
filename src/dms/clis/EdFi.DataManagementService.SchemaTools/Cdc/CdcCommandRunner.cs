@@ -155,7 +155,10 @@ public sealed class CdcCommandRunner(IApiSchemaFileLoader loader, EffectiveSchem
                 config.Project,
                 config.BrokerSizeOverride
             );
-            ct.ThrowIfCancellationRequested();
+            if (invocation.Operation == CdcCommandOperation.Retire)
+            {
+                ct.ThrowIfCancellationRequested();
+            }
             component = CdcDeploymentComponent.Kafka;
             initializingRetirement = invocation.Operation == CdcCommandOperation.Retire;
             var adminConfig = new AdminClientConfig(config.Properties("Cdc:KafkaAdminProperties"));
@@ -186,7 +189,10 @@ public sealed class CdcCommandRunner(IApiSchemaFileLoader loader, EffectiveSchem
                         .ToArray()
                 );
             }
-            ct.ThrowIfCancellationRequested();
+            if (initializingRetirement)
+            {
+                ct.ThrowIfCancellationRequested();
+            }
             if (kafka is null)
             {
                 throw new CdcCommandEvidenceException(created.Diagnostics);

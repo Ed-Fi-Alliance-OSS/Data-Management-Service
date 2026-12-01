@@ -603,10 +603,10 @@ Export-ModuleMember -Function Resolve-DmsSchemaTool
                     $failure = ($json | ConvertFrom-Json -NoEnumerate)[0].Operations[0].ChildFailures[0]
                     $failure.Phase | Should -Be 'Teardown'
                     $failure.ControllerExitCode | Should -Be 1
-                    $failure.ControllerFailureCodes | Should -Be @('Kafka/Timeout','Kafka/Unavailable')
                     $cli = Get-Content "$env:DMS_T57_BRIDGE.cli" -Raw | ConvertFrom-Json
-                    @($failure.ControllerDiagnostics).Count | Should -Be 2
-                    foreach ($i in 0,1) {
+                    $failure.ControllerFailureCodes | Should -Be @($cli.diagnostics | ForEach-Object { "$($_.component)/$($_.failure)" })
+                    @($failure.ControllerDiagnostics).Count | Should -Be $cli.diagnostics.Count
+                    for ($i = 0; $i -lt $cli.diagnostics.Count; $i++) {
                         foreach ($key in 'component','failure','operation','retirementStep','kafkaErrorCode') {
                             $failure.ControllerDiagnostics[$i].$key | Should -BeExactly $cli.diagnostics[$i].$key
                         }

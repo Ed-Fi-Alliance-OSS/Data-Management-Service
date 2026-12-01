@@ -70,18 +70,18 @@ internal sealed class CdcKafkaRetirementCall(CdcRetirementStepKind step, CdcKafk
     private volatile CdcKafkaOperation _operation = operation;
     private volatile CdcDeploymentDiagnostic? _deleteFailure;
     private volatile Task? _deleteTask;
-    private volatile Task? _readbackTask;
-    private volatile CdcDeploymentDiagnostic? _readbackFailure;
+    private volatile Task? _lookupTask;
+    private volatile CdcDeploymentDiagnostic? _lookupFailure;
 
     public void Enter(CdcKafkaOperation next) => _operation = next;
 
     public Task TrackDelete(Task task) => _deleteTask = task;
 
-    public void TrackReadback(Task task) => _readbackTask = task;
+    public void TrackLookup(Task task) => _lookupTask = task;
 
     public void RecordDeleteFailure(CdcDeploymentDiagnostic diagnostic) => _deleteFailure = diagnostic;
 
-    public void RecordReadbackFailure(CdcDeploymentDiagnostic diagnostic) => _readbackFailure = diagnostic;
+    public void RecordLookupFailure(CdcDeploymentDiagnostic diagnostic) => _lookupFailure = diagnostic;
 
     public IReadOnlyList<CdcDeploymentDiagnostic> Diagnostics(CdcDeploymentDiagnostic failure)
     {
@@ -93,8 +93,9 @@ internal sealed class CdcKafkaRetirementCall(CdcRetirementStepKind step, CdcKafk
         }
 
         var primary =
-            active == CdcKafkaOperation.TopicAbsenceReadback && !failure.SourceErrorCode.HasValue
-                ? BrokerFailure(_readbackFailure, _readbackTask) ?? failure
+            active is CdcKafkaOperation.TopicLookup or CdcKafkaOperation.TopicAbsenceReadback
+            && !failure.SourceErrorCode.HasValue
+                ? BrokerFailure(_lookupFailure, _lookupTask) ?? failure
                 : failure;
         var diagnostic = primary.ForKafkaOperation(active, step, failure.Failure);
         if (deletion is null)

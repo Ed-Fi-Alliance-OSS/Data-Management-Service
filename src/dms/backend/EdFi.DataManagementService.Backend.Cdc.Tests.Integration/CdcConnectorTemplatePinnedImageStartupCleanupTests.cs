@@ -301,7 +301,7 @@ public sealed class Given_PinnedImageFixtureStartupFailureCleanup
                 sqlEvidenceDirectory: directory,
                 sqlBudgets: CdcSqlServerStartupBudgets.Default with
                 {
-                    InspectionClock = inspectionClock,
+                    Clock = inspectionClock,
                     RecoveryDelay = TimeSpan.Zero,
                 }
             );
@@ -383,6 +383,73 @@ public sealed class Given_PinnedImageFixtureStartupFailureCleanup
         {
             Directory.Delete(directory, true);
         }
+    }
+
+    [Test]
+    [NonParallelizable]
+    public async Task It_collects_the_uninspected_sql_attempt_after_the_overall_deadline()
+    {
+        string directory = TestContext.CurrentContext.WorkDirectory;
+        const string pattern = "admission-evidence-startup-*.json";
+        string[] before = Directory.GetFiles(directory, pattern);
+        var clock = new Microsoft.Extensions.Time.Testing.FakeTimeProvider();
+        var budgets = CdcSqlServerStartupBudgets.Default with { Clock = clock };
+        var docker = new RecordingDockerCli(_ => null)
+        {
+            ProviderProbe = _ =>
+            {
+                clock.Advance(budgets.Overall);
+                return new(1, "SQL Server Agent has not finished startup.", "");
+            },
+            ProviderInspect = _ =>
+                Task.FromResult(
+                    new DockerCommandResult(0, """{"Status":"exited","ExitCode":1,"OOMKilled":false}""", "")
+                ),
+            ProviderLogs = _ =>
+                Task.FromResult(
+                    new DockerCommandResult(
+                        0,
+                        Given_CdcSqlServerFixtureStartup.LongFatalLog,
+                        "private-detail"
+                    )
+                ),
+            ProviderResources = _ => Task.FromResult(new DockerCommandResult(0, """{"Memory":4096}""", "")),
+        };
+
+        Assert.CatchAsync<OperationCanceledException>(async () =>
+            await CdcConnectorTemplatePinnedImageFixture.StartAsync(
+                CdcProvider.SqlServer,
+                BuildSettings(),
+                docker,
+                ResourcePrefix,
+                default,
+                applyPrerequisitePolicy: false,
+                sqlBudgets: budgets
+            )
+        );
+
+        string path = Directory.GetFiles(directory, pattern).Except(before).Single();
+        string json = await File.ReadAllTextAsync(path);
+        json.Should().NotContain("private-detail").And.NotContain(ResourcePrefix);
+        using var attachment = JsonDocument.Parse(json);
+        var readiness = attachment.RootElement.GetProperty("SqlServerReadiness");
+        readiness.GetProperty("State").GetString().Should().Be("AgentStarting");
+        var container = readiness.GetProperty("Container");
+        container.GetProperty("Status").GetString().Should().Be("exited");
+        container.GetProperty("Logs").GetProperty("FatalReasonCodes")[0].GetInt32().Should().Be(4);
+        readiness.GetProperty("Resources").GetProperty("ContainerMemory").GetInt64().Should().Be(4096);
+        var commands = docker.Commands.ToList();
+        commands
+            .Count(c => c.StartsWith("run run") && c.Contains(ResourcePrefix + "-provider"))
+            .Should()
+            .Be(1);
+        commands.Count(c => c.Contains("{{json .State}}")).Should().Be(1);
+        commands.Count(c => c.StartsWith("allow logs")).Should().Be(1);
+        commands
+            .FindIndex(c => c.Contains("{{json .HostConfig}}"))
+            .Should()
+            .BeLessThan(commands.FindIndex(c => c.StartsWith("allow rm")));
+        AssertCleanupCommandsWereRun(docker);
     }
 
     [TestCase("exited")]
@@ -640,8 +707,9 @@ public sealed class Given_PinnedImageFixtureStartupFailureCleanup
         AssertCleanupCommandsWereRun(docker);
     }
 
-    [Test]
-    public void It_disposes_partially_started_resources_when_startup_assertion_fails()
+    [TestCase(CdcProvider.Postgresql)]
+    [TestCase(CdcProvider.SqlServer)]
+    public void It_disposes_partially_started_resources_when_startup_assertion_fails(CdcProvider provider)
     {
         var failure = new AssertionException("startup assertion");
         var docker = new RecordingDockerCli(arguments =>
@@ -649,7 +717,7 @@ public sealed class Given_PinnedImageFixtureStartupFailureCleanup
         );
         AssertionException actual = Assert.ThrowsAsync<AssertionException>(async () =>
             await CdcConnectorTemplatePinnedImageFixture.StartAsync(
-                CdcProvider.Postgresql,
+                provider,
                 BuildSettings(),
                 docker,
                 ResourcePrefix,
@@ -657,6 +725,9 @@ public sealed class Given_PinnedImageFixtureStartupFailureCleanup
             )
         )!;
         actual.Should().BeSameAs(failure);
+        docker
+            .Commands.Should()
+            .NotContain(c => c.Contains("{{json .State}}") || c.Contains("{{json .HostConfig}}"));
         AssertCleanupCommandsWereRun(docker);
     }
 

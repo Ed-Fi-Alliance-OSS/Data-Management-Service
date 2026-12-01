@@ -51,7 +51,7 @@ internal sealed record CdcSqlServerStartupBudgets(
     TimeSpan Overall
 )
 {
-    public TimeProvider InspectionClock { get; init; } = TimeProvider.System;
+    public TimeProvider Clock { get; init; } = TimeProvider.System;
     public TimeSpan RecoveryDelay { get; init; } = TimeSpan.FromSeconds(5);
 
     public static CdcSqlServerStartupBudgets Default { get; } =
@@ -80,8 +80,11 @@ internal static class CdcSqlServerFixtureStartup
         CdcSqlServerStartupBudgets budgets
     )
     {
-        using var overall = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        overall.CancelAfter(budgets.Overall);
+        using var deadline = new CancellationTokenSource(budgets.Overall, budgets.Clock);
+        using var overall = CancellationTokenSource.CreateLinkedTokenSource(
+            cancellationToken,
+            deadline.Token
+        );
         string signature = "None";
         bool injected = false;
         for (int attempt = 1; attempt <= 2; attempt++)
@@ -109,10 +112,7 @@ internal static class CdcSqlServerFixtureStartup
                 overall.Token.ThrowIfCancellationRequested();
                 bool recorded = false;
                 bool recreate = false;
-                using var inspectDeadline = new CancellationTokenSource(
-                    budgets.Inspection,
-                    budgets.InspectionClock
-                );
+                using var inspectDeadline = new CancellationTokenSource(budgets.Inspection, budgets.Clock);
                 using var inspection = CancellationTokenSource.CreateLinkedTokenSource(
                     overall.Token,
                     inspectDeadline.Token

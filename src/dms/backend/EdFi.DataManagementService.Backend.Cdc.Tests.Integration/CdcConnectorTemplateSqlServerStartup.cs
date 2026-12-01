@@ -16,17 +16,7 @@ internal sealed partial class CdcConnectorTemplatePinnedImageFixture
             launchContainer: LaunchSqlServerContainerAsync,
             recordFreshStart: RecordFreshSqlServerStartAsync,
             waitForReadiness: WaitForSqlServerAsync,
-            inspectFailure: async token =>
-            {
-                _failedSqlContainer = await ReadFailedSqlServerContainerStateAsync(token);
-                _sqlResources = await ReadSqlServerStartupResourcesAsync(
-                    _docker,
-                    _settings.ProviderImage,
-                    ProviderContainerName,
-                    token
-                );
-                return _failedSqlContainer;
-            },
+            inspectFailure: InspectFailedSqlServerAsync,
             retainFailure: RetainSqlServerStartupAttemptAsync,
             removeContainer: async token =>
             {
@@ -37,6 +27,7 @@ internal sealed partial class CdcConnectorTemplatePinnedImageFixture
             cancellationToken: cancellationToken,
             budgets: _sqlBudgets
         );
+        _sqlInspectionPending = false;
         if (result.Attempts > 1)
         {
             await AttachSqlServerEvidenceAsync(
@@ -57,7 +48,7 @@ internal sealed partial class CdcConnectorTemplatePinnedImageFixture
 
     private async Task LaunchSqlServerContainerAsync(CancellationToken cancellationToken)
     {
-        _sqlServerContainerLaunched = false;
+        _sqlInspectionPending = false;
         _failedSqlContainer = new("NotObserved", 0, false);
         _sqlResources = null;
         _sqlServerReadinessProbeCount = 0;
@@ -83,7 +74,23 @@ internal sealed partial class CdcConnectorTemplatePinnedImageFixture
             ],
             cancellationToken
         );
-        _sqlServerContainerLaunched = true;
+        _sqlInspectionPending = true;
+    }
+
+    private async Task<CdcSqlServerContainerState> InspectFailedSqlServerAsync(CancellationToken token)
+    {
+        if (_sqlInspectionPending)
+        {
+            _sqlInspectionPending = false;
+            _failedSqlContainer = await ReadFailedSqlServerContainerStateAsync(token);
+            _sqlResources = await ReadSqlServerStartupResourcesAsync(
+                _docker,
+                _settings.ProviderImage,
+                ProviderContainerName,
+                token
+            );
+        }
+        return _failedSqlContainer;
     }
 
     private Task RecordFreshSqlServerStartAsync(CancellationToken cancellationToken) =>

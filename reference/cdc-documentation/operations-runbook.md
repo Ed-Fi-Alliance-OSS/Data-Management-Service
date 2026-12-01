@@ -2663,10 +2663,27 @@ outside the binding.
 
 ### Partial cleanup and rejection actions
 
-Diagnostics use `component`, `failure` and sanitized `message`; codes below are
-[production classifications](../../src/dms/backend/EdFi.DataManagementService.Backend.Cdc/CdcDeploymentResults.cs),
-not finer-grained invented incident names. A timeout can occur before an operation
-ID is returned; retained controller state, rather than a recreated response, owns retry.
+Each `cdc retire --json` diagnostic includes `component`, `failure`, and a sanitized
+`message`. A timeout can occur before the command returns an operation ID. Preserve
+the controller state for retry. [Production classifications](../../src/dms/backend/EdFi.DataManagementService.Backend.Cdc/CdcDeploymentResults.cs)
+
+For a Kafka retirement failure, `operation` identifies the call and `retirementStep`
+identifies the artifact being processed. Final verification reports the step for the
+artifact it was checking. The step is omitted before artifact processing begins.
+
+| `operation` | Applicable `retirementStep` |
+| --- | --- |
+| `ClientInitialization` | Omitted |
+| `TopicLookup`, `TopicDeleteRequest`, `TopicAbsenceReadback` | `PublicTopic`, `ProgressTopic`, `SchemaHistoryTopic` |
+| `AclCleanup` | `PublicTopicAcls`, `ProgressTopicAcls`, `SchemaHistoryTopicAcls` |
+| `RetirementOffsetInspection` | `ConnectSourceOffsets` |
+
+`kafkaErrorCode` appears only when Kafka supplied a typed error code. For example,
+if a public-topic delete returns `PolicyViolation` and its absence readback times
+out after Kafka returned `TopicAuthorizationFailed`, the first diagnostic reports
+`TopicAbsenceReadback` with `TopicAuthorizationFailed`. The second reports
+`TopicDeleteRequest` with `PolicyViolation`. Both identify `PublicTopic`. A
+readback that confirms absence lets cleanup continue even if the delete reported an error.
 
 | Observation | Action and completion boundary |
 | --- | --- |

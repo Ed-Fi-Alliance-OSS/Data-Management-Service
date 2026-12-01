@@ -31,7 +31,7 @@ internal sealed partial class CdcConnectorTemplatePinnedImageFixture : IAsyncDis
     private Dictionary<string, object>? _sqlResources;
     private string? _sqlEvidenceDirectory;
     private CdcSqlServerStartupBudgets _sqlBudgets = CdcSqlServerStartupBudgets.Default;
-    private bool _sqlServerContainerLaunched;
+    private bool _sqlInspectionPending;
     private int _sqlServerReadinessProbeCount;
     private int _sqlServerReadinessExitCode;
     private string _sqlServerReadinessState = "NotObserved";
@@ -322,6 +322,19 @@ internal sealed partial class CdcConnectorTemplatePinnedImageFixture : IAsyncDis
         {
             try
             {
+                if (fixture._sqlInspectionPending && !cancellationToken.IsCancellationRequested)
+                {
+                    // Recovery ended before this attempt used its inspection budget.
+                    using var deadline = new CancellationTokenSource(
+                        fixture._sqlBudgets.Inspection,
+                        fixture._sqlBudgets.Clock
+                    );
+                    using var inspection = CancellationTokenSource.CreateLinkedTokenSource(
+                        cancellationToken,
+                        deadline.Token
+                    );
+                    await fixture.InspectFailedSqlServerAsync(inspection.Token);
+                }
                 await (writeStartupFailureEvidence ?? fixture.WriteStartupFailureEvidenceAsync)(
                     ex,
                     fixture._startupStage
@@ -415,13 +428,8 @@ internal sealed partial class CdcConnectorTemplatePinnedImageFixture : IAsyncDis
         CancellationToken cancellationToken
     )
     {
-        if (!_sqlServerContainerLaunched)
-        {
-            return new("NotObserved", 0, false);
-        }
-
-        // Startup cancellation must not erase the evidence. Bound this read separately, then always
-        // clean up. Never retain State.Error, container configuration, or raw inspect output.
+        // The attempt shares one inspection budget across state, logs, and resources.
+        // Retain only allowlisted state fields and sanitized log evidence.
         try
         {
             var result = await _docker.RunAllowingFailureAsync(
