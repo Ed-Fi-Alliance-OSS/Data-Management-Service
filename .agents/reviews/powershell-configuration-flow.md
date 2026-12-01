@@ -25,6 +25,19 @@ These checks support the review. Passing them is not a verdict. Their output car
 error IDs and locations only: parser and analyzer messages can quote source text, including a
 credential, so the snippets below never print them.
 
+**Run each snippet in a child `pwsh`.** Pass it as a single-quoted here-string to
+`pwsh -NoProfile -Command`, not as inline script in an agent's own PowerShell tool, where script
+blocks can be refused. Put `Set-Location` to the repository root and the placeholder values on the
+first lines, and keep the AST queries in the same invocation as the parse that produced `$ast`:
+
+```powershell
+pwsh -NoProfile -Command @'
+Set-Location 'C:/path/to/repository'
+$path = 'eng/docker-compose/start-local-dms.ps1'
+# the parse snippet, then the query snippet
+'@
+```
+
 **Parse and keep the errors.** Never pass `[ref]$null` for the error list.
 
 ```powershell
