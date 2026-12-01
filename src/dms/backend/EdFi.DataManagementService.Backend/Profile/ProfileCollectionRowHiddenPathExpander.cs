@@ -91,7 +91,8 @@ internal static class ProfileCollectionRowHiddenPathExpander
 
         foreach (var state in storedScopeStates)
         {
-            if (state.HiddenMemberPaths.IsDefaultOrEmpty)
+            bool whollyHidden = state.Visibility == ProfileVisibilityKind.Hidden;
+            if (state.HiddenMemberPaths.IsDefaultOrEmpty && !whollyHidden)
             {
                 continue;
             }
@@ -159,6 +160,14 @@ internal static class ProfileCollectionRowHiddenPathExpander
             {
                 bucket.Add(relativeScopePath + "." + memberPath);
             }
+
+            // A hidden scope's member paths name only its direct members. Its columns also
+            // include those of any object nested in it that no profile rule names, so a hidden
+            // scope contributes every column under it.
+            if (whollyHidden)
+            {
+                bucket.AddRange(ColumnPathsUnder(collectionTablePlan, stateScope, scopePrefix));
+            }
         }
 
         if (additionsByRowAddress is null)
@@ -191,5 +200,24 @@ internal static class ProfileCollectionRowHiddenPathExpander
             }
         }
         return builder.MoveToImmutable();
+    }
+
+    /// <summary>
+    /// Returns the collection-scope-relative paths of the table's columns whose source lies
+    /// under <paramref name="scope"/>.
+    /// </summary>
+    private static IEnumerable<string> ColumnPathsUnder(
+        TableWritePlan collectionTablePlan,
+        string scope,
+        string collectionScopePrefix
+    )
+    {
+        string prefix = scope + ".";
+        return collectionTablePlan
+            .TableModel.Columns.Where(column =>
+                column.SourceJsonPath.HasValue
+                && column.SourceJsonPath.Value.Canonical.StartsWith(prefix, StringComparison.Ordinal)
+            )
+            .Select(column => column.SourceJsonPath!.Value.Canonical[collectionScopePrefix.Length..]);
     }
 }

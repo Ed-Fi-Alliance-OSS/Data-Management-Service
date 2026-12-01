@@ -492,6 +492,111 @@ public static partial class ParityScenarioCatalog
             "It_serves_a_filtered_page_from_the_cache",
             "IdentificationCodeQueries_From_The_DocumentCache"
         ),
+        ListedMembers(
+            "ListedCollectionsOnRead",
+            "A read rule that lists collections leaves them out of the response.",
+            "It_leaves_out_the_listed_collections_on_read"
+        ),
+        ListedMembers(
+            "ListedCollectionsKeptOnPut",
+            "A PUT keeps the listed collections as stored while it updates the visible members.",
+            "It_keeps_the_listed_collections_as_stored_on_put"
+        ),
+        ListedMembers(
+            "ListedCollectionsKeptOnItemCountChange",
+            "A PUT that changes the item count of listed collections keeps them as stored.",
+            "It_keeps_the_listed_collections_when_a_put_changes_their_item_count"
+        ),
+        ListedMembers(
+            "CreateRefusedUpdateByPostAccepted",
+            "A profile that lists a required collection refuses a create and accepts a POST that updates.",
+            "It_refuses_a_create_and_accepts_an_update_by_post"
+        ),
+        ListedMembers(
+            "OmittedRequiredCollections",
+            "A write may omit required collections that the rule lists.",
+            "It_accepts_a_write_that_omits_the_listed_required_collections"
+        ),
+        ListedMembers(
+            "ListedObject",
+            "A listed object is left out of reads and kept as stored on writes.",
+            "It_leaves_out_and_keeps_the_listed_object"
+        ),
+        ListedMembers(
+            "RequiredListedObjectCreateRefused",
+            "A create is refused when the rule lists a required object.",
+            "It_refuses_to_create_a_resource_whose_listed_object_is_required"
+        ),
+        ListedMembers(
+            "OmittedRequiredObject",
+            "A write may omit a required object that the rule lists.",
+            "It_accepts_a_write_that_omits_the_listed_required_object"
+        ),
+        ListedMembers(
+            "ListedIdentityObjectCreate",
+            "A resource is created when its listed object carries the resource identity.",
+            "It_creates_a_resource_whose_listed_object_carries_its_identity"
+        ),
+        ListedMembers(
+            "ListedExtension",
+            "A listed extension is left out of reads and kept as stored on PUT, also when its rule declares an object.",
+            "It_leaves_out_and_keeps_the_listed_extension"
+        ),
+        ListedMembers(
+            "ListedExtensionUpdateByPost",
+            "A POST that updates keeps the listed extension as stored, also when its rule declares an object.",
+            "It_accepts_an_update_by_post_and_keeps_the_listed_extension"
+        ),
+        ListedMembers(
+            "ListedExtensionCreate",
+            "A create through the profile does not write the listed extension.",
+            "It_creates_a_school_without_the_listed_extension"
+        ),
+        ListedMembers(
+            "ListedObjectInCollectionItem",
+            "An object listed inside a visible collection item is left out and kept as stored.",
+            "It_leaves_out_and_keeps_a_listed_object_inside_a_collection_item"
+        ),
+        ListedMembers(
+            "AnotherKindStillRequired",
+            "A member listed as another kind is still required.",
+            "It_still_requires_a_member_listed_as_another_kind"
+        ),
+        ListedMembers(
+            "AnotherKindStored",
+            "Every member listed as another kind is stored.",
+            "It_stores_every_member_listed_as_another_kind"
+        ),
+        ListedMembers(
+            "IncludeOnlyCollectionAsObjectCreate",
+            "A create is refused when an IncludeOnly rule lists a required collection as an object.",
+            "It_refuses_a_create_whose_IncludeOnly_rule_lists_a_required_collection_as_an_object"
+        ),
+        ListedMembers(
+            "UnknownCollectionPut",
+            "A PUT through a profile that lists an unknown collection is refused and changes nothing.",
+            "It_refuses_a_put_whose_profile_lists_an_unknown_collection"
+        ),
+        ListedMembers(
+            "InvalidSubmittedListedObject",
+            "A submitted listed object that would fail validation is ignored.",
+            "It_ignores_a_submitted_listed_object_that_would_fail_validation"
+        ),
+        ListedMembers(
+            "ExcludedCollectionItemKey",
+            "A write is refused when the profile excludes the collection item key.",
+            "It_refuses_a_write_whose_profile_excludes_the_collection_item_key"
+        ),
+        ListedMembers(
+            "IncludeOnlyKeyReferenceAsObject",
+            "A collection whose IncludeOnly rule lists its key reference as an object is written.",
+            "It_writes_a_collection_whose_IncludeOnly_rule_lists_its_key_reference_as_an_object"
+        ),
+        ListedMembers(
+            "MalformedExtensionWrapper",
+            "A malformed extension wrapper is rejected as invalid data on POST and PUT.",
+            "It_rejects_a_malformed_extension_wrapper_as_invalid_data"
+        ),
     ];
 
     /// <summary>
@@ -511,6 +616,19 @@ public static partial class ParityScenarioCatalog
             method,
             fixtureSuffix: fixtureSuffix,
             fileSuffix: "IdentificationCodeQueries"
+        );
+
+    /// <summary>
+    /// A row for members that an ExcludeOnly rule lists, covered by mirrored fixtures declared in the
+    /// <c>Given_{Engine}_ExcludeOnlyListedMembersProfile.cs</c> wrapper files.
+    /// </summary>
+    private static ParityScenario ListedMembers(string name, string contract, string method) =>
+        Api(
+            $"Api/ExcludeOnlyListedMembersProfile/{name}",
+            contract,
+            $"ExcludeOnlyListedMembersProfileScenario.{method}",
+            method,
+            fixtureSuffix: "ExcludeOnlyListedMembersProfile"
         );
 
     private static ParityScenario Api(
