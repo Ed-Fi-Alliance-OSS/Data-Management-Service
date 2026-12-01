@@ -822,6 +822,7 @@ internal class CachedProfileService(
         string profileName,
         string? tenantId,
         Func<JsonNode> baseSpecificationProvider,
+        IReadOnlyDictionary<string, IReadOnlySet<string>> resourceIdentityMembers,
         Guid apiSchemaLoadId
     )
     {
@@ -860,7 +861,8 @@ internal class CachedProfileService(
                 // Apply profile filtering to the OpenAPI spec
                 JsonNode filteredSpecification = profileFilter.CreateProfileSpecification(
                     baseSpecification,
-                    profileDefinition!
+                    profileDefinition!,
+                    resourceIdentityMembers
                 );
 
                 logger.LogDebug(

@@ -1723,8 +1723,19 @@ profile filtering rules:
 - `link` - Self-reference link
 - `_etag` - Concurrency token
 - `_lastModifiedDate` - Last modification timestamp
-- Properties ending with `Reference` - Resource references
+- Properties ending with `Reference` - Resource references, with the one
+  exception below
 - Properties ending with `UniqueId` - Natural key identifiers
+
+The exception is a reference that an `ExcludeOnly` rule lists in an `<Object>`
+element and that is not part of the resource's identity, whose top-level
+members come from the resource's `identityJsonPaths`. The request and response
+pipelines exclude that reference, so the schema removes it from its properties
+and `required` array (13.5.2). For example, an `ExcludeOnly` rule that lists
+CourseOffering's required `courseReference` in an `<Object>` element removes
+it, while `schoolReference` and `sessionReference`, which carry the identity,
+stay. A reference that another element or mode names is kept, and every
+reference is kept when the filter has no identity information for the resource.
 
 #### 13.5.2 Property Filtering Rules
 
@@ -1789,7 +1800,9 @@ The following properties are **always excluded** from writable schemas:
 
 The following properties are **always included** for identity purposes:
 
-- Properties ending with `Reference` - Required for referential integrity
+- Properties ending with `Reference` - Required for referential integrity,
+  except a reference outside the resource's identity that an `ExcludeOnly`
+  rule lists in an `<Object>` element (13.5.1)
 - Properties ending with `UniqueId` - Natural key identifiers
 
 #### 13.6.3 Property Filtering Rules

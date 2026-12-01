@@ -132,6 +132,7 @@ public class ApiServiceOpenApiTests
             string profileName,
             string? tenantId,
             Func<JsonNode> baseSpecificationProvider,
+            IReadOnlyDictionary<string, IReadOnlySet<string>> resourceIdentityMembers,
             Guid apiSchemaLoadId
         )
         {
