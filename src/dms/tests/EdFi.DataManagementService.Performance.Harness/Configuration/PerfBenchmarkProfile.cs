@@ -7,6 +7,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Text.RegularExpressions;
+using EdFi.DataManagementService.Performance.Harness.Measurement;
 using EdFi.DataManagementService.Performance.Harness.Results;
 
 namespace EdFi.DataManagementService.Performance.Harness.Configuration;
@@ -347,6 +348,22 @@ public static partial class PerfBenchmarkProfileLoader
             errors.Add(
                 $"{path}.deepOffset must be between 0 and "
                     + $"{PerfRunConfigurationLoader.MaximumDeepOffset(fixture)} for fixture '{fixture.Id}'; got {deepOffset}."
+            );
+        }
+
+        // The slowdown injection finds a read cell by its request's limit and offset alone, so
+        // no two cells may send the same request (offset-zero cells use 0, shallow ones their
+        // page size).
+        IGrouping<(int PageSize, long Offset), PerfExecutedCell>? repeated = PerfScenarioExecutor
+            .CellsInExecutionOrder(deepOffset)
+            .GroupBy(cell => (cell.PageSize, cell.Offset))
+            .FirstOrDefault(cells => cells.Count() > 1);
+        if (repeated is not null)
+        {
+            errors.Add(
+                $"{path}.deepOffset {deepOffset} gives {string.Join(" and ", repeated.Select(cell => cell.ScenarioId))} "
+                    + $"the same request (page size {repeated.Key.PageSize}, offset {repeated.Key.Offset}); "
+                    + "choose an offset no other read cell uses."
             );
         }
 

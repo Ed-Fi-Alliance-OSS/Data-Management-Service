@@ -494,6 +494,43 @@ public class Given_A_Profile_With_A_Smoke_Deep_Offset_Out_Of_Bounds : ProfileDef
             PerfRunConfigurationLoader.MaximumDeepOffset(PerfFixtureKind.Smoke10k) + 1;
 }
 
+/// <summary>
+/// The slowdown injection finds a read cell by limit and offset alone: a deep offset of 0
+/// repeats the offset-zero cells' requests, and one equal to a page size repeats that shallow
+/// cell's request. Each is within bounds, so only the repeated-request check rejects it.
+/// </summary>
+[TestFixture("workload", 0)]
+[TestFixture("workload", 25)]
+[TestFixture("workload", 500)]
+[TestFixture("smokeWorkload", 0)]
+[TestFixture("smokeWorkload", 25)]
+[TestFixture("smokeWorkload", 500)]
+public class Given_A_Profile_With_A_Deep_Offset_Another_Read_Cell_Requests(string workload, long deepOffset)
+    : ProfileDefectFixture
+{
+    protected override string ExpectedField =>
+        $"{workload}.deepOffset {deepOffset} gives traditional-offset-";
+
+    protected override void Corrupt(JsonObject profile) => profile[workload]!["deepOffset"] = deepOffset;
+}
+
+[TestFixture]
+public class Given_A_Profile_With_A_Deep_Offset_Next_To_A_Repeated_Request
+{
+    [TestCase(1)]
+    [TestCase(24)]
+    [TestCase(26)]
+    [TestCase(499)]
+    [TestCase(501)]
+    public void It_loads(long deepOffset)
+    {
+        JsonObject profile = ProfileTestValues.Provisional();
+        profile["smokeWorkload"]!["deepOffset"] = deepOffset;
+
+        ProfileTestValues.Load(profile).Profile.SmokeWorkload.DeepOffset.Should().Be(deepOffset);
+    }
+}
+
 [TestFixture]
 public class Given_A_Profile_With_A_Demonstration_Threshold_Inside_The_Margin : ProfileDefectFixture
 {

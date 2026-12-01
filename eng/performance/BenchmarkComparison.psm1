@@ -3,7 +3,7 @@
 # The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 # See the LICENSE and NOTICES files in the project root for more information.
 
-#Requires -Version 7
+#Requires -Version 7.2
 
 <#
 .SYNOPSIS
@@ -215,14 +215,7 @@ function Get-BenchmarkHostFact {
     # HostConfig.Tmpfs is absent (not null) when no tmpfs is configured.
     $hostConfig = ((Invoke-BenchmarkDocker -ArgumentList @('inspect', $ContainerName, '--format', '{{json .HostConfig}}')).Output -join '') | ConvertFrom-Json
     $tmpfs = $hostConfig.PSObject.Properties['Tmpfs']?.Value
-    # Empty output means "not running" only when docker ps succeeded.
-    $ps = Invoke-BenchmarkDocker -ArgumentList @('ps', '--filter', "name=^$OtherContainerName$", '--format', '{{.Names}}')
-    if ($ps.ExitCode -ne 0) {
-        throw "docker ps failed with exit code $($ps.ExitCode); cannot tell whether '$OtherContainerName' is running."
-    }
-    $other = $ps.Output -join ''
-    $competing = @(Get-BenchmarkProcess |
-            Where-Object { $_.ProcessId -ne $PID -and "$($_.CommandLine)" -match 'Performance\.Harness' }).Count -gt 0
+    $competition = Get-BenchmarkCompetitionFact -OtherContainerName $OtherContainerName
 
     return [ordered]@{
         osFamily                      = $IsWindows ? 'Windows' : ($IsLinux ? 'Linux' : 'macOS')
@@ -238,8 +231,28 @@ function Get-BenchmarkHostFact {
         # Unlimited (0) containers get the VM's allocation, which is what they can use.
         databaseMemoryLimitBytes      = [long]$hostConfig.Memory -gt 0 ? [long]$hostConfig.Memory : [long]$vmMemory
         storageMountType              = Get-BenchmarkStorageMountType -Mounts $mounts -Tmpfs $tmpfs -Volumes $volumes -StoragePath $StoragePath
+        competingHarnessProcess       = $competition.competingHarnessProcess
+        otherProviderContainerRunning = $competition.otherProviderContainerRunning
+    }
+}
+
+function Get-BenchmarkCompetitionFact {
+    <#
+    .SYNOPSIS
+        Whether another harness process or the other provider's container is running: the two
+        facts checked before each side and again after it. A probe that cannot answer throws.
+    #>
+    param([Parameter(Mandatory)][string] $OtherContainerName)
+    # Empty output means "not running" only when docker ps succeeded.
+    $ps = Invoke-BenchmarkDocker -ArgumentList @('ps', '--filter', "name=^$OtherContainerName$", '--format', '{{.Names}}')
+    if ($ps.ExitCode -ne 0) {
+        throw "docker ps failed with exit code $($ps.ExitCode); cannot tell whether '$OtherContainerName' is running."
+    }
+    $competing = @(Get-BenchmarkProcess |
+            Where-Object { $_.ProcessId -ne $PID -and "$($_.CommandLine)" -match 'Performance\.Harness' }).Count -gt 0
+    return [ordered]@{
         competingHarnessProcess       = $competing
-        otherProviderContainerRunning = -not [string]::IsNullOrWhiteSpace($other)
+        otherProviderContainerRunning = -not [string]::IsNullOrWhiteSpace($ps.Output -join '')
     }
 }
 
@@ -948,8 +961,11 @@ function Invoke-BenchmarkSide {
             Write-Host "Pair $($Side.pair) $($Side.role): no trailing sample for $($trailing.Missing -join ', ') within $($script:TrailingSampleTimeoutSeconds) s."
         }
         # A competing process or container still running when the side ends invalidates it too,
-        # so the last side of a run is covered; the other facts keep their pre-side values.
-        $after = Get-BenchmarkHostFact -ContainerName $Context.ContainerName -OtherContainerName $Context.OtherContainerName -StoragePath $Context.StoragePath
+        # so the last side of a run is covered. Only those two facts are read again: the others
+        # keep their pre-side values, so a probe whose answer would be discarded cannot fail the
+        # side. A failed check still throws, and environment.json is written only after it, so
+        # the side never passes with its post-side check unread.
+        $after = Get-BenchmarkCompetitionFact -OtherContainerName $Context.OtherContainerName
         foreach ($name in 'competingHarnessProcess', 'otherProviderContainerRunning') {
             $facts[$name] = $facts[$name] -or $after[$name]
         }
@@ -1127,13 +1143,17 @@ function Initialize-BenchmarkComparison {
         ProviderClass       = $mssql ? 'Mssql' : 'Postgresql'
         InjectionText       = ConvertTo-BenchmarkInjectionText -Factors $injection
         SideEnvironment     = @{
-            $variable                 = $pinned
-            'PERF_RUNNER_COMMIT'      = $harness
-            'PERF_IMAGE_TAG'          = $identity.Tag
-            'PERF_IMAGE_DIGEST'       = $identity.Digest
-            'PERF_STORAGE_NOTE'       = $o.StorageNote
-            'PERF_BENCHMARK_RUN_ID'   = $runId
-            'PERF_BENCHMARK_WORKLOAD' = $o.Smoke ? 'smokeWorkload' : 'workload'
+            $variable                   = $pinned
+            'PERF_RUNNER_COMMIT'        = $harness
+            'PERF_IMAGE_TAG'            = $identity.Tag
+            'PERF_IMAGE_DIGEST'         = $identity.Digest
+            'PERF_STORAGE_NOTE'         = $o.StorageNote
+            'PERF_BENCHMARK_RUN_ID'     = $runId
+            'PERF_BENCHMARK_WORKLOAD'   = $o.Smoke ? 'smokeWorkload' : 'workload'
+            # The side reads these too; '' removes a value left in the operator's shell, so
+            # every side runs with the defaults (dirty paths only inside the harness overlay).
+            'PERF_ALLOW_DIRTY_PREFIXES' = ''
+            'PERF_ALLOW_CI'             = ''
         }
     }
 }

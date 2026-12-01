@@ -200,6 +200,9 @@ Describe 'Invoke-BenchmarkComparison' {
             $script:StopCalls.Add([pscustomobject]@{ SampleCalls = $script:SampleCalls; Clock = $script:Clock })
         }
         Mock -ModuleName BenchmarkComparison Get-BenchmarkHostFact { New-HostFact }
+        Mock -ModuleName BenchmarkComparison Get-BenchmarkCompetitionFact {
+            [ordered]@{ competingHarnessProcess = $false; otherProviderContainerRunning = $false }
+        }
     }
 
     Context 'Setup failures return 1 and run no side' {
@@ -639,19 +642,26 @@ Describe 'Invoke-BenchmarkComparison' {
             @{ Fact = 'competingHarnessProcess' }
             @{ Fact = 'otherProviderContainerRunning' }
         ) {
-            # Pair 1's baseline runs first, so the second call is its check after the side exits.
+            # Pair 1's baseline runs first, so the first competition check is its check after
+            # the side exits; the host facts are read once per side, before it.
             $script:AppearingFact = $Fact
             $script:HostFactCalls = 0
+            $script:CompetitionCalls = 0
             Mock -ModuleName BenchmarkComparison Get-BenchmarkHostFact {
                 $script:HostFactCalls++
-                $facts = New-HostFact
-                if ($script:HostFactCalls -eq 2) { $facts[$script:AppearingFact] = $true }
+                New-HostFact
+            }
+            Mock -ModuleName BenchmarkComparison Get-BenchmarkCompetitionFact {
+                $script:CompetitionCalls++
+                $facts = [ordered]@{ competingHarnessProcess = $false; otherProviderContainerRunning = $false }
+                if ($script:CompetitionCalls -eq 1) { $facts[$script:AppearingFact] = $true }
                 $facts
             }
 
             Invoke-Comparison @{ Pairs = 1 } | Should -Be 0
 
-            $script:HostFactCalls | Should -Be 4
+            $script:HostFactCalls | Should -Be 2
+            $script:CompetitionCalls | Should -Be 2
             $recorded = @{}
             foreach ($file in Get-ChildItem -Path $script:Results -Recurse -Filter 'environment.json') {
                 $environment = Get-Content -Raw -LiteralPath $file.FullName | ConvertFrom-Json
@@ -661,6 +671,60 @@ Describe 'Invoke-BenchmarkComparison' {
             $recorded['candidate'].$Fact | Should -BeFalse
             # The other facts keep their pre-side values.
             $recorded['baseline'].storageMountType | Should -Be 'volume'
+        }
+
+        It 'Given a host probe whose answer is discarded fails after the side, the side still passes and the run goes on' {
+            # Only the two competition facts are read again after a side, so a failure in any
+            # other probe (here the battery query, inside the full host-fact refresh) after the
+            # collector stops must never reach it.
+            $script:CollectorRunning = $false
+            Mock -ModuleName BenchmarkComparison Start-BenchmarkCollector {
+                $script:CollectorRunning = $true
+                [pscustomobject]@{ SideDirectory = $SideDirectory }
+            }
+            Mock -ModuleName BenchmarkComparison Stop-BenchmarkCollector { $script:CollectorRunning = $false }
+            Mock -ModuleName BenchmarkComparison Get-BenchmarkHostFact {
+                if (-not $script:CollectorRunning) { throw 'The Win32_Battery query failed.' }
+                New-HostFact
+            }
+
+            Invoke-Comparison @{ Pairs = 1 } | Should -Be 0
+
+            @(Get-SideCall).Count | Should -Be 2
+            $files = @(Get-ChildItem -Path $script:Results -Recurse -Filter 'environment.json')
+            $files.Count | Should -Be 2
+            foreach ($file in $files) {
+                $environment = Get-Content -Raw -LiteralPath $file.FullName | ConvertFrom-Json
+                @($environment.phases.name) | Should -Be @('settle', 'idle', 'side')
+                $environment.sideExitCode | Should -Be 0
+            }
+        }
+
+        It 'Given the post-side competition check cannot answer, the side fails without an exit code and the run stops' {
+            Mock -ModuleName BenchmarkComparison Get-BenchmarkCompetitionFact { throw 'docker ps failed with exit code 1.' }
+
+            Invoke-Comparison @{ Pairs = 1 } | Out-Null
+
+            @(Get-SideCall).Count | Should -Be 1
+            $environment = Get-ChildItem -Path $script:Results -Recurse -Filter 'environment.json' | Select-Object -First 1 |
+                ForEach-Object { Get-Content -Raw -LiteralPath $_.FullName | ConvertFrom-Json }
+            $environment.sideExitCode | Should -BeNullOrEmpty
+            $environment.phases | Should -BeNullOrEmpty
+        }
+
+        It 'Given any caller environment, every side clears PERF_ALLOW_DIRTY_PREFIXES and PERF_ALLOW_CI' {
+            # '' removes the variable for the side process, so a value left in the operator's
+            # shell cannot widen the side's dirty-path guard.
+            Invoke-Comparison | Should -Be 0
+
+            $sides = @(Get-SideCall)
+            $sides.Count | Should -Be 4
+            foreach ($side in $sides) {
+                foreach ($name in 'PERF_ALLOW_DIRTY_PREFIXES', 'PERF_ALLOW_CI') {
+                    $side.Environment.ContainsKey($name) | Should -BeTrue -Because "$name must be set for the side"
+                    $side.Environment[$name] | Should -BeExactly ''
+                }
+            }
         }
     }
 
@@ -1053,6 +1117,20 @@ Describe 'Module error preference' {
         }
 
         $result.ExitCode | Should -Not -Be 0
+    }
+}
+
+Describe 'Required PowerShell version' {
+    # Before 7.2, $ErrorActionPreference = 'Stop' also applies to a native command's stderr
+    # redirected with 2>&1 (Invoke-BenchmarkGit, Invoke-BenchmarkDotnet), so the first warning
+    # git or dotnet writes would end the run.
+    It 'Given <File>, it requires PowerShell 7.2 or later' -ForEach @(
+        @{ File = 'BenchmarkComparison.psm1' }
+        @{ File = 'invoke-benchmark-comparison.ps1' }
+    ) {
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile((Join-Path $PSScriptRoot "../$File"), [ref]$null, [ref]$null)
+
+        $ast.ScriptRequirements.RequiredPSVersion | Should -BeGreaterOrEqual ([version]'7.2')
     }
 }
 

@@ -817,12 +817,18 @@ public static class PerfBenchmarkComparison
         }
 
         // The side writes its result before NUnit teardown, so a completed result does not
-        // prove the side process succeeded; the wrapper's recorded exit code does.
-        if (side.Environment.SideExitCode is not 0)
+        // prove the side process succeeded; the wrapper's recorded exit code does. No code
+        // means the wrapper stopped around the side (a failed post-side check, for one), and
+        // side.log may show a passing side, so that case points to the wrapper's log.
+        if (side.Environment.SideExitCode is null)
         {
-            string code =
-                side.Environment.SideExitCode?.ToString(CultureInfo.InvariantCulture) ?? "no recorded code";
-            invalid.Add($"{at}: the side process exited with {code}; see side.log.");
+            invalid.Add($"{at}: the wrapper recorded no exit code for the side process; see wrapper.log.");
+        }
+        else if (side.Environment.SideExitCode is not 0)
+        {
+            invalid.Add(
+                $"{at}: the side process exited with {side.Environment.SideExitCode.Value.ToString(CultureInfo.InvariantCulture)}; see side.log."
+            );
         }
 
         if (

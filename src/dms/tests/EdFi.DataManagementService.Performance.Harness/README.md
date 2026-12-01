@@ -270,7 +270,8 @@ an invalid comparison (wrong workload, failed work, unsuitable environment) does
 One execution platform is supported, and every comparison checks it:
 
 - Windows 11 x64 on AC power, with English (en-US) performance counter names; Docker Desktop
-  with the WSL2 backend; PowerShell 7; the repository's .NET SDK.
+  with the WSL2 backend; PowerShell 7.2 or later (earlier versions turn the warnings git and
+  dotnet write to stderr into errors); the repository's .NET SDK.
 - The provider's database container running the pinned image, with every file the database
   stores on Docker **volumes** (never tmpfs or a bind mount). Setup asks the running server
   where its files are, never the container's configuration: PostgreSQL's `data_directory`
@@ -377,7 +378,9 @@ factors.
    - write `environment.json`;
    - mark the `settle` phase for 60 s and the `idle` phase for 10 s;
    - mark `side` and run the side in a fresh `dotnet test` process
-     (`Given_<Provider>_BenchmarkSideRun`), teeing its output to `side.log`;
+     (`Given_<Provider>_BenchmarkSideRun`), teeing its output to `side.log`; the wrapper sets
+     every `PERF_*` variable the side reads and clears `PERF_ALLOW_DIRTY_PREFIXES` and
+     `PERF_ALLOW_CI`, so values left in the shell never reach a side;
    - wait at most 10 s until every metric has a sample stamped after the process exited, then
      stop the collector and rewrite `environment.json` with the phase windows and the side
      process's exit code. The side writes `benchmark-side.json` before its test teardown, so a
@@ -540,6 +543,8 @@ These rules make a comparison invalid, with the reason:
 
 A check that cannot answer (a failed WMI query for the battery or the processes, or a failed
 `docker ps`) fails the side, so the comparison is invalid rather than assuming a quiet host.
+After the side exits, only the process query and `docker ps` run again; every other fact keeps
+its pre-side value, so a failure in any other probe after the side cannot fail it.
 
 Workload CPU and I/O during measurement never invalidate a run. The limits of these checks:
 

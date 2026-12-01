@@ -1776,7 +1776,9 @@ public class Given_A_Completed_Side_Whose_Process_Failed
                 side => side with { Environment = side.Environment with { SideExitCode = null } }
             )
             .Compare()
-            .ShouldBeInvalidBecause("pair 5 candidate: the side process exited with no recorded code");
+            .ShouldBeInvalidBecause(
+                "pair 5 candidate: the wrapper recorded no exit code for the side process; see wrapper.log."
+            );
     }
 }
 
