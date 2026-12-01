@@ -64,9 +64,10 @@ public sealed class CdcDeploymentDiagnostic
 
     public CdcDeploymentDiagnostic ForKafkaOperation(
         CdcKafkaOperation operation,
-        CdcRetirementStepKind? step = null
+        CdcRetirementStepKind? step = null,
+        CdcDeploymentFailure? failure = null
     ) =>
-        new(Component, Failure)
+        new(Component, failure ?? Failure)
         {
             Operation = operation,
             RetirementStep = step,

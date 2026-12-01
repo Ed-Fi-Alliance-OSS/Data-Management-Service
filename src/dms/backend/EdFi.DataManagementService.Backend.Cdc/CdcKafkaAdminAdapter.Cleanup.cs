@@ -71,7 +71,7 @@ public sealed partial class CdcKafkaAdminAdapter
                     call.Enter(CdcKafkaOperation.TopicDeleteRequest);
                     await CdcArtifactCleanup.AttemptAsync(
                         _ =>
-                            call.TrackTopicDelete(
+                            call.TrackDelete(
                                 _client.DeleteTopicsAsync(
                                     [artifact.Name],
                                     new()
@@ -81,7 +81,7 @@ public sealed partial class CdcKafkaAdminAdapter
                                     }
                                 )
                             ),
-                        request,
+                        scope,
                         token,
                         ex => call.RecordDeleteFailure(ClassifyException(ex))
                     );
@@ -133,29 +133,29 @@ public sealed partial class CdcKafkaAdminAdapter
                 }
 
                 await CdcArtifactCleanup.AttemptAsync(
-                    async _ =>
-                    {
-                        await _client.DeleteAclsAsync(
-                            grants.Select(grant => new AclBindingFilter
-                            {
-                                PatternFilter = new()
+                    _ =>
+                        call.TrackDelete(
+                            _client.DeleteAclsAsync(
+                                grants.Select(grant => new AclBindingFilter
                                 {
-                                    Type = ResourceType.Topic,
-                                    Name = grant.ResourceName,
-                                    ResourcePatternType = ResourcePatternType.Literal,
-                                },
-                                EntryFilter = new()
-                                {
-                                    Principal = grant.Principal,
-                                    Host = grant.Host,
-                                    Operation = ParseEnum<AclOperation>(grant.Operation.ToString()),
-                                    PermissionType = AclPermissionType.Allow,
-                                },
-                            }),
-                            new() { RequestTimeout = request.Timing.CallTimeout }
-                        );
-                    },
-                    request,
+                                    PatternFilter = new()
+                                    {
+                                        Type = ResourceType.Topic,
+                                        Name = grant.ResourceName,
+                                        ResourcePatternType = ResourcePatternType.Literal,
+                                    },
+                                    EntryFilter = new()
+                                    {
+                                        Principal = grant.Principal,
+                                        Host = grant.Host,
+                                        Operation = ParseEnum<AclOperation>(grant.Operation.ToString()),
+                                        PermissionType = AclPermissionType.Allow,
+                                    },
+                                }),
+                                new() { RequestTimeout = request.Timing.CallTimeout }
+                            )
+                        ),
+                    scope,
                     token,
                     ex => call.RecordDeleteFailure(ClassifyException(ex))
                 );

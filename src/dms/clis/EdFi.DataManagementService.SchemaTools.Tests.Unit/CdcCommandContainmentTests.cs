@@ -985,7 +985,10 @@ internal partial class Given_Cdc_command_managed_start(Ddl.CdcProvider provider)
         Fake.ClearRecordedCalls(_connect);
     }
 
-    private CdcCommandRunner CreateCommandRunner(TimeProvider? clock = null, Action? creatingKafka = null)
+    private CdcCommandRunner CreateCommandRunner(
+        TimeProvider? clock = null,
+        CdcCommandRunner.KafkaClientFactory? createKafka = null
+    )
     {
         return new CdcCommandRunner(
             A.Fake<IApiSchemaFileLoader>(),
@@ -993,11 +996,7 @@ internal partial class Given_Cdc_command_managed_start(Ddl.CdcProvider provider)
         )
         {
             Clock = clock ?? TimeProvider.System,
-            CreateKafka = (config, authorization, sizes) =>
-            {
-                creatingKafka?.Invoke();
-                return CdcKafkaAdminAdapter.Create(config, authorization, sizes);
-            },
+            CreateKafka = createKafka ?? CdcKafkaAdminAdapter.Create,
             CreateRequest = (_, _, _, _, _, _, _, _) => Task.FromResult(_request),
             CreateProjectionRuntime = (_, _, _, _) =>
             {
@@ -1402,31 +1401,45 @@ internal partial class Given_Cdc_command_managed_start(Ddl.CdcProvider provider)
         );
     }
 
-    [TestCase(false)]
-    [TestCase(true)]
+    [TestCase(false, false)]
+    [TestCase(false, true)]
+    [TestCase(true, false)]
+    [TestCase(true, true)]
     public async Task It_distinguishes_retirement_deadline_and_caller_cancellation_during_client_initialization(
-        bool cancelCaller
+        bool cancelCaller,
+        bool creationFailed
     )
     {
         using var caller = new CancellationTokenSource();
         var clock = new FakeTimeProvider();
+        var client = A.Fake<IAdminClient>();
         var runner = CreateCommandRunner(
             clock,
-            () =>
+            (_, authorization, _) =>
             {
+                clock.Advance(TimeSpan.FromDays(1));
                 if (cancelCaller)
                 {
                     caller.Cancel();
                 }
-                else
-                {
-                    clock.Advance(TimeSpan.FromDays(1));
-                }
+                return creationFailed
+                    ? new CdcTransportResult<CdcKafkaAdminAdapter>.Unavailable(
+                        CdcKafkaAdminAdapter.ClassifyException(
+                            new KafkaException(new Error(ErrorCode.SaslAuthenticationFailed))
+                        )
+                    )
+                    : new CdcTransportResult<CdcKafkaAdminAdapter>.Observed(
+                        new(client, authorization, ownsClient: true)
+                    );
             }
         );
         using var output = new StringWriter();
         int code = await InvokeRetireJsonAsync(runner, output, caller.Token);
         code.Should().Be(cancelCaller ? 130 : 1);
+        if (!creationFailed)
+        {
+            A.CallTo(() => client.Dispose()).MustHaveHappenedOnceExactly();
+        }
         using var document = JsonDocument.Parse(output.ToString());
         var diagnostic = document.RootElement.GetProperty("diagnostics")[0];
         if (!cancelCaller)
@@ -1435,6 +1448,11 @@ internal partial class Given_Cdc_command_managed_start(Ddl.CdcProvider provider)
             diagnostic.GetProperty("component").GetString().Should().Be("Kafka");
             diagnostic.GetProperty("failure").GetString().Should().Be("Timeout");
             diagnostic.TryGetProperty("retirementStep", out _).Should().BeFalse();
+            diagnostic.TryGetProperty("kafkaErrorCode", out var kafkaErrorCode).Should().Be(creationFailed);
+            if (creationFailed)
+            {
+                kafkaErrorCode.GetString().Should().Be(nameof(ErrorCode.SaslAuthenticationFailed));
+            }
         }
     }
 

@@ -172,18 +172,24 @@ public sealed class CdcCommandRunner(IApiSchemaFileLoader loader, EffectiveSchem
             using var kafka = created is CdcTransportResult<CdcKafkaAdminAdapter>.Observed observedKafka
                 ? observedKafka.Value
                 : null;
+            token.ThrowIfCancellationRequested();
+            if (initializingRetirement && created is CdcTransportResult<CdcKafkaAdminAdapter>.Unavailable)
+            {
+                CdcDeploymentFailure? failure = deadline.IsCancellationRequested
+                    ? CdcDeploymentFailure.Timeout
+                    : null;
+                throw new CdcCommandEvidenceException(
+                    created
+                        .Diagnostics.Select(d =>
+                            d.ForKafkaOperation(CdcKafkaOperation.ClientInitialization, failure: failure)
+                        )
+                        .ToArray()
+                );
+            }
             ct.ThrowIfCancellationRequested();
             if (kafka is null)
             {
-                throw new CdcCommandEvidenceException(
-                    initializingRetirement
-                        ? created
-                            .Diagnostics.Select(d =>
-                                d.ForKafkaOperation(CdcKafkaOperation.ClientInitialization)
-                            )
-                            .ToArray()
-                        : created.Diagnostics
-                );
+                throw new CdcCommandEvidenceException(created.Diagnostics);
             }
             initializingRetirement = false;
             var setup = provider.GetRequiredService<ICdcProviderSetupService>();

@@ -8,6 +8,7 @@ using Confluent.Kafka.Admin;
 using EdFi.DataManagementService.Backend.Ddl;
 using FakeItEasy;
 using FluentAssertions;
+using Microsoft.Extensions.Time.Testing;
 using NUnit.Framework;
 using CoreCdc = EdFi.DataManagementService.Core.DocumentCache.Cdc;
 using Kind = EdFi.DataManagementService.Core.DocumentCache.Cdc.CdcGovernedArtifactKind;
@@ -18,6 +19,7 @@ namespace EdFi.DataManagementService.Backend.Cdc.Tests.Unit;
 [TestFixture(CdcProvider.SqlServer)]
 public class Given_CdcArtifactCleanupKafka(CdcProvider provider)
 {
+    private FakeTimeProvider _clock = null!;
     private CdcArtifactCleanupScope _scope = null!;
     private IAdminClient _client = null!;
     private ICdcKafkaAuthorizationInspection _authorization = null!;
@@ -33,15 +35,15 @@ public class Given_CdcArtifactCleanupKafka(CdcProvider provider)
     [SetUp]
     public void Setup()
     {
+        _clock = new FakeTimeProvider();
         _scope = CdcArtifactCleanupTestData.Scope(
-            CdcArtifactCleanupTestData.WithTiming(
-                CdcDeploymentRequestTestData.Request(
-                    provider,
-                    worker: CdcDeploymentRequestTestData.Worker(
-                        authorization: CdcKafkaAuthorizationProfile.AuthorizationEnabled
-                    )
+            CdcDeploymentRequestTestData.Request(
+                provider,
+                worker: CdcDeploymentRequestTestData.Worker(
+                    authorization: CdcKafkaAuthorizationProfile.AuthorizationEnabled
                 )
-            )
+            ),
+            _clock
         );
         _plan = CdcDeploymentKafkaPolicy.Build(_scope.Request);
         _client = A.Fake<IAdminClient>(options => options.Strict());
@@ -257,6 +259,7 @@ public class Given_CdcArtifactCleanupKafka(CdcProvider provider)
                             ? Metadata(name)
                             : throw new KafkaException(new Error(ErrorCode.TopicAuthorizationFailed));
                     });
+                _clock.Advance(_scope.Request.Timing.CallTimeout);
                 return pending.Task;
             });
         _readbackFails = !removed;
@@ -282,23 +285,40 @@ public class Given_CdcArtifactCleanupKafka(CdcProvider provider)
         }
     }
 
-    [Test]
-    public async Task It_retains_the_first_failing_acl_result_code_in_broker_order()
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task It_retains_the_first_failing_acl_result_code_in_broker_order(bool faultDuringReadback)
     {
+        var error = new DeleteAclsException([
+            new() { Error = new(ErrorCode.NoError), AclBindings = [] },
+            new() { Error = new(ErrorCode.PolicyViolation), AclBindings = [] },
+            new() { Error = new(ErrorCode.TopicAuthorizationFailed), AclBindings = [] },
+        ]);
         A.CallTo(() => _client.DeleteAclsAsync(A<IEnumerable<AclBindingFilter>>._, A<DeleteAclsOptions>._))
-            .ThrowsAsync(
-                new DeleteAclsException([
-                    new() { Error = new(ErrorCode.NoError), AclBindings = [] },
-                    new() { Error = new(ErrorCode.PolicyViolation), AclBindings = [] },
-                    new() { Error = new(ErrorCode.TopicAuthorizationFailed), AclBindings = [] },
-                ])
-            );
+            .ReturnsLazily(() =>
+            {
+                if (!faultDuringReadback)
+                {
+                    return Task.FromException<List<DeleteAclsResult>>(error);
+                }
+                var pending = new TaskCompletionSource<List<DeleteAclsResult>>(
+                    TaskCreationOptions.RunContinuationsAsynchronously
+                );
+                A.CallTo(() => _client.DescribeAclsAsync(A<AclBindingFilter>._, A<DescribeAclsOptions>._))
+                    .ReturnsLazily(() =>
+                    {
+                        pending.SetException(error);
+                        return new DescribeAclsResult { AclBindings = _grants.ToList() };
+                    });
+                _clock.Advance(_scope.Request.Timing.CallTimeout);
+                return pending.Task;
+            });
         var result = await Delete(Kind.PublicTopicAcls);
+        result.Diagnostics.Select(d => d.KafkaErrorCode).Should().Equal(null, ErrorCode.PolicyViolation);
         result
             .Diagnostics.Select(d => d.Failure)
             .Should()
             .Equal(CdcDeploymentFailure.Unavailable, CdcDeploymentFailure.AuthenticationFailed);
-        result.Diagnostics.Select(d => d.KafkaErrorCode).Should().Equal(null, ErrorCode.PolicyViolation);
         result
             .Diagnostics.Should()
             .OnlyContain(d =>
@@ -459,6 +479,7 @@ public class Given_CdcArtifactCleanupKafka(CdcProvider provider)
     [Test]
     public async Task It_bounds_unconfirmed_topic_deletion_and_retains_the_topic()
     {
+        _scope = CdcArtifactCleanupTestData.Scope(CdcArtifactCleanupTestData.WithTiming(_scope.Request));
         A.CallTo(() => _client.DeleteTopicsAsync(A<IEnumerable<string>>._, A<DeleteTopicsOptions>._))
             .Returns(Task.CompletedTask);
         (await Delete(Kind.PublicTopic))

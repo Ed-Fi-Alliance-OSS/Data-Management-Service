@@ -835,6 +835,7 @@ internal class Given_CdcRecordSizeIncrease(Ddl.CdcProvider provider) : CdcReadin
                             Expire();
                             if (!cancelCaller)
                             {
+                                cancelledAtOuterExpiry = ct.IsCancellationRequested;
                                 clock.Advance(_request.Timing.CallTimeout);
                             }
                         }
@@ -862,6 +863,7 @@ internal class Given_CdcRecordSizeIncrease(Ddl.CdcProvider provider) : CdcReadin
                         Expire();
                         if (!cancelCaller)
                         {
+                            cancelledAtOuterExpiry = ct.IsCancellationRequested;
                             clock.Advance(_request.Timing.CallTimeout);
                         }
                         cancelledAtBoundary = ct.IsCancellationRequested;
@@ -962,7 +964,7 @@ internal class Given_CdcRecordSizeIncrease(Ddl.CdcProvider provider) : CdcReadin
         }
         observedBoundary.Should().Be(boundary);
         cancelledAtBoundary.Should().Be(cancelCaller || boundary != "read-back");
-        if (boundary == "operation-wait")
+        if (!cancelCaller && boundary is "operation-wait" or "latch" or "stop")
         {
             cancelledAtOuterExpiry.Should().BeFalse();
         }

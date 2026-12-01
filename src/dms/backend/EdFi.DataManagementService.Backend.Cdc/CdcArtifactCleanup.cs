@@ -54,6 +54,8 @@ public sealed class CdcArtifactCleanupScope
     [JsonIgnore]
     public IReadOnlyList<CoreCdc.CdcGovernedArtifactName> Inventory { get; }
 
+    internal TimeProvider Clock { get; init; } = TimeProvider.System;
+
     internal CdcKafkaRetirementCall? KafkaCall { get; set; }
 
     internal CoreCdc.CdcGovernedArtifactName Artifact(CoreCdc.CdcGovernedArtifactKind kind) =>
@@ -67,11 +69,11 @@ internal sealed class CdcKafkaRetirementCall(CdcRetirementStepKind step, CdcKafk
 {
     private volatile CdcKafkaOperation _operation = operation;
     private volatile CdcDeploymentDiagnostic? _deleteFailure;
-    private volatile Task? _topicDelete;
+    private volatile Task? _deleteTask;
 
     public void Enter(CdcKafkaOperation next) => _operation = next;
 
-    public Task TrackTopicDelete(Task task) => _topicDelete = task;
+    public Task TrackDelete(Task task) => _deleteTask = task;
 
     public void RecordDeleteFailure(CdcDeploymentDiagnostic diagnostic)
     {
@@ -86,12 +88,16 @@ internal sealed class CdcKafkaRetirementCall(CdcRetirementStepKind step, CdcKafk
         var primary = failure.ForKafkaOperation(_operation, step);
         var deletion = _deleteFailure;
         // The bounded wait can expire before the native delete reports its broker error.
-        if (deletion is null && _topicDelete?.Exception?.InnerException is { } error)
+        if (deletion is null && _deleteTask?.Exception?.InnerException is { } error)
         {
             var diagnostic = CdcKafkaAdminAdapter.ClassifyException(error);
             if (diagnostic.SourceErrorCode.HasValue)
             {
-                deletion = diagnostic.ForKafkaOperation(CdcKafkaOperation.TopicDeleteRequest, step);
+                var deleteOperation =
+                    primary.Operation == CdcKafkaOperation.AclCleanup
+                        ? CdcKafkaOperation.AclCleanup
+                        : CdcKafkaOperation.TopicDeleteRequest;
+                deletion = diagnostic.ForKafkaOperation(deleteOperation, step);
             }
         }
         return deletion is null ? [primary] : [primary, deletion];
@@ -165,8 +171,11 @@ internal static class CdcArtifactCleanup
         where T : notnull
     {
         cancellationToken.ThrowIfCancellationRequested();
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(scope.Request.Timing.WaitTimeout);
+        using var deadline = new CancellationTokenSource(scope.Request.Timing.WaitTimeout, scope.Clock);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(
+            cancellationToken,
+            deadline.Token
+        );
         try
         {
             return await action(timeout.Token).WaitAsync(timeout.Token);
@@ -186,14 +195,17 @@ internal static class CdcArtifactCleanup
 
     internal static async Task AttemptAsync(
         Func<CancellationToken, Task> effect,
-        CdcDeploymentRequest request,
+        CdcArtifactCleanupScope scope,
         CancellationToken cancellationToken,
         Action<Exception>? observeFailure = null
     )
     {
         cancellationToken.ThrowIfCancellationRequested();
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        timeout.CancelAfter(request.Timing.CallTimeout);
+        using var deadline = new CancellationTokenSource(scope.Request.Timing.CallTimeout, scope.Clock);
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(
+            cancellationToken,
+            deadline.Token
+        );
         try
         {
             await effect(timeout.Token).WaitAsync(timeout.Token);
@@ -284,7 +296,7 @@ public sealed class CdcConnectArtifactCleanupAdapter(ICdcConnectTransport connec
                         {
                             await connect.DeleteOffsetsAsync(request, callToken);
                         },
-                        request,
+                        scope,
                         token
                     );
                 }
@@ -314,7 +326,7 @@ public sealed class CdcConnectArtifactCleanupAdapter(ICdcConnectTransport connec
                     {
                         await connect.DeleteAsync(request, callToken);
                     },
-                    request,
+                    scope,
                     token
                 );
                 var absent = await connect

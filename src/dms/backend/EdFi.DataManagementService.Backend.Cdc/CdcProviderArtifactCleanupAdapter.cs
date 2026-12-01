@@ -115,7 +115,7 @@ public sealed class CdcProviderArtifactCleanupAdapter : ICdcProviderArtifactClea
 
                 await CdcArtifactCleanup.AttemptAsync(
                     callToken => database.ExecuteNonQueryAsync(drop, callToken),
-                    scope.Request,
+                    scope,
                     token
                 );
                 await VerifySourceAsync(scope, token);
@@ -215,7 +215,7 @@ public sealed class CdcProviderArtifactCleanupAdapter : ICdcProviderArtifactClea
                                 $"EXEC sys.sp_cdc_drop_job @job_type = N{Literal(job["job_type"]!)};",
                                 callToken
                             ),
-                        scope.Request,
+                        scope,
                         token
                     );
                 }
