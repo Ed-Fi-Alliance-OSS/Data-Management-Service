@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    An ExcludeOnly rule that lists academicSubjects and names no rule for contentStandard, so
+    contentStandard and its authors collection stay visible.
+-->
+<Profile name="ExcludeOnly-Collection-Beside-Unnamed-Object">
+    <Resource name="LearningStandard">
+        <WriteContentType memberSelection="ExcludeOnly">
+            <Collection name="academicSubjects" memberSelection="IncludeAll" />
+        </WriteContentType>
+    </Resource>
+</Profile>

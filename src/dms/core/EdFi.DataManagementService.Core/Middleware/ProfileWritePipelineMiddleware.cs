@@ -40,8 +40,7 @@ internal class ProfileWritePipelineMiddleware(ILogger<ProfileWritePipelineMiddle
             return;
         }
 
-        var mappingSet =
-            requestInfo.MappingSet
+        var mappingSet = requestInfo.MappingSet
             ?? throw new InvalidOperationException(
                 "A resolved relational mapping set is required before executing profile write requests. "
                     + "Ensure ResolveMappingSetMiddleware runs before ProfileWritePipelineMiddleware."
@@ -103,15 +102,25 @@ internal class ProfileWritePipelineMiddleware(ILogger<ProfileWritePipelineMiddle
             return;
         }
 
+        // Resource identity JSON paths drive identity preservation: identity
+        // members/references hidden by the writable profile are still implicitly
+        // included in the shaped write so the resource identity can be computed.
+        IReadOnlyList<string> resourceIdentityJsonPaths =
+        [
+            .. requestInfo.ResourceSchema.IdentityJsonPaths.Select(static path => path.Value),
+        ];
+
         // Build scope catalog from the write plan, augmented with any inlined scopes
-        // discovered from the content type tree that have no backing table
+        // discovered from the content type tree that have no backing table, and with the
+        // visible objects that hold a table-backed collection
         var tableScopeSet = new HashSet<string>(
             writePlan.TablePlansInDependencyOrder.Select(tp => tp.TableModel.JsonScope.Canonical)
         );
         var inlinedScopes = ContentTypeScopeDiscovery.DiscoverInlinedScopes(
             writeContentType,
             tableScopeSet,
-            requestInfo.ResourceSchema.JsonSchemaForInsert
+            requestInfo.ResourceSchema.JsonSchemaForInsert,
+            resourceIdentityJsonPaths
         );
         var scopeCatalog = CompiledScopeAdapterFactory.BuildFromWritePlan(writePlan, inlinedScopes);
 
@@ -127,14 +136,6 @@ internal class ProfileWritePipelineMiddleware(ILogger<ProfileWritePipelineMiddle
                 requestInfo.ResourceSchema.JsonSchemaForInsert,
                 scopeCatalog
             );
-
-        // Resource identity JSON paths drive identity preservation: identity
-        // members/references hidden by the writable profile are still implicitly
-        // included in the shaped write so the resource identity can be computed.
-        IReadOnlyList<string> resourceIdentityJsonPaths =
-        [
-            .. requestInfo.ResourceSchema.IdentityJsonPaths.Select(static path => path.Value),
-        ];
 
         // Execute the profile write pipeline (request-side only, no stored document yet).
         // This middleware only runs for POST/PUT with a writable profile (guarded above),

@@ -563,6 +563,26 @@ public static partial class ParityScenarioCatalog
             "It_keeps_the_stored_school_year_when_an_update_lists_a_key_unified_reference"
         ),
         ListedMembers(
+            "UnnamedObjectCollectionUpdateByPut",
+            "A PUT through an ExcludeOnly rule that names no rule for an object replaces the rows of the collection inside it, and keeps a listed collection as stored.",
+            "It_updates_by_put_a_collection_inside_an_object_the_profile_does_not_name"
+        ),
+        ListedMembers(
+            "UnnamedObjectCollectionUpdateByPost",
+            "A POST that updates through an ExcludeOnly rule that names no rule for an object replaces the rows of the collection inside it, and keeps a listed collection as stored.",
+            "It_updates_by_post_a_collection_inside_an_object_the_profile_does_not_name"
+        ),
+        ListedMembers(
+            "IncludeOnlyHiddenObjectCollectionKeptOnPut",
+            "A PUT through an IncludeOnly rule that names no rule for an object keeps the object and the rows of the collection inside it as stored.",
+            "It_keeps_on_put_a_collection_inside_an_object_an_IncludeOnly_rule_does_not_name"
+        ),
+        ListedMembers(
+            "IncludeOnlyHiddenObjectCollectionKeptOnPost",
+            "A POST that updates through an IncludeOnly rule that names no rule for an object keeps the object and the rows of the collection inside it as stored.",
+            "It_keeps_on_post_a_collection_inside_an_object_an_IncludeOnly_rule_does_not_name"
+        ),
+        ListedMembers(
             "ListedExtensionCreate",
             "A create through the profile does not write the listed extension.",
             "It_creates_a_school_without_the_listed_extension"

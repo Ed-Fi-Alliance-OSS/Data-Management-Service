@@ -10,7 +10,8 @@ namespace EdFi.DataManagementService.Core.Profile;
 /// <summary>
 /// Discovers all JSON scope paths from a <see cref="ContentTypeDefinition"/> tree that
 /// are not already present in a given set of known scopes. Used to find inlined (non-table-backed)
-/// scopes that the profile tree defines but the relational plan does not assign a table to.
+/// scopes that the profile tree defines but the relational plan does not assign a table to, and
+/// the visible objects that no rule names but that hold a table-backed collection.
 /// </summary>
 /// <remarks>
 /// A rule whose member the resource schema declares as another kind defines no scope, and
@@ -31,17 +32,128 @@ internal static class ContentTypeScopeDiscovery
     /// <param name="knownScopes">The table-backed scopes, which are not returned.</param>
     /// <param name="insertSchema">The resource's insert schema, which decides whether each rule
     /// names a member of another kind.</param>
+    /// <param name="resourceIdentityJsonPaths">The resource's identity JSON paths, which keep an
+    /// object that an ExcludeOnly rule lists visible when it carries identity (see
+    /// <see cref="ProfileTreeNavigator"/>). Null or empty means no object carries identity.</param>
     public static IReadOnlyList<(string JsonScope, ScopeKind Kind)> DiscoverInlinedScopes(
         ContentTypeDefinition contentType,
         IReadOnlySet<string> knownScopes,
-        JsonNode insertSchema
+        JsonNode insertSchema,
+        IReadOnlyList<string>? resourceIdentityJsonPaths = null
     )
     {
         List<(string JsonScope, ScopeKind Kind)> discovered = [];
         WalkObjects("$", insertSchema, contentType.Objects, knownScopes, discovered);
         WalkCollections("$", insertSchema, contentType.Collections, knownScopes, discovered);
         WalkExtensions("$", insertSchema, contentType.Extensions, knownScopes, discovered);
+        DiscoverVisibleObjectsHoldingCollections(
+            contentType,
+            knownScopes,
+            resourceIdentityJsonPaths,
+            discovered
+        );
         return discovered;
+    }
+
+    /// <summary>
+    /// Adds each object that holds a table-backed collection, has no table and is named by no
+    /// rule, such as <c>$.contentStandard</c> for <c>$.contentStandard.authors[*]</c>, when the
+    /// profile leaves it visible. The collection's immediate parent is then that object, the
+    /// scope the backend keys the collection's rows by, and the profile walkers reach the
+    /// collection through it. An object the profile hides is left out, as are the objects below
+    /// it, and so is an object whose parent ExcludeOnly rule excludes a property of the same
+    /// name: the walkers treat an unregistered object as a member of its parent.
+    /// </summary>
+    private static void DiscoverVisibleObjectsHoldingCollections(
+        ContentTypeDefinition contentType,
+        IReadOnlySet<string> knownScopes,
+        IReadOnlyList<string>? resourceIdentityJsonPaths,
+        List<(string JsonScope, ScopeKind Kind)> discovered
+    )
+    {
+        var registered = new HashSet<string>(knownScopes, StringComparer.Ordinal);
+        registered.UnionWith(discovered.Select(scope => scope.JsonScope));
+        var navigator = new ProfileTreeNavigator(contentType, resourceIdentityJsonPaths);
+
+        foreach (
+            string collectionScope in knownScopes
+                .Where(scope => scope.EndsWith("[*]", StringComparison.Ordinal))
+                .Order(StringComparer.Ordinal)
+        )
+        {
+            foreach (string objectScope in UnregisteredObjectsAbove(collectionScope, registered))
+            {
+                if (!IsVisibleObject(navigator, objectScope))
+                {
+                    break;
+                }
+
+                registered.Add(objectScope);
+                discovered.Add((objectScope, ScopeKind.NonCollection));
+            }
+        }
+    }
+
+    /// <summary>
+    /// Returns the unregistered objects between <paramref name="collectionScope"/> and its
+    /// closest registered ancestor, outermost first. Returns none when that path crosses an
+    /// unregistered segment that is not an object property: a collection, the <c>_ext</c>
+    /// wrapper or an extension name.
+    /// </summary>
+    private static List<string> UnregisteredObjectsAbove(string collectionScope, HashSet<string> registered)
+    {
+        List<string> objects = [];
+        string current = collectionScope;
+        while (true)
+        {
+            current = ParentPath(current);
+            if (current == "$" || registered.Contains(current))
+            {
+                objects.Reverse();
+                return objects;
+            }
+
+            if (!EndsWithObjectProperty(current))
+            {
+                return [];
+            }
+
+            objects.Add(current);
+        }
+    }
+
+    /// <summary>
+    /// Returns whether the profile leaves the object at <paramref name="objectScope"/> visible
+    /// and its parent's ExcludeOnly rule does not exclude a property of the object's name.
+    /// </summary>
+    private static bool IsVisibleObject(ProfileTreeNavigator navigator, string objectScope)
+    {
+        ProfileTreeNode? parent = navigator.Navigate(ParentPath(objectScope));
+        string name = objectScope[(objectScope.LastIndexOf('.') + 1)..];
+        return parent is ProfileTreeNode parentNode
+            && !(
+                parentNode.MemberSelection == MemberSelection.ExcludeOnly
+                && parentNode.ExplicitPropertyNames.Contains(name)
+            )
+            && navigator.Navigate(objectScope) is not null;
+    }
+
+    /// <summary>
+    /// Returns whether the last segment of <paramref name="jsonScope"/> is an object property
+    /// rather than a collection, the <c>_ext</c> wrapper or an extension name.
+    /// </summary>
+    private static bool EndsWithObjectProperty(string jsonScope)
+    {
+        string[] segments = jsonScope.Split('.');
+        return !segments[^1].EndsWith("[*]", StringComparison.Ordinal)
+            && segments[^1] != ExtensionPropertyName
+            && segments[^2] != ExtensionPropertyName;
+    }
+
+    private static string ParentPath(string jsonScope)
+    {
+        int lastDot = jsonScope.LastIndexOf('.');
+        return lastDot <= 0 ? "$" : jsonScope[..lastDot];
     }
 
     private static void WalkObjects(

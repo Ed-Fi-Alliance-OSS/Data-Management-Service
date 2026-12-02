@@ -205,4 +205,184 @@ public abstract class ContentTypeScopeDiscoveryTests
                 .BeEquivalentTo([("$.requiredAssessments[*].performanceLevel", ScopeKind.NonCollection)]);
         }
     }
+
+    /// <summary>
+    /// The table-backed scopes of a resource whose collections sit inside objects that have no
+    /// table: contentStandard, the nested outer.inner, detail inside a parents item, and
+    /// extObject inside the sample extension. The mirrored extension collection sits inside a
+    /// table-backed aligned extension scope.
+    /// </summary>
+    private static readonly HashSet<string> _tableScopesWithCollectionsInsideObjects =
+    [
+        "$",
+        "$.contentStandard.authors[*]",
+        "$.outer.inner.items[*]",
+        "$.parents[*]",
+        "$.parents[*].detail.children[*]",
+        "$._ext.sample",
+        "$._ext.sample.extObject.things[*]",
+        "$._ext.sample.parents[*]._ext.sample",
+        "$._ext.sample.parents[*]._ext.sample.extItems[*]",
+    ];
+
+    private static IReadOnlyList<(string JsonScope, ScopeKind Kind)> DiscoverAroundCollections(
+        ContentTypeDefinition contentType,
+        IReadOnlyList<string>? resourceIdentityJsonPaths = null
+    ) =>
+        ContentTypeScopeDiscovery.DiscoverInlinedScopes(
+            contentType,
+            _tableScopesWithCollectionsInsideObjects,
+            _schema,
+            resourceIdentityJsonPaths
+        );
+
+    [TestFixture(MemberSelection.ExcludeOnly)]
+    [TestFixture(MemberSelection.IncludeAll)]
+    public class Given_Collections_Inside_Objects_That_No_Rule_Names(MemberSelection rootMemberSelection)
+        : ContentTypeScopeDiscoveryTests
+    {
+        private IReadOnlyList<(string JsonScope, ScopeKind Kind)> _discovered = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            _discovered = DiscoverAroundCollections(
+                new ContentTypeDefinition(rootMemberSelection, [], [], [], [])
+            );
+        }
+
+        [Test]
+        public void It_discovers_each_object_that_holds_a_collection_outermost_first()
+        {
+            _discovered
+                .Should()
+                .Equal(
+                    ("$._ext.sample.extObject", ScopeKind.NonCollection),
+                    ("$.contentStandard", ScopeKind.NonCollection),
+                    ("$.outer", ScopeKind.NonCollection),
+                    ("$.outer.inner", ScopeKind.NonCollection),
+                    ("$.parents[*].detail", ScopeKind.NonCollection)
+                );
+        }
+    }
+
+    [TestFixture]
+    public class Given_An_IncludeOnly_Rule_That_Names_None_Of_The_Objects : ContentTypeScopeDiscoveryTests
+    {
+        private IReadOnlyList<(string JsonScope, ScopeKind Kind)> _discovered = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            _discovered = DiscoverAroundCollections(
+                new ContentTypeDefinition(
+                    MemberSelection.IncludeOnly,
+                    [new PropertyRule("webSite")],
+                    [],
+                    [],
+                    []
+                )
+            );
+        }
+
+        [Test]
+        public void It_discovers_none_of_the_hidden_objects()
+        {
+            _discovered.Should().BeEmpty();
+        }
+    }
+
+    [TestFixture]
+    public class Given_An_ExcludeOnly_Rule_That_Lists_A_Property_Named_Like_An_Object
+        : ContentTypeScopeDiscoveryTests
+    {
+        private IReadOnlyList<(string JsonScope, ScopeKind Kind)> _discovered = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            _discovered = DiscoverAroundCollections(
+                new ContentTypeDefinition(
+                    MemberSelection.ExcludeOnly,
+                    [new PropertyRule("contentStandard"), new PropertyRule("outer")],
+                    [],
+                    [],
+                    []
+                )
+            );
+        }
+
+        [Test]
+        public void It_leaves_out_the_excluded_objects_and_the_objects_inside_them()
+        {
+            _discovered
+                .Should()
+                .Equal(
+                    ("$._ext.sample.extObject", ScopeKind.NonCollection),
+                    ("$.parents[*].detail", ScopeKind.NonCollection)
+                );
+        }
+    }
+
+    [TestFixture]
+    public class Given_A_Named_Object_Whose_IncludeOnly_Rule_Hides_The_Object_Inside_It
+        : ContentTypeScopeDiscoveryTests
+    {
+        private IReadOnlyList<(string JsonScope, ScopeKind Kind)> _discovered = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            _discovered = DiscoverAroundCollections(
+                new ContentTypeDefinition(
+                    MemberSelection.IncludeAll,
+                    [],
+                    [new ObjectRule("outer", MemberSelection.IncludeOnly, null, [], null, null, null)],
+                    [],
+                    []
+                )
+            );
+        }
+
+        [Test]
+        public void It_discovers_the_named_object_but_not_the_hidden_one_inside_it()
+        {
+            _discovered.Should().Contain(("$.outer", ScopeKind.NonCollection));
+            _discovered.Should().NotContain(scope => scope.JsonScope == "$.outer.inner");
+        }
+    }
+
+    [TestFixture(true)]
+    [TestFixture(false)]
+    public class Given_An_ExcludeOnly_Rule_That_Lists_An_Object_Around_An_Unnamed_Object(
+        bool listedObjectCarriesIdentity
+    ) : ContentTypeScopeDiscoveryTests
+    {
+        private IReadOnlyList<(string JsonScope, ScopeKind Kind)> _discovered = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            _discovered = DiscoverAroundCollections(
+                new ContentTypeDefinition(
+                    MemberSelection.ExcludeOnly,
+                    [],
+                    [new ObjectRule("outer", MemberSelection.IncludeAll, null, null, null, null, null)],
+                    [],
+                    []
+                ),
+                listedObjectCarriesIdentity ? ["$.outer.identityCode"] : null
+            );
+        }
+
+        [Test]
+        public void It_discovers_the_unnamed_object_only_when_the_listed_object_carries_identity()
+        {
+            _discovered.Should().Contain(("$.outer", ScopeKind.NonCollection));
+            _discovered
+                .Any(scope => scope.JsonScope == "$.outer.inner")
+                .Should()
+                .Be(listedObjectCarriesIdentity);
+        }
+    }
 }
