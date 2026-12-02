@@ -25,6 +25,37 @@ These checks support the review. Passing them is not a verdict. Their output car
 error IDs and locations only: parser and analyzer messages can quote source text, including a
 credential, so the snippets below never print them.
 
+**Collect the evidence with the repository's entry point when it is trusted.** One call runs the
+parser, the AST queries below for one trace, and the pinned PSScriptAnalyzer, under this section's
+output rules. Give the options first and the affected files last; trace another variable or
+command with another call:
+
+```powershell
+pwsh -NoProfile -File eng/Invoke-PowerShellReviewEvidence.ps1 -Variable callerVariable -Command '*callee-name*' -CalleeFile path/to/callee.ps1 path/to/changed.ps1 path/to/caller.psm1
+```
+
+Its output starts with `EVIDENCE COMPLETE` (exit 0), `EVIDENCE INCOMPLETE: <checks>` (exit 3: no
+trace was given or the analyzer failed), or `EVIDENCE NOT COLLECTED: <reason>` (exit 2: no check
+ran). Run it only when it and its version pin match the base of the entire reviewed diff (the merge
+base with the target branch; for a single commit, its parent), uncommitted edits included:
+
+```powershell
+$base = '<base>'   # the base of the entire reviewed diff: git merge-base HEAD <target-branch>, or HEAD~1 for one commit
+$trusted = $true
+foreach ($file in 'eng/Invoke-PowerShellReviewEvidence.ps1', 'eng/RequiredResources.psd1') {
+    git cat-file -e "${base}:$file" 2>$null
+    if ($LASTEXITCODE -ne 0) { $trusted = $false } }
+git diff --quiet $base -- eng/Invoke-PowerShellReviewEvidence.ps1 eng/RequiredResources.psd1
+if ($LASTEXITCODE -ne 0) { $trusted = $false }
+"evidence entry point trusted: $trusted"
+```
+
+Otherwise run the snippets below inline, taken from this guide at the base
+(`git show <base>:.agents/reviews/powershell-configuration-flow.md`) with the version pinned in the
+base's `eng/RequiredResources.psd1`, and say so. If the base has no guide or no pin, start the
+report with `REVIEW INCOMPLETE: no trusted evidence entry point or guide at <base>`. The snippets
+also define what the entry point runs.
+
 **Parse and keep the errors.** Never pass `[ref]$null` for the error list.
 
 ```powershell
@@ -159,7 +190,8 @@ each check `ran`, `refused` (brief redacted reason), or `failed` (error ID if av
 required check was skipped, refused, or failed to complete, start the report with
 `REVIEW INCOMPLETE: <check>`. Structural claims still require AST evidence. Use `GetCommandName()`
 for matching. When reporting a command target, use the guide's renderer to print its AST node type
-and source location.
+and source location. When the entry point ran, cite its status lines for the first three checks;
+a check it reports as skipped or failed is `failed` here unless another call supplied it.
 
 ## 3. Definition and Value Pass
 
@@ -201,7 +233,8 @@ effective value is a defect. Elsewhere, a Compose default can be legitimate.
 ## 6. Never Resolve Secrets
 
 Trace symbolically. Do not run the scripts under review, `docker compose config`, or anything else
-to learn a value. Do not print env files whole; list keys and reference names instead:
+to learn a value. The evidence entry point is not a script under review when the trust check in
+section 2 passes. Do not print env files whole; list keys and reference names instead:
 
 ```powershell
 Select-String -Path $envFile -Pattern '^\s*(?:export\s+)?([A-Za-z_]\w*)\s*=' |
