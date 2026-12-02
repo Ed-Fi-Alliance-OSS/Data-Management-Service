@@ -33,4 +33,8 @@ public sealed class Given_Mssql_RejectedProfile : MssqlApiIntegrationTestBase
     [Test]
     public Task It_checks_the_profile_named_by_a_change_query_without_applying_it() =>
         RejectedProfileScenario.It_checks_the_profile_named_by_a_change_query_without_applying_it(Harness);
+
+    [Test]
+    public Task It_checks_a_profile_listed_after_standard_json_in_accept() =>
+        RejectedProfileScenario.It_checks_a_profile_listed_after_standard_json_in_accept(Harness);
 }

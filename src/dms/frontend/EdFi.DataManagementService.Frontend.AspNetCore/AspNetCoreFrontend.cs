@@ -13,6 +13,7 @@ using System.Text.Json.Serialization;
 using EdFi.DataManagementService.Core.External.Frontend;
 using EdFi.DataManagementService.Core.External.Interface;
 using EdFi.DataManagementService.Core.External.Model;
+using EdFi.DataManagementService.Core.Profile;
 using EdFi.DataManagementService.Core.Utilities;
 using EdFi.DataManagementService.Frontend.AspNetCore.Infrastructure;
 using EdFi.DataManagementService.Frontend.AspNetCore.Infrastructure.Extensions;
@@ -230,6 +231,7 @@ public static class AspNetCoreFrontend
     private const string ContentTypeHeaderName = "Content-Type";
     private const string AuthorizationHeaderName = "Authorization";
     private const string IfNoneMatchHeaderName = "If-None-Match";
+    private const string AcceptHeaderName = "Accept";
 
     /// <summary>
     /// Headers that must reach core verbatim rather than through the blank-dropping,
@@ -251,7 +253,8 @@ public static class AspNetCoreFrontend
     /// dropped and multi-valued headers are reduced to their first non-blank value, except for
     /// the headers in <see cref="HeadersPreservedWhenExplicitlySent"/>, which are delivered
     /// verbatim (blank preserved, multiple values comma-joined) so core can validate the complete
-    /// field value or apply list semantics.
+    /// field value or apply list semantics, and for Accept, reduced to its first profile media type
+    /// when it names one (see <see cref="FirstProfileMediaType"/>).
     /// </summary>
     private static Dictionary<string, string> ExtractHeadersFrom(HttpRequest request)
     {
@@ -278,8 +281,27 @@ public static class AspNetCoreFrontend
             }
         }
 
+        if (FirstProfileMediaType(request) is { } profileMediaType)
+        {
+            headers[AcceptHeaderName] = profileMediaType;
+        }
+
         return headers;
     }
+
+    /// <summary>
+    /// The first media type in the request's Accept header that names an Ed-Fi profile, or null
+    /// when none does. As in the ODS/API, a profile is selected by the first Accept value with the
+    /// profile prefix, wherever it appears among repeated Accept fields or comma-separated values,
+    /// so a standard type listed first cannot bypass a profile listed after it. The list is split
+    /// by ASP.NET, which keeps a quoted parameter containing a comma in one value. A malformed first
+    /// candidate is returned as is, so core rejects it rather than falling back to a later one.
+    /// </summary>
+    private static string? FirstProfileMediaType(HttpRequest request) =>
+        Array.Find(
+            request.Headers.GetCommaSeparatedValues(AcceptHeaderName),
+            ProfileHeaderParser.IsProfileMediaType
+        );
 
     /// <summary>
     /// Takes an HttpRequest and returns its correlation ID as a normalized

@@ -45,6 +45,21 @@ public enum ProfileUsageType
 /// </summary>
 public static class ProfileHeaderParser
 {
+    /// <summary>
+    /// The prefix of an Ed-Fi profile media type. A media type with this prefix is treated as a
+    /// profile header, and must then match the full profile format.
+    /// </summary>
+    private const string ProfileMediaTypePrefix = "application/vnd.ed-fi.";
+
+    /// <summary>
+    /// Whether <paramref name="mediaType"/> is a profile media type candidate: it starts with
+    /// <see cref="ProfileMediaTypePrefix"/>, ignoring case and leading whitespace. A candidate may
+    /// still be malformed; <see cref="Parse"/> reports that.
+    /// </summary>
+    public static bool IsProfileMediaType(string? mediaType) =>
+        mediaType is not null
+        && mediaType.TrimStart().StartsWith(ProfileMediaTypePrefix, StringComparison.OrdinalIgnoreCase);
+
     // Pattern: application/vnd.ed-fi.{resource}.{profile}.{usage}+json
     // Captures: resource, profile, usage
     // Note: Resource names are camelCase (no hyphens), profile names can contain hyphens.
@@ -83,7 +98,7 @@ public static class ProfileHeaderParser
         }
 
         // Check if it looks like it should be a profile header but is malformed
-        if (trimmedHeader.StartsWith("application/vnd.ed-fi.", StringComparison.OrdinalIgnoreCase))
+        if (IsProfileMediaType(trimmedHeader))
         {
             Match match = _profileHeaderRegex.Match(baseHeader);
             if (!match.Success)

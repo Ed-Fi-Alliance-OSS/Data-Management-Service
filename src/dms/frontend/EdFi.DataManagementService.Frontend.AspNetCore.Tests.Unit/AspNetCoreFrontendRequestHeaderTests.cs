@@ -238,6 +238,78 @@ public class Given_AspNetCoreFrontend_Request_Header_Extraction
         headers["Use-Snapshot"].Should().Be("true");
     }
 
+    private const string RejectedReadable = "application/vnd.ed-fi.school.rejected.readable+json";
+    private const string LoadedReadable = "application/vnd.ed-fi.school.loaded.readable+json";
+
+    /// <summary>
+    /// As in the ODS/API, the profile is the first Accept value with the Ed-Fi profile prefix, so a
+    /// standard type listed first, in a repeated Accept field or in one comma-separated field, does
+    /// not hide a profile listed after it.
+    /// </summary>
+    [Test]
+    public void It_forwards_the_profile_named_in_a_repeated_accept_header_after_a_standard_type()
+    {
+        var headers = ExtractHeaders(request =>
+            request.Headers["Accept"] = new StringValues(["application/json", RejectedReadable])
+        );
+
+        headers["Accept"].Should().Be(RejectedReadable);
+    }
+
+    [Test]
+    public void It_forwards_the_profile_named_in_a_comma_separated_accept_header_after_a_standard_type()
+    {
+        var headers = ExtractHeaders(request =>
+            request.Headers["Accept"] = $"application/json, {RejectedReadable}"
+        );
+
+        headers["Accept"].Should().Be(RejectedReadable);
+    }
+
+    [Test]
+    public void It_forwards_the_first_of_several_profiles_named_in_accept()
+    {
+        var headers = ExtractHeaders(request =>
+            request.Headers["Accept"] = new StringValues([$"text/plain, {RejectedReadable}", LoadedReadable])
+        );
+
+        headers["Accept"].Should().Be(RejectedReadable);
+    }
+
+    [Test]
+    public void It_keeps_a_quoted_parameter_containing_a_comma_in_one_accept_value()
+    {
+        // The quoted parameter holds a comma and a profile-looking string; neither is a value of
+        // its own, so the profile after it is the first one named.
+        var headers = ExtractHeaders(request =>
+            request.Headers["Accept"] = $"application/json; note=\"x, {LoadedReadable}\", {RejectedReadable}"
+        );
+
+        headers["Accept"].Should().Be(RejectedReadable);
+    }
+
+    [Test]
+    public void It_forwards_a_malformed_first_profile_candidate_instead_of_a_later_profile()
+    {
+        // Core rejects the malformed candidate with 400; a later valid profile must not replace it.
+        var headers = ExtractHeaders(request =>
+            request.Headers["Accept"] =
+                $"application/json, application/vnd.ed-fi.school.readable+json, {LoadedReadable}"
+        );
+
+        headers["Accept"].Should().Be("application/vnd.ed-fi.school.readable+json");
+    }
+
+    [Test]
+    public void It_reduces_an_accept_header_naming_no_profile_to_its_first_value()
+    {
+        var headers = ExtractHeaders(request =>
+            request.Headers["Accept"] = new StringValues(["", "application/json, text/plain", "*/*"])
+        );
+
+        headers["Accept"].Should().Be("application/json, text/plain");
+    }
+
     [TestCase("gzip", ResponseContentCoding.Gzip)]
     [TestCase("br", ResponseContentCoding.Brotli)]
     [TestCase("identity", ResponseContentCoding.Identity)]

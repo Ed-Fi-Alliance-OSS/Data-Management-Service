@@ -181,6 +181,39 @@ internal static class RejectedProfileScenario
     }
 
     /// <summary>
+    /// As in the ODS/API, a GET names the first profile its Accept header lists, so standard JSON
+    /// listed first does not bypass a rejected profile listed after it, whether the two share one
+    /// comma-separated Accept field or arrive as repeated Accept values. Ordinary GETs and Change
+    /// Queries answer 406 configured but invalid.
+    /// </summary>
+    public static async Task It_checks_a_profile_listed_after_standard_json_in_accept(
+        ApiIntegrationHarness harness
+    )
+    {
+        foreach (string path in (string[])[SchoolsEndpoint, .. ChangeQueryPaths])
+        {
+            using (
+                HttpResponseMessage commaSeparated = await GetAsync(
+                    harness,
+                    path,
+                    $"{StandardJsonContentType}, {RejectedReadable}"
+                )
+            )
+            {
+                await AssertRefusedAsync(commaSeparated, HttpStatusCode.NotAcceptable, AcceptInvalid);
+            }
+
+            using HttpResponseMessage repeated = await GetAsync(
+                harness,
+                path,
+                StandardJsonContentType,
+                RejectedReadable
+            );
+            await AssertRefusedAsync(repeated, HttpStatusCode.NotAcceptable, AcceptInvalid);
+        }
+    }
+
+    /// <summary>
     /// Every resource request from a client assigned the rejected profile answers 406, whatever the
     /// resource or method, including DELETE and Change Queries, which apply no profile. The guard
     /// answers before the resource is looked up, so a DELETE of an id that does not exist is 406, not 404.
@@ -321,15 +354,16 @@ internal static class RejectedProfileScenario
         return await harness.HttpClient.SendAsync(request);
     }
 
+    /// <summary>Sends a GET with one Accept value for each of <paramref name="accepts"/>.</summary>
     private static async Task<HttpResponseMessage> GetAsync(
         ApiIntegrationHarness harness,
         string path,
-        string accept
+        params string[] accepts
     )
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, path);
         request.Headers.Accept.Clear();
-        request.Headers.TryAddWithoutValidation("Accept", accept);
+        request.Headers.TryAddWithoutValidation("Accept", accepts);
         return await harness.HttpClient.SendAsync(request);
     }
 }
