@@ -391,6 +391,26 @@ Describe 'on-release.yml' {
 }
 
 Describe 'Reusable package workflows and merge-or-tag workflows' {
+    It 'pins the <Prefix> pre-release in <File> to the triggering commit' -ForEach @(
+        @{ File = 'on-dms-merge-or-tag.yml'; StepName = 'Create Dms API Pre-Release'; Prefix = 'dms-pre-'; SemverPrefix = 'dms-v' }
+        @{ File = 'on-config-merge-or-tag.yml'; StepName = 'Create CS API Pre-Release'; Prefix = 'cs-pre-'; SemverPrefix = 'cs-v' }
+    ) {
+        $sha = '0123456789abcdef0123456789abcdef01234567'
+        $step = script:Get-StepScript -Workflow (script:Read-Workflow $File) -Job 'create-pre-releases' -StepName $StepName
+        $body = script:Expand-Expression $step @{
+            'steps.versions.outputs.dms-semver' = "${SemverPrefix}8.1.9"
+            'github.sha' = $sha
+            'env.API_URL' = 'https://api.invalid/repos/test/repo'
+        }
+
+        $script:capturedRelease = $null
+        Mock Invoke-RestMethod { $script:capturedRelease = $Body | ConvertFrom-Json }
+        & ([scriptblock]::Create($body)) | Out-Null
+
+        $script:capturedRelease.target_commitish | Should -BeExactly $sha
+        $script:capturedRelease.tag_name | Should -BeExactly "${Prefix}8.1.9"
+    }
+
     It 'checks a tag in <file> <job> before its first script, <when>' -ForEach @(
         @{ File = 'build-minimal-template.yml'; Job = 'build-template'; TagOnly = $true; When = 'on a tag only' }
         @{ File = 'build-minimal-template.yml'; Job = 'promote-azure-package'; TagOnly = $false; When = 'always' }
