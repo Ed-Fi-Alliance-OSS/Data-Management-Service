@@ -82,8 +82,14 @@ only that document return without stamping.
   2. **Version timing.** The version is allocated at the first stamp of the transaction, not at its last
      statement, so a long transaction commits a lower version later than today. Check this against the
      change-query watermark and snapshot reads with concurrent transactions, and document the result.
-  3. **Malformed marker on PostgreSQL.** A non-numeric value in the settings makes every stamp trigger fail on
-     a cast. Treat an unreadable marker as absent.
+  3. **PostgreSQL marker values that the triggers did not write.** The triggers write the two settings
+     transaction-local; a value that a session sets itself with `SET` outlives its transaction. A
+     non-numeric value makes every stamp trigger fail on a cast: treat an unreadable marker as absent. A
+     value that names a document and that document's current version suppresses its next stamp. The spike
+     ran that on the prototype: a school's version stayed at 22 through a change of its name, and went to
+     31 without the session values. Only SQL that writes these settings can cause either. Decide whether a
+     hit must also match the transaction, as on SQL Server, for example through a third setting that holds
+     `pg_current_xact_id()`.
   4. **An identity-changing PUT that also removes collection rows allocates two versions.** The API deletes
      collection rows before it updates the root. The delete stamps the document, and the root update then
      allocates a second version for its key-change row. This follows from the statement order and the
@@ -119,7 +125,8 @@ only that document return without stamping.
 | `change-queries.md` | Concrete-resource version mirror, the paragraph "The mirror `ContentVersion` default is a non-null sentinel" | It says that updates, deletes, child writes and `_ext` writes allocate a fresh version. Add the marker exception |
 | `change-queries.md` | "Triggers that populate the `tracked_changes*` tables", the `TR_Grade_Stamp` excerpt | Its first comment says that child and `_ext` INSERT rows still flow through `affectedDocs`, and the invariant 6 guard is the first check it shows. Add the marker exit ahead of the guard and correct the comment: those rows stamp nothing in a transaction that has already stamped the document |
 | `update-tracking.md` | Stamping rules, "Stamp updates" | One content stamp per document per transaction; when the version is allocated; the multi-document case |
-| `update-tracking.md` | "Initialization on insert" | It says that child and extension inserts allocate a fresh version, also in the creating transaction. In the creating transaction they now allocate nothing |
+| `change-queries.md` | Concrete-resource version mirror, the paragraph "Every SQL Server `*_Stamp` trigger owner stamp takes its timestamp from a transaction-stable clock" | It gives the restamps of a creating write's child and `_ext` inserts as the reason for the shared clock. Those restamps no longer happen. Keep the clock, and give the stamps that remain as its reason: a tracked-change row after an earlier stamp, and a document stamped again after another |
+| `update-tracking.md` | "Initialization on insert" | It says that child and extension inserts allocate a fresh version, also in the creating transaction. In the creating transaction a statement that touches only the new document now allocates nothing. Its notes say that FK-cascade updates must cause stamping. That stays true for every document a cascade reaches; add the marker rule: a cascade firing allocates no further version only when the marker still names the document it reaches, the firing touches only that document, and it writes no key-change row. Otherwise it stamps as today |
 
 Read and not affected:
 
@@ -154,8 +161,9 @@ Read and not affected:
    any of those roots is stamped again, except, on PostgreSQL, a change of the root whose marker the
    statement left. After a statement that changes collection rows of several documents, a later change of
    any of those documents is stamped again on both engines.
-7. The marker never carries into another transaction on the same connection, including a pooled connection
-   that is not reset. On SQL Server it never carries into another database either: a transaction that
+7. The marker that the triggers record never carries into another transaction on the same connection,
+   including a pooled connection that is not reset. Open point 3 covers values that a PostgreSQL session
+   sets itself. On SQL Server the marker never carries into another database either: a transaction that
    changes the same document id in two DMS databases stamps the document in each, also when the second
    document already holds the version the first was given.
 8. The same rules hold for SQL issued directly against a root, collection, nested collection or extension
@@ -195,8 +203,12 @@ Read and not affected:
   - **Two cases on a root that tracks no key changes**, both engines, for criterion 4: the `SchoolId` of a
     school changed in direct SQL, alone and after a change of its name in the same transaction. With the
     prototype: no tracked-change row, and one version in each transaction.
-  - **One statement over two roots**, both engines, for criterion 6, followed by a root change and a
-    collection change of each.
+  - **One statement over two roots**, both engines, for criterion 6, followed by a root change of each and
+    a collection change of the root stamped last. The story's test also needs a collection change of the
+    other root.
+  - **Marker values set by the session**, PostgreSQL, for open point 3: both settings set with `SET` to a
+    document's id and its current version, then a change of that document in a new transaction. With the
+    prototype the change is not stamped.
   - **Two databases built alike**, SQL Server, for criterion 7: commit a change of one document in the
     second, then in one transaction change that document id in the first and in the second. It fails
     against the prototype.
@@ -234,6 +246,7 @@ The attached prototype applies to `main` at `b9b12be24`. It changes `RelationalM
 `MssqlDocumentStampMarker.cs` and `PgsqlDocumentStampMarker.cs`. It implements the marker contract on both
 engines and was measured through the API. It updated no fixture and no test, and it has the five open points.
 Its SQL Server marker also lacks the database (see the design): that is a defect to fix, not a decision.
+Its PostgreSQL marker trusts values that the triggers did not write (open point 3).
 
 ## Release and deployment
 

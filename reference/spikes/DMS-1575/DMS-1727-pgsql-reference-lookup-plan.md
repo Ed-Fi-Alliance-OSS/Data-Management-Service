@@ -12,7 +12,7 @@ does not depend on how large the referenced tables were when it was built.
 - **Kind of change:** runtime SQL around the reference-lookup statement. No DDL, no reprovisioning, no
   `RelationalMappingVersion` bump.
 - **Evidence:** [DMS-1575 findings, defect E](stamp-trigger-findings.md#defect-e-reference-lookup-planned-on-every-request-on-postgresql).
-  Planning costs 0.2-0.3 ms per request against 0.05 ms of execution. With a prototype, loading a million
+  Planning costs 0.21-0.32 ms per request against 0.05 ms of execution. With a prototype, loading a million
   rows of each of five root-only resources ran 11-24% faster. Two of them, repeated on PostgreSQL for Linux,
   ran 13% and 21% faster.
 
@@ -71,9 +71,12 @@ does not depend on how large the referenced tables were when it was built.
   and `It_places_the_lookup_statement_in_the_sealed_command_exactly_once`).
 - **Integration** (`Backend.Postgresql.Tests.Integration`): one test each for criteria 1, 2, 4 and 5, read
   from `pg_prepared_statements`, `EXPLAIN`, `SHOW` and the notices the connection receives.
-  - **Criteria 1 and 2** (plan reuse, index probes). For criterion 2, prepare and run the lookup against a
-    target table of a few analyzed rows, load rows, and explain the prepared statement again. Both tests
-    fail when the change is reverted.
+  - **Criteria 1 and 2** (plan reuse, index probes). For criterion 2, prepare the lookup against a target
+    table of a few analyzed rows and explain it, load rows without analyzing, and explain it again. The
+    criterion 1 test fails when the change is reverted. So does the first check of the criterion 2 test:
+    today's plan for the small table is a hash join over a sequential scan. Its second check passes when
+    the change is reverted, because today's lookup is planned again after the load; it must fail for a
+    wrapper that forces the cached plan without the three `enable_` settings.
   - **Criteria 4 and 5** (settings, warnings) guard the wrapper. Today's lookup changes no setting and
     raises no warning, so these two pass when the change is reverted; they must fail for a wrapper that
     leaves a setting changed or raises a warning. For criterion 4, run the lookup with non-default values
@@ -95,11 +98,16 @@ no result set. The prototype carries an environment switch that the product does
   the transaction with `SET LOCAL`, every statement after the lookup runs with the default until the
   transaction ends. Checked in psql on PostgreSQL 18: with `plan_cache_mode = force_custom_plan` set by the
   session or by the transaction, it read `auto` after the lookup for the rest of the transaction. A value
-  given as a connection option is kept. Criterion 4 requires the earlier values. Two ways restored them in
-  psql;
-  neither was tried through the API or timed: a savepoint before the settings and `ROLLBACK TO SAVEPOINT`
-  after the lookup, or saving the four values in transaction-local custom settings and writing them back
-  with `set_config`.
+  given as a connection option is kept. Criterion 4 requires the earlier values. Two ways restored a value
+  in psql: a savepoint before the settings and `ROLLBACK TO SAVEPOINT` after the lookup, or saving the
+  value in a transaction-local custom setting and writing it back with `set_config`. Both were checked
+  inside a transaction and only for a value the session had set, the second with one setting, and neither
+  was tried through the API or timed. A savepoint needs a transaction block: outside one `SAVEPOINT` is an
+  error, and criterion 5 covers a lookup sent outside a transaction.
+- **If restoring proves awkward or costly,** the fallback is to leave the four settings on until the
+  transaction ends. It needs no restore step. Every later statement of the write then runs with them,
+  which the spike did not measure, and criterion 4 would have to be relaxed with the team's agreement.
+  Check the other statements of a write (hydration, row changes, foreign-key checks) before choosing it.
 - All three `enable_` settings are needed. Forcing the cached plan alone leaves a plan built on a small table
   as a hash join over a sequential scan, which then cost 27 ms per lookup at 500,000 rows until the next
   `ANALYZE`. `enable_seqscan = off` alone gives a full index scan.
@@ -112,6 +120,12 @@ no result set. The prototype carries an environment switch that the product does
   failure, a paged descriptor read that answered 500. It did not recur and is not explained.
 - Not measured: one document with several hundred references to one small table, where a hash join could
   beat the pinned plan, and requests with relationship-based authorization.
+- Other ways to get a cached plan. Measured: `plan_cache_mode = force_generic_plan` on the whole role
+  gave 4,311 against 3,694 requests/s in one block of school attendance writes, but it changes how every
+  statement on the connection is planned and leaves the stale plan. Not tried: passing single values
+  instead of arrays, so that PostgreSQL chooses the cached plan itself; a database function with the
+  settings attached, which PostgreSQL restores on return but which needs DDL; and the `pg_hint_plan`
+  extension, which needs server configuration.
 
 ## Release and deployment
 

@@ -24,11 +24,15 @@ What that does not cover, all of it detailed under
   changes its own collection rows (measured).
 - **Cascades.** A referencing document reached through one of its tables is stamped once, as on `main`. One
   reached through two of its tables, by statements that touch several documents, is still stamped twice.
-- **Two ways the prototype can miss a stamp, both through direct SQL only.** On SQL Server its marker does
+- **Three ways the prototype can miss a stamp, all through direct SQL only.** On SQL Server its marker does
   not name the database (measured). On both engines a root row inserted for a document row that an earlier
-  transaction committed makes later changes skip (derived, not run). DMS-1723 requires both to be fixed.
-- **Three more decisions are left to the story:** when the version is allocated in a long transaction, an
-  unreadable marker on PostgreSQL, and whether to accept the two PUT cases above.
+  transaction committed makes later changes skip (derived, not run). DMS-1723 requires both to be fixed. On
+  PostgreSQL, marker values that a session sets itself outlive the transaction, and values that name a
+  document and its current version suppress that document's next stamp (measured). That one is part of
+  open point 3.
+- **Left to the story as decisions** (open points 2 to 5 of DMS-1723): when the version is allocated in a
+  long transaction, what to do with PostgreSQL marker values that the triggers did not write, and whether
+  to accept each of the two PUT cases above.
 
 Measuring DMS against the ODS/API on the same machine found four defects outside the stamp triggers that are
 worth a story: A, B, C and E in the table below. A, B and C each cost more than the repeated stamps do; E,
@@ -183,6 +187,12 @@ databases; the document in the second already held the version the first was giv
 stamped. `main` stamps it. DMS-1723 requires the database in the marker. PostgreSQL is not affected,
 because a session there has one database.
 
+**On PostgreSQL the marker does not name its transaction.** The triggers write it transaction-local, so
+their own marker ends with the transaction. A value that a session sets itself with `SET` does not. With
+the two settings set to a school's document id and its current version, a change of the school's name in a
+new transaction was not stamped (version 22 before and after; 31 without the session values). Only SQL that
+writes these settings can cause it. DMS-1723 covers it in open point 3.
+
 **The marker holds one document, so "once per transaction" holds only while a transaction's statements stay
 on one document.** Every API create does, and every update that leaves the document's key alone. A
 document is stamped again:
@@ -194,7 +204,8 @@ document is stamped again:
   exception: on PostgreSQL the root trigger fires per row, so a statement over several roots leaves the
   marker of the last root, and that root's later changes are not stamped again (checked: two versions,
   then none for that root and one for the other; SQL Server two, one and one);
-- by a delete or an identity change of its own root after an earlier stamp, for the tracked-change row. An
+- by a delete of its own root after an earlier stamp, or an identity change of a root that tracks key
+  changes, for the tracked-change row. An
   identity-changing PUT that also removes collection rows should be such a case, because the API deletes
   those rows first; that follows from the code and was not run;
 - on PostgreSQL, by its next statement after its own key change has cascaded. The cascade's firings replace
@@ -224,7 +235,9 @@ first row is the API scenario; the six numbered rows are key changes made in dir
 - A cascade that reaches a document through two of its tables stamps it twice on `main`. Stage 1 removes
   the second stamp when the cascade statements touch only that document, and keeps it when they touch
   several. Of the 27 tables that Data Standard 5.2 cascades key changes from, 4 can reach one document
-  through two of its tables.
+  through two of its tables: `GraduationPlan` directly (the case above), and `EducationOrganizationIdentity`,
+  `Program` and `ProgramEvaluation` through a chain of cascades. That count follows each cascade column by
+  column through the 105 cascading foreign keys of the provisioned database; the chains were not run.
 - Stamping once there too would need a set of every document stamped in the transaction, kept in a
   temporary table or a growing session value on every write. That was not built.
 - Stage 1 does not make a cascade faster. The session cascade takes 2.91 ms on `main` and 2.94 with stage 1
@@ -235,7 +248,7 @@ first row is the API scenario; the six numbered rows are key changes made in dir
 | Versions allocated per write | up to 12 | 1 |
 | SQL Server requests/s | 611 | 685 |
 | PostgreSQL requests/s | 1,251 | 1,500 |
-| PostgreSQL WAL bytes per request | 19,650 | 8,199 |
+| PostgreSQL WAL bytes per request | 19,627 | 8,207 |
 
 Work per request for one create with collections and one update of several collections, from the first
 campaign (Docker, 5 blocks per build; stage 2 and the disabled triggers are described below):
@@ -296,8 +309,8 @@ Tests run with the prototype:
 - **6 direct-SQL marker cases, both engines, `main` and stage 1:** the rename of a session with no, one and
   three course offerings, and of a class period held by no, one and three bell schedules, each followed
   by a change to a collection row of the renamed document.
-- **Other direct-SQL cases:** one statement over two roots (both engines), and one transaction over two
-  databases (SQL Server).
+- **Other direct-SQL cases:** one statement over two roots (both engines), one transaction over two
+  databases (SQL Server), and marker values set by the session (PostgreSQL, stage 1 only).
 - **Through the API, both engines:** a PUT that renames a session and adds a row to one of its collections,
   for a session with one course offering and with three.
 - **PostgreSQL backend integration project**, stage 1 build on PostgreSQL for Linux: 1,495 tests passed,
@@ -482,7 +495,8 @@ sessions on stand-in tables that use the capture's lock hints, not through the A
 the row. The prototype adds the last one, and the re-check removes it.
 
 The re-check leaves a second case. When the requested key moves to another referenced document that
-already has a dependent with the request's key, the correct target is that dependent. Same method, 15 cases:
+already has a dependent with the request's key, the correct target is that dependent. Same method, 15
+cases, and 8 more for the corrected one-statement form beside `main`:
 
 | The key moves to another referenced document, and the move commits | `main` | Prototype with the re-check | One statement, forced order |
 | --- | --- | --- | --- |
@@ -495,15 +509,22 @@ already has a dependent with the request's key, the correct target is that depen
   409 too, but only for a move that commits later, between its search and its reference resolution.
 - So the prototype adds no outcome, but it adds a window: the gap between its lookups and its search.
 - **One statement with a forced join order closes it.** The lookups become one-row derived tables, the root
-  table is joined to them, and `OPTION (FORCE ORDER)` keeps that order. It reads one snapshot, as `main`
-  does, and matched `main` in the four cases run with it.
-- Timed in SQL on StudentSchoolAttendanceEvent at a million rows, in a loop of 20,000 lookups and nothing
-  else, that statement takes 11-13 microseconds and 11 page reads. In the same loop the prototype's
-  statements take 15-17 microseconds (through the API, 30-60) and today's statement 676 microseconds and
-  35 page reads. Its plan seeks the natural-key index on every key column, also for the seven other
+  table follows as a scalar subquery, and `OPTION (FORCE ORDER)` keeps the lookups ahead of the root table
+  and the root table ahead of `dms.Document`. With read committed
+  snapshot isolation on, which every database here had, one statement reads one snapshot, as `main` does.
+  It matched `main` in four cases run beside it.
+- **The root table must not be joined to the lookups.** Joined, a natural key that matches two root rows
+  is assigned without an error, where `main` fails with error 512 and an existing test pins that. The
+  first one-statement form the spike timed had that fault. The figures below are for the corrected form.
+- Timed in SQL on StudentSchoolAttendanceEvent at 1.1 million rows, in three runs of 20,000 lookups and
+  nothing else, that statement takes 11 microseconds and 11 page reads. In the same runs the prototype's
+  statements take 15 microseconds (through the API, 30-60) and today's statement about 615 microseconds
+  and 34 page reads. Its plan seeks the natural-key index on every key column, also for the seven other
   resources it was compiled for.
-- It is not built into the API: no suite and no load ran with it. DMS-1724 requires that the change adds no
-  outcome and no window, describes both forms, and asks for the two-session tests.
+- Adding the hint to today's statement instead does not work: `dms.Document` then comes first and is
+  scanned, at 7.7-7.9 ms per lookup.
+- It is not built into the API: no suite and no load ran with it. DMS-1724 requires one statement, so that
+  the change adds no outcome and no window, describes both forms, and names the tests.
 
 The re-check was built into the prototype and measured on SQL Server, on the five resources below at a
 million rows and on the collection workload:
@@ -597,6 +618,9 @@ the next `ANALYZE`. With the three settings off the only plan left is an index p
 - The prototype sets the four settings back with `TO DEFAULT`. That loses a value the session or the
   transaction had set before the lookup, for the rest of that transaction (checked in psql). DMS-1727
   requires the earlier values to be kept.
+- Forcing the cached plan for the whole role was tried first: 4,311 against 3,694 requests/s in one block
+  of school attendance writes. It was not taken further, because it changes how every statement on the
+  connection is planned and leaves the stale plan.
 - Not measured: a single document with hundreds of references to one small table, where a hash join could
   beat the pinned plan; and relationship-based authorization.
 
@@ -725,7 +749,8 @@ Where each criterion of DMS-1575 stands. "Not done" means the spike has no resul
    - one version and one execution of the enqueue trigger per API write: measured for creates and for
      updates that keep the key, with the projection disabled. Two kinds of identity-changing PUT allocate
      two versions (DMS-1723, open points 4 and 5);
-   - root version equal to the document version: 23 direct-SQL cases, SQL Server only;
+   - root version equal to the document version: the 23 direct-SQL cases on SQL Server, and every
+     direct-SQL case that stage 1 lists for both engines;
    - a cascade stamps every referencing document exactly once: met for a document reached through one
      table, root or collection, as on `main`. **Not met** for a document reached through two of its tables
      by statements that touch several documents; see
@@ -788,7 +813,8 @@ Where each criterion of DMS-1575 stands. "Not done" means the spike has no resul
   was not put through the two-session check. What the API does after it has found a renamed document was
   read from the code, not run. The data is synthetic (every student has an event every day). The
   one-statement form was timed and compiled in SQL only: it is not built into the API, and the seven other
-  resources it was compiled for had empty or nearly empty tables.
+  resources it was compiled for had empty or nearly empty tables and NULL parameter values. Its
+  two-session cases are key moves only, and nothing ran with read committed snapshot isolation off.
 - For stage 1: no measurement ran with the projection enabled. No direct-SQL case covers an extension
   table. The 23 behaviour cases ran on SQL Server only; on PostgreSQL the direct-SQL cases are those that
   stage 1 lists for both engines. The plan of the marker's version check was not captured; it is one
