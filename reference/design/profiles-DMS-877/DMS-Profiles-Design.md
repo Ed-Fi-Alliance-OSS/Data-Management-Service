@@ -1151,14 +1151,14 @@ response (see 8.2) rather than throwing an unhandled exception.
 
 A profile whose definition fails to parse, or fails validation against the API
 schema (see Profile-Validation-Rules.md), is rejected when DMS loads the
-profile catalog. DMS logs a parse failure as a warning and schema validation
-errors as errors. As in the ODS/API, it keeps a rejected profile out of
+profile catalog. DMS logs XML parse failures at Warning and schema validation
+failures at Error. As in the ODS/API, it keeps a rejected profile out of
 discovery, OpenAPI and profile selection, but remembers that it exists.
 Rejected and unknown profiles are then answered differently:
 
 - A request that names a rejected profile in its `Accept` or `Content-Type`
-  header answers 406 for every method, saying the profile is configured but
-  invalid. Profile names in headers match case-insensitively, and a rejected
+  header answers 406 for GET, PUT and POST, saying the profile is configured
+  but invalid. Profile names in headers match case-insensitively, and a rejected
   name is checked first, as in the ODS/API: when CMS holds a loaded profile and
   a rejected one whose names differ only in case, a header naming either
   spelling answers the rejected 406. A name the catalog does not list answers
@@ -1198,7 +1198,7 @@ fails with an unhandled 500:
 | Profile doesn't cover the requested resource | 400 | `profile:invalid-profile-usage` |
 | Profile doesn't exist (GET) | 406 | `profile:invalid-profile-usage` |
 | Profile doesn't exist (POST/PUT) | 415 | `profile:invalid-profile-usage` |
-| Profile named in the header is misconfigured/invalid (any method) | 406 | `profile:invalid-profile-usage` |
+| Profile named in the header is misconfigured/invalid (GET, PUT or POST) | 406 | `profile:invalid-profile-usage` |
 | Client has a misconfigured/invalid profile assigned (any resource request) | 406 | `profile:invalid-profile-usage` |
 | Resource not available for usage type in profile | 405 | `profile:method-usage` |
 | Multiple profiles assigned, none specified | 403 | `security:data-policy:incorrect-usage` |
@@ -1297,8 +1297,8 @@ For readable content-type with POST/PUT:
 
 #### Profile Configured but Invalid (406)
 
-A header that names a rejected profile, for any method (`Content-Type` for
-POST/PUT):
+A header that names a rejected profile, for GET, PUT or POST (`Content-Type`
+for POST/PUT):
 
 ```json
 {
