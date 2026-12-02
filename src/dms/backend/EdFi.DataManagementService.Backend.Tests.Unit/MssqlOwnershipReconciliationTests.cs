@@ -7,6 +7,7 @@ using EdFi.DataManagementService.Backend.Mssql;
 using EdFi.DataManagementService.Core.Configuration;
 using EdFi.DataManagementService.Core.External.Backend;
 using FluentAssertions;
+using Microsoft.Data.SqlClient;
 using NUnit.Framework;
 
 namespace EdFi.DataManagementService.Backend.Tests.Unit;
@@ -546,11 +547,23 @@ public class Given_Mssql_Ownership_Reconciliation
     [Test]
     public void It_should_expose_only_exact_pool_clearing()
     {
-        string[] surface = [nameof(ISqlServerPoolClearing.ClearPool)];
+        (string Name, Type[] ParameterTypes)[] surface =
+        [
+            (nameof(ISqlServerPoolClearing.ClearPool), [typeof(string)]),
+            (nameof(ISqlServerPoolClearing.ClearPool), [typeof(SqlConnection)]),
+        ];
 
         typeof(ISqlServerPoolClearing)
             .GetMethods()
-            .Select(method => method.Name)
+            .Select(method =>
+                (
+                    method.Name,
+                    ParameterTypes: method
+                        .GetParameters()
+                        .Select(parameter => parameter.ParameterType)
+                        .ToArray()
+                )
+            )
             .Should()
             .BeEquivalentTo(surface);
     }
