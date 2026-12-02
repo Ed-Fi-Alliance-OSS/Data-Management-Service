@@ -675,8 +675,9 @@ internal class ApiService : IApiService
                 NoOpCollectionPagingTelemetry.Instance,
                 _appSettings.Value.UseLegacyDocumentIdOrderingForChangeQueries
             ),
-            // A Change Query applies no profile, but a client with a rejected profile assigned is
-            // refused once the request is known to be well formed.
+            // A Change Query applies no profile, but a client with a rejected profile assigned, or an
+            // Accept header naming a profile that did not load, is refused once the request is known
+            // to be well formed.
             _serviceProvider.GetRequiredService<AssignedProfileGuardMiddleware>(),
             new ResourceActionAuthorizationMiddleware(_claimSetProvider, _logger),
             new ApplicationContextRequirementMiddleware(_applicationContextRequirementLogger),

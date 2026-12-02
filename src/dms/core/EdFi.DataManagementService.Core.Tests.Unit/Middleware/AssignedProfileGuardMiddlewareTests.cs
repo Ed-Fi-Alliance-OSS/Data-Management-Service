@@ -32,7 +32,13 @@ public class AssignedProfileGuardMiddlewareTests
         Errors: ["A profile assigned to the API client is configured but invalid."]
     );
 
-    private static RequestInfo CreateRequestInfo(ApplicationContextResult applicationContextResult)
+    private const string ReadableHeader = "application/vnd.ed-fi.school.some-profile.readable+json";
+
+    private static RequestInfo CreateRequestInfo(
+        ApplicationContextResult applicationContextResult,
+        RequestMethod method,
+        Dictionary<string, string> headers
+    )
     {
         var applicationContextProvider = A.Fake<IApplicationContextProvider>();
         A.CallTo(() =>
@@ -55,12 +61,12 @@ public class AssignedProfileGuardMiddlewareTests
                 Path: "/ed-fi/students/03655d05-8dc5-40cc-8b81-eb60d3b46626",
                 Body: null,
                 Form: null,
-                Headers: [],
+                Headers: headers,
                 QueryParameters: [],
                 TraceId: new TraceId("guard-trace-id"),
                 RouteQualifiers: []
             ),
-            RequestMethod.DELETE,
+            method,
             scopedServiceProvider,
             CancellationToken.None
         )
@@ -91,10 +97,12 @@ public class AssignedProfileGuardMiddlewareTests
 
     private static async Task<(RequestInfo RequestInfo, bool NextCalled)> Run(
         IProfileService profileService,
-        ApplicationContextResult applicationContextResult
+        ApplicationContextResult applicationContextResult,
+        RequestMethod method = RequestMethod.DELETE,
+        Dictionary<string, string>? headers = null
     )
     {
-        RequestInfo requestInfo = CreateRequestInfo(applicationContextResult);
+        RequestInfo requestInfo = CreateRequestInfo(applicationContextResult, method, headers ?? []);
         bool nextCalled = false;
 
         await new AssignedProfileGuardMiddleware(
@@ -119,7 +127,14 @@ public class AssignedProfileGuardMiddlewareTests
         public async Task Setup()
         {
             var profileService = A.Fake<IProfileService>();
-            A.CallTo(() => profileService.CheckAssignedProfilesAsync(ApplicationId, A<string?>._))
+            A.CallTo(() =>
+                    profileService.CheckProfileUsageAsync(
+                        null,
+                        RequestMethod.DELETE,
+                        ApplicationId,
+                        A<string?>._
+                    )
+                )
                 .Returns(ProfileResolutionResult.Failure(_assignedInvalid));
 
             (_requestInfo, _nextCalled) = await Run(profileService, ApplicationFound());
@@ -157,7 +172,14 @@ public class AssignedProfileGuardMiddlewareTests
         public async Task Setup()
         {
             var profileService = A.Fake<IProfileService>();
-            A.CallTo(() => profileService.CheckAssignedProfilesAsync(ApplicationId, A<string?>._))
+            A.CallTo(() =>
+                    profileService.CheckProfileUsageAsync(
+                        null,
+                        RequestMethod.DELETE,
+                        ApplicationId,
+                        A<string?>._
+                    )
+                )
                 .Returns(ProfileResolutionResult.NoProfileApplies());
 
             (_requestInfo, _nextCalled) = await Run(profileService, ApplicationFound());
@@ -191,7 +213,14 @@ public class AssignedProfileGuardMiddlewareTests
         {
             _nextCalled.Should().BeFalse();
             _requestInfo.FrontendResponse.StatusCode.Should().NotBe(200);
-            A.CallTo(() => _profileService.CheckAssignedProfilesAsync(A<long>._, A<string?>._))
+            A.CallTo(() =>
+                    _profileService.CheckProfileUsageAsync(
+                        A<ParsedProfileHeader?>._,
+                        A<RequestMethod>._,
+                        A<long>._,
+                        A<string?>._
+                    )
+                )
                 .MustNotHaveHappened();
         }
     }
@@ -203,12 +232,119 @@ public class AssignedProfileGuardMiddlewareTests
         public async Task It_lets_the_unavailability_reach_the_exception_middleware()
         {
             var profileService = A.Fake<IProfileService>();
-            A.CallTo(() => profileService.CheckAssignedProfilesAsync(A<long>._, A<string?>._))
+            A.CallTo(() =>
+                    profileService.CheckProfileUsageAsync(
+                        A<ParsedProfileHeader?>._,
+                        A<RequestMethod>._,
+                        A<long>._,
+                        A<string?>._
+                    )
+                )
                 .ThrowsAsync(new ProfileDataUnavailableException("CMS down"));
 
             Func<Task> act = () => Run(profileService, ApplicationFound());
 
             await act.Should().ThrowAsync<ProfileDataUnavailableException>();
+        }
+    }
+
+    [TestFixture]
+    public class Given_A_Change_Query_Whose_Accept_Header_Names_A_Profile
+        : AssignedProfileGuardMiddlewareTests
+    {
+        private static readonly ProfileResolutionError _namedInvalid = new(
+            StatusCode: 406,
+            ErrorType: "urn:ed-fi:api:profile:invalid-profile-usage",
+            Title: "Invalid Profile Usage",
+            Detail: "The request construction was invalid with respect to usage of a data policy.",
+            Errors:
+            [
+                "The profile specified by the content type in the 'Accept' header is configured but invalid.",
+            ]
+        );
+
+        [Test]
+        public async Task It_passes_the_named_profile_to_the_check_and_answers_its_refusal()
+        {
+            var profileService = A.Fake<IProfileService>();
+            A.CallTo(() =>
+                    profileService.CheckProfileUsageAsync(
+                        new ParsedProfileHeader("school", "some-profile", ProfileUsageType.Readable),
+                        RequestMethod.GET,
+                        ApplicationId,
+                        A<string?>._
+                    )
+                )
+                .Returns(ProfileResolutionResult.Failure(_namedInvalid));
+
+            (RequestInfo requestInfo, bool nextCalled) = await Run(
+                profileService,
+                ApplicationFound(),
+                RequestMethod.GET,
+                new() { ["Accept"] = ReadableHeader }
+            );
+
+            nextCalled.Should().BeFalse();
+            requestInfo.FrontendResponse.StatusCode.Should().Be(406);
+            requestInfo.FrontendResponse.Body!["errors"]!
+                .AsArray()
+                .Select(error => error!.GetValue<string>())
+                .Should()
+                .Equal(_namedInvalid.Errors);
+        }
+
+        [Test]
+        public async Task It_answers_a_malformed_header_with_400_before_checking_profiles()
+        {
+            var profileService = A.Fake<IProfileService>();
+
+            (RequestInfo requestInfo, bool nextCalled) = await Run(
+                profileService,
+                ApplicationFound(),
+                RequestMethod.GET,
+                new() { ["Accept"] = "application/vnd.ed-fi.school.readable+json" }
+            );
+
+            nextCalled.Should().BeFalse();
+            requestInfo.FrontendResponse.StatusCode.Should().Be(400);
+            requestInfo.FrontendResponse.Body!["type"]!
+                .GetValue<string>()
+                .Should()
+                .Be("urn:ed-fi:api:profile:invalid-profile-usage");
+            A.CallTo(profileService).MustNotHaveHappened();
+        }
+
+        [Test]
+        public async Task It_ignores_a_profile_header_on_a_delete()
+        {
+            var profileService = A.Fake<IProfileService>();
+            A.CallTo(() =>
+                    profileService.CheckProfileUsageAsync(
+                        A<ParsedProfileHeader?>._,
+                        A<RequestMethod>._,
+                        A<long>._,
+                        A<string?>._
+                    )
+                )
+                .Returns(ProfileResolutionResult.NoProfileApplies());
+
+            (_, bool nextCalled) = await Run(
+                profileService,
+                ApplicationFound(),
+                RequestMethod.DELETE,
+                new() { ["Accept"] = ReadableHeader, ["Content-Type"] = ReadableHeader }
+            );
+
+            nextCalled.Should().BeTrue();
+            A.CallTo(() =>
+                    profileService.CheckProfileUsageAsync(
+                        null,
+                        RequestMethod.DELETE,
+                        ApplicationId,
+                        A<string?>._
+                    )
+                )
+                .MustHaveHappenedOnceExactly();
         }
     }
 }

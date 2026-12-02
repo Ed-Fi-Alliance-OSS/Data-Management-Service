@@ -239,19 +239,45 @@ internal class CachedProfileService(
     }
 
     /// <inheritdoc />
-    public async Task<ProfileResolutionResult> CheckAssignedProfilesAsync(
+    public async Task<ProfileResolutionResult> CheckProfileUsageAsync(
+        ParsedProfileHeader? parsedHeader,
+        RequestMethod method,
         long applicationId,
         string? tenantId
     )
     {
-        CachedApplicationProfiles cachedProfiles = await GetOrFetchApplicationProfilesAsync(
+        CachedApplicationProfileIds assignedIds = await GetOrFetchApplicationProfileIdsAsync(
             applicationId,
             tenantId
         );
 
-        return cachedProfiles.HasRejectedProfiles
-            ? CreateAssignedProfileInvalidError()
-            : ProfileResolutionResult.NoProfileApplies();
+        // No profiles assigned and no header - nothing to check, and the catalog is not needed.
+        if (assignedIds.ProfileIds.Count == 0 && parsedHeader is null)
+        {
+            return ProfileResolutionResult.NoProfileApplies();
+        }
+
+        // One catalog snapshot serves both checks, as in ResolveProfileAsync.
+        CachedProfileStore profileStore = await GetOrFetchProfileStoreAsync(tenantId);
+        if (CorrelateAssignments(assignedIds, profileStore, applicationId).HasRejectedProfiles)
+        {
+            return CreateAssignedProfileInvalidError();
+        }
+
+        if (parsedHeader is null)
+        {
+            return ProfileResolutionResult.NoProfileApplies();
+        }
+
+        if (!profileStore.TryGetByName(parsedHeader.ProfileName, out _))
+        {
+            return CreateNamedProfileUnavailableError(parsedHeader.ProfileName, method, profileStore);
+        }
+
+        // A loaded profile is not applied, but its usage must still suit the method, as on
+        // ordinary requests.
+        return ValidateUsageType(parsedHeader.UsageType, method)
+            ?? ProfileResolutionResult.NoProfileApplies();
     }
 
     /// <inheritdoc />
@@ -384,9 +410,7 @@ internal class CachedProfileService(
             || profileDefinition is null
         )
         {
-            return profileStore.IsRejected(parsedHeader.ProfileName)
-                ? CreateProfileInvalidError(method)
-                : CreateProfileNotFoundError(parsedHeader.ProfileName, method);
+            return CreateNamedProfileUnavailableError(parsedHeader.ProfileName, method, profileStore);
         }
 
         if (
@@ -703,6 +727,19 @@ internal class CachedProfileService(
 
         return null;
     }
+
+    /// <summary>
+    /// The answer to a profile header that names no loaded profile: configured but invalid when
+    /// the catalog rejected the name, otherwise not supported by this host.
+    /// </summary>
+    private static ProfileResolutionResult CreateNamedProfileUnavailableError(
+        string profileName,
+        RequestMethod method,
+        CachedProfileStore profileStore
+    ) =>
+        profileStore.IsRejected(profileName)
+            ? CreateProfileInvalidError(method)
+            : CreateProfileNotFoundError(profileName, method);
 
     private static ProfileResolutionResult CreateProfileNotFoundError(
         string profileName,

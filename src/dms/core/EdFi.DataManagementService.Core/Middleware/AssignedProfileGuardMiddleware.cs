@@ -11,9 +11,11 @@ using Microsoft.Extensions.Logging;
 namespace EdFi.DataManagementService.Core.Middleware;
 
 /// <summary>
-/// Refuses a resource request from a client that has a profile assigned which failed to load,
-/// for the resource requests that do not resolve a profile: DELETE and Change Queries. It applies
-/// no other profile behavior, so a client with only valid profiles is served as before.
+/// Checks the profiles of the resource requests that do not resolve a profile: DELETE and Change
+/// Queries. It refuses a client that has a profile assigned which failed to load and, on a Change
+/// Query GET, an Accept header that names a profile the catalog rejected or does not list, as the
+/// ODS/API does. It applies no other profile behavior, so a client with only valid profiles, or a
+/// header that names a loaded profile, is served as before.
 /// </summary>
 internal class AssignedProfileGuardMiddleware(
     IProfileService profileService,
@@ -27,6 +29,16 @@ internal class AssignedProfileGuardMiddleware(
             requestInfo.FrontendRequest.TraceId.Value
         );
 
+        // DELETE has no profile header; a Change Query GET reads Accept.
+        ProfileHeaderParseResult? parseResult = ProfileResolutionMiddleware.ParseProfileHeader(
+            requestInfo,
+            logger
+        );
+        if (parseResult is null)
+        {
+            return;
+        }
+
         ApplicationContext? appContext = await ProfileResolutionMiddleware.ResolveApplicationContextAsync(
             requestInfo,
             logger
@@ -38,7 +50,9 @@ internal class AssignedProfileGuardMiddleware(
 
         // A ProfileDataUnavailableException is deliberately not caught here: it must reach
         // CoreExceptionLoggingMiddleware's 503 arm, as it does from profile resolution.
-        ProfileResolutionResult result = await profileService.CheckAssignedProfilesAsync(
+        ProfileResolutionResult result = await profileService.CheckProfileUsageAsync(
+            parseResult.ParsedHeader,
+            requestInfo.Method,
             appContext.ApplicationId,
             requestInfo.FrontendRequest.Tenant
         );
@@ -46,7 +60,7 @@ internal class AssignedProfileGuardMiddleware(
         if (!result.IsSuccess)
         {
             logger.LogDebug(
-                "Request refused for a rejected assigned profile - {TraceId}",
+                "Request refused for a rejected or unknown profile - {TraceId}",
                 requestInfo.FrontendRequest.TraceId.Value
             );
             requestInfo.FrontendResponse = ProfileResolutionMiddleware.CreateProfileError(

@@ -28,6 +28,16 @@ internal static class RejectedProfileScenario
     private const string RejectedWritable =
         "application/vnd.ed-fi.school.rejected-excludeonly-unknown-collection.writable+json";
     private const string UnknownReadable = "application/vnd.ed-fi.school.no-such-profile.readable+json";
+    private const string LoadedWriteOnlyReadable =
+        "application/vnd.ed-fi.school.excludeonly-mismatched-kinds.readable+json";
+    private const string LoadedWriteOnlyWritable =
+        "application/vnd.ed-fi.school.excludeonly-mismatched-kinds.writable+json";
+
+    private static readonly string[] ChangeQueryPaths =
+    [
+        $"{SchoolsEndpoint}/deletes",
+        $"{SchoolsEndpoint}/keyChanges",
+    ];
     private const string UnknownWritable = "application/vnd.ed-fi.school.no-such-profile.writable+json";
 
     private const string AcceptInvalid =
@@ -121,6 +131,53 @@ internal static class RejectedProfileScenario
             UnknownWritable
         );
         await AssertRefusedAsync(post, HttpStatusCode.UnsupportedMediaType, "is not supported by this host");
+    }
+
+    /// <summary>
+    /// A Change Query applies no profile, but its Accept header is checked as on other GETs: a
+    /// rejected name answers 406 configured but invalid and an unknown name 406 not supported by
+    /// this host, for a client with no profile assigned. A writable header naming a loaded profile
+    /// answers 400, as on other GETs. Standard JSON, or a readable header naming a loaded profile,
+    /// gets the usual Change Query response. The loaded profile is write-only for School,
+    /// so a GET bound to it would answer 405.
+    /// </summary>
+    public static async Task It_checks_the_profile_named_by_a_change_query_without_applying_it(
+        ApiIntegrationHarness harness
+    )
+    {
+        foreach (string path in ChangeQueryPaths)
+        {
+            using (HttpResponseMessage rejected = await GetAsync(harness, path, RejectedReadable))
+            {
+                await AssertRefusedAsync(rejected, HttpStatusCode.NotAcceptable, AcceptInvalid);
+            }
+
+            using (HttpResponseMessage unknown = await GetAsync(harness, path, UnknownReadable))
+            {
+                await AssertRefusedAsync(
+                    unknown,
+                    HttpStatusCode.NotAcceptable,
+                    "is not supported by this host"
+                );
+            }
+
+            using (HttpResponseMessage writable = await GetAsync(harness, path, LoadedWriteOnlyWritable))
+            {
+                await AssertRefusedAsync(
+                    writable,
+                    HttpStatusCode.BadRequest,
+                    "A profile-based content type that is writable cannot be used with GET requests."
+                );
+            }
+
+            foreach (string accept in new[] { StandardJsonContentType, LoadedWriteOnlyReadable })
+            {
+                using HttpResponseMessage served = await GetAsync(harness, path, accept);
+                string body = await served.Content.ReadAsStringAsync();
+                served.StatusCode.Should().Be(HttpStatusCode.OK, $"{path} with {accept}: {body}");
+                JsonNode.Parse(body).Should().BeOfType<JsonArray>(body);
+            }
+        }
     }
 
     /// <summary>

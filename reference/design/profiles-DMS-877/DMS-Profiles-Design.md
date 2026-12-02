@@ -1165,8 +1165,15 @@ Rejected and unknown profiles are then answered differently:
   profile selection, including a valid profile named in the header; a
   malformed profile header is still answered 400 first. The ODS/API also
   refuses these requests, but through an unhandled exception that answers 500;
-  DMS answers 406 instead. DELETE and Change Query requests, which apply no
-  profile, check only for this.
+  DMS answers 406 instead.
+- DELETE and Change Query requests apply no profile. Both refuse a client that
+  has a rejected profile assigned. A Change Query GET also checks a profile
+  named in its `Accept` header, as the ODS/API does before it dispatches the
+  request: a malformed header answers 400, a rejected name 406 configured but
+  invalid, and an unknown name 406 not supported by this host. A writable header
+  naming a loaded profile answers 400, as on other GETs. A readable header that
+  names a loaded profile, or standard JSON, gets the usual Change Query response
+  without the profile. DELETE ignores profile headers.
 - A profile CMS lists but answers 404 for is absent, not rejected, and an
   assigned profile id the catalog does not list is still dropped.
 

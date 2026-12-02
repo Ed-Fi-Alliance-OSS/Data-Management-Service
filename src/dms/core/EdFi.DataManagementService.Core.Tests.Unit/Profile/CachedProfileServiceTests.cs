@@ -2220,17 +2220,84 @@ public class CachedProfileServiceTests
             ShouldRefuse(result, 406, AssignedInvalid);
         }
 
+        private static Task<ProfileResolutionResult> CheckUsage(
+            CachedProfileService service,
+            RequestMethod method,
+            string? profileName = null,
+            ProfileUsageType usageType = ProfileUsageType.Readable
+        ) =>
+            service.CheckProfileUsageAsync(
+                profileName is null ? null : new ParsedProfileHeader("School", profileName, usageType),
+                method,
+                applicationId: 1,
+                tenantId: null
+            );
+
         [Test]
         public async Task It_reports_an_assigned_rejection_to_the_guard_for_requests_without_profiles()
         {
-            var rejecting = await CreateRejectingService(RejectedProfileId)
-                .CheckAssignedProfilesAsync(1, null);
-            var valid = await CreateRejectingService(ValidProfileId).CheckAssignedProfilesAsync(1, null);
-            var none = await CreateRejectingService().CheckAssignedProfilesAsync(1, null);
+            var rejecting = await CheckUsage(CreateRejectingService(RejectedProfileId), RequestMethod.DELETE);
+            var valid = await CheckUsage(CreateRejectingService(ValidProfileId), RequestMethod.DELETE);
+            var none = await CheckUsage(CreateRejectingService(), RequestMethod.DELETE);
 
             ShouldRefuse(rejecting, 406, AssignedInvalid);
             valid.Should().Be(ProfileResolutionResult.NoProfileApplies());
             none.Should().Be(ProfileResolutionResult.NoProfileApplies());
+        }
+
+        [TestCase("RejectedProfile", HeaderInvalidAccept)]
+        [TestCase("rejectedprofile", HeaderInvalidAccept)]
+        [TestCase(
+            "NoSuchProfile",
+            "The profile 'NoSuchProfile' specified by the content type in the 'Accept' header is not supported by this host."
+        )]
+        public async Task It_refuses_a_change_query_naming_a_profile_that_did_not_load(
+            string profileName,
+            string message
+        )
+        {
+            var result = await CheckUsage(CreateRejectingService(), RequestMethod.GET, profileName);
+
+            ShouldRefuse(result, 406, message);
+        }
+
+        [Test]
+        public async Task It_lets_a_change_query_naming_a_loaded_profile_continue_without_it()
+        {
+            // StudentProfile has no School rules, so a request resolving it for School would fail.
+            var result = await CheckUsage(CreateRejectingService(), RequestMethod.GET, "StudentProfile");
+
+            result.Should().Be(ProfileResolutionResult.NoProfileApplies());
+        }
+
+        [Test]
+        public async Task It_refuses_a_change_query_naming_a_loaded_profile_as_writable()
+        {
+            var result = await CheckUsage(
+                CreateRejectingService(),
+                RequestMethod.GET,
+                "StudentProfile",
+                ProfileUsageType.Writable
+            );
+
+            result.IsSuccess.Should().BeFalse();
+            result.Error!.StatusCode.Should().Be(400);
+            result.Error.ErrorType.Should().Be("urn:ed-fi:api:profile:invalid-profile-usage");
+            result
+                .Error.Errors.Should()
+                .Equal("A profile-based content type that is writable cannot be used with GET requests.");
+        }
+
+        [Test]
+        public async Task It_refuses_the_assigned_rejection_before_the_named_profile_of_a_change_query()
+        {
+            var result = await CheckUsage(
+                CreateRejectingService(RejectedProfileId),
+                RequestMethod.GET,
+                "NoSuchProfile"
+            );
+
+            ShouldRefuse(result, 406, AssignedInvalid);
         }
 
         [Test]

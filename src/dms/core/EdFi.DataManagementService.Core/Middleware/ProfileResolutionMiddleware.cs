@@ -32,29 +32,9 @@ internal class ProfileResolutionMiddleware(
             requestInfo.FrontendRequest.TraceId.Value
         );
 
-        // Get the appropriate header based on request method
-        string? headerValue = GetProfileHeader(requestInfo);
-
-        // Parse the header
-        ProfileHeaderParseResult parseResult = ProfileHeaderParser.Parse(headerValue);
-        if (!parseResult.IsSuccess)
+        ProfileHeaderParseResult? parseResult = ParseProfileHeader(requestInfo, logger);
+        if (parseResult is null)
         {
-            logger.LogDebug(
-                "Profile header parse failed: {Error} - {TraceId}",
-                LoggingSanitizer.SanitizeInternalValueForLogging(parseResult.ErrorMessage ?? "Unknown error"),
-                requestInfo.FrontendRequest.TraceId.Value
-            );
-
-            requestInfo.FrontendResponse = CreateProfileError(
-                new ProfileResolutionError(
-                    StatusCode: 400,
-                    ErrorType: "urn:ed-fi:api:profile:invalid-profile-usage",
-                    Title: "Invalid Profile Usage",
-                    Detail: "The request construction was invalid with respect to usage of a data policy.",
-                    Errors: [parseResult.ErrorMessage ?? "Invalid profile header format."]
-                ),
-                requestInfo.FrontendRequest.TraceId
-            );
             return;
         }
 
@@ -97,7 +77,7 @@ internal class ProfileResolutionMiddleware(
         }
 
         // Set profile context if a profile applies
-        if (resolutionResult.ProfileContext != null)
+        if (resolutionResult.ProfileContext is not null)
         {
             requestInfo.ProfileContext = resolutionResult.ProfileContext;
             logger.LogDebug(
@@ -118,6 +98,38 @@ internal class ProfileResolutionMiddleware(
         await next();
     }
 
+    /// <summary>
+    /// Parses the profile header of the request: Accept for GET, Content-Type for POST and PUT, and
+    /// none for other methods. When the header is malformed, sets the 400 response and returns
+    /// null, so the caller stops.
+    /// </summary>
+    internal static ProfileHeaderParseResult? ParseProfileHeader(RequestInfo requestInfo, ILogger logger)
+    {
+        ProfileHeaderParseResult parseResult = ProfileHeaderParser.Parse(GetProfileHeader(requestInfo));
+        if (parseResult.IsSuccess)
+        {
+            return parseResult;
+        }
+
+        logger.LogDebug(
+            "Profile header parse failed: {Error} - {TraceId}",
+            LoggingSanitizer.SanitizeInternalValueForLogging(parseResult.ErrorMessage ?? "Unknown error"),
+            requestInfo.FrontendRequest.TraceId.Value
+        );
+
+        requestInfo.FrontendResponse = CreateProfileError(
+            new ProfileResolutionError(
+                StatusCode: 400,
+                ErrorType: "urn:ed-fi:api:profile:invalid-profile-usage",
+                Title: "Invalid Profile Usage",
+                Detail: "The request construction was invalid with respect to usage of a data policy.",
+                Errors: [parseResult.ErrorMessage ?? "Invalid profile header format."]
+            ),
+            requestInfo.FrontendRequest.TraceId
+        );
+        return null;
+    }
+
     private static string? GetProfileHeader(RequestInfo requestInfo)
     {
         // GET uses Accept header, POST/PUT use Content-Type header
@@ -129,7 +141,7 @@ internal class ProfileResolutionMiddleware(
             _ => null,
         };
 
-        if (headerName == null)
+        if (headerName is null)
         {
             return null;
         }
@@ -158,7 +170,7 @@ internal class ProfileResolutionMiddleware(
         if (applicationContextResult is not ApplicationContextResult.Success success)
         {
             logger.LogWarning(
-                "Application context could not be resolved for client during profile resolution - {TraceId}",
+                "Application context could not be resolved for the client, so its profiles could not be checked - {TraceId}",
                 requestInfo.FrontendRequest.TraceId.Value
             );
 
