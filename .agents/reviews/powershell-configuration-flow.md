@@ -157,7 +157,9 @@ claims, pinned PSScriptAnalyzer with the loaded-version check, and keys-only lis
 files are on the traced path. Preserve the guide's output rules when adapting AST queries. Mark
 each check `ran`, `refused` (brief redacted reason), or `failed` (error ID if available). If a
 required check was skipped, refused, or failed to complete, start the report with
-`REVIEW INCOMPLETE: <check>`. Structural claims still require AST evidence.
+`REVIEW INCOMPLETE: <check>`. Structural claims still require AST evidence. Use `GetCommandName()`
+for matching. When reporting a command target, use the guide's renderer to print its AST node type
+and source location.
 
 ## 3. Definition and Value Pass
 
