@@ -39,16 +39,16 @@ internal sealed class DescriptorWriteHandler(
     IDocumentCacheProviderCommandTimeoutClassifier? documentCacheProviderCommandTimeoutClassifier = null
 ) : IDescriptorWriteHandler
 {
-    private readonly IRelationalWriteTargetLookupService _targetLookupService =
-        targetLookupService ?? throw new ArgumentNullException(nameof(targetLookupService));
-    private readonly IRelationalWriteExceptionClassifier _writeExceptionClassifier =
-        writeExceptionClassifier ?? throw new ArgumentNullException(nameof(writeExceptionClassifier));
-    private readonly IRelationalDeleteConstraintResolver _deleteConstraintResolver =
-        deleteConstraintResolver ?? throw new ArgumentNullException(nameof(deleteConstraintResolver));
-    private readonly IRelationalWriteSessionFactory _writeSessionFactory =
-        writeSessionFactory ?? throw new ArgumentNullException(nameof(writeSessionFactory));
-    private readonly ILogger<DescriptorWriteHandler> _logger =
-        logger ?? throw new ArgumentNullException(nameof(logger));
+    private readonly IRelationalWriteTargetLookupService _targetLookupService = targetLookupService
+        ?? throw new ArgumentNullException(nameof(targetLookupService));
+    private readonly IRelationalWriteExceptionClassifier _writeExceptionClassifier = writeExceptionClassifier
+        ?? throw new ArgumentNullException(nameof(writeExceptionClassifier));
+    private readonly IRelationalDeleteConstraintResolver _deleteConstraintResolver = deleteConstraintResolver
+        ?? throw new ArgumentNullException(nameof(deleteConstraintResolver));
+    private readonly IRelationalWriteSessionFactory _writeSessionFactory = writeSessionFactory
+        ?? throw new ArgumentNullException(nameof(writeSessionFactory));
+    private readonly ILogger<DescriptorWriteHandler> _logger = logger
+        ?? throw new ArgumentNullException(nameof(logger));
 
     /// <summary>
     /// Validates <c>auth.{StrategyName}</c> for views that execute ahead of a preflight terminal. Terminals
@@ -58,8 +58,8 @@ internal sealed class DescriptorWriteHandler(
     /// </summary>
     private readonly IRelationalCommandExecutor? _customViewValidationCommandExecutor =
         customViewValidationCommandExecutor;
-    private readonly IServedEtagComposer _servedEtagComposer =
-        servedEtagComposer ?? throw new ArgumentNullException(nameof(servedEtagComposer));
+    private readonly IServedEtagComposer _servedEtagComposer = servedEtagComposer
+        ?? throw new ArgumentNullException(nameof(servedEtagComposer));
     private readonly IRelationshipAuthorizationProviderFailureExtractor _relationshipAuthorizationProviderFailureExtractor =
         relationshipAuthorizationProviderFailureExtractor
         ?? DefaultRelationshipAuthorizationProviderFailureExtractor.Instance;
@@ -157,8 +157,7 @@ internal sealed class DescriptorWriteHandler(
                     )
                     .ConfigureAwait(false);
 
-                var targetContext =
-                    RelationalWriteSupport.TryTranslateTargetContext(targetLookupResult)
+                var targetContext = RelationalWriteSupport.TryTranslateTargetContext(targetLookupResult)
                     ?? throw new InvalidOperationException(
                         $"Unexpected target lookup result type '{targetLookupResult.GetType().Name}' for descriptor POST."
                     );
@@ -610,8 +609,7 @@ internal sealed class DescriptorWriteHandler(
                 return new UpdateResult.UpdateFailureNotExists();
             }
 
-            var targetContext =
-                RelationalWriteSupport.TryTranslateTargetContext(targetLookupResult)
+            var targetContext = RelationalWriteSupport.TryTranslateTargetContext(targetLookupResult)
                 ?? throw new InvalidOperationException(
                     $"Unexpected target lookup result type '{targetLookupResult.GetType().Name}' for descriptor PUT."
                 );
@@ -832,16 +830,15 @@ internal sealed class DescriptorWriteHandler(
                             // Configured order: the views configured at or before NamespaceBased, then the
                             // namespace check, then the rest, and ownership last among the AND filters whatever
                             // position CMS gave it. The first failure is the one reported.
-                            outcome =
-                                await AuthorizeLockedDescriptorDeleteCustomViewsAsync(
-                                        request,
-                                        resolvedDeleteTarget.DocumentId,
-                                        customViewsBeforeNamespace,
-                                        customViewAuthorization,
-                                        sessionCommandExecutor,
-                                        cancellationToken
-                                    )
-                                    .ConfigureAwait(false)
+                            outcome = await AuthorizeLockedDescriptorDeleteCustomViewsAsync(
+                                    request,
+                                    resolvedDeleteTarget.DocumentId,
+                                    customViewsBeforeNamespace,
+                                    customViewAuthorization,
+                                    sessionCommandExecutor,
+                                    cancellationToken
+                                )
+                                .ConfigureAwait(false)
                                 ?? (
                                     storedNamespaceAuthorization is null
                                         ? null
@@ -2084,7 +2081,8 @@ internal sealed class DescriptorWriteHandler(
                 documentId,
                 proposedNamespace,
                 namespaceAuthorization.Checks,
-                namespaceAuthorization.NamespacePrefixParameterization
+                namespaceAuthorization.NamespacePrefixParameterization,
+                IsWrite: true
             ),
             cancellationToken
         );
