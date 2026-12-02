@@ -6,6 +6,7 @@
 using EdFi.DataManagementService.Core.Configuration;
 using EdFi.DataManagementService.Core.Pipeline;
 using EdFi.DataManagementService.Core.Profile;
+using EdFi.DataManagementService.Core.Utilities;
 using Microsoft.Extensions.Logging;
 
 namespace EdFi.DataManagementService.Core.Middleware;
@@ -13,9 +14,10 @@ namespace EdFi.DataManagementService.Core.Middleware;
 /// <summary>
 /// Checks the profiles of the resource requests that do not resolve a profile: DELETE and Change
 /// Queries. It refuses a client that has a profile assigned which failed to load and, on a Change
-/// Query GET, an Accept header that names a profile the catalog rejected or does not list, as the
-/// ODS/API does. It applies no other profile behavior, so a client with only valid profiles, or a
-/// header that names a loaded profile, is served as before.
+/// Query GET, an Accept header that is malformed, names a profile the catalog rejected or does not
+/// list, or names a loaded profile as writable, as the ODS/API does. It applies no other profile
+/// behavior, so a client with only valid profiles, or a readable header that names a loaded
+/// profile, is served as before.
 /// </summary>
 internal class AssignedProfileGuardMiddleware(
     IProfileService profileService,
@@ -60,7 +62,8 @@ internal class AssignedProfileGuardMiddleware(
         if (!result.IsSuccess)
         {
             logger.LogDebug(
-                "Request refused for a rejected or unknown profile - {TraceId}",
+                "Request refused by the profile checks: {Title} - {TraceId}",
+                LoggingSanitizer.SanitizeInternalValueForLogging(result.Error?.Title ?? "Unknown error"),
                 requestInfo.FrontendRequest.TraceId.Value
             );
             requestInfo.FrontendResponse = ProfileResolutionMiddleware.CreateProfileError(

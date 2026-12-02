@@ -2601,6 +2601,131 @@ public class CachedProfileServiceTests
     }
 
     /// <summary>
+    /// CMS can hold a loaded profile and a rejected one whose names differ only in case. A header
+    /// naming either spelling is answered as the rejected profile, as the ODS/API checks rejected
+    /// names first, while the loaded profile still applies to a client it is assigned to.
+    /// </summary>
+    [TestFixture]
+    public class Given_Loaded_And_Rejected_Profiles_Whose_Names_Differ_Only_In_Case
+        : CachedProfileServiceTests
+    {
+        private const long LoadedProfileId = 100;
+        private const long RejectedProfileId = 200;
+
+        private static CachedProfileService CreateCaseCollisionService(params long[] assignedProfileIds)
+        {
+            CmsProfileResponse[] catalog =
+            [
+                new(
+                    LoadedProfileId,
+                    "CampusPolicy",
+                    StudentProfileXml.Replace("StudentProfile", "CampusPolicy")
+                ),
+                new(
+                    RejectedProfileId,
+                    "campuspolicy",
+                    StudentProfileXml.Replace("StudentProfile", "campuspolicy")
+                ),
+            ];
+
+            var cmsProvider = A.Fake<IProfileCmsProvider>();
+            A.CallTo(() => cmsProvider.GetApplicationProfileInfoAsync(A<long>._, A<string?>._))
+                .Returns(new ApplicationProfileInfo(1, assignedProfileIds));
+            A.CallTo(() => cmsProvider.GetProfilesAsync(A<string?>._))
+                .Returns(Task.FromResult<IReadOnlyList<CmsProfileResponse>>(catalog));
+            foreach (CmsProfileResponse profile in catalog)
+            {
+                A.CallTo(() => cmsProvider.GetProfileAsync(profile.Id, A<string?>._))
+                    .Returns(Task.FromResult<CmsProfileResponse?>(profile));
+            }
+
+            var validator = A.Fake<IProfileDataValidator>();
+            A.CallTo(() => validator.Validate(A<ProfileDefinition>._, A<IEffectiveApiSchemaProvider>._))
+                .ReturnsLazily(
+                    (ProfileDefinition definition, IEffectiveApiSchemaProvider _) =>
+                        definition.ProfileName == "campuspolicy"
+                            ? new ProfileValidationResult([
+                                new ValidationFailure(
+                                    ValidationSeverity.Error,
+                                    "campuspolicy",
+                                    "Student",
+                                    "NoSuchProperty",
+                                    "Property 'NoSuchProperty' does not exist"
+                                ),
+                            ])
+                            : ProfileValidationResult.Success
+                );
+
+            return CreateService(cmsProvider, profileDataValidator: validator);
+        }
+
+        private static void ShouldRefuseAsInvalid(ProfileResolutionResult result, string header)
+        {
+            result.IsSuccess.Should().BeFalse();
+            result.Error!.StatusCode.Should().Be(406);
+            result.Error.ErrorType.Should().Be("urn:ed-fi:api:profile:invalid-profile-usage");
+            result
+                .Error.Errors.Should()
+                .Equal(
+                    $"The profile specified by the content type in the '{header}' header is configured but invalid."
+                );
+        }
+
+        [TestCase("GET", "campuspolicy")]
+        [TestCase("GET", "CampusPolicy")]
+        [TestCase("GET", "CAMPUSPOLICY")]
+        [TestCase("PUT", "campuspolicy")]
+        [TestCase("POST", "CampusPolicy")]
+        public async Task It_answers_a_resource_request_naming_either_spelling_as_rejected(
+            string methodName,
+            string profileName
+        )
+        {
+            RequestMethod method = Enum.Parse<RequestMethod>(methodName);
+            ProfileUsageType usageType =
+                method == RequestMethod.GET ? ProfileUsageType.Readable : ProfileUsageType.Writable;
+
+            var result = await CreateCaseCollisionService()
+                .ResolveProfileAsync(
+                    new ParsedProfileHeader("Student", profileName, usageType),
+                    method,
+                    "Student",
+                    applicationId: 1,
+                    tenantId: null
+                );
+
+            ShouldRefuseAsInvalid(result, method == RequestMethod.GET ? "Accept" : "Content-Type");
+        }
+
+        [TestCase("campuspolicy")]
+        [TestCase("CampusPolicy")]
+        [TestCase("CAMPUSPOLICY")]
+        public async Task It_answers_a_change_query_naming_either_spelling_as_rejected(string profileName)
+        {
+            var result = await CreateCaseCollisionService()
+                .CheckProfileUsageAsync(
+                    new ParsedProfileHeader("Student", profileName, ProfileUsageType.Readable),
+                    RequestMethod.GET,
+                    applicationId: 1,
+                    tenantId: null
+                );
+
+            ShouldRefuseAsInvalid(result, "Accept");
+        }
+
+        [Test]
+        public async Task It_still_applies_the_loaded_profile_to_a_client_it_is_assigned_to()
+        {
+            var result = await CreateCaseCollisionService(LoadedProfileId)
+                .ResolveProfileAsync(null, RequestMethod.GET, "Student", applicationId: 1, tenantId: null);
+
+            result.IsSuccess.Should().BeTrue();
+            result.ProfileContext!.ProfileName.Should().Be("CampusPolicy");
+            result.ProfileContext.WasExplicitlySpecified.Should().BeFalse();
+        }
+    }
+
+    /// <summary>
     /// Canonicalizing a profile drops the child rules of a rule that names a scalar, and a rule that
     /// an earlier element of the same member displaces. The catalog still rejects such a rule when it
     /// lists a server-generated name or an unknown member, and still loads a valid profile whose

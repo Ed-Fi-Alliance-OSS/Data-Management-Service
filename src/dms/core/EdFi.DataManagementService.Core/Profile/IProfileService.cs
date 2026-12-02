@@ -79,17 +79,18 @@ internal interface IProfileService
     /// <summary>
     /// Checks a resource request that does not resolve a profile, such as DELETE and Change
     /// Queries, without otherwise applying a profile. Refuses a client that has a profile assigned
-    /// which failed to load, and a profile header that names a profile the catalog rejected or does
-    /// not list, with the same answers as <see cref="ResolveProfileAsync"/>. Both checks use one
-    /// catalog snapshot.
+    /// which failed to load, a profile header that names a profile the catalog rejected (whatever
+    /// the case of a loaded profile's name) or does not list, and a header whose usage does not
+    /// suit the method, with the same answers as <see cref="ResolveProfileAsync"/>. All checks use
+    /// one catalog snapshot.
     /// </summary>
     /// <param name="parsedHeader">The parsed profile header, or null if the request has none</param>
     /// <param name="method">The HTTP request method</param>
     /// <param name="applicationId">The application ID from client authorization</param>
     /// <param name="tenantId">Optional tenant ID for multi-tenant deployments</param>
     /// <returns>
-    /// A failure when an assigned profile was rejected or the header names no loaded profile;
-    /// otherwise a result with no profile.
+    /// A failure when an assigned profile was rejected, or the header names no loaded profile or
+    /// the wrong usage; otherwise a result with no profile.
     /// </returns>
     Task<ProfileResolutionResult> CheckProfileUsageAsync(
         ParsedProfileHeader? parsedHeader,

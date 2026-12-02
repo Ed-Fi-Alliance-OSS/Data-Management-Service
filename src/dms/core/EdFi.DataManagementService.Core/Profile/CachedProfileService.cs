@@ -3,6 +3,7 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
+using System.Diagnostics.CodeAnalysis;
 using System.Text.Json.Nodes;
 using EdFi.DataManagementService.Core.ApiSchema;
 using EdFi.DataManagementService.Core.Configuration;
@@ -269,9 +270,17 @@ internal class CachedProfileService(
             return ProfileResolutionResult.NoProfileApplies();
         }
 
-        if (!profileStore.TryGetByName(parsedHeader.ProfileName, out _))
+        if (
+            !TryFindNamedProfile(
+                parsedHeader.ProfileName,
+                method,
+                profileStore,
+                out _,
+                out ProfileResolutionResult? namedFailure
+            )
+        )
         {
-            return CreateNamedProfileUnavailableError(parsedHeader.ProfileName, method, profileStore);
+            return namedFailure;
         }
 
         // A loaded profile is not applied, but its usage must still suit the method, as on
@@ -406,11 +415,16 @@ internal class CachedProfileService(
         bool enforceAssignment = cachedProfiles is not null && availableProfiles.Count > 0;
 
         if (
-            !profileStore.TryGetByName(parsedHeader.ProfileName, out ProfileDefinition? profileDefinition)
-            || profileDefinition is null
+            !TryFindNamedProfile(
+                parsedHeader.ProfileName,
+                method,
+                profileStore,
+                out ProfileDefinition? profileDefinition,
+                out ProfileResolutionResult? namedFailure
+            )
         )
         {
-            return CreateNamedProfileUnavailableError(parsedHeader.ProfileName, method, profileStore);
+            return namedFailure;
         }
 
         if (
@@ -729,17 +743,35 @@ internal class CachedProfileService(
     }
 
     /// <summary>
-    /// The answer to a profile header that names no loaded profile: configured but invalid when
-    /// the catalog rejected the name, otherwise not supported by this host.
+    /// Finds the loaded profile a header names, case-insensitively. A name the catalog rejected is
+    /// answered as configured but invalid even when a loaded profile has the same name in another
+    /// case, because the ODS/API checks rejected names first; a name the catalog does not list is
+    /// not supported by this host.
     /// </summary>
-    private static ProfileResolutionResult CreateNamedProfileUnavailableError(
+    private static bool TryFindNamedProfile(
         string profileName,
         RequestMethod method,
-        CachedProfileStore profileStore
-    ) =>
-        profileStore.IsRejected(profileName)
-            ? CreateProfileInvalidError(method)
-            : CreateProfileNotFoundError(profileName, method);
+        CachedProfileStore profileStore,
+        [NotNullWhen(true)] out ProfileDefinition? definition,
+        [NotNullWhen(false)] out ProfileResolutionResult? failure
+    )
+    {
+        if (profileStore.IsRejected(profileName))
+        {
+            definition = null;
+            failure = CreateProfileInvalidError(method);
+            return false;
+        }
+
+        if (!profileStore.TryGetByName(profileName, out definition) || definition is null)
+        {
+            failure = CreateProfileNotFoundError(profileName, method);
+            return false;
+        }
+
+        failure = null;
+        return true;
+    }
 
     private static ProfileResolutionResult CreateProfileNotFoundError(
         string profileName,

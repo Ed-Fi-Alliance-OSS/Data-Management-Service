@@ -1157,7 +1157,10 @@ Rejected and unknown profiles are then answered differently:
 
 - A request that names a rejected profile in its `Accept` or `Content-Type`
   header answers 406 for every method, saying the profile is configured but
-  invalid. A name the catalog does not list answers 406 for GET and 415 for
+  invalid. Header names match case-insensitively, and a rejected name is checked
+  first, as in the ODS/API: when CMS holds a loaded profile and a rejected one
+  whose names differ only in case, a header naming either spelling answers the
+  rejected 406. A name the catalog does not list answers 406 for GET and 415 for
   POST/PUT, saying the profile is not supported by this host.
 - Every resource request from a client that has a rejected profile assigned
   answers 406, whatever the resource, method or profile header, saying the
