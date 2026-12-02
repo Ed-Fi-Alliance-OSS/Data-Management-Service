@@ -22,7 +22,7 @@ namespace EdFi.DataManagementService.Backend.Tests.Unit;
 
 [TestFixture]
 [Parallelizable]
-public class Given_Descriptor_Write_Preconditions
+public partial class Given_Descriptor_Write_Preconditions
 {
     private static readonly QualifiedResourceName _descriptorResource = new("Ed-Fi", "SchoolTypeDescriptor");
     private static readonly IServedEtagComposer _servedEtagComposer = new ServedEtagComposer();
