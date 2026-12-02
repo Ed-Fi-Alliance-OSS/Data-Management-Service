@@ -2446,4 +2446,89 @@ public class CachedProfileServiceTests
             _implicitGet.Should().Be(ProfileResolutionResult.NoProfileApplies());
         }
     }
+
+    /// <summary>
+    /// A profile whose Object element names a collection is loaded with that rule moved to a
+    /// collection rule before it is validated, so it is neither rejected nor ignored.
+    /// </summary>
+    [TestFixture]
+    public class Given_A_Profile_Naming_A_Collection_With_An_Object_Element : CachedProfileServiceTests
+    {
+        private const string MismatchedProfileXml = """
+            <Profile name="MismatchedProfile">
+                <Resource name="School">
+                    <WriteContentType memberSelection="ExcludeOnly">
+                        <Object name="gradeLevels" memberSelection="IncludeAll"/>
+                    </WriteContentType>
+                </Resource>
+            </Profile>
+            """;
+
+        private readonly List<ProfileDefinition> _validated = [];
+        private ProfileDefinition? _cached;
+
+        [SetUp]
+        public async Task Setup()
+        {
+            _validated.Clear();
+            var apiSchemaDocuments = CreateMinimalApiSchemaDocuments();
+            var resourceNode = (System.Text.Json.Nodes.JsonObject)
+                apiSchemaDocuments
+                    .GetCoreProjectSchema()
+                    .FindResourceSchemaNodeByResourceName(new("School"))!;
+            resourceNode["jsonSchemaForInsert"] = System.Text.Json.Nodes.JsonNode.Parse(
+                """
+                { "type": "object", "properties": {
+                    "gradeLevels": { "type": "array", "items": { "type": "object", "properties": {
+                        "gradeLevelDescriptor": { "type": "string" } } } } } }
+                """
+            );
+            var schemaProvider = A.Fake<IEffectiveApiSchemaProvider>();
+            A.CallTo(() => schemaProvider.Documents).Returns(apiSchemaDocuments);
+
+            var validator = A.Fake<IProfileDataValidator>();
+            A.CallTo(() => validator.Validate(A<ProfileDefinition>._, A<IEffectiveApiSchemaProvider>._))
+                .ReturnsLazily(
+                    (ProfileDefinition definition, IEffectiveApiSchemaProvider _) =>
+                    {
+                        _validated.Add(definition);
+                        return ProfileValidationResult.Success;
+                    }
+                );
+
+            CmsProfileResponse profile = new(1, "MismatchedProfile", MismatchedProfileXml);
+            var cmsProvider = A.Fake<IProfileCmsProvider>();
+            A.CallTo(() => cmsProvider.GetProfilesAsync(A<string?>._))
+                .Returns(Task.FromResult<IReadOnlyList<CmsProfileResponse>>([profile]));
+            A.CallTo(() => cmsProvider.GetProfileAsync(1, A<string?>._))
+                .Returns(Task.FromResult<CmsProfileResponse?>(profile));
+
+            CachedProfileService service = CreateService(
+                cmsProvider,
+                profileDataValidator: validator,
+                effectiveApiSchemaProvider: schemaProvider
+            );
+            _cached = await service.GetProfileDefinitionAsync("MismatchedProfile", null);
+        }
+
+        [Test]
+        public void It_validates_the_rule_as_a_collection_rule()
+        {
+            ContentTypeDefinition write = _validated
+                .Should()
+                .ContainSingle()
+                .Subject.Resources[0]
+                .WriteContentType!;
+            write.Objects.Should().BeEmpty();
+            write.Collections.Should().ContainSingle(c => c.Name == "gradeLevels");
+        }
+
+        [Test]
+        public void It_caches_the_profile_with_the_collection_rule()
+        {
+            ContentTypeDefinition write = _cached!.Resources[0].WriteContentType!;
+            write.Objects.Should().BeEmpty();
+            write.Collections.Should().ContainSingle(c => c.Name == "gradeLevels");
+        }
+    }
 }

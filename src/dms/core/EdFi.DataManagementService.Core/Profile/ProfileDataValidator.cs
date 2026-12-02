@@ -82,7 +82,9 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
     /// - IncludeOnly mode: All references must exist (errors if not)
     /// - ExcludeOnly mode: All references must exist and none may be or contain an identity
     ///   member (errors if not)
-    /// - A Collection or Object rule must name a member of that kind (errors if not)
+    /// - A Collection or Object rule must name a member of that kind (errors if not). Profiles are
+    ///   loaded through <see cref="ProfileMemberKindCanonicalizer" /> first, which moves each such
+    ///   rule to the kind of the member it names, so this guards only definitions not canonicalized
     /// - Empty profiles are valid
     /// - Multiple resources are validated independently
     /// - Both ReadContentType and WriteContentType are validated

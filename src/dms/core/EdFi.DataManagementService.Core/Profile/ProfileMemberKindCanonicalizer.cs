@@ -1,0 +1,359 @@
+// SPDX-License-Identifier: Apache-2.0
+// Licensed to the Ed-Fi Alliance under one or more agreements.
+// The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
+// See the LICENSE and NOTICES files in the project root for more information.
+
+using System.Text.Json.Nodes;
+using EdFi.DataManagementService.Core.ApiSchema;
+using EdFi.DataManagementService.Core.External.Model;
+using static EdFi.DataManagementService.Core.Profile.ProfileExtensionSchemaResolver;
+
+namespace EdFi.DataManagementService.Core.Profile;
+
+/// <summary>
+/// Moves each <c>Object</c> and <c>Collection</c> rule of a profile to the kind of the member it
+/// names, so a profile matches members by name whatever element names them, as the ODS/API does.
+/// </summary>
+/// <remarks>
+/// <para>
+/// The ODS/API builds a rule's member list from the names of its <c>Property</c>,
+/// <c>Collection</c> and <c>Object</c> elements alike, and gives a collection or embedded object
+/// the rule of the element that names it, whatever that element's kind. So
+/// <c>&lt;Object name="gradeLevels"&gt;</c> applies to the <c>gradeLevels</c> collection, and
+/// <c>&lt;Collection name="webSite"&gt;</c> lists the <c>webSite</c> scalar. Every DMS consumer
+/// of a profile keys rules by kind, so this rewrite runs once, when the profile loads and before it
+/// is validated:
+/// </para>
+/// <list type="bullet">
+///   <item>A rule that names a collection becomes a <see cref="CollectionRule"/>, one that names an
+///   object an <see cref="ObjectRule"/>, each keeping its member selection and child rules. A
+///   collection item filter is dropped when the member is not a collection, as the ODS/API filters
+///   only collections.</item>
+///   <item>A rule that names a scalar becomes a <see cref="PropertyRule"/>; its child rules select
+///   nothing.</item>
+///   <item>A rule whose member the schema does not declare is left as it is, for validation to
+///   reject.</item>
+///   <item>When a moved rule's name is already taken in its new list, the rule already there wins
+///   and the moved rule is dropped.</item>
+/// </list>
+/// <para>
+/// <c>Property</c> rules and extension rule names are not changed here; extension names are
+/// canonicalized after validation by <see cref="ProfileExtensionCanonicalizer"/>.
+/// </para>
+/// </remarks>
+internal static class ProfileMemberKindCanonicalizer
+{
+    /// <summary>
+    /// Returns a copy of <paramref name="definition"/> whose object and collection rules match the
+    /// kind of the members they name, or the original instance when every rule already does.
+    /// </summary>
+    public static ProfileDefinition Canonicalize(
+        ProfileDefinition definition,
+        IEffectiveApiSchemaProvider effectiveApiSchemaProvider
+    )
+    {
+        ApiSchemaDocuments apiSchemaDocuments = effectiveApiSchemaProvider.Documents;
+        ProjectSchema[] projectSchemas =
+        [
+            apiSchemaDocuments.GetCoreProjectSchema(),
+            .. apiSchemaDocuments.GetExtensionProjectSchemas(),
+        ];
+
+        bool changed = false;
+        List<ResourceProfile> resources = new(definition.Resources.Count);
+
+        foreach (ResourceProfile resourceProfile in definition.Resources)
+        {
+            JsonObject? rootProperties = FindResourceInsertProperties(
+                resourceProfile.ResourceName,
+                projectSchemas
+            );
+            ContentTypeDefinition? read = CanonicalizeContentType(
+                resourceProfile.ReadContentType,
+                rootProperties
+            );
+            ContentTypeDefinition? write = CanonicalizeContentType(
+                resourceProfile.WriteContentType,
+                rootProperties
+            );
+
+            if (
+                ReferenceEquals(read, resourceProfile.ReadContentType)
+                && ReferenceEquals(write, resourceProfile.WriteContentType)
+            )
+            {
+                resources.Add(resourceProfile);
+                continue;
+            }
+
+            changed = true;
+            resources.Add(resourceProfile with { ReadContentType = read, WriteContentType = write });
+        }
+
+        return changed ? definition with { Resources = resources } : definition;
+    }
+
+    private static JsonObject? FindResourceInsertProperties(
+        string resourceName,
+        ProjectSchema[] projectSchemas
+    )
+    {
+        foreach (ProjectSchema projectSchema in projectSchemas)
+        {
+            JsonNode? resourceNode = projectSchema.FindResourceSchemaNodeByResourceName(
+                new ResourceName(resourceName)
+            );
+            if (resourceNode?["jsonSchemaForInsert"] is JsonObject jsonSchemaForInsert)
+            {
+                return jsonSchemaForInsert["properties"] as JsonObject;
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>The rules one profile node lists, with the schema properties at its location.</summary>
+    private sealed record Members(
+        IReadOnlyList<PropertyRule>? Properties,
+        IReadOnlyList<ObjectRule>? Objects,
+        IReadOnlyList<CollectionRule>? Collections,
+        IReadOnlyList<ExtensionRule>? Extensions
+    );
+
+    private static ContentTypeDefinition? CanonicalizeContentType(
+        ContentTypeDefinition? contentType,
+        JsonObject? schemaProperties
+    )
+    {
+        if (contentType is null)
+        {
+            return null;
+        }
+
+        Members members = new(
+            contentType.Properties,
+            contentType.Objects,
+            contentType.Collections,
+            contentType.Extensions
+        );
+        Members canonical = CanonicalizeMembers(members, schemaProperties);
+
+        return ReferenceEquals(canonical, members)
+            ? contentType
+            : contentType with
+            {
+                Properties = canonical.Properties ?? [],
+                Objects = canonical.Objects ?? [],
+                Collections = canonical.Collections ?? [],
+                Extensions = canonical.Extensions ?? [],
+            };
+    }
+
+    /// <summary>
+    /// Sorts the object and collection rules of one node by the kind of the member each names,
+    /// recursing into every rule against its member's schema. Returns <paramref name="members"/>
+    /// itself when nothing changes.
+    /// </summary>
+    private static Members CanonicalizeMembers(Members members, JsonObject? schemaProperties)
+    {
+        bool changed = false;
+        List<PropertyRule> properties = [.. members.Properties ?? []];
+        List<ObjectRule> objects = [];
+        List<CollectionRule> collections = [];
+        List<ObjectRule> movedObjects = [];
+        List<CollectionRule> movedCollections = [];
+        List<PropertyRule> movedProperties = [];
+
+        foreach (ObjectRule rule in members.Objects ?? [])
+        {
+            switch (KindOf(schemaProperties, rule.Name))
+            {
+                case MemberKind.Collection:
+                    changed = true;
+                    movedCollections.Add(
+                        CanonicalizeCollection(
+                            new CollectionRule(
+                                rule.Name,
+                                rule.MemberSelection,
+                                rule.LogicalSchema,
+                                rule.Properties,
+                                rule.NestedObjects,
+                                rule.Collections,
+                                rule.Extensions,
+                                ItemFilter: null
+                            ),
+                            schemaProperties
+                        )
+                    );
+                    break;
+                case MemberKind.Scalar:
+                    changed = true;
+                    movedProperties.Add(new PropertyRule(rule.Name));
+                    break;
+                default:
+                    ObjectRule canonical = CanonicalizeObject(rule, schemaProperties);
+                    changed |= !ReferenceEquals(canonical, rule);
+                    objects.Add(canonical);
+                    break;
+            }
+        }
+
+        foreach (CollectionRule rule in members.Collections ?? [])
+        {
+            switch (KindOf(schemaProperties, rule.Name))
+            {
+                case MemberKind.Object:
+                    changed = true;
+                    movedObjects.Add(
+                        CanonicalizeObject(
+                            new ObjectRule(
+                                rule.Name,
+                                rule.MemberSelection,
+                                rule.LogicalSchema,
+                                rule.Properties,
+                                rule.NestedObjects,
+                                rule.NestedCollections,
+                                rule.Extensions
+                            ),
+                            schemaProperties
+                        )
+                    );
+                    break;
+                case MemberKind.Scalar:
+                    changed = true;
+                    movedProperties.Add(new PropertyRule(rule.Name));
+                    break;
+                default:
+                    CollectionRule canonical = CanonicalizeCollection(rule, schemaProperties);
+                    changed |= !ReferenceEquals(canonical, rule);
+                    collections.Add(canonical);
+                    break;
+            }
+        }
+
+        List<ExtensionRule>? extensions = null;
+        if (members.Extensions is not null)
+        {
+            extensions = [];
+            foreach (ExtensionRule rule in members.Extensions)
+            {
+                ExtensionRule canonical = CanonicalizeExtension(rule, schemaProperties);
+                changed |= !ReferenceEquals(canonical, rule);
+                extensions.Add(canonical);
+            }
+        }
+
+        if (!changed)
+        {
+            return members;
+        }
+
+        AddUnlessNamed(objects, movedObjects, rule => rule.Name);
+        AddUnlessNamed(collections, movedCollections, rule => rule.Name);
+        AddUnlessNamed(properties, movedProperties, rule => rule.Name);
+
+        return new Members(
+            members.Properties is null && properties.Count == 0 ? null : properties,
+            members.Objects is null && objects.Count == 0 ? null : objects,
+            members.Collections is null && collections.Count == 0 ? null : collections,
+            extensions
+        );
+    }
+
+    private static void AddUnlessNamed<T>(List<T> target, List<T> moved, Func<T, string> nameOf)
+    {
+        HashSet<string> names = target.Select(nameOf).ToHashSet(StringComparer.Ordinal);
+        target.AddRange(moved.Where(rule => names.Add(nameOf(rule))));
+    }
+
+    private static ObjectRule CanonicalizeObject(ObjectRule rule, JsonObject? parentProperties)
+    {
+        Members members = new(rule.Properties, rule.NestedObjects, rule.Collections, rule.Extensions);
+        Members canonical = CanonicalizeMembers(members, MemberProperties(parentProperties, rule.Name));
+
+        return ReferenceEquals(canonical, members)
+            ? rule
+            : rule with
+            {
+                Properties = canonical.Properties,
+                NestedObjects = canonical.Objects,
+                Collections = canonical.Collections,
+                Extensions = canonical.Extensions,
+            };
+    }
+
+    private static CollectionRule CanonicalizeCollection(CollectionRule rule, JsonObject? parentProperties)
+    {
+        Members members = new(rule.Properties, rule.NestedObjects, rule.NestedCollections, rule.Extensions);
+        Members canonical = CanonicalizeMembers(
+            members,
+            CollectionItemProperties(parentProperties, rule.Name)
+        );
+
+        return ReferenceEquals(canonical, members)
+            ? rule
+            : rule with
+            {
+                Properties = canonical.Properties,
+                NestedObjects = canonical.Objects,
+                NestedCollections = canonical.Collections,
+                Extensions = canonical.Extensions,
+            };
+    }
+
+    /// <summary>
+    /// Canonicalizes the members of an extension rule against the extension's schema, resolving its
+    /// name as <see cref="ProfileExtensionCanonicalizer"/> will. A rule that resolves to no
+    /// extension is left as it is.
+    /// </summary>
+    private static ExtensionRule CanonicalizeExtension(ExtensionRule rule, JsonObject? parentProperties)
+    {
+        if (!TryResolveExtensionKey(ExtensionPropertiesAt(parentProperties), rule.Name, out string key))
+        {
+            return rule;
+        }
+
+        Members members = new(rule.Properties, rule.Objects, rule.Collections, Extensions: null);
+        Members canonical = CanonicalizeMembers(
+            members,
+            MemberProperties(ExtensionPropertiesAt(parentProperties), key)
+        );
+
+        return ReferenceEquals(canonical, members)
+            ? rule
+            : rule with
+            {
+                Properties = canonical.Properties,
+                Objects = canonical.Objects,
+                Collections = canonical.Collections,
+            };
+    }
+
+    private enum MemberKind
+    {
+        Unknown,
+        Scalar,
+        Object,
+        Collection,
+    }
+
+    /// <summary>
+    /// Classifies a named member the way scope discovery and request validation do: an array with
+    /// an item schema is a collection, an object is an object, and any other declared member is a
+    /// scalar.
+    /// </summary>
+    private static MemberKind KindOf(JsonObject? schemaProperties, string memberName)
+    {
+        if (schemaProperties?[memberName] is not JsonObject memberSchema)
+        {
+            return MemberKind.Unknown;
+        }
+
+        if (ProfileSchemaKind.IsArray(memberSchema))
+        {
+            return memberSchema["items"] is JsonObject ? MemberKind.Collection : MemberKind.Scalar;
+        }
+
+        return ProfileSchemaKind.IsObject(memberSchema) ? MemberKind.Object : MemberKind.Scalar;
+    }
+}

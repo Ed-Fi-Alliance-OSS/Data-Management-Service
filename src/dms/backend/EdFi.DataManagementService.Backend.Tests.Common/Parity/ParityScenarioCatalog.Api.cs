@@ -598,19 +598,19 @@ public static partial class ParityScenarioCatalog
             "It_leaves_out_and_keeps_a_listed_object_inside_a_collection_item"
         ),
         ListedMembers(
-            "AnotherKindStillRequired",
-            "A member listed as another kind is still required.",
-            "It_still_requires_a_member_listed_as_another_kind"
+            "AnotherKindKeptAsStored",
+            "A PUT keeps every member that an element of another kind lists as stored, whether it omits or changes it.",
+            "It_keeps_every_member_listed_as_another_kind_as_stored"
         ),
         ListedMembers(
-            "AnotherKindStored",
-            "Every member listed as another kind is stored.",
-            "It_stores_every_member_listed_as_another_kind"
+            "AnotherKindCreateRefused",
+            "A create is refused when the rule lists required members under elements of another kind.",
+            "It_refuses_a_create_whose_rule_lists_required_members_as_another_kind"
         ),
         ListedMembers(
             "IncludeOnlyCollectionAsObjectCreate",
-            "A create is refused when an IncludeOnly rule lists a required collection as an object.",
-            "It_refuses_a_create_whose_IncludeOnly_rule_lists_a_required_collection_as_an_object"
+            "A create succeeds and stores the collection when an IncludeOnly rule lists a required collection as an object.",
+            "It_creates_a_school_whose_IncludeOnly_rule_lists_a_required_collection_as_an_object"
         ),
         ListedMembers(
             "InvalidSubmittedListedObject",

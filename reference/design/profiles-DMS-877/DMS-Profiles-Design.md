@@ -513,23 +513,28 @@ profile's WriteContentType excludes:
 - Any required embedded objects (or required members within embedded objects)
 
 A collection or embedded object listed in an `ExcludeOnly` rule counts as
-excluded, whatever the `memberSelection` of its own element (7.2, 7.4), when the
-schema declares the member as that kind. A listed element whose kind does not
-match the schema, such as an `<Object>` that names a scalar or an array, is
-ignored: it excludes nothing and defines no scope, so the write stores the
-member as sent. A listed extension does not make the resource non-creatable
-(7.5).
+excluded, whatever the `memberSelection` of its own element (7.2, 7.4). A listed
+extension does not make the resource non-creatable (7.5).
+
+As in the ODS/API, an `<Object>` or `<Collection>` element matches the member it
+names whatever the member's kind. When the profile loads, DMS moves each such
+rule to the kind the schema declares: an element that names a collection becomes
+a collection rule and one that names an object an object rule, each keeping its
+`memberSelection` and child elements, and one that names a scalar becomes a
+`<Property>` rule. So `<Object name="gradeLevels">` under `ExcludeOnly` excludes
+the `gradeLevels` collection, and under `IncludeOnly` includes it with the
+element's own rule. A collection item filter on an element that names an object
+or scalar is dropped. When an element of the right kind also names the member,
+its rule is kept.
 
 Request validation neither requires nor validates a collection, object or
-extension that an `ExcludeOnly` rule lists and the schema declares as that kind
-(an array for `<Collection>`, an object for `<Object>`). A request may omit such
-a member even when the resource requires it, or send a value that would fail
-validation; the write ignores it either way. A POST that creates the resource
-therefore reaches this check and returns `data-policy-enforced`, not
+extension that an `ExcludeOnly` rule lists. A request may omit such a member
+even when the resource requires it, or send a value that would fail validation;
+the write ignores it either way. A POST that creates the resource therefore
+reaches this check and returns `data-policy-enforced`, not
 `data-validation-failed`. Every other required member is still required by
 schema validation, including one that an `IncludeOnly` rule leaves out or a
-`<Property>` rule excludes, and a listed element whose kind does not match the
-schema.
+`<Property>` rule excludes.
 
 **Note:** Update (PUT) behavior is different, and so is a POST that updates an
 existing resource. The creatability check on the resource itself does not

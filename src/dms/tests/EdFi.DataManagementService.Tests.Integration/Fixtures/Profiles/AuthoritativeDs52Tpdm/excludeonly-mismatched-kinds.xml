@@ -2,8 +2,8 @@
 <!--
     An ExcludeOnly rule whose elements name members of another kind: Object elements
     name the gradeLevels collection and the webSite scalar, and a Collection element names the
-    nameOfInstitution scalar. No element excludes its member, so a write that omits a required one
-    still fails request validation, and a complete write stores every member as sent.
+    nameOfInstitution scalar. As in the ODS/API, each element excludes the member it names
+    whatever its kind, so a PUT keeps all three as stored and a POST that creates is refused.
 -->
 <Profile name="ExcludeOnly-Mismatched-Kinds">
     <Resource name="School">

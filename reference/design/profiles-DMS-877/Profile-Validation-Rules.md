@@ -71,12 +71,16 @@ Extension Validation.
 - **Example**: `<Collection name="NoSuchCollection" memberSelection="IncludeAll"/>` rejects the
   profile, as does `<Property name="nonExistentCity"/>` inside an `address` object rule
 
-#### Member Kind Validation
+#### Member Kind
 
-- **Rule**: A `Collection` rule must name a collection and an `Object` rule must name an object,
-  in every member selection mode. A `Property` rule may name a reference.
-- **Severity**: Error
-- **Example**: `<Collection name="webSite"/>` rejects the profile because `webSite` is a scalar
+- **Rule**: In every member selection mode, as in the ODS/API, a `Property`, `Object` or
+  `Collection` rule matches the member it names whatever the member's kind. Before validation,
+  DMS moves each `Object` and `Collection` rule to the kind the schema declares (a collection, an
+  object, or a property for a scalar), keeping its member selection and child rules, so the rules
+  above apply to the member it names.
+- **Severity**: None
+- **Example**: `<Collection name="webSite"/>` lists the `webSite` scalar, and
+  `<Object name="gradeLevels" memberSelection="IncludeAll"/>` the `gradeLevels` collection
 
 #### Extension Validation
 
@@ -106,7 +110,8 @@ rule, at any depth and whatever its parent's member selection, because DMS build
 each one. It also descends into each known object and collection, so an IncludeOnly or
 ExcludeOnly rule nested beneath an IncludeAll rule follows the rules of its own mode.
 
-- **Rule**: `Object` and `Collection` rules must name a member of that kind
+- **Rule**: `Object` and `Collection` rules must name a member the resource has, of any kind
+  (see Member Kind)
 - **Severity**: Error
 - **Example**: `<WriteContentType memberSelection="IncludeAll">` containing
   `<Collection name="NoSuchCollection" memberSelection="IncludeAll"/>` rejects the profile

@@ -876,9 +876,16 @@ internal class CachedProfileService(
                             continue;
                         }
 
+                        // Match object and collection rules to their members by name, whatever
+                        // element names them, as the ODS/API does, before validating them.
+                        ProfileDefinition rekindedDefinition = ProfileMemberKindCanonicalizer.Canonicalize(
+                            parseResult.Definition,
+                            effectiveApiSchemaProvider
+                        );
+
                         // Validate the parsed profile against the API schema
                         ProfileValidationResult validationResult = profileDataValidator.Validate(
-                            parseResult.Definition,
+                            rekindedDefinition,
                             effectiveApiSchemaProvider
                         );
 
@@ -929,7 +936,7 @@ internal class CachedProfileService(
                         // warning. Such rules can still be present here, and the canonicalizer
                         // drops any that do not resolve to a schema key.
                         ProfileDefinition canonicalDefinition = ProfileExtensionCanonicalizer.Canonicalize(
-                            parseResult.Definition,
+                            rekindedDefinition,
                             effectiveApiSchemaProvider
                         );
 
