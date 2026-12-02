@@ -15,10 +15,11 @@ namespace EdFi.DataManagementService.Core.Tests.Unit.Profile;
 
 /// <summary>
 /// Object and Collection rules are moved to the kind of the member they name, so a profile matches
-/// members by name whatever element names them, as the ODS/API does.
+/// members by name whatever element names them, as the ODS/API does. When two elements name the
+/// same member, the first in the XML applies.
 /// </summary>
 [TestFixture]
-public class ProfileMemberKindCanonicalizerTests
+public class Given_Profile_Rules_That_Name_Members_By_Kind
 {
     // gradeLevels and addresses are collections, contentStandard and localEducationAgencyReference
     // objects, and webSite and nameOfInstitution scalars. addresses items hold a periods collection
@@ -105,6 +106,46 @@ public class ProfileMemberKindCanonicalizerTests
             .Resources[0]
             .WriteContentType!;
 
+    /// <summary>Parses a School profile whose write content type holds <paramref name="rules"/>.</summary>
+    private static ProfileDefinition ParseWriteRules(string memberSelection, string rules) =>
+        ProfileDefinitionParser
+            .Parse(
+                $"""
+                <Profile name="Repro">
+                    <Resource name="School">
+                        <WriteContentType memberSelection="{memberSelection}">
+                            {rules}
+                        </WriteContentType>
+                    </Resource>
+                </Profile>
+                """
+            )
+            .Definition!;
+
+    private ContentTypeDefinition CanonicalizeXml(
+        string memberSelection,
+        string rules,
+        bool keepDisplacedRules = false
+    ) =>
+        ProfileMemberKindCanonicalizer
+            .Canonicalize(
+                ParseWriteRules(memberSelection, rules),
+                _effectiveApiSchemaProvider,
+                keepDisplacedRules
+            )
+            .Resources[0]
+            .WriteContentType!;
+
+    private ProfileValidationResult ValidateXml(string memberSelection, string rules) =>
+        new ProfileDataValidator(A.Fake<ILogger<ProfileDataValidator>>()).Validate(
+            ProfileMemberKindCanonicalizer.Canonicalize(
+                ParseWriteRules(memberSelection, rules),
+                _effectiveApiSchemaProvider,
+                keepDisplacedRules: true
+            ),
+            _effectiveApiSchemaProvider
+        );
+
     [Test]
     public void It_moves_an_object_rule_naming_a_collection_and_keeps_its_rule()
     {
@@ -179,7 +220,113 @@ public class ProfileMemberKindCanonicalizerTests
     }
 
     [Test]
-    public void It_keeps_the_rule_of_the_right_kind_when_another_element_names_the_same_member()
+    public void It_applies_an_object_element_that_comes_before_a_collection_element_of_the_same_member()
+    {
+        var result = CanonicalizeXml(
+            "IncludeAll",
+            """
+            <Object name="gradeLevels" memberSelection="IncludeOnly"/>
+            <Collection name="gradeLevels" memberSelection="ExcludeOnly"/>
+            """
+        );
+
+        result.Objects.Should().BeEmpty();
+        result
+            .Collections.Should()
+            .ContainSingle()
+            .Which.MemberSelection.Should()
+            .Be(MemberSelection.IncludeOnly, "the Object element comes first in the XML");
+    }
+
+    [Test]
+    public void It_applies_a_collection_element_that_comes_before_an_object_element_of_the_same_member()
+    {
+        var result = CanonicalizeXml(
+            "IncludeAll",
+            """
+            <Collection name="gradeLevels" memberSelection="ExcludeOnly"/>
+            <Object name="gradeLevels" memberSelection="IncludeOnly"/>
+            """
+        );
+
+        result.Objects.Should().BeEmpty();
+        result
+            .Collections.Should()
+            .ContainSingle()
+            .Which.MemberSelection.Should()
+            .Be(MemberSelection.ExcludeOnly, "the Collection element comes first in the XML");
+    }
+
+    [Test]
+    public void It_applies_the_first_element_of_a_member_inside_a_collection_rule()
+    {
+        var result = CanonicalizeXml(
+            "IncludeAll",
+            """
+            <Collection name="addresses" memberSelection="IncludeAll">
+                <Object name="periods" memberSelection="IncludeOnly"/>
+                <Collection name="periods" memberSelection="ExcludeOnly"/>
+            </Collection>
+            """
+        );
+
+        result
+            .Collections.Should()
+            .ContainSingle()
+            .Which.NestedCollections.Should()
+            .ContainSingle()
+            .Which.MemberSelection.Should()
+            .Be(MemberSelection.IncludeOnly);
+    }
+
+    [Test]
+    public void It_applies_the_first_element_of_a_member_inside_an_extension_rule()
+    {
+        var result = CanonicalizeXml(
+            "IncludeAll",
+            """
+            <Extension name="Sample" memberSelection="IncludeAll">
+                <Object name="pets" memberSelection="IncludeOnly"/>
+                <Collection name="pets" memberSelection="ExcludeOnly"/>
+            </Extension>
+            """
+        );
+
+        ExtensionRule sample = result.Extensions.Should().ContainSingle().Subject;
+        sample.Objects.Should().BeEmpty();
+        sample
+            .Collections.Should()
+            .ContainSingle()
+            .Which.MemberSelection.Should()
+            .Be(MemberSelection.IncludeOnly);
+    }
+
+    [Test]
+    public void It_applies_only_the_first_element_when_two_object_elements_precede_a_collection_element()
+    {
+        const string Rules = """
+            <Object name="contentStandard" memberSelection="IncludeOnly"/>
+            <Object name="contentStandard" memberSelection="ExcludeOnly"/>
+            <Collection name="contentStandard" memberSelection="IncludeAll"/>
+            """;
+
+        var result = CanonicalizeXml("IncludeAll", Rules);
+
+        result.Collections.Should().BeEmpty();
+        result
+            .ObjectRulesByName.Should()
+            .ContainSingle()
+            .Which.Value.MemberSelection.Should()
+            .Be(MemberSelection.IncludeOnly, "the first Object element comes first in the XML");
+
+        CanonicalizeXml("IncludeAll", Rules, keepDisplacedRules: true)
+            .Objects.Select(rule => rule.MemberSelection)
+            .Should()
+            .Equal(MemberSelection.IncludeOnly, MemberSelection.ExcludeOnly, MemberSelection.IncludeAll);
+    }
+
+    [Test]
+    public void It_keeps_the_listed_rule_when_rules_have_no_xml_position()
     {
         CollectionRule gradeLevels = Collection("gradeLevels", MemberSelection.ExcludeOnly);
 
@@ -199,40 +346,68 @@ public class ProfileMemberKindCanonicalizerTests
     }
 
     [Test]
-    public void It_keeps_a_displaced_rule_beside_the_winner_when_asked_to_for_validation()
+    public void It_keeps_a_displaced_rule_after_the_winner_when_asked_to_for_validation()
     {
-        CollectionRule gradeLevels = Collection("gradeLevels");
-
-        var result = ProfileMemberKindCanonicalizer
-            .Canonicalize(
-                Profile(
-                    Content(
-                        MemberSelection.IncludeAll,
-                        objects:
-                        [
-                            Object(
-                                "gradeLevels",
-                                MemberSelection.ExcludeOnly,
-                                properties: [new PropertyRule("NoSuchProperty")]
-                            ),
-                            Object("webSite"),
-                        ],
-                        collections: [gradeLevels],
-                        properties: [new PropertyRule("webSite")]
-                    )
-                ),
-                _effectiveApiSchemaProvider,
-                keepDisplacedRules: true
-            )
-            .Resources[0]
-            .WriteContentType!;
+        var result = CanonicalizeXml(
+            "IncludeAll",
+            """
+            <Property name="webSite"/>
+            <Object name="gradeLevels" memberSelection="ExcludeOnly">
+                <Property name="gradeLevelDescriptor"/>
+            </Object>
+            <Object name="webSite"/>
+            <Collection name="gradeLevels" memberSelection="IncludeOnly">
+                <Property name="NoSuchProperty"/>
+            </Collection>
+            """,
+            keepDisplacedRules: true
+        );
 
         result.Collections.Should().HaveCount(2);
-        result.Collections[0].Should().BeSameAs(gradeLevels);
-        result.Collections[1].MemberSelection.Should().Be(MemberSelection.ExcludeOnly);
+        result.Collections[0].MemberSelection.Should().Be(MemberSelection.ExcludeOnly, "it comes first");
+        result.Collections[0].Properties!.Select(p => p.Name).Should().Equal("gradeLevelDescriptor");
+        result.Collections[1].MemberSelection.Should().Be(MemberSelection.IncludeOnly);
         result.Collections[1].Properties!.Select(p => p.Name).Should().Equal("NoSuchProperty");
         result.Objects.Should().BeEmpty();
         result.Properties.Select(p => p.Name).Should().Equal("webSite");
+    }
+
+    [Test]
+    public void It_lets_validation_reject_an_unknown_member_in_a_displaced_rule_of_the_member_kind()
+    {
+        ProfileValidationResult result = ValidateXml(
+            "IncludeAll",
+            """
+            <Object name="gradeLevels" memberSelection="IncludeAll"/>
+            <Collection name="gradeLevels" memberSelection="ExcludeOnly">
+                <Property name="NoSuchProperty"/>
+            </Collection>
+            """
+        );
+
+        result
+            .Failures.Should()
+            .ContainSingle(f => f.Severity == ValidationSeverity.Error)
+            .Which.Message.Should()
+            .Contain("NoSuchProperty");
+    }
+
+    [Test]
+    public void It_lets_validation_reject_an_identity_exclusion_in_a_displaced_rule_of_the_member_kind()
+    {
+        ProfileValidationResult result = ValidateXml(
+            "IncludeAll",
+            """
+            <Collection name="localEducationAgencyReference" memberSelection="IncludeAll"/>
+            <Object name="localEducationAgencyReference" memberSelection="ExcludeOnly">
+                <Property name="localEducationAgencyId"/>
+            </Object>
+            """
+        );
+
+        result
+            .Failures.Should()
+            .Contain(f => f.Severity == ValidationSeverity.Error && f.Message.Contains("identity member"));
     }
 
     [Test]

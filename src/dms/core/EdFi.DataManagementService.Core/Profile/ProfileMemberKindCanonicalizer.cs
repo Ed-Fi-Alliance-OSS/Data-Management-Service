@@ -33,10 +33,12 @@ namespace EdFi.DataManagementService.Core.Profile;
 ///   nothing.</item>
 ///   <item>A rule whose member the schema does not declare is left as it is, for validation to
 ///   reject.</item>
-///   <item>When a moved rule's name is already taken in its new list, the rule already there wins
-///   and the moved rule is dropped. To validate the profile, <c>keepDisplacedRules</c> instead
-///   keeps a displaced object or collection rule beside the rule that wins, so validation checks
-///   it against the member it names as if it applied.</item>
+///   <item>When an <c>Object</c> and a <c>Collection</c> element name the same member, the rule
+///   whose element comes first in the XML wins, whichever kind it is, as the ODS/API takes the first
+///   element that names a member. The other is dropped. To validate the profile,
+///   <c>keepDisplacedRules</c> instead keeps a displaced object or collection rule after the rule
+///   that wins, so validation checks it against the member it names as if it applied.</item>
+///   <item>A moved rule that names a scalar already listed by a <c>Property</c> rule is dropped.</item>
 /// </list>
 /// <para>
 /// <c>Property</c> rules and extension rule names are not changed here; extension names are
@@ -52,9 +54,9 @@ internal static class ProfileMemberKindCanonicalizer
     /// <param name="definition">The profile as parsed.</param>
     /// <param name="effectiveApiSchemaProvider">Provides the schema of each resource.</param>
     /// <param name="keepDisplacedRules">
-    /// When true, a moved object or collection rule whose name is already taken is kept beside the
-    /// rule that wins instead of being dropped. The result is for validation only: it can list two
-    /// rules for one member, which the profile runtime does not accept.
+    /// When true, an object or collection rule that another element of the same member displaces is
+    /// kept after the rule that wins instead of being dropped. The result is for validation only: it
+    /// can list two rules for one member, which the profile runtime does not accept.
     /// </param>
     public static ProfileDefinition Canonicalize(
         ProfileDefinition definition,
@@ -198,7 +200,10 @@ internal static class ProfileMemberKindCanonicalizer
                                 rule.Collections,
                                 rule.Extensions,
                                 ItemFilter: null
-                            ),
+                            )
+                            {
+                                SourceOrder = rule.SourceOrder,
+                            },
                             schemaProperties,
                             keepDisplacedRules
                         )
@@ -232,7 +237,10 @@ internal static class ProfileMemberKindCanonicalizer
                                 rule.NestedObjects,
                                 rule.NestedCollections,
                                 rule.Extensions
-                            ),
+                            )
+                            {
+                                SourceOrder = rule.SourceOrder,
+                            },
                             schemaProperties,
                             keepDisplacedRules
                         )
@@ -271,16 +279,20 @@ internal static class ProfileMemberKindCanonicalizer
             return members;
         }
 
-        if (keepDisplacedRules)
-        {
-            objects.AddRange(movedObjects);
-            collections.AddRange(movedCollections);
-        }
-        else
-        {
-            AddUnlessNamed(objects, movedObjects, rule => rule.Name);
-            AddUnlessNamed(collections, movedCollections, rule => rule.Name);
-        }
+        objects = MergeBySourceOrder(
+            objects,
+            movedObjects,
+            rule => rule.Name,
+            rule => rule.SourceOrder,
+            keepDisplacedRules
+        );
+        collections = MergeBySourceOrder(
+            collections,
+            movedCollections,
+            rule => rule.Name,
+            rule => rule.SourceOrder,
+            keepDisplacedRules
+        );
 
         // A property rule has no child rules to validate, so a displaced one is always dropped.
         AddUnlessNamed(properties, movedProperties, rule => rule.Name);
@@ -291,6 +303,42 @@ internal static class ProfileMemberKindCanonicalizer
             members.Collections is null && collections.Count == 0 ? null : collections,
             extensions
         );
+    }
+
+    /// <summary>
+    /// Merges the rules a node lists for one kind with the rules moved to that kind, in XML order.
+    /// For a member that a moved rule names, the rule whose element comes first wins and every
+    /// other rule of that member is displaced: dropped, or kept after the winners when
+    /// <paramref name="keepDisplacedRules"/> is true. Rules parsed from XML have distinct positions;
+    /// rules without one keep the listed rules ahead of the moved ones.
+    /// </summary>
+    private static List<T> MergeBySourceOrder<T>(
+        List<T> listed,
+        List<T> moved,
+        Func<T, string> nameOf,
+        Func<T, int> sourceOrderOf,
+        bool keepDisplacedRules
+    )
+    {
+        // Listed rules of a member no rule moves to are all kept, as they are when no rule moves.
+        HashSet<string> movedNames = moved.Select(nameOf).ToHashSet(StringComparer.Ordinal);
+        HashSet<string> wonNames = new(StringComparer.Ordinal);
+        List<T> winners = [];
+        List<T> displaced = [];
+
+        foreach (T rule in listed.Concat(moved).OrderBy(sourceOrderOf))
+        {
+            string name = nameOf(rule);
+            if (movedNames.Contains(name) && !wonNames.Add(name))
+            {
+                displaced.Add(rule);
+                continue;
+            }
+
+            winners.Add(rule);
+        }
+
+        return keepDisplacedRules ? [.. winners, .. displaced] : winners;
     }
 
     private static void AddUnlessNamed<T>(List<T> target, List<T> moved, Func<T, string> nameOf)

@@ -77,8 +77,9 @@ Extension Validation.
   matches the member it names whatever the member's kind. Before validation, DMS moves each
   `Object` and `Collection` rule to the kind the schema declares (a collection, an object, or a
   property for a scalar), keeping its member selection and child rules, so the rules above apply
-  to the member it names. When a rule of the right kind also names the member, that rule applies;
-  the moved rule is still validated against the member as if it applied. The child rules of a
+  to the member it names. When an `Object` and a `Collection` element name the same member, the
+  element that comes first in the XML applies, whichever kind it is, as in the ODS/API; the other
+  is still validated against the member as if it applied. The child rules of a
   rule that names a scalar select nothing, but a server-generated name among them is still an
   error. DMS does not move a `Property` rule. Use a `Property` rule for a scalar, descriptor or
   reference object such as `schoolReference` (see DMS-Profiles-Design.md, section 7.1). DMS-1747

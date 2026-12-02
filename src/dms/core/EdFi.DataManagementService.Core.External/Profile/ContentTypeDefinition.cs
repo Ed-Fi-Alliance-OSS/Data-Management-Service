@@ -105,6 +105,14 @@ public record ObjectRule(
     IReadOnlyList<ExtensionRule>? Extensions
 )
 {
+    /// <summary>
+    /// The position of the rule's element among all child elements of its parent in the profile
+    /// XML, or 0 when the rule was not parsed from XML. When an <c>Object</c> and a
+    /// <c>Collection</c> element name the same member, the one that comes first applies, as in the
+    /// ODS/API.
+    /// </summary>
+    public int SourceOrder { get; init; }
+
     private HashSet<string>? _propertyNameSet;
     private Dictionary<string, ObjectRule>? _nestedObjectRulesByName;
     private Dictionary<string, CollectionRule>? _collectionRulesByName;
@@ -152,6 +160,14 @@ public record CollectionRule(
     CollectionItemFilter? ItemFilter
 )
 {
+    /// <summary>
+    /// The position of the rule's element among all child elements of its parent in the profile
+    /// XML, or 0 when the rule was not parsed from XML. When an <c>Object</c> and a
+    /// <c>Collection</c> element name the same member, the one that comes first applies, as in the
+    /// ODS/API.
+    /// </summary>
+    public int SourceOrder { get; init; }
+
     private HashSet<string>? _propertyNameSet;
     private Dictionary<string, ObjectRule>? _nestedObjectRulesByName;
     private Dictionary<string, CollectionRule>? _nestedCollectionRulesByName;

@@ -207,7 +207,7 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
     /// - A Collection or Object rule must name a member of that kind (errors if not). Profiles are
     ///   loaded through <see cref="ProfileMemberKindCanonicalizer" /> first, which moves each such
     ///   rule to the kind of the member it names, so this guards only definitions not canonicalized.
-    ///   The catalog validates the form that keeps a displaced moved rule beside the rule that wins,
+    ///   The catalog validates the form that keeps a displaced rule after the rule that wins,
     ///   and checks server-generated names on the parsed profile with
     ///   <see cref="CollectServerGeneratedNameFailures(ProfileDefinition)" />
     /// - Empty profiles are valid

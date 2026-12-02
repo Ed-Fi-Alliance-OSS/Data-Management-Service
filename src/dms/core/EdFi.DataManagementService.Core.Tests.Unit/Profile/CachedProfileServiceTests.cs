@@ -5,6 +5,7 @@
 
 using System.Net;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using EdFi.DataManagementService.Core.ApiSchema;
 using EdFi.DataManagementService.Core.Configuration;
 using EdFi.DataManagementService.Core.Model;
@@ -2533,10 +2534,10 @@ public class CachedProfileServiceTests
     }
 
     /// <summary>
-    /// Canonicalizing a profile drops the child rules of a rule that names a scalar, and a moved rule
-    /// whose name is already taken. The catalog still rejects such a rule when it lists a
-    /// server-generated name or an unknown member, and still loads a valid profile whose rules
-    /// name members by another kind.
+    /// Canonicalizing a profile drops the child rules of a rule that names a scalar, and a rule that
+    /// an earlier element of the same member displaces. The catalog still rejects such a rule when it
+    /// lists a server-generated name or an unknown member, and still loads a valid profile whose
+    /// rules name members by another kind.
     /// </summary>
     public class Given_Profiles_Whose_Rules_Canonicalization_Drops : CachedProfileServiceTests
     {
@@ -2566,6 +2567,21 @@ public class CachedProfileServiceTests
                                 <Property name="NoSuchProperty"/>
                             </Object>
                             <Collection name="gradeLevels" memberSelection="IncludeAll"/>
+                        </WriteContentType>
+                    </Resource>
+                </Profile>
+                """
+            ),
+            (
+                "DisplacedRuleOfMemberKindWithUnknownMember",
+                """
+                <Profile name="DisplacedRuleOfMemberKindWithUnknownMember">
+                    <Resource name="School">
+                        <WriteContentType memberSelection="IncludeAll">
+                            <Object name="gradeLevels" memberSelection="IncludeAll"/>
+                            <Collection name="gradeLevels" memberSelection="ExcludeOnly">
+                                <Property name="NoSuchProperty"/>
+                            </Collection>
                         </WriteContentType>
                     </Resource>
                 </Profile>
@@ -2658,6 +2674,7 @@ public class CachedProfileServiceTests
 
         [TestCase("ScalarRuleWithServerGeneratedName")]
         [TestCase("DisplacedRuleWithUnknownMember")]
+        [TestCase("DisplacedRuleOfMemberKindWithUnknownMember")]
         public async Task It_rejects_the_profile_and_answers_406(string profileName)
         {
             (await _service.GetProfileDefinitionAsync(profileName, null)).Should().BeNull();
@@ -2685,7 +2702,7 @@ public class CachedProfileServiceTests
         }
 
         [Test]
-        public async Task It_loads_overlapping_rules_and_keeps_the_rule_of_the_member_kind()
+        public async Task It_loads_overlapping_rules_and_keeps_the_rule_of_the_first_element()
         {
             (await Write("ValidOverlappingRules")).IsSuccess.Should().BeTrue();
 
@@ -2699,7 +2716,100 @@ public class CachedProfileServiceTests
                 .Collections.Should()
                 .ContainSingle()
                 .Which.MemberSelection.Should()
-                .Be(MemberSelection.ExcludeOnly);
+                .Be(MemberSelection.IncludeAll, "the Object element comes before the Collection element");
+        }
+    }
+
+    /// <summary>
+    /// When an <c>Object</c> and a <c>Collection</c> element name the same collection, the element
+    /// that comes first in the XML decides what a read returns, as in the ODS/API.
+    /// </summary>
+    public class Given_A_Readable_Profile_With_Overlapping_Rules_For_A_Collection : CachedProfileServiceTests
+    {
+        private const string ExcludingObjectRule = """
+            <Object name="addresses" memberSelection="ExcludeOnly">
+                <Property name="nameOfCounty"/>
+            </Object>
+            """;
+
+        private const string IncludingCollectionRule = """
+            <Collection name="addresses" memberSelection="IncludeAll"/>
+            """;
+
+        private static async Task<JsonNode> ReadThrough(string rules)
+        {
+            string xml = $"""
+                <Profile name="OverlappingRules">
+                    <Resource name="School">
+                        <ReadContentType memberSelection="IncludeAll">
+                            {rules}
+                        </ReadContentType>
+                    </Resource>
+                </Profile>
+                """;
+
+            var apiSchemaDocuments = CreateMinimalApiSchemaDocuments();
+            var resourceNode = (JsonObject)
+                apiSchemaDocuments
+                    .GetCoreProjectSchema()
+                    .FindResourceSchemaNodeByResourceName(new("School"))!;
+            resourceNode["jsonSchemaForInsert"] = JsonNode.Parse(
+                """
+                { "type": "object", "properties": {
+                    "schoolId": { "type": "integer" },
+                    "addresses": { "type": "array", "items": { "type": "object", "properties": {
+                        "city": { "type": "string" },
+                        "nameOfCounty": { "type": "string" } } } } } }
+                """
+            );
+            var schemaProvider = A.Fake<IEffectiveApiSchemaProvider>();
+            A.CallTo(() => schemaProvider.Documents).Returns(apiSchemaDocuments);
+
+            CmsProfileResponse profile = new(1, "OverlappingRules", xml);
+            var cmsProvider = A.Fake<IProfileCmsProvider>();
+            A.CallTo(() => cmsProvider.GetProfilesAsync(A<string?>._))
+                .Returns(Task.FromResult<IReadOnlyList<CmsProfileResponse>>([profile]));
+            A.CallTo(() => cmsProvider.GetProfileAsync(1, A<string?>._))
+                .Returns(Task.FromResult<CmsProfileResponse?>(profile));
+
+            CachedProfileService service = CreateService(
+                cmsProvider,
+                profileDataValidator: new ProfileDataValidator(NullLogger<ProfileDataValidator>.Instance),
+                effectiveApiSchemaProvider: schemaProvider
+            );
+            ProfileDefinition definition = (
+                await service.GetProfileDefinitionAsync("OverlappingRules", null)
+            )!;
+
+            return new ReadableProfileProjector().Project(
+                JsonNode.Parse(
+                    """
+                    { "schoolId": 1, "addresses": [ { "city": "Austin", "nameOfCounty": "Travis" } ] }
+                    """
+                )!,
+                definition.Resources[0].ReadContentType!,
+                new HashSet<string> { "schoolId" }
+            );
+        }
+
+        [Test]
+        public async Task It_filters_the_collection_by_an_object_element_that_comes_first()
+        {
+            JsonNode body = await ReadThrough(ExcludingObjectRule + IncludingCollectionRule);
+
+            JsonObject address = body["addresses"]![0]!.AsObject();
+            address["city"]!.GetValue<string>().Should().Be("Austin");
+            address.ContainsKey("nameOfCounty").Should().BeFalse();
+        }
+
+        [Test]
+        public async Task It_includes_the_collection_whole_when_the_collection_element_comes_first()
+        {
+            JsonNode body = await ReadThrough(IncludingCollectionRule + ExcludingObjectRule);
+
+            JsonObject address = body["addresses"]![0]!.AsObject();
+            address["city"]!.GetValue<string>().Should().Be("Austin");
+            address["nameOfCounty"]!.GetValue<string>().Should().Be("Travis");
         }
     }
 }
