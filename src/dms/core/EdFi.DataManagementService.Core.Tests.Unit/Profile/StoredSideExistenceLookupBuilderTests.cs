@@ -4,6 +4,8 @@
 // See the LICENSE and NOTICES files in the project root for more information.
 
 using System.Text.Json.Nodes;
+using EdFi.DataManagementService.Backend.External.Profile;
+using EdFi.DataManagementService.Backend.Tests.Common;
 using EdFi.DataManagementService.Core.Profile;
 using FluentAssertions;
 using NUnit.Framework;
@@ -1169,6 +1171,122 @@ public abstract class StoredSideExistenceLookupBuilderTests
             // Should have one ancestor collection instance for $.addresses[*]
             period.Address.AncestorCollectionInstances.Should().HaveCount(1);
             period.Address.AncestorCollectionInstances[0].JsonScope.Should().Be("$.addresses[*]");
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    //  13. Per-item absent object below a present inferred object
+    // -----------------------------------------------------------------------
+
+    /// <summary>
+    /// <c>$.parents[*].outer.inner.rows[*]</c> is table-backed, and the scope catalog infers the
+    /// visible unnamed objects <c>outer</c> and <c>inner</c> above it. Both stored parents carry
+    /// <c>outer</c>; only P2's carries <c>inner</c>. Each parent needs one inner state at its own
+    /// address, emitted while the walker still holds that parent item.
+    /// </summary>
+    [TestFixture]
+    public class Given_An_Inferred_Object_Missing_Below_A_Present_Object_In_One_Collection_Item
+        : StoredSideExistenceLookupBuilderTests
+    {
+        private const string OuterScope = "$.parents[*].outer";
+        private const string InnerScope = "$.parents[*].outer.inner";
+        private const string RowsScope = "$.parents[*].outer.inner.rows[*]";
+        private IReadOnlyList<CompiledScopeDescriptor> _catalog = null!;
+        private StoredSideExistenceLookupResult _result = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            var (plan, _, _) = NestedCollectionWritePlans.BuildRootParentsAndDetailChildrenPlan(RowsScope);
+            var writeContentType = new ContentTypeDefinition(MemberSelection.IncludeAll, [], [], [], []);
+            _catalog = CompiledScopeAdapterFactory.BuildFromWritePlan(
+                plan,
+                ContentTypeScopeDiscovery.DiscoverInlinedScopes(
+                    writeContentType,
+                    plan.TablePlansInDependencyOrder.Select(table => table.TableModel.JsonScope.Canonical)
+                        .ToHashSet(),
+                    JsonNode.Parse("""{ "type": "object" }""")!
+                )
+            );
+
+            _result = BuildLookup(
+                JsonNode.Parse(
+                    """
+                    {
+                      "parents": [
+                        { "identityField0": "P1", "outer": { "label": "L1" } },
+                        {
+                          "identityField0": "P2",
+                          "outer": { "label": "L2", "inner": { "rows": [{ "identityField0": "R1" }] } }
+                        }
+                      ]
+                    }
+                    """
+                ),
+                _catalog,
+                writeContentType
+            );
+        }
+
+        private (string JsonScope, string Parent, ProfileVisibilityKind Visibility)[] States(
+            string jsonScope
+        ) =>
+            [
+                .. _result
+                    .ClassifiedStoredScopes.Where(state => state.Address.JsonScope == jsonScope)
+                    .Select(state =>
+                        (
+                            state.Address.AncestorCollectionInstances.Single().JsonScope,
+                            state
+                                .Address.AncestorCollectionInstances.Single()
+                                .SemanticIdentityInOrder.Single()
+                                .Value!.GetValue<string>(),
+                            state.Visibility
+                        )
+                    ),
+            ];
+
+        [Test]
+        public void It_catalogs_both_inferred_objects()
+        {
+            _catalog.Select(scope => scope.JsonScope).Should().Contain([OuterScope, InnerScope]);
+        }
+
+        [Test]
+        public void It_emits_one_inner_state_at_each_parent_address()
+        {
+            States(InnerScope)
+                .Should()
+                .BeEquivalentTo([
+                    ("$.parents[*]", "P1", ProfileVisibilityKind.VisibleAbsent),
+                    ("$.parents[*]", "P2", ProfileVisibilityKind.VisiblePresent),
+                ]);
+        }
+
+        [Test]
+        public void It_emits_one_outer_state_for_each_parent()
+        {
+            States(OuterScope)
+                .Should()
+                .BeEquivalentTo([
+                    ("$.parents[*]", "P1", ProfileVisibilityKind.VisiblePresent),
+                    ("$.parents[*]", "P2", ProfileVisibilityKind.VisiblePresent),
+                ]);
+        }
+
+        [Test]
+        public void It_keeps_the_row_attached_to_the_inner_object_of_its_parent()
+        {
+            CollectionRowAddress row = _result
+                .ClassifiedStoredCollectionRows.Single(stored => stored.Address.JsonScope == RowsScope)
+                .Address;
+            row.SemanticIdentityInOrder.Single().Value!.GetValue<string>().Should().Be("R1");
+            row.ParentAddress.JsonScope.Should().Be(InnerScope);
+            row.ParentAddress.AncestorCollectionInstances.Select(ancestor =>
+                    (ancestor.JsonScope, ancestor.SemanticIdentityInOrder.Single().Value!.GetValue<string>())
+                )
+                .Should()
+                .Equal(("$.parents[*]", "P2"));
         }
     }
 }

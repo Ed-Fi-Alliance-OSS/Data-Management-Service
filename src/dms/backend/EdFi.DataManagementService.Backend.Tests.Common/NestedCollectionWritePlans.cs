@@ -39,15 +39,17 @@ public static class NestedCollectionWritePlans
     /// where the nearest table-backed ancestor of <c>$.parents[*].detail.children[*]</c>
     /// is the parents collection at <c>$.parents[*]</c>.
     /// </summary>
+    /// <param name="childrenScope">The children collection's scope, below one or more objects
+    /// inside a parents item, such as <c>$.parents[*].outer.inner.rows[*]</c>.</param>
     public static (
         ResourceWritePlan Plan,
         TableWritePlan ParentsPlan,
         TableWritePlan ChildrenPlan
-    ) BuildRootParentsAndDetailChildrenPlan()
+    ) BuildRootParentsAndDetailChildrenPlan(string childrenScope = DetailChildrenScope)
     {
         var rootPlan = BuildMinimalRootPlan();
         var parentsPlan = BuildParentsCollectionPlan();
-        var childrenPlan = BuildDetailChildrenCollectionPlan();
+        var childrenPlan = BuildDetailChildrenCollectionPlan(childrenScope);
 
         var resourceWritePlan = new ResourceWritePlan(
             new RelationalResourceModel(
@@ -216,7 +218,7 @@ public static class NestedCollectionWritePlans
         );
     }
 
-    public static TableWritePlan BuildDetailChildrenCollectionPlan()
+    public static TableWritePlan BuildDetailChildrenCollectionPlan(string childrenScope = DetailChildrenScope)
     {
         // Layout: [ChildItemId, ParentItemId, Ordinal, IdentityField0, RootDocumentId]. The
         // table's JsonScope places the array under an inlined `detail` property of the parent
@@ -253,7 +255,7 @@ public static class NestedCollectionWritePlans
             Kind: ColumnKind.Scalar,
             ScalarType: new RelationalScalarType(ScalarKind.String, MaxLength: 60),
             IsNullable: false,
-            SourceJsonPath: JsonPathExpressionCompiler.Compile($"{DetailChildrenScope}.identityField0"),
+            SourceJsonPath: JsonPathExpressionCompiler.Compile($"{childrenScope}.identityField0"),
             TargetResource: null
         );
         // The root-scope locator the compiler gives every nested collection table, which reads
@@ -277,7 +279,7 @@ public static class NestedCollectionWritePlans
 
         var tableModel = new DbTableModel(
             Table: new DbTableName(_schema, "ChildrenTable"),
-            JsonScope: JsonPathExpressionCompiler.Compile(DetailChildrenScope),
+            JsonScope: JsonPathExpressionCompiler.Compile(childrenScope),
             Key: new TableKey(
                 "PK_ChildrenTable",
                 [new DbKeyColumn(new DbColumnName("ChildItemId"), ColumnKind.CollectionKey)]
