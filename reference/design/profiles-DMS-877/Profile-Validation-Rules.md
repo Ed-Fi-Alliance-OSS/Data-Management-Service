@@ -120,16 +120,30 @@ Extension Validation.
 ### IncludeAll Mode
 
 IncludeAll profiles keep every data element. Validation ignores the `Property` rules of an
-IncludeAll rule, because they select nothing. It still checks every `Object` and `Collection`
-rule, at any depth and whatever its parent's member selection, because DMS builds a scope for
-each one. It also descends into each known object and collection, so an IncludeOnly or
-ExcludeOnly rule nested beneath an IncludeAll rule follows the rules of its own mode.
+IncludeAll rule, because they select nothing. It descends into each known object and collection,
+so an IncludeOnly or ExcludeOnly rule nested beneath an IncludeAll rule follows the rules of its
+own mode.
 
-- **Rule**: `Object` and `Collection` rules must name a member the resource has, of any kind
-  (see Member Kind)
-- **Severity**: Error
+An `Object` or `Collection` rule that names a member the resource has goes through Member Kind
+in both reads and writes: DMS moves it to the kind of that member, so a differently typed element
+naming a known member is accepted. Reads and writes treat a rule that names a member the resource
+does not have differently:
+
+- **Write**: DMS builds a scope for every `Object` and `Collection` rule of a write content type,
+  at any depth and whatever its parent's member selection, and each scope must resolve in the
+  resource schema. Such a rule under an IncludeAll rule rejects the profile.
+- **Read**: An IncludeAll rule keeps every member, so such a rule directly under a read IncludeAll
+  rule, at the root or nested, selects nothing. DMS drops it when the profile loads, before
+  validation, however many rules repeat the name, and the profile loads. Any unknown member under
+  a read IncludeOnly or ExcludeOnly rule is still an error.
+
+- **Rule**: `Object` and `Collection` rules must name a member the resource has (see Member
+  Kind), except directly under a read IncludeAll rule, where a rule naming no member is dropped
+- **Severity**: Error, or none for a rule dropped under a read IncludeAll rule
 - **Example**: `<WriteContentType memberSelection="IncludeAll">` containing
-  `<Collection name="NoSuchCollection" memberSelection="IncludeAll"/>` rejects the profile
+  `<Collection name="NoSuchCollection" memberSelection="IncludeAll"/>` rejects the profile;
+  the same rule in a `<ReadContentType memberSelection="IncludeAll">` is dropped, and the profile
+  loads
 
 ## General Validation Rules
 

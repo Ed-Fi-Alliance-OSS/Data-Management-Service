@@ -509,4 +509,131 @@ public class Given_Profile_Rules_That_Name_Members_By_Kind
 
         result.Failures.Should().BeEmpty();
     }
+
+    private ContentTypeDefinition CanonicalizeRead(
+        ContentTypeDefinition read,
+        bool keepDisplacedRules = false
+    ) =>
+        ProfileMemberKindCanonicalizer
+            .Canonicalize(
+                new ProfileDefinition("Repro", [new ResourceProfile("School", null, read, null)]),
+                _effectiveApiSchemaProvider,
+                keepDisplacedRules
+            )
+            .Resources[0]
+            .ReadContentType!;
+
+    private static ContentTypeDefinition WithAbsentRules(MemberSelection memberSelection) =>
+        Content(
+            memberSelection,
+            objects:
+            [
+                Object("NoSuchObject", MemberSelection.ExcludeOnly, [new PropertyRule("NoSuchProperty")]),
+                Object("NoSuchObject"),
+                Object("contentStandard", collections: [Collection("NoSuchCollection")]),
+            ],
+            collections:
+            [
+                Collection("NoSuchCollection"),
+                Collection("NoSuchCollection"),
+                Collection(
+                    "addresses",
+                    objects: [Object("NoSuchObject"), Object("NoSuchObject")],
+                    collections: [Collection("periods"), Collection("NoSuchCollection")]
+                ),
+            ],
+            extensions:
+            [
+                new ExtensionRule(
+                    "Sample",
+                    MemberSelection.IncludeAll,
+                    null,
+                    null,
+                    [Object("NoSuchObject")],
+                    [Collection("pets"), Collection("NoSuchCollection")]
+                ),
+            ]
+        );
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void It_drops_rules_naming_absent_members_under_read_IncludeAll_rules(bool keepDisplacedRules)
+    {
+        var result = CanonicalizeRead(WithAbsentRules(MemberSelection.IncludeAll), keepDisplacedRules);
+
+        ObjectRule contentStandard = result.Objects.Should().ContainSingle().Subject;
+        contentStandard.Name.Should().Be("contentStandard");
+        contentStandard.Collections.Should().BeEmpty();
+        CollectionRule addresses = result.Collections.Should().ContainSingle().Subject;
+        addresses.Name.Should().Be("addresses");
+        addresses.NestedObjects.Should().BeEmpty();
+        addresses.NestedCollections!.Select(c => c.Name).Should().Equal("periods");
+        ExtensionRule sample = result.Extensions.Should().ContainSingle().Subject;
+        sample.Objects.Should().BeEmpty();
+        sample.Collections!.Select(c => c.Name).Should().Equal("pets");
+    }
+
+    [Test]
+    public void It_keeps_rules_naming_absent_members_in_a_write_IncludeAll_rule()
+    {
+        var result = Canonicalize(WithAbsentRules(MemberSelection.IncludeAll));
+
+        result.Objects.Select(o => o.Name).Should().Equal("NoSuchObject", "NoSuchObject", "contentStandard");
+        result
+            .Collections.Select(c => c.Name)
+            .Should()
+            .Equal("NoSuchCollection", "NoSuchCollection", "addresses");
+        result.Collections[2].NestedObjects!.Should().HaveCount(2);
+    }
+
+    [TestCase(MemberSelection.ExcludeOnly)]
+    [TestCase(MemberSelection.IncludeOnly)]
+    public void It_keeps_rules_naming_absent_members_of_a_read_rule_that_selects_members(
+        MemberSelection memberSelection
+    )
+    {
+        var result = CanonicalizeRead(
+            Content(
+                MemberSelection.IncludeAll,
+                collections:
+                [
+                    Collection(
+                        "addresses",
+                        memberSelection,
+                        objects: [Object("NoSuchObject")],
+                        collections: [Collection("NoSuchCollection")]
+                    ),
+                ]
+            )
+        );
+        var root = CanonicalizeRead(
+            Content(
+                memberSelection,
+                objects: [Object("NoSuchObject")],
+                collections: [Collection("NoSuchCollection")]
+            )
+        );
+
+        CollectionRule addresses = result.Collections.Should().ContainSingle().Subject;
+        addresses.NestedObjects!.Should().ContainSingle(o => o.Name == "NoSuchObject");
+        addresses.NestedCollections!.Should().ContainSingle(c => c.Name == "NoSuchCollection");
+        root.Objects.Should().ContainSingle(o => o.Name == "NoSuchObject");
+        root.Collections.Should().ContainSingle(c => c.Name == "NoSuchCollection");
+    }
+
+    [Test]
+    public void It_still_moves_rules_naming_members_of_another_kind_under_a_read_IncludeAll_rule()
+    {
+        var result = CanonicalizeRead(
+            Content(
+                MemberSelection.IncludeAll,
+                objects: [Object("gradeLevels")],
+                collections: [Collection("webSite")]
+            )
+        );
+
+        result.Objects.Should().BeEmpty();
+        result.Collections.Should().ContainSingle(c => c.Name == "gradeLevels");
+        result.Properties.Should().ContainSingle(p => p.Name == "webSite");
+    }
 }

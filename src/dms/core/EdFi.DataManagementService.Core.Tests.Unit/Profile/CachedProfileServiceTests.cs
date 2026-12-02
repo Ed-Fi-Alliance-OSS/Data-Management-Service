@@ -3094,4 +3094,169 @@ public class CachedProfileServiceTests
             address["nameOfCounty"]!.GetValue<string>().Should().Be("Travis");
         }
     }
+
+    /// <summary>
+    /// A read IncludeAll rule keeps every member, so the catalog drops its Object and Collection
+    /// rules that name members the resource lacks, even repeated ones, and the profile loads and
+    /// reads every member. A write compiles a scope for each such rule, so the same rules reject a
+    /// writable profile, and a read rule that selects members still rejects an unknown member.
+    /// </summary>
+    [TestFixture]
+    public class Given_IncludeAll_Profiles_Naming_Members_The_Resource_Lacks : CachedProfileServiceTests
+    {
+        private const string UnknownRules = """
+            <Object name="NoSuchObject" memberSelection="ExcludeOnly">
+                <Property name="NoSuchProperty"/>
+            </Object>
+            <Object name="NoSuchObject" memberSelection="IncludeAll"/>
+            <Collection name="NoSuchCollection" memberSelection="IncludeAll"/>
+            <Collection name="NoSuchCollection" memberSelection="IncludeAll"/>
+            <Collection name="addresses" memberSelection="IncludeAll">
+                <Object name="NoSuchNestedObject" memberSelection="IncludeAll"/>
+                <Object name="NoSuchNestedObject" memberSelection="IncludeAll"/>
+                <Collection name="NoSuchNestedCollection" memberSelection="IncludeAll"/>
+                <Collection name="NoSuchNestedCollection" memberSelection="IncludeAll"/>
+            </Collection>
+            """;
+
+        private const string UnknownMemberOfExcludeOnlyCollection = """
+            <Object name="NoSuchObject" memberSelection="IncludeAll"/>
+            <Collection name="addresses" memberSelection="ExcludeOnly">
+                <Property name="NoSuchProperty"/>
+            </Collection>
+            """;
+
+        private const string Document = """
+            { "schoolId": 1, "nameOfInstitution": "Alpha", "addresses": [ { "city": "Austin" } ] }
+            """;
+
+        private CachedProfileService _service = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            var apiSchemaDocuments = CreateMinimalApiSchemaDocuments();
+            var resourceNode = (JsonObject)
+                apiSchemaDocuments
+                    .GetCoreProjectSchema()
+                    .FindResourceSchemaNodeByResourceName(new("School"))!;
+            resourceNode["jsonSchemaForInsert"] = JsonNode.Parse(
+                """
+                { "type": "object", "properties": {
+                    "schoolId": { "type": "integer" },
+                    "nameOfInstitution": { "type": "string" },
+                    "addresses": { "type": "array", "items": { "type": "object", "properties": {
+                        "city": { "type": "string" } } } } } }
+                """
+            );
+            var schemaProvider = A.Fake<IEffectiveApiSchemaProvider>();
+            A.CallTo(() => schemaProvider.Documents).Returns(apiSchemaDocuments);
+
+            CmsProfileResponse[] catalog =
+            [
+                new(
+                    1,
+                    "ReadableUnknownRules",
+                    ProfileXml("ReadableUnknownRules", "ReadContentType", UnknownRules)
+                ),
+                new(
+                    2,
+                    "WritableUnknownRules",
+                    ProfileXml("WritableUnknownRules", "WriteContentType", UnknownRules)
+                ),
+                new(
+                    3,
+                    "ReadableExcludeOnlyUnknown",
+                    ProfileXml(
+                        "ReadableExcludeOnlyUnknown",
+                        "ReadContentType",
+                        UnknownMemberOfExcludeOnlyCollection
+                    )
+                ),
+            ];
+            var cmsProvider = A.Fake<IProfileCmsProvider>();
+            A.CallTo(() => cmsProvider.GetApplicationProfileInfoAsync(A<long>._, A<string?>._))
+                .Returns(new ApplicationProfileInfo(1, []));
+            A.CallTo(() => cmsProvider.GetProfilesAsync(A<string?>._))
+                .Returns(Task.FromResult<IReadOnlyList<CmsProfileResponse>>(catalog));
+            foreach (CmsProfileResponse profile in catalog)
+            {
+                A.CallTo(() => cmsProvider.GetProfileAsync(profile.Id, A<string?>._))
+                    .Returns(Task.FromResult<CmsProfileResponse?>(profile));
+            }
+
+            _service = CreateService(
+                cmsProvider,
+                profileDataValidator: new ProfileDataValidator(NullLogger<ProfileDataValidator>.Instance),
+                effectiveApiSchemaProvider: schemaProvider
+            );
+        }
+
+        private static string ProfileXml(string profileName, string contentType, string rules) =>
+            $"""
+                <Profile name="{profileName}">
+                    <Resource name="School">
+                        <{contentType} memberSelection="IncludeAll">
+                            {rules}
+                        </{contentType}>
+                    </Resource>
+                </Profile>
+                """;
+
+        private Task<ProfileResolutionResult> Request(RequestMethod method, string profileName) =>
+            _service.ResolveProfileAsync(
+                new ParsedProfileHeader(
+                    "School",
+                    profileName,
+                    method == RequestMethod.GET ? ProfileUsageType.Readable : ProfileUsageType.Writable
+                ),
+                method,
+                "School",
+                applicationId: 1,
+                tenantId: null
+            );
+
+        [Test]
+        public async Task It_selects_the_readable_profile_and_reads_every_member()
+        {
+            ProfileResolutionResult result = await Request(RequestMethod.GET, "ReadableUnknownRules");
+
+            result.IsSuccess.Should().BeTrue();
+            result.ProfileContext!.ProfileName.Should().Be("ReadableUnknownRules");
+            ContentTypeDefinition read = result.ProfileContext.ResourceProfile.ReadContentType!;
+            read.Objects.Should().BeEmpty();
+            CollectionRule addresses = read.Collections.Should().ContainSingle().Subject;
+            addresses.Name.Should().Be("addresses");
+            addresses.NestedObjects.Should().BeNullOrEmpty();
+            addresses.NestedCollections.Should().BeNullOrEmpty();
+            JsonNode body = new ReadableProfileProjector().Project(
+                JsonNode.Parse(Document)!,
+                read,
+                new HashSet<string> { "schoolId" }
+            );
+            JsonNode.DeepEquals(body, JsonNode.Parse(Document)).Should().BeTrue(body.ToJsonString());
+        }
+
+        [Test]
+        public async Task It_rejects_the_writable_profile()
+        {
+            ProfileResolutionResult result = await Request(RequestMethod.POST, "WritableUnknownRules");
+
+            result.IsSuccess.Should().BeFalse();
+            result.Error!.StatusCode.Should().Be(406);
+            result.Error.ErrorType.Should().Be("urn:ed-fi:api:profile:invalid-profile-usage");
+            (await _service.GetProfileDefinitionAsync("WritableUnknownRules", null)).Should().BeNull();
+        }
+
+        [Test]
+        public async Task It_rejects_an_unknown_member_of_a_read_ExcludeOnly_collection()
+        {
+            ProfileResolutionResult result = await Request(RequestMethod.GET, "ReadableExcludeOnlyUnknown");
+
+            result.IsSuccess.Should().BeFalse();
+            result.Error!.StatusCode.Should().Be(406);
+            result.Error.ErrorType.Should().Be("urn:ed-fi:api:profile:invalid-profile-usage");
+            (await _service.GetProfileDefinitionAsync("ReadableExcludeOnlyUnknown", null)).Should().BeNull();
+        }
+    }
 }
