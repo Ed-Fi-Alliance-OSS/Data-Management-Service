@@ -306,6 +306,50 @@ public class Given_The_Descriptor_Target_Probe_Command(SqlDialect dialect)
     }
 
     [Test]
+    public async Task It_declares_the_uri_at_the_descriptor_probe_width_for_short_and_long_uris()
+    {
+        var longUri = "uri://ed-fi.org/ProgramTypeDescriptor#" + new string('x', 3000);
+        var commandExecutor = new InMemoryRelationalCommandExecutor(
+            [new InMemoryRelationalCommandExecution([InMemoryRelationalResultSet.Create()])],
+            dialect
+        );
+        await RelationalWriteTargetLookupSupport.ResolveDescriptorForPostAsync(
+            commandExecutor,
+            NaturalKeyLookupTestMappingSets.Ds52(dialect),
+            NaturalKeyLookupTestMappingSets.ProgramTypeDescriptor,
+            longUri,
+            new DocumentUuid(Guid.NewGuid())
+        );
+        var shortParameter = _command.Parameters.Single();
+        var longParameter = commandExecutor.Commands.Single().Parameters.Single();
+
+        foreach (var parameter in new[] { shortParameter, longParameter })
+        {
+            if (dialect == SqlDialect.Mssql)
+            {
+                MssqlParameterDeclarationTestSupport
+                    .Declaration(parameter)
+                    .Should()
+                    .Be(
+                        (
+                            SqlDbType.NVarChar,
+                            NaturalKeyLookupLimits.MaxMssqlDescriptorUriProbeLength,
+                            (byte)0,
+                            (byte)0
+                        )
+                    );
+            }
+            else
+            {
+                MssqlParameterDeclarationTestSupport
+                    .DescribeNpgsql(parameter)
+                    .Should()
+                    .Be(MssqlParameterDeclarationTestSupport.DescribeNpgsql(parameter, configure: false));
+            }
+        }
+    }
+
+    [Test]
     public void It_returns_the_owning_document_rather_than_the_descriptor_key()
     {
         _result
