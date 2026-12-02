@@ -100,14 +100,11 @@ public class AssignedProfileGuardMiddlewareTests
         await new AssignedProfileGuardMiddleware(
             profileService,
             NullLogger<AssignedProfileGuardMiddleware>.Instance
-        ).Execute(
-            requestInfo,
-            () =>
-            {
-                nextCalled = true;
-                return Task.CompletedTask;
-            }
-        );
+        ).Execute(requestInfo, () =>
+        {
+            nextCalled = true;
+            return Task.CompletedTask;
+        });
 
         return (requestInfo, nextCalled);
     }

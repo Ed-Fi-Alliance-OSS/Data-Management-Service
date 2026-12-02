@@ -1957,9 +1957,8 @@ public class ProfileStepDefinitions(
             // Extract resource name from URL (e.g., "data/ed-fi/schools" -> "school")
             string resourceName = ExtractResourceNameFromUrl(url);
 
-            string? matchingProfile = Array.Find(
-                profiles,
-                profile => ProfileCoversResource(profile, resourceName)
+            string? matchingProfile = Array.Find(profiles, profile =>
+                ProfileCoversResource(profile, resourceName)
             );
 
             if (!string.IsNullOrWhiteSpace(matchingProfile))

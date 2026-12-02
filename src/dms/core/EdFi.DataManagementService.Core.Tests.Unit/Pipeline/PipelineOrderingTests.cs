@@ -664,11 +664,6 @@ public class PipelineOrderingTests
     }
 
     /// <summary>
-    /// The query-validation step is the only instrumented type with two construction sites, and the
-    /// Change Query one must stay uncounted: those endpoints do not page by cursor at all, so a
-    /// /deletes?limit=abc fault is not a collection read.
-    /// </summary>
-    /// <summary>
     /// The resource pipelines that resolve no profile refuse a client with a rejected profile
     /// assigned (DMS-1703). The guard sits where the other resource pipelines resolve the profile,
     /// and every resource pipeline runs exactly one of the two.
@@ -723,6 +718,11 @@ public class PipelineOrderingTests
         }
     }
 
+    /// <summary>
+    /// The query-validation step is the only instrumented type with two construction sites, and the
+    /// Change Query one must stay uncounted: those endpoints do not page by cursor at all, so a
+    /// /deletes?limit=abc fault is not a collection read.
+    /// </summary>
     [TestFixture]
     [Parallelizable]
     public class Given_The_Shared_Query_Validation_Step : PipelineOrderingTests
@@ -1758,9 +1758,8 @@ public class PipelineOrderingTests
                 .Single(step => step is CoreExceptionLoggingMiddleware);
 
             RequestInfo requestInfo = No.RequestInfo("circuit-break-duration-wiring-trace-id");
-            await exceptionMiddleware.Execute(
-                requestInfo,
-                () => throw new BrokenCircuitException("circuit is open")
+            await exceptionMiddleware.Execute(requestInfo, () =>
+                throw new BrokenCircuitException("circuit is open")
             );
 
             requestInfo.FrontendResponse.StatusCode.Should().Be(503);
@@ -2151,10 +2150,7 @@ public class PipelineOrderingTests
             await BodyPipeline(validator).Run(request);
             request.FrontendResponse.StatusCode.Should().Be(400);
             // schoolId would have been coerced to a number if coercion had executed.
-            request.ParsedBody["schoolId"]!
-                .GetValue<string>()
-                .Should()
-                .Be("123");
+            request.ParsedBody["schoolId"]!.GetValue<string>().Should().Be("123");
             A.CallTo(() => validator.Validate(A<RequestInfo>._)).MustNotHaveHappened();
         }
 
