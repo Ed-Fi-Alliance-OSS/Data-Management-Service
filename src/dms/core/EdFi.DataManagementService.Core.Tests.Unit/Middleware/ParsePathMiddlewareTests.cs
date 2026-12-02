@@ -434,11 +434,14 @@ public class ParsePathMiddlewareTests
             var reachedNext = false;
 
             await Middleware()
-                .Execute(requestInfo, () =>
-                {
-                    reachedNext = true;
-                    return Task.CompletedTask;
-                });
+                .Execute(
+                    requestInfo,
+                    () =>
+                    {
+                        reachedNext = true;
+                        return Task.CompletedTask;
+                    }
+                );
 
             requestInfo.PathComponents.Operation.Should().BeOfType<ResourcePathOperation.Partitions>();
             requestInfo.PathComponents.EndpointName.Value.Should().Be("endpointName");

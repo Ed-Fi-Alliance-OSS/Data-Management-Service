@@ -210,7 +210,7 @@ internal class CachedProfileService(
         if (cachedProfiles.IsEmpty)
         {
             // No profiles assigned - if header was provided, validate the profile exists
-            if (parsedHeader != null)
+            if (parsedHeader is not null)
             {
                 // An app without profile assignments can still use a valid explicit profile.
                 // Passing null skips assignment enforcement while preserving normal profile
@@ -229,7 +229,7 @@ internal class CachedProfileService(
         }
 
         // Profiles are assigned to this application
-        if (parsedHeader != null)
+        if (parsedHeader is not null)
         {
             // Explicit profile header provided - validate and resolve
             return ValidateExplicitProfile(parsedHeader, method, resourceName, cachedProfiles, profileStore);
@@ -457,7 +457,7 @@ internal class CachedProfileService(
 
         // Validate usage type matches HTTP method
         ProfileResolutionResult? usageValidation = ValidateUsageType(parsedHeader.UsageType, method);
-        if (usageValidation != null)
+        if (usageValidation is not null)
         {
             return usageValidation;
         }
@@ -467,7 +467,7 @@ internal class CachedProfileService(
             r.ResourceName.Equals(resourceName, StringComparison.OrdinalIgnoreCase)
         );
 
-        if (resourceProfile == null)
+        if (resourceProfile is null)
         {
             if (enforceAssignment)
             {
@@ -494,7 +494,7 @@ internal class CachedProfileService(
             method,
             parsedHeader.ProfileName
         );
-        if (contentTypeValidation != null)
+        if (contentTypeValidation is not null)
         {
             return contentTypeValidation;
         }

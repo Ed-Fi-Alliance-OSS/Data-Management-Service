@@ -1151,17 +1151,19 @@ response (see 8.2) rather than throwing an unhandled exception.
 
 A profile whose definition fails to parse, or fails validation against the API
 schema (see Profile-Validation-Rules.md), is rejected when DMS loads the
-profile catalog. As in the ODS/API, DMS logs the errors and keeps the profile
-out of discovery, OpenAPI and profile selection, but remembers that it exists.
+profile catalog. DMS logs a parse failure as a warning and schema validation
+errors as errors. As in the ODS/API, it keeps a rejected profile out of
+discovery, OpenAPI and profile selection, but remembers that it exists.
 Rejected and unknown profiles are then answered differently:
 
 - A request that names a rejected profile in its `Accept` or `Content-Type`
   header answers 406 for every method, saying the profile is configured but
-  invalid. Header names match case-insensitively, and a rejected name is checked
-  first, as in the ODS/API: when CMS holds a loaded profile and a rejected one
-  whose names differ only in case, a header naming either spelling answers the
-  rejected 406. A name the catalog does not list answers 406 for GET and 415 for
-  POST/PUT, saying the profile is not supported by this host.
+  invalid. Profile names in headers match case-insensitively, and a rejected
+  name is checked first, as in the ODS/API: when CMS holds a loaded profile and
+  a rejected one whose names differ only in case, a header naming either
+  spelling answers the rejected 406. A name the catalog does not list answers
+  406 for GET and 415 for POST/PUT, saying the profile is not supported by this
+  host.
 - Every resource request from a client that has a rejected profile assigned
   answers 406, whatever the resource, method or profile header, saying the
   assigned profile is configured but invalid. This takes precedence over

@@ -92,10 +92,12 @@ Extension Validation.
 #### Extension Validation
 
 - **Rule**: An extension rule whose name is not an extension of the resource is an error when it
-  is not IncludeAll. An IncludeAll extension rule that names no extension logs a warning and is
-  dropped, so the profile still loads. Inside an extension that exists, members follow the
-  property, object and collection rules above.
-- **Severity**: Error, or Warning for an IncludeAll rule naming a missing extension
+  is not IncludeAll, or when its parent is IncludeOnly. An IncludeAll extension rule that names no
+  extension under an ExcludeOnly or IncludeAll parent logs a warning and is dropped, so the
+  profile still loads. Inside an extension that exists, members follow the property, object and
+  collection rules above.
+- **Severity**: Error, or Warning for an IncludeAll rule naming a missing extension under an
+  ExcludeOnly or IncludeAll parent
 - **Example**: `<Extension name="Missing" memberSelection="IncludeAll"/>` logs a warning;
   `<Property name="nonExistentField"/>` inside an existing extension's ExcludeOnly rule rejects
   the profile
@@ -173,8 +175,11 @@ ExcludeOnly rule nested beneath an IncludeAll rule follows the rules of its own 
 
 ### Logging
 
-- Errors are logged at Error level with detailed failure information
-- Warnings are logged at Warning level with detailed failure information
+- A definition that fails to parse as XML is logged at Warning level, and the profile is rejected
+- API-schema validation errors are logged at Error level with detailed failure information, and
+  the profile is rejected
+- Validation warnings are logged at Warning level with detailed failure information, and the
+  profile loads
 - Successful validations are logged at Debug level with summary statistics
 
 ## Examples

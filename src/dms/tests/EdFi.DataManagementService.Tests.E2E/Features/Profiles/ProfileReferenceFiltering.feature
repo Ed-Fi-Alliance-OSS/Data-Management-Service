@@ -188,7 +188,7 @@ Feature: Profile Reference Filtering
                   """
 
         @e2e-ci-shard-3
-        Scenario: 03 IncludeOnly reference write profile is currently unsupported on write
+        Scenario: 03 IncludeOnly reference write profile is refused on write because an assigned profile failed to load
             Given the claimSet "E2E-NoFurtherAuthRequiredClaimSet" is authorized with profile "Test-Profile-Resource-References-IncludeOnly" and namespacePrefixes "uri://ed-fi.org"
             When a PUT request is made to "/ed-fi/schools/{id}" with profile "Test-Profile-Resource-References-IncludeOnly" for resource "School" with body
                   """
