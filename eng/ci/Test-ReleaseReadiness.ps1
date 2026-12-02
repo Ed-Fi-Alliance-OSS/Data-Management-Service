@@ -1,0 +1,118 @@
+# SPDX-License-Identifier: Apache-2.0
+# Licensed to the Ed-Fi Alliance under one or more agreements.
+# The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
+# See the LICENSE and NOTICES files in the project root for more information.
+
+#Requires -Version 7
+
+<#
+    .SYNOPSIS
+        Checks that a pre-release is ready to be flipped to a full release.
+    .DESCRIPTION
+        Publishing GitHub Release vX.Y.Z as a pre-release creates the tag and starts the builder
+        runs. Before a human flips it to a full release, which promotes the packages and images,
+        this script checks, from the release manifest:
+
+        Builder: the latest run of each builder workflow for the tag concluded success.
+        Image:   the pre-release images dms-pre-X.Y.Z, dms-pre-X.Y, cs-pre-X.Y.Z and cs-pre-X.Y
+                 resolve, and each X.Y digest equals its X.Y.Z digest.
+        Asset:   every release asset the manifest lists is attached to the GitHub Release. An
+                 attached asset the manifest does not list is a warning row, not a failure.
+        Feed:    every package is in the feed's Local view at its expected version.
+        Hold:    informational. A package whose publication is held under RepositoryVariables is
+                 not expected on the feed or the release, and its Hold row says which variables
+                 release it.
+
+        The script prints one row per check, appends a markdown checklist to GITHUB_STEP_SUMMARY
+        when that is set, and exits 1 when any row failed. It reads release facts, such as the
+        version each contract declares, from SourceRoot, the tag's own source tree. The checks run
+        from the checkout the script is in, which is normally main.
+    .PARAMETER Tag
+        The release tag, for example v8.1.0.
+    .PARAMETER SourceRoot
+        The root of the source tree at the tag.
+    .PARAMETER Repository
+        The GitHub repository that owns the release.
+    .PARAMETER ServiceIndexUrl
+        The feed's NuGet v3 service index. The feed is read anonymously.
+    .PARAMETER DmsImage
+        The DMS image repository.
+    .PARAMETER RepositoryVariables
+        Repository variable names and values. A package whose publication hold lists a variable
+        that is not exactly 'true' here is held.
+    .PARAMETER InvokeGitHubApi
+        Seam for tests: param($Path) returns the parsed GitHub REST response.
+    .PARAMETER InspectImage
+        Seam for tests: param($Reference) returns an image's top-level digest or $null.
+    .PARAMETER TestPackageInView
+        Seam for tests: param($PackageName, $Version) returns whether the Local view has the version.
+    .PARAMETER GetPackageVersion
+        Seam for tests: param($Package, $ReleaseVersion) returns the package's expected version.
+#>
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)]
+    [string]
+    $Tag,
+
+    [Parameter(Mandatory)]
+    [string]
+    $SourceRoot,
+
+    [string]
+    $Repository = 'Ed-Fi-Alliance-OSS/Data-Management-Service',
+
+    [string]
+    $ServiceIndexUrl = 'https://pkgs.dev.azure.com/ed-fi-alliance/Ed-Fi-Alliance-OSS/_packaging/EdFi/nuget/v3/index.json',
+
+    [string]
+    $DmsImage = 'edfialliance/ed-fi-api',
+
+    [hashtable]
+    $RepositoryVariables = @{},
+
+    [scriptblock]
+    $InvokeGitHubApi,
+
+    [scriptblock]
+    $InspectImage,
+
+    [scriptblock]
+    $TestPackageInView,
+
+    [scriptblock]
+    $GetPackageVersion
+)
+
+Set-StrictMode -Version Latest
+$ErrorActionPreference = 'Stop'
+
+# No -Force, for the reason package-helpers.psm1 gives.
+Import-Module (Join-Path $PSScriptRoot 'release-classification.psm1')
+Import-Module (Join-Path $PSScriptRoot 'release-readiness.psm1')
+
+Assert-ReleaseRef -ReleaseRef $Tag -Prefix v
+
+# Only the seams the caller supplied are passed, so each default stays the real call.
+$seams = @{}
+foreach ($name in 'InvokeGitHubApi', 'InspectImage', 'TestPackageInView', 'GetPackageVersion') {
+    if ($PSBoundParameters.ContainsKey($name)) { $seams[$name] = $PSBoundParameters[$name] }
+}
+
+$rows = @(Invoke-ReleaseReadiness -Tag $Tag -SourceRoot $SourceRoot -Repository $Repository `
+        -ServiceIndexUrl $ServiceIndexUrl -DmsImage $DmsImage -RepositoryVariables $RepositoryVariables @seams)
+
+$rows | Format-Table Category, Item, Expected, Actual, Passed -AutoSize -Wrap | Out-String -Width 250 | Write-Output
+
+if (-not [string]::IsNullOrWhiteSpace($env:GITHUB_STEP_SUMMARY)) {
+    ConvertTo-ReadinessChecklist -Row $rows -Tag $Tag | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding utf8
+}
+
+$failed = @($rows | Where-Object { -not $_.Passed })
+if ($failed.Count -gt 0) {
+    Write-Output "$($failed.Count) of $($rows.Count) readiness checks failed."
+    exit 1
+}
+
+Write-Output "All $($rows.Count) readiness checks passed."
+exit 0

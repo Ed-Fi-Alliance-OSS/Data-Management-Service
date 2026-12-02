@@ -1,0 +1,97 @@
+# SPDX-License-Identifier: Apache-2.0
+# Licensed to the Ed-Fi Alliance under one or more agreements.
+# The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
+# See the LICENSE and NOTICES files in the project root for more information.
+
+name: Verify Release Readiness
+
+# Run this between the two stages of a release: after the pre-release GitHub Release has started
+# the builders, and before it is flipped to a full release. It checks the builders, the
+# pre-release images, the release assets and the feed, and posts to Slack only when all of them
+# are ready.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'The release tag to check, for example v8.1.0'
+        required: true
+        type: string
+
+# Read-only, with no environment: nothing here can publish, and no publishing credential is read.
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  verify:
+    name: Verify release readiness
+    runs-on: ubuntu-latest
+    steps:
+      # The tooling comes from the ref this run was dispatched on, normally main.
+      - name: Checkout the repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The tag is typed by hand, and git allows shell metacharacters in tag names, so it is passed
+      # through env as data and must be a version before anything else uses it.
+      - name: Validate the release tag
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          Import-Module ./eng/ci/release-classification.psm1
+          Assert-ReleaseRef -ReleaseRef $env:RELEASE_TAG -Prefix v
+
+      # The release facts, such as the version each contract declares, are read from the tag's own
+      # tree, which is kept apart from the tooling above.
+      - name: Checkout the release tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          path: release-source
+          persist-credentials: false
+
+      # The feed check compares versions through NuGet's own parsers, which package-helpers.psm1
+      # loads from the installed .NET SDK. This pins the same SDK every release job uses.
+      - name: Setup dotnet
+        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Check release readiness
+        shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          REPOSITORY: ${{ github.repository }}
+          DMS_IMAGE: ${{ vars.IMAGE_NAME }}
+          MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED: ${{ vars.MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED }}
+          TEMPLATE_ATTESTATION_SIGNING_ENABLED: ${{ vars.TEMPLATE_ATTESTATION_SIGNING_ENABLED }}
+        run: |
+          # A hold is released only by the variables the manifest names, so they are passed as read.
+          $parameters = @{
+            Tag                 = $env:RELEASE_TAG
+            SourceRoot          = 'release-source'
+            Repository          = $env:REPOSITORY
+            RepositoryVariables = @{
+              MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED = $env:MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED
+              TEMPLATE_ATTESTATION_SIGNING_ENABLED  = $env:TEMPLATE_ATTESTATION_SIGNING_ENABLED
+            }
+          }
+          # Without the variable, the script checks its own default image.
+          if (-not [string]::IsNullOrWhiteSpace($env:DMS_IMAGE)) {
+            $parameters.DmsImage = $env:DMS_IMAGE
+          }
+          ./eng/ci/Test-ReleaseReadiness.ps1 @parameters
+
+      - name: Announce readiness on Slack
+        if: success() && github.repository_owner == 'Ed-Fi-Alliance-OSS'
+        uses: slackapi/slack-github-action@485a9d42d3a73031f12ec201c457e2162c45d02d # v2.0.0
+        with:
+          payload: |
+            {
+              "text": ":white_check_mark: READY TO PROMOTE ${{ inputs.tag }} - ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            }
+          webhook: ${{ secrets.SLACK_WEBHOOK_URL }}
+          webhook-type: incoming-webhook
