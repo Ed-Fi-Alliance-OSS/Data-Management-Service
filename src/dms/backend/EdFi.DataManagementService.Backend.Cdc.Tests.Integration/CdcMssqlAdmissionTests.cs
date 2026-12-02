@@ -28,6 +28,7 @@ public sealed class Given_SqlServer_Native_Cache_Without_A_Qualified_Worker
         await using var fixture = await CdcProviderAdmissionFixture.StartAsync(
             CdcProvider.SqlServer,
             token,
+            composeKafka: true,
             offlineKafka: true
         );
         var request = fixture.Request;
@@ -724,18 +725,15 @@ public sealed class Given_SqlServer_Controller_Admission
         var source = _fixture.CreateManagedSource(database);
         bool created = false;
         bool interrupted = false;
-        var wrapper = new CreationBoundary(
-            source,
-            () =>
+        var wrapper = new CreationBoundary(source, () =>
+        {
+            created = true;
+            if (fault == "lost-create-result")
             {
-                created = true;
-                if (fault == "lost-create-result")
-                {
-                    interrupted = true;
-                    throw new IOException("lost CREATE result");
-                }
+                interrupted = true;
+                throw new IOException("lost CREATE result");
             }
-        );
+        });
         _fixture.Hooks.OnBoundary = e =>
         {
             if (
@@ -1155,18 +1153,15 @@ public sealed class Given_SqlServer_Controller_Admission
     {
         await _fixture.RegisterAsync(Token);
         int unavailable = 0;
-        var kafka = _fixture.Hooks.Decorate<ICdcKafkaAdminAdapter>(
-            _fixture.Kafka,
-            name =>
+        var kafka = _fixture.Hooks.Decorate<ICdcKafkaAdminAdapter>(_fixture.Kafka, name =>
+        {
+            if (name == nameof(ICdcKafkaAdminAdapter.InspectSchemaHistoryAsync))
             {
-                if (name == nameof(ICdcKafkaAdminAdapter.InspectSchemaHistoryAsync))
-                {
-                    unavailable++;
-                    throw new IOException("injected unavailable schema history observation");
-                }
-                return CdcControllerBoundary.Observation;
+                unavailable++;
+                throw new IOException("injected unavailable schema history observation");
             }
-        );
+            return CdcControllerBoundary.Observation;
+        });
         (
             await _fixture
                 .AdmissionWithKafka(kafka)

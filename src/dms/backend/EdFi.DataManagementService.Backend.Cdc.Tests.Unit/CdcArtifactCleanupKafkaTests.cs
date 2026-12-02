@@ -229,6 +229,65 @@ public class Given_CdcArtifactCleanupKafka(CdcProvider provider)
         _filters.Should().BeEmpty();
     }
 
+    [Test]
+    public async Task It_rechecks_progress_topic_metadata_when_configuration_disappears_after_deletion()
+    {
+        _scope = CdcArtifactCleanupTestData.Scope(_scope.Request);
+        string topic = _scope.Artifact(Kind.ProgressTopic).Name;
+        // Both the initial lookup and the first readback still see the topic.
+        A.CallTo(() => _client.GetMetadata(topic, A<TimeSpan>._)).Returns(Metadata(topic)).NumberOfTimes(2);
+        A.CallTo(() =>
+                _client.DescribeConfigsAsync(A<IEnumerable<ConfigResource>>._, A<DescribeConfigsOptions>._)
+            )
+            .WhenArgumentsMatch(_ => _deleted.Contains(topic))
+            .Throws(
+                new DescribeConfigsException([
+                    new()
+                    {
+                        ConfigResource = new() { Type = ResourceType.Topic, Name = topic },
+                        Error = new(ErrorCode.UnknownTopicOrPart),
+                    },
+                ])
+            );
+
+        var result = await Delete(Kind.ProgressTopic);
+
+        result
+            .Should()
+            .BeOfType<CdcTransportResult<CoreCdc.CdcGovernedArtifact>.Observed>()
+            .Which.Value.CleanupState.Should()
+            .Be(CoreCdc.CdcCleanupState.Deleted);
+        _deleted.Should().Equal(topic);
+        A.CallTo(() => _client.GetMetadata(topic, A<TimeSpan>._)).MustHaveHappened(3, Times.Exactly);
+    }
+
+    [Test]
+    public async Task It_reports_only_a_timeout_when_the_deadline_expires_between_readbacks()
+    {
+        var timing = _scope.Request.Timing;
+        var remaining = timing.PollInterval / 2;
+        var clock = new PollDelayClock(timing.PollInterval);
+        _scope = CdcArtifactCleanupTestData.Scope(_scope.Request, clock);
+        string topic = _scope.Artifact(Kind.ProgressTopic).Name;
+        A.CallTo(() => _client.GetMetadata(topic, A<TimeSpan>._)).Returns(Metadata(topic)).NumberOfTimes(2);
+        A.CallTo(() =>
+                _client.DescribeConfigsAsync(A<IEnumerable<ConfigResource>>._, A<DescribeConfigsOptions>._)
+            )
+            .WhenArgumentsMatch(_ => _deleted.Contains(topic))
+            .Invokes(() => clock.Advance(timing.WaitTimeout - remaining))
+            .ThrowsAsync(new KafkaException(new Error(ErrorCode.UnknownTopicOrPart)));
+
+        var cleanup = Delete(Kind.ProgressTopic);
+        (await Task.WhenAny(clock.PollStarted.Task, cleanup)).Should().BeSameAs(clock.PollStarted.Task);
+        clock.Advance(remaining);
+
+        var diagnostic = (await cleanup).Diagnostics.Should().ContainSingle().Subject;
+        diagnostic.Operation.Should().Be(CdcKafkaOperation.TopicAbsenceReadback);
+        diagnostic.Failure.Should().Be(CdcDeploymentFailure.Timeout);
+        diagnostic.KafkaErrorCode.Should().BeNull();
+        A.CallTo(() => _client.GetMetadata(topic, A<TimeSpan>._)).MustHaveHappened(2, Times.Exactly);
+    }
+
     [TestCase(false, false)]
     [TestCase(true, false)]
     [TestCase(false, true)]
@@ -322,6 +381,26 @@ public class Given_CdcArtifactCleanupKafka(CdcProvider provider)
         diagnostic.RetirementStep.Should().Be(CdcRetirementStepKind.PublicTopic);
         diagnostic.Failure.Should().Be(CdcDeploymentFailure.Timeout);
         diagnostic.KafkaErrorCode.Should().Be(code);
+    }
+
+    [Test]
+    public void It_reports_a_pending_retry_without_the_previous_lookup_error()
+    {
+        var call = new CdcKafkaRetirementCall(
+            CdcRetirementStepKind.ProgressTopic,
+            CdcKafkaOperation.TopicAbsenceReadback
+        );
+        call.RecordLookupFailure(
+            CdcKafkaAdminAdapter.ClassifyException(
+                new KafkaException(new Error(ErrorCode.UnknownTopicOrPart))
+            )
+        );
+        var pending = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        call.TrackLookup(pending.Task);
+
+        var diagnostic = call.Diagnostics(new(CdcDeploymentComponent.Kafka, CdcDeploymentFailure.Timeout))
+            .Single();
+        diagnostic.KafkaErrorCode.Should().BeNull();
     }
 
     [TestCase(ErrorCode.TopicAuthorizationFailed, ErrorCode.NoError)]
@@ -625,5 +704,26 @@ public class Given_CdcArtifactCleanupKafka(CdcProvider provider)
         Func<Task> act = () => _adapter.DeleteAsync(_scope, Kind.PublicTopic, cancellation.Token);
         await act.Should().ThrowAsync<OperationCanceledException>();
         _deleted.Should().BeEmpty();
+    }
+
+    private sealed class PollDelayClock(TimeSpan pollInterval) : FakeTimeProvider
+    {
+        public TaskCompletionSource PollStarted { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public override ITimer CreateTimer(
+            TimerCallback callback,
+            object? state,
+            TimeSpan dueTime,
+            TimeSpan period
+        )
+        {
+            var timer = base.CreateTimer(callback, state, dueTime, period);
+            if (dueTime == pollInterval)
+            {
+                PollStarted.TrySetResult();
+            }
+            return timer;
+        }
     }
 }

@@ -67,21 +67,25 @@ public sealed class CdcArtifactCleanupScope
 // Shared with the controller while its outer wait races the in-flight adapter call.
 internal sealed class CdcKafkaRetirementCall(CdcRetirementStepKind step, CdcKafkaOperation operation)
 {
+    private sealed record Lookup(Task? Task, CdcDeploymentDiagnostic? Failure);
+
     private volatile CdcKafkaOperation _operation = operation;
     private volatile CdcDeploymentDiagnostic? _deleteFailure;
     private volatile Task? _deleteTask;
-    private volatile Task? _lookupTask;
-    private volatile CdcDeploymentDiagnostic? _lookupFailure;
+    private volatile Lookup? _lookup;
 
     public void Enter(CdcKafkaOperation next) => _operation = next;
 
     public Task TrackDelete(Task task) => _deleteTask = task;
 
-    public void TrackLookup(Task task) => _lookupTask = task;
+    public void TrackLookup(Task task) => _lookup = new(task, null);
+
+    public void ClearLookup() => _lookup = null;
 
     public void RecordDeleteFailure(CdcDeploymentDiagnostic diagnostic) => _deleteFailure = diagnostic;
 
-    public void RecordLookupFailure(CdcDeploymentDiagnostic diagnostic) => _lookupFailure = diagnostic;
+    public void RecordLookupFailure(CdcDeploymentDiagnostic diagnostic) =>
+        _lookup = new(_lookup?.Task, diagnostic);
 
     public IReadOnlyList<CdcDeploymentDiagnostic> Diagnostics(CdcDeploymentDiagnostic failure)
     {
@@ -92,10 +96,11 @@ internal sealed class CdcKafkaRetirementCall(CdcRetirementStepKind step, CdcKafk
             return [(deletion ?? failure).ForKafkaOperation(active, step, failure.Failure)];
         }
 
+        var lookup = _lookup;
         var primary =
             active is CdcKafkaOperation.TopicLookup or CdcKafkaOperation.TopicAbsenceReadback
             && !failure.SourceErrorCode.HasValue
-                ? BrokerFailure(_lookupFailure, _lookupTask) ?? failure
+                ? BrokerFailure(lookup?.Failure, lookup?.Task) ?? failure
                 : failure;
         var diagnostic = primary.ForKafkaOperation(active, step, failure.Failure);
         if (deletion is null)

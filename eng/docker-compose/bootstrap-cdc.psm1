@@ -53,7 +53,7 @@ function Invoke-BootstrapCdcDockerInspection {
 
 function Get-BootstrapCdcHostProcessCommand {
     if ($IsLinux -or $IsMacOS) {
-        $processListCommand = Get-Command -Name ps -CommandType Application -ErrorAction Stop
+        $processListCommand = Get-Command -Name ps -CommandType Application -TotalCount 1 -ErrorAction Stop
         $commands = @(& $processListCommand -eo args= 2>$null)
         if ($LASTEXITCODE -ne 0) { throw 'CDC host process inspection is unavailable.' }
         return $commands
