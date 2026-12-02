@@ -74,10 +74,20 @@ internal static class SessionRelationalCommandFactory
         ArgumentNullException.ThrowIfNull(command);
 
         var dbCommand = connection.CreateCommand();
-        dbCommand.Transaction = transaction;
-        dbCommand.CommandText = command.CommandText;
 
-        AddParameters(dbCommand, command.Parameters);
+        try
+        {
+            dbCommand.Transaction = transaction;
+            dbCommand.CommandText = command.CommandText;
+
+            // A parameter configurator can refuse its value, for example a string wider than its column.
+            AddParameters(dbCommand, command.Parameters);
+        }
+        catch
+        {
+            dbCommand.Dispose();
+            throw;
+        }
 
         return dbCommand;
     }

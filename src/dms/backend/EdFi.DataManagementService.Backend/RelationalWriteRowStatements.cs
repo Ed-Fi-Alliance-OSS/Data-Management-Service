@@ -4,8 +4,10 @@
 // See the LICENSE and NOTICES files in the project root for more information.
 
 using System.Collections.Immutable;
+using System.Data.Common;
 using EdFi.DataManagementService.Backend.External;
 using EdFi.DataManagementService.Backend.External.Plans;
+using EdFi.DataManagementService.Backend.Plans;
 
 namespace EdFi.DataManagementService.Backend;
 
@@ -71,7 +73,8 @@ internal static class RelationalWriteRowStatements
                         row.Values[bindingIndex],
                         rootDocumentId,
                         collectionItemIdBindings
-                    )
+                    ),
+                    ConfigureFromColumn(tableWritePlan.ColumnBindings[bindingIndex])
                 )
             );
         }
@@ -123,7 +126,8 @@ internal static class RelationalWriteRowStatements
                             row.Values[bindingIndex],
                             rootDocumentId,
                             collectionItemIdBindings
-                        )
+                        ),
+                        ConfigureFromColumn(tableWritePlan.ColumnBindings[bindingIndex])
                     )
                 );
             }
@@ -164,6 +168,15 @@ internal static class RelationalWriteRowStatements
             _ => throw new ArgumentOutOfRangeException(nameof(value), value, null),
         };
     }
+
+    /// <summary>
+    /// Declares the parameter on SQL Server from the column it writes, so a short value, a long value and a
+    /// null all declare the same type and the batch reuses one cached plan. Every column of a compiled write
+    /// plan carries a scalar type; a column without one (only hand-built test plans) is left to provider
+    /// inference.
+    /// </summary>
+    private static Action<DbParameter>? ConfigureFromColumn(WriteColumnBinding binding) =>
+        binding.Column.ScalarType is { } scalarType ? MssqlParameterDeclarations.For(scalarType) : null;
 
     private static string NormalizeParameterName(string parameterName) =>
         parameterName.StartsWith('@') ? parameterName : $"@{parameterName}";
