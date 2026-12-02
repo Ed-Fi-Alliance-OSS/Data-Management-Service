@@ -67,15 +67,21 @@ public sealed class ProfileVisibilityClassifier
     /// The compiled scope descriptors for the resource; determines which scopes exist
     /// and their structural relationships.
     /// </param>
+    /// <param name="resourceIdentityJsonPaths">
+    /// The resource's identity JSON paths. An object listed in an ExcludeOnly rule stays visible
+    /// when it carries resource identity (see <see cref="ProfileTreeNavigator"/>). Null or empty
+    /// means no object carries identity.
+    /// </param>
     public ProfileVisibilityClassifier(
         ContentTypeDefinition writeContentType,
-        IReadOnlyList<CompiledScopeDescriptor> scopeCatalog
+        IReadOnlyList<CompiledScopeDescriptor> scopeCatalog,
+        IReadOnlyList<string>? resourceIdentityJsonPaths = null
     )
     {
         ArgumentNullException.ThrowIfNull(writeContentType);
         ArgumentNullException.ThrowIfNull(scopeCatalog);
 
-        var navigator = new ProfileTreeNavigator(writeContentType);
+        var navigator = new ProfileTreeNavigator(writeContentType, resourceIdentityJsonPaths);
 
         _cache = new Dictionary<string, CachedScopeEntry>(scopeCatalog.Count);
         _scopeKinds = new Dictionary<string, ScopeKind>(scopeCatalog.Count);
@@ -86,7 +92,7 @@ public sealed class ProfileVisibilityClassifier
             _scopeKinds[scope.JsonScope] = scope.ScopeKind;
 
             ProfileTreeNode? node = navigator.Navigate(scope.JsonScope);
-            bool isHidden = node == null;
+            bool isHidden = node is null;
 
             CollectionItemFilter? itemFilter = null;
             if (!isHidden && scope.ScopeKind == ScopeKind.Collection)
@@ -97,7 +103,7 @@ public sealed class ProfileVisibilityClassifier
             _cache[scope.JsonScope] = new CachedScopeEntry(isHidden, node, itemFilter);
 
             // Build parent → child non-collection scope lookup
-            if (scope.ScopeKind == ScopeKind.NonCollection && scope.ImmediateParentJsonScope != null)
+            if (scope.ScopeKind == ScopeKind.NonCollection && scope.ImmediateParentJsonScope is not null)
             {
                 if (
                     !_childNonCollectionScopes.TryGetValue(
@@ -143,7 +149,9 @@ public sealed class ProfileVisibilityClassifier
             return ProfileVisibilityKind.Hidden;
         }
 
-        return scopeData != null ? ProfileVisibilityKind.VisiblePresent : ProfileVisibilityKind.VisibleAbsent;
+        return scopeData is not null
+            ? ProfileVisibilityKind.VisiblePresent
+            : ProfileVisibilityKind.VisibleAbsent;
     }
 
     /// <summary>
@@ -162,7 +170,7 @@ public sealed class ProfileVisibilityClassifier
     {
         CachedScopeEntry entry = _cache[jsonScope];
 
-        if (entry.ItemFilter == null)
+        if (entry.ItemFilter is null)
         {
             return true;
         }
@@ -170,7 +178,7 @@ public sealed class ProfileVisibilityClassifier
         CollectionItemFilter filter = entry.ItemFilter;
         string? itemValue = collectionItem[filter.PropertyName]?.GetValue<string>();
 
-        if (itemValue == null)
+        if (itemValue is null)
         {
             // No value for the filter property
             return filter.FilterMode == FilterMode.ExcludeOnly;
@@ -198,7 +206,8 @@ public sealed class ProfileVisibilityClassifier
     /// Returns the member names explicitly included at the specified scope as
     /// <c>&lt;Collection&gt;</c>, <c>&lt;Object&gt;</c>, or <c>&lt;Extension&gt;</c> rules
     /// (as opposed to scalar <c>&lt;Property&gt;</c> rules, which appear in the
-    /// <see cref="ScopeMemberFilter.ExplicitNames"/> set). Empty when the scope is hidden.
+    /// <see cref="ScopeMemberFilter.ExplicitNames"/> set). Empty when the scope is hidden, and
+    /// empty under ExcludeOnly, where the listed members are excluded rather than included.
     /// </summary>
     /// <remarks>
     /// Creatability uses this so that required members included via a collection/object/extension
@@ -217,8 +226,26 @@ public sealed class ProfileVisibilityClassifier
         }
 
         ProfileTreeNode node = entry.Node.Value;
-        var names = new HashSet<string>(node.CollectionsByName.Keys);
-        names.UnionWith(node.ObjectsByName.Keys);
+
+        // An ExcludeOnly rule excludes the collections, objects and extensions it lists, so
+        // none of them is visible.
+        if (node.MemberSelection == MemberSelection.ExcludeOnly)
+        {
+            return _emptyChildMemberNames;
+        }
+
+        // A listed name whose scope the catalog holds as another kind names a member of another
+        // kind, so the element is ignored (see ContentTypeScopeDiscovery).
+        var names = new HashSet<string>(
+            node.CollectionsByName.Keys.Where(name =>
+                IsScopeOfKind($"{jsonScope}.{name}[*]", ScopeKind.Collection)
+            )
+        );
+        names.UnionWith(
+            node.ObjectsByName.Keys.Where(name =>
+                IsScopeOfKind($"{jsonScope}.{name}", ScopeKind.NonCollection)
+            )
+        );
         if (node.ExtensionsByName is not null)
         {
             names.UnionWith(node.ExtensionsByName.Keys);
@@ -242,7 +269,7 @@ public sealed class ProfileVisibilityClassifier
     {
         CachedScopeEntry entry = _cache[jsonScope];
 
-        if (entry.IsHidden || entry.Node == null)
+        if (entry.IsHidden || entry.Node is null)
         {
             return new ScopeMemberFilter(MemberSelection.IncludeAll, new HashSet<string>());
         }
@@ -252,6 +279,59 @@ public sealed class ProfileVisibilityClassifier
             entry.Node.Value.ExplicitPropertyNames
         );
     }
+
+    /// <summary>
+    /// Returns the member filter that creatability checks required members against. It is
+    /// <see cref="GetMemberFilter"/> plus, under ExcludeOnly, the names of the collections and
+    /// objects the rule lists, which the rule excludes in full. A listed object that carries
+    /// resource identity stays visible, so its name is not added. Nor is a listed name whose
+    /// scope the catalog lacks or holds as another kind: the schema does not declare that member
+    /// as the element's kind, so the element is ignored (see <see cref="ContentTypeScopeDiscovery"/>).
+    /// </summary>
+    /// <remarks>
+    /// The listed names stay out of <see cref="GetMemberFilter"/>: each listed member is its own
+    /// hidden scope, and the backend preserves its bindings under that scope rather than as
+    /// hidden member paths of the parent.
+    /// </remarks>
+    /// <param name="jsonScope">The compiled scope identifier.</param>
+    public ScopeMemberFilter GetCreatabilityMemberFilter(string jsonScope)
+    {
+        ScopeMemberFilter filter = GetMemberFilter(jsonScope);
+        CachedScopeEntry entry = _cache[jsonScope];
+
+        if (
+            filter.Mode != MemberSelection.ExcludeOnly
+            || entry.Node is not ProfileTreeNode node
+            || (node.CollectionsByName.Count == 0 && node.ObjectsByName.Count == 0)
+        )
+        {
+            return filter;
+        }
+
+        var excludedNames = new HashSet<string>(filter.ExplicitNames);
+        excludedNames.UnionWith(
+            node.CollectionsByName.Keys.Where(name =>
+                IsHiddenScopeOfKind($"{jsonScope}.{name}[*]", ScopeKind.Collection)
+            )
+        );
+        excludedNames.UnionWith(
+            node.ObjectsByName.Keys.Where(name =>
+                IsHiddenScopeOfKind($"{jsonScope}.{name}", ScopeKind.NonCollection)
+            )
+        );
+        return filter with { ExplicitNames = excludedNames };
+    }
+
+    /// <summary>
+    /// Returns whether the catalog holds <paramref name="jsonScope"/> as a hidden scope of
+    /// <paramref name="kind"/>. A listed member that the catalog lacks, or holds as another kind,
+    /// is one the schema does not declare as the element's kind, so the element is ignored.
+    /// </summary>
+    private bool IsHiddenScopeOfKind(string jsonScope, ScopeKind kind) =>
+        IsScopeOfKind(jsonScope, kind) && _cache[jsonScope].IsHidden;
+
+    private bool IsScopeOfKind(string jsonScope, ScopeKind kind) =>
+        _scopeKinds.TryGetValue(jsonScope, out ScopeKind actual) && actual == kind;
 
     /// <summary>
     /// All compiled scope JSON paths known to this classifier (the full scope catalog).
@@ -323,7 +403,7 @@ public sealed class ProfileVisibilityClassifier
 
         // Navigate to the parent node
         ProfileTreeNode? parentNode = navigator.Navigate(parentPath);
-        if (parentNode == null)
+        if (parentNode is null)
         {
             return null;
         }

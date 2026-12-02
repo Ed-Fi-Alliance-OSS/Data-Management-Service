@@ -44,6 +44,13 @@ internal readonly record struct SeparateScopeSynthesisResult(
     ProfileCreatabilityRejection? Rejection
 )
 {
+    /// <summary>
+    /// For a stored row kept although the request omits its scope, the JSON scopes of the child
+    /// collections the schema requires. The caller keeps their stored rows instead of merging
+    /// them as empty. Default or empty otherwise.
+    /// </summary>
+    public ImmutableArray<string> RequiredChildCollectionScopes { get; init; }
+
     public bool IsSkipped => Outcome is null && TableState is null && Rejection is null;
 
     public static SeparateScopeSynthesisResult Skipped => new(null, null, null);

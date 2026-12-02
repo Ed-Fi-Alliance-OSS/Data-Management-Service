@@ -1193,4 +1193,62 @@ public abstract class ProfileWritePipelineTests
                 .NotBeEmpty();
         }
     }
+
+    // -----------------------------------------------------------------------
+    //  Given_ExcludeOnly_Listing_An_Identity_Object_Whose_Collection_Hides_Its_Key —
+    //  the semantic identity gate sees the identity object as visible
+    // -----------------------------------------------------------------------
+
+    [TestFixture]
+    public class Given_ExcludeOnly_Listing_An_Identity_Object_Whose_Collection_Hides_Its_Key
+        : ProfileWritePipelineTests
+    {
+        private ProfileWritePipelineResult _result = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            _result = ProfileWritePipeline.Execute(
+                canonicalizedRequestBody: JsonNode.Parse(
+                    """
+                    {
+                        "entryDate": "2024-08-01",
+                        "calendarReference": {
+                            "calendarCode": "2024-01",
+                            "periods": [{ "periodName": "P1", "note": "n" }]
+                        }
+                    }
+                    """
+                )!,
+                writeContentType: SemanticIdentityCompatibilityValidatorTests.ExcludeOnlyListingObjectWithKeyHidingCollection(),
+                resolvedContentType: ProfileContentType.Write,
+                scopeCatalog: SemanticIdentityCompatibilityValidatorTests.CollectionUnderObjectScopes,
+                storedDocument: null,
+                isCreate: true,
+                profileName: ProfileName,
+                resourceName: ResourceName,
+                method: Method,
+                operation: Operation,
+                effectiveSchemaRequiredMembersByScope: new Dictionary<string, IReadOnlyList<string>>
+                {
+                    ["$"] = ["entryDate", "calendarReference"],
+                    ["$.calendarReference"] = ["calendarCode"],
+                    ["$.calendarReference.periods[*]"] = ["periodName"],
+                },
+                resourceIdentityJsonPaths: ["$.calendarReference.calendarCode", "$.entryDate"]
+            );
+        }
+
+        [Test]
+        public void It_refuses_the_profile_for_hiding_the_collection_item_key()
+        {
+            _result.IsSuccess.Should().BeFalse();
+            _result
+                .Failures.OfType<HiddenSemanticIdentityMembersProfileDefinitionFailure>()
+                .Should()
+                .ContainSingle()
+                .Which.JsonScope.Should()
+                .Be("$.calendarReference.periods[*]");
+        }
+    }
 }

@@ -264,7 +264,7 @@ public sealed class WritableRequestShaper(
         scopeStates.Add(new RequestScopeState(address, visibility, Creatable: false));
         emittedScopes.Add(jsonScope);
 
-        if (visibility == ProfileVisibilityKind.VisiblePresent && scopeData != null)
+        if (visibility == ProfileVisibilityKind.VisiblePresent && scopeData is not null)
         {
             output[memberName] = ShapeScopeMembers(
                 jsonScope,
@@ -283,8 +283,9 @@ public sealed class WritableRequestShaper(
             // stripped (not written, no ForbiddenSubmittedData failure). The Hidden
             // RequestScopeState emitted above lets the backend preserve stored values.
             // No identity surface is reconstructed here (unlike the scalar-member path):
-            // resource identity is root-anchored, so an identity leaf never resides under
-            // a hidden scope — see TryBuildIdentitySurface remarks.
+            // the classifier never hides an object that carries resource identity, so an
+            // identity leaf never resides under a hidden scope — see TryBuildIdentitySurface
+            // remarks.
             // Scope is absent or hidden — recursively emit states for descendant
             // non-collection scopes that cannot be encountered during the walk.
             EmitAbsentChildScopeStates(jsonScope, ancestorItems, scopeStates, emittedScopes, []);
@@ -694,8 +695,10 @@ public sealed class WritableRequestShaper(
     /// extensions are stripped without identity reconstruction. This is correct because
     /// resource <c>identityJsonPaths</c> are root-anchored and carry no array indices
     /// (mirrored in <c>CreatabilityAnalyzer</c>, which applies the implicit-visibility
-    /// identity exemption only to the root scope), so an identity leaf never resides
-    /// under a hidden object/collection/extension shape. Collection-item identity is a
+    /// identity exemption only to the root scope), and <see cref="ProfileVisibilityClassifier"/>
+    /// keeps an object that carries resource identity visible even when an ExcludeOnly rule
+    /// lists it, so an identity leaf never resides under a hidden
+    /// object/collection/extension shape. Collection-item identity is a
     /// distinct concept and is not a resource <c>identityJsonPath</c>.
     /// </para>
     /// </remarks>

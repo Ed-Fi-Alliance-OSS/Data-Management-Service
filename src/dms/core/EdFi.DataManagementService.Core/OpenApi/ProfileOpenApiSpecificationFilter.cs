@@ -4,6 +4,7 @@
 // See the LICENSE and NOTICES files in the project root for more information.
 
 using System.Text.Json.Nodes;
+using EdFi.DataManagementService.Core.ApiSchema;
 using EdFi.DataManagementService.Core.ApiSchema.Helpers;
 using EdFi.DataManagementService.Core.Profile;
 using EdFi.DataManagementService.Core.Utilities;
@@ -18,10 +19,15 @@ namespace EdFi.DataManagementService.Core.OpenApi;
 public class ProfileOpenApiSpecificationFilter(ILogger logger)
 {
     /// <summary>
-    /// Property name suffixes that identify natural key and reference fields.
-    /// These are always included in both readable and writable schemas.
+    /// The property name suffix of a natural key field, which readable and writable schemas
+    /// always include.
     /// </summary>
-    private static readonly string[] _identityFieldSuffixes = ["Reference", "UniqueId"];
+    private const string UniqueIdSuffix = "UniqueId";
+
+    /// <summary>
+    /// The property name suffix of a reference object.
+    /// </summary>
+    private const string ReferenceSuffix = "Reference";
 
     /// <summary>
     /// Path suffixes that make a path derived from a base collection rather than a resource of its own.
@@ -59,10 +65,17 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
     /// </summary>
     /// <param name="baseSpecification">The base OpenAPI specification to filter</param>
     /// <param name="profileDefinition">The profile definition containing filter rules</param>
+    /// <param name="resourceIdentityMembers">
+    /// The top-level members of each resource's identity, keyed by lowercase resource name, as
+    /// <see cref="CollectResourceIdentityMembers"/> reads them from the ApiSchema. For a resource
+    /// found here, a reference outside the identity that an ExcludeOnly rule lists in an Object
+    /// element is removed. A resource not found here keeps every reference.
+    /// </param>
     /// <returns>A new filtered OpenAPI specification</returns>
     public JsonNode CreateProfileSpecification(
         JsonNode baseSpecification,
-        ProfileDefinition profileDefinition
+        ProfileDefinition profileDefinition,
+        IReadOnlyDictionary<string, IReadOnlySet<string>>? resourceIdentityMembers = null
     )
     {
         // Deep clone the specification to avoid modifying the cached base spec
@@ -83,7 +96,7 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
         RemoveUnusedSchemas(specification);
 
         // Step 4: Create _readable/_writable schemas and rewrite operations (avoids double suffixes)
-        CreateProfileSchemasAndRewriteOperations(specification, profileDefinition);
+        CreateProfileSchemasAndRewriteOperations(specification, profileDefinition, resourceIdentityMembers);
 
         // Step 5: Remove base schemas that now have suffixed versions, unless Change Query
         // responses still reference the unprofiled schema graph, or a retained component response
@@ -128,7 +141,8 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
     /// </summary>
     private void CreateProfileSchemasAndRewriteOperations(
         JsonNode specification,
-        ProfileDefinition profileDefinition
+        ProfileDefinition profileDefinition,
+        IReadOnlyDictionary<string, IReadOnlySet<string>>? resourceIdentityMembers
     )
     {
         if (
@@ -188,6 +202,15 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
                 continue;
             }
 
+            IReadOnlySet<string>? identityMembers =
+                resourceIdentityMembers is not null
+                && resourceIdentityMembers.TryGetValue(
+                    resourceName.ToLowerInvariant(),
+                    out IReadOnlySet<string>? members
+                )
+                    ? members
+                    : null;
+
             // Process GET operations (readable)
             if (pathObject["get"] is JsonObject getOperation && resourceProfile.ReadContentType is not null)
             {
@@ -197,6 +220,7 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
                     "_readable",
                     createdSuffixedSchemas,
                     resourceProfile.ReadContentType,
+                    identityMembers,
                     isReadable: true
                 );
                 UpdateOperationContentType(
@@ -220,6 +244,7 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
                     "_writable",
                     createdSuffixedSchemas,
                     resourceProfile.WriteContentType,
+                    identityMembers,
                     isReadable: false
                 );
                 UpdateOperationContentType(
@@ -240,6 +265,7 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
                     "_writable",
                     createdSuffixedSchemas,
                     resourceProfile.WriteContentType,
+                    identityMembers,
                     isReadable: false
                 );
                 UpdateOperationContentType(
@@ -262,6 +288,7 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
         string suffix,
         HashSet<string> createdSuffixedSchemas,
         ContentTypeDefinition contentType,
+        IReadOnlySet<string>? identityMembers,
         bool isReadable
     )
     {
@@ -278,6 +305,7 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
                 suffix,
                 createdSuffixedSchemas,
                 contentType,
+                identityMembers,
                 isReadable,
                 isRootResource: true
             );
@@ -337,6 +365,7 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
         string suffix,
         HashSet<string> createdSuffixedSchemas,
         ContentTypeDefinition? contentType,
+        IReadOnlySet<string>? identityMembers,
         bool isReadable,
         bool isRootResource
     )
@@ -372,11 +401,11 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
         {
             if (isReadable)
             {
-                FilterSchemaForReadable(clone, contentType);
+                FilterSchemaForReadable(clone, contentType, identityMembers);
             }
             else
             {
-                FilterSchemaForWritable(clone, contentType);
+                FilterSchemaForWritable(clone, contentType, identityMembers);
             }
         }
 
@@ -400,6 +429,7 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
                 suffix,
                 createdSuffixedSchemas,
                 contentType: null, // Don't apply property filtering to nested schemas
+                identityMembers: null,
                 isReadable,
                 isRootResource: false
             );
@@ -953,7 +983,11 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
     /// - MAY include renamed or flattened fields
     /// - References MUST use *_readable variants
     /// </summary>
-    private void FilterSchemaForReadable(JsonObject schemaObject, ContentTypeDefinition contentType)
+    private void FilterSchemaForReadable(
+        JsonObject schemaObject,
+        ContentTypeDefinition contentType,
+        IReadOnlySet<string>? identityMembers
+    )
     {
         if (schemaObject["properties"] is not JsonObject properties)
         {
@@ -971,7 +1005,7 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
         foreach ((string propertyName, JsonNode? _) in properties)
         {
             // Readable schemas: Always keep metadata and identifying properties
-            if (IsReadableRequiredProperty(propertyName))
+            if (IsReadableRequiredProperty(propertyName, contentType, identityMembers))
             {
                 continue;
             }
@@ -1237,7 +1271,11 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
     /// - MUST exclude _etag, _lastModifiedDate, computed fields
     /// - References MUST use *_writable variants
     /// </summary>
-    private void FilterSchemaForWritable(JsonObject schemaObject, ContentTypeDefinition contentType)
+    private void FilterSchemaForWritable(
+        JsonObject schemaObject,
+        ContentTypeDefinition contentType,
+        IReadOnlySet<string>? identityMembers
+    )
     {
         if (schemaObject["properties"] is not JsonObject properties)
         {
@@ -1261,8 +1299,8 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
                 continue;
             }
 
-            // Keep identity fields (UniqueId, References)
-            if (IsWritableIdentityProperty(propertyName))
+            // Keep identity fields (UniqueId, identity references)
+            if (IsAlwaysIncludedProperty(propertyName, contentType, identityMembers))
             {
                 continue;
             }
@@ -1345,27 +1383,118 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
     /// Determines if a property is required in readable schemas.
     /// Readable schemas MUST include metadata fields and server-generated identifiers.
     /// </summary>
-    private static bool IsReadableRequiredProperty(string propertyName)
+    private static bool IsReadableRequiredProperty(
+        string propertyName,
+        ContentTypeDefinition contentType,
+        IReadOnlySet<string>? identityMembers
+    )
     {
         return ServerGeneratedFieldNames.Contains(propertyName)
-            || Array.Exists(
-                _identityFieldSuffixes,
-                suffix => propertyName.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)
-            );
+            || IsAlwaysIncludedProperty(propertyName, contentType, identityMembers);
     }
 
     /// <summary>
-    /// Determines if a property is an identity property for writable schemas.
-    /// Writable schemas MUST include natural identity fields but NOT server-generated fields.
+    /// Determines if a property is an identity field that readable and writable schemas keep
+    /// whatever the profile rules: a natural key field (UniqueId), or a reference. The one
+    /// reference that is not kept is one an ExcludeOnly rule lists in an Object element and that
+    /// lies outside the resource's identity, such as a required courseReference on CourseOffering;
+    /// the request and response pipelines exclude it, so it follows the profile rules here too.
+    /// Without the resource's identity members, every reference is kept.
     /// </summary>
-    private static bool IsWritableIdentityProperty(string propertyName)
+    private static bool IsAlwaysIncludedProperty(
+        string propertyName,
+        ContentTypeDefinition contentType,
+        IReadOnlySet<string>? identityMembers
+    )
     {
-        // Natural identity fields (UniqueId) and references are kept in writable
-        // Server-generated fields are excluded elsewhere via ServerGeneratedFieldNames
-        return Array.Exists(
-            _identityFieldSuffixes,
-            suffix => propertyName.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)
-        );
+        if (propertyName.EndsWith(ReferenceSuffix, StringComparison.OrdinalIgnoreCase))
+        {
+            return !IsListedNonIdentityReferenceObject(propertyName, contentType, identityMembers);
+        }
+
+        return propertyName.EndsWith(UniqueIdSuffix, StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// Determines if an ExcludeOnly rule lists a reference in an Object element and the reference
+    /// is not one of the resource's top-level identity members.
+    /// </summary>
+    private static bool IsListedNonIdentityReferenceObject(
+        string propertyName,
+        ContentTypeDefinition contentType,
+        IReadOnlySet<string>? identityMembers
+    )
+    {
+        return identityMembers is not null
+            && contentType.MemberSelection == MemberSelection.ExcludeOnly
+            && contentType.Objects.Any(objectRule =>
+                string.Equals(objectRule.Name, propertyName, StringComparison.OrdinalIgnoreCase)
+            )
+            && !identityMembers.Contains(propertyName);
+    }
+
+    /// <summary>
+    /// Reads the top-level members of each resource's identity from the identityJsonPaths of
+    /// the ApiSchema, keyed by the lowercase resource name that profile schema creation uses.
+    /// For example, CourseOffering's identity paths <c>$.localCourseCode</c> and
+    /// <c>$.schoolReference.schoolId</c> give <c>localCourseCode</c> and <c>schoolReference</c>.
+    /// Resource extensions are skipped, and a resource name that two projects share is left out,
+    /// so its references keep the fallback rule.
+    /// </summary>
+    internal static IReadOnlyDictionary<string, IReadOnlySet<string>> CollectResourceIdentityMembers(
+        ApiSchemaDocumentNodes apiSchemaNodes,
+        ILogger logger
+    )
+    {
+        var membersByResource = new Dictionary<string, IReadOnlySet<string>>(StringComparer.Ordinal);
+        var sharedResourceNames = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (
+            ProjectSchema projectSchema in new ApiSchemaDocuments(
+                apiSchemaNodes,
+                logger
+            ).GetAllProjectSchemas()
+        )
+        {
+            foreach (JsonNode resourceSchemaNode in projectSchema.GetAllResourceSchemaNodes())
+            {
+                ResourceSchema resourceSchema = new(resourceSchemaNode);
+                if (resourceSchema.IsResourceExtension)
+                {
+                    continue;
+                }
+
+                string resourceKey = resourceSchema.ResourceName.Value.ToLowerInvariant();
+                HashSet<string> identityMembers = resourceSchema
+                    .IdentityJsonPaths.Select(path => TopLevelMemberName(path.Value))
+                    .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+                if (!membersByResource.TryAdd(resourceKey, identityMembers))
+                {
+                    sharedResourceNames.Add(resourceKey);
+                }
+            }
+        }
+
+        foreach (string resourceKey in sharedResourceNames)
+        {
+            membersByResource.Remove(resourceKey);
+        }
+
+        return membersByResource;
+    }
+
+    /// <summary>
+    /// Returns the top-level member that an identity JsonPath starts from, such as
+    /// <c>schoolReference</c> for <c>$.schoolReference.schoolId</c>.
+    /// </summary>
+    private static string TopLevelMemberName(string identityJsonPath)
+    {
+        string member = identityJsonPath.StartsWith("$.", StringComparison.Ordinal)
+            ? identityJsonPath[2..]
+            : identityJsonPath;
+        int end = member.IndexOfAny(['.', '[']);
+        return end >= 0 ? member[..end] : member;
     }
 
     /// <summary>

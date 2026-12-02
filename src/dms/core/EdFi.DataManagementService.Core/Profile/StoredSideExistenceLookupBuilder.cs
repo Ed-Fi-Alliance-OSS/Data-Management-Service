@@ -257,7 +257,7 @@ public static class StoredSideExistenceLookupBuilder
         classifiedScopes.Add(new StoredScopeState(address, visibility, hiddenPaths));
         walkedScopes.Add(jsonScope);
 
-        if (visibility == ProfileVisibilityKind.VisiblePresent && scopeData != null)
+        if (visibility == ProfileVisibilityKind.VisiblePresent && scopeData is not null)
         {
             visibleScopeAddresses.Add(address);
 
@@ -286,6 +286,7 @@ public static class StoredSideExistenceLookupBuilder
                 addressEngine,
                 scopesByJsonScope,
                 classifiedScopes,
+                walkedScopes,
                 []
             );
         }
@@ -311,7 +312,7 @@ public static class StoredSideExistenceLookupBuilder
     {
         ProfileVisibilityKind visibility = classifier.ClassifyScope(jsonScope, scopeData);
 
-        if (visibility != ProfileVisibilityKind.VisiblePresent || scopeData == null)
+        if (visibility != ProfileVisibilityKind.VisiblePresent || scopeData is null)
         {
             return;
         }
@@ -427,6 +428,7 @@ public static class StoredSideExistenceLookupBuilder
                 addressEngine,
                 scopesByJsonScope,
                 classifiedScopes,
+                walkedScopes,
                 itemHandledChildScopes
             );
         }
@@ -503,6 +505,7 @@ public static class StoredSideExistenceLookupBuilder
         AddressDerivationEngine addressEngine,
         IReadOnlyDictionary<string, CompiledScopeDescriptor> scopesByJsonScope,
         List<StoredScopeState> classifiedScopes,
+        HashSet<string> walkedScopes,
         HashSet<string> handledChildScopes
     )
     {
@@ -526,6 +529,7 @@ public static class StoredSideExistenceLookupBuilder
             );
 
             classifiedScopes.Add(new StoredScopeState(address, visibility, hiddenPaths));
+            walkedScopes.Add(childScope);
 
             // Recursively emit for this absent scope's own children
             EmitAbsentChildScopeStates(
@@ -535,6 +539,7 @@ public static class StoredSideExistenceLookupBuilder
                 addressEngine,
                 scopesByJsonScope,
                 classifiedScopes,
+                walkedScopes,
                 []
             );
         }

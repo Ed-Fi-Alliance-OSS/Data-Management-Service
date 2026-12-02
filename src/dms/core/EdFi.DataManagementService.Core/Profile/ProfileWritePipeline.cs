@@ -180,7 +180,7 @@ internal static class ProfileWritePipeline
         // ------------------------------------------------------------------
         // Step 1: Profile-mode validation — reject non-writable profile usage
         // ------------------------------------------------------------------
-        if (resolvedContentType != null && resolvedContentType != ProfileContentType.Write)
+        if (resolvedContentType is not null && resolvedContentType != ProfileContentType.Write)
         {
             return ProfileWritePipelineResult.Failure(
                 ProfileFailures.ProfileModeMismatch(
@@ -197,7 +197,7 @@ internal static class ProfileWritePipeline
         // ------------------------------------------------------------------
         // Step 2: No-profile short-circuit
         // ------------------------------------------------------------------
-        if (writeContentType == null)
+        if (writeContentType is null)
         {
             return ProfileWritePipelineResult.NoProfile();
         }
@@ -211,7 +211,12 @@ internal static class ProfileWritePipeline
         );
 
         IReadOnlyList<HiddenSemanticIdentityMembersProfileDefinitionFailure> identityFailures =
-            SemanticIdentityCompatibilityValidator.Validate(syntheticDefinition, resourceName, scopeCatalog);
+            SemanticIdentityCompatibilityValidator.Validate(
+                syntheticDefinition,
+                resourceName,
+                scopeCatalog,
+                resourceIdentityJsonPaths
+            );
 
         if (identityFailures.Count > 0)
         {
@@ -221,7 +226,11 @@ internal static class ProfileWritePipeline
         // ------------------------------------------------------------------
         // Step 4: C3 — Request-side visibility and writable request shaping
         // ------------------------------------------------------------------
-        var classifier = new ProfileVisibilityClassifier(writeContentType, scopeCatalog);
+        var classifier = new ProfileVisibilityClassifier(
+            writeContentType,
+            scopeCatalog,
+            resourceIdentityJsonPaths
+        );
         var addressEngine = new AddressDerivationEngine(scopeCatalog);
         var shaper = new WritableRequestShaper(
             classifier,
@@ -327,7 +336,7 @@ internal static class ProfileWritePipeline
         // ------------------------------------------------------------------
         ProfileAppliedWriteContext? context = null;
 
-        if (!isCreate && storedDocument != null)
+        if (!isCreate && storedDocument is not null)
         {
             var projector = new StoredStateProjector(storedDocument, classifier);
             context = projector.ProjectStoredState(request, existenceLookupResult);

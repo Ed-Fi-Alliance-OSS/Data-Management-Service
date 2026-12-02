@@ -21,9 +21,14 @@ public class Given_Generated_Writable_Profile_Requests
     public void It_shapes_visible_members_and_reports_filtered_items_without_mutating_input(
         [Values("empty", "hidden", "visible", "mixed")] string shape,
         [Values(MemberSelection.IncludeOnly, MemberSelection.ExcludeOnly)] MemberSelection mode,
-        [Values(FilterMode.IncludeOnly, FilterMode.ExcludeOnly)] FilterMode filterMode
+        [Values(FilterMode.IncludeOnly, FilterMode.ExcludeOnly)] FilterMode filterMode,
+        [Values(MemberSelection.IncludeOnly, MemberSelection.ExcludeOnly)] MemberSelection itemsMode
     )
     {
+        // An ExcludeOnly items rule excludes the children collection it lists in full.
+        bool childrenExcluded = itemsMode == MemberSelection.ExcludeOnly;
+        int VisibleChildCount(Item item) => childrenExcluded ? 0 : item.Children.Length;
+
         Generate(shape)
             .Sample(
                 scenario =>
@@ -32,7 +37,7 @@ public class Given_Generated_Writable_Profile_Requests
                     var before = source.ToJsonString();
                     var scopes = Scopes;
                     var shaper = new WritableRequestShaper(
-                        new ProfileVisibilityClassifier(BuildProfile(mode, filterMode), scopes),
+                        new ProfileVisibilityClassifier(BuildProfile(mode, filterMode, itemsMode), scopes),
                         new AddressDerivationEngine(scopes),
                         "GeneratedProfile",
                         "School",
@@ -41,7 +46,7 @@ public class Given_Generated_Writable_Profile_Requests
                         ["$.schoolId", "$.schoolReference.schoolId"]
                     );
                     var result = shaper.Shape(source);
-                    var expected = Expected(scenario, readable: false);
+                    var expected = Expected(scenario, readable: false, childrenExcluded);
                     JsonNode
                         .DeepEquals(result.WritableRequestBody, expected)
                         .Should()
@@ -65,10 +70,10 @@ public class Given_Generated_Writable_Profile_Requests
                     result
                         .VisibleRequestCollectionItems.Select(i => i.Creatable)
                         .Should()
-                        .Equal(Enumerable.Repeat(false, visible.Sum(x => 1 + x.item.Children.Length)));
+                        .Equal(Enumerable.Repeat(false, visible.Sum(x => 1 + VisibleChildCount(x.item))));
                     result
                         .VisibleRequestCollectionItems.Length.Should()
-                        .Be(visible.Sum(x => 1 + x.item.Children.Length));
+                        .Be(visible.Sum(x => 1 + VisibleChildCount(x.item)));
                     foreach (var (item, index) in visible)
                     {
                         var children = result
@@ -82,7 +87,7 @@ public class Given_Generated_Writable_Profile_Requests
                         children
                             .Select(i => i.Address.SemanticIdentityInOrder.Single().Value!.GetValue<int>())
                             .Should()
-                            .Equal(Enumerable.Range(0, item.Children.Length));
+                            .Equal(Enumerable.Range(0, VisibleChildCount(item)));
                         children
                             .Select(i =>
                                 i.Address.ParentAddress.AncestorCollectionInstances.Single()
@@ -90,7 +95,7 @@ public class Given_Generated_Writable_Profile_Requests
                                     .Value!.GetValue<int>()
                             )
                             .Should()
-                            .Equal(Enumerable.Repeat(index, item.Children.Length));
+                            .Equal(Enumerable.Repeat(index, VisibleChildCount(item)));
                     }
                     result
                         .ValidationFailures.Select(f =>
@@ -115,6 +120,8 @@ public class Given_Generated_Writable_Profile_Requests
                 threads: 1,
                 print: s => JsonSerializer.Serialize(s)
             );
-        TestContext.Out.WriteLine($"CsCheck 5.0.1: {shape}, {mode}, {filterMode}: 100 samples");
+        TestContext.Out.WriteLine(
+            $"CsCheck 5.0.1: {shape}, {mode}, {filterMode}, items {itemsMode}: 100 samples"
+        );
     }
 }

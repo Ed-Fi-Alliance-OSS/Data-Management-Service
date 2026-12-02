@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    A visible extension whose ExcludeOnly rule lists an object. The tpdm extension stays
+    visible and its postSecondaryInstitutionReference is excluded in full, so request validation
+    looks for that object under _ext.tpdm; a malformed _ext must still fail schema validation.
+-->
+<Profile name="ExcludeOnly-Extension-Object">
+    <Resource name="School">
+        <WriteContentType memberSelection="IncludeAll">
+            <Extension name="tpdm" memberSelection="ExcludeOnly">
+                <Object name="postSecondaryInstitutionReference" memberSelection="IncludeAll" />
+            </Extension>
+        </WriteContentType>
+    </Resource>
+</Profile>

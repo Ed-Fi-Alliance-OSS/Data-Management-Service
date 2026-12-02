@@ -211,6 +211,78 @@ internal static class ProfileKeyUnificationCore
         }
     }
 
+    /// <summary>
+    /// Returns the key-unification members of the separate table that the profile hides,
+    /// classified exactly as the separate-table resolver classifies them.
+    /// </summary>
+    internal static ImmutableArray<KeyUnificationMemberWritePlan> FindHiddenSeparateTableMembers(
+        TableWritePlan tableWritePlan,
+        RequestScopeState? requestScope,
+        StoredScopeState? storedScope,
+        ProfileSeparateScopeDescendantStates descendantStates
+    )
+    {
+        ArgumentNullException.ThrowIfNull(tableWritePlan);
+
+        if (tableWritePlan.KeyUnificationPlans.Length == 0)
+        {
+            return [];
+        }
+
+        var candidateScopes = ProfileBindingClassificationCore.BuildCandidateScopeSet(
+            requestScope,
+            storedScope,
+            descendantStates
+        );
+        var descendantStoredByScope = BuildDescendantScopeIndex(
+            descendantStates.StoredScopes,
+            s => s.Address.JsonScope
+        );
+        var descendantRequestByScope = BuildDescendantScopeIndex(
+            descendantStates.RequestScopes,
+            s => s.Address.JsonScope
+        );
+
+        return
+        [
+            .. tableWritePlan
+                .KeyUnificationPlans.SelectMany(plan => plan.MembersInOrder)
+                .Where(member =>
+                    ClassifyMemberVisibility(
+                        tableWritePlan,
+                        member,
+                        candidateScopes,
+                        requestScope,
+                        storedScope,
+                        descendantStoredByScope,
+                        descendantRequestByScope
+                    ) == MemberVisibility.HiddenGoverned
+                ),
+        ];
+    }
+
+    /// <summary>
+    /// Returns whether <paramref name="member"/> is present in the stored row, by the rule the
+    /// resolver applies to a hidden member: a non-null presence column, or a non-null member
+    /// value when the member has no presence column. Throws, as the resolver does, when the
+    /// column is missing from the current-row projection.
+    /// </summary>
+    internal static bool IsStoredMemberPresent(
+        KeyUnificationMemberWritePlan member,
+        IReadOnlyDictionary<DbColumnName, object?> currentRowByColumnName
+    )
+    {
+        var column = member.PresenceColumn ?? member.MemberPathColumn;
+        if (!currentRowByColumnName.TryGetValue(column, out var storedValue))
+        {
+            throw new InvalidOperationException(
+                $"Key-unification member '{member.MemberPathColumn.Value}' requires stored column "
+                    + $"'{column.Value}' in the current-state row projection, but it was not present."
+            );
+        }
+        return storedValue is not null;
+    }
+
     private static Dictionary<string, T> BuildDescendantScopeIndex<T>(
         ImmutableArray<T> states,
         Func<T, string> jsonScopeSelector

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    A Survey profile whose ExcludeOnly rule lists the required schoolYearTypeReference as an
+    object. Its schoolYear is key-unified with the optional sessionReference into a non-nullable
+    column, so an update without a sessionReference must take the school year from storage.
+-->
+<Profile name="Survey-Excludes-SchoolYearTypeReference">
+    <Resource name="Survey">
+        <WriteContentType memberSelection="ExcludeOnly">
+            <Object name="schoolYearTypeReference" memberSelection="IncludeAll" />
+        </WriteContentType>
+    </Resource>
+</Profile>

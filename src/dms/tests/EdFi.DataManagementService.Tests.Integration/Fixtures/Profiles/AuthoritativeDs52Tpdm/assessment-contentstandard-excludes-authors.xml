@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    An Assessment profile whose contentStandard rule is ExcludeOnly and lists authors, so the
+    authors collection is excluded in full. contentStandard stays visible and optional, and
+    requires title.
+-->
+<Profile name="Assessment-ContentStandard-Excludes-Authors">
+    <Resource name="Assessment">
+        <WriteContentType memberSelection="IncludeAll">
+            <Object name="contentStandard" memberSelection="ExcludeOnly">
+                <Collection name="authors" memberSelection="IncludeAll" />
+            </Object>
+        </WriteContentType>
+    </Resource>
+</Profile>

@@ -2438,6 +2438,101 @@ public class Given_RelationalWriteFlattener
             .Equal(new FlattenedWriteValue.Literal(456L), new FlattenedWriteValue.Literal(null));
     }
 
+    [TestCase(true)]
+    [TestCase(false)]
+    public void It_leaves_a_null_non_nullable_root_canonical_to_the_profile_merge_only_when_deferred(
+        bool deferCheck
+    )
+    {
+        // A profile that hides the reference sends a shaped body without it; the merge then takes the
+        // canonical value from the stored row.
+        var writePlan = CreateReferenceDerivedKeyUnificationValueOnlyWritePlan(canonicalIsNullable: false);
+        var flatteningInput = new FlatteningInput(
+            RelationalWriteOperationKind.Put,
+            new RelationalWriteTargetContext.ExistingDocument(456L, _fixture.DocumentUuid),
+            writePlan,
+            JsonNode.Parse("{}")!,
+            CreateResolvedReferenceSet(),
+            deferRootNonNullableKeyUnificationCheck: deferCheck
+        );
+
+        var act = () => _sut.Flatten(flatteningInput);
+
+        if (deferCheck)
+        {
+            act()
+                .RootRow.Values.Should()
+                .Equal(new FlattenedWriteValue.Literal(456L), new FlattenedWriteValue.Literal(null));
+        }
+        else
+        {
+            act.Should()
+                .Throw<InvalidOperationException>()
+                .WithMessage("*'SchoolId_Canonical'*is not nullable but resolved to null*");
+        }
+    }
+
+    [Test]
+    public void It_keeps_the_non_nullable_canonical_check_on_a_collection_row_when_the_root_check_is_deferred()
+    {
+        var writePlan = CreateNestedReferenceDerivedKeyUnificationWritePlan();
+        var periodPlan = writePlan.TablePlansInDependencyOrder[2];
+        var canonicalBindingIndex = periodPlan.KeyUnificationPlans[0].CanonicalBindingIndex;
+        var nonNullablePeriodPlan = periodPlan with
+        {
+            ColumnBindings =
+            [
+                .. periodPlan.ColumnBindings.Select(
+                    (binding, index) =>
+                        index == canonicalBindingIndex
+                            ? binding with
+                            {
+                                Column = binding.Column with { IsNullable = false },
+                            }
+                            : binding
+                ),
+            ],
+        };
+        writePlan = writePlan with
+        {
+            TablePlansInDependencyOrder =
+            [
+                writePlan.TablePlansInDependencyOrder[0],
+                writePlan.TablePlansInDependencyOrder[1],
+                nonNullablePeriodPlan,
+            ],
+        };
+        var flatteningInput = new FlatteningInput(
+            RelationalWriteOperationKind.Put,
+            new RelationalWriteTargetContext.ExistingDocument(456L, _fixture.DocumentUuid),
+            writePlan,
+            JsonNode.Parse(
+                """
+                {
+                  "addresses": [
+                    {
+                      "addressType": "Home",
+                      "periods": [
+                        {
+                          "beginDate": "2026-08-19"
+                        }
+                      ]
+                    }
+                  ]
+                }
+                """
+            )!,
+            CreateResolvedReferenceSet(),
+            deferRootNonNullableKeyUnificationCheck: true
+        );
+
+        var act = () => _sut.Flatten(flatteningInput);
+
+        act.Should()
+            .Throw<InvalidOperationException>()
+            .WithMessage("*'School_RefIsActiveCanonical'*is not nullable but resolved to null*");
+    }
+
     [Test]
     public void It_keeps_reference_derived_key_unification_members_fail_fast_without_the_deferred_missing_opt_in()
     {

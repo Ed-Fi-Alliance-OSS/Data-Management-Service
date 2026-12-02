@@ -668,7 +668,9 @@ internal sealed class RelationalWriteFlattener : IRelationalWriteFlattener
             values,
             valueAssigned,
             deferredMissingReferenceByBinding,
-            flatteningInput.AllowMissingDocumentReferencesForPrecedence
+            flatteningInput.AllowMissingDocumentReferencesForPrecedence,
+            deferNonNullableCanonicalCheck: flatteningInput.DeferRootNonNullableKeyUnificationCheck
+                && tableWritePlan.TableModel.IdentityMetadata.TableKind is DbTableKind.Root
         );
         ApplyCollectionKeyPreallocationValue(tableWritePlan, values, valueAssigned);
         EnsureAllBindingsAssigned(tableWritePlan, values, valueAssigned);
@@ -685,7 +687,8 @@ internal sealed class RelationalWriteFlattener : IRelationalWriteFlattener
         FlattenedWriteValue[] values,
         bool[] valueAssigned,
         bool[] valueHasDeferredMissingReference,
-        bool allowMissingDocumentReferencesForPrecedence
+        bool allowMissingDocumentReferencesForPrecedence,
+        bool deferNonNullableCanonicalCheck
     )
     {
         foreach (var keyUnificationPlan in tableWritePlan.KeyUnificationPlans)
@@ -714,8 +717,13 @@ internal sealed class RelationalWriteFlattener : IRelationalWriteFlattener
                 canonicalEvaluation.Value,
                 values,
                 valueAssigned,
-                allowNullCanonicalForDeferredMissingReference: allowMissingDocumentReferencesForPrecedence
-                    && canonicalEvaluation.IsDeferredMissingReferenceValue
+                // A deferred check leaves the non-nullable test to the profile merge, which takes a
+                // hidden member's value from the stored row first.
+                allowNullCanonicalForDeferredMissingReference: deferNonNullableCanonicalCheck
+                    || (
+                        allowMissingDocumentReferencesForPrecedence
+                        && canonicalEvaluation.IsDeferredMissingReferenceValue
+                    )
             );
         }
     }

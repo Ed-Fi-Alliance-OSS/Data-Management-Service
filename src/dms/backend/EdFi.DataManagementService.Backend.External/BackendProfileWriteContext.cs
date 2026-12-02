@@ -40,9 +40,17 @@ public interface IStoredStateProjectionInvoker
 /// <param name="StoredStateProjectionInvoker">
 /// Callback to invoke C6 stored-state projection when the stored document is available.
 /// </param>
+/// <param name="SchemaRequiredMemberPathsByTableScope">
+/// For each table scope, the paths relative to it of the members the schema requires of their
+/// own parent object. When the backend keeps a stored row whose scope the request omits, because
+/// the row holds data the profile hides, a listed member whose parent object survives in the kept
+/// row keeps its stored value, so the document stays valid. Null means no paths are known, so no
+/// omitted member is kept for that reason.
+/// </param>
 public sealed record BackendProfileWriteContext(
     ProfileAppliedWriteRequest Request,
     string ProfileName,
     IReadOnlyList<CompiledScopeDescriptor> CompiledScopeCatalog,
-    IStoredStateProjectionInvoker StoredStateProjectionInvoker
+    IStoredStateProjectionInvoker StoredStateProjectionInvoker,
+    IReadOnlyDictionary<string, IReadOnlySet<string>>? SchemaRequiredMemberPathsByTableScope = null
 );

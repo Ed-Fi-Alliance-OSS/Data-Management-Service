@@ -66,6 +66,72 @@ internal static class EffectiveSchemaRequiredMembersBuilder
     }
 
     /// <summary>
+    /// Produces a map of table scope <c>JsonScope</c> → the paths, relative to that scope, of
+    /// the members the schema requires of their own parent object. The paths reach into nested
+    /// objects stored in the same table, such as <c>period.beginDate</c>, whether or not the
+    /// object itself is required, and name a required collection without descending into it.
+    /// Extensions are skipped because each one has its own table scope.
+    /// </summary>
+    /// <remarks>
+    /// The backend uses these paths to keep a valid document when it keeps a stored row whose
+    /// scope the request omits: a member its parent requires keeps its stored value.
+    /// </remarks>
+    public static IReadOnlyDictionary<string, IReadOnlySet<string>> BuildRequiredMemberPathsByTableScope(
+        JsonNode jsonSchemaForInsert,
+        IEnumerable<string> tableScopes
+    )
+    {
+        var result = new Dictionary<string, IReadOnlySet<string>>(StringComparer.Ordinal);
+
+        foreach (string tableScope in tableScopes)
+        {
+            JsonNode schemaNode =
+                NavigateToScopeSchemaNode(jsonSchemaForInsert, tableScope)
+                ?? throw new InvalidOperationException(
+                    $"Table scope '{tableScope}' could not be resolved in jsonSchemaForInsert. The write "
+                        + "plan and schema must agree."
+                );
+
+            var paths = new HashSet<string>(StringComparer.Ordinal);
+            CollectRequiredMemberPaths(schemaNode, prefix: "", paths);
+            result[tableScope] = paths;
+        }
+
+        return result;
+    }
+
+    private static void CollectRequiredMemberPaths(
+        JsonNode objectSchema,
+        string prefix,
+        HashSet<string> paths
+    )
+    {
+        foreach (string member in ExtractRequiredMembers(objectSchema))
+        {
+            paths.Add(prefix + member);
+        }
+
+        if (objectSchema["properties"] is not JsonObject properties)
+        {
+            return;
+        }
+
+        foreach ((string name, JsonNode? propertySchema) in properties)
+        {
+            if (
+                name == "_ext"
+                || propertySchema?["properties"] is null
+                || propertySchema["type"]?.GetValue<string>() == "array"
+            )
+            {
+                continue;
+            }
+
+            CollectRequiredMemberPaths(propertySchema, $"{prefix}{name}.", paths);
+        }
+    }
+
+    /// <summary>
     /// Walks <paramref name="root"/> to the schema node corresponding to a
     /// canonical <c>JsonScope</c>. Returns <c>null</c> when the scope cannot be
     /// resolved against the schema (missing property, missing items child, etc.).

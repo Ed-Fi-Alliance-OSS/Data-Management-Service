@@ -691,6 +691,15 @@ public class Given_A_Writable_Profile_Post_Create_With_Profile_Hiding_A_Required
         _requestInfo.BackendProfileWriteContext.Should().NotBeNull();
     }
 
+    [Test]
+    public void It_passes_the_schema_required_member_paths_of_the_table_scopes_to_the_backend()
+    {
+        _requestInfo
+            .BackendProfileWriteContext!.SchemaRequiredMemberPathsByTableScope!["$"]
+            .Should()
+            .BeEquivalentTo("studentUniqueId", "schoolReference.schoolId", "schoolReference.schoolYear");
+    }
+
     private static ProfileWritePipelineMiddleware CreateMiddleware()
     {
         return new ProfileWritePipelineMiddleware(NullLogger<ProfileWritePipelineMiddleware>.Instance);

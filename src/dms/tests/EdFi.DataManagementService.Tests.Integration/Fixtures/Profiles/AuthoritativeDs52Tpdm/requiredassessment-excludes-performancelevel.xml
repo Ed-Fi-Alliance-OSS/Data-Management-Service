@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    A visible collection whose ExcludeOnly rule lists an embedded object that its own rule includes.
+    Each requiredAssessments item stays visible, and its performanceLevel object is
+    excluded in full: a GET leaves it out and a PUT keeps it as stored.
+-->
+<Profile name="RequiredAssessment-Excludes-PerformanceLevel">
+    <Resource name="GraduationPlan">
+        <ReadContentType memberSelection="IncludeAll">
+            <Collection name="requiredAssessments" memberSelection="ExcludeOnly">
+                <Object name="performanceLevel" memberSelection="IncludeAll" />
+            </Collection>
+        </ReadContentType>
+        <WriteContentType memberSelection="IncludeAll">
+            <Collection name="requiredAssessments" memberSelection="ExcludeOnly">
+                <Object name="performanceLevel" memberSelection="IncludeAll" />
+            </Collection>
+        </WriteContentType>
+    </Resource>
+</Profile>

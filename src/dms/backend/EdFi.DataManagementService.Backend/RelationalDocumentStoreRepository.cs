@@ -186,8 +186,9 @@ public sealed class RelationalDocumentStoreRepository(
         var profileWriteContext = upsertRequest.BackendProfileWriteContext;
         var selectedBody = profileWriteContext?.Request.WritableRequestBody ?? upsertRequest.EdfiDoc;
 
-        // References and descriptors are extracted from the raw submitted body, but a
-        // writable profile may hide submitted members that the shaper strips from selectedBody.
+        // References and descriptors are extracted from the submitted body less the members a
+        // writable profile excludes in full, but the profile may hide other submitted members
+        // that the shaper strips from selectedBody.
         // Restrict resolution to the references/descriptors still present in the shaped body so
         // hidden ones are accepted and ignored rather than resolved/written or rejected as
         // unresolved. Identity references preserved by the shaper remain present and are retained.

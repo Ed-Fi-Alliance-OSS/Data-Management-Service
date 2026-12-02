@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    A visible collection whose ExcludeOnly rule lists the reference that keys its items.
+    The listed object is excluded in full, which hides every requiredAssessments key member, so a
+    write is refused.
+-->
+<Profile name="RequiredAssessment-Excludes-AssessmentReference">
+    <Resource name="GraduationPlan">
+        <WriteContentType memberSelection="IncludeAll">
+            <Collection name="requiredAssessments" memberSelection="ExcludeOnly">
+                <Object name="assessmentReference" memberSelection="IncludeAll" />
+            </Collection>
+        </WriteContentType>
+    </Resource>
+</Profile>

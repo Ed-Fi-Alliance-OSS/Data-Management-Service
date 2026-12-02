@@ -582,11 +582,9 @@ public class ReadableProfileProjectorTests
         }
 
         [Test]
-        public void It_includes_extension_with_rule()
+        public void It_excludes_the_extension_the_rule_lists()
         {
-            var sample = (_result["_ext"] as JsonObject)!["sample"] as JsonObject;
-            sample.Should().NotBeNull();
-            sample!["sampleField1"]?.GetValue<string>().Should().Be("value1");
+            (_result["_ext"] as JsonObject)!.ContainsKey("sample").Should().BeFalse();
         }
 
         [Test]
@@ -2467,6 +2465,248 @@ public class ReadableProfileProjectorTests
         public void It_preserves_included_non_null_value()
         {
             _result["nameOfInstitution"]?.GetValue<string>().Should().Be("Test School");
+        }
+    }
+
+    // =======================================================================
+    //  ExcludeOnly excludes the collections, objects and extensions it lists
+    // =======================================================================
+
+    private static CollectionRule Collection(
+        string name,
+        MemberSelection memberSelection,
+        IReadOnlyList<PropertyRule>? properties = null,
+        IReadOnlyList<ObjectRule>? nestedObjects = null,
+        IReadOnlyList<CollectionRule>? nestedCollections = null,
+        IReadOnlyList<ExtensionRule>? extensions = null
+    ) =>
+        new(
+            Name: name,
+            MemberSelection: memberSelection,
+            LogicalSchema: null,
+            Properties: properties,
+            NestedObjects: nestedObjects,
+            NestedCollections: nestedCollections,
+            Extensions: extensions,
+            ItemFilter: null
+        );
+
+    private static ObjectRule Object(
+        string name,
+        MemberSelection memberSelection,
+        IReadOnlyList<PropertyRule>? properties = null,
+        IReadOnlyList<ObjectRule>? nestedObjects = null,
+        IReadOnlyList<CollectionRule>? collections = null
+    ) =>
+        new(
+            Name: name,
+            MemberSelection: memberSelection,
+            LogicalSchema: null,
+            Properties: properties,
+            NestedObjects: nestedObjects,
+            Collections: collections,
+            Extensions: null
+        );
+
+    private static ExtensionRule Extension(
+        string name,
+        MemberSelection memberSelection,
+        IReadOnlyList<PropertyRule>? properties = null,
+        IReadOnlyList<ObjectRule>? objects = null,
+        IReadOnlyList<CollectionRule>? collections = null
+    ) =>
+        new(
+            Name: name,
+            MemberSelection: memberSelection,
+            LogicalSchema: null,
+            Properties: properties,
+            Objects: objects,
+            Collections: collections
+        );
+
+    [TestFixture]
+    [Parallelizable]
+    public class Given_ExcludeOnly_Root_Listing_A_Collection_An_Object_And_An_Extension
+        : ReadableProfileProjectorTests
+    {
+        private JsonNode _result = null!;
+
+        [SetUp]
+        public void SetUp()
+        {
+            var source = JsonNode.Parse(
+                """
+                {
+                  "id": "abc-123",
+                  "schoolId": 100,
+                  "nameOfInstitution": "Test School",
+                  "webSite": "https://example.org",
+                  "addresses": [ { "city": "Austin", "postalCode": "78701" } ],
+                  "gradeLevels": [ { "gradeLevelDescriptor": "uri://ed-fi.org/GradeLevelDescriptor#First" } ],
+                  "contentStandard": { "title": "A", "version": "1" },
+                  "otherObject": { "value": "kept" },
+                  "_ext": {
+                    "tpdm": { "postSecondaryInstitutionReference": { "postSecondaryInstitutionId": 1 } },
+                    "sample": { "sampleField": "kept" }
+                  }
+                }
+                """
+            )!;
+
+            // Each listed member's own rule includes it, and none of them should apply.
+            var contentType = CreateContentType(
+                MemberSelection.ExcludeOnly,
+                properties: [new PropertyRule("webSite")],
+                objects: [Object("contentStandard", MemberSelection.IncludeOnly, [new("title")])],
+                collections: [Collection("addresses", MemberSelection.IncludeAll)],
+                extensions: [Extension("tpdm", MemberSelection.IncludeAll)]
+            );
+
+            _result = _projector.Project(source, contentType, IdentityNames("schoolId"));
+        }
+
+        [Test]
+        public void It_leaves_out_the_listed_members_and_keeps_the_rest()
+        {
+            JsonNode expected = JsonNode.Parse(
+                """
+                {
+                  "id": "abc-123",
+                  "schoolId": 100,
+                  "nameOfInstitution": "Test School",
+                  "gradeLevels": [ { "gradeLevelDescriptor": "uri://ed-fi.org/GradeLevelDescriptor#First" } ],
+                  "otherObject": { "value": "kept" },
+                  "_ext": { "sample": { "sampleField": "kept" } }
+                }
+                """
+            )!;
+
+            JsonNode.DeepEquals(_result, expected).Should().BeTrue($"got {_result.ToJsonString()}");
+        }
+    }
+
+    [TestFixture]
+    [Parallelizable]
+    public class Given_ExcludeOnly_Root_Listing_The_Only_Extension : ReadableProfileProjectorTests
+    {
+        private JsonNode _result = null!;
+
+        [SetUp]
+        public void SetUp()
+        {
+            var source = JsonNode.Parse(
+                """
+                { "id": "abc-123", "schoolId": 100, "_ext": { "tpdm": { "field": "value" } } }
+                """
+            )!;
+
+            var contentType = CreateContentType(
+                MemberSelection.ExcludeOnly,
+                extensions: [Extension("tpdm", MemberSelection.ExcludeOnly, [new("other")])]
+            );
+
+            _result = _projector.Project(source, contentType, IdentityNames("schoolId"));
+        }
+
+        [Test]
+        public void It_omits_the_empty_ext_wrapper()
+        {
+            _result.AsObject().ContainsKey("_ext").Should().BeFalse();
+        }
+    }
+
+    [TestFixture]
+    [Parallelizable]
+    public class Given_ExcludeOnly_Rules_Below_The_Root : ReadableProfileProjectorTests
+    {
+        private JsonNode _result = null!;
+
+        [SetUp]
+        public void SetUp()
+        {
+            var source = JsonNode.Parse(
+                """
+                {
+                  "id": "abc-123",
+                  "schoolId": 100,
+                  "classPeriods": [
+                    {
+                      "name": "First",
+                      "secret": "x",
+                      "meetingTimes": [ { "startTime": "08:00" } ],
+                      "period": { "value": "p" },
+                      "_ext": { "sample": { "field": "x" } }
+                    }
+                  ],
+                  "details": {
+                    "value": "kept",
+                    "inner": { "value": "x" },
+                    "rows": [ { "value": "x" } ]
+                  },
+                  "_ext": {
+                    "sample": {
+                      "kept": "kept",
+                      "things": [ { "value": "x" } ],
+                      "thing": { "value": "x" }
+                    }
+                  }
+                }
+                """
+            )!;
+
+            // Visible parents under IncludeAll, each with an ExcludeOnly rule that lists children.
+            var contentType = CreateContentType(
+                MemberSelection.IncludeAll,
+                objects:
+                [
+                    Object(
+                        "details",
+                        MemberSelection.ExcludeOnly,
+                        nestedObjects: [Object("inner", MemberSelection.IncludeAll)],
+                        collections: [Collection("rows", MemberSelection.IncludeAll)]
+                    ),
+                ],
+                collections:
+                [
+                    Collection(
+                        "classPeriods",
+                        MemberSelection.ExcludeOnly,
+                        properties: [new("secret")],
+                        nestedObjects: [Object("period", MemberSelection.IncludeAll)],
+                        nestedCollections: [Collection("meetingTimes", MemberSelection.IncludeAll)],
+                        extensions: [Extension("sample", MemberSelection.IncludeAll)]
+                    ),
+                ],
+                extensions:
+                [
+                    Extension(
+                        "sample",
+                        MemberSelection.ExcludeOnly,
+                        objects: [Object("thing", MemberSelection.IncludeAll)],
+                        collections: [Collection("things", MemberSelection.IncludeAll)]
+                    ),
+                ]
+            );
+
+            _result = _projector.Project(source, contentType, IdentityNames("schoolId"));
+        }
+
+        [Test]
+        public void It_leaves_out_the_members_each_nested_rule_lists()
+        {
+            JsonNode expected = JsonNode.Parse(
+                """
+                {
+                  "id": "abc-123",
+                  "schoolId": 100,
+                  "classPeriods": [ { "name": "First" } ],
+                  "details": { "value": "kept" },
+                  "_ext": { "sample": { "kept": "kept" } }
+                }
+                """
+            )!;
+
+            JsonNode.DeepEquals(_result, expected).Should().BeTrue($"got {_result.ToJsonString()}");
         }
     }
 }

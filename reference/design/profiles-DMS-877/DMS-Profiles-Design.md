@@ -325,9 +325,12 @@ public enum FilterMode { IncludeOnly, ExcludeOnly }
 │  │    if MemberSelection == ExcludeOnly:  │                                 │
 │  │      remove if in profile list         │                                 │
 │  │                                        │                                 │
-│  │  For each collection:                  │                                 │
-│  │    apply collection-level rules        │                                 │
-│  │    apply item-level filters            │                                 │
+│  │  For each collection the profile lists:│                                 │
+│  │    if parent is ExcludeOnly:           │                                 │
+│  │      remove the whole collection       │                                 │
+│  │    otherwise:                          │                                 │
+│  │      apply collection-level rules      │                                 │
+│  │      apply item-level filters          │                                 │
 │  └────────┬───────────────────────────────┘                                 │
 │           │                                                                 │
 │           ▼                                                                 │
@@ -355,10 +358,18 @@ public static class ProfileResponseFilter
         // Filter top-level properties
         FilterProperties(result, readContent.Properties, readContent.MemberSelection);
 
-        // Filter collections
+        // Filter collections. The parent's mode decides whether a listed collection is
+        // visible (7.2): under ExcludeOnly it is excluded in full, so its own rule never applies.
         foreach (var collectionRule in readContent.Collections)
         {
-            FilterCollection(result, collectionRule);
+            if (readContent.MemberSelection == MemberSelection.ExcludeOnly)
+            {
+                result.AsObject().Remove(collectionRule.Name);
+            }
+            else
+            {
+                FilterCollection(result, collectionRule);
+            }
         }
 
         return result;
@@ -446,7 +457,9 @@ This prevents profiles from creating unusable responses.
 │           ▼                                                                 │
 │  ┌─────────────────────────────────────────┐                                │
 │  │  ValidateDocumentMiddleware             │                                │
-│  │  (existing JSON schema validation)      │                                │
+│  │  (removes members a writable profile    │                                │
+│  │   excludes in full, then runs           │                                │
+│  │   JSON schema validation)               │                                │
 │  │  (existing overpost removal)            │                                │
 │  └────────┬────────────────────────────────┘                                │
 │           │                                                                 │
@@ -499,12 +512,37 @@ profile's WriteContentType excludes:
 - Any required collections (or required members within collection items)
 - Any required embedded objects (or required members within embedded objects)
 
-**Note:** Update (PUT) behavior is different. Updates are allowed as long as
-key fields are present, even if the profile excludes other required members.
-This is because the existing resource already has those required values stored.
+A collection or embedded object listed in an `ExcludeOnly` rule counts as
+excluded, whatever the `memberSelection` of its own element (7.2, 7.4), when the
+schema declares the member as that kind. A listed element whose kind does not
+match the schema, such as an `<Object>` that names a scalar or an array, is
+ignored: it excludes nothing and defines no scope, so the write stores the
+member as sent. A listed extension does not make the resource non-creatable
+(7.5).
 
-If a profile makes a resource non-creatable, POST requests return a
-**400 Bad Request** with a `DataPolicyException`:
+Request validation neither requires nor validates a collection, object or
+extension that an `ExcludeOnly` rule lists and the schema declares as that kind
+(an array for `<Collection>`, an object for `<Object>`). A request may omit such
+a member even when the resource requires it, or send a value that would fail
+validation; the write ignores it either way. A POST that creates the resource
+therefore reaches this check and returns `data-policy-enforced`, not
+`data-validation-failed`. Every other required member is still required by
+schema validation, including one that an `IncludeOnly` rule leaves out or a
+`<Property>` rule excludes, and a listed element whose kind does not match the
+schema.
+
+**Note:** Update (PUT) behavior is different, and so is a POST that updates an
+existing resource. The creatability check on the resource itself does not
+apply, so an update that satisfies schema validation is allowed even if the
+profile excludes required members: the existing resource already has those
+values stored. Under the rule above, an update may omit the required
+collections and objects that an `ExcludeOnly` rule lists; it must still carry
+every other required member. An update still checks creatability for each
+visible embedded object or collection item it adds that is not stored yet,
+including one inside a visible extension.
+
+If a profile makes a resource non-creatable, a POST that would create a new
+resource returns a **400 Bad Request** with a `DataPolicyException`:
 
 ```json
 {
@@ -610,6 +648,20 @@ the incoming item should be matched against. In ODS/API, attempting to
 exclude a key field results in a `DataPolicyException` because the signature
 (identity) of the item cannot be determined without all key fields.
 
+DMS refuses every write under a profile that keeps a collection visible but
+hides one of its key fields, a PUT as well as a POST, before it shapes the
+request. A collection that the profile excludes in full is not checked, because
+a write keeps its items as stored and never matches them. The refusal is currently reported as a server error;
+DMS-1703 decides how DMS answers a profile the ODS/API rejects. Request schema
+validation runs before this check, so a request that also fails schema
+validation returns `data-validation-failed` instead. A key field counts as
+excluded when a `<Property>` rule hides it, when it lies under an `<Object>`
+that the collection's `ExcludeOnly` rule lists (such as `assessmentReference`
+on `requiredAssessments`), or when the rule of an `<Object>` it lies under
+leaves it out. As in the ODS/API, an `IncludeOnly` collection rule includes a
+key reference it lists as an `<Object>`, so listing `assessmentReference` that
+way keeps its key fields visible unless the object's own rule leaves one out.
+
 **Key fields for collections** are defined by the `ArrayUniquenessConstraint`
 in the ApiSchema. For example, for addresses, the key fields are:
 
@@ -667,13 +719,51 @@ using the standard `<Property>` element just like scalar properties.
 
 ### 7.2 Collection-Level Rules
 
-Collections can have their own `memberSelection`:
+Whether a `<Collection>` element includes or excludes its collection depends on
+the `memberSelection` of the parent rule that lists it, as in the ODS/API:
+
+- Under an `IncludeOnly` or `IncludeAll` parent, the collection is visible and
+  its own `memberSelection` filters each item.
+- Under an `ExcludeOnly` parent, the collection is excluded in full, whatever
+  its own `memberSelection`, item filter or child elements. A GET leaves it
+  out, a PUT or a POST that updates keeps it as stored whatever the request
+  sends for it, or when the request omits it, and a POST that creates a
+  resource is refused with `data-policy-enforced` when the collection is
+  required (see 6.2.1). An excluded collection inside a visible collection
+  item is kept only as long as that item is. A write that matches the item
+  keeps the excluded collection. A write that removes the item deletes it with
+  everything stored under it, excluded collection included, whether the write
+  leaves the item out, sends its collection empty, or omits the visible
+  extension that holds the item's collection (7.5).
+
+On a visible collection, the collection's own `memberSelection` applies:
 
 | Value | Behavior |
 |-------|----------|
 | `IncludeAll` | Include entire collection with all items |
 | `IncludeOnly` | Include collection, filter to specified properties |
 | `ExcludeOnly` | Include collection, exclude specified properties |
+
+For example, this rule excludes `addresses`, although the collection's own
+element includes all its members:
+
+```xml
+<ReadContentType memberSelection="ExcludeOnly">
+    <Property name="nameOfInstitution" />
+    <Collection name="addresses" memberSelection="IncludeAll" />
+</ReadContentType>
+```
+
+To keep `addresses` and filter its items, list it under a parent that includes
+it, such as an `IncludeAll` parent:
+
+```xml
+<ReadContentType memberSelection="IncludeAll">
+    <Collection name="addresses" memberSelection="ExcludeOnly">
+        <Property name="nameOfCounty" />
+    </Collection>
+</ReadContentType>
+```
 
 **Note:** `ExcludeAll` is defined in the ODS XSD schema but throws
 `NotImplementedException` at runtime. DMS should not support `ExcludeAll`
@@ -852,6 +942,25 @@ Profiles support filtering properties within nested objects using the
 
 #### Member Selection Modes for Objects
 
+As with collections (7.2), the parent rule decides whether an `<Object>`
+element includes or excludes the object. Under an `ExcludeOnly` parent, a
+listed object is excluded in full, whatever its own `memberSelection` and child
+elements: a GET leaves it out, a PUT or a POST that updates keeps it as stored,
+including any reference inside it, even when the request omits it, and a POST
+that creates a resource is refused with `data-policy-enforced` when the object
+is required. One exception applies: an object that carries the resource's
+identity, such as `schoolReference` on a StudentSchoolAssociation, is not
+excluded, because a write cannot omit the resource's identity. Reads and writes
+treat it differently:
+
+- A write applies the object's own rule to its members, and still keeps every
+  identity member the rule leaves out (5.4).
+- A GET returns the whole object, as it returns every root identity member,
+  before any rule is evaluated; the object's own rule does not filter it.
+
+Under an `IncludeOnly` or `IncludeAll` parent, the object is visible and its
+own mode filters its members:
+
 | Mode | Behavior |
 |------|----------|
 | `IncludeOnly` | Only listed properties/objects/collections included |
@@ -875,7 +984,9 @@ Exclude the `Title` property from the `AssessmentContentStandard` nested object:
 ```
 
 **Behavior:** All properties of `AssessmentContentStandard` are included
-except `Title`.
+except `Title`. The `IncludeAll` parent keeps the object visible; under an
+`ExcludeOnly` parent, the same `<Object>` element would exclude
+`AssessmentContentStandard` in full.
 
 #### Example 2: Include Only Specific Properties from Nested Object
 
@@ -916,6 +1027,40 @@ public record ObjectRule(
 
 Ed-Fi extensions are filtered using the `<Extension>` element, which works
 similarly to `<Object>` but targets extension namespaces.
+
+The parent rule decides whether an `<Extension>` element includes or excludes
+the extension:
+
+- Under an `ExcludeOnly` parent, a listed extension is excluded in full,
+  whatever its own `memberSelection` and child elements. A GET leaves it out
+  and omits `_ext` when no extension remains. A PUT or a POST that updates
+  keeps the stored extension data, whatever the request sends for it. A
+  reference the request submits inside the excluded extension is ignored, so
+  it is not resolved. As in the ODS/API, a listed extension does not make a
+  resource non-creatable; a POST that creates the resource stores no data for
+  it. A visible extension is different: a write that adds an embedded object
+  or collection item inside it still checks that object or item's
+  creatability. A PUT or a POST that updates and omits a visible extension
+  clears the members the profile shows and keeps the ones it hides, such as an
+  excluded object or the items of an excluded collection; the stored extension
+  is removed only when it holds nothing hidden. When the extension is kept, the
+  members the schema requires keep their stored values, so the stored document
+  stays valid, and its visible collections are merged as though the request
+  sent them empty, except that a required collection keeps its items. A
+  visible item removed this way is deleted with everything stored under it,
+  including a collection the profile excludes inside the item (7.2), so such a
+  collection does not keep the extension. A required member of an optional
+  object inside the extension is kept only when that object is kept for its
+  own hidden data. For example, a profile that excludes `schoolDistricts` from
+  the Sample address extension keeps the required `onBusRoute` when a write
+  omits the extension. Until DMS-1742 is fixed, that particular update fails
+  earlier with HTTP 500, because Sample's address items are keyed by
+  descriptors.
+- An extension the `ExcludeOnly` parent does not list is included with all its
+  members.
+- Under an `IncludeOnly` parent, only listed extensions are included, and
+  under an `IncludeAll` parent every extension is included. A listed
+  extension's own `memberSelection` filters its members.
 
 #### Extension XML Structure
 
@@ -1578,8 +1723,19 @@ profile filtering rules:
 - `link` - Self-reference link
 - `_etag` - Concurrency token
 - `_lastModifiedDate` - Last modification timestamp
-- Properties ending with `Reference` - Resource references
+- Properties ending with `Reference` - Resource references, with the one
+  exception below
 - Properties ending with `UniqueId` - Natural key identifiers
+
+The exception is a reference that an `ExcludeOnly` rule lists in an `<Object>`
+element and that is not part of the resource's identity, whose top-level
+members come from the resource's `identityJsonPaths`. The request and response
+pipelines exclude that reference, so the schema removes it from its properties
+and `required` array (13.5.2). For example, an `ExcludeOnly` rule that lists
+CourseOffering's required `courseReference` in an `<Object>` element removes
+it, while `schoolReference` and `sessionReference`, which carry the identity,
+stay. A reference that another element or mode names is kept, and every
+reference is kept when the filter has no identity information for the resource.
 
 #### 13.5.2 Property Filtering Rules
 
@@ -1592,20 +1748,31 @@ After preserving required properties, apply `MemberSelection` rules:
 
 **ExcludeOnly Mode**:
 
-- Remove only properties explicitly listed in the profile's property collection
+- Remove properties explicitly listed in the profile's property collection
+- Remove the objects and collections listed in the profile's `Objects` and
+  `Collections`, whatever their own `memberSelection` (7.2, 7.4)
 - Exception: Always-included properties cannot be excluded
 
 **IncludeAll Mode**:
 
 - Keep all properties (no filtering applied)
 
-#### 13.5.3 Additional Includes
+#### 13.5.3 Objects, Collections and Extensions
 
-Beyond individual properties, readable schemas must include:
+The schema filter works on the resource's top-level properties. Objects and
+collections listed in `Objects` and `Collections` follow the parent
+`memberSelection`:
 
-- All properties specified in `Objects` collection (nested objects)
-- All properties specified in `Collections` collection (array properties)
-- `_ext` property if the profile has any `Extensions` rules
+- Under `IncludeOnly`, a listed object or collection is kept.
+- Under `ExcludeOnly`, a listed object or collection is removed (13.5.2).
+- Under `IncludeAll`, every object and collection is kept.
+
+The `_ext` property is kept or removed as a whole; the schema does not add or
+remove individual extension namespaces. Under `IncludeOnly`, `_ext` is kept
+when the profile has any `Extensions` rule and removed otherwise. Under
+`ExcludeOnly` and `IncludeAll`, `_ext` is kept, including the schema of an
+extension that an `ExcludeOnly` rule lists, although such an extension is
+excluded at runtime (7.5).
 
 #### 13.5.4 Required Array Updates
 
@@ -1633,7 +1800,9 @@ The following properties are **always excluded** from writable schemas:
 
 The following properties are **always included** for identity purposes:
 
-- Properties ending with `Reference` - Required for referential integrity
+- Properties ending with `Reference` - Required for referential integrity,
+  except a reference outside the resource's identity that an `ExcludeOnly`
+  rule lists in an `<Object>` element (13.5.1)
 - Properties ending with `UniqueId` - Natural key identifiers
 
 #### 13.6.3 Property Filtering Rules
@@ -1647,16 +1816,19 @@ After applying always-excluded/included rules, apply `MemberSelection` rules:
 
 **ExcludeOnly Mode**:
 
-- Remove only properties explicitly listed in the profile's property collection
+- Remove properties explicitly listed in the profile's property collection
+- Remove the objects and collections listed in the profile's `Objects` and
+  `Collections`, whatever their own `memberSelection` (7.2, 7.4)
 - Exception: Identity properties cannot be excluded
 
 **IncludeAll Mode**:
 
 - Include all properties (except always-excluded fields)
 
-#### 13.6.4 Additional Includes
+#### 13.6.4 Objects, Collections and Extensions
 
-Same rules as readable schemas for Objects, Collections, and Extensions.
+Same rules as readable schemas (13.5.3) for objects, collections and the `_ext`
+property.
 
 #### 13.6.5 Required Array Updates
 

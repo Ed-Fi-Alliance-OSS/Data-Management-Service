@@ -32,6 +32,33 @@ public static class ProfileCollectionAlignedExtensionScenarios
     public const string AlignedChildScope = "$.parents[*]._ext.aligned.children[*]";
     public const string ExtensionChildScope = "$.parents[*]._ext.aligned.children[*].extensionChildren[*]";
 
+    /// <summary>
+    /// Builds the schema-required member paths with Core's builder, from the fixture's own aligned
+    /// extension schema with <c>alignedVisibleScalar</c> and <c>children</c> marked required, so
+    /// a test feeds the backend the paths in the form Core produces.
+    /// </summary>
+    public static IReadOnlyDictionary<
+        string,
+        IReadOnlySet<string>
+    > RequiredMemberPathsRequiringAlignedVisibleMembers()
+    {
+        string apiSchemaPath = FixturePathResolver.ResolveRepositoryRelativePath(
+            AppContext.BaseDirectory,
+            $"{FixtureRelativePath}/inputs/aligned.ApiSchema.json"
+        );
+        JsonNode insertSchema = JsonNode.Parse(File.ReadAllText(apiSchemaPath))!["projectSchema"]![
+            "resourceSchemas"
+        ]!["parentResources"]!["jsonSchemaForInsert"]!;
+        insertSchema["properties"]!["parents"]!["items"]!["properties"]!["_ext"]!["properties"]!["aligned"]![
+            "required"
+        ] = new JsonArray("alignedVisibleScalar", "children");
+
+        return EffectiveSchemaRequiredMembersBuilder.BuildRequiredMemberPathsByTableScope(
+            insertSchema,
+            [AlignedScope]
+        );
+    }
+
     public static readonly QualifiedResourceName ParentResource = new("Ed-Fi", "ParentResource");
 
     public static readonly ResourceInfo ParentResourceInfo = new(

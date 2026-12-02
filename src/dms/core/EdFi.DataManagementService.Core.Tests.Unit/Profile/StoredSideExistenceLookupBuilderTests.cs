@@ -825,6 +825,109 @@ public abstract class StoredSideExistenceLookupBuilderTests
         }
     }
 
+    [TestFixture]
+    public class Given_A_Hidden_Root_Extension_With_A_Child_Object_Rule
+        : StoredSideExistenceLookupBuilderTests
+    {
+        private static readonly IReadOnlyList<CompiledScopeDescriptor> _scopes =
+        [
+            new(
+                JsonScope: "$",
+                ScopeKind: ScopeKind.Root,
+                ImmediateParentJsonScope: null,
+                CollectionAncestorsInOrder: [],
+                SemanticIdentityRelativePathsInOrder: [],
+                CanonicalScopeRelativeMemberPaths: ["nameOfInstitution"]
+            ),
+            new(
+                JsonScope: "$._ext.tpdm",
+                ScopeKind: ScopeKind.NonCollection,
+                ImmediateParentJsonScope: "$",
+                CollectionAncestorsInOrder: [],
+                SemanticIdentityRelativePathsInOrder: [],
+                CanonicalScopeRelativeMemberPaths: []
+            ),
+            new(
+                JsonScope: "$._ext.tpdm.postSecondaryInstitutionReference",
+                ScopeKind: ScopeKind.NonCollection,
+                ImmediateParentJsonScope: "$._ext.tpdm",
+                CollectionAncestorsInOrder: [],
+                SemanticIdentityRelativePathsInOrder: [],
+                CanonicalScopeRelativeMemberPaths: []
+            ),
+        ];
+
+        private StoredSideExistenceLookupResult _result = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            JsonNode storedDoc = JsonNode.Parse(
+                """
+                {
+                    "nameOfInstitution": "Stored",
+                    "_ext": {
+                        "tpdm": {
+                            "postSecondaryInstitutionReference": { "postSecondaryInstitutionId": 1 }
+                        }
+                    }
+                }
+                """
+            )!;
+
+            // The ExcludeOnly rule lists tpdm, so the extension is hidden in full.
+            var contentType = new ContentTypeDefinition(
+                MemberSelection: MemberSelection.ExcludeOnly,
+                Properties: [],
+                Objects: [],
+                Collections: [],
+                Extensions:
+                [
+                    new ExtensionRule(
+                        Name: "tpdm",
+                        MemberSelection: MemberSelection.IncludeAll,
+                        LogicalSchema: null,
+                        Properties: null,
+                        Objects:
+                        [
+                            new ObjectRule(
+                                Name: "postSecondaryInstitutionReference",
+                                MemberSelection: MemberSelection.IncludeAll,
+                                LogicalSchema: null,
+                                Properties: null,
+                                NestedObjects: null,
+                                Collections: null,
+                                Extensions: null
+                            ),
+                        ],
+                        Collections: null
+                    ),
+                ]
+            );
+
+            _result = BuildLookup(storedDoc, _scopes, contentType);
+        }
+
+        [Test]
+        public void It_emits_each_scope_once()
+        {
+            _result
+                .ClassifiedStoredScopes.Select(s => s.Address.JsonScope)
+                .Should()
+                .OnlyHaveUniqueItems()
+                .And.BeEquivalentTo("$", "$._ext.tpdm", "$._ext.tpdm.postSecondaryInstitutionReference");
+        }
+
+        [Test]
+        public void It_classifies_the_extension_and_its_child_as_hidden()
+        {
+            _result
+                .ClassifiedStoredScopes.Where(s => s.Address.JsonScope != "$")
+                .Should()
+                .OnlyContain(s => s.Visibility == ProfileVisibilityKind.Hidden);
+        }
+    }
+
     // -----------------------------------------------------------------------
     //  10. Hidden parent emits descendant scope states
     // -----------------------------------------------------------------------

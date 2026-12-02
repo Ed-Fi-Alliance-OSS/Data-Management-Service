@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    An ExcludeOnly rule whose elements name members of another kind: Object elements
+    name the gradeLevels collection and the webSite scalar, and a Collection element names the
+    nameOfInstitution scalar. No element excludes its member, so a write that omits a required one
+    still fails request validation, and a complete write stores every member as sent.
+-->
+<Profile name="ExcludeOnly-Mismatched-Kinds">
+    <Resource name="School">
+        <WriteContentType memberSelection="ExcludeOnly">
+            <Object name="gradeLevels" memberSelection="IncludeAll" />
+            <Object name="webSite" memberSelection="IncludeAll" />
+            <Collection name="nameOfInstitution" memberSelection="IncludeAll" />
+        </WriteContentType>
+    </Resource>
+</Profile>

@@ -232,6 +232,23 @@ internal sealed class ProfileCollectionWalker
                 continue;
             }
 
+            // A stored parent kept although the request omits it keeps the collections the
+            // schema requires as stored, so the document stays valid. The request carries no
+            // items for them.
+            if (
+                !parentContext.PreservedChildCollectionScopes.IsDefaultOrEmpty
+                && parentContext.PreservedChildCollectionScopes.Contains(jsonScope)
+            )
+            {
+                var preservedTableOutcome = PreserveCollectionTableRows(parentContext, tablePlan);
+                if (preservedTableOutcome is not null)
+                {
+                    return preservedTableOutcome;
+                }
+
+                continue;
+            }
+
             candidatesByScope.TryGetValue(jsonScope, out var candidates);
             // Whether or not candidates were grouped for this scope, the topology's
             // direct-child enumeration reached the scope, so any grouped candidate has
@@ -689,61 +706,78 @@ internal sealed class ProfileCollectionWalker
                 continue;
             }
 
-            // Locate current rows under this parent's physical identity. The walker's
-            // current-rows index is keyed by the *child-relevant* projection of the parent
-            // identity, mirroring the Normal-mode lookup symmetry.
-            var parentValuesForLookup = ProjectParentValuesForChildLookup(childTablePlan, parentContext);
+            var preservedTableOutcome = PreserveCollectionTableRows(parentContext, childTablePlan);
+            if (preservedTableOutcome is not null)
+            {
+                return preservedTableOutcome;
+            }
+        }
 
-            if (
-                !_currentCollectionRowsByTableAndParentIdentity.TryGetValue(
-                    (childTablePlan.TableModel.Table, new ParentIdentityKey(parentValuesForLookup)),
-                    out var currentRows
-                )
+        return null;
+    }
+
+    /// <summary>
+    /// Keeps every current row of <paramref name="childTablePlan"/> under the parent instance in
+    /// <paramref name="parentContext"/> unchanged, and recurses in Preserve mode under each one.
+    /// </summary>
+    private ProfileMergeOutcome? PreserveCollectionTableRows(
+        ProfileCollectionWalkerContext parentContext,
+        TableWritePlan childTablePlan
+    )
+    {
+        // Locate current rows under this parent's physical identity. The walker's
+        // current-rows index is keyed by the *child-relevant* projection of the parent
+        // identity, mirroring the Normal-mode lookup symmetry.
+        var parentValuesForLookup = ProjectParentValuesForChildLookup(childTablePlan, parentContext);
+
+        if (
+            !_currentCollectionRowsByTableAndParentIdentity.TryGetValue(
+                (childTablePlan.TableModel.Table, new ParentIdentityKey(parentValuesForLookup)),
+                out var currentRows
             )
-            {
-                continue;
-            }
+        )
+        {
+            return null;
+        }
 
-            if (!_tableStateBuilders.TryGetValue(childTablePlan.TableModel.Table, out var builder))
-            {
-                throw new InvalidOperationException(
-                    $"Profile collection walker has no pre-seeded TableStateBuilder for table "
-                        + $"'{ProfileBindingClassificationCore.FormatTable(childTablePlan)}'. The synthesizer "
-                        + "must seed a builder for every TableWritePlan in TablePlansInDependencyOrder "
-                        + "before invoking WalkChildren."
-                );
-            }
+        if (!_tableStateBuilders.TryGetValue(childTablePlan.TableModel.Table, out var builder))
+        {
+            throw new InvalidOperationException(
+                $"Profile collection walker has no pre-seeded TableStateBuilder for table "
+                    + $"'{ProfileBindingClassificationCore.FormatTable(childTablePlan)}'. The synthesizer "
+                    + "must seed a builder for every TableWritePlan in TablePlansInDependencyOrder "
+                    + "before invoking WalkChildren."
+            );
+        }
 
-            foreach (var currentRow in currentRows)
-            {
-                // Identity emission: same projected row values, stored ordinal preserved.
-                // Both Current and Merged sides get the projected row so the persister's
-                // set-difference treats it as unchanged.
-                builder.AddCurrentRow(currentRow.ProjectedRow);
-                builder.AddMergedRow(currentRow.ProjectedRow);
+        foreach (var currentRow in currentRows)
+        {
+            // Identity emission: same projected row values, stored ordinal preserved.
+            // Both Current and Merged sides get the projected row so the persister's
+            // set-difference treats it as unchanged.
+            builder.AddCurrentRow(currentRow.ProjectedRow);
+            builder.AddMergedRow(currentRow.ProjectedRow);
 
-                // Recurse into descendants of this preserved row, still in Preserve mode.
-                var preservedRowContainingAddress = BuildContainingScopeAddress(
-                    parentContext,
-                    childTablePlan.TableModel.JsonScope.Canonical,
-                    currentRow.SemanticIdentityInOrder
-                );
-                var preservedRowPhysicalIdentity =
-                    RelationalWriteMergeSupport.ExtractPhysicalRowIdentityValues(
-                        childTablePlan,
-                        currentRow.ProjectedRow.Values
-                    );
-                var preservedRowContext = new ProfileCollectionWalkerContext(
-                    ContainingScopeAddress: preservedRowContainingAddress,
-                    ParentPhysicalIdentityValues: preservedRowPhysicalIdentity,
-                    RequestSubstructure: null,
-                    ParentRequestNode: null
-                );
-                var preservedNestedOutcome = WalkChildren(preservedRowContext, WalkMode.Preserve);
-                if (preservedNestedOutcome is not null)
-                {
-                    return preservedNestedOutcome;
-                }
+            // Recurse into descendants of this preserved row, still in Preserve mode.
+            var preservedRowContainingAddress = BuildContainingScopeAddress(
+                parentContext,
+                childTablePlan.TableModel.JsonScope.Canonical,
+                currentRow.SemanticIdentityInOrder
+            );
+            var preservedRowPhysicalIdentity = RelationalWriteMergeSupport.ExtractPhysicalRowIdentityValues(
+                childTablePlan,
+                currentRow.ProjectedRow.Values
+            );
+            var preservedRowContext = new ProfileCollectionWalkerContext(
+                ContainingScopeAddress: preservedRowContainingAddress,
+                ParentPhysicalIdentityValues: preservedRowPhysicalIdentity,
+                RequestSubstructure: null,
+                ParentRequestNode: null
+            );
+            var preservedNestedOutcome = WalkChildren(preservedRowContext, WalkMode.Preserve);
+            if (preservedNestedOutcome is not null)
+            {
+                return preservedNestedOutcome;
             }
         }
 
@@ -900,7 +934,10 @@ internal sealed class ProfileCollectionWalker
             ),
             RequestSubstructure: recursionMode == WalkMode.Normal ? attachedScopeData : null,
             ParentRequestNode: recursionMode == WalkMode.Normal ? scopedRequestNode : null
-        );
+        )
+        {
+            PreservedChildCollectionScopes = result.RequiredChildCollectionScopes,
+        };
 
         return WalkChildren(alignedContext, recursionMode);
     }
@@ -928,6 +965,81 @@ internal sealed class ProfileCollectionWalker
         {
             builder.AddMergedRow(mergedRow);
         }
+    }
+
+    /// <summary>
+    /// Returns the JSON scopes of the collections directly under the stored separate-scope row
+    /// that hold a row the profile does not show, either because the collection is hidden or
+    /// because an item filter leaves the row out. Deleting the separate-scope row would delete
+    /// those rows with it.
+    /// </summary>
+    /// <remarks>
+    /// Core lists every visible stored row, and each one is also a current row, so a parent
+    /// instance with more current rows than visible stored rows holds a hidden row. Rows
+    /// nested deeper need no check: their parent is a direct child row, which is either
+    /// hidden itself or visible and deleted along with its descendants.
+    /// </remarks>
+    internal ImmutableHashSet<string> FindChildCollectionScopesWithHiddenRows(
+        TableWritePlan separateScopeTablePlan,
+        ScopeInstanceAddress separateScopeAddress,
+        CurrentSeparateScopeRowProjection currentRowProjection
+    )
+    {
+        ArgumentNullException.ThrowIfNull(separateScopeTablePlan);
+        ArgumentNullException.ThrowIfNull(separateScopeAddress);
+        ArgumentNullException.ThrowIfNull(currentRowProjection);
+
+        var separateScopeContext = new ProfileCollectionWalkerContext(
+            ContainingScopeAddress: separateScopeAddress,
+            ParentPhysicalIdentityValues: RelationalWriteMergeSupport.ExtractPhysicalRowIdentityValues(
+                separateScopeTablePlan,
+                currentRowProjection.ProjectedRow.Values
+            ),
+            RequestSubstructure: null,
+            ParentRequestNode: null
+        );
+
+        var scopesWithHiddenRows = ImmutableHashSet.CreateBuilder<string>(StringComparer.Ordinal);
+        foreach (var childTablePlan in EnumerateDirectChildCollectionScopes(separateScopeContext))
+        {
+            if (childTablePlan.TableModel.IdentityMetadata.TableKind is DbTableKind.CollectionExtensionScope)
+            {
+                continue;
+            }
+
+            var currentIndexKey = (
+                childTablePlan.TableModel.Table,
+                new ParentIdentityKey(ProjectParentValuesForChildLookup(childTablePlan, separateScopeContext))
+            );
+            if (
+                !_currentCollectionRowsByTableAndParentIdentity.TryGetValue(
+                    currentIndexKey,
+                    out var currentRows
+                )
+            )
+            {
+                continue;
+            }
+
+            var childJsonScope = childTablePlan.TableModel.JsonScope.Canonical;
+            var visibleIndexKey = (
+                childJsonScope,
+                ResolveEffectiveChildParentScopeAddress(separateScopeContext, childJsonScope)
+            );
+            var visibleStoredRowCount = _visibleStoredRowsByChildScopeAndParent.TryGetValue(
+                visibleIndexKey,
+                out var visibleStoredRows
+            )
+                ? visibleStoredRows.Length
+                : 0;
+
+            if (currentRows.Count > visibleStoredRowCount)
+            {
+                scopesWithHiddenRows.Add(childJsonScope);
+            }
+        }
+
+        return scopesWithHiddenRows.ToImmutable();
     }
 
     private CurrentSeparateScopeRowProjection? TryLookupCurrentSeparateScopeRowProjection(
@@ -2572,8 +2684,9 @@ internal sealed class ProfileCollectionWalker
         // last entry of the descendant's ancestor-collection-instance chain). The expander
         // only consumes states whose immediate collection ancestor matches the scope being
         // expanded; without this index it would re-scan every stored scope state for every
-        // collection scope. Empty-path / empty-ancestor states are filtered up front so
-        // they never enter the cache.
+        // collection scope. Empty-ancestor states, and visible states without hidden paths, are
+        // filtered up front so they never enter the cache. A hidden state is kept even without
+        // hidden paths, because the expander preserves every column under it.
         var statesByOwningCollectionScope = new Dictionary<string, ImmutableArray<StoredScopeState>>(
             StringComparer.Ordinal
         );
@@ -2583,7 +2696,7 @@ internal sealed class ProfileCollectionWalker
         foreach (var state in storedScopeStates)
         {
             if (
-                state.HiddenMemberPaths.IsDefaultOrEmpty
+                (state.HiddenMemberPaths.IsDefaultOrEmpty && state.Visibility != ProfileVisibilityKind.Hidden)
                 || state.Address.AncestorCollectionInstances.IsDefaultOrEmpty
             )
             {

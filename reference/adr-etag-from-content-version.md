@@ -3,7 +3,7 @@
 **Status:** Accepted — implemented in the relational backend; the three design docs
 (`update-tracking.md`, `transactions-and-concurrency.md`, `flattening-reconstitution.md`) have been
 updated to match. \
-**Date:** 2026-06-30 (accepted 2026-07-03; last amended 2026-09-30) \
+**Date:** 2026-06-30 (accepted 2026-07-03; last amended 2026-11-30) \
 **Deciders:** Development team (signed off 2026-07-08). \
 **Author:** Stephen Fuqua, with analysis assistance from Claude Opus 4.8 and Claude Opus 5.5 (Claude Code).
 The 2026-07-10 amendment was authored by Brad Banister, with implementation assistance from Codex.
@@ -24,6 +24,7 @@ are deliberately omitted; the implementation is the source of truth for those.
 | 2026-07-08 | `profileCode` clarified as a hash of the profile *name*. |
 | 2026-07-10 | Content coding added to the served etag. |
 | 2026-09-30 | `If-None-Match` restricted to conditional GET; the write create-guard was withdrawn (DMS-1576). |
+| 2026-11-30 | `profileCode` hashes a projection revision with the profile name, so a release that changes what a profile leaves out invalidates the tags served before it. |
 
 The sections below describe the current, consolidated design.
 
@@ -178,16 +179,21 @@ etag-value = ContentVersion "-" variantKey
 ETag       = DQUOTE etag-value DQUOTE               ; quotes are HTTP framing only
 ```
 
-1. **`schemaEpoch`** — the first 8 hex characters of the in-force `EffectiveSchemaHash`. It captures every
-   rendering input that is not document state, including the resource's field set and profile
-   *definitions*. A schema or profile-definition change rotates it, correctly invalidating etags whose
-   bytes are no longer reproducible.
+1. **`schemaEpoch`** — the first 8 hex characters of the in-force `EffectiveSchemaHash`. It captures the
+   schema's rendering inputs, such as the resource's field set. A schema change rotates it, correctly
+   invalidating etags whose bytes are no longer reproducible.
 2. **`format`** — a stable code for the response media type, from a fixed registry. Today `j` =
    `application/json`; further codes (e.g. `x` for XML) are reserved for future formats.
 3. **`profileCode`** — `_` when no profile applies; otherwise the first 8 hex characters of
-   `SHA-256(profileName)`. This hashes only the tiny, static profile name, never the representation, so
-   it upholds the decision to stop hashing document bodies. (A compile-time profile index was
-   considered, but the mapping model exposes no stable profile catalog to assign one.)
+   `SHA-256(profileName "\n" projectionRevision)`. The projection revision is a number the server
+   increments when a release changes what a profile leaves out of a response under an unchanged
+   definition, so a conditional `GET` with a tag served before that release no longer answers `304`.
+   The revision covers changes to the server's projection logic only. Editing a profile's definition
+   in the Configuration Service under the same name changes neither `profileCode` nor `schemaEpoch`,
+   so a tag served before the edit still matches.
+   This hashes only the tiny, static profile name and revision, never the representation, so it
+   upholds the decision to stop hashing document bodies. (A compile-time profile index was considered,
+   but the mapping model exposes no stable profile catalog to assign one.)
 4. **`linkFlag`** — `l` when links are emitted, `n` otherwise.
 5. **`contentCoding`** — `i` identity, `b` Brotli, `g` gzip, taken from the coding the response
    compression middleware selected. A new coding requires registering a new stable code.
@@ -234,8 +240,8 @@ binds clients, not the server.
 - **Why `profileCode` is ignored (2026-07-04).** The legacy ODS/API accepts an etag from a
   profile-filtered read as `If-Match` for a full write. An asymmetric read-only profile forces exactly
   that pattern, so profile sensitivity would produce a `412` the client cannot avoid. It also added no
-  lost-update protection. `schemaEpoch` stays significant because a schema or profile-definition change
-  genuinely changes reproducible bytes.
+  lost-update protection. `schemaEpoch` stays significant because a schema change genuinely changes
+  reproducible bytes.
 - **Strong only.** Weak (`W/`) tags are rejected.
 - **Quoted and unquoted accepted (2026-07-05).** The legacy ODS/API accepts both forms, so the DMS
   does too on input. This is safe because tags contain no whitespace, commas, or quotes. The DMS still

@@ -1,0 +1,146 @@
+// SPDX-License-Identifier: Apache-2.0
+// Licensed to the Ed-Fi Alliance under one or more agreements.
+// The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
+// See the LICENSE and NOTICES files in the project root for more information.
+
+using EdFi.DataManagementService.Tests.Integration.Fixtures;
+using EdFi.DataManagementService.Tests.Integration.Mssql;
+using EdFi.DataManagementService.Tests.Integration.Scenarios;
+
+namespace EdFi.DataManagementService.Tests.Integration.Tests.Mssql;
+
+/// <summary>
+/// Collections, objects and extensions listed in an ExcludeOnly rule, through the HTTP surface on Mssql.
+/// </summary>
+public sealed class Given_Mssql_ExcludeOnlyListedMembersProfile : MssqlApiIntegrationTestBase
+{
+    protected override FixtureKey Fixture => FixtureKey.AuthoritativeDs52Tpdm;
+
+    [Test]
+    public Task It_leaves_out_the_listed_collections_on_read() =>
+        ExcludeOnlyListedMembersProfileScenario.It_leaves_out_the_listed_collections_on_read(Harness);
+
+    [Test]
+    public Task It_keeps_the_listed_collections_as_stored_on_put() =>
+        ExcludeOnlyListedMembersProfileScenario.It_keeps_the_listed_collections_as_stored_on_put(Harness);
+
+    [Test]
+    public Task It_keeps_the_listed_collections_when_a_put_changes_their_item_count() =>
+        ExcludeOnlyListedMembersProfileScenario.It_keeps_the_listed_collections_when_a_put_changes_their_item_count(
+            Harness
+        );
+
+    [Test]
+    public Task It_refuses_a_create_and_accepts_an_update_by_post() =>
+        ExcludeOnlyListedMembersProfileScenario.It_refuses_a_create_and_accepts_an_update_by_post(Harness);
+
+    [Test]
+    public Task It_accepts_a_write_that_omits_the_listed_required_collections() =>
+        ExcludeOnlyListedMembersProfileScenario.It_accepts_a_write_that_omits_the_listed_required_collections(
+            Harness
+        );
+
+    [Test]
+    public Task It_leaves_out_and_keeps_the_listed_object() =>
+        ExcludeOnlyListedMembersProfileScenario.It_leaves_out_and_keeps_the_listed_object(Harness);
+
+    [Test]
+    public Task It_refuses_to_create_a_resource_whose_listed_object_is_required() =>
+        ExcludeOnlyListedMembersProfileScenario.It_refuses_to_create_a_resource_whose_listed_object_is_required(
+            Harness
+        );
+
+    [Test]
+    public Task It_accepts_a_write_that_omits_the_listed_required_object() =>
+        ExcludeOnlyListedMembersProfileScenario.It_accepts_a_write_that_omits_the_listed_required_object(
+            Harness
+        );
+
+    [Test]
+    public Task It_creates_a_resource_whose_listed_object_carries_its_identity() =>
+        ExcludeOnlyListedMembersProfileScenario.It_creates_a_resource_whose_listed_object_carries_its_identity(
+            Harness
+        );
+
+    [Test]
+    public Task It_leaves_out_and_keeps_the_listed_extension() =>
+        ExcludeOnlyListedMembersProfileScenario.It_leaves_out_and_keeps_the_listed_extension(Harness);
+
+    [Test]
+    public Task It_accepts_an_update_by_post_and_keeps_the_listed_extension() =>
+        ExcludeOnlyListedMembersProfileScenario.It_accepts_an_update_by_post_and_keeps_the_listed_extension(
+            Harness
+        );
+
+    [Test]
+    public Task It_updates_a_school_whose_visible_extension_lists_its_only_reference() =>
+        ExcludeOnlyListedMembersProfileScenario.It_updates_a_school_whose_visible_extension_lists_its_only_reference(
+            Harness
+        );
+
+    [Test]
+    public Task It_keeps_the_required_title_when_an_update_omits_a_content_standard_with_listed_authors() =>
+        ExcludeOnlyListedMembersProfileScenario.It_keeps_the_required_title_when_an_update_omits_a_content_standard_with_listed_authors(
+            Harness
+        );
+
+    [Test]
+    public Task It_keeps_the_stored_school_year_when_an_update_lists_a_key_unified_reference() =>
+        ExcludeOnlyListedMembersProfileScenario.It_keeps_the_stored_school_year_when_an_update_lists_a_key_unified_reference(
+            Harness
+        );
+
+    [Test]
+    public Task It_creates_a_school_without_the_listed_extension() =>
+        ExcludeOnlyListedMembersProfileScenario.It_creates_a_school_without_the_listed_extension(Harness);
+
+    [Test]
+    public Task It_leaves_out_and_keeps_a_listed_object_inside_a_collection_item() =>
+        ExcludeOnlyListedMembersProfileScenario.It_leaves_out_and_keeps_a_listed_object_inside_a_collection_item(
+            Harness
+        );
+
+    [Test]
+    public Task It_still_requires_a_member_listed_as_another_kind() =>
+        ExcludeOnlyListedMembersProfileScenario.It_still_requires_a_member_listed_as_another_kind(Harness);
+
+    [Test]
+    public Task It_stores_every_member_listed_as_another_kind() =>
+        ExcludeOnlyListedMembersProfileScenario.It_stores_every_member_listed_as_another_kind(Harness);
+
+    [Test]
+    public Task It_refuses_a_create_whose_IncludeOnly_rule_lists_a_required_collection_as_an_object() =>
+        ExcludeOnlyListedMembersProfileScenario.It_refuses_a_create_whose_IncludeOnly_rule_lists_a_required_collection_as_an_object(
+            Harness
+        );
+
+    [Test]
+    public Task It_refuses_a_put_whose_profile_lists_an_unknown_collection() =>
+        ExcludeOnlyListedMembersProfileScenario.It_refuses_a_put_whose_profile_lists_an_unknown_collection(
+            Harness
+        );
+
+    [Test]
+    public Task It_ignores_a_submitted_listed_object_that_would_fail_validation() =>
+        ExcludeOnlyListedMembersProfileScenario.It_ignores_a_submitted_listed_object_that_would_fail_validation(
+            Harness
+        );
+
+    [Test]
+    public Task It_refuses_a_write_whose_profile_excludes_the_collection_item_key() =>
+        ExcludeOnlyListedMembersProfileScenario.It_refuses_a_write_whose_profile_excludes_the_collection_item_key(
+            Harness
+        );
+
+    [Test]
+    public Task It_writes_a_collection_whose_IncludeOnly_rule_lists_its_key_reference_as_an_object() =>
+        ExcludeOnlyListedMembersProfileScenario.It_writes_a_collection_whose_IncludeOnly_rule_lists_its_key_reference_as_an_object(
+            Harness
+        );
+
+    [Test]
+    public Task It_rejects_a_malformed_extension_wrapper_as_invalid_data() =>
+        ExcludeOnlyListedMembersProfileScenario.It_rejects_a_malformed_extension_wrapper_as_invalid_data(
+            Harness
+        );
+}

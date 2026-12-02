@@ -45,7 +45,18 @@ internal static class ProfileFilteringPropertyScenarios
                 .ToImmutableArray()
         );
 
-    public static ContentTypeDefinition BuildProfile(MemberSelection mode, FilterMode filterMode)
+    /// <summary>
+    /// Builds the generated profile. <paramref name="mode"/> applies to the details object and the
+    /// children collection. <paramref name="itemsMode"/> applies to the items collection: an
+    /// IncludeOnly items rule includes its nested children rule, so the generated mode filters
+    /// inside a visible child, while an ExcludeOnly items rule excludes the children collection in
+    /// full.
+    /// </summary>
+    public static ContentTypeDefinition BuildProfile(
+        MemberSelection mode,
+        FilterMode filterMode,
+        MemberSelection itemsMode = MemberSelection.IncludeOnly
+    )
     {
         IReadOnlyList<PropertyRule> Fields(params string[] included) =>
             mode == MemberSelection.IncludeOnly
@@ -63,9 +74,11 @@ internal static class ProfileFilteringPropertyScenarios
         );
         var items = new CollectionRule(
             "items",
-            mode,
+            itemsMode,
             null,
-            Fields("itemId", "value"),
+            itemsMode == MemberSelection.IncludeOnly
+                ? [new("itemId"), new("value")]
+                : [new("secret"), new("kind")],
             null,
             [children],
             null,
@@ -168,7 +181,7 @@ internal static class ProfileFilteringPropertyScenarios
         };
 
     // Build the oracle from the immutable description, never by filtering the subject's JSON.
-    public static JsonObject Expected(Scenario scenario, bool readable)
+    public static JsonObject Expected(Scenario scenario, bool readable, bool childrenExcluded = false)
     {
         var expected = new JsonObject
         {
@@ -192,7 +205,7 @@ internal static class ProfileFilteringPropertyScenarios
         )
         {
             var projected = new JsonObject { ["itemId"] = index, ["value"] = item.Value };
-            if (!readable || item.Children.Length > 0)
+            if (!childrenExcluded && (!readable || item.Children.Length > 0))
             {
                 projected["children"] = new JsonArray(
                     item.Children.Select(

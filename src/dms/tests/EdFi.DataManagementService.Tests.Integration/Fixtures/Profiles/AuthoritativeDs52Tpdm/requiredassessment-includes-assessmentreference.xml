@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    A visible collection whose IncludeOnly rule lists the reference that keys its items as an
+    Object. The IncludeOnly rule includes the listed reference, so every
+    requiredAssessments key member stays visible and writes succeed.
+-->
+<Profile name="RequiredAssessment-Includes-AssessmentReference">
+    <Resource name="GraduationPlan">
+        <WriteContentType memberSelection="IncludeAll">
+            <Collection name="requiredAssessments" memberSelection="IncludeOnly">
+                <Object name="assessmentReference" memberSelection="IncludeAll" />
+            </Collection>
+        </WriteContentType>
+    </Resource>
+</Profile>

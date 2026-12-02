@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    The Property form of RequiredAssessment-Excludes-AssessmentReference: a visible collection whose
+    ExcludeOnly rule lists the reference that keys its items as a Property. A write is refused, as
+    when the reference is listed as an Object.
+-->
+<Profile name="RequiredAssessment-Excludes-AssessmentReference-Property">
+    <Resource name="GraduationPlan">
+        <WriteContentType memberSelection="IncludeAll">
+            <Collection name="requiredAssessments" memberSelection="ExcludeOnly">
+                <Property name="assessmentReference" />
+            </Collection>
+        </WriteContentType>
+    </Resource>
+</Profile>

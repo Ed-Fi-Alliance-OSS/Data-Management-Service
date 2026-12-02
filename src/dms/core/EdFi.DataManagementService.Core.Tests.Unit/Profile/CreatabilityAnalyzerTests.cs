@@ -695,6 +695,310 @@ public abstract class CreatabilityAnalyzerTests
     }
 
     // -----------------------------------------------------------------------
+    //  A required collection or object listed in an ExcludeOnly rule
+    // -----------------------------------------------------------------------
+
+    [TestFixture]
+    public class Given_Required_Members_Listed_In_An_ExcludeOnly_Rule : CreatabilityAnalyzerTests
+    {
+        private static CreatabilityResult Analyze(bool isCreate)
+        {
+            IReadOnlyList<CompiledScopeDescriptor> scopes =
+            [
+                new(
+                    JsonScope: "$",
+                    ScopeKind: ScopeKind.Root,
+                    ImmediateParentJsonScope: null,
+                    CollectionAncestorsInOrder: [],
+                    SemanticIdentityRelativePathsInOrder: [],
+                    CanonicalScopeRelativeMemberPaths: ["schoolId", "contentStandard.title"]
+                ),
+                new(
+                    JsonScope: "$.contentStandard",
+                    ScopeKind: ScopeKind.NonCollection,
+                    ImmediateParentJsonScope: "$",
+                    CollectionAncestorsInOrder: [],
+                    SemanticIdentityRelativePathsInOrder: [],
+                    CanonicalScopeRelativeMemberPaths: ["title"]
+                ),
+                new(
+                    JsonScope: "$.gradeLevels[*]",
+                    ScopeKind: ScopeKind.Collection,
+                    ImmediateParentJsonScope: "$",
+                    CollectionAncestorsInOrder: [],
+                    SemanticIdentityRelativePathsInOrder: ["gradeLevelDescriptor"],
+                    CanonicalScopeRelativeMemberPaths: ["gradeLevelDescriptor"]
+                ),
+            ];
+
+            // Each listed member's own rule includes it, which must not make it visible.
+            var profile = new ContentTypeDefinition(
+                MemberSelection: MemberSelection.ExcludeOnly,
+                Properties: [],
+                Objects:
+                [
+                    new ObjectRule(
+                        Name: "contentStandard",
+                        MemberSelection: MemberSelection.IncludeAll,
+                        LogicalSchema: null,
+                        Properties: null,
+                        NestedObjects: null,
+                        Collections: null,
+                        Extensions: null
+                    ),
+                ],
+                Collections:
+                [
+                    new CollectionRule(
+                        Name: "gradeLevels",
+                        MemberSelection: MemberSelection.IncludeAll,
+                        LogicalSchema: null,
+                        Properties: null,
+                        NestedObjects: null,
+                        NestedCollections: null,
+                        Extensions: null,
+                        ItemFilter: null
+                    ),
+                ],
+                Extensions: []
+            );
+
+            var classifier = new ProfileVisibilityClassifier(profile, scopes);
+            var analyzer = new CreatabilityAnalyzer(
+                scopes,
+                classifier,
+                "TestProfile",
+                "School",
+                isCreate ? "POST" : "PUT",
+                isCreate ? "Create" : "Update",
+                ["$.schoolId"]
+            );
+
+            ImmutableArray<RequestScopeState> scopeStates =
+            [
+                new(MakeAddress("$"), ProfileVisibilityKind.VisiblePresent, Creatable: false),
+                new(MakeAddress("$.contentStandard"), ProfileVisibilityKind.Hidden, Creatable: false),
+            ];
+
+            var effectiveRequired = new Dictionary<string, IReadOnlyList<string>>
+            {
+                ["$"] = ["schoolId", "contentStandard", "gradeLevels"],
+                ["$.contentStandard"] = ["title"],
+                ["$.gradeLevels[*]"] = ["gradeLevelDescriptor"],
+            };
+
+            return analyzer.Analyze(
+                scopeStates,
+                [],
+                new TestExistenceLookup(existingScopes: isCreate ? null : ScopeAddressSet(MakeAddress("$"))),
+                isCreate,
+                effectiveRequired
+            );
+        }
+
+        [Test]
+        public void It_rejects_a_create_and_reports_both_listed_members_as_hidden()
+        {
+            CreatabilityResult result = Analyze(isCreate: true);
+
+            result.RootResourceCreatable.Should().BeFalse();
+            result.Failures.Should().ContainSingle();
+            var failure = (RootCreateRejectedWhenNonCreatableCreatabilityViolationFailure)result.Failures[0];
+            failure
+                .HiddenCreationRequiredMemberPaths.Should()
+                .BeEquivalentTo("contentStandard", "gradeLevels");
+        }
+
+        [Test]
+        public void It_accepts_an_update_of_an_existing_resource()
+        {
+            CreatabilityResult result = Analyze(isCreate: false);
+
+            result.Failures.Should().BeEmpty();
+        }
+    }
+
+    [TestFixture]
+    public class Given_Required_Children_Listed_In_ExcludeOnly_Rules_Below_The_Root
+        : CreatabilityAnalyzerTests
+    {
+        private CreatabilityResult _result = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            IReadOnlyList<CompiledScopeDescriptor> scopes =
+            [
+                new(
+                    JsonScope: "$",
+                    ScopeKind: ScopeKind.Root,
+                    ImmediateParentJsonScope: null,
+                    CollectionAncestorsInOrder: [],
+                    SemanticIdentityRelativePathsInOrder: [],
+                    CanonicalScopeRelativeMemberPaths: ["field1"]
+                ),
+                new(
+                    JsonScope: "$.calendarReference",
+                    ScopeKind: ScopeKind.NonCollection,
+                    ImmediateParentJsonScope: "$",
+                    CollectionAncestorsInOrder: [],
+                    SemanticIdentityRelativePathsInOrder: [],
+                    CanonicalScopeRelativeMemberPaths: ["calendarCode"]
+                ),
+                new(
+                    JsonScope: "$.classPeriods[*]",
+                    ScopeKind: ScopeKind.Collection,
+                    ImmediateParentJsonScope: "$",
+                    CollectionAncestorsInOrder: [],
+                    SemanticIdentityRelativePathsInOrder: ["classPeriodName"],
+                    CanonicalScopeRelativeMemberPaths: ["classPeriodName"]
+                ),
+                // The listed children, as scope discovery adds them when the schema declares
+                // codes as an array and period as an object.
+                new(
+                    JsonScope: "$.calendarReference.codes[*]",
+                    ScopeKind: ScopeKind.Collection,
+                    ImmediateParentJsonScope: "$.calendarReference",
+                    CollectionAncestorsInOrder: [],
+                    SemanticIdentityRelativePathsInOrder: ["code"],
+                    CanonicalScopeRelativeMemberPaths: ["code"]
+                ),
+                new(
+                    JsonScope: "$.classPeriods[*].period",
+                    ScopeKind: ScopeKind.NonCollection,
+                    ImmediateParentJsonScope: "$.classPeriods[*]",
+                    CollectionAncestorsInOrder: ["$.classPeriods[*]"],
+                    SemanticIdentityRelativePathsInOrder: [],
+                    CanonicalScopeRelativeMemberPaths: ["periodName"]
+                ),
+            ];
+
+            // Visible children whose own ExcludeOnly rules list a required child, which each
+            // listed child's own rule includes.
+            var profile = new ContentTypeDefinition(
+                MemberSelection: MemberSelection.IncludeAll,
+                Properties: [],
+                Objects:
+                [
+                    new ObjectRule(
+                        Name: "calendarReference",
+                        MemberSelection: MemberSelection.ExcludeOnly,
+                        LogicalSchema: null,
+                        Properties: null,
+                        NestedObjects: null,
+                        Collections:
+                        [
+                            new CollectionRule(
+                                Name: "codes",
+                                MemberSelection: MemberSelection.IncludeAll,
+                                LogicalSchema: null,
+                                Properties: null,
+                                NestedObjects: null,
+                                NestedCollections: null,
+                                Extensions: null,
+                                ItemFilter: null
+                            ),
+                        ],
+                        Extensions: null
+                    ),
+                ],
+                Collections:
+                [
+                    new CollectionRule(
+                        Name: "classPeriods",
+                        MemberSelection: MemberSelection.ExcludeOnly,
+                        LogicalSchema: null,
+                        Properties: null,
+                        NestedObjects:
+                        [
+                            new ObjectRule(
+                                Name: "period",
+                                MemberSelection: MemberSelection.IncludeAll,
+                                LogicalSchema: null,
+                                Properties: null,
+                                NestedObjects: null,
+                                Collections: null,
+                                Extensions: null
+                            ),
+                        ],
+                        NestedCollections: null,
+                        Extensions: null,
+                        ItemFilter: null
+                    ),
+                ],
+                Extensions: []
+            );
+
+            var classifier = new ProfileVisibilityClassifier(profile, scopes);
+            var analyzer = new CreatabilityAnalyzer(
+                scopes,
+                classifier,
+                "TestProfile",
+                "Resource",
+                "PUT",
+                "Update"
+            );
+
+            ImmutableArray<RequestScopeState> scopeStates =
+            [
+                new(MakeAddress("$"), ProfileVisibilityKind.VisiblePresent, Creatable: false),
+                new(
+                    MakeAddress("$.calendarReference"),
+                    ProfileVisibilityKind.VisiblePresent,
+                    Creatable: false
+                ),
+            ];
+
+            ImmutableArray<VisibleRequestCollectionItem> items =
+            [
+                new(
+                    MakeCollectionRowAddress("$.classPeriods[*]", "classPeriodName", "Period1"),
+                    Creatable: false,
+                    "$.classPeriods[0]"
+                ),
+            ];
+
+            // Neither the child scope nor the item exists in stored state → attempted creates.
+            _result = analyzer.Analyze(
+                scopeStates,
+                items,
+                new TestExistenceLookup(),
+                isCreate: false,
+                new Dictionary<string, IReadOnlyList<string>>
+                {
+                    ["$"] = ["field1"],
+                    ["$.calendarReference"] = ["calendarCode", "codes"],
+                    ["$.classPeriods[*]"] = ["classPeriodName", "period"],
+                    ["$.calendarReference.codes[*]"] = [],
+                    ["$.classPeriods[*].period"] = [],
+                }
+            );
+        }
+
+        [Test]
+        public void It_rejects_the_new_child_scope_for_its_listed_required_collection()
+        {
+            _result
+                .EnrichedScopeStates.Should()
+                .Contain(s => s.Address.JsonScope == "$.calendarReference" && !s.Creatable);
+            _result
+                .Failures.OfType<VisibleScopeOrItemInsertRejectedWhenNonCreatableCreatabilityViolationFailure>()
+                .Should()
+                .Contain(f => f.HiddenCreationRequiredMemberPaths.SequenceEqual(new[] { "codes" }));
+        }
+
+        [Test]
+        public void It_rejects_the_new_collection_item_for_its_listed_required_object()
+        {
+            _result.EnrichedCollectionItems.Should().ContainSingle().Which.Creatable.Should().BeFalse();
+            _result
+                .Failures.OfType<VisibleScopeOrItemInsertRejectedWhenNonCreatableCreatabilityViolationFailure>()
+                .Should()
+                .Contain(f => f.HiddenCreationRequiredMemberPaths.SequenceEqual(new[] { "period" }));
+        }
+    }
+
+    // -----------------------------------------------------------------------
     //  Test helper: mock IStoredSideExistenceLookup
     // -----------------------------------------------------------------------
 

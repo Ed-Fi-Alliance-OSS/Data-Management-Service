@@ -814,7 +814,7 @@ public sealed class CreatabilityAnalyzer(
             );
 
             // Step 3: Creating → check parent gate and required members
-            ScopeMemberFilter memberFilter = classifier.GetMemberFilter(collectionJsonScope);
+            ScopeMemberFilter memberFilter = classifier.GetCreatabilityMemberFilter(collectionJsonScope);
             if (
                 !effectiveSchemaRequiredMembersByScope.TryGetValue(
                     collectionJsonScope,
@@ -897,7 +897,7 @@ public sealed class CreatabilityAnalyzer(
         }
 
         // Step 3: Creating → check required members
-        ScopeMemberFilter memberFilter = classifier.GetMemberFilter(jsonScope);
+        ScopeMemberFilter memberFilter = classifier.GetCreatabilityMemberFilter(jsonScope);
         if (!effectiveSchemaRequiredMembersByScope.TryGetValue(jsonScope, out var effectiveRequired))
         {
             throw new InvalidOperationException(
@@ -946,7 +946,7 @@ public sealed class CreatabilityAnalyzer(
         List<CreatabilityViolationFailure> failures
     )
     {
-        ScopeMemberFilter memberFilter = classifier.GetMemberFilter(jsonScope);
+        ScopeMemberFilter memberFilter = classifier.GetCreatabilityMemberFilter(jsonScope);
         if (!effectiveSchemaRequiredMembersByScope.TryGetValue(jsonScope, out var effectiveRequired))
         {
             throw new InvalidOperationException(

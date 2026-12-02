@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    A Student profile that keeps the Sample extension and its favoriteBooks collection visible,
+    and whose favoriteBooks rule is ExcludeOnly and lists artMedia, so each favorite book's
+    artMedia collection is excluded in full.
+-->
+<Profile name="Student-FavoriteBooks-Excludes-ArtMedia">
+    <Resource name="Student">
+        <WriteContentType memberSelection="IncludeAll">
+            <Extension name="sample" memberSelection="IncludeAll">
+                <Collection name="favoriteBooks" memberSelection="ExcludeOnly">
+                    <Collection name="artMedia" memberSelection="IncludeAll" />
+                </Collection>
+            </Extension>
+        </WriteContentType>
+    </Resource>
+</Profile>

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    An ExcludeOnly rule that lists an identity reference as an object whose own rule includes all
+    its members. A write cannot omit the resource's identity, so schoolReference stays
+    visible and a StudentSchoolAssociation can still be created.
+-->
+<Profile name="ExcludeOnly-Identity-Reference">
+    <Resource name="StudentSchoolAssociation">
+        <WriteContentType memberSelection="ExcludeOnly">
+            <Object name="schoolReference" memberSelection="IncludeAll" />
+        </WriteContentType>
+    </Resource>
+</Profile>

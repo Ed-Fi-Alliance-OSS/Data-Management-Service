@@ -563,3 +563,124 @@ public class Given_descendant_stored_scope_hidden_path_with_no_matching_binding
     public void It_identifies_the_drift_as_upstream_contract_violation() =>
         _act.Should().Throw<InvalidOperationException>().WithMessage("*Core / write-plan contract drift*");
 }
+
+/// <summary>
+/// The extension table holds favoriteColor, and a child table holds the items of
+/// <c>$._ext.sample.detail</c>, an object whose only member is that collection. A stored scope
+/// owned by the extension table that has no binding there passes the drift check only when its
+/// members live in child tables.
+/// </summary>
+public abstract class Given_A_Stored_Scope_Without_A_Binding_On_A_Data_Bearing_Extension_Table
+{
+    private const string ExtensionScope = "$._ext.sample";
+    protected const string DetailScope = "$._ext.sample.detail";
+
+    protected Action Act { get; private set; } = null!;
+
+    protected void Run(StoredScopeState scopeWithoutBinding, string? favoriteColorSourcePath = null)
+    {
+        var plan = ProfileTestDoubles.BuildRootPlusRootExtensionWithSeparateChildTablePlan(
+            childScopeRelativePath: $"{DetailScope}.items[*]"
+        );
+        if (favoriteColorSourcePath is not null)
+        {
+            // The column stores data from the scope, but its binding resolves to the extension
+            // scope: the column and binding paths disagree.
+            var extensionPlan = plan.TablePlansInDependencyOrder[1];
+            var columns = extensionPlan.TableModel.Columns;
+            var drifted = extensionPlan with
+            {
+                TableModel = extensionPlan.TableModel with
+                {
+                    Columns =
+                    [
+                        columns[0],
+                        columns[1] with
+                        {
+                            SourceJsonPath = new JsonPathExpression(favoriteColorSourcePath, []),
+                        },
+                    ],
+                },
+            };
+            plan = new ResourceWritePlan(
+                plan.Model,
+                [plan.TablePlansInDependencyOrder[0], drifted, plan.TablePlansInDependencyOrder[2]]
+            );
+        }
+
+        var extensionTable = plan.TablePlansInDependencyOrder[1];
+        var extensionAddress = new ScopeInstanceAddress(ExtensionScope, []);
+        var request = ProfileTestDoubles.CreateRequest(
+            writableBody: null,
+            rootResourceCreatable: true,
+            ProfileTestDoubles.RequestVisiblePresentScope("$"),
+            ProfileTestDoubles.RequestVisiblePresentScope(ExtensionScope)
+        );
+        var context = ProfileTestDoubles.CreateContext(
+            request,
+            visibleStoredBody: null,
+            ProfileTestDoubles.StoredVisiblePresentScope(ExtensionScope),
+            scopeWithoutBinding
+        );
+        var descendants = ProfileSeparateScopeDescendantStates.Collect(
+            plan,
+            extensionTable,
+            extensionAddress,
+            request,
+            context
+        );
+
+        Act = () =>
+            new ProfileSeparateTableBindingClassifier().Classify(
+                plan,
+                extensionTable,
+                extensionAddress,
+                ProfileMemberGovernanceRules.LookupRequestScope(request, extensionAddress),
+                ProfileMemberGovernanceRules.LookupStoredScope(context, extensionAddress),
+                descendants
+            );
+    }
+
+    [TestFixture]
+    public class Given_A_Hidden_Object_Whose_Only_Member_Is_A_Child_Table_Collection
+        : Given_A_Stored_Scope_Without_A_Binding_On_A_Data_Bearing_Extension_Table
+    {
+        [SetUp]
+        public void Setup() => Run(ProfileTestDoubles.StoredHiddenScope(DetailScope));
+
+        [Test]
+        public void It_accepts_the_scope() => Act.Should().NotThrow();
+    }
+
+    [TestFixture]
+    public class Given_A_Scope_The_Write_Plan_Does_Not_Know
+        : Given_A_Stored_Scope_Without_A_Binding_On_A_Data_Bearing_Extension_Table
+    {
+        [SetUp]
+        public void Setup() => Run(ProfileTestDoubles.StoredVisiblePresentScope("$._ext.sample.ghost"));
+
+        [Test]
+        public void It_reports_the_scope_as_drift() =>
+            Act.Should()
+                .Throw<InvalidOperationException>()
+                .WithMessage("*Stored scope '$._ext.sample.ghost'*does not resolve to any binding*");
+    }
+
+    [TestFixture]
+    public class Given_A_Column_That_Stores_Scope_Data_Under_A_Binding_That_Resolves_Elsewhere
+        : Given_A_Stored_Scope_Without_A_Binding_On_A_Data_Bearing_Extension_Table
+    {
+        [SetUp]
+        public void Setup() =>
+            Run(
+                ProfileTestDoubles.StoredHiddenScope(DetailScope),
+                favoriteColorSourcePath: $"{DetailScope}.label"
+            );
+
+        [Test]
+        public void It_reports_the_scope_as_drift() =>
+            Act.Should()
+                .Throw<InvalidOperationException>()
+                .WithMessage("*Stored scope '$._ext.sample.detail'*does not resolve to any binding*");
+    }
+}

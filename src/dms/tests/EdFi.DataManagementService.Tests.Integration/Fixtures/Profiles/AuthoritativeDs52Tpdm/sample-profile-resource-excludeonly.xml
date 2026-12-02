@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    The sample profile Sample-Profile-Resource-ExcludeOnly with DMS member names.
+    Its ExcludeOnly rules list collections whose own rules include all their members. Each listed
+    collection is excluded in full: a GET leaves it out, a PUT keeps it as
+    stored, and a POST that creates a School is refused because gradeLevels is required.
+-->
+<Profile name="Sample-Profile-Resource-ExcludeOnly">
+    <Resource name="School">
+        <ReadContentType memberSelection="ExcludeOnly">
+            <Property name="nameOfInstitution" />
+            <Property name="operationalStatusDescriptor" />
+            <Property name="charterApprovalSchoolYearTypeReference" />
+            <Property name="schoolTypeDescriptor" />
+            <Property name="administrativeFundingControlDescriptor" />
+            <Collection name="addresses" memberSelection="IncludeAll" />
+            <Collection name="schoolCategories" memberSelection="IncludeAll" />
+        </ReadContentType>
+        <WriteContentType memberSelection="ExcludeOnly">
+            <Property name="shortNameOfInstitution" />
+            <Property name="operationalStatusDescriptor" />
+            <Property name="webSite" />
+            <Property name="charterStatusDescriptor" />
+            <Property name="administrativeFundingControlDescriptor" />
+            <Collection name="internationalAddresses" memberSelection="IncludeAll" />
+            <Collection name="gradeLevels" memberSelection="IncludeAll" />
+        </WriteContentType>
+    </Resource>
+</Profile>
