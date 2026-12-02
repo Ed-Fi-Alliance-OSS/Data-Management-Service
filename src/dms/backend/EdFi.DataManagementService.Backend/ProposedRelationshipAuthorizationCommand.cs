@@ -74,7 +74,7 @@ internal static class ProposedRelationshipAuthorizationCommand
 
         return new RelationalCommand(
             sqlPlan.AuthorizationSql,
-            BuildParameters(sqlPlan, runtimeCheck, parameterConfigurator)
+            BuildParameters(sqlPlan, writePlan, runtimeCheck, parameterConfigurator)
         );
     }
 
@@ -217,6 +217,7 @@ internal static class ProposedRelationshipAuthorizationCommand
 
     private static IReadOnlyList<RelationalParameter> BuildParameters(
         SingleRecordRelationshipAuthorizationSqlPlan sqlPlan,
+        ResourceWritePlan writePlan,
         ProposedRelationshipAuthorizationRuntimeCheck runtimeCheck,
         IRelationalParameterConfigurator parameterConfigurator
     )
@@ -225,8 +226,15 @@ internal static class ProposedRelationshipAuthorizationCommand
             sqlPlan.ParametersInOrder.Count,
             StringComparer.Ordinal
         );
+        Dictionary<string, Action<DbParameter>> declarationsByParameterName = new(StringComparer.Ordinal);
 
-        AddProposedValueParameterValues(valuesByParameterName, sqlPlan, runtimeCheck);
+        AddProposedValueParameterValues(
+            valuesByParameterName,
+            declarationsByParameterName,
+            sqlPlan,
+            writePlan,
+            runtimeCheck
+        );
         RelationshipAuthorizationCommandParameterBuilder.AddAuthorizationParameterValues(
             valuesByParameterName,
             runtimeCheck.ClaimEducationOrganizationIdParameterization
@@ -240,7 +248,8 @@ internal static class ProposedRelationshipAuthorizationCommand
                 RelationshipAuthorizationCommandParameterBuilder.BuildParameter(
                     parameter,
                     valuesByParameterName[parameter.ParameterName],
-                    parameterConfigurator
+                    parameterConfigurator,
+                    declarationsByParameterName.GetValueOrDefault(parameter.ParameterName)
                 )
             );
         }
@@ -248,31 +257,39 @@ internal static class ProposedRelationshipAuthorizationCommand
         return parameters;
     }
 
+    /// <summary>
+    /// Binds each proposed subject value, declared on SQL Server as the root column it was read from, so a
+    /// null subject declares <c>int</c> or <c>bigint</c> like a present one.
+    /// </summary>
     private static void AddProposedValueParameterValues(
         IDictionary<string, object?> valuesByParameterName,
+        IDictionary<string, Action<DbParameter>> declarationsByParameterName,
         SingleRecordRelationshipAuthorizationSqlPlan sqlPlan,
+        ResourceWritePlan writePlan,
         ProposedRelationshipAuthorizationRuntimeCheck runtimeCheck
     )
     {
         Dictionary<
             (int StrategyOrdinal, int SubjectOrdinal),
-            ProposedRelationshipAuthorizationRuntimeValue
-        > valuesByOrdinal = new(CountRuntimeSubjects(runtimeCheck.Strategies));
+            ProposedRelationshipAuthorizationRuntimeSubject
+        > subjectsByOrdinal = new(CountRuntimeSubjects(runtimeCheck.Strategies));
 
         foreach (var strategy in runtimeCheck.Strategies)
         {
             foreach (var subject in strategy.Subjects)
             {
-                valuesByOrdinal.Add((strategy.StrategyOrdinal, subject.SubjectOrdinal), subject.RuntimeValue);
+                subjectsByOrdinal.Add((strategy.StrategyOrdinal, subject.SubjectOrdinal), subject);
             }
         }
+
+        var rootColumnBindings = writePlan.TablePlansInDependencyOrder[0].ColumnBindings;
 
         foreach (var proposedValueParameter in sqlPlan.ProposedValueParametersInOrder)
         {
             if (
-                !valuesByOrdinal.TryGetValue(
+                !subjectsByOrdinal.TryGetValue(
                     (proposedValueParameter.StrategyOrdinal, proposedValueParameter.SubjectOrdinal),
-                    out var value
+                    out var subject
                 )
             )
             {
@@ -283,6 +300,13 @@ internal static class ProposedRelationshipAuthorizationCommand
                 );
             }
 
+            if (rootColumnBindings[subject.Binding.BindingIndex].Column.ScalarType is { } scalarType)
+            {
+                declarationsByParameterName[proposedValueParameter.ParameterName] =
+                    MssqlParameterDeclarations.For(scalarType);
+            }
+
+            var value = subject.RuntimeValue;
             valuesByParameterName[proposedValueParameter.ParameterName] = value switch
             {
                 ProposedRelationshipAuthorizationRuntimeValue.SubjectValue subjectValue => subjectValue.Value,

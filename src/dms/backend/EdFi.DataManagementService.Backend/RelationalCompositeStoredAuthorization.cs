@@ -230,7 +230,8 @@ internal static class RelationalCompositeStoredAuthorization
                 DocumentId: 0L,
                 ProposedNamespace: null,
                 namespaceAuthorization.Checks,
-                namespaceAuthorization.NamespacePrefixParameterization
+                namespaceAuthorization.NamespacePrefixParameterization,
+                IsWrite: true
             )
         );
 

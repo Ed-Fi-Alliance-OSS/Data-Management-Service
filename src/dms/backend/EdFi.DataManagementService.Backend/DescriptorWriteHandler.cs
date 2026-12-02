@@ -2081,7 +2081,8 @@ internal sealed class DescriptorWriteHandler(
                 documentId,
                 proposedNamespace,
                 namespaceAuthorization.Checks,
-                namespaceAuthorization.NamespacePrefixParameterization
+                namespaceAuthorization.NamespacePrefixParameterization,
+                IsWrite: true
             ),
             cancellationToken
         );

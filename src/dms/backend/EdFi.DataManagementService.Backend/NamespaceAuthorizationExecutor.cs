@@ -10,12 +10,18 @@ using EdFi.DataManagementService.Core.External.Backend;
 
 namespace EdFi.DataManagementService.Backend;
 
+/// <param name="IsWrite">
+/// Whether the check runs for a POST, PUT or DELETE. Only then are the SQL Server prefix and proposed-namespace
+/// parameters declared from their contracts rather than inferred from their values; reads keep their
+/// declarations.
+/// </param>
 public sealed record NamespaceAuthorizationExecutionRequest(
     MappingSet MappingSet,
     long DocumentId,
     string? ProposedNamespace,
     IReadOnlyList<NamespaceAuthorizationCheckSpec> Checks,
-    NamespacePrefixParameterization NamespacePrefixParameterization
+    NamespacePrefixParameterization NamespacePrefixParameterization,
+    bool IsWrite = false
 );
 
 public abstract record NamespaceAuthorizationExecutionResult
@@ -175,7 +181,8 @@ internal sealed class NamespaceAuthorizationExecutor(
                 .. sqlPlan.ParametersInOrder.Select(parameter =>
                     NamespaceAuthorizationCommandParameterBuilder.BuildParameter(
                         parameter,
-                        valuesByParameterName[parameter.ParameterName]
+                        valuesByParameterName[parameter.ParameterName],
+                        request.IsWrite
                     )
                 ),
             ]

@@ -4,6 +4,7 @@
 // See the LICENSE and NOTICES files in the project root for more information.
 
 using System.Data;
+using System.Data.Common;
 using EdFi.DataManagementService.Backend.External.Plans;
 using EdFi.DataManagementService.Backend.Plans;
 
@@ -22,10 +23,15 @@ internal static class RelationshipAuthorizationCommandParameterBuilder
         );
     }
 
+    /// <param name="configureScalarParameter">
+    /// Optional provider configuration for a scalar parameter, such as a proposed subject value declared from
+    /// its column. Array and structured parameters ignore it.
+    /// </param>
     public static RelationalParameter BuildParameter(
         QuerySqlParameter parameter,
         object? value,
-        IRelationalParameterConfigurator parameterConfigurator
+        IRelationalParameterConfigurator parameterConfigurator,
+        Action<DbParameter>? configureScalarParameter = null
     )
     {
         ArgumentNullException.ThrowIfNull(parameter);
@@ -35,7 +41,8 @@ internal static class RelationshipAuthorizationCommandParameterBuilder
         {
             QuerySqlParameterBindingKind.Scalar => new RelationalParameter(
                 $"@{parameter.ParameterName}",
-                value
+                value,
+                configureScalarParameter
             ),
             QuerySqlParameterBindingKind.PgsqlArray => new RelationalParameter(
                 $"@{parameter.ParameterName}",

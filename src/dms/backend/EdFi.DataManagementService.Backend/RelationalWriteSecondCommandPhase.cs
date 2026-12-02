@@ -2097,7 +2097,8 @@ internal sealed class CompositeRelationalWriteSecondCommand(
                 DocumentId: 0L,
                 statementPlan.ProposedNamespace,
                 statementPlan.Checks,
-                statementPlan.PrefixParameterization
+                statementPlan.PrefixParameterization,
+                IsWrite: true
             )
         );
     }
