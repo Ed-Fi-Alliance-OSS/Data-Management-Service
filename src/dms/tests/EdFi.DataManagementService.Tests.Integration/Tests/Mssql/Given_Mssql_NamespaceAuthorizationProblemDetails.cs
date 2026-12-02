@@ -41,6 +41,12 @@ public sealed class Given_Mssql_NamespaceAuthorizationProblemDetails_For_Read_An
         );
 
     [Test]
+    public Task It_returns_the_resource_for_get_by_id_when_a_long_stored_namespace_matches() =>
+        NamespaceAuthorizationProblemDetailsScenario.It_returns_the_resource_for_get_by_id_when_a_long_stored_namespace_matches(
+            Harness
+        );
+
+    [Test]
     public Task It_returns_403_rather_than_412_for_an_unauthorized_delete_with_a_stale_if_match() =>
         NamespaceAuthorizationProblemDetailsScenario.It_returns_403_rather_than_412_for_an_unauthorized_delete_with_a_stale_if_match(
             Harness
@@ -79,6 +85,24 @@ public sealed class Given_Mssql_NamespaceAuthorizationProblemDetails_For_Create 
     [Test]
     public Task It_returns_proposed_namespace_mismatch_problem_details_for_post_create() =>
         NamespaceAuthorizationProblemDetailsScenario.It_returns_proposed_namespace_mismatch_problem_details_for_post_create(
+            Harness
+        );
+
+    [Test]
+    public Task It_returns_proposed_namespace_required_problem_details_for_an_empty_post_namespace() =>
+        NamespaceAuthorizationProblemDetailsScenario.It_returns_proposed_namespace_required_problem_details_for_an_empty_post_namespace(
+            Harness
+        );
+
+    [Test]
+    public Task It_returns_proposed_namespace_mismatch_problem_details_for_a_long_post_namespace() =>
+        NamespaceAuthorizationProblemDetailsScenario.It_returns_proposed_namespace_mismatch_problem_details_for_a_long_post_namespace(
+            Harness
+        );
+
+    [Test]
+    public Task It_creates_a_resource_with_a_long_matching_post_namespace() =>
+        NamespaceAuthorizationProblemDetailsScenario.It_creates_a_resource_with_a_long_matching_post_namespace(
             Harness
         );
 }

@@ -39,4 +39,45 @@ public sealed class Given_Postgresql_NamespaceAuthorizationProblemDetails_For_Cr
         NamespaceAuthorizationProblemDetailsScenario.It_returns_proposed_namespace_mismatch_problem_details_for_post_create(
             Harness
         );
+
+    [Test]
+    public Task It_returns_proposed_namespace_required_problem_details_for_an_empty_post_namespace() =>
+        NamespaceAuthorizationProblemDetailsScenario.It_returns_proposed_namespace_required_problem_details_for_an_empty_post_namespace(
+            Harness
+        );
+
+    [Test]
+    public Task It_returns_proposed_namespace_mismatch_problem_details_for_a_long_post_namespace() =>
+        NamespaceAuthorizationProblemDetailsScenario.It_returns_proposed_namespace_mismatch_problem_details_for_a_long_post_namespace(
+            Harness
+        );
+
+    [Test]
+    public Task It_creates_a_resource_with_a_long_matching_post_namespace() =>
+        NamespaceAuthorizationProblemDetailsScenario.It_creates_a_resource_with_a_long_matching_post_namespace(
+            Harness
+        );
+}
+
+/// <summary>
+/// NamespaceBased GET-by-ID against PostgreSQL for a stored namespace at the field's maximum length.
+/// </summary>
+public sealed class Given_Postgresql_NamespaceAuthorizationProblemDetails_For_Read
+    : PostgresqlApiIntegrationTestBase
+{
+    protected override FixtureKey Fixture => FixtureKey.AuthorizationQuery;
+
+    protected override bool BypassAuthorization => false;
+
+    protected override IReadOnlyList<string> ClientNamespacePrefixes =>
+        NamespaceAuthorizationProblemDetailsScenario.ConfiguredPrefixes;
+
+    protected override IClaimSetProvider CreateClaimSetProvider(FixtureContext fixture) =>
+        NamespaceAuthorizationProblemDetailsScenario.CreateReadUpdateDeleteClaimSetProvider(fixture);
+
+    [Test]
+    public Task It_returns_the_resource_for_get_by_id_when_a_long_stored_namespace_matches() =>
+        NamespaceAuthorizationProblemDetailsScenario.It_returns_the_resource_for_get_by_id_when_a_long_stored_namespace_matches(
+            Harness
+        );
 }

@@ -28,6 +28,9 @@ internal static class NamespaceAuthorizationProblemDetailsScenario
     public const string SecondAuthorizedPrefix = "uri://ns2.org/";
     private const string UnauthorizedNamespace = "uri://other.example/assessments";
 
+    /// <summary>The synthetic resource's <c>namespace</c> maxLength.</summary>
+    private const int MaxNamespaceLength = 255;
+
     /// <summary>Configured prefixes as the failure formatter renders them: deduplicated and ordinal-sorted.</summary>
     public static IReadOnlyList<string> ConfiguredPrefixes { get; } =
     [AuthorizedPrefix, SecondAuthorizedPrefix];
@@ -169,15 +172,7 @@ internal static class NamespaceAuthorizationProblemDetailsScenario
             CreateNamespaceResourceBody(103, storedNamespace: null)
         );
 
-        await AssertProblemDetailsAsync(
-            response,
-            HttpStatusCode.Forbidden,
-            ProposedRequiredType,
-            "Authorization Denied",
-            "Access to the requested data could not be authorized. The 'Namespace' value has not been assigned "
-                + "but is required for authorization purposes.",
-            expectedErrors: []
-        );
+        await AssertProposedNamespaceRequiredAsync(response);
     }
 
     public static async Task It_returns_proposed_namespace_mismatch_problem_details_for_post_create(
@@ -192,18 +187,80 @@ internal static class NamespaceAuthorizationProblemDetailsScenario
             CreateNamespaceResourceBody(104, UnauthorizedNamespace)
         );
 
-        // §2.12 against proposed data omits "existing", which is what distinguishes it from the stored-value
-        // mismatch above.
-        await AssertProblemDetailsAsync(
-            response,
-            HttpStatusCode.Forbidden,
-            MismatchType,
-            "Authorization Denied",
-            "Access to the requested data could not be authorized. The 'Namespace' value of the data does not "
-                + $"start with any of the caller's associated namespace prefixes ('{AuthorizedPrefix}', "
-                + $"'{SecondAuthorizedPrefix}').",
-            expectedErrors: []
+        await AssertProposedNamespaceMismatchAsync(response);
+    }
+
+    /// <summary>
+    /// An empty proposed namespace is denied as unassigned, like an omitted one. Recorded before the SQL Server
+    /// write path declared the proposed-namespace parameter, so a later change cannot move the decision.
+    /// </summary>
+    public static async Task It_returns_proposed_namespace_required_problem_details_for_an_empty_post_namespace(
+        ApiIntegrationHarness harness
+    )
+    {
+        await SeedReferenceDataAsync(harness);
+
+        using var response = await PostJsonAsync(
+            harness,
+            NamespaceResourcesEndpoint,
+            CreateNamespaceResourceBody(109, storedNamespace: "")
         );
+
+        await AssertProposedNamespaceRequiredAsync(response);
+    }
+
+    /// <summary>
+    /// A proposed namespace at the field's maximum length that matches no prefix is denied as a mismatch, so a
+    /// long value is compared in full rather than cut to a prefix that could match.
+    /// </summary>
+    public static async Task It_returns_proposed_namespace_mismatch_problem_details_for_a_long_post_namespace(
+        ApiIntegrationHarness harness
+    )
+    {
+        await SeedReferenceDataAsync(harness);
+
+        using var response = await PostJsonAsync(
+            harness,
+            NamespaceResourcesEndpoint,
+            CreateNamespaceResourceBody(110, PadToMaxNamespaceLength(UnauthorizedNamespace + "/"))
+        );
+
+        await AssertProposedNamespaceMismatchAsync(response);
+    }
+
+    /// <summary>A proposed namespace at the field's maximum length that starts with a prefix is authorized.</summary>
+    public static async Task It_creates_a_resource_with_a_long_matching_post_namespace(
+        ApiIntegrationHarness harness
+    )
+    {
+        await SeedReferenceDataAsync(harness);
+
+        using var response = await PostJsonAsync(
+            harness,
+            NamespaceResourcesEndpoint,
+            CreateNamespaceResourceBody(111, PadToMaxNamespaceLength(AuthorizedPrefix))
+        );
+
+        response.StatusCode.Should().Be(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
+    }
+
+    /// <summary>
+    /// GET-by-ID authorizes a stored namespace at the field's maximum length that starts with a prefix, and
+    /// returns it unchanged.
+    /// </summary>
+    public static async Task It_returns_the_resource_for_get_by_id_when_a_long_stored_namespace_matches(
+        ApiIntegrationHarness harness
+    )
+    {
+        await SeedReferenceDataAsync(harness);
+        var storedNamespace = PadToMaxNamespaceLength(SecondAuthorizedPrefix);
+        var locationPath = await CreateNamespaceResourceAsync(harness, 112, storedNamespace);
+
+        using var response = await harness.HttpClient.GetAsync(locationPath);
+
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        JsonNode.Parse(body)!["namespace"]!.GetValue<string>().Should().Be(storedNamespace);
     }
 
     public static async Task It_returns_403_rather_than_412_for_an_unauthorized_delete_with_a_stale_if_match(
@@ -478,6 +535,35 @@ internal static class NamespaceAuthorizationProblemDetailsScenario
 
         return await harness.HttpClient.SendAsync(request);
     }
+
+    /// <summary>Pads <paramref name="prefix"/> to the synthetic resource's 255-character namespace limit.</summary>
+    private static string PadToMaxNamespaceLength(string prefix) =>
+        prefix + new string('n', MaxNamespaceLength - prefix.Length);
+
+    private static Task AssertProposedNamespaceRequiredAsync(HttpResponseMessage response) =>
+        AssertProblemDetailsAsync(
+            response,
+            HttpStatusCode.Forbidden,
+            ProposedRequiredType,
+            "Authorization Denied",
+            "Access to the requested data could not be authorized. The 'Namespace' value has not been assigned "
+                + "but is required for authorization purposes.",
+            expectedErrors: []
+        );
+
+    // §2.12 against proposed data omits "existing", which is what distinguishes it from the stored-value
+    // mismatch.
+    private static Task AssertProposedNamespaceMismatchAsync(HttpResponseMessage response) =>
+        AssertProblemDetailsAsync(
+            response,
+            HttpStatusCode.Forbidden,
+            MismatchType,
+            "Authorization Denied",
+            "Access to the requested data could not be authorized. The 'Namespace' value of the data does not "
+                + $"start with any of the caller's associated namespace prefixes ('{AuthorizedPrefix}', "
+                + $"'{SecondAuthorizedPrefix}').",
+            expectedErrors: []
+        );
 
     private static async Task AssertProblemDetailsAsync(
         HttpResponseMessage response,
