@@ -545,10 +545,11 @@ public partial class Given_Descriptor_Write_Response_Etags
         update.Parameters.Single(parameter => parameter.Name == "@namespace").Value.Should().Be(@namespace);
         update.Parameters.Single(parameter => parameter.Name == "@codeValue").Value.Should().Be(codeValue);
         update.Parameters.Single(parameter => parameter.Name == "@description").Value.Should().Be("Charter");
+        // SQL Server binds the column's date type; PostgreSQL binds text and casts it in the statement.
         update
             .Parameters.Single(parameter => parameter.Name == "@effectiveBeginDate")
             .Value.Should()
-            .Be("2024-01-01");
+            .Be(dialect is SqlDialect.Pgsql ? "2024-01-01" : new DateOnly(2024, 1, 1));
     }
 
     private static void AssertOnlyStoredDescriptorParameters(RelationalCommand command)
