@@ -3748,6 +3748,8 @@ public class ProfileDataValidatorTests
                     "localEducationAgencyId": { "type": "integer" } } },
                 "addresses": { "type": "array", "items": { "type": "object", "properties": {
                     "city": { "type": "string" },
+                    "zoneReference": { "type": "object", "properties": {
+                        "zoneId": { "type": "integer" } } },
                     "periods": { "type": "array", "items": { "type": "object",
                         "properties": { "beginDate": { "type": "string" } } } } } } },
                 "keys": { "type": "array", "items": { "type": "object", "properties": {
@@ -3756,6 +3758,16 @@ public class ProfileDataValidatorTests
                     "note": { "type": "string" },
                     "assessmentReference": { "type": "object", "properties": {
                         "assessmentIdentifier": { "type": "string" } } } } } },
+                "classPeriods": { "type": "array", "items": { "type": "object", "properties": {
+                    "note": { "type": "string" },
+                    "classPeriodReference": { "type": "object", "properties": {
+                        "classPeriodName": { "type": "string" },
+                        "schoolId": { "type": "integer" } } } } } },
+                "programs": { "type": "array", "items": { "type": "object", "properties": {
+                    "programReference": { "type": "object", "properties": {
+                        "programName": { "type": "string" } } },
+                    "staffReference": { "type": "object", "properties": {
+                        "staffUniqueId": { "type": "string" } } } } } },
                 "parent": { "type": "object", "properties": {
                     "note": { "type": "string" },
                     "rows": { "type": "array", "items": { "type": "object",
@@ -3802,6 +3814,37 @@ public class ProfileDataValidatorTests
                         { "basePath": "$.addresses[*]", "paths": ["$.periods[*].beginDate"] } ] },
                     { "paths": ["$.assessments[*].assessmentReference.assessmentIdentifier"] }
                 ]
+                """
+            );
+            // classPeriods has no uniqueness constraint, so, as in the relational model, its items
+            // are keyed by the identity of their one reference. programs items hold two references,
+            // so neither keys them, and addresses keeps its explicit key over its zoneReference.
+            resourceNode["documentPathsMapping"] = JsonNode.Parse(
+                """
+                {
+                    "ClassPeriod": { "isReference": true, "isDescriptor": false,
+                        "projectName": "Ed-Fi", "resourceName": "ClassPeriod",
+                        "referenceJsonPaths": [
+                            { "identityJsonPath": "$.classPeriodName",
+                              "referenceJsonPath": "$.classPeriods[*].classPeriodReference.classPeriodName" },
+                            { "identityJsonPath": "$.schoolReference.schoolId",
+                              "referenceJsonPath": "$.classPeriods[*].classPeriodReference.schoolId" } ] },
+                    "Program": { "isReference": true, "isDescriptor": false,
+                        "projectName": "Ed-Fi", "resourceName": "Program",
+                        "referenceJsonPaths": [
+                            { "identityJsonPath": "$.programName",
+                              "referenceJsonPath": "$.programs[*].programReference.programName" } ] },
+                    "Staff": { "isReference": true, "isDescriptor": false,
+                        "projectName": "Ed-Fi", "resourceName": "Staff",
+                        "referenceJsonPaths": [
+                            { "identityJsonPath": "$.staffUniqueId",
+                              "referenceJsonPath": "$.programs[*].staffReference.staffUniqueId" } ] },
+                    "Zone": { "isReference": true, "isDescriptor": false,
+                        "projectName": "Ed-Fi", "resourceName": "Zone",
+                        "referenceJsonPaths": [
+                            { "identityJsonPath": "$.zoneId",
+                              "referenceJsonPath": "$.addresses[*].zoneReference.zoneId" } ] }
+                }
                 """
             );
 
@@ -4292,6 +4335,115 @@ public class ProfileDataValidatorTests
             );
 
             result.Failures.Should().BeEmpty();
+        }
+
+        [Test]
+        public void It_rejects_a_collection_rule_that_excludes_the_reference_keying_its_items()
+        {
+            var asObject = Validate(
+                IncludeAll(
+                    collections:
+                    [
+                        Collection(
+                            "classPeriods",
+                            MemberSelection.ExcludeOnly,
+                            objects: [Object("classPeriodReference")]
+                        ),
+                    ]
+                ),
+                writable: true
+            );
+            var asProperty = Validate(
+                IncludeAll(
+                    collections:
+                    [
+                        Collection(
+                            "classPeriods",
+                            MemberSelection.ExcludeOnly,
+                            properties: [new PropertyRule("classPeriodReference")]
+                        ),
+                    ]
+                )
+            );
+
+            ShouldRejectExcludedItemKey(asObject, "classPeriods[].classPeriodReference");
+            ShouldRejectExcludedItemKey(asProperty, "classPeriods[].classPeriodReference");
+        }
+
+        [Test]
+        public void It_rejects_an_object_rule_that_excludes_a_reference_derived_item_key()
+        {
+            var result = Validate(
+                IncludeAll(
+                    collections:
+                    [
+                        Collection(
+                            "classPeriods",
+                            objects:
+                            [
+                                Object(
+                                    "classPeriodReference",
+                                    MemberSelection.ExcludeOnly,
+                                    properties: [new PropertyRule("schoolId")]
+                                ),
+                            ]
+                        ),
+                    ]
+                ),
+                writable: true
+            );
+
+            ShouldRejectExcludedItemKey(result, "classPeriods[].classPeriodReference.schoolId");
+        }
+
+        [Test]
+        public void It_accepts_excluding_a_reference_that_does_not_key_its_items()
+        {
+            // programs items hold two references, so neither keys them; addresses items are
+            // keyed by city, not by their zoneReference.
+            Validate(
+                IncludeAll(
+                    collections:
+                    [
+                        Collection(
+                            "programs",
+                            MemberSelection.ExcludeOnly,
+                            objects: [Object("programReference")]
+                        ),
+                        Collection(
+                            "addresses",
+                            MemberSelection.ExcludeOnly,
+                            objects: [Object("zoneReference")]
+                        ),
+                    ]
+                ),
+                writable: true
+            )
+                .Failures.Should()
+                .BeEmpty();
+        }
+
+        [Test]
+        public void It_accepts_excluding_a_whole_collection_keyed_by_its_reference()
+        {
+            Validate(ExcludeOnly(collections: [Collection("classPeriods")]), writable: true)
+                .Failures.Should()
+                .BeEmpty();
+            Validate(
+                IncludeAll(
+                    collections:
+                    [
+                        Collection(
+                            "classPeriods",
+                            MemberSelection.ExcludeOnly,
+                            properties: [new PropertyRule("note")]
+                        ),
+                    ]
+                ),
+                writable: true
+            )
+                .Failures.Should()
+                .BeEmpty();
         }
     }
 }

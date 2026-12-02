@@ -73,6 +73,10 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         "application/vnd.ed-fi.survey.survey-excludes-schoolyeartypereference.writable+json";
     private const string SurveySchoolYearPropertyExcludedWritable =
         "application/vnd.ed-fi.survey.survey-excludes-schoolyeartypereference-property.writable+json";
+    private const string BellSchedulesEndpoint = "/data/ed-fi/bellSchedules";
+    private const string ClassPeriodsEndpoint = "/data/ed-fi/classPeriods";
+    private const string ClassPeriodReferenceWritable =
+        "application/vnd.ed-fi.bellschedule.classperiods-excludes-classperiodreference.writable+json";
     private const string IdentityReferenceWritable =
         "application/vnd.ed-fi.studentschoolassociation.excludeonly-identity-reference.writable+json";
 
@@ -1631,6 +1635,76 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
         stored["totalRequiredCredits"]!.GetValue<decimal>().Should().Be(24);
         stored["requiredAssessments"]!.AsArray().Should().ContainSingle();
+    }
+
+    public static async Task It_refuses_a_write_whose_profile_excludes_the_reference_keying_the_collection_items(
+        ApiIntegrationHarness harness
+    )
+    {
+        await SeedDescriptorsAsync(harness);
+        await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(593125));
+        await CreateAsync(
+            harness,
+            ClassPeriodsEndpoint,
+            new JsonObject
+            {
+                ["classPeriodName"] = "LISTED-MEMBERS-PERIOD",
+                ["schoolReference"] = new JsonObject { ["schoolId"] = 593125 },
+            }
+        );
+
+        JsonObject BellSchedule(string name) =>
+            new()
+            {
+                ["bellScheduleName"] = name,
+                ["schoolReference"] = new JsonObject { ["schoolId"] = 593125 },
+                ["classPeriods"] = new JsonArray(
+                    new JsonObject
+                    {
+                        ["classPeriodReference"] = new JsonObject
+                        {
+                            ["classPeriodName"] = "LISTED-MEMBERS-PERIOD",
+                            ["schoolId"] = 593125,
+                        },
+                    }
+                ),
+            };
+
+        // The document is valid without the profile.
+        string location = await CreateAsync(
+            harness,
+            BellSchedulesEndpoint,
+            BellSchedule("LISTED-MEMBERS-STORED")
+        );
+        JsonObject put = BellSchedule("LISTED-MEMBERS-STORED");
+        put["id"] = location.Split('/')[^1];
+
+        // classPeriods has no uniqueness constraint, so its items are keyed by their one reference.
+        // As in the ODS/API, a rule inside the item cannot exclude that key, so the profile is
+        // rejected when it loads and both writes are refused.
+        foreach (
+            (HttpMethod method, string path, JsonObject payload) in new[]
+            {
+                (HttpMethod.Put, location, put),
+                (HttpMethod.Post, BellSchedulesEndpoint, BellSchedule("LISTED-MEMBERS-REFUSED")),
+            }
+        )
+        {
+            using HttpResponseMessage response = await SendAsync(
+                harness,
+                method,
+                path,
+                payload,
+                ClassPeriodReferenceWritable
+            );
+            string body = await response.Content.ReadAsStringAsync();
+            response.StatusCode.Should().Be(HttpStatusCode.NotAcceptable, method + ": " + body);
+            JsonNode.Parse(body)!["type"]!.GetValue<string>().Should().Be(InvalidProfileUsageType, body);
+        }
+
+        (await GetManyAsync(harness, $"{BellSchedulesEndpoint}?bellScheduleName=LISTED-MEMBERS-REFUSED"))
+            .Should()
+            .BeEmpty();
     }
 
     public static async Task It_writes_a_collection_whose_IncludeOnly_rule_lists_its_key_reference_as_an_object(

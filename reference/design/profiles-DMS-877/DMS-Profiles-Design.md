@@ -656,7 +656,9 @@ so an `ExcludeOnly` rule inside the item cannot exclude it: a `<Property>` rule
 that lists it, or an `<Object>` rule that lists an object holding it (such as
 `assessmentReference` on `requiredAssessments`), makes the profile invalid. DMS
 rejects such a profile when it loads, from the key paths in the resource's
-`arrayUniquenessConstraints`, and a request that names it answers 406 (8.1,
+`arrayUniquenessConstraints` or, for an item with none, the identity of its one
+document reference (such as `classPeriodReference` on BellSchedule
+`classPeriods`), and a request that names it answers 406 (8.1,
 [Profile-Validation-Rules.md](./Profile-Validation-Rules.md)). A rule that
 excludes the whole collection is valid, because a write keeps its items as
 stored and never matches them.

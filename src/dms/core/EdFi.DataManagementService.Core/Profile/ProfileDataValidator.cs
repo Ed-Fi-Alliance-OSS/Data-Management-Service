@@ -86,7 +86,76 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
         {
             List<CollectionItemKeyPath> keyPaths = [];
             AddKeyPaths(resourceSchema.ArrayUniquenessConstraints, keyPaths);
+            AddReferenceDerivedKeyPaths(resourceSchema, keyPaths);
             return keyPaths;
+
+            // Mirrors the relational model's SemanticIdentityCompilationPass: a collection item with
+            // no array uniqueness constraint is keyed by the identity of its one document reference,
+            // when exactly one is local to the item. A reference under an extension of the item or
+            // in a nested collection belongs to another scope.
+            static void AddReferenceDerivedKeyPaths(
+                ResourceSchema resourceSchema,
+                List<CollectionItemKeyPath> keyPaths
+            )
+            {
+                HashSet<string> keyedItems = keyPaths.Select(key => key.ItemPrefix).ToHashSet();
+
+                var candidates = resourceSchema
+                    .DocumentPaths.Where(documentPath =>
+                        documentPath.IsReference && !documentPath.IsDescriptor
+                    )
+                    .Select(documentPath =>
+                        documentPath
+                            .ReferenceJsonPathsElements.Select(element =>
+                                element.ReferenceJsonPath.Value.Replace("[*]", "[]")
+                            )
+                            .ToList()
+                    )
+                    .Where(referencePaths => referencePaths.Count > 0)
+                    .Select(referencePaths =>
+                        (ItemPrefix: LocalItemPrefix(referencePaths[0]), referencePaths)
+                    )
+                    .Where(candidate =>
+                        candidate.ItemPrefix is not null && !keyedItems.Contains(candidate.ItemPrefix)
+                    )
+                    .GroupBy(candidate => candidate.ItemPrefix!, StringComparer.Ordinal);
+
+                foreach (var itemCandidates in candidates)
+                {
+                    if (itemCandidates.Count() != 1)
+                    {
+                        continue;
+                    }
+
+                    keyPaths.AddRange(
+                        itemCandidates
+                            .Single()
+                            .referencePaths.Select(keyPath => new CollectionItemKeyPath(
+                                itemCandidates.Key,
+                                keyPath
+                            ))
+                    );
+                }
+            }
+
+            // The collection item that owns a reference, given one of its identity paths, such as
+            // $.classPeriods[].classPeriodReference.schoolId; null when the reference is not inside a
+            // collection item, or is inside an extension of the item.
+            static string? LocalItemPrefix(string referenceJsonPath)
+            {
+                int itemEnd = referenceJsonPath.LastIndexOf("[].", StringComparison.Ordinal);
+                if (itemEnd < 0)
+                {
+                    return null;
+                }
+
+                string itemPrefix = referenceJsonPath[..(itemEnd + 3)];
+                return
+                    referenceJsonPath[itemPrefix.Length..].StartsWith("_ext.", StringComparison.Ordinal)
+                    || referenceJsonPath[itemPrefix.Length..].Contains("._ext.", StringComparison.Ordinal)
+                    ? null
+                    : itemPrefix;
+            }
 
             static void AddKeyPaths(
                 IReadOnlyList<ArrayUniquenessConstraint>? constraints,
@@ -115,7 +184,8 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
     }
 
     /// <summary>
-    /// A key member of a collection item, from the resource's array uniqueness constraints.
+    /// A key member of a collection item, from the resource's array uniqueness constraints or,
+    /// for an item with none, from the identity of its one document reference.
     /// <paramref name="ItemPrefix"/> is the path of the item it keys, such as
     /// <c>$.addresses[].</c>, and <paramref name="KeyPath"/> the key member's path beneath it.
     /// </summary>

@@ -132,11 +132,15 @@ public sealed class Given_Mssql_ExcludeOnlyListedMembersProfile : MssqlApiIntegr
 
     [Test]
     public Task It_keeps_every_member_listed_as_another_kind_as_stored() =>
-        ExcludeOnlyListedMembersProfileScenario.It_keeps_every_member_listed_as_another_kind_as_stored(Harness);
+        ExcludeOnlyListedMembersProfileScenario.It_keeps_every_member_listed_as_another_kind_as_stored(
+            Harness
+        );
 
     [Test]
     public Task It_refuses_a_create_whose_rule_lists_required_members_as_another_kind() =>
-        ExcludeOnlyListedMembersProfileScenario.It_refuses_a_create_whose_rule_lists_required_members_as_another_kind(Harness);
+        ExcludeOnlyListedMembersProfileScenario.It_refuses_a_create_whose_rule_lists_required_members_as_another_kind(
+            Harness
+        );
 
     [Test]
     public Task It_creates_a_school_whose_IncludeOnly_rule_lists_a_required_collection_as_an_object() =>
@@ -153,6 +157,12 @@ public sealed class Given_Mssql_ExcludeOnlyListedMembersProfile : MssqlApiIntegr
     [Test]
     public Task It_refuses_a_write_whose_profile_excludes_the_collection_item_key() =>
         ExcludeOnlyListedMembersProfileScenario.It_refuses_a_write_whose_profile_excludes_the_collection_item_key(
+            Harness
+        );
+
+    [Test]
+    public Task It_refuses_a_write_whose_profile_excludes_the_reference_keying_the_collection_items() =>
+        ExcludeOnlyListedMembersProfileScenario.It_refuses_a_write_whose_profile_excludes_the_reference_keying_the_collection_items(
             Harness
         );
 

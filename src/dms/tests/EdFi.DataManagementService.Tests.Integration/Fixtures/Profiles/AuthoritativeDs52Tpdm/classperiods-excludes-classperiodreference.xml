@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    A visible collection whose ExcludeOnly rule lists the reference that keys its items. BellSchedule
+    classPeriods has no uniqueness constraint, so its items are keyed by their one reference, as in the
+    relational model. As in the ODS/API, a rule cannot exclude an item's key members, so the profile is
+    rejected when it loads and a write is refused with 406.
+-->
+<Profile name="ClassPeriods-Excludes-ClassPeriodReference">
+    <Resource name="BellSchedule">
+        <WriteContentType memberSelection="IncludeAll">
+            <Collection name="classPeriods" memberSelection="ExcludeOnly">
+                <Object name="classPeriodReference" memberSelection="IncludeAll" />
+            </Collection>
+        </WriteContentType>
+    </Resource>
+</Profile>

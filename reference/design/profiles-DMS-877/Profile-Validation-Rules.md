@@ -98,8 +98,10 @@ Extension Validation.
 - **Rule**: Identity members cannot be excluded. An ExcludeOnly rule excludes each property,
   object and collection it lists in full, so listing a reference or object that holds an identity
   member also excludes that identity member. As in the ODS/API, the key members of a collection
-  item, from the resource's `arrayUniquenessConstraints`, are identity members of the item: a rule
-  inside the item cannot exclude them, while a rule that lists the whole collection can.
+  item are identity members of the item: a rule inside the item cannot exclude them, while a rule
+  that lists the whole collection can. The keys are those the relational model compiles: the
+  paths of the resource's `arrayUniquenessConstraints` or, for an item with none, the identity of
+  its one document reference, such as `classPeriodReference` on BellSchedule `classPeriods`.
 - **Severity**: Error
 - **Example**: `<Property name="schoolId"/>` rejects a School profile,
   `<Object name="schoolReference"/>` rejects a StudentSchoolAssociation profile, and a
