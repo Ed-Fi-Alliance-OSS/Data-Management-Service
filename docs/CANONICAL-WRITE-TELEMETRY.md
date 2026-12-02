@@ -81,11 +81,46 @@ SQL Server rollout changes existing trigger definitions; it is a generated-DDL c
 
 ## Collection
 
-The DMS host currently publishes `Meter` instruments but does not configure a `MeterProvider` or register an exporter. A host that collects these measurements must subscribe to the exact meter name `EdFi.DataManagementService.CanonicalWrite` through its OpenTelemetry metrics configuration. OTLP logging configuration alone does not collect metrics. This feature does not add a dashboard, exporter, or deployment-specific telemetry configuration.
+The DMS host currently publishes `Meter` instruments but does not configure a `MeterProvider` or register an exporter. Collectors must subscribe to the exact meter name `EdFi.DataManagementService.CanonicalWrite`, either through .NET diagnostic tooling or through an OpenTelemetry metrics configuration in the host. OTLP logging configuration alone does not collect metrics. This feature does not add a dashboard, exporter, or deployment-specific telemetry configuration.
 
 Each attempt checks whether either row counter has an active listener before preparing row observation. With no row-counter listener, both providers skip observation SQL, capability validation, and session-context setup. Duration remains independent. A listener attached midway through an attempt starts collecting row counts with subsequent attempts; an armed attempt always completes its cleanup even if its listener detaches.
 
 Enabled-observation overhead has not been qualified by a provider benchmark. PostgreSQL's six-command cost and SQL Server's protocol traffic still require measurement on representative nested and cascade writes. Listener-free execution skips provider observation, but SQL Server's refreshed trigger bodies still contain the added declarations, row-count captures, and opt-in guard.
+
+### View measurements locally
+
+For a DMS process running directly on your machine, install `dotnet-counters` and find the API process:
+
+```powershell
+dotnet tool install --global dotnet-counters
+dotnet-counters ps
+```
+
+If the tool is already installed, use `dotnet tool update --global dotnet-counters`. Replace `1234` below with the API process ID, then start monitoring:
+
+```powershell
+dotnet-counters monitor --process-id 1234 --counters EdFi.DataManagementService.CanonicalWrite
+```
+
+See the [dotnet-counters reference](https://learn.microsoft.com/en-us/dotnet/core/diagnostics/dotnet-counters) for installation and attachment requirements. Run the tool as the application user or with sufficient diagnostic permissions. Linux tools and the target process must share `TMPDIR` and access to the diagnostic socket.
+
+While monitoring, use an authorized API client to create a descriptor, change its description with PUT, then delete it. Duration measurements appear for the transaction attempts. The content update can increment stamp counts without history inserts; the committed delete emits a tracked-history row. Zero counter increments are omitted. Start the listener **before** the writes: earlier measurements are not retained, and count observation starts with subsequent attempts. Provider prerequisites above still apply.
+
+To save a capture instead of watching the terminal, use:
+
+```powershell
+dotnet-counters collect --process-id 1234 --counters EdFi.DataManagementService.CanonicalWrite --format csv --output canonical-write.csv
+```
+
+Stop collection with Ctrl+C. Open the CSV in a spreadsheet to plot the captured measurements. Displayed values are aggregated by the tool; they are not a per-request audit log.
+
+### Docker attachment and troubleshooting
+
+Host-side process IDs cannot be used directly for a process inside a Linux container. Run diagnostics tooling in the container or a diagnostics sidecar with access to the target's diagnostic socket; a PID-based sidecar attachment also needs the target's process namespace. The standard API image does not include `dotnet-counters`. See [.NET diagnostic ports](https://learn.microsoft.com/en-us/dotnet/core/diagnostics/diagnostic-port) for attachment options.
+
+The local launcher accepts `DMS_ENABLE_DOTNET_DIAGNOSTICS=true` in its environment file to add [the diagnostics overlay](../eng/docker-compose/local-dms-diagnostics.yml). It shares `/diag` and sets the default `TMPDIR` there. Recreate the API container after enabling it, and give the diagnostics tool access to the same directory and `TMPDIR`. The overlay alone does not start a collector. Rebuild the API image after source changes; SQL Server additionally requires the trigger refresh described above.
+
+If no measurements appear, confirm the listener targets the API process and exact meter name, then send new API writes. If duration appears but expected row counts do not, inspect application logs for `Canonical write counts unavailable` and check the reported provider prerequisite. For the standard local container, use `docker logs -f ed-fi-api`. Retry and exhausted-retry messages are also in those logs; ordinary successful writes do not generate retries.
 
 ## Scope exclusions
 
