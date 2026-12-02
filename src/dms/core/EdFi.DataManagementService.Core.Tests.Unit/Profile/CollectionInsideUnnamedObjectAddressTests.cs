@@ -7,6 +7,7 @@ using System.Text.Json.Nodes;
 using EdFi.DataManagementService.Backend.External;
 using EdFi.DataManagementService.Backend.External.Plans;
 using EdFi.DataManagementService.Backend.External.Profile;
+using EdFi.DataManagementService.Backend.Tests.Common;
 using EdFi.DataManagementService.Core.Profile;
 using FluentAssertions;
 using NUnit.Framework;
@@ -23,7 +24,7 @@ namespace EdFi.DataManagementService.Core.Tests.Unit.Profile;
 public abstract class CollectionInsideUnnamedObjectAddressTests
 {
     private const string AuthorsScope = "$.contentStandard.authors[*]";
-    private const string ChildrenScope = "$.parents[*].detail.children[*]";
+    private const string ChildrenScope = NestedCollectionWritePlans.DetailChildrenScope;
     private static readonly DbSchemaName _schema = new("edfi");
     private static readonly string[] _identityJsonPaths = ["$.learningStandardId"];
 
@@ -31,7 +32,7 @@ public abstract class CollectionInsideUnnamedObjectAddressTests
         {
           "learningStandardId": "LS-1",
           "contentStandard": { "title": "Title", "authors": [{ "author": "Author 2" }, { "author": "Author 3" }] },
-          "parents": [{ "parentId": "P1", "detail": { "children": [{ "childId": "C2" }] } }]
+          "parents": [{ "identityField0": "P1", "detail": { "children": [{ "identityField0": "C2" }] } }]
         }
         """;
 
@@ -39,7 +40,12 @@ public abstract class CollectionInsideUnnamedObjectAddressTests
         {
           "learningStandardId": "LS-1",
           "contentStandard": { "title": "Title", "authors": [{ "author": "Author 1" }, { "author": "Author 2" }] },
-          "parents": [{ "parentId": "P1", "detail": { "children": [{ "childId": "C1" }, { "childId": "C2" }] } }]
+          "parents": [
+            {
+              "identityField0": "P1",
+              "detail": { "children": [{ "identityField0": "C1" }, { "identityField0": "C2" }] }
+            }
+          ]
         }
         """;
 
@@ -97,8 +103,8 @@ public abstract class CollectionInsideUnnamedObjectAddressTests
         [.. addresses.Select(address => address.SemanticIdentityInOrder.Single().Value!.GetValue<string>())];
 
     // -----------------------------------------------------------------------------------------
-    //  Write plan: the root table holds contentStandard.title; authors, parents and children
-    //  have tables of their own.
+    //  Write plan: the root table holds contentStandard.title, and authors has a table of its
+    //  own. Parents and children use the shared nested collection plans.
     // -----------------------------------------------------------------------------------------
 
     private static JsonPathExpression Path(string canonical) => new(canonical, []);
@@ -164,9 +170,9 @@ public abstract class CollectionInsideUnnamedObjectAddressTests
         TableWritePlan[] tablePlans =
         [
             rootPlan,
-            CollectionPlan("LearningStandardAuthor", AuthorsScope, "author"),
-            CollectionPlan("LearningStandardParent", "$.parents[*]", "parentId"),
-            CollectionPlan("LearningStandardParentDetailChild", ChildrenScope, "childId"),
+            AuthorsPlan(),
+            NestedCollectionWritePlans.BuildParentsCollectionPlan(),
+            NestedCollectionWritePlans.BuildDetailChildrenCollectionPlan(),
         ];
 
         return new ResourceWritePlan(
@@ -183,12 +189,13 @@ public abstract class CollectionInsideUnnamedObjectAddressTests
         );
     }
 
-    private static TableWritePlan CollectionPlan(string tableName, string jsonScope, string identityMember)
+    private static TableWritePlan AuthorsPlan()
     {
-        string identityPath = $"$.{identityMember}";
+        const string tableName = "LearningStandardAuthor";
+        const string identityPath = "$.author";
         DbTableModel table = new(
             Table: new DbTableName(_schema, tableName),
-            JsonScope: Path(jsonScope),
+            JsonScope: Path(AuthorsScope),
             Key: new TableKey(
                 $"PK_{tableName}",
                 [new DbKeyColumn(new DbColumnName("CollectionItemId"), ColumnKind.CollectionKey)]
@@ -336,7 +343,7 @@ public abstract class CollectionInsideUnnamedObjectAddressTests
                             "parents",
                             MemberSelection.IncludeOnly,
                             null,
-                            [new PropertyRule("parentId")],
+                            [new PropertyRule("identityField0")],
                             null,
                             null,
                             null,
