@@ -140,10 +140,13 @@ public class CachedProfileServiceTests
             .WithEndProject()
             .ToApiSchemaDocuments();
 
-    /// <summary>Records each message the service logs, formatted.</summary>
+    /// <summary>A message the service logged, formatted, with its level.</summary>
+    private sealed record LoggedMessage(LogLevel Level, string Message);
+
+    /// <summary>Records each message the service logs, formatted, with its level.</summary>
     private sealed class CapturingLogger : ILogger<CachedProfileService>
     {
-        public List<string> Messages { get; } = [];
+        public List<LoggedMessage> Messages { get; } = [];
 
         public IDisposable? BeginScope<TState>(TState state)
             where TState : notnull => null;
@@ -156,7 +159,7 @@ public class CachedProfileServiceTests
             TState state,
             Exception? exception,
             Func<TState, Exception?, string> formatter
-        ) => Messages.Add(formatter(state, exception));
+        ) => Messages.Add(new LoggedMessage(logLevel, formatter(state, exception)));
     }
 
     [TestFixture]
@@ -2680,10 +2683,12 @@ public class CachedProfileServiceTests
 
             (await service.GetProfileDefinitionAsync("ServerGeneratedInMovedRule", null)).Should().BeNull();
 
-            string logged = logger
+            LoggedMessage record = logger
                 .Messages.Should()
-                .ContainSingle(message => message.StartsWith("Profile validation failed with errors."))
+                .ContainSingle(logged => logged.Message.StartsWith("Profile validation failed with errors."))
                 .Subject;
+            record.Level.Should().Be(LogLevel.Error, record.Message);
+            string logged = record.Message;
             string[] errors = logged[(logged.IndexOf("Errors: ", StringComparison.Ordinal) + 8)..]
                 .Split("; ");
             errors.Should().OnlyHaveUniqueItems(logged);
@@ -3362,10 +3367,12 @@ public class CachedProfileServiceTests
 
             (await service.GetProfileDefinitionAsync("WhitespaceMember", null)).Should().BeNull();
 
-            string logged = logger
+            LoggedMessage record = logger
                 .Messages.Should()
-                .ContainSingle(message => message.StartsWith("Profile validation failed with errors."))
+                .ContainSingle(logged => logged.Message.StartsWith("Profile validation failed with errors."))
                 .Subject;
+            record.Level.Should().Be(LogLevel.Error, record.Message);
+            string logged = record.Message;
             logged[(logged.IndexOf("Errors: ", StringComparison.Ordinal) + 8)..]
                 .Split("; ")
                 .Should()
