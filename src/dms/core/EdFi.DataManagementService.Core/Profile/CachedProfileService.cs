@@ -987,6 +987,8 @@ internal class CachedProfileService(
                                 validationResult
                                     .Failures.Where(f => f.Severity == ValidationSeverity.Error)
                                     .Select(f => LoggingSanitizer.SanitizeInternalValueForLogging(f.Message))
+                                    // One mistake can be reported at two paths with the same text.
+                                    .Distinct(StringComparer.Ordinal)
                             )
                         );
                         rejectedNameById[profileResponse.Id] = profileResponse.Name;
@@ -1005,6 +1007,8 @@ internal class CachedProfileService(
                                 validationResult
                                     .Failures.Where(f => f.Severity == ValidationSeverity.Warning)
                                     .Select(f => LoggingSanitizer.SanitizeInternalValueForLogging(f.Message))
+                                    // One mistake can be reported at two paths with the same text.
+                                    .Distinct(StringComparer.Ordinal)
                             )
                         );
                     }

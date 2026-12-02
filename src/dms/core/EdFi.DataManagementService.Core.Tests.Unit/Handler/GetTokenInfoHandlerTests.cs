@@ -419,6 +419,36 @@ public class Given_GetTokenInfoHandler
     }
 
     [Test]
+    public async Task It_reports_assigned_profiles_the_catalog_rejected_with_those_that_loaded()
+    {
+        A.CallTo(() => _profileService.GetOrFetchApplicationProfilesAsync(A<long>._, A<string?>._))
+            .Returns(
+                Task.FromResult(
+                    new CachedApplicationProfiles(
+                        new Dictionary<long, string> { [1] = "Writer Profile", [2] = "Reader Profile" },
+                        ["Broken Profile"]
+                    )
+                )
+            );
+        var clientAuthorizations = CreateClientAuthorizations([]);
+        ConfigureJwtValidation(clientAuthorizations);
+
+        RequestInfo requestInfo = CreateRequestInfo(
+            clientAuthorizations,
+            CreateScopedServiceProvider(relationalLookup: null)
+        );
+
+        await Execute(requestInfo);
+
+        requestInfo.FrontendResponse.StatusCode.Should().Be(200);
+        requestInfo.FrontendResponse.Body!["assigned_profiles"]!
+            .AsArray()
+            .Select(profile => profile!.GetValue<string>())
+            .Should()
+            .Equal("Broken Profile", "Reader Profile", "Writer Profile");
+    }
+
+    [Test]
     public async Task It_marks_the_successful_response_as_no_store()
     {
         var clientAuthorizations = CreateClientAuthorizations([]);

@@ -14,6 +14,7 @@ using FakeItEasy;
 using FluentAssertions;
 using Microsoft.Extensions.Caching.Hybrid;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NUnit.Framework;
 
@@ -97,7 +98,8 @@ public class CachedProfileServiceTests
         IProfileCmsProvider cmsProvider,
         HybridCache? cache = null,
         IProfileDataValidator? profileDataValidator = null,
-        IEffectiveApiSchemaProvider? effectiveApiSchemaProvider = null
+        IEffectiveApiSchemaProvider? effectiveApiSchemaProvider = null,
+        ILogger<CachedProfileService>? logger = null
     )
     {
         // Default validator returns success for all profiles
@@ -123,7 +125,7 @@ public class CachedProfileServiceTests
             schemaProvider,
             cache ?? CreateHybridCache(),
             new CacheSettings { ProfileCacheExpirationSeconds = 1800 },
-            NullLogger<CachedProfileService>.Instance
+            logger ?? NullLogger<CachedProfileService>.Instance
         );
     }
 
@@ -2597,6 +2599,94 @@ public class CachedProfileServiceTests
             ContentTypeDefinition write = _cached!.Resources[0].WriteContentType!;
             write.Objects.Should().BeEmpty();
             write.Collections.Should().ContainSingle(c => c.Name == "gradeLevels");
+        }
+    }
+
+    /// <summary>
+    /// A rule the canonicalizer moves is validated both as parsed and in its canonical form, so one
+    /// mistake can be reported at two paths with the same text. The catalog logs each text once.
+    /// </summary>
+    [TestFixture]
+    public class Given_A_Rejected_Profile_Whose_Diagnostics_Repeat_A_Message : CachedProfileServiceTests
+    {
+        private const string ServerGeneratedProfileXml = """
+            <Profile name="ServerGeneratedInMovedRule">
+                <Resource name="School">
+                    <WriteContentType memberSelection="ExcludeOnly">
+                        <Object name="gradeLevels" memberSelection="ExcludeOnly">
+                            <Property name="id"/>
+                            <Property name="NoSuchProperty"/>
+                        </Object>
+                    </WriteContentType>
+                </Resource>
+            </Profile>
+            """;
+
+        private const string ServerGeneratedIdMessage =
+            "Property id in write content type is a server-generated field and is not profile-addressable.";
+
+        [Test]
+        public async Task It_rejects_the_profile_and_logs_each_error_message_once()
+        {
+            var apiSchemaDocuments = CreateMinimalApiSchemaDocuments();
+            var resourceNode = (JsonObject)
+                apiSchemaDocuments
+                    .GetCoreProjectSchema()
+                    .FindResourceSchemaNodeByResourceName(new("School"))!;
+            resourceNode["jsonSchemaForInsert"] = JsonNode.Parse(
+                """
+                { "type": "object", "properties": {
+                    "gradeLevels": { "type": "array", "items": { "type": "object", "properties": {
+                        "gradeLevelDescriptor": { "type": "string" } } } } } }
+                """
+            );
+            var schemaProvider = A.Fake<IEffectiveApiSchemaProvider>();
+            A.CallTo(() => schemaProvider.Documents).Returns(apiSchemaDocuments);
+
+            CmsProfileResponse profile = new(1, "ServerGeneratedInMovedRule", ServerGeneratedProfileXml);
+            var cmsProvider = A.Fake<IProfileCmsProvider>();
+            A.CallTo(() => cmsProvider.GetProfilesAsync(A<string?>._))
+                .Returns(Task.FromResult<IReadOnlyList<CmsProfileResponse>>([profile]));
+            A.CallTo(() => cmsProvider.GetProfileAsync(1, A<string?>._))
+                .Returns(Task.FromResult<CmsProfileResponse?>(profile));
+
+            var logger = new CapturingLogger();
+            CachedProfileService service = CreateService(
+                cmsProvider,
+                profileDataValidator: new ProfileDataValidator(NullLogger<ProfileDataValidator>.Instance),
+                effectiveApiSchemaProvider: schemaProvider,
+                logger: logger
+            );
+
+            (await service.GetProfileDefinitionAsync("ServerGeneratedInMovedRule", null)).Should().BeNull();
+
+            string logged = logger
+                .Messages.Should()
+                .ContainSingle(message => message.StartsWith("Profile validation failed with errors."))
+                .Subject;
+            string[] errors = logged[(logged.IndexOf("Errors: ", StringComparison.Ordinal) + 8)..]
+                .Split("; ");
+            errors.Should().OnlyHaveUniqueItems(logged);
+            errors.Should().ContainSingle(error => error == ServerGeneratedIdMessage, logged);
+            errors.Should().Contain(error => error.Contains("NoSuchProperty"), logged);
+        }
+
+        private sealed class CapturingLogger : ILogger<CachedProfileService>
+        {
+            public List<string> Messages { get; } = [];
+
+            public IDisposable? BeginScope<TState>(TState state)
+                where TState : notnull => null;
+
+            public bool IsEnabled(LogLevel logLevel) => true;
+
+            public void Log<TState>(
+                LogLevel logLevel,
+                EventId eventId,
+                TState state,
+                Exception? exception,
+                Func<TState, Exception?, string> formatter
+            ) => Messages.Add(formatter(state, exception));
         }
     }
 
