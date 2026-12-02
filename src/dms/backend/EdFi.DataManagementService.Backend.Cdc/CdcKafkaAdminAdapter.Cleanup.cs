@@ -28,8 +28,7 @@ public sealed partial class CdcKafkaAdminAdapter
                 or CoreCdc.CdcGovernedArtifactKind.ProgressTopic
                 or CoreCdc.CdcGovernedArtifactKind.SchemaHistoryTopic;
         var operation = topic ? CdcKafkaOperation.TopicLookup : CdcKafkaOperation.AclCleanup;
-        var call =
-            scope.KafkaCall
+        var call = scope.KafkaCall
             ?? new CdcKafkaRetirementCall(Enum.Parse<CdcRetirementStepKind>(kind.ToString()), operation);
         call.Enter(operation);
         var result = await CdcArtifactCleanup.GuardAsync(
@@ -94,9 +93,17 @@ public sealed partial class CdcKafkaAdminAdapter
                             return CdcArtifactCleanup.Removed(artifact, true);
                         }
 
-                        if (after is not CdcTransportResult<CdcKafkaTopicEvidence>.Observed)
+                        // Deletion can propagate between the metadata and configuration reads.
+                        // Poll again until topic metadata itself confirms absence.
+                        if (
+                            after is CdcTransportResult<CdcKafkaTopicEvidence>.Unavailable failedReadback
+                            && (
+                                failedReadback.Diagnostic.Failure != CdcDeploymentFailure.Unavailable
+                                || failedReadback.Diagnostic.SourceErrorCode != ErrorCode.UnknownTopicOrPart
+                            )
+                        )
                         {
-                            return InspectionFailure(after.Diagnostics);
+                            return InspectionFailure(failedReadback.Diagnostics);
                         }
 
                         await Task.Delay(request.Timing.PollInterval, scope.Clock, token);

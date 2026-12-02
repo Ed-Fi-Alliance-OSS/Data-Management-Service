@@ -77,7 +77,11 @@ internal sealed class CdcKafkaRetirementCall(CdcRetirementStepKind step, CdcKafk
 
     public Task TrackDelete(Task task) => _deleteTask = task;
 
-    public void TrackLookup(Task task) => _lookupTask = task;
+    public void TrackLookup(Task task)
+    {
+        _lookupTask = task;
+        _lookupFailure = null;
+    }
 
     public void RecordDeleteFailure(CdcDeploymentDiagnostic diagnostic) => _deleteFailure = diagnostic;
 
