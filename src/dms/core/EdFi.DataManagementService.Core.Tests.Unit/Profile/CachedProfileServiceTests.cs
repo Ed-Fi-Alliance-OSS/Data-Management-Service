@@ -10,6 +10,7 @@ using EdFi.DataManagementService.Core.ApiSchema;
 using EdFi.DataManagementService.Core.Configuration;
 using EdFi.DataManagementService.Core.Model;
 using EdFi.DataManagementService.Core.Profile;
+using EdFi.DataManagementService.Core.Utilities;
 using FakeItEasy;
 using FluentAssertions;
 using Microsoft.Extensions.Caching.Hybrid;
@@ -138,6 +139,25 @@ public class CachedProfileServiceTests
             .WithEndResource()
             .WithEndProject()
             .ToApiSchemaDocuments();
+
+    /// <summary>Records each message the service logs, formatted.</summary>
+    private sealed class CapturingLogger : ILogger<CachedProfileService>
+    {
+        public List<string> Messages { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter
+        ) => Messages.Add(formatter(state, exception));
+    }
 
     [TestFixture]
     public class Given_No_Profiles_Assigned : CachedProfileServiceTests
@@ -2670,24 +2690,6 @@ public class CachedProfileServiceTests
             errors.Should().ContainSingle(error => error == ServerGeneratedIdMessage, logged);
             errors.Should().Contain(error => error.Contains("NoSuchProperty"), logged);
         }
-
-        private sealed class CapturingLogger : ILogger<CachedProfileService>
-        {
-            public List<string> Messages { get; } = [];
-
-            public IDisposable? BeginScope<TState>(TState state)
-                where TState : notnull => null;
-
-            public bool IsEnabled(LogLevel logLevel) => true;
-
-            public void Log<TState>(
-                LogLevel logLevel,
-                EventId eventId,
-                TState state,
-                Exception? exception,
-                Func<TState, Exception?, string> formatter
-            ) => Messages.Add(formatter(state, exception));
-        }
     }
 
     /// <summary>
@@ -3257,6 +3259,117 @@ public class CachedProfileServiceTests
             result.Error!.StatusCode.Should().Be(406);
             result.Error.ErrorType.Should().Be("urn:ed-fi:api:profile:invalid-profile-usage");
             (await _service.GetProfileDefinitionAsync("ReadableExcludeOnlyUnknown", null)).Should().BeNull();
+        }
+    }
+
+    /// <summary>
+    /// The profile XSD allows a Property, Object or Collection name that is empty or whitespace. The
+    /// parser keeps it as written, so validation rejects it as an unknown member, at the root and
+    /// inside a nested ExcludeOnly rule, and the catalog logs that error and does not load the profile.
+    /// </summary>
+    [TestFixture]
+    public class Given_ExcludeOnly_Profiles_Naming_A_Whitespace_Member : CachedProfileServiceTests
+    {
+        [TestCase("Property", "Property ' ' in write content type does not exist in resource 'School'.")]
+        [TestCase("Object", "Object ' ' in write content type does not exist in resource 'School'.")]
+        [TestCase("Collection", "Collection ' ' in write content type does not exist in resource 'School'.")]
+        public async Task It_rejects_a_root_member_rule_named_with_whitespace(string kind, string error)
+        {
+            await ShouldReject(
+                $"""
+                <WriteContentType memberSelection="ExcludeOnly">
+                    {WhitespaceNamed(kind)}
+                </WriteContentType>
+                """,
+                error
+            );
+        }
+
+        [TestCase("Property", "Property ' ' in collection 'addresses' (read content type) does not exist.")]
+        [TestCase(
+            "Object",
+            "Nested object ' ' in collection 'addresses' (read content type) does not exist."
+        )]
+        [TestCase(
+            "Collection",
+            "Collection ' ' in collection 'addresses' (read content type) does not exist."
+        )]
+        public async Task It_rejects_a_member_rule_named_with_whitespace_in_a_nested_ExcludeOnly_rule(
+            string kind,
+            string error
+        )
+        {
+            await ShouldReject(
+                $"""
+                <ReadContentType memberSelection="IncludeAll">
+                    <Collection name="addresses" memberSelection="ExcludeOnly">
+                        {WhitespaceNamed(kind)}
+                    </Collection>
+                </ReadContentType>
+                """,
+                error
+            );
+        }
+
+        /// <summary>
+        /// A rule of <paramref name="kind"/> named with a space, as the CMS profile XSD accepts it:
+        /// Object and Collection require memberSelection, which Property does not allow.
+        /// </summary>
+        private static string WhitespaceNamed(string kind) =>
+            kind == "Property"
+                ? """<Property name=" "/>"""
+                : $"""<{kind} name=" " memberSelection="IncludeAll"/>""";
+
+        private static async Task ShouldReject(string contentType, string error)
+        {
+            string xml = $"""
+                <Profile name="WhitespaceMember">
+                    <Resource name="School">
+                        {contentType}
+                    </Resource>
+                </Profile>
+                """;
+            var apiSchemaDocuments = CreateMinimalApiSchemaDocuments();
+            var resourceNode = (JsonObject)
+                apiSchemaDocuments
+                    .GetCoreProjectSchema()
+                    .FindResourceSchemaNodeByResourceName(new("School"))!;
+            resourceNode["jsonSchemaForInsert"] = JsonNode.Parse(
+                """
+                { "type": "object", "properties": {
+                    "schoolId": { "type": "integer" },
+                    "addresses": { "type": "array", "items": { "type": "object", "properties": {
+                        "city": { "type": "string" } } } } } }
+                """
+            );
+            var schemaProvider = A.Fake<IEffectiveApiSchemaProvider>();
+            A.CallTo(() => schemaProvider.Documents).Returns(apiSchemaDocuments);
+
+            CmsProfileResponse profile = new(1, "WhitespaceMember", xml);
+            var cmsProvider = A.Fake<IProfileCmsProvider>();
+            A.CallTo(() => cmsProvider.GetProfilesAsync(A<string?>._))
+                .Returns(Task.FromResult<IReadOnlyList<CmsProfileResponse>>([profile]));
+            A.CallTo(() => cmsProvider.GetProfileAsync(1, A<string?>._))
+                .Returns(Task.FromResult<CmsProfileResponse?>(profile));
+
+            var logger = new CapturingLogger();
+            CachedProfileService service = CreateService(
+                cmsProvider,
+                profileDataValidator: new ProfileDataValidator(NullLogger<ProfileDataValidator>.Instance),
+                effectiveApiSchemaProvider: schemaProvider,
+                logger: logger
+            );
+
+            (await service.GetProfileDefinitionAsync("WhitespaceMember", null)).Should().BeNull();
+
+            string logged = logger
+                .Messages.Should()
+                .ContainSingle(message => message.StartsWith("Profile validation failed with errors."))
+                .Subject;
+            logged[(logged.IndexOf("Errors: ", StringComparison.Ordinal) + 8)..]
+                .Split("; ")
+                .Should()
+                .Equal([LoggingSanitizer.SanitizeInternalValueForLogging(error)], logged);
         }
     }
 }

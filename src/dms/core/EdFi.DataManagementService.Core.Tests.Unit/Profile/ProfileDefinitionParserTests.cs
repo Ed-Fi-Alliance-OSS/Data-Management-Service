@@ -349,7 +349,7 @@ public class ProfileDefinitionParserTests
         }
 
         [Test]
-        public void It_ignores_properties_without_names()
+        public void It_ignores_properties_without_a_name_attribute_and_keeps_empty_names()
         {
             string xml = """
                 <Profile name="TestProfile">
@@ -365,7 +365,11 @@ public class ProfileDefinitionParserTests
 
             var result = ProfileDefinitionParser.Parse(xml);
 
-            result.Definition!.Resources[0].ReadContentType!.Properties.Should().HaveCount(1);
+            result
+                .Definition!.Resources[0]
+                .ReadContentType!.Properties.Select(p => p.Name)
+                .Should()
+                .Equal("firstName", "");
         }
     }
 
