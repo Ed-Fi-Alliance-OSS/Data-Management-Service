@@ -1,6 +1,6 @@
 # Kafka image security assessment — 2026-11-08
 
-The exact shipped Kafka 4.3.2 image still contains reported vulnerabilities.
+The Kafka 4.3.2 image assessed on November 8 contained the findings below.
 **Disposition: remediation required; no security clearance or risk acceptance is
 asserted by DMS-1675.** Functional qualification and storage compatibility do not
 resolve these package findings. No finding has been suppressed.

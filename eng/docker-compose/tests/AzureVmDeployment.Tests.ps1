@@ -17,7 +17,7 @@ Describe "Azure VM lifecycle safety" {
         $script:composeFilesSource = Join-Path $script:azureVmRoot "compose/compose-files.sh"
         # Matches the pin in compose/keycloak.compose.yml, as `docker compose config --images` and
         # `docker inspect --format {{.Config.Image}}` both report a tag@digest reference.
-        $script:keycloakImage = "quay.io/keycloak/keycloak:26.8.1@sha256:3f3c5f8e03c614774b4bd9173b88391fefa4153bfc010d8012d59ad825377332"
+        $script:keycloakImage = "quay.io/keycloak/keycloak:26.8.2-3@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3"
     }
 
     BeforeEach {
@@ -55,8 +55,8 @@ Describe "Azure VM lifecycle safety" {
 printf '%s\n' "$*" >> "$DOCKER_LOG"
 
 state="${DOCKER_STATE_DIR:?}"
-configured="${DOCKER_CONFIGURED_KEYCLOAK:-quay.io/keycloak/keycloak:26.8.1@sha256:3f3c5f8e03c614774b4bd9173b88391fefa4153bfc010d8012d59ad825377332}"
-deployed="${DOCKER_DEPLOYED_KEYCLOAK:-quay.io/keycloak/keycloak:26.8.1@sha256:3f3c5f8e03c614774b4bd9173b88391fefa4153bfc010d8012d59ad825377332}"
+configured="${DOCKER_CONFIGURED_KEYCLOAK:-quay.io/keycloak/keycloak:26.8.2-3@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3}"
+deployed="${DOCKER_DEPLOYED_KEYCLOAK:-quay.io/keycloak/keycloak:26.8.2-3@sha256:7e66a96e4739239070aeaf72e4c5decf0f7f682cfc725b9f7ea2b336eaba38b3}"
 
 if [ "${1:-}" = "compose" ] && [[ "$*" == *" config --images"* ]]; then
   printf '%s\n' "$configured" "${DOCKER_CONFIGURED_POSTGRES-postgres:18.6-alpine}"
@@ -505,7 +505,7 @@ services:
         & bash (Join-Path $script:composeRoot "up.sh") 2>&1 | Out-Null
         $LASTEXITCODE | Should -Be 0
 
-        $env:DOCKER_CONFIGURED_KEYCLOAK = "quay.io/keycloak/keycloak:26.8.1@sha256:$('0' * 64)"
+        $env:DOCKER_CONFIGURED_KEYCLOAK = "quay.io/keycloak/keycloak:26.8.2-3@sha256:$('0' * 64)"
         $env:SKIP_GIT = "1"
         Set-Content -LiteralPath $script:dockerLog -Value "" -NoNewline
 
@@ -539,8 +539,9 @@ services:
             $images = @(Select-String -LiteralPath (Join-Path $repoRoot $file) -Pattern '^\s*image:\s*(\S+)\s*$' |
                     ForEach-Object { $_.Matches[0].Groups[1].Value })
             $images.Count | Should -Be 1 -Because $file
-            $images[0] | Should -Match '^quay\.io/keycloak/keycloak:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}$' -Because $file
-            [version]($images[0] -replace '^[^:]+:([^@]+)@.*$', '$1') | Should -BeGreaterOrEqual ([version]"26.7.0") -Because $file
+            $pin = [regex]::Match($images[0], '^quay\.io/keycloak/keycloak:(?<version>\d+\.\d+\.\d+)(?:-\d+)?@sha256:[0-9a-f]{64}$')
+            $pin.Success | Should -BeTrue -Because $file
+            [version]$pin.Groups['version'].Value | Should -BeGreaterOrEqual ([version]"26.7.0") -Because $file
             $images[0]
         }
         $pinned[0] | Should -Be $pinned[1]

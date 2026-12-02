@@ -18,7 +18,7 @@ namespace EdFi.DataManagementService.Backend.Cdc;
 public sealed class CdcComposeBrokerSizeDeployment : ICdcKafkaBrokerSizeDeployment
 {
     internal const string BrokerImage =
-        "apache/kafka:4.3.2@sha256:852a0d49fc4e656b022e7f23785411802c9a088c78a7c5e39f33969de9c227a7";
+        "apache/kafka:4.4.0@sha256:833b867a9585a141da455dc2b57431c65cbccb27f11c91f694444cca9f777e0f";
     private readonly string[] _arguments;
     private readonly string _project;
     private readonly string _override;

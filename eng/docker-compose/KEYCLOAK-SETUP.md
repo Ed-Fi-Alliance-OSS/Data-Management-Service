@@ -47,7 +47,12 @@ Keycloak locally using docker-compose.
 > interested in the instructions for setting up Keycloak via the user interface.
 
 Run `setup-keycloak.ps1` to automate setup of the Keycloak realm, roles, scopes,
-and initial client.
+and initial client. On Keycloak 26.8.2 and later, the script assigns the built-in
+`kc-admin-api` default client scope when it creates the Configuration Service's
+realm administrator. For an existing Configuration Service client, open **Clients**
+→ the configured `IdentitySettings:ClientId` → **Client scopes** → **Add client scope**.
+Select `kc-admin-api`, assign it as **Default**, and request a fresh token.
+Only clients that call the Keycloak Admin REST API need this scope.
 
 ## Time to update Configuration Service appsettings
 
@@ -255,6 +260,9 @@ want to remove the volume, add the -v parameter.
     ![Service accounts roles tab](./images/image-15.png)
 
     ![Realm admin role assignment](./images/image-16.png)
+
+9. On Keycloak 26.8.2 and later, assign the built-in `kc-admin-api` default client
+   scope to this client as described under [Scripted Keycloak Setup](#scripted-keycloak-setup).
 
 ### DMS client setup in Keycloak
 

@@ -139,7 +139,7 @@ public sealed class Given_Cdc_Compose_Persistence(CdcProvider provider)
             Token
         );
         string originalFeatures = await Resources.ComposeKafkaFeaturesAsync(Token);
-        const string metadataVersion = "4.3-IV0";
+        const string metadataVersion = "4.4-IV2";
         originalFeatures
             .Should()
             .MatchRegex(@"Feature: metadata\.version\s+.*FinalizedVersionLevel: " + metadataVersion);

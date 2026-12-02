@@ -387,14 +387,14 @@ function Add_Role_To_Token([string] $ClientId) {
     Write-Output "ProtocolMapper added to client '$script:NewClientName' to map '$script:DmsClientRole' in tokens."
 }
 
-function Add_Scope([string] $scopeId) {
+function Add_Scope([string] $ClientId, [string] $scopeId) {
     # Assign the client scope to the client
     Invoke-RestMethod -Uri "$script:KeycloakServer/admin/realms/$script:Realm/clients/$ClientId/default-client-scopes/$scopeId" `
         -Method Put `
         -Headers @{ "Authorization" = "Bearer $access_token" } `
         -ContentType "application/json"
 
-    Write-Output "Claim set scope added to client '$script:NewClientName'."
+    Write-Output "Client scope '$scopeId' added to client '$script:NewClientName'."
 }
 
 function Add_Custom_Claim([string] $ClientId) {
@@ -563,10 +563,15 @@ else {
     # caller passed -SkipRealmAdmin (clients that only call the CMS Admin API, not Keycloak's).
     if (-not $script:SkipRealmAdmin -and $script:NewClientId -ne 'CMSAuthMetadataReadOnlyAccess' -and $script:NewClientId -ne 'CMSReadOnlyAccess') {
         Assign_Realm_Admin_Role $realmAdminRole $clientId
+        # Keycloak 26.8.2 added this built-in scope for clients that call its Admin REST API.
+        $adminApiScope = Get_ClientScope "kc-admin-api"
+        if ($adminApiScope) {
+            Add_Scope $clientId $adminApiScope.id
+        }
     }
     Add_Role_To_Token $clientId
     $clientScope = Get_ClientScope $script:ClientScopeName
-    Add_Scope $clientScope.id
+    Add_Scope $clientId $clientScope.id
     Add_Custom_Claim $clientId
     Add_Self_Audience $clientId
 }
