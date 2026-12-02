@@ -156,32 +156,6 @@ internal static class RelationalWriteRowStatementsDeclarationTestData
             ItemIds(rows)
         );
 
-    /// <summary>
-    /// Binds a command's parameters to real <see cref="SqlParameter"/> instances, the way the write session
-    /// does: name, value, then the configurator.
-    /// </summary>
-    public static Dictionary<string, (SqlDbType, int, byte, byte)> Declarations(RelationalCommand command)
-    {
-        using var sqlCommand = new SqlCommand();
-        Dictionary<string, (SqlDbType, int, byte, byte)> declarations = new(StringComparer.Ordinal);
-
-        foreach (var parameter in command.Parameters)
-        {
-            var sqlParameter = sqlCommand.CreateParameter();
-            sqlParameter.ParameterName = parameter.Name;
-            sqlParameter.Value = parameter.Value ?? DBNull.Value;
-            parameter.ConfigureParameter?.Invoke(sqlParameter);
-            declarations[parameter.Name] = (
-                sqlParameter.SqlDbType,
-                sqlParameter.Size,
-                sqlParameter.Precision,
-                sqlParameter.Scale
-            );
-        }
-
-        return declarations;
-    }
-
     private static DbColumnModel Column(
         string name,
         ColumnKind kind,
@@ -235,7 +209,7 @@ public class Given_Relational_Write_Row_Statement_Parameter_Declarations
     {
         foreach (var row in new[] { ShortRow(), LongRow(), NullRow() })
         {
-            var declarations = RelationalWriteRowStatementsDeclarationTestData.Declarations(
+            var declarations = MssqlParameterDeclarationTestSupport.Declarations(
                 RelationalWriteRowStatementsDeclarationTestData.BuildRowCommand(row)
             );
 
@@ -249,10 +223,10 @@ public class Given_Relational_Write_Row_Statement_Parameter_Declarations
     [Test]
     public void It_declares_batch_parameters_from_their_columns_whatever_the_values()
     {
-        var shortThenNull = RelationalWriteRowStatementsDeclarationTestData.Declarations(
+        var shortThenNull = MssqlParameterDeclarationTestSupport.Declarations(
             RelationalWriteRowStatementsDeclarationTestData.BuildBatchCommand(ShortRow(), NullRow())
         );
-        var longThenShort = RelationalWriteRowStatementsDeclarationTestData.Declarations(
+        var longThenShort = MssqlParameterDeclarationTestSupport.Declarations(
             RelationalWriteRowStatementsDeclarationTestData.BuildBatchCommand(LongRow(), ShortRow())
         );
 
@@ -310,7 +284,7 @@ public class Given_Relational_Write_Row_Statement_Parameter_Declarations
         );
 
         command.Parameters.Should().NotContain(parameter => parameter.Name == "@StartedAt");
-        RelationalWriteRowStatementsDeclarationTestData.Declarations(command)["@Name"].Should().Be(_name);
+        MssqlParameterDeclarationTestSupport.Declarations(command)["@Name"].Should().Be(_name);
     }
 
     [Test]

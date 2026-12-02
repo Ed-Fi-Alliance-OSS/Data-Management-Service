@@ -6,6 +6,7 @@
 using System.Globalization;
 using EdFi.DataManagementService.Backend.External;
 using EdFi.DataManagementService.Backend.External.Plans;
+using EdFi.DataManagementService.Backend.Plans;
 using EdFi.DataManagementService.Core.External.Model;
 
 namespace EdFi.DataManagementService.Backend;
@@ -35,8 +36,8 @@ public interface IRelationalWriteTargetLookupService
 internal sealed class RelationalWriteTargetLookupService(IRelationalCommandExecutor commandExecutor)
     : IRelationalWriteTargetLookupService
 {
-    private readonly IRelationalCommandExecutor _commandExecutor =
-        commandExecutor ?? throw new ArgumentNullException(nameof(commandExecutor));
+    private readonly IRelationalCommandExecutor _commandExecutor = commandExecutor
+        ?? throw new ArgumentNullException(nameof(commandExecutor));
 
     public Task<RelationalWriteTargetLookupResult> ResolveDescriptorForPostAsync(
         MappingSet mappingSet,
@@ -386,7 +387,16 @@ internal static class RelationalWriteTargetLookupSupport
             WHERE {uriPredicate}
                 AND {Column("descriptor", probe.ResourceKeyIdColumn)} = CAST({resourceKeyId} AS smallint)
             """,
-            [new RelationalParameter(DescriptorUriParameterName, descriptorUri)]
+            [
+                new RelationalParameter(
+                    DescriptorUriParameterName,
+                    descriptorUri,
+                    // The capture predicate and the OPENJSON reference lookup read a descriptor URI at this width.
+                    MssqlParameterDeclarations.ForString(
+                        NaturalKeyLookupLimits.MaxMssqlDescriptorUriProbeLength
+                    )
+                ),
+            ]
         );
     }
 
