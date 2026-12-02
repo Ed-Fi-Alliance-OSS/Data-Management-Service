@@ -619,6 +619,28 @@ Add-Content (Join-Path $PSScriptRoot 'calls') "seed:$($DataStoreId -join ',')"
     }
 }
 
+Describe 'CDC host process inspection' {
+    BeforeAll { Import-Module (Join-Path $script:composeRoot 'bootstrap-cdc.psm1') -Force }
+
+    It 'uses the first native ps when multiple executables are on PATH' -Skip:$IsWindows {
+        $psStub = Join-Path $TestDrive 'ps'
+        @'
+#!/bin/sh
+echo "$@"
+'@ | Set-Content $psStub
+        & chmod +x $psStub
+        $originalPath = $env:PATH
+        try {
+            $env:PATH = "$TestDrive$([IO.Path]::PathSeparator)$originalPath"
+            InModuleScope bootstrap-cdc {
+                Get-BootstrapCdcHostProcessCommand | Should -Be '-eo args='
+            }
+        } finally {
+            $env:PATH = $originalPath
+        }
+    }
+}
+
 Describe 'CDC local ownership inspection' {
     BeforeAll { Import-Module (Join-Path $script:composeRoot 'bootstrap-cdc.psm1') -Force }
     BeforeEach {
