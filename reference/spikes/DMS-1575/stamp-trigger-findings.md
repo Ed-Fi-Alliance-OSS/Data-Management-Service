@@ -27,12 +27,13 @@ What that does not cover, all of it detailed under
 - **Two ways the prototype can miss a stamp, both through direct SQL only.** On SQL Server its marker does
   not name the database (measured). On both engines a root row inserted for a document row that an earlier
   transaction committed makes later changes skip (derived, not run). DMS-1723 requires both to be fixed.
-- **Four more decisions are left to the story:** when the version is allocated in a long transaction, an
-  unreadable marker on PostgreSQL, roots without key-change tracking, and whether to accept the two PUT
-  cases above.
+- **Three more decisions are left to the story:** when the version is allocated in a long transaction, an
+  unreadable marker on PostgreSQL, and whether to accept the two PUT cases above.
 
-Measuring DMS against the ODS/API on the same machine found three defects that cost more than the stamps do.
-Five changes are recommended, one story each:
+Measuring DMS against the ODS/API on the same machine found four defects outside the stamp triggers that are
+worth a story: A, B, C and E in the table below. A, B and C each cost more than the repeated stamps do; E,
+on PostgreSQL only, costs about as much. A fifth, [D](#defect-d-sequence-cache-on-sql-server), has no effect
+on native storage and no story. Five changes are recommended, one story each:
 
 | Change | Story | SQL Server, requests/s | PostgreSQL, requests/s |
 | --- | --- | --- | --- |
@@ -206,15 +207,17 @@ case checked.
 
 **Cascades.** The ticket asked for exactly one stamp per referencing document, through root and child
 cascade paths. The results are the same on both engines (versions allocated / documents changed). The
-first row is the API scenario; the others are key changes made in direct SQL:
+first row is the API scenario; the six numbered rows are key changes made in direct SQL:
 
 | Key change | `main` | Stage 1 |
 | --- | --- | --- |
-| A session with six dependent documents, each reached through its root | 7 / 7 | 7 / 7 |
-| A class period held in the collection of one bell schedule, and of three | 2 / 2, 4 / 4 | 2 / 2, 4 / 4 |
-| Two class periods in one statement, both held by one bell schedule | 5 / 5 | 5 / 5 |
-| A graduation plan that one association names in its root and in a collection | 3 / 2 | 2 / 2 |
-| The same plan named that way by two associations | 5 / 3 | 5 / 3 |
+| A session with six dependent documents, each reached through its root (API) | 7 / 7 | 7 / 7 |
+| 1. A class period held in the collection of one bell schedule | 2 / 2 | 2 / 2 |
+| 2. A class period held in the collection of three bell schedules | 4 / 4 | 4 / 4 |
+| 3. Two class periods in one statement, both held by one bell schedule | 5 / 5 | 5 / 5 |
+| 4. A graduation plan that one association names in its root and in a collection | 3 / 2 | 2 / 2 |
+| 5. A graduation plan that two associations name that way | 5 / 3 | 5 / 3 |
+| 6. Both graduation plans in one statement | 8 / 5 | 8 / 5 |
 
 - A cascade that reaches a document through one table, root or collection, stamps it once. That is so on
   `main` already.
@@ -276,13 +279,29 @@ Tests run with the prototype:
 - **Two SQL Server backend integration tests fail by design.** One asserts that the collection and
   extension inserts of a creating transaction allocate a version each. The other asserts that a stamp-only
   re-firing of the root trigger evaluates the `UPDATE(column)` guard; with the marker that re-firing returns
-  before the guard.
+  before the guard. They are the only two: the whole project ran with the prototype (1,729 passed, 14
+  failed, 1 skipped), and the other 12 failures, in document-cache mutex and change-data-capture tests,
+  fail on `main` too on this machine.
 - **23 direct-SQL cases, SQL Server only:** no-op, collection insert, update and delete, two documents,
   multi-document statements, savepoint rollbacks, root delete, identity cascade. No extension table, no root
   insert and no projection work.
-- **6 direct-SQL cascade cases, both engines, `main` and stage 1:** the class-period and graduation-plan
-  rows of the table above.
-- No run of the PostgreSQL backend integration project is on record.
+- **6 direct-SQL cascade cases, both engines, `main` and stage 1:** the numbered rows of the table above.
+- **Key-change rows in a cascade, both engines, `main` and stage 1:** a session renamed in direct SQL, with
+  three course offerings and two sections of one of them. Each of the six documents gets one key-change
+  row, with the old key values, the new key values and the document's final version. That also holds when
+  one course offering was stamped earlier in the transaction (7 versions, 6 rows). Stage 1 equals `main`.
+- **A root that tracks no key changes, both engines, `main` and stage 1:** the `SchoolId` of a school
+  changed in direct SQL. Neither build writes a tracked-change row. After a change of the school's name in
+  the same transaction, `main` allocates a second version and stage 1 does not.
+- **6 direct-SQL marker cases, both engines, `main` and stage 1:** the rename of a session with no, one and
+  three course offerings, and of a class period held by no, one and three bell schedules, each followed
+  by a change to a collection row of the renamed document.
+- **Other direct-SQL cases:** one statement over two roots (both engines), and one transaction over two
+  databases (SQL Server).
+- **Through the API, both engines:** a PUT that renames a session and adds a row to one of its collections,
+  for a session with one course offering and with three.
+- **PostgreSQL backend integration project**, stage 1 build on PostgreSQL for Linux: 1,495 tests passed,
+  none failed, 31 were skipped. It has no counterpart of the two SQL Server tests that fail.
 
 ### Alternatives measured
 
@@ -336,35 +355,47 @@ It also stops stamping direct SQL changes to collection and extension rows, whic
 | SQL Server | 1.03 ms | 8.82 ms | 7.66 ms | 2.70 ms |
 | PostgreSQL | 1.19 ms | 3.71 ms | 2.65 ms | 1.97 ms |
 
-Median latency in milliseconds, one request at a time:
+Latency in milliseconds, one request at a time, median / p95 over the five blocks:
 
 | SQL Server | ODS/API | `main` | Stage 1 | Stage 1 + B |
 | --- | --- | --- | --- | --- |
-| Create, root only | 1.51 | 1.66 | 1.74 | 1.82 |
-| Create with collections | 4.47 | 5.21 | 3.85 | 3.66 |
-| Update, root only | 1.14 | 1.34 | 1.37 | 1.36 |
-| Update, one collection | 1.89 | 2.57 | 2.54 | 2.11 |
-| Update, many collections | 2.11 | 3.39 | 2.86 | 2.42 |
-| Update replacing rows | 1.86 | 3.00 | 2.71 | 2.24 |
-| Identity cascade | 3.73 | 2.91 | 2.94 | 2.94 |
+| Create, root only | 1.51 / 1.77 | 1.66 / 2.11 | 1.74 / 2.08 | 1.82 / 2.20 |
+| Create with collections | 4.47 / 5.23 | 5.21 / 6.99 | 3.85 / 4.78 | 3.66 / 5.18 |
+| Update, root only | 1.14 / 1.35 | 1.34 / 1.75 | 1.37 / 1.73 | 1.36 / 1.73 |
+| Update, one collection | 1.89 / 2.45 | 2.57 / 3.17 | 2.54 / 3.11 | 2.11 / 2.76 |
+| Update, many collections | 2.11 / 2.57 | 3.39 / 4.18 | 2.86 / 3.50 | 2.42 / 3.07 |
+| Update replacing rows | 1.86 / 2.31 | 3.00 / 3.71 | 2.71 / 3.37 | 2.24 / 2.84 |
+| Identity cascade | 3.73 / 11.63 | 2.91 / 6.98 | 2.94 / 3.97 | 2.94 / 3.78 |
 
 | PostgreSQL | ODS/API | `main` | Stage 1 | Stage 1 + B |
 | --- | --- | --- | --- | --- |
-| Create, root only | 1.32 | 1.41 | 1.47 | 1.46 |
-| Create with collections | 3.81 | 4.98 | 4.04 | 3.78 |
-| Update, root only | 1.01 | 1.40 | 1.40 | 1.44 |
-| Update, one collection | 2.29 | 2.78 | 2.86 | 2.33 |
-| Update, many collections | 2.66 | 3.49 | 3.10 | 2.58 |
-| Update replacing rows | 2.40 | 3.22 | 2.96 | 2.47 |
-| Identity cascade | 3.42 | 2.98 | 3.07 | 3.23 |
+| Create, root only | 1.32 / 1.58 | 1.41 / 1.94 | 1.47 / 1.94 | 1.46 / 2.09 |
+| Create with collections | 3.81 / 5.36 | 4.98 / 6.72 | 4.04 / 5.00 | 3.78 / 5.16 |
+| Update, root only | 1.01 / 1.30 | 1.40 / 1.96 | 1.40 / 1.80 | 1.44 / 2.08 |
+| Update, one collection | 2.29 / 2.90 | 2.78 / 3.83 | 2.86 / 3.58 | 2.33 / 3.05 |
+| Update, many collections | 2.66 / 3.30 | 3.49 / 4.34 | 3.10 / 3.87 | 2.58 / 3.39 |
+| Update replacing rows | 2.40 / 3.00 | 3.22 / 4.09 | 2.96 / 3.60 | 2.47 / 3.22 |
+| Identity cascade | 3.42 / 56.0 | 2.98 / 55.2 | 3.07 / 47.4 | 3.23 / 50.2 |
+
+Under load, 8 workers alternating a create with collections and an update of many collections, median / p95
+in milliseconds:
+
+| 8 workers | ODS/API | `main` | Stage 1 | Stage 1 + B |
+| --- | --- | --- | --- | --- |
+| SQL Server, create | 3.61 / 4.50 | 14.44 / 26.23 | 11.93 / 23.10 | 7.03 / 8.93 |
+| SQL Server, update | 2.48 / 3.23 | 10.00 / 17.18 | 9.69 / 18.78 | 4.26 / 5.70 |
+| PostgreSQL, create | 3.42 / 4.59 | 6.56 / 8.58 | 4.95 / 7.16 | 4.88 / 7.19 |
+| PostgreSQL, update | 2.25 / 3.08 | 5.78 / 7.98 | 5.15 / 7.69 | 3.57 / 5.39 |
 
 - One at a time, the fixed build equals the ODS/API on PostgreSQL except for root-only writes. On SQL Server
   it is faster on creates with collections and identity cascades, and 0.2-0.4 ms slower on updates and
   root-only creates.
 - In a later session the ODS/API's one-at-a-time updates on SQL Server were 0.7-0.9 ms slower than in this
   table, and no cause was found. Treat differences under 1 ms on one-at-a-time updates as unresolved.
-- Under load DMS latency doubles (7.03 ms for a create, 4.26 ms for an update on SQL Server) and the
-  ODS/API's does not (3.61 and 2.48 ms).
+- Under load the fixed build's latency rises to nearly twice its one-at-a-time value on SQL Server and by
+  30-40% on PostgreSQL. The ODS/API's stays within 20% of it, in either direction.
+- The p95 of the identity cascade on PostgreSQL is about 50 ms on every system, the ODS/API included. That
+  was not investigated.
 
 ## Defects found
 
@@ -448,10 +479,33 @@ sessions on stand-in tables that use the capture's lock hints, not through the A
 | and committed between the lookup and the search | Cannot happen | The renamed document | No document |
 
 `main` already has the middle case: its statement reads its snapshot, waits for the document lock and returns
-the row. The prototype adds the last one. DMS-1724 requires the search to add no such case, and a
-two-session test.
+the row. The prototype adds the last one, and the re-check removes it.
 
-The re-check was then built into the prototype and measured on SQL Server, on the five resources below at a
+The re-check leaves a second case. When the requested key moves to another referenced document that
+already has a dependent with the request's key, the correct target is that dependent. Same method, 15 cases:
+
+| The key moves to another referenced document, and the move commits | `main` | Prototype with the re-check | One statement, forced order |
+| --- | --- | --- | --- |
+| before the POST | Updates the dependent (200) | Updates the dependent (200) | Updates the dependent (200) |
+| between the lookup and the search | Cannot happen | No target, then identity conflict (409) | Cannot happen |
+| between the search and the reference resolution | No target, then 409 | No target, then 409 | No target, then 409 |
+
+- With the re-check the POST finds no target, takes the create path, resolves the reference to the new
+  holder of the key and fails on the natural-key constraint: a 409 for a key that exists. `main` gives that
+  409 too, but only for a move that commits later, between its search and its reference resolution.
+- So the prototype adds no outcome, but it adds a window: the gap between its lookups and its search.
+- **One statement with a forced join order closes it.** The lookups become one-row derived tables, the root
+  table is joined to them, and `OPTION (FORCE ORDER)` keeps that order. It reads one snapshot, as `main`
+  does, and matched `main` in the four cases run with it.
+- Timed in SQL on StudentSchoolAttendanceEvent at a million rows, in a loop of 20,000 lookups and nothing
+  else, that statement takes 11-13 microseconds and 11 page reads. In the same loop the prototype's
+  statements take 15-17 microseconds (through the API, 30-60) and today's statement 676 microseconds and
+  35 page reads. Its plan seeks the natural-key index on every key column, also for the seven other
+  resources it was compiled for.
+- It is not built into the API: no suite and no load ran with it. DMS-1724 requires that the change adds no
+  outcome and no window, describes both forms, and asks for the two-session tests.
+
+The re-check was built into the prototype and measured on SQL Server, on the five resources below at a
 million rows and on the collection workload:
 
 - It adds 1-3 microseconds of database CPU to the search on a create and about 5 on a POST of an existing
@@ -465,7 +519,10 @@ million rows and on the collection workload:
   primary-key seek per re-checked reference, which runs only when a document was found. A create reads 2-3
   pages from the first rows to the millionth.
 - The SQL Server API integration suite passes with it.
-- Descriptor lookups are not re-checked, because a descriptor's identity cannot change.
+- The prototype re-checks document references only. The API never changes a descriptor's namespace or code
+  value, but direct SQL can, so DMS-1724 covers descriptors too. Re-checking them as well cost up to 2
+  microseconds more per create and 4-8 more per POST of an existing document, in one block on each of two
+  resources.
 
 | SQL Server, million-row load, requests/s | ODS/API | DMS with A, B and stage 1 | With the prototype | Lookup per POST, ms |
 | --- | --- | --- | --- | --- |
@@ -654,9 +711,10 @@ Where each criterion of DMS-1575 stands. "Not done" means the spike has no resul
 
 1. **Baseline with the DMS-1019 harness and the Volume tests, both engines.** Not done as written. The spike
    measured with its own load driver on one machine ([Method](#method)); the Volume test was not rerun.
-   Recorded per scenario: versions allocated, stamp-trigger and enqueue-trigger executions, `dms.Document`
-   updates, log bytes, median and p95 latency ([stage 1](#stage-1-one-stamp-per-document-per-transaction)).
-   Not reported: p99, deadlock retries (no request failed) and dead tuples.
+   Reported per scenario: versions allocated, stamp-trigger and enqueue-trigger executions, `dms.Document`
+   updates and log bytes ([stage 1](#stage-1-one-stamp-per-document-per-transaction)), and median and p95
+   latency ([DMS against the ODS/API](#dms-against-the-odsapi)). Not reported: p99, deadlock retries (no
+   request failed) and dead tuples.
 2. **A ceiling with the triggers disabled on both engines.** Done on SQL Server, natively and on Docker. On
    PostgreSQL on Docker only ([Alternatives measured](#alternatives-measured)).
 3. **Current stamp behavior per table shape and dialect, with its guards.** Done:
@@ -666,15 +724,20 @@ Where each criterion of DMS-1575 stands. "Not done" means the spike has no resul
    proof as an acceptance criterion:
    - one version and one execution of the enqueue trigger per API write: measured for creates and for
      updates that keep the key, with the projection disabled. Two kinds of identity-changing PUT allocate
-     two versions (DMS-1723, open points 5 and 6);
+     two versions (DMS-1723, open points 4 and 5);
    - root version equal to the document version: 23 direct-SQL cases, SQL Server only;
    - a cascade stamps every referencing document exactly once: met for a document reached through one
      table, root or collection, as on `main`. **Not met** for a document reached through two of its tables
      by statements that touch several documents; see
      [stage 1](#stage-1-one-stamp-per-document-per-transaction);
+   - a cascade writes the expected key-change rows with the old values: met in direct SQL on both engines,
+     for a session whose rename changes the key of three course offerings and two sections. Not checked
+     through the API;
    - direct SQL on root, collection and nested collection rows: checked on SQL Server. Extension rows were
-     not checked, and on PostgreSQL only the cascade cases were;
-   - stamp-only updates of the root allocate nothing, and the representation-restamp utility: not tested;
+     not checked, and on PostgreSQL only the cases that stage 1 lists for both engines were;
+   - the representation-restamp utility: its existing backend tests pass with the prototype on both engines
+     (22 tests each; one more on SQL Server fails on `main` too). A stamp-only update of the root's mirror
+     columns was not tested on its own;
    - root-delete tombstone order: one root delete checked (one version, one tombstone); the order itself
      not tested;
    - the trailing `ContentVersion` read and its `DocumentCacheEnqueueOutcome`: not tested on its own. The
@@ -703,7 +766,8 @@ Where each criterion of DMS-1575 stands. "Not done" means the spike has no resul
      abstract-identity triggers were not measured, and the workload's resource has none.
 
    After the ceiling and the leaner body showed that all remaining stamp work is worth 14-25% on SQL Server
-   at most, the time went to defects A, B, C and E, which cost more.
+   at most, the time went to defects A, B, C and E. The first three cost more than that; E costs 11-24% on
+   PostgreSQL loads of root-only resources.
 10. **Affected tests and design statements.** DMS-1723 lists the tests and passages that change, and those
     the ticket named that do not.
 11. **Comparison with the ODS shape, with numbers.** Not built. Its upper bound is the disabled-triggers
@@ -722,10 +786,13 @@ Where each criterion of DMS-1575 stands. "Not done" means the spike has no resul
 - For defect C: a referenced document changing identity during a POST was checked on stand-in tables only
   (see defect C). The re-check built into the prototype was measured and passed the integration suite, but
   was not put through the two-session check. What the API does after it has found a renamed document was
-  read from the code, not run. The data is synthetic (every student has an event every day).
+  read from the code, not run. The data is synthetic (every student has an event every day). The
+  one-statement form was timed and compiled in SQL only: it is not built into the API, and the seven other
+  resources it was compiled for had empty or nearly empty tables.
 - For stage 1: no measurement ran with the projection enabled. No direct-SQL case covers an extension
-  table, and only the six cascade cases ran on PostgreSQL. The plan of the marker's version check was not
-  captured; it is one lookup by primary key and costs about 2 microseconds.
+  table. The 23 behaviour cases ran on SQL Server only; on PostgreSQL the direct-SQL cases are those that
+  stage 1 lists for both engines. The plan of the marker's version check was not captured; it is one
+  lookup by primary key and costs about 2 microseconds.
 - The read results and the 200,000-document results for defect B are one block per cell. The two `main`
   blocks behind them ended with errors in one read phase after their measurements were taken.
 - The `dms.ReferentialIdentity` comparison covers one resource type and a database that fits in memory.
@@ -738,8 +805,9 @@ No prototype code is in the repository. The stage 1 prototype and its 23-case be
 to [DMS-1723](https://edfi.atlassian.net/browse/DMS-1723). The prototypes for A and B are about 20 and 30
 lines, and DMS-1721 and DMS-1722 describe them under "Implementation guidance". The prototype for C (five
 files, about 130 lines) and the key re-check as a second patch (two files) are attached to
-[DMS-1724](https://edfi.atlassian.net/browse/DMS-1724). The prototype for E (one
-file, about 50 lines) is attached to [DMS-1727](https://edfi.atlassian.net/browse/DMS-1727).
+[DMS-1724](https://edfi.atlassian.net/browse/DMS-1724); its one-statement form exists only as SQL, in the
+raw results. The prototype for E (one file, about 50 lines) is attached to
+[DMS-1727](https://edfi.atlassian.net/browse/DMS-1727).
 
 The load driver, the test harness and the raw results are not in the repository either. They are attached
 to [DMS-1575](https://edfi.atlassian.net/browse/DMS-1575) as two archives that unpack into one folder:

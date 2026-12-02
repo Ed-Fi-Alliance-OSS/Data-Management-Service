@@ -70,12 +70,17 @@ does not depend on how large the referenced tables were when it was built.
   `Given_A_Natural_Key_Lookup_Embedded_In_A_Composite_Command` (`It_embeds_a_single_unterminated_statement`
   and `It_places_the_lookup_statement_in_the_sealed_command_exactly_once`).
 - **Integration** (`Backend.Postgresql.Tests.Integration`): one test each for criteria 1, 2, 4 and 5, read
-  from `pg_prepared_statements`, `EXPLAIN` and `SHOW`. For criterion 2, prepare and run the lookup against a
-  target table of a few analyzed rows, load rows, and explain the prepared statement again. The tests fail
-  when the change is reverted. For criterion 4, run the lookup with non-default values of the four
-  settings in force, set once with `SET` in the session and once with `SET LOCAL` in the transaction, and
-  read them back after the lookup in the same transaction and after it ends. That test fails against the
-  prototype.
+  from `pg_prepared_statements`, `EXPLAIN`, `SHOW` and the notices the connection receives.
+  - **Criteria 1 and 2** (plan reuse, index probes). For criterion 2, prepare and run the lookup against a
+    target table of a few analyzed rows, load rows, and explain the prepared statement again. Both tests
+    fail when the change is reverted.
+  - **Criteria 4 and 5** (settings, warnings) guard the wrapper. Today's lookup changes no setting and
+    raises no warning, so these two pass when the change is reverted; they must fail for a wrapper that
+    leaves a setting changed or raises a warning. For criterion 4, run the lookup with non-default values
+    of the four settings in force, set once with `SET` in the session and once with `SET LOCAL` in the
+    transaction, and read them back after the lookup in the same transaction and after it ends. That test
+    fails against the prototype. For criterion 5, send both forms, the standalone one outside a
+    transaction as well, and assert that no notice arrived.
 - **API integration** (`Tests.Integration`, both engines): full suites pass.
 
 ## Implementation guidance (non-binding)
