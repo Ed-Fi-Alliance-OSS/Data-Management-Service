@@ -5,6 +5,7 @@
 
 using System.Text.Json.Nodes;
 using EdFi.DataManagementService.Core.ApiSchema;
+using EdFi.DataManagementService.Core.ApiSchema.Model;
 using EdFi.DataManagementService.Core.External.Model;
 using EdFi.DataManagementService.Core.Utilities;
 using Microsoft.Extensions.Logging;
@@ -28,46 +29,97 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
         string ContentTypeName,
         string PathPrefix,
         HashSet<string>? IdentityPaths,
-        ResourceSchema? ResourceSchema
+        ResourceSchema? ResourceSchema,
+        IReadOnlyList<CollectionItemKeyPath>? ItemKeyPaths = null
     )
     {
         public ValidationContext WithPathPrefix(string newPrefix) => this with { PathPrefix = newPrefix };
 
         /// <summary>
-        /// Sets the identity paths an ExcludeOnly rule at this level must not exclude. Collection
-        /// segments are written <c>[]</c>, the form <see cref="PathPrefix"/> uses.
+        /// Sets the identity paths an ExcludeOnly rule at this level must not exclude: those of the
+        /// resource and those of each collection item. Collection segments are written <c>[]</c>, the
+        /// form <see cref="PathPrefix"/> uses.
         /// </summary>
-        public ValidationContext ForMemberSelection(MemberSelection memberSelection) =>
-            this with
+        public ValidationContext ForMemberSelection(MemberSelection memberSelection)
+        {
+            if (memberSelection != MemberSelection.ExcludeOnly || ResourceSchema is null)
             {
-                IdentityPaths =
-                    memberSelection == MemberSelection.ExcludeOnly
-                        ? ResourceSchema
-                            ?.IdentityJsonPaths.Select(jp => jp.Value.Replace("[*]", "[]"))
-                            .ToHashSet()
-                        : null,
+                return this with { IdentityPaths = null, ItemKeyPaths = null };
+            }
+
+            return this with
+            {
+                IdentityPaths = ResourceSchema
+                    .IdentityJsonPaths.Select(jp => jp.Value.Replace("[*]", "[]"))
+                    .ToHashSet(),
+                ItemKeyPaths = CollectionItemKeyPaths(ResourceSchema),
             };
+        }
 
         /// <summary>
         /// Whether an ExcludeOnly rule at this level that lists <paramref name="memberName"/>
-        /// excludes a resource identity member. A listed property, object or collection is
-        /// excluded in full, so any identity path at or under it counts.
+        /// excludes an identity member. A listed property, object or collection is excluded in
+        /// full, so any identity path at or under it counts. As in the ODS/API, a collection item's
+        /// key members are identity members of the item: a rule inside the item cannot exclude
+        /// them, while a rule that lists the whole collection can.
         /// </summary>
         public bool ExcludesIdentity(string memberName)
         {
-            if (IdentityPaths is null)
-            {
-                return false;
-            }
-
             string memberPath = $"$.{PathPrefix}{memberName}";
-            return IdentityPaths.Any(identityPath =>
-                identityPath == memberPath
-                || identityPath.StartsWith($"{memberPath}.", StringComparison.Ordinal)
-                || identityPath.StartsWith($"{memberPath}[", StringComparison.Ordinal)
-            );
+
+            return (IdentityPaths?.Any(identityPath => Covers(memberPath, identityPath)) ?? false)
+                || (
+                    ItemKeyPaths?.Any(key =>
+                        memberPath.StartsWith(key.ItemPrefix, StringComparison.Ordinal)
+                        && Covers(memberPath, key.KeyPath)
+                    )
+                    ?? false
+                );
+        }
+
+        private static bool Covers(string memberPath, string identityPath) =>
+            identityPath == memberPath
+            || identityPath.StartsWith($"{memberPath}.", StringComparison.Ordinal)
+            || identityPath.StartsWith($"{memberPath}[", StringComparison.Ordinal);
+
+        private static List<CollectionItemKeyPath> CollectionItemKeyPaths(ResourceSchema resourceSchema)
+        {
+            List<CollectionItemKeyPath> keyPaths = [];
+            AddKeyPaths(resourceSchema.ArrayUniquenessConstraints, keyPaths);
+            return keyPaths;
+
+            static void AddKeyPaths(
+                IReadOnlyList<ArrayUniquenessConstraint>? constraints,
+                List<CollectionItemKeyPath> keyPaths
+            )
+            {
+                foreach (ArrayUniquenessConstraint constraint in constraints ?? [])
+                {
+                    foreach (string path in (constraint.Paths ?? []).Select(path => path.Value))
+                    {
+                        // A nested constraint's paths are relative to its base path.
+                        string keyPath = (
+                            constraint.BasePath is { } basePath ? basePath.Value + path[1..] : path
+                        ).Replace("[*]", "[]");
+                        int itemEnd = keyPath.LastIndexOf("[].", StringComparison.Ordinal);
+                        if (itemEnd >= 0)
+                        {
+                            keyPaths.Add(new CollectionItemKeyPath(keyPath[..(itemEnd + 3)], keyPath));
+                        }
+                    }
+
+                    AddKeyPaths(constraint.NestedConstraints, keyPaths);
+                }
+            }
         }
     }
+
+    /// <summary>
+    /// A key member of a collection item, from the resource's array uniqueness constraints.
+    /// <paramref name="ItemPrefix"/> is the path of the item it keys, such as
+    /// <c>$.addresses[].</c>, and <paramref name="KeyPath"/> the key member's path beneath it.
+    /// </summary>
+    private sealed record CollectionItemKeyPath(string ItemPrefix, string KeyPath);
 
     /// <summary>
     /// Validates a profile definition against the effective API schema.

@@ -97,10 +97,14 @@ Extension Validation.
 
 - **Rule**: Identity members cannot be excluded. An ExcludeOnly rule excludes each property,
   object and collection it lists in full, so listing a reference or object that holds an identity
-  member also excludes that identity member.
+  member also excludes that identity member. As in the ODS/API, the key members of a collection
+  item, from the resource's `arrayUniquenessConstraints`, are identity members of the item: a rule
+  inside the item cannot exclude them, while a rule that lists the whole collection can.
 - **Severity**: Error
-- **Example**: `<Property name="schoolId"/>` rejects a School profile, and
-  `<Object name="schoolReference"/>` rejects a StudentSchoolAssociation profile
+- **Example**: `<Property name="schoolId"/>` rejects a School profile,
+  `<Object name="schoolReference"/>` rejects a StudentSchoolAssociation profile, and a
+  `requiredAssessments` ExcludeOnly rule that lists `<Object name="assessmentReference"/>` rejects
+  a GraduationPlan profile
 
 ### IncludeAll Mode
 

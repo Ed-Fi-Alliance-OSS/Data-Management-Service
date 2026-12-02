@@ -649,23 +649,28 @@ non-key properties, leaving existing values in place.
 
 Excluding a **key field** (part of the collection item's natural key) is
 **not supported** for PUT merge. Key fields determine which existing item
-the incoming item should be matched against. In ODS/API, attempting to
-exclude a key field results in a `DataPolicyException` because the signature
-(identity) of the item cannot be determined without all key fields.
+the incoming item should be matched against.
 
-DMS refuses every write under a profile that keeps a collection visible but
-hides one of its key fields, a PUT as well as a POST, before it shapes the
-request. A collection that the profile excludes in full is not checked, because
-a write keeps its items as stored and never matches them. The refusal is currently reported as a server error;
-DMS-1703 decides how DMS answers a profile the ODS/API rejects. Request schema
-validation runs before this check, so a request that also fails schema
-validation returns `data-validation-failed` instead. A key field counts as
-excluded when a `<Property>` rule hides it, when it lies under an `<Object>`
-that the collection's `ExcludeOnly` rule lists (such as `assessmentReference`
-on `requiredAssessments`), or when the rule of an `<Object>` it lies under
-leaves it out. As in the ODS/API, an `IncludeOnly` collection rule includes a
-key reference it lists as an `<Object>`, so listing `assessmentReference` that
-way keeps its key fields visible unless the object's own rule leaves one out.
+As in the ODS/API, a key field is an identity member of its collection item,
+so an `ExcludeOnly` rule inside the item cannot exclude it: a `<Property>` rule
+that lists it, or an `<Object>` rule that lists an object holding it (such as
+`assessmentReference` on `requiredAssessments`), makes the profile invalid. DMS
+rejects such a profile when it loads, from the key paths in the resource's
+`arrayUniquenessConstraints`, and a request that names it answers 406 (8.1,
+[Profile-Validation-Rules.md](./Profile-Validation-Rules.md)). A rule that
+excludes the whole collection is valid, because a write keeps its items as
+stored and never matches them.
+
+DMS also refuses, before it shapes the request, every write under a profile
+that keeps a collection visible but hides one of its key fields another way,
+such as an `IncludeOnly` rule that leaves one out. That refusal is still
+reported as a server error. The ODS/API instead always includes an item's key
+fields under `IncludeOnly`; DMS does not yet. Request schema validation runs
+before this check, so a request that also fails schema validation returns
+`data-validation-failed` instead. As in the ODS/API, an `IncludeOnly`
+collection rule includes a key reference it lists as an `<Object>`, so listing
+`assessmentReference` that way keeps its key fields visible unless the object's
+own rule leaves one out.
 
 **Key fields for collections** are defined by the `ArrayUniquenessConstraint`
 in the ApiSchema. For example, for addresses, the key fields are:

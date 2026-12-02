@@ -3752,6 +3752,10 @@ public class ProfileDataValidatorTests
                         "properties": { "beginDate": { "type": "string" } } } } } } },
                 "keys": { "type": "array", "items": { "type": "object", "properties": {
                     "keyCode": { "type": "string" } } } },
+                "assessments": { "type": "array", "items": { "type": "object", "properties": {
+                    "note": { "type": "string" },
+                    "assessmentReference": { "type": "object", "properties": {
+                        "assessmentIdentifier": { "type": "string" } } } } } },
                 "parent": { "type": "object", "properties": {
                     "note": { "type": "string" },
                     "rows": { "type": "array", "items": { "type": "object",
@@ -3788,6 +3792,18 @@ public class ProfileDataValidatorTests
             resourceNode["identityJsonPaths"] = new JsonArray([
                 .. _identityPaths.Select(path => (JsonNode)JsonValue.Create(path)),
             ]);
+            // addresses items are keyed by city, each address's periods by beginDate, and
+            // assessments items by the identifier in their assessmentReference.
+            resourceNode["arrayUniquenessConstraints"] = JsonNode.Parse(
+                """
+                [
+                    { "paths": ["$.addresses[*].city"],
+                      "nestedConstraints": [
+                        { "basePath": "$.addresses[*]", "paths": ["$.periods[*].beginDate"] } ] },
+                    { "paths": ["$.assessments[*].assessmentReference.assessmentIdentifier"] }
+                ]
+                """
+            );
 
             _effectiveApiSchemaProvider = A.Fake<IEffectiveApiSchemaProvider>();
             A.CallTo(() => _effectiveApiSchemaProvider.Documents).Returns(apiSchemaDocuments);
@@ -3832,8 +3848,9 @@ public class ProfileDataValidatorTests
             string name,
             MemberSelection memberSelection = MemberSelection.IncludeAll,
             IReadOnlyList<PropertyRule>? properties = null,
-            IReadOnlyList<CollectionRule>? collections = null
-        ) => new(name, memberSelection, null, properties, null, collections, null, null);
+            IReadOnlyList<CollectionRule>? collections = null,
+            IReadOnlyList<ObjectRule>? objects = null
+        ) => new(name, memberSelection, null, properties, objects, collections, null, null);
 
         private static void ShouldRejectFor(ProfileValidationResult result, string memberName, string message)
         {
@@ -4127,6 +4144,154 @@ public class ProfileDataValidatorTests
                 "parent.note",
                 "Collection 'note' in object 'parent' (read content type) is not a collection."
             );
+        }
+
+        private static void ShouldRejectExcludedItemKey(ProfileValidationResult result, string memberName)
+        {
+            result.IsValid.Should().BeFalse();
+            result
+                .Failures.Should()
+                .ContainSingle()
+                .Which.Should()
+                .Match<ValidationFailure>(failure =>
+                    failure.Severity == ValidationSeverity.Error
+                    && failure.MemberName == memberName
+                    && failure.Message.Contains("identity member")
+                );
+        }
+
+        [Test]
+        public void It_rejects_a_collection_rule_that_excludes_its_item_key()
+        {
+            var result = Validate(
+                IncludeAll(
+                    collections:
+                    [
+                        Collection(
+                            "addresses",
+                            MemberSelection.ExcludeOnly,
+                            properties: [new PropertyRule("city")]
+                        ),
+                    ]
+                ),
+                writable: true
+            );
+
+            ShouldRejectExcludedItemKey(result, "addresses[].city");
+        }
+
+        [Test]
+        public void It_rejects_a_collection_rule_that_excludes_the_object_holding_its_item_key()
+        {
+            var result = Validate(
+                IncludeAll(
+                    collections:
+                    [
+                        Collection(
+                            "assessments",
+                            MemberSelection.ExcludeOnly,
+                            objects: [Object("assessmentReference")]
+                        ),
+                    ]
+                ),
+                writable: true
+            );
+
+            ShouldRejectExcludedItemKey(result, "assessments[].assessmentReference");
+        }
+
+        [Test]
+        public void It_rejects_an_object_rule_that_excludes_an_item_key_inside_it()
+        {
+            var result = Validate(
+                IncludeAll(
+                    collections:
+                    [
+                        Collection(
+                            "assessments",
+                            objects:
+                            [
+                                Object(
+                                    "assessmentReference",
+                                    MemberSelection.ExcludeOnly,
+                                    properties: [new PropertyRule("assessmentIdentifier")]
+                                ),
+                            ]
+                        ),
+                    ]
+                ),
+                writable: true
+            );
+
+            ShouldRejectExcludedItemKey(result, "assessments[].assessmentReference.assessmentIdentifier");
+        }
+
+        [Test]
+        public void It_rejects_a_nested_collection_rule_that_excludes_its_item_key()
+        {
+            var result = Validate(
+                IncludeAll(
+                    collections:
+                    [
+                        Collection(
+                            "addresses",
+                            collections:
+                            [
+                                Collection(
+                                    "periods",
+                                    MemberSelection.ExcludeOnly,
+                                    properties: [new PropertyRule("beginDate")]
+                                ),
+                            ]
+                        ),
+                    ]
+                )
+            );
+
+            ShouldRejectExcludedItemKey(result, "addresses[].periods[].beginDate");
+        }
+
+        [Test]
+        public void It_accepts_excluding_a_whole_collection_whose_items_have_keys()
+        {
+            Validate(
+                IncludeAll(
+                    collections:
+                    [
+                        Collection(
+                            "addresses",
+                            MemberSelection.ExcludeOnly,
+                            collections: [Collection("periods")]
+                        ),
+                    ]
+                )
+            )
+                .Failures.Should()
+                .BeEmpty();
+
+            Validate(ExcludeOnly(collections: [Collection("addresses"), Collection("assessments")]))
+                .Failures.Should()
+                .BeEmpty();
+        }
+
+        [Test]
+        public void It_accepts_an_IncludeOnly_collection_rule_that_leaves_out_its_item_key()
+        {
+            var result = Validate(
+                IncludeAll(
+                    collections:
+                    [
+                        Collection(
+                            "assessments",
+                            MemberSelection.IncludeOnly,
+                            properties: [new PropertyRule("note")]
+                        ),
+                    ]
+                ),
+                writable: true
+            );
+
+            result.Failures.Should().BeEmpty();
         }
     }
 }

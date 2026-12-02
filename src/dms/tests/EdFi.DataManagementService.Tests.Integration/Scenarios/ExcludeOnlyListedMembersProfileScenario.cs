@@ -1622,9 +1622,10 @@ internal static class ExcludeOnlyListedMembersProfileScenario
             );
             string body = await response.Content.ReadAsStringAsync();
 
-            // The write is refused before it changes anything. The refusal is reported as a server
-            // error until the response to such a profile is decided.
-            response.StatusCode.Should().Be(HttpStatusCode.InternalServerError, writable + ": " + body);
+            // As in the ODS/API, a rule inside the collection item cannot exclude the item's key
+            // members, so the profile is rejected when it loads and the write is refused.
+            response.StatusCode.Should().Be(HttpStatusCode.NotAcceptable, writable + ": " + body);
+            JsonNode.Parse(body)!["type"]!.GetValue<string>().Should().Be(InvalidProfileUsageType, body);
         }
 
         JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
