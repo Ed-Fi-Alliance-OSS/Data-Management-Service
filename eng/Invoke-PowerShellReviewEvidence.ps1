@@ -36,7 +36,7 @@ Repository-relative script that receives the splat. Its declared parameters may 
 Repository-relative affected PowerShell files, given after the named options.
 
 .EXAMPLE
-pwsh -NoProfile -File eng/Invoke-PowerShellReviewEvidence.ps1 -Variable identityDbParams -Command '*setup-openiddict*' -CalleeFile eng/docker-compose/setup-openiddict.ps1 eng/docker-compose/start-published-dms.ps1
+pwsh -NoProfile -File eng/Invoke-PowerShellReviewEvidence.ps1 -Variable callerVariable -Command '*callee-name*' -CalleeFile path/to/callee.ps1 path/to/changed.ps1 path/to/caller.psm1
 #>
 
 # Positional binding is off so that every positional argument lands in $Path, never in a trace option.
@@ -81,7 +81,9 @@ function Resolve-RepositoryFile {
     $candidate = if ([System.IO.Path]::IsPathRooted($Value)) { $Value } else { Join-Path $repositoryRoot $Value }
     $full = [System.IO.Path]::GetFullPath($candidate)
     $prefix = $repositoryRoot + [System.IO.Path]::DirectorySeparatorChar
-    if (-not $full.StartsWith($prefix, [System.StringComparison]::OrdinalIgnoreCase)) {
+    # Exact case: on a case-sensitive file system a differently cased folder is a different folder,
+    # so an absolute path whose root differs only in case is rejected rather than guessed.
+    if (-not $full.StartsWith($prefix, [System.StringComparison]::Ordinal)) {
         $result.Problem = "'$Value' is outside the repository"
         return $result
     }
@@ -125,23 +127,9 @@ function Get-ExclusionReason {
     if ([System.IO.Path]::GetExtension($File.Relative) -notin $powerShellExtensions) { return 'not PowerShell' }
     $segments = $File.Relative -split '/'
     if ($segments -contains 'bin' -or $segments -contains 'obj') { return 'generated (bin/obj)' }
-    if ($File.Relative -notin $Tracked) { return 'not tracked' }
+    # Exact case: Git paths are case-sensitive, so only the tracked spelling counts.
+    if ($File.Relative -cnotin $Tracked) { return 'not tracked' }
     return $null
-}
-
-# An error's ID for the status line. A thrown exception's FullyQualifiedErrorId is its message, which
-# can quote source, so only an ID-shaped value prints; otherwise the exception's type name.
-function Get-ErrorId {
-    [OutputType([string])]
-    [CmdletBinding()]
-    param(
-        [Parameter(Mandatory)]
-        [System.Management.Automation.ErrorRecord] $ErrorRecord
-    )
-
-    $id = [string]$ErrorRecord.FullyQualifiedErrorId
-    if ($id -match '^[\w.\-]+(,[\w.\-]+)*$') { return $id }
-    return $ErrorRecord.Exception.GetType().Name
 }
 
 $arguments = @(if ($null -ne $Path) { $Path })
@@ -171,7 +159,7 @@ if ($rejections.Count -eq 0) {
         foreach ($file in $resolved) {
             $reason = Get-ExclusionReason -File $file -Tracked $tracked
             if ($reason) { $excluded.Add(('excluded: {0} ({1})' -f $file.Relative, $reason)) }
-            elseif ($file.Relative -notin @($kept | ForEach-Object { $_.Relative })) { $kept.Add($file) }
+            elseif ($file.Relative -cnotin @($kept | ForEach-Object { $_.Relative })) { $kept.Add($file) }
         }
         if ($callee) {
             $calleeReason = Get-ExclusionReason -File $callee -Tracked $tracked
@@ -189,7 +177,7 @@ if ($rejections.Count -gt 0) {
 
 # Parser: the stock parser with its error list captured; IDs and locations only.
 $parserLines = [System.Collections.Generic.List[string]]::new()
-$asts = [ordered]@{}
+$asts = [System.Collections.Specialized.OrderedDictionary]::new([System.StringComparer]::Ordinal)
 $parseErrorCount = 0
 foreach ($file in $kept) {
     $tokens = $null
@@ -353,7 +341,9 @@ else {
     }
     catch {
         $imported = $false
-        $analyzerStatus = 'failed (import: {0})' -f (Get-ErrorId -ErrorRecord $_)
+        # A fixed label and the exception type only: a thrown message, even a single token, can
+        # become the error ID and can quote source.
+        $analyzerStatus = 'failed (import: {0})' -f $_.Exception.GetType().Name
     }
     if ($imported) {
         $loaded = @(Get-Module -Name PSScriptAnalyzer)
@@ -380,7 +370,7 @@ else {
             }
             catch {
                 $analyzerLines.Clear()
-                $analyzerStatus = 'failed (execution: {0})' -f (Get-ErrorId -ErrorRecord $_)
+                $analyzerStatus = 'failed (execution: {0})' -f $_.Exception.GetType().Name
             }
         }
     }

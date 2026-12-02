@@ -149,6 +149,24 @@ Describe 'Invoke-PowerShellReviewEvidence file selection' {
         @($result.Lines | Where-Object { $_ -match '^(bin/generated|\.derived/ignored|untracked)\.ps1:' }).Count | Should -Be 0
     }
 
+    It 'treats a differently cased spelling of a tracked file as not tracked, even beside the tracked one' {
+        # On a case-sensitive file system the spelling is a separate, untracked file; elsewhere it
+        # names the tracked file. Either way only the tracked spelling may pass.
+        $variant = Join-Path $script:repo 'CALLER.ps1'
+        $created = -not (Test-Path -LiteralPath $variant)
+        if ($created) { Set-Content -LiteralPath $variant -Value 'function Get-Variant {' }
+        try {
+            $result = Invoke-Evidence @('-Variable', 'x', 'caller.ps1', 'CALLER.ps1')
+        }
+        finally {
+            if ($created) { Remove-Item -LiteralPath $variant }
+        }
+
+        $result.ExitCode | Should -Be 0
+        $result.Lines | Should -Contain 'excluded: CALLER.ps1 (not tracked)'
+        $result.Lines | Should -Contain 'parser: ran (1 files, 0 errors)'
+    }
+
     It 'never runs a reviewed file' {
         $result = Invoke-Evidence @('-Variable', 'x', '-Command', '*', 'sentinel.ps1', 'sentinel.psm1')
 
@@ -162,8 +180,14 @@ Describe 'Invoke-PowerShellReviewEvidence file selection' {
         @{ Name = 'a relative path that leaves the repository'; Arguments = @('-Variable', 'x', 'caller.ps1', '../outside/x.ps1'); Reason = 'is outside the repository' }
         @{ Name = 'a path through a link'; Arguments = @('-Variable', 'x', 'caller.ps1', 'linked/x.ps1'); Reason = 'passes through a link' }
         @{ Name = 'a callee outside the repository'; Arguments = @('-Variable', 'x', '-CalleeFile', '../outside/x.ps1', 'caller.ps1'); Reason = '-CalleeFile' }
+        @{ Name = 'an absolute path whose repository folder differs only in case'; Arguments = @('-Variable', 'x', 'caller.ps1', '<cased>'); Reason = 'is outside the repository' }
+        @{ Name = 'a relative path into a differently cased sibling'; Arguments = @('-Variable', 'x', 'caller.ps1', '../REPO/caller.ps1'); Reason = 'is outside the repository' }
     ) {
-        $resolvedArguments = @($Arguments | ForEach-Object { if ($_ -eq '<outside>') { Join-Path $script:outside 'x.ps1' } else { $_ } })
+        $resolvedArguments = @($Arguments | ForEach-Object {
+                if ($_ -eq '<outside>') { Join-Path $script:outside 'x.ps1' }
+                elseif ($_ -eq '<cased>') { Join-Path (Join-Path $script:root 'REPO') 'caller.ps1' }
+                else { $_ }
+            })
         $result = Invoke-Evidence $resolvedArguments
 
         $result.ExitCode | Should -Be 2
@@ -212,6 +236,25 @@ Describe 'Invoke-PowerShellReviewEvidence analyzer evidence' {
             $result.Lines | Should -Contain 'analyzer: failed (import: FileNotFoundException)'
             $result.Text | Should -Not -Match 'module not found'
             Should -Invoke Invoke-ScriptAnalyzer -Times 0 -Exactly
+        }
+
+        It 'reports a single-token <Stage> failure by exception type, never by its message' -ForEach @(
+            @{ Stage = 'import'; Token = 'importleaktoken' }
+            @{ Stage = 'execution'; Token = 'executionleaktoken' }
+        ) {
+            # A thrown single-token message becomes the error ID, so an ID-shaped filter would print it.
+            if ($Stage -eq 'import') {
+                Mock Import-Module { throw 'importleaktoken' } -ParameterFilter { $Name -eq 'PSScriptAnalyzer' }
+            }
+            else {
+                Mock Invoke-ScriptAnalyzer { throw 'executionleaktoken' }
+            }
+
+            $result = Invoke-EvidenceInProcess @{ Variable = 'x' } @('aliased.ps1')
+
+            $result.ExitCode | Should -Be 3
+            $result.Lines | Should -Contain "analyzer: failed (${Stage}: RuntimeException)"
+            $result.Text | Should -Not -Match $Token
         }
 
         It 'reports an analyzer execution error as incomplete and keeps the parser and AST evidence' {
