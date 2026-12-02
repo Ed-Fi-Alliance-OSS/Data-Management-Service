@@ -106,6 +106,7 @@ public sealed partial class CdcKafkaAdminAdapter
                             return InspectionFailure(failedReadback.Diagnostics);
                         }
 
+                        call.ClearLookup();
                         await Task.Delay(request.Timing.PollInterval, scope.Clock, token);
                     }
                 }
