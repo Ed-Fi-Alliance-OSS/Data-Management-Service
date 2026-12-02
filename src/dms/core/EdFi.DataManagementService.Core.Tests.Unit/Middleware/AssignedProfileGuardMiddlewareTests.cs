@@ -20,7 +20,7 @@ using NUnit.Framework;
 namespace EdFi.DataManagementService.Core.Tests.Unit.Middleware;
 
 [TestFixture]
-public class AssignedProfileGuardMiddlewareTests
+public class Given_AssignedProfileGuardMiddleware
 {
     private const long ApplicationId = 42;
 
@@ -108,17 +108,20 @@ public class AssignedProfileGuardMiddlewareTests
         await new AssignedProfileGuardMiddleware(
             profileService,
             NullLogger<AssignedProfileGuardMiddleware>.Instance
-        ).Execute(requestInfo, () =>
-        {
-            nextCalled = true;
-            return Task.CompletedTask;
-        });
+        ).Execute(
+            requestInfo,
+            () =>
+            {
+                nextCalled = true;
+                return Task.CompletedTask;
+            }
+        );
 
         return (requestInfo, nextCalled);
     }
 
     [TestFixture]
-    public class Given_A_Client_With_A_Rejected_Profile_Assigned : AssignedProfileGuardMiddlewareTests
+    public class Given_A_Client_With_A_Rejected_Profile_Assigned : Given_AssignedProfileGuardMiddleware
     {
         private RequestInfo _requestInfo = null!;
         private bool _nextCalled;
@@ -163,7 +166,7 @@ public class AssignedProfileGuardMiddlewareTests
     }
 
     [TestFixture]
-    public class Given_A_Client_Without_A_Rejected_Profile : AssignedProfileGuardMiddlewareTests
+    public class Given_A_Client_Without_A_Rejected_Profile : Given_AssignedProfileGuardMiddleware
     {
         private RequestInfo _requestInfo = null!;
         private bool _nextCalled;
@@ -195,7 +198,7 @@ public class AssignedProfileGuardMiddlewareTests
     }
 
     [TestFixture]
-    public class Given_An_Unresolvable_Application_Context : AssignedProfileGuardMiddlewareTests
+    public class Given_An_Unresolvable_Application_Context : Given_AssignedProfileGuardMiddleware
     {
         private RequestInfo _requestInfo = null!;
         private bool _nextCalled;
@@ -226,7 +229,7 @@ public class AssignedProfileGuardMiddlewareTests
     }
 
     [TestFixture]
-    public class Given_Profile_Data_That_Is_Unavailable : AssignedProfileGuardMiddlewareTests
+    public class Given_Profile_Data_That_Is_Unavailable : Given_AssignedProfileGuardMiddleware
     {
         [Test]
         public async Task It_lets_the_unavailability_reach_the_exception_middleware()
@@ -250,7 +253,7 @@ public class AssignedProfileGuardMiddlewareTests
 
     [TestFixture]
     public class Given_A_Change_Query_Whose_Accept_Header_Names_A_Profile
-        : AssignedProfileGuardMiddlewareTests
+        : Given_AssignedProfileGuardMiddleware
     {
         private static readonly ProfileResolutionError _namedInvalid = new(
             StatusCode: 406,

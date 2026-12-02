@@ -762,7 +762,7 @@ public class ProfileDataValidatorTests
         }
 
         [Test]
-        public void Validate_should_return_error_for_ExcludeOnly_excluding_identity_member()
+        public void It_rejects_an_ExcludeOnly_rule_that_excludes_an_identity_property()
         {
             // Arrange
             var validator = new ProfileDataValidator(_logger);
@@ -799,7 +799,7 @@ public class ProfileDataValidatorTests
         }
 
         [Test]
-        public void Validate_should_return_error_for_ExcludeOnly_with_non_existent_member()
+        public void It_rejects_an_ExcludeOnly_rule_naming_a_property_the_resource_lacks()
         {
             // Arrange
             var validator = new ProfileDataValidator(_logger);
@@ -902,7 +902,7 @@ public class ProfileDataValidatorTests
         }
 
         [Test]
-        public void Validate_should_return_error_for_ExcludeOnly_nested_object_with_nonexistent_property()
+        public void It_rejects_an_ExcludeOnly_object_rule_naming_a_property_the_object_lacks()
         {
             // Arrange
             var validator = new ProfileDataValidator(_logger);
@@ -969,7 +969,7 @@ public class ProfileDataValidatorTests
         }
 
         [Test]
-        public void Validate_should_return_error_for_ExcludeOnly_nested_object_excluding_identity_member()
+        public void It_rejects_an_ExcludeOnly_object_rule_that_excludes_an_identity_property()
         {
             // Arrange
             var validator = new ProfileDataValidator(_logger);
@@ -1110,7 +1110,7 @@ public class ProfileDataValidatorTests
         }
 
         [Test]
-        public void Validate_should_return_error_for_ExcludeOnly_nested_collection_with_nonexistent_property()
+        public void It_rejects_an_ExcludeOnly_collection_rule_naming_a_property_its_items_lack()
         {
             // Arrange
             var validator = new ProfileDataValidator(_logger);
@@ -1182,7 +1182,7 @@ public class ProfileDataValidatorTests
         }
 
         [Test]
-        public void Validate_should_return_error_for_ExcludeOnly_nested_collection_excluding_identity_member()
+        public void It_rejects_an_ExcludeOnly_collection_rule_that_excludes_an_identity_property()
         {
             // Arrange
             var validator = new ProfileDataValidator(_logger);
@@ -1381,7 +1381,7 @@ public class ProfileDataValidatorTests
 
         [TestCase("Sample")]
         [TestCase("sample")]
-        public void Validate_should_return_error_for_ExcludeOnly_extension_excluding_identity_member(
+        public void It_rejects_an_ExcludeOnly_extension_rule_that_excludes_an_identity_property(
             string authoredExtensionName
         )
         {
@@ -2666,7 +2666,7 @@ public class ProfileDataValidatorTests
         }
 
         [Test]
-        public void Validate_should_report_only_the_missing_object_in_exclude_only()
+        public void It_reports_a_missing_ExcludeOnly_object_but_not_its_extensions()
         {
             // Arrange — an ExcludeOnly profile references an object absent from the schema, and
             // that object contains an IncludeOnly extension. The missing object is reported by
@@ -2720,7 +2720,7 @@ public class ProfileDataValidatorTests
         }
 
         [Test]
-        public void Validate_should_report_only_the_missing_collection_in_exclude_only()
+        public void It_reports_a_missing_ExcludeOnly_collection_but_not_its_extensions()
         {
             // Arrange — same as the missing-object case, for a collection absent from the schema.
             var validator = new ProfileDataValidator(_logger);
