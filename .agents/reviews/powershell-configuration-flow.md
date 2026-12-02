@@ -18,6 +18,8 @@ List the changed files, their callers and callees (found through the AST, not te
 environment and Compose inputs, workflow inputs, package and template identities, and the final
 consumers: Configuration Service (CMS), DMS, OpenIddict or Keycloak setup, database creation, and
 package publication.
+Include this affected-surface list in the report, with file paths for the callers, callees, and
+inputs you examined.
 
 ## 2. Collect Mechanical Evidence
 
@@ -279,6 +281,9 @@ Evidence: parser/AST output or quoted lines
 Tests: the Pester test that covers this, or "none"
 Correction: the smallest change that restores the invariant
 ```
+
+When a request requires each finding to start with a marker such as `FINDING:`, put all nine
+labeled fields on that line, separated by ` | `.
 
 Severity: **Critical**, a value silently reaches the wrong consumer, or a secret is exposed.
 **High**, a supported mode fails or misconfigures without a clear diagnostic, or a wrong
