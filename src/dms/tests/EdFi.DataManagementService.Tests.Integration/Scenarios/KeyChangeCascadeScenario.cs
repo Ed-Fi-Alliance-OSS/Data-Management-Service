@@ -327,7 +327,7 @@ internal static class KeyChangeCascadeScenario
     // shared with other scenarios bound to this fixture. The schoolId derives deterministically
     // from the suffix's own hex value (not string.GetHashCode(), which is process-randomized) and
     // spans a ~1B range that stays int32-safe.
-    private static string NewSuffix() => Guid.NewGuid().ToString("N")[..8];
+    internal static string NewSuffix() => Guid.NewGuid().ToString("N")[..8];
 
     private static long SchoolIdFor(string suffix) =>
         1_000_000_000L + (Convert.ToInt64(suffix, 16) % 1_000_000_000L);
@@ -409,7 +409,7 @@ internal static class KeyChangeCascadeScenario
         await PostExpectingCreatedAsync(harness, SchoolsEndpoint, schoolPayload);
     }
 
-    private static async Task SeedStudentAsync(ApiIntegrationHarness harness, string studentUniqueId)
+    internal static async Task SeedStudentAsync(ApiIntegrationHarness harness, string studentUniqueId)
     {
         var studentPayload = new JsonObject
         {
@@ -421,7 +421,7 @@ internal static class KeyChangeCascadeScenario
         await PostExpectingCreatedAsync(harness, StudentsEndpoint, studentPayload);
     }
 
-    private static async Task SeedDescriptorAsync(
+    internal static async Task SeedDescriptorAsync(
         ApiIntegrationHarness harness,
         string endpoint,
         string namespaceUri,
@@ -438,7 +438,7 @@ internal static class KeyChangeCascadeScenario
         await PostExpectingCreatedAsync(harness, endpoint, payload);
     }
 
-    private static async Task<string> PostExpectingCreatedAsync(
+    internal static async Task<string> PostExpectingCreatedAsync(
         ApiIntegrationHarness harness,
         string endpoint,
         JsonObject payload
@@ -491,7 +491,7 @@ internal static class KeyChangeCascadeScenario
             );
     }
 
-    private static async Task<JsonObject> GetJsonObjectAsync(ApiIntegrationHarness harness, string endpoint)
+    internal static async Task<JsonObject> GetJsonObjectAsync(ApiIntegrationHarness harness, string endpoint)
     {
         using HttpResponseMessage response = await harness.HttpClient.GetAsync(endpoint);
         string body = await response.Content.ReadAsStringAsync();
