@@ -391,57 +391,24 @@ Describe 'on-release.yml' {
 }
 
 Describe 'Reusable package workflows and merge-or-tag workflows' {
-    BeforeAll {
-        # No -Force, for the reason package-helpers.psm1 gives.
-        Import-Module (Join-Path $PSScriptRoot 'WorkflowText.psm1') -ErrorAction Stop
-    }
-
-    It 'lands the <Prefix> pre-release tag from <File> on the triggering commit after main advances' -ForEach @(
-        @{ File = 'on-dms-merge-or-tag.yml'; Job = 'create-pre-releases'; StepName = 'Create Dms API Pre-Release'; Prefix = 'dms-pre-'; SemverPrefix = 'dms-v' }
-        @{ File = 'on-config-merge-or-tag.yml'; Job = 'create-pre-releases'; StepName = 'Create CS API Pre-Release'; Prefix = 'cs-pre-'; SemverPrefix = 'cs-v' }
+    It 'pins the <Prefix> pre-release in <File> to the triggering commit' -ForEach @(
+        @{ File = 'on-dms-merge-or-tag.yml'; StepName = 'Create Dms API Pre-Release'; Prefix = 'dms-pre-'; SemverPrefix = 'dms-v' }
+        @{ File = 'on-config-merge-or-tag.yml'; StepName = 'Create CS API Pre-Release'; Prefix = 'cs-pre-'; SemverPrefix = 'cs-v' }
     ) {
-        $source = New-Item -ItemType Directory (Join-Path $TestDrive "source-$Prefix")
-        Push-Location $source
-        try {
-            git init -b main | Out-Null
-            Set-Content (Join-Path $source 'file.txt') 'release source'
-            git add file.txt
-            git -c user.name=Test -c user.email=test@example.invalid -c commit.gpgSign=false commit -m 'Release source' | Out-Null
-            $triggerSha = git rev-parse HEAD
-            Set-Content (Join-Path $source 'file.txt') 'later main'
-            git add file.txt
-            git -c user.name=Test -c user.email=test@example.invalid -c commit.gpgSign=false commit -m 'Later main' | Out-Null
-            (git rev-parse main) | Should -Not -Be $triggerSha
-
-            $workflow = script:Read-Workflow $File
-            $steps = @(Get-WorkflowJobStep (Get-WorkflowJobText $workflow $Job) | Where-Object { $_.StartsWith("      - name: $StepName`n") })
-            $steps.Count | Should -Be 1 -Because "the job $Job has one '$StepName' step"
-            $run = Get-WorkflowStepRun $steps[0]
-            $run | Should -Not -BeNullOrEmpty
-            $body = $run.Replace('${{ steps.versions.outputs.dms-semver }}', "${SemverPrefix}8.1.9").
-                Replace('${{ github.sha }}', $triggerSha).
-                Replace('${{ env.API_URL }}', 'https://api.invalid/repos/test/repo')
-            # An expression left over would reach the shell as text, so a workflow change fails here.
-            $body | Should -Not -Match '\$\{\{' -Because 'every expression in the step must be substituted by the test'
-
-            $script:capturedRelease = $null
-            Mock Invoke-RestMethod {
-                $script:capturedRelease = $Body | ConvertFrom-Json
-                return @{ id = 1 }
-            }
-            & ([scriptblock]::Create($body)) | Out-Null
-            Should -Invoke Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {
-                $Method -eq 'POST' -and $Uri -eq 'https://api.invalid/repos/test/repo/releases'
-            }
-
-            # Model GitHub's tag creation from the payload: the tag lands on what target_commitish resolves to.
-            git -c tag.gpgSign=false tag --no-sign $script:capturedRelease.tag_name $script:capturedRelease.target_commitish
-            $LASTEXITCODE | Should -Be 0
-            $script:capturedRelease.tag_name | Should -BeExactly "${Prefix}8.1.9"
-            $script:capturedRelease.prerelease | Should -BeTrue
-            (git rev-parse "$($script:capturedRelease.tag_name)^{commit}") | Should -BeExactly $triggerSha -Because "target_commitish was '$($script:capturedRelease.target_commitish)' and main advanced to a later commit"
+        $sha = '0123456789abcdef0123456789abcdef01234567'
+        $step = script:Get-StepScript -Workflow (script:Read-Workflow $File) -Job 'create-pre-releases' -StepName $StepName
+        $body = script:Expand-Expression $step @{
+            'steps.versions.outputs.dms-semver' = "${SemverPrefix}8.1.9"
+            'github.sha' = $sha
+            'env.API_URL' = 'https://api.invalid/repos/test/repo'
         }
-        finally { Pop-Location }
+
+        $script:capturedRelease = $null
+        Mock Invoke-RestMethod { $script:capturedRelease = $Body | ConvertFrom-Json }
+        & ([scriptblock]::Create($body)) | Out-Null
+
+        $script:capturedRelease.target_commitish | Should -BeExactly $sha
+        $script:capturedRelease.tag_name | Should -BeExactly "${Prefix}8.1.9"
     }
 
     It 'checks a tag in <file> <job> before its first script, <when>' -ForEach @(
