@@ -199,6 +199,43 @@ public class ProfileMemberKindCanonicalizerTests
     }
 
     [Test]
+    public void It_keeps_a_displaced_rule_beside_the_winner_when_asked_to_for_validation()
+    {
+        CollectionRule gradeLevels = Collection("gradeLevels");
+
+        var result = ProfileMemberKindCanonicalizer
+            .Canonicalize(
+                Profile(
+                    Content(
+                        MemberSelection.IncludeAll,
+                        objects:
+                        [
+                            Object(
+                                "gradeLevels",
+                                MemberSelection.ExcludeOnly,
+                                properties: [new PropertyRule("NoSuchProperty")]
+                            ),
+                            Object("webSite"),
+                        ],
+                        collections: [gradeLevels],
+                        properties: [new PropertyRule("webSite")]
+                    )
+                ),
+                _effectiveApiSchemaProvider,
+                keepDisplacedRules: true
+            )
+            .Resources[0]
+            .WriteContentType!;
+
+        result.Collections.Should().HaveCount(2);
+        result.Collections[0].Should().BeSameAs(gradeLevels);
+        result.Collections[1].MemberSelection.Should().Be(MemberSelection.ExcludeOnly);
+        result.Collections[1].Properties!.Select(p => p.Name).Should().Equal("NoSuchProperty");
+        result.Objects.Should().BeEmpty();
+        result.Properties.Select(p => p.Name).Should().Equal("webSite");
+    }
+
+    [Test]
     public void It_moves_rules_inside_an_extension_whose_name_differs_in_case()
     {
         var result = Canonicalize(

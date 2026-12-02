@@ -34,7 +34,9 @@ namespace EdFi.DataManagementService.Core.Profile;
 ///   <item>A rule whose member the schema does not declare is left as it is, for validation to
 ///   reject.</item>
 ///   <item>When a moved rule's name is already taken in its new list, the rule already there wins
-///   and the moved rule is dropped.</item>
+///   and the moved rule is dropped. To validate the profile, <c>keepDisplacedRules</c> instead
+///   keeps a displaced object or collection rule beside the rule that wins, so validation checks
+///   it against the member it names as if it applied.</item>
 /// </list>
 /// <para>
 /// <c>Property</c> rules and extension rule names are not changed here; extension names are
@@ -47,9 +49,17 @@ internal static class ProfileMemberKindCanonicalizer
     /// Returns a copy of <paramref name="definition"/> whose object and collection rules match the
     /// kind of the members they name, or the original instance when every rule already does.
     /// </summary>
+    /// <param name="definition">The profile as parsed.</param>
+    /// <param name="effectiveApiSchemaProvider">Provides the schema of each resource.</param>
+    /// <param name="keepDisplacedRules">
+    /// When true, a moved object or collection rule whose name is already taken is kept beside the
+    /// rule that wins instead of being dropped. The result is for validation only: it can list two
+    /// rules for one member, which the profile runtime does not accept.
+    /// </param>
     public static ProfileDefinition Canonicalize(
         ProfileDefinition definition,
-        IEffectiveApiSchemaProvider effectiveApiSchemaProvider
+        IEffectiveApiSchemaProvider effectiveApiSchemaProvider,
+        bool keepDisplacedRules = false
     )
     {
         ApiSchemaDocuments apiSchemaDocuments = effectiveApiSchemaProvider.Documents;
@@ -70,11 +80,13 @@ internal static class ProfileMemberKindCanonicalizer
             );
             ContentTypeDefinition? read = CanonicalizeContentType(
                 resourceProfile.ReadContentType,
-                rootProperties
+                rootProperties,
+                keepDisplacedRules
             );
             ContentTypeDefinition? write = CanonicalizeContentType(
                 resourceProfile.WriteContentType,
-                rootProperties
+                rootProperties,
+                keepDisplacedRules
             );
 
             if (
@@ -122,7 +134,8 @@ internal static class ProfileMemberKindCanonicalizer
 
     private static ContentTypeDefinition? CanonicalizeContentType(
         ContentTypeDefinition? contentType,
-        JsonObject? schemaProperties
+        JsonObject? schemaProperties,
+        bool keepDisplacedRules
     )
     {
         if (contentType is null)
@@ -136,7 +149,7 @@ internal static class ProfileMemberKindCanonicalizer
             contentType.Collections,
             contentType.Extensions
         );
-        Members canonical = CanonicalizeMembers(members, schemaProperties);
+        Members canonical = CanonicalizeMembers(members, schemaProperties, keepDisplacedRules);
 
         return ReferenceEquals(canonical, members)
             ? contentType
@@ -154,7 +167,11 @@ internal static class ProfileMemberKindCanonicalizer
     /// recursing into every rule against its member's schema. Returns <paramref name="members"/>
     /// itself when nothing changes.
     /// </summary>
-    private static Members CanonicalizeMembers(Members members, JsonObject? schemaProperties)
+    private static Members CanonicalizeMembers(
+        Members members,
+        JsonObject? schemaProperties,
+        bool keepDisplacedRules
+    )
     {
         bool changed = false;
         List<PropertyRule> properties = [.. members.Properties ?? []];
@@ -182,7 +199,8 @@ internal static class ProfileMemberKindCanonicalizer
                                 rule.Extensions,
                                 ItemFilter: null
                             ),
-                            schemaProperties
+                            schemaProperties,
+                            keepDisplacedRules
                         )
                     );
                     break;
@@ -191,7 +209,7 @@ internal static class ProfileMemberKindCanonicalizer
                     movedProperties.Add(new PropertyRule(rule.Name));
                     break;
                 default:
-                    ObjectRule canonical = CanonicalizeObject(rule, schemaProperties);
+                    ObjectRule canonical = CanonicalizeObject(rule, schemaProperties, keepDisplacedRules);
                     changed |= !ReferenceEquals(canonical, rule);
                     objects.Add(canonical);
                     break;
@@ -215,7 +233,8 @@ internal static class ProfileMemberKindCanonicalizer
                                 rule.NestedCollections,
                                 rule.Extensions
                             ),
-                            schemaProperties
+                            schemaProperties,
+                            keepDisplacedRules
                         )
                     );
                     break;
@@ -224,7 +243,11 @@ internal static class ProfileMemberKindCanonicalizer
                     movedProperties.Add(new PropertyRule(rule.Name));
                     break;
                 default:
-                    CollectionRule canonical = CanonicalizeCollection(rule, schemaProperties);
+                    CollectionRule canonical = CanonicalizeCollection(
+                        rule,
+                        schemaProperties,
+                        keepDisplacedRules
+                    );
                     changed |= !ReferenceEquals(canonical, rule);
                     collections.Add(canonical);
                     break;
@@ -237,7 +260,7 @@ internal static class ProfileMemberKindCanonicalizer
             extensions = [];
             foreach (ExtensionRule rule in members.Extensions)
             {
-                ExtensionRule canonical = CanonicalizeExtension(rule, schemaProperties);
+                ExtensionRule canonical = CanonicalizeExtension(rule, schemaProperties, keepDisplacedRules);
                 changed |= !ReferenceEquals(canonical, rule);
                 extensions.Add(canonical);
             }
@@ -248,8 +271,18 @@ internal static class ProfileMemberKindCanonicalizer
             return members;
         }
 
-        AddUnlessNamed(objects, movedObjects, rule => rule.Name);
-        AddUnlessNamed(collections, movedCollections, rule => rule.Name);
+        if (keepDisplacedRules)
+        {
+            objects.AddRange(movedObjects);
+            collections.AddRange(movedCollections);
+        }
+        else
+        {
+            AddUnlessNamed(objects, movedObjects, rule => rule.Name);
+            AddUnlessNamed(collections, movedCollections, rule => rule.Name);
+        }
+
+        // A property rule has no child rules to validate, so a displaced one is always dropped.
         AddUnlessNamed(properties, movedProperties, rule => rule.Name);
 
         return new Members(
@@ -266,10 +299,18 @@ internal static class ProfileMemberKindCanonicalizer
         target.AddRange(moved.Where(rule => names.Add(nameOf(rule))));
     }
 
-    private static ObjectRule CanonicalizeObject(ObjectRule rule, JsonObject? parentProperties)
+    private static ObjectRule CanonicalizeObject(
+        ObjectRule rule,
+        JsonObject? parentProperties,
+        bool keepDisplacedRules
+    )
     {
         Members members = new(rule.Properties, rule.NestedObjects, rule.Collections, rule.Extensions);
-        Members canonical = CanonicalizeMembers(members, MemberProperties(parentProperties, rule.Name));
+        Members canonical = CanonicalizeMembers(
+            members,
+            MemberProperties(parentProperties, rule.Name),
+            keepDisplacedRules
+        );
 
         return ReferenceEquals(canonical, members)
             ? rule
@@ -282,12 +323,17 @@ internal static class ProfileMemberKindCanonicalizer
             };
     }
 
-    private static CollectionRule CanonicalizeCollection(CollectionRule rule, JsonObject? parentProperties)
+    private static CollectionRule CanonicalizeCollection(
+        CollectionRule rule,
+        JsonObject? parentProperties,
+        bool keepDisplacedRules
+    )
     {
         Members members = new(rule.Properties, rule.NestedObjects, rule.NestedCollections, rule.Extensions);
         Members canonical = CanonicalizeMembers(
             members,
-            CollectionItemProperties(parentProperties, rule.Name)
+            CollectionItemProperties(parentProperties, rule.Name),
+            keepDisplacedRules
         );
 
         return ReferenceEquals(canonical, members)
@@ -306,7 +352,11 @@ internal static class ProfileMemberKindCanonicalizer
     /// name as <see cref="ProfileExtensionCanonicalizer"/> will. A rule that resolves to no
     /// extension is left as it is.
     /// </summary>
-    private static ExtensionRule CanonicalizeExtension(ExtensionRule rule, JsonObject? parentProperties)
+    private static ExtensionRule CanonicalizeExtension(
+        ExtensionRule rule,
+        JsonObject? parentProperties,
+        bool keepDisplacedRules
+    )
     {
         if (!TryResolveExtensionKey(ExtensionPropertiesAt(parentProperties), rule.Name, out string key))
         {
@@ -316,7 +366,8 @@ internal static class ProfileMemberKindCanonicalizer
         Members members = new(rule.Properties, rule.Objects, rule.Collections, Extensions: null);
         Members canonical = CanonicalizeMembers(
             members,
-            MemberProperties(ExtensionPropertiesAt(parentProperties), key)
+            MemberProperties(ExtensionPropertiesAt(parentProperties), key),
+            keepDisplacedRules
         );
 
         return ReferenceEquals(canonical, members)

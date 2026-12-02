@@ -77,7 +77,10 @@ Extension Validation.
   `Collection` rule matches the member it names whatever the member's kind. Before validation,
   DMS moves each `Object` and `Collection` rule to the kind the schema declares (a collection, an
   object, or a property for a scalar), keeping its member selection and child rules, so the rules
-  above apply to the member it names.
+  above apply to the member it names. When a rule of the right kind also names the member, that
+  rule applies; the moved rule is still validated against the member as if it applied. The child
+  rules of a rule that names a scalar select nothing, but a server-generated name among them is
+  still an error.
 - **Severity**: None
 - **Example**: `<Collection name="webSite"/>` lists the `webSite` scalar, and
   `<Object name="gradeLevels" memberSelection="IncludeAll"/>` the `gradeLevels` collection

@@ -525,7 +525,10 @@ a collection rule and one that names an object an object rule, each keeping its
 the `gradeLevels` collection, and under `IncludeOnly` includes it with the
 element's own rule. A collection item filter on an element that names an object
 or scalar is dropped. When an element of the right kind also names the member,
-its rule is kept.
+its rule is kept, and the moved rule is still validated against the member as if
+it applied, so an unknown member or an excluded identity member in it rejects
+the profile. The child elements of an element that names a scalar select
+nothing, but a server-generated name among them still rejects the profile.
 
 Request validation neither requires nor validates a collection, object or
 extension that an `ExcludeOnly` rule lists. A request may omit such a member

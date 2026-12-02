@@ -2531,4 +2531,175 @@ public class CachedProfileServiceTests
             write.Collections.Should().ContainSingle(c => c.Name == "gradeLevels");
         }
     }
+
+    /// <summary>
+    /// Canonicalizing a profile drops the child rules of a rule that names a scalar, and a moved rule
+    /// whose name is already taken. The catalog still rejects such a rule when it lists a
+    /// server-generated name or an unknown member, and still loads a valid profile whose rules
+    /// name members by another kind.
+    /// </summary>
+    public class Given_Profiles_Whose_Rules_Canonicalization_Drops : CachedProfileServiceTests
+    {
+        private static readonly (string Name, string Xml)[] _profiles =
+        [
+            (
+                "ScalarRuleWithServerGeneratedName",
+                """
+                <Profile name="ScalarRuleWithServerGeneratedName">
+                    <Resource name="School">
+                        <WriteContentType memberSelection="ExcludeOnly">
+                            <Object name="webSite" memberSelection="ExcludeOnly">
+                                <Property name="id"/>
+                            </Object>
+                        </WriteContentType>
+                    </Resource>
+                </Profile>
+                """
+            ),
+            (
+                "DisplacedRuleWithUnknownMember",
+                """
+                <Profile name="DisplacedRuleWithUnknownMember">
+                    <Resource name="School">
+                        <WriteContentType memberSelection="IncludeAll">
+                            <Object name="gradeLevels" memberSelection="ExcludeOnly">
+                                <Property name="NoSuchProperty"/>
+                            </Object>
+                            <Collection name="gradeLevels" memberSelection="IncludeAll"/>
+                        </WriteContentType>
+                    </Resource>
+                </Profile>
+                """
+            ),
+            (
+                "ValidKindMismatch",
+                """
+                <Profile name="ValidKindMismatch">
+                    <Resource name="School">
+                        <WriteContentType memberSelection="ExcludeOnly">
+                            <Object name="webSite" memberSelection="IncludeAll"/>
+                            <Object name="gradeLevels" memberSelection="ExcludeOnly">
+                                <Property name="note"/>
+                            </Object>
+                        </WriteContentType>
+                    </Resource>
+                </Profile>
+                """
+            ),
+            (
+                "ValidOverlappingRules",
+                """
+                <Profile name="ValidOverlappingRules">
+                    <Resource name="School">
+                        <WriteContentType memberSelection="IncludeAll">
+                            <Object name="gradeLevels" memberSelection="IncludeAll"/>
+                            <Collection name="gradeLevels" memberSelection="ExcludeOnly">
+                                <Property name="note"/>
+                            </Collection>
+                        </WriteContentType>
+                    </Resource>
+                </Profile>
+                """
+            ),
+        ];
+
+        private CachedProfileService _service = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            var apiSchemaDocuments = CreateMinimalApiSchemaDocuments();
+            var resourceNode = (System.Text.Json.Nodes.JsonObject)
+                apiSchemaDocuments
+                    .GetCoreProjectSchema()
+                    .FindResourceSchemaNodeByResourceName(new("School"))!;
+            resourceNode["jsonSchemaForInsert"] = System.Text.Json.Nodes.JsonNode.Parse(
+                """
+                { "type": "object", "properties": {
+                    "webSite": { "type": "string" },
+                    "gradeLevels": { "type": "array", "items": { "type": "object", "properties": {
+                        "gradeLevelDescriptor": { "type": "string" },
+                        "note": { "type": "string" } } } } } }
+                """
+            );
+            var schemaProvider = A.Fake<IEffectiveApiSchemaProvider>();
+            A.CallTo(() => schemaProvider.Documents).Returns(apiSchemaDocuments);
+
+            CmsProfileResponse[] catalog =
+            [
+                .. _profiles.Select(
+                    (profile, index) => new CmsProfileResponse(index + 1, profile.Name, profile.Xml)
+                ),
+            ];
+            var cmsProvider = A.Fake<IProfileCmsProvider>();
+            A.CallTo(() => cmsProvider.GetProfilesAsync(A<string?>._))
+                .Returns(Task.FromResult<IReadOnlyList<CmsProfileResponse>>(catalog));
+            foreach (CmsProfileResponse profile in catalog)
+            {
+                A.CallTo(() => cmsProvider.GetProfileAsync(profile.Id, A<string?>._))
+                    .Returns(Task.FromResult<CmsProfileResponse?>(profile));
+            }
+
+            _service = CreateService(
+                cmsProvider,
+                profileDataValidator: new ProfileDataValidator(NullLogger<ProfileDataValidator>.Instance),
+                effectiveApiSchemaProvider: schemaProvider
+            );
+        }
+
+        private Task<ProfileResolutionResult> Write(string profileName) =>
+            _service.ResolveProfileAsync(
+                new ParsedProfileHeader("School", profileName, ProfileUsageType.Writable),
+                RequestMethod.PUT,
+                "School",
+                applicationId: 1,
+                tenantId: null
+            );
+
+        [TestCase("ScalarRuleWithServerGeneratedName")]
+        [TestCase("DisplacedRuleWithUnknownMember")]
+        public async Task It_rejects_the_profile_and_answers_406(string profileName)
+        {
+            (await _service.GetProfileDefinitionAsync(profileName, null)).Should().BeNull();
+
+            ProfileResolutionResult result = await Write(profileName);
+
+            result.IsSuccess.Should().BeFalse();
+            result.Error!.StatusCode.Should().Be(406);
+            result.Error.ErrorType.Should().Be("urn:ed-fi:api:profile:invalid-profile-usage");
+        }
+
+        [Test]
+        public async Task It_loads_a_profile_whose_rules_name_members_by_another_kind()
+        {
+            (await Write("ValidKindMismatch")).IsSuccess.Should().BeTrue();
+
+            ContentTypeDefinition write = (
+                await _service.GetProfileDefinitionAsync("ValidKindMismatch", null)
+            )!
+                .Resources[0]
+                .WriteContentType!;
+            write.Objects.Should().BeEmpty();
+            write.Properties.Should().ContainSingle(property => property.Name == "webSite");
+            write.Collections.Should().ContainSingle(collection => collection.Name == "gradeLevels");
+        }
+
+        [Test]
+        public async Task It_loads_overlapping_rules_and_keeps_the_rule_of_the_member_kind()
+        {
+            (await Write("ValidOverlappingRules")).IsSuccess.Should().BeTrue();
+
+            ContentTypeDefinition write = (
+                await _service.GetProfileDefinitionAsync("ValidOverlappingRules", null)
+            )!
+                .Resources[0]
+                .WriteContentType!;
+            write.Objects.Should().BeEmpty();
+            write
+                .Collections.Should()
+                .ContainSingle()
+                .Which.MemberSelection.Should()
+                .Be(MemberSelection.ExcludeOnly);
+        }
+    }
 }

@@ -329,38 +329,38 @@ internal class CachedProfileService(
         string cacheKey = GetApplicationCacheKey(tenantId, applicationId);
 
         return await hybridCache.GetOrCreateAsync(
-                cacheKey,
-                async cancel =>
-                {
-                    logger.LogDebug(
-                        "Cache miss for application profiles, fetching from the Configuration Service. ApplicationId: {ApplicationId}",
-                        applicationId
-                    );
+            cacheKey,
+            async cancel =>
+            {
+                logger.LogDebug(
+                    "Cache miss for application profiles, fetching from the Configuration Service. ApplicationId: {ApplicationId}",
+                    applicationId
+                );
 
-                    // A failed fetch throws ProfileDataUnavailableException out of this factory, so it
-                    // is never cached, and a CMS 404 for the application is such a failure. Only a
-                    // completed fetch reaches the code below.
-                    ApplicationProfileInfo? appInfo = await profileCmsProvider.GetApplicationProfileInfoAsync(
-                        applicationId,
-                        tenantId
-                    );
+                // A failed fetch throws ProfileDataUnavailableException out of this factory, so it
+                // is never cached, and a CMS 404 for the application is such a failure. Only a
+                // completed fetch reaches the code below.
+                ApplicationProfileInfo? appInfo = await profileCmsProvider.GetApplicationProfileInfoAsync(
+                    applicationId,
+                    tenantId
+                );
 
-                    IReadOnlyList<long> profileIds = appInfo?.ProfileIds ?? [];
+                IReadOnlyList<long> profileIds = appInfo?.ProfileIds ?? [];
 
-                    logger.LogDebug(
-                        "Cached {Count} profile assignments for application. ApplicationId: {ApplicationId}",
-                        profileIds.Count,
-                        applicationId
-                    );
+                logger.LogDebug(
+                    "Cached {Count} profile assignments for application. ApplicationId: {ApplicationId}",
+                    profileIds.Count,
+                    applicationId
+                );
 
-                    return new CachedApplicationProfileIds([.. profileIds]);
-                },
-                new HybridCacheEntryOptions
-                {
-                    Expiration = TimeSpan.FromSeconds(cacheSettings.ProfileCacheExpirationSeconds),
-                    LocalCacheExpiration = TimeSpan.FromSeconds(cacheSettings.ProfileCacheExpirationSeconds),
-                }
-            ) ?? new CachedApplicationProfileIds([]);
+                return new CachedApplicationProfileIds([.. profileIds]);
+            },
+            new HybridCacheEntryOptions
+            {
+                Expiration = TimeSpan.FromSeconds(cacheSettings.ProfileCacheExpirationSeconds),
+                LocalCacheExpiration = TimeSpan.FromSeconds(cacheSettings.ProfileCacheExpirationSeconds),
+            }
+        ) ?? new CachedApplicationProfileIds([]);
     }
 
     private static ProfileResolutionResult ValidateExplicitProfile(
@@ -790,174 +790,190 @@ internal class CachedProfileService(
         // HybridCache.GetOrCreateAsync provides stampede protection:
         // Only one concurrent caller executes the factory; others wait for the result
         return await hybridCache.GetOrCreateAsync(
-                cacheKey,
-                async cancel =>
+            cacheKey,
+            async cancel =>
+            {
+                logger.LogDebug(
+                    "Cache miss for profile catalog, fetching from the Configuration Service for tenant: {Tenant}",
+                    LoggingSanitizer.SanitizeInternalValueForLogging(tenantId)
+                );
+
+                IReadOnlyList<CmsProfileResponse> profiles = await profileCmsProvider.GetProfilesAsync(
+                    tenantId
+                );
+
+                if (profiles.Count == 0)
                 {
                     logger.LogDebug(
-                        "Cache miss for profile catalog, fetching from the Configuration Service for tenant: {Tenant}",
+                        "No profiles found for tenant: {Tenant}",
                         LoggingSanitizer.SanitizeInternalValueForLogging(tenantId)
                     );
-
-                    IReadOnlyList<CmsProfileResponse> profiles = await profileCmsProvider.GetProfilesAsync(
-                        tenantId
+                    return new CachedProfileStore(
+                        new Dictionary<string, ProfileDefinition>(StringComparer.OrdinalIgnoreCase),
+                        new Dictionary<long, string>(),
+                        new Dictionary<long, string>()
                     );
+                }
 
-                    if (profiles.Count == 0)
+                // Fetch the profile definitions with bounded parallelism. Any failed fetch, of the list
+                // or of one definition, throws ProfileDataUnavailableException out of this factory, so
+                // a partial catalog is never cached. Only a CMS 404 for a definition comes back as
+                // null, and that one profile is skipped below.
+                //
+                // Bounded as load mitigation: the catalog is all-or-nothing, so one failed fetch
+                // fails the whole attempt, and the unbounded burst of one request per profile
+                // coincided with the CMS timeouts tracked in DMS-1556 (their cause is not
+                // established). After the first failure no further fetches start, so a failing
+                // attempt ends sooner and stops adding load to a struggling CMS.
+                var fetchResults = new (long ProfileId, CmsProfileResponse? Response)[profiles.Count];
+                await Parallel.ForEachAsync(
+                    Enumerable.Range(0, profiles.Count),
+                    new ParallelOptions { MaxDegreeOfParallelism = MaxConcurrentProfileFetches },
+                    async (index, _) =>
                     {
-                        logger.LogDebug(
-                            "No profiles found for tenant: {Tenant}",
+                        long profileId = profiles[index].Id;
+                        fetchResults[index] = (
+                            profileId,
+                            await profileCmsProvider.GetProfileAsync(profileId, tenantId)
+                        );
+                    }
+                );
+
+                // Parse all profiles and build the store
+                var profilesByName = new Dictionary<string, ProfileDefinition>(
+                    StringComparer.OrdinalIgnoreCase
+                );
+                var nameById = new Dictionary<long, string>();
+                var rejectedNameById = new Dictionary<long, string>();
+
+                foreach (var (profileId, profileResponse) in fetchResults)
+                {
+                    if (profileResponse is null)
+                    {
+                        logger.LogWarning(
+                            "Listed profile was deleted in the Configuration Service before its definition was fetched. ProfileId: {ProfileId}, Tenant: {Tenant}",
+                            profileId,
                             LoggingSanitizer.SanitizeInternalValueForLogging(tenantId)
                         );
-                        return new CachedProfileStore(
-                            new Dictionary<string, ProfileDefinition>(StringComparer.OrdinalIgnoreCase),
-                            new Dictionary<long, string>(),
-                            new Dictionary<long, string>()
+                        continue;
+                    }
+
+                    ProfileDefinitionParseResult parseResult = ProfileDefinitionParser.Parse(
+                        profileResponse.Definition
+                    );
+
+                    if (!parseResult.IsSuccess || parseResult.Definition is null)
+                    {
+                        logger.LogWarning(
+                            "Failed to parse profile definition. ProfileId: {ProfileId}, Name: {Name}, Error: {Error}",
+                            profileResponse.Id,
+                            LoggingSanitizer.SanitizeInternalValueForLogging(profileResponse.Name),
+                            LoggingSanitizer.SanitizeInternalValueForLogging(
+                                parseResult.ErrorMessage ?? "Unknown error"
+                            )
+                        );
+                        rejectedNameById[profileResponse.Id] = profileResponse.Name;
+                        continue;
+                    }
+
+                    // Match object and collection rules to their members by name, whatever
+                    // element names them, as the ODS/API does, before validating them. The
+                    // validated form keeps each moved rule whose name is already taken beside
+                    // the rule that wins, so a rule the cached profile drops is still checked
+                    // against the member it names.
+                    ProfileValidationResult validationResult = profileDataValidator.Validate(
+                        ProfileMemberKindCanonicalizer.Canonicalize(
+                            parseResult.Definition,
+                            effectiveApiSchemaProvider,
+                            keepDisplacedRules: true
+                        ),
+                        effectiveApiSchemaProvider
+                    );
+
+                    // Canonicalizing drops the child rules of a rule that names a scalar, so
+                    // server-generated names are also checked on the profile as parsed.
+                    ValidationFailure[] parsedNameFailures =
+                    [
+                        .. ProfileDataValidator
+                            .CollectServerGeneratedNameFailures(parseResult.Definition)
+                            .Except(validationResult.Failures),
+                    ];
+                    if (parsedNameFailures.Length > 0)
+                    {
+                        validationResult = ProfileValidationResult.Failure([
+                            .. validationResult.Failures,
+                            .. parsedNameFailures,
+                        ]);
+                    }
+
+                    // Skip profiles with validation errors
+                    if (validationResult.HasErrors)
+                    {
+                        logger.LogError(
+                            "Profile validation failed with errors. ProfileId: {ProfileId}, Name: {Name}, Errors: {Errors}",
+                            profileResponse.Id,
+                            LoggingSanitizer.SanitizeInternalValueForLogging(profileResponse.Name),
+                            string.Join(
+                                "; ",
+                                validationResult
+                                    .Failures.Where(f => f.Severity == ValidationSeverity.Error)
+                                    .Select(f => LoggingSanitizer.SanitizeInternalValueForLogging(f.Message))
+                            )
+                        );
+                        rejectedNameById[profileResponse.Id] = profileResponse.Name;
+                        continue;
+                    }
+
+                    // Log warnings but still include the profile
+                    if (validationResult.HasWarnings)
+                    {
+                        logger.LogWarning(
+                            "Profile validation succeeded with warnings. ProfileId: {ProfileId}, Name: {Name}, Warnings: {Warnings}",
+                            profileResponse.Id,
+                            LoggingSanitizer.SanitizeInternalValueForLogging(profileResponse.Name),
+                            string.Join(
+                                "; ",
+                                validationResult
+                                    .Failures.Where(f => f.Severity == ValidationSeverity.Warning)
+                                    .Select(f => LoggingSanitizer.SanitizeInternalValueForLogging(f.Message))
+                            )
                         );
                     }
 
-                    // Fetch the profile definitions with bounded parallelism. Any failed fetch, of the list
-                    // or of one definition, throws ProfileDataUnavailableException out of this factory, so
-                    // a partial catalog is never cached. Only a CMS 404 for a definition comes back as
-                    // null, and that one profile is skipped below.
-                    //
-                    // Bounded as load mitigation: the catalog is all-or-nothing, so one failed fetch
-                    // fails the whole attempt, and the unbounded burst of one request per profile
-                    // coincided with the CMS timeouts tracked in DMS-1556 (their cause is not
-                    // established). After the first failure no further fetches start, so a failing
-                    // attempt ends sooner and stops adding load to a struggling CMS.
-                    var fetchResults = new (long ProfileId, CmsProfileResponse? Response)[profiles.Count];
-                    await Parallel.ForEachAsync(
-                        Enumerable.Range(0, profiles.Count),
-                        new ParallelOptions { MaxDegreeOfParallelism = MaxConcurrentProfileFetches },
-                        async (index, _) =>
-                        {
-                            long profileId = profiles[index].Id;
-                            fetchResults[index] = (
-                                profileId,
-                                await profileCmsProvider.GetProfileAsync(profileId, tenantId)
-                            );
-                        }
-                    );
-
-                    // Parse all profiles and build the store
-                    var profilesByName = new Dictionary<string, ProfileDefinition>(
-                        StringComparer.OrdinalIgnoreCase
-                    );
-                    var nameById = new Dictionary<long, string>();
-                    var rejectedNameById = new Dictionary<long, string>();
-
-                    foreach (var (profileId, profileResponse) in fetchResults)
-                    {
-                        if (profileResponse is null)
-                        {
-                            logger.LogWarning(
-                                "Listed profile was deleted in the Configuration Service before its definition was fetched. ProfileId: {ProfileId}, Tenant: {Tenant}",
-                                profileId,
-                                LoggingSanitizer.SanitizeInternalValueForLogging(tenantId)
-                            );
-                            continue;
-                        }
-
-                        ProfileDefinitionParseResult parseResult = ProfileDefinitionParser.Parse(
-                            profileResponse.Definition
-                        );
-
-                        if (!parseResult.IsSuccess || parseResult.Definition is null)
-                        {
-                            logger.LogWarning(
-                                "Failed to parse profile definition. ProfileId: {ProfileId}, Name: {Name}, Error: {Error}",
-                                profileResponse.Id,
-                                LoggingSanitizer.SanitizeInternalValueForLogging(profileResponse.Name),
-                                LoggingSanitizer.SanitizeInternalValueForLogging(
-                                    parseResult.ErrorMessage ?? "Unknown error"
-                                )
-                            );
-                            rejectedNameById[profileResponse.Id] = profileResponse.Name;
-                            continue;
-                        }
-
-                        // Match object and collection rules to their members by name, whatever
-                        // element names them, as the ODS/API does, before validating them.
-                        ProfileDefinition rekindedDefinition = ProfileMemberKindCanonicalizer.Canonicalize(
+                    // Normalize extension rule names to the schema extension keys so the
+                    // profile runtime (scope discovery, navigation, request/stored shaping,
+                    // read projection) agrees with the schema-derived _ext member casing.
+                    // Validation has produced no errors at this point: an unknown extension is
+                    // an error that already dropped the profile, except for an IncludeAll
+                    // extension rule under an ExcludeOnly or IncludeAll parent, which is a
+                    // warning. Such rules can still be present here, and the canonicalizer
+                    // drops any that do not resolve to a schema key.
+                    ProfileDefinition canonicalDefinition = ProfileExtensionCanonicalizer.Canonicalize(
+                        ProfileMemberKindCanonicalizer.Canonicalize(
                             parseResult.Definition,
                             effectiveApiSchemaProvider
-                        );
-
-                        // Validate the parsed profile against the API schema
-                        ProfileValidationResult validationResult = profileDataValidator.Validate(
-                            rekindedDefinition,
-                            effectiveApiSchemaProvider
-                        );
-
-                        // Skip profiles with validation errors
-                        if (validationResult.HasErrors)
-                        {
-                            logger.LogError(
-                                "Profile validation failed with errors. ProfileId: {ProfileId}, Name: {Name}, Errors: {Errors}",
-                                profileResponse.Id,
-                                LoggingSanitizer.SanitizeInternalValueForLogging(profileResponse.Name),
-                                string.Join(
-                                    "; ",
-                                    validationResult
-                                        .Failures.Where(f => f.Severity == ValidationSeverity.Error)
-                                        .Select(f =>
-                                            LoggingSanitizer.SanitizeInternalValueForLogging(f.Message)
-                                        )
-                                )
-                            );
-                            rejectedNameById[profileResponse.Id] = profileResponse.Name;
-                            continue;
-                        }
-
-                        // Log warnings but still include the profile
-                        if (validationResult.HasWarnings)
-                        {
-                            logger.LogWarning(
-                                "Profile validation succeeded with warnings. ProfileId: {ProfileId}, Name: {Name}, Warnings: {Warnings}",
-                                profileResponse.Id,
-                                LoggingSanitizer.SanitizeInternalValueForLogging(profileResponse.Name),
-                                string.Join(
-                                    "; ",
-                                    validationResult
-                                        .Failures.Where(f => f.Severity == ValidationSeverity.Warning)
-                                        .Select(f =>
-                                            LoggingSanitizer.SanitizeInternalValueForLogging(f.Message)
-                                        )
-                                )
-                            );
-                        }
-
-                        // Normalize extension rule names to the schema extension keys so the
-                        // profile runtime (scope discovery, navigation, request/stored shaping,
-                        // read projection) agrees with the schema-derived _ext member casing.
-                        // Validation has produced no errors at this point: an unknown extension is
-                        // an error that already dropped the profile, except for an IncludeAll
-                        // extension rule under an ExcludeOnly or IncludeAll parent, which is a
-                        // warning. Such rules can still be present here, and the canonicalizer
-                        // drops any that do not resolve to a schema key.
-                        ProfileDefinition canonicalDefinition = ProfileExtensionCanonicalizer.Canonicalize(
-                            rekindedDefinition,
-                            effectiveApiSchemaProvider
-                        );
-
-                        profilesByName[canonicalDefinition.ProfileName] = canonicalDefinition;
-                        nameById[profileResponse.Id] = canonicalDefinition.ProfileName;
-                    }
-
-                    logger.LogDebug(
-                        "Cached {Count} profiles for tenant: {Tenant}",
-                        profilesByName.Count,
-                        LoggingSanitizer.SanitizeInternalValueForLogging(tenantId)
+                        ),
+                        effectiveApiSchemaProvider
                     );
 
-                    return new CachedProfileStore(profilesByName, nameById, rejectedNameById);
-                },
-                new HybridCacheEntryOptions
-                {
-                    Expiration = TimeSpan.FromSeconds(cacheSettings.ProfileCacheExpirationSeconds),
-                    LocalCacheExpiration = TimeSpan.FromSeconds(cacheSettings.ProfileCacheExpirationSeconds),
+                    profilesByName[canonicalDefinition.ProfileName] = canonicalDefinition;
+                    nameById[profileResponse.Id] = canonicalDefinition.ProfileName;
                 }
-            )
+
+                logger.LogDebug(
+                    "Cached {Count} profiles for tenant: {Tenant}",
+                    profilesByName.Count,
+                    LoggingSanitizer.SanitizeInternalValueForLogging(tenantId)
+                );
+
+                return new CachedProfileStore(profilesByName, nameById, rejectedNameById);
+            },
+            new HybridCacheEntryOptions
+            {
+                Expiration = TimeSpan.FromSeconds(cacheSettings.ProfileCacheExpirationSeconds),
+                LocalCacheExpiration = TimeSpan.FromSeconds(cacheSettings.ProfileCacheExpirationSeconds),
+            }
+        )
             ?? new CachedProfileStore(
                 new Dictionary<string, ProfileDefinition>(StringComparer.OrdinalIgnoreCase),
                 new Dictionary<long, string>(),

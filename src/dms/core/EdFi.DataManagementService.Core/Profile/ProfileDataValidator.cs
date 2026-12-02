@@ -206,7 +206,10 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
     ///   member (errors if not)
     /// - A Collection or Object rule must name a member of that kind (errors if not). Profiles are
     ///   loaded through <see cref="ProfileMemberKindCanonicalizer" /> first, which moves each such
-    ///   rule to the kind of the member it names, so this guards only definitions not canonicalized
+    ///   rule to the kind of the member it names, so this guards only definitions not canonicalized.
+    ///   The catalog validates the form that keeps a displaced moved rule beside the rule that wins,
+    ///   and checks server-generated names on the parsed profile with
+    ///   <see cref="CollectServerGeneratedNameFailures(ProfileDefinition)" />
     /// - Empty profiles are valid
     /// - Multiple resources are validated independently
     /// - Both ReadContentType and WriteContentType are validated
@@ -445,6 +448,52 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
             $"{memberKindLabel} '{memberName}' in {context.ContentTypeName} content type "
                 + "is a server-generated field and is not profile-addressable."
         );
+    }
+
+    /// <summary>
+    /// Returns a server-generated-field failure for every explicit rule name in
+    /// <paramref name="profileDefinition"/> that is server-generated, without consulting the schema.
+    /// Run it on the profile as parsed: <see cref="ProfileMemberKindCanonicalizer"/> drops the child
+    /// rules of a rule that names a scalar, so <see cref="Validate"/> does not see their names.
+    /// </summary>
+    internal static IReadOnlyList<ValidationFailure> CollectServerGeneratedNameFailures(
+        ProfileDefinition profileDefinition
+    )
+    {
+        List<ValidationFailure> failures = [];
+
+        foreach (ResourceProfile resourceProfile in profileDefinition.Resources)
+        {
+            foreach (
+                (ContentTypeDefinition? contentType, string contentTypeName) in new[]
+                {
+                    (resourceProfile.ReadContentType, "read"),
+                    (resourceProfile.WriteContentType, "write"),
+                }
+            )
+            {
+                if (contentType is null)
+                {
+                    continue;
+                }
+
+                failures.AddRange(
+                    CollectServerGeneratedNameFailures(
+                        contentType,
+                        new ValidationContext(
+                            profileDefinition.ProfileName,
+                            resourceProfile.ResourceName,
+                            contentTypeName,
+                            string.Empty,
+                            null,
+                            null
+                        )
+                    )
+                );
+            }
+        }
+
+        return failures;
     }
 
     /// <summary>
