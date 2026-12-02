@@ -20,7 +20,7 @@ internal sealed class MssqlCanonicalWriteCapabilityValidator
 
     private const string _inventorySql = """
         SELECT s.name, tb.name, t.name, t.is_disabled, m.definition,
-               COUNT(DISTINCT te.event_type_desc)
+               COUNT(DISTINCT te.type_desc)
         FROM sys.triggers t
         INNER JOIN sys.tables tb ON tb.object_id = t.parent_id
         INNER JOIN sys.schemas s ON s.schema_id = tb.schema_id

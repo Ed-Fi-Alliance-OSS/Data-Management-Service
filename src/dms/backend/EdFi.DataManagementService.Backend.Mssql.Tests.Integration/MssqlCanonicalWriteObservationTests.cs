@@ -66,6 +66,22 @@ public class Given_Mssql_CanonicalWriteObservation
         }
     }
 
+    [Test]
+    public async Task It_recognizes_the_generated_trigger_inventory_as_observable()
+    {
+        await using var connection = new SqlConnection(_database.ConnectionString);
+        await connection.OpenAsync();
+
+        CanonicalWriteCapability capability = await MssqlCanonicalWriteCapabilityValidator.ValidateAsync(
+            connection,
+            _fixture.MappingSet.Model,
+            CancellationToken.None
+        );
+
+        capability.IsAvailable.Should().BeTrue();
+        capability.Reason.Should().BeNull();
+    }
+
     private async Task<long> SeedSchoolWithAddressAsync(int schoolId = 1017)
     {
         short resourceKeyId = await _database.ExecuteScalarAsync<short>(
