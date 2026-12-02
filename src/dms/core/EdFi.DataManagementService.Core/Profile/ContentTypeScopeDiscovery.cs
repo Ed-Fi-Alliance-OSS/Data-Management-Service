@@ -61,8 +61,9 @@ internal static class ContentTypeScopeDiscovery
     /// profile leaves it visible. The collection's immediate parent is then that object, the
     /// scope the backend keys the collection's rows by, and the profile walkers reach the
     /// collection through it. An object the profile hides is left out, as are the objects below
-    /// it, and so is an object whose parent ExcludeOnly rule excludes a property of the same
-    /// name: the walkers treat an unregistered object as a member of its parent.
+    /// it, and so is an object below an ExcludeOnly rule that excludes a property named after the
+    /// object or one of its ancestors: the walkers treat an unregistered object as a member of
+    /// its parent.
     /// </summary>
     private static void DiscoverVisibleObjectsHoldingCollections(
         ContentTypeDefinition contentType,
@@ -124,19 +125,37 @@ internal static class ContentTypeScopeDiscovery
 
     /// <summary>
     /// Returns whether the profile leaves the object at <paramref name="objectScope"/> visible
-    /// and its parent's ExcludeOnly rule does not exclude a property of the object's name.
+    /// and no ExcludeOnly rule along its path excludes a property named after the object or one
+    /// of its ancestors, such as a root rule excluding a property named parents above
+    /// <c>$.parents[*].detail</c>. The navigator does not apply such a rule to a collection or
+    /// object, so registering the object would report the stored rows below it as visible, and
+    /// a request that omits the object would then delete them.
     /// </summary>
     private static bool IsVisibleObject(ProfileTreeNavigator navigator, string objectScope)
     {
-        ProfileTreeNode? parent = navigator.Navigate(ParentPath(objectScope));
-        string name = objectScope[(objectScope.LastIndexOf('.') + 1)..];
-        return parent is ProfileTreeNode parentNode
-            && !(
-                parentNode.MemberSelection == MemberSelection.ExcludeOnly
-                && parentNode.ExplicitPropertyNames.Contains(name)
+        if (navigator.Navigate(objectScope) is null)
+        {
+            return false;
+        }
+
+        for (string member = objectScope; member != "$"; member = ParentPath(member))
+        {
+            string name = member[(member.LastIndexOf('.') + 1)..];
+            if (
+                navigator.Navigate(ParentPath(member))
+                    is { MemberSelection: MemberSelection.ExcludeOnly } parentNode
+                && parentNode.ExplicitPropertyNames.Contains(StripArraySuffix(name))
             )
-            && navigator.Navigate(objectScope) is not null;
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
+
+    private static string StripArraySuffix(string segment) =>
+        segment.EndsWith("[*]", StringComparison.Ordinal) ? segment[..^3] : segment;
 
     /// <summary>
     /// Returns whether the last segment of <paramref name="jsonScope"/> is an object property
