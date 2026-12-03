@@ -528,7 +528,9 @@ or scalar is dropped. When an `<Object>` and a `<Collection>` element name the
 same member, the element that comes first in the XML applies, whichever kind it
 is, as the ODS/API takes the first element that names a member. The other is
 still validated against the member as if it applied, so an unknown member or an
-excluded identity member in it rejects the profile. The child elements of an
+excluded identity member in it rejects the profile. Inside a moved element, at
+any depth, the same holds for several `<Object>` or `<Collection>` elements
+that name one member. The child elements of an
 element that names a scalar select nothing, but a server-generated name among
 them still rejects the profile.
 

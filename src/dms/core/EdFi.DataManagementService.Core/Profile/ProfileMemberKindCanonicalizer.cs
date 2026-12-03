@@ -42,6 +42,10 @@ namespace EdFi.DataManagementService.Core.Profile;
 ///   element that names a member. The other is dropped. To validate the profile,
 ///   <c>keepDisplacedRules</c> instead keeps a displaced object or collection rule after the rule
 ///   that wins, so validation checks it against the member it names as if it applied.</item>
+///   <item>Inside a moved rule, at any depth, the first of several object or collection rules that
+///   name one member wins the same way. Before the move those rules applied to nothing, and every
+///   consumer keys rules by name, so keeping two would fail the first request that reaches the
+///   member. <c>keepDisplacedRules</c> keeps the others for validation as above.</item>
 ///   <item>A moved rule that names a scalar already listed by a <c>Property</c> rule is dropped.</item>
 /// </list>
 /// <para>
@@ -132,7 +136,11 @@ internal static class ProfileMemberKindCanonicalizer
 
     /// <param name="KeepDisplacedRules">See <see cref="Canonicalize"/>.</param>
     /// <param name="Readable">Whether the rules belong to a read content type.</param>
-    private sealed record Options(bool KeepDisplacedRules, bool Readable)
+    /// <param name="ResolvesDuplicates">
+    /// Whether the rules are inside a rule moved to another kind, where every member that several
+    /// object or collection rules name keeps only the first, as a member a moved rule names does.
+    /// </param>
+    private sealed record Options(bool KeepDisplacedRules, bool Readable, bool ResolvesDuplicates = false)
     {
         /// <summary>
         /// Whether a rule with <paramref name="memberSelection"/> drops its child Object and
@@ -228,7 +236,10 @@ internal static class ProfileMemberKindCanonicalizer
                                 SourceOrder = rule.SourceOrder,
                             },
                             schemaProperties,
-                            options
+                            options with
+                            {
+                                ResolvesDuplicates = true,
+                            }
                         )
                     );
                     break;
@@ -268,7 +279,10 @@ internal static class ProfileMemberKindCanonicalizer
                                 SourceOrder = rule.SourceOrder,
                             },
                             schemaProperties,
-                            options
+                            options with
+                            {
+                                ResolvesDuplicates = true,
+                            }
                         )
                     );
                     break;
@@ -299,6 +313,15 @@ internal static class ProfileMemberKindCanonicalizer
             }
         }
 
+        // Inside a moved rule, a member several rules of one kind name was never reached before the
+        // move, so it keeps only the first rule, as the runtime keys rules by name.
+        changed |=
+            options.ResolvesDuplicates
+            && (
+                HasDuplicateNames(objects, rule => rule.Name)
+                || HasDuplicateNames(collections, rule => rule.Name)
+            );
+
         if (!changed)
         {
             return members;
@@ -309,14 +332,14 @@ internal static class ProfileMemberKindCanonicalizer
             movedObjects,
             rule => rule.Name,
             rule => rule.SourceOrder,
-            options.KeepDisplacedRules
+            options
         );
         collections = MergeBySourceOrder(
             collections,
             movedCollections,
             rule => rule.Name,
             rule => rule.SourceOrder,
-            options.KeepDisplacedRules
+            options
         );
 
         // A property rule has no child rules to validate, so a displaced one is always dropped.
@@ -332,20 +355,22 @@ internal static class ProfileMemberKindCanonicalizer
 
     /// <summary>
     /// Merges the rules a node lists for one kind with the rules moved to that kind, in XML order.
-    /// For a member that a moved rule names, the rule whose element comes first wins and every
+    /// For a member that a moved rule names, or any member inside a moved rule
+    /// (<see cref="Options.ResolvesDuplicates"/>), the rule whose element comes first wins and every
     /// other rule of that member is displaced: dropped, or kept after the winners when
-    /// <paramref name="keepDisplacedRules"/> is true. Rules parsed from XML have distinct positions;
-    /// rules without one keep the listed rules ahead of the moved ones.
+    /// <see cref="Options.KeepDisplacedRules"/> is true. Rules parsed from XML have distinct
+    /// positions; rules without one keep the listed rules ahead of the moved ones.
     /// </summary>
     private static List<T> MergeBySourceOrder<T>(
         List<T> listed,
         List<T> moved,
         Func<T, string> nameOf,
         Func<T, int> sourceOrderOf,
-        bool keepDisplacedRules
+        Options options
     )
     {
-        // Listed rules of a member no rule moves to are all kept, as they are when no rule moves.
+        // Elsewhere, listed rules of a member no rule moves to are all kept, as they are when no
+        // rule moves.
         HashSet<string> movedNames = moved.Select(nameOf).ToHashSet(StringComparer.Ordinal);
         HashSet<string> wonNames = new(StringComparer.Ordinal);
         List<T> winners = [];
@@ -354,7 +379,7 @@ internal static class ProfileMemberKindCanonicalizer
         foreach (T rule in listed.Concat(moved).OrderBy(sourceOrderOf))
         {
             string name = nameOf(rule);
-            if (movedNames.Contains(name) && !wonNames.Add(name))
+            if ((options.ResolvesDuplicates || movedNames.Contains(name)) && !wonNames.Add(name))
             {
                 displaced.Add(rule);
                 continue;
@@ -363,8 +388,11 @@ internal static class ProfileMemberKindCanonicalizer
             winners.Add(rule);
         }
 
-        return keepDisplacedRules ? [.. winners, .. displaced] : winners;
+        return options.KeepDisplacedRules ? [.. winners, .. displaced] : winners;
     }
+
+    private static bool HasDuplicateNames<T>(List<T> rules, Func<T, string> nameOf) =>
+        rules.Select(nameOf).Distinct(StringComparer.Ordinal).Count() != rules.Count;
 
     private static void AddUnlessNamed<T>(List<T> target, List<T> moved, Func<T, string> nameOf)
     {

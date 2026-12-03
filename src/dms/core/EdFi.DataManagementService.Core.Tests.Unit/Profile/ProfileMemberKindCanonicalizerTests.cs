@@ -327,6 +327,75 @@ public class Given_Profile_Rules_That_Name_Members_By_Kind
     }
 
     [Test]
+    public void It_applies_only_the_first_of_duplicate_child_elements_inside_an_object_element_moved_to_a_collection()
+    {
+        const string Rules = """
+            <Object name="addresses" memberSelection="IncludeOnly">
+                <Collection name="periods" memberSelection="IncludeOnly"/>
+                <Collection name="periods" memberSelection="ExcludeOnly">
+                    <Property name="NoSuchProperty"/>
+                </Collection>
+            </Object>
+            """;
+
+        var result = CanonicalizeXml("IncludeOnly", Rules);
+
+        result
+            .CollectionRulesByName["addresses"]
+            .NestedCollectionRulesByName.Should()
+            .ContainSingle()
+            .Which.Value.MemberSelection.Should()
+            .Be(MemberSelection.IncludeOnly, "the first Collection element comes first in the XML");
+
+        CanonicalizeXml("IncludeOnly", Rules, keepDisplacedRules: true)
+            .Collections.Should()
+            .ContainSingle()
+            .Which.NestedCollections!.Select(rule => rule.MemberSelection)
+            .Should()
+            .Equal(MemberSelection.IncludeOnly, MemberSelection.ExcludeOnly);
+        ValidateXml("IncludeOnly", Rules)
+            .Failures.Should()
+            .ContainSingle(failure => failure.Message.Contains("NoSuchProperty"));
+    }
+
+    [Test]
+    public void It_applies_only_the_first_of_duplicate_child_elements_inside_a_collection_element_moved_to_an_object()
+    {
+        var result = CanonicalizeXml(
+            "IncludeOnly",
+            """
+            <Collection name="contentStandard" memberSelection="IncludeOnly">
+                <Collection name="authors" memberSelection="ExcludeOnly"/>
+                <Collection name="authors" memberSelection="IncludeOnly"/>
+            </Collection>
+            """
+        );
+
+        result
+            .ObjectRulesByName["contentStandard"]
+            .CollectionRulesByName.Should()
+            .ContainSingle()
+            .Which.Value.MemberSelection.Should()
+            .Be(MemberSelection.ExcludeOnly, "the first Collection element comes first in the XML");
+    }
+
+    [Test]
+    public void It_leaves_duplicate_child_elements_inside_an_element_of_the_member_kind()
+    {
+        var result = CanonicalizeXml(
+            "IncludeOnly",
+            """
+            <Collection name="addresses" memberSelection="IncludeOnly">
+                <Collection name="periods" memberSelection="IncludeOnly"/>
+                <Collection name="periods" memberSelection="ExcludeOnly"/>
+            </Collection>
+            """
+        );
+
+        result.Collections.Should().ContainSingle().Which.NestedCollections.Should().HaveCount(2);
+    }
+
+    [Test]
     public void It_keeps_the_listed_rule_when_rules_have_no_xml_position()
     {
         CollectionRule gradeLevels = Collection("gradeLevels", MemberSelection.ExcludeOnly);

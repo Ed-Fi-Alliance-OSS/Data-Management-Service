@@ -9,6 +9,7 @@ using System.Text.Json.Nodes;
 using EdFi.DataManagementService.Backend.External;
 using EdFi.DataManagementService.Core.ApiSchema;
 using EdFi.DataManagementService.Core.Configuration;
+using EdFi.DataManagementService.Core.External.Model;
 using EdFi.DataManagementService.Core.Model;
 using EdFi.DataManagementService.Core.Profile;
 using EdFi.DataManagementService.Core.Tests.Unit.ApiSchema;
@@ -146,6 +147,24 @@ public class CachedProfileServiceTests
             new CacheSettings { ProfileCacheExpirationSeconds = 1800 },
             logger ?? NullLogger<CachedProfileService>.Instance
         );
+    }
+
+    /// <summary>The packaged Data Standard 5.2 schema with the staged TPDM extension.</summary>
+    private static readonly Lazy<ApiSchemaDocuments> _authoritativeDs52TpdmDocuments = new(() =>
+        new ApiSchemaDocuments(
+            new ApiSchemaDocumentNodes(
+                PackagedApiSchemaContract.LoadPackagedRootNode("DataStandard52ApiSchemaPackageRoot"),
+                [PackagedApiSchemaContract.LoadStagedExtensionRootNode("EdFi.DataStandard52.TPDM.ApiSchema")]
+            ),
+            NullLogger.Instance
+        )
+    );
+
+    private static IEffectiveApiSchemaProvider CreateAuthoritativeSchemaProvider()
+    {
+        var schemaProvider = A.Fake<IEffectiveApiSchemaProvider>();
+        A.CallTo(() => schemaProvider.Documents).Returns(_authoritativeDs52TpdmDocuments.Value);
+        return schemaProvider;
     }
 
     private static ApiSchemaDocuments CreateMinimalApiSchemaDocuments() =>
@@ -2750,20 +2769,6 @@ public class CachedProfileServiceTests
     {
         private const string ProfileName = "DescriptorExclusion";
 
-        private static readonly Lazy<ApiSchemaDocuments> _apiSchemaDocuments = new(() =>
-            new ApiSchemaDocuments(
-                new ApiSchemaDocumentNodes(
-                    PackagedApiSchemaContract.LoadPackagedRootNode("DataStandard52ApiSchemaPackageRoot"),
-                    [
-                        PackagedApiSchemaContract.LoadStagedExtensionRootNode(
-                            "EdFi.DataStandard52.TPDM.ApiSchema"
-                        ),
-                    ]
-                ),
-                NullLogger.Instance
-            )
-        );
-
         private static (CachedProfileService Service, CapturingLogger Logger) CreateExcludingService(
             string member
         )
@@ -2786,14 +2791,11 @@ public class CachedProfileServiceTests
             A.CallTo(() => cmsProvider.GetProfileAsync(1, A<string?>._))
                 .Returns(Task.FromResult<CmsProfileResponse?>(profile));
 
-            var schemaProvider = A.Fake<IEffectiveApiSchemaProvider>();
-            A.CallTo(() => schemaProvider.Documents).Returns(_apiSchemaDocuments.Value);
-
             var logger = new CapturingLogger();
             CachedProfileService service = CreateService(
                 cmsProvider,
                 profileDataValidator: new ProfileDataValidator(NullLogger<ProfileDataValidator>.Instance),
-                effectiveApiSchemaProvider: schemaProvider,
+                effectiveApiSchemaProvider: CreateAuthoritativeSchemaProvider(),
                 logger: logger
             );
             return (service, logger);
@@ -2849,6 +2851,93 @@ public class CachedProfileServiceTests
             (await service.GetProfileDefinitionAsync(ProfileName, null))
                 .Should()
                 .NotBeNull(string.Join(Environment.NewLine, logger.Messages));
+        }
+    }
+
+    /// <summary>
+    /// BellSchedule's classPeriods is a collection whose items hold a classPeriodReference object.
+    /// A read profile that names classPeriods with an Object element, and lists two Object elements
+    /// for classPeriodReference in it, loads with the first of them, so a GET projects a populated
+    /// classPeriods item instead of failing on the duplicate name.
+    /// </summary>
+    [TestFixture]
+    public class Given_A_Readable_Profile_With_Duplicate_Rules_Inside_An_Object_Element_For_A_Collection
+        : CachedProfileServiceTests
+    {
+        private const string ProfileName = "BellScheduleDuplicateReferenceRules";
+
+        private const string ProfileXml = $"""
+            <Profile name="{ProfileName}">
+                <Resource name="BellSchedule">
+                    <ReadContentType memberSelection="IncludeOnly">
+                        <Object name="classPeriods" memberSelection="IncludeOnly">
+                            <Object name="classPeriodReference" memberSelection="IncludeOnly">
+                                <Property name="classPeriodName"/>
+                            </Object>
+                            <Object name="classPeriodReference" memberSelection="IncludeAll"/>
+                        </Object>
+                    </ReadContentType>
+                </Resource>
+            </Profile>
+            """;
+
+        [Test]
+        public async Task It_loads_the_first_rule_and_projects_a_populated_item_with_it()
+        {
+            CmsProfileResponse profile = new(1, ProfileName, ProfileXml);
+            var cmsProvider = A.Fake<IProfileCmsProvider>();
+            A.CallTo(() => cmsProvider.GetProfilesAsync(A<string?>._))
+                .Returns(Task.FromResult<IReadOnlyList<CmsProfileResponse>>([profile]));
+            A.CallTo(() => cmsProvider.GetProfileAsync(1, A<string?>._))
+                .Returns(Task.FromResult<CmsProfileResponse?>(profile));
+            var logger = new CapturingLogger();
+            CachedProfileService service = CreateService(
+                cmsProvider,
+                profileDataValidator: new ProfileDataValidator(NullLogger<ProfileDataValidator>.Instance),
+                effectiveApiSchemaProvider: CreateAuthoritativeSchemaProvider(),
+                logger: logger
+            );
+
+            ProfileDefinition? definition = await service.GetProfileDefinitionAsync(ProfileName, null);
+
+            definition.Should().NotBeNull(string.Join(Environment.NewLine, logger.Messages));
+            JsonNode projected = new ReadableProfileProjector().Project(
+                JsonNode.Parse(
+                    """
+                    {
+                      "id": "b1",
+                      "bellScheduleName": "Normal",
+                      "alternateDayName": "A",
+                      "schoolReference": { "schoolId": 255901 },
+                      "classPeriods": [
+                        { "classPeriodReference": { "classPeriodName": "First", "schoolId": 255901 } }
+                      ]
+                    }
+                    """
+                )!,
+                definition!.Resources[0].ReadContentType!,
+                IReadableProfileProjector.ExtractIdentityPropertyNames([
+                    new JsonPath("$.bellScheduleName"),
+                    new JsonPath("$.schoolReference.schoolId"),
+                ])
+            );
+
+            JsonNode
+                .DeepEquals(
+                    projected,
+                    JsonNode.Parse(
+                        """
+                        {
+                          "id": "b1",
+                          "bellScheduleName": "Normal",
+                          "schoolReference": { "schoolId": 255901 },
+                          "classPeriods": [ { "classPeriodReference": { "classPeriodName": "First" } } ]
+                        }
+                        """
+                    )
+                )
+                .Should()
+                .BeTrue(projected.ToJsonString());
         }
     }
 
