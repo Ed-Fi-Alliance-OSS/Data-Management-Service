@@ -37,4 +37,8 @@ public sealed class Given_Postgresql_RejectedProfile : PostgresqlApiIntegrationT
     [Test]
     public Task It_checks_a_profile_listed_after_standard_json_in_accept() =>
         RejectedProfileScenario.It_checks_a_profile_listed_after_standard_json_in_accept(Harness);
+
+    [Test]
+    public Task It_ignores_a_rejected_profile_with_quality_zero_in_accept() =>
+        RejectedProfileScenario.It_ignores_a_rejected_profile_with_quality_zero_in_accept(Harness);
 }

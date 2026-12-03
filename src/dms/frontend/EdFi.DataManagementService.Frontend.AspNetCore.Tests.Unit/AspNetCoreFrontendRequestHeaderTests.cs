@@ -300,6 +300,64 @@ public class Given_AspNetCoreFrontend_Request_Header_Extraction
         headers["Accept"].Should().Be("application/vnd.ed-fi.school.readable+json");
     }
 
+    /// <summary>
+    /// A profile with quality zero is not acceptable (RFC 9110 §12.4.2): the search skips it, and
+    /// no Accept value core would read as naming it is forwarded.
+    /// </summary>
+    [Test]
+    public void It_keeps_standard_json_when_the_only_profile_after_it_has_quality_zero()
+    {
+        string accept = $"application/json, {RejectedReadable};q=0";
+        var headers = ExtractHeaders(request => request.Headers["Accept"] = accept);
+
+        headers["Accept"].Should().Be(accept);
+    }
+
+    [TestCase("q=0")]
+    [TestCase("Q=0.000")]
+    [TestCase(" q = 0.0 ")]
+    public void It_drops_an_accept_header_whose_sole_profile_has_quality_zero(string quality)
+    {
+        var headers = ExtractHeaders(request => request.Headers["Accept"] = $"{RejectedReadable};{quality}");
+
+        headers.Should().NotContainKey("Accept");
+    }
+
+    [Test]
+    public void It_drops_an_accept_header_that_begins_with_a_profile_with_quality_zero()
+    {
+        var headers = ExtractHeaders(request =>
+            request.Headers["Accept"] = new StringValues([$"{RejectedReadable};q=0", "application/json"])
+        );
+
+        headers.Should().NotContainKey("Accept");
+    }
+
+    [Test]
+    public void It_forwards_a_later_profile_after_one_with_quality_zero()
+    {
+        var headers = ExtractHeaders(request =>
+            request.Headers["Accept"] = new StringValues([
+                $"application/json, {RejectedReadable};Q=0.000",
+                LoadedReadable,
+            ])
+        );
+
+        headers["Accept"].Should().Be(LoadedReadable);
+    }
+
+    [TestCase("")]
+    [TestCase(";q=1")]
+    [TestCase(";q=0.001")]
+    public void It_forwards_the_first_profile_with_positive_or_omitted_quality(string quality)
+    {
+        var headers = ExtractHeaders(request =>
+            request.Headers["Accept"] = $"application/json, {RejectedReadable}{quality}, {LoadedReadable};q=1"
+        );
+
+        headers["Accept"].Should().Be($"{RejectedReadable}{quality}");
+    }
+
     [Test]
     public void It_reduces_an_accept_header_naming_no_profile_to_its_first_value()
     {

@@ -215,9 +215,42 @@ internal static class RejectedProfileScenario
     }
 
     /// <summary>
+    /// A profile with quality zero is not acceptable (RFC 9110 §12.4.2), so DMS does not check it:
+    /// a GET whose Accept header gives the rejected profile quality zero, after standard JSON, as
+    /// a repeated Accept value, or alone, gets the usual response from ordinary GETs and Change
+    /// Queries, for a client with no profile assigned.
+    /// </summary>
+    public static async Task It_ignores_a_rejected_profile_with_quality_zero_in_accept(
+        ApiIntegrationHarness harness
+    )
+    {
+        string zeroWeight = $"{RejectedReadable};q=0";
+        string[][] accepts =
+        [
+            [$"{StandardJsonContentType}, {zeroWeight}"],
+            [StandardJsonContentType, zeroWeight],
+            [zeroWeight],
+        ];
+
+        foreach (string path in (string[])[SchoolsEndpoint, .. ChangeQueryPaths])
+        {
+            foreach (string[] accept in accepts)
+            {
+                using HttpResponseMessage served = await GetAsync(harness, path, accept);
+                string body = await served.Content.ReadAsStringAsync();
+                served
+                    .StatusCode.Should()
+                    .Be(HttpStatusCode.OK, $"{path} with {string.Join(" | ", accept)}: {body}");
+                JsonNode.Parse(body).Should().BeOfType<JsonArray>(body);
+            }
+        }
+    }
+
+    /// <summary>
     /// Every resource request from a client assigned the rejected profile answers 406, whatever the
     /// resource or method, including DELETE and Change Queries, which apply no profile. The guard
     /// answers before the resource is looked up, so a DELETE of an id that does not exist is 406, not 404.
+    /// An Accept header that gives the rejected profile quality zero does not bypass the guard.
     /// </summary>
     public static async Task It_refuses_every_request_from_a_client_assigned_the_rejected_profile(
         ApiIntegrationHarness harness
@@ -232,8 +265,17 @@ internal static class RejectedProfileScenario
         ];
         foreach (string path in readPaths)
         {
-            using HttpResponseMessage get = await GetAsync(harness, path, StandardJsonContentType);
-            await AssertRefusedAsync(get, HttpStatusCode.NotAcceptable, AssignedInvalid);
+            using (HttpResponseMessage get = await GetAsync(harness, path, StandardJsonContentType))
+            {
+                await AssertRefusedAsync(get, HttpStatusCode.NotAcceptable, AssignedInvalid);
+            }
+
+            using HttpResponseMessage zeroWeight = await GetAsync(
+                harness,
+                path,
+                $"{StandardJsonContentType}, {RejectedReadable};q=0"
+            );
+            await AssertRefusedAsync(zeroWeight, HttpStatusCode.NotAcceptable, AssignedInvalid);
         }
 
         using (

@@ -253,8 +253,9 @@ public static class AspNetCoreFrontend
     /// dropped and multi-valued headers are reduced to their first non-blank value, except for
     /// the headers in <see cref="HeadersPreservedWhenExplicitlySent"/>, which are delivered
     /// verbatim (blank preserved, multiple values comma-joined) so core can validate the complete
-    /// field value or apply list semantics, and for Accept, reduced to its first profile media type
-    /// when it names one (see <see cref="FirstProfileMediaType"/>).
+    /// field value or apply list semantics, and for Accept, reduced to its first acceptable profile
+    /// media type when it names one (see <see cref="FirstProfileMediaType"/>), or dropped when its
+    /// first field begins with a profile that has quality zero and no profile is acceptable.
     /// </summary>
     private static Dictionary<string, string> ExtractHeadersFrom(HttpRequest request)
     {
@@ -285,24 +286,44 @@ public static class AspNetCoreFrontend
         {
             headers[AcceptHeaderName] = profileMediaType;
         }
+        else if (
+            headers.TryGetValue(AcceptHeaderName, out string? accept)
+            && ProfileHeaderParser.IsProfileMediaType(accept)
+        )
+        {
+            // The first Accept field begins with a profile that has quality zero, and no other
+            // profile is acceptable. Core would read that field as naming the profile, so drop it.
+            headers.Remove(AcceptHeaderName);
+        }
 
         return headers;
     }
 
     /// <summary>
-    /// The first media type in the request's Accept header that names an Ed-Fi profile, or null
-    /// when none does. DMS searches the repeated Accept fields in order, and the comma-separated
-    /// entries within each field in order, so a standard type listed first cannot bypass a profile
-    /// listed after it. This differs from ODS/API 7.3.2, which checks only the prefix of each raw
-    /// Accept field and so skips a field that begins with application/json even when an Ed-Fi
-    /// profile appears later in that field. The list is split by ASP.NET, which keeps a quoted
-    /// parameter containing a comma in one value. Core rejects a malformed first profile candidate.
+    /// The first media type in the request's Accept header that names an Ed-Fi profile and does not
+    /// have quality zero, or null when none does. DMS searches the repeated Accept fields in order,
+    /// and the comma-separated entries within each field in order, so a standard type listed first
+    /// cannot bypass a profile listed after it. This differs from ODS/API 7.3.2, which checks only
+    /// the prefix of each raw Accept field and so skips a field that begins with application/json
+    /// even when an Ed-Fi profile appears later in that field. A profile with quality zero is not
+    /// acceptable (RFC 9110 §12.4.2), so the search skips it. Other quality values do not rank the
+    /// profiles: the first acceptable one is selected. The list is split by ASP.NET, which keeps a
+    /// quoted parameter containing a comma in one value. Core rejects a malformed first profile
+    /// candidate.
     /// </summary>
     private static string? FirstProfileMediaType(HttpRequest request) =>
-        Array.Find(
-            request.Headers.GetCommaSeparatedValues(AcceptHeaderName),
-            ProfileHeaderParser.IsProfileMediaType
-        );
+        Array.Find(request.Headers.GetCommaSeparatedValues(AcceptHeaderName), IsAcceptableProfileMediaType);
+
+    private static bool IsAcceptableProfileMediaType(string mediaType) =>
+        ProfileHeaderParser.IsProfileMediaType(mediaType) && !HasQualityZero(mediaType);
+
+    /// <summary>
+    /// Whether a media type's quality parameter is zero, such as <c>q=0</c> or <c>Q=0.000</c>. A
+    /// media type that does not parse is not treated as having quality zero.
+    /// </summary>
+    private static bool HasQualityZero(string mediaType) =>
+        MediaTypeWithQualityHeaderValue.TryParse(mediaType, out MediaTypeWithQualityHeaderValue? parsed)
+        && parsed.Quality is <= 0;
 
     /// <summary>
     /// Takes an HttpRequest and returns its correlation ID as a normalized
