@@ -72,7 +72,11 @@ public record FrontendRequest(
     /// deployment budget without knowing about such prefixes. Null when the frontend did not supply
     /// one, in which case a Core-side default applies.
     /// </summary>
-    int? MaxRequestLineSize = null
+    int? MaxRequestLineSize = null,
+    /// <summary>
+    /// The caller-owned UTF-8 JSON body, read from its current position during request processing.
+    /// </summary>
+    Stream? BodyStream = null
 )
 {
     /// <summary>

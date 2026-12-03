@@ -111,6 +111,11 @@ internal class RequestInfo(
     public JsonNode ParsedBody { get; set; } = No.JsonNode;
 
     /// <summary>
+    /// Submitted path of the first duplicate found during parsing, or null when none was found.
+    /// </summary>
+    public string? DuplicatePropertyPath { get; set; }
+
+    /// <summary>
     /// Pagination parameters for GET by query
     /// </summary>
     public PaginationParameters PaginationParameters { get; set; } = No.PaginationParameters;

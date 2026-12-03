@@ -3,7 +3,6 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
-using System.Text;
 using EdFi.DataManagementService.Core.Model;
 using EdFi.DataManagementService.Core.Pipeline;
 using EdFi.DataManagementService.Core.Utilities;
@@ -13,8 +12,7 @@ using static EdFi.DataManagementService.Core.Response.FailureResponse;
 namespace EdFi.DataManagementService.Core.Middleware;
 
 /// <summary>
-/// Middleware that detects duplicate property names in JSON request bodies.
-/// Scans original JSON tokens so duplicate detection does not depend on JsonNode materialization.
+/// Reports the duplicate property recorded while parsing the request body.
 /// </summary>
 /// <param name="logger">The logger.</param>
 /// <param name="errorContentType">
@@ -34,18 +32,7 @@ internal class DuplicatePropertiesMiddleware(ILogger logger, string errorContent
             requestInfo.FrontendRequest.TraceId.Value
         );
 
-        string duplicatePath = requestInfo.FrontendRequest.DuplicatePropertyPath ?? string.Empty;
-        bool hasDuplicate = requestInfo.FrontendRequest.DuplicatePropertyPath is not null;
-
-        if (!hasDuplicate && !string.IsNullOrEmpty(requestInfo.FrontendRequest.Body))
-        {
-            hasDuplicate = DuplicatePropertyPathScanner.TryFindFirstDuplicatePropertyPath(
-                Encoding.UTF8.GetBytes(requestInfo.FrontendRequest.Body),
-                out duplicatePath
-            );
-        }
-
-        if (hasDuplicate)
+        if (requestInfo.DuplicatePropertyPath is { } duplicatePath)
         {
             var validationErrors = new Dictionary<string, string[]>
             {

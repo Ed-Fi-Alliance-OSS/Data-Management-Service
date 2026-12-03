@@ -17,7 +17,8 @@ namespace EdFi.DataManagementService.Core.Utilities;
 internal readonly record struct JsonBodyReadResult(
     JsonNode? ParsedBody,
     string? DuplicatePropertyPath = null,
-    string? ParseErrorMessage = null
+    string? ParseErrorMessage = null,
+    bool HasMalformedString = false
 );
 
 internal static class JsonBodyReader
@@ -68,7 +69,7 @@ internal static class JsonBodyReader
         }
     }
 
-    private static JsonBodyReadResult Parse(ReadOnlySpan<byte> body, StringComparer nameComparer)
+    internal static JsonBodyReadResult Parse(ReadOnlySpan<byte> body, StringComparer nameComparer)
     {
         if (body.StartsWith(Encoding.UTF8.Preamble))
         {
@@ -104,7 +105,11 @@ internal static class JsonBodyReader
         }
         catch (Exception ex) when (ex is JsonException or InvalidOperationException)
         {
-            return new(null, ParseErrorMessage: ex.Message);
+            return new(
+                null,
+                ParseErrorMessage: ex.Message,
+                HasMalformedString: ex is InvalidOperationException
+            );
         }
     }
 

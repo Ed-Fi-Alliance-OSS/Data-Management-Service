@@ -3,6 +3,8 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
+using System.Buffers;
+using System.IO.Pipelines;
 using System.Reflection;
 using System.Text.Json.Nodes;
 using EdFi.DataManagementService.Core.ApiSchema;
@@ -1970,6 +1972,59 @@ public class PipelineOrderingTests
         private const string ProblemJson = "application/problem+json";
         private const string Json = "application/json";
 
+        [TestCase("CreateUpsertPipeline", "$.SchoolId")]
+        [TestCase("CreateUpdatePipeline", "$.SchoolId")]
+        [TestCase(IdentityJsonBodyPipeline, null)]
+        public async Task It_uses_the_duplicate_comparison_of_its_pipeline_on_the_original_stream(
+            string factoryMethodName,
+            string? expectedPath
+        )
+        {
+            const string json = """{"schoolId":1,"SchoolId":2}""";
+            using Stream stream = PipeReader
+                .Create(new ReadOnlySequence<byte>(System.Text.Encoding.UTF8.GetBytes(json)))
+                .AsStream();
+            stream.CanSeek.Should().BeFalse();
+            RequestInfo requestInfo = No.RequestInfo();
+            requestInfo.FrontendRequest = requestInfo.FrontendRequest with
+            {
+                Body = null,
+                BodyStream = stream,
+            };
+            var steps = GetSteps(BuildRoutedResourceApiService(), factoryMethodName);
+            var parser = steps.OfType<ParseBodyMiddleware>().Single();
+            var duplicates = steps.OfType<DuplicatePropertiesMiddleware>().Single();
+            bool continued = false;
+
+            await parser.Execute(requestInfo, async () =>
+            {
+                requestInfo.ParsedBody.ToJsonString().Should().Be(json);
+                requestInfo.DuplicatePropertyPath.Should().Be(expectedPath);
+                // Only the parser has access to the bytes.
+                await stream.DisposeAsync();
+                await duplicates.Execute(requestInfo, () =>
+                {
+                    continued = true;
+                    return Task.CompletedTask;
+                });
+            });
+
+            if (expectedPath is null)
+            {
+                continued.Should().BeTrue();
+                requestInfo.FrontendResponse.Should().Be(No.FrontendResponse);
+            }
+            else
+            {
+                continued.Should().BeFalse();
+                requestInfo.FrontendResponse.StatusCode.Should().Be(400);
+                requestInfo.FrontendResponse.Body!["validationErrors"]![expectedPath]![0]!
+                    .GetValue<string>()
+                    .Should()
+                    .Be("An item with the same key has already been added.");
+            }
+        }
+
         /// <summary>
         /// The request the frontend hands Core for each rejection: a body it could not parse, an empty
         /// body, or a parsed body in which it found a repeated property.
@@ -1977,6 +2032,11 @@ public class PipelineOrderingTests
         private static RequestInfo RejectedRequest(string rejection)
         {
             RequestInfo requestInfo = No.RequestInfo("body-validation-wiring-trace-id");
+            if (rejection == "duplicate")
+            {
+                requestInfo.DuplicatePropertyPath = "$.FirstName";
+                return requestInfo;
+            }
             requestInfo.FrontendRequest = rejection switch
             {
                 "malformed" => requestInfo.FrontendRequest with
@@ -1986,11 +2046,6 @@ public class PipelineOrderingTests
                     BodyParseErrorMessage = "'n' is invalid after a value.",
                 },
                 "empty" => requestInfo.FrontendRequest with { Body = null, ParsedBody = null },
-                "duplicate" => requestInfo.FrontendRequest with
-                {
-                    Body = null,
-                    DuplicatePropertyPath = "$.FirstName",
-                },
                 _ => throw new ArgumentOutOfRangeException(nameof(rejection), rejection, null),
             };
             return requestInfo;

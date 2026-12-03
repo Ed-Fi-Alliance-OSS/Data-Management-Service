@@ -6,6 +6,7 @@
 using System.Text.Json;
 using EdFi.DataManagementService.Core.Model;
 using EdFi.DataManagementService.Core.Pipeline;
+using EdFi.DataManagementService.Core.Utilities;
 using Microsoft.Extensions.Logging;
 
 namespace EdFi.DataManagementService.Core.Middleware;
@@ -17,55 +18,28 @@ internal class RequestInfoBodyLoggingMiddleware(ILogger _logger, bool _maskReque
 
     public async Task Execute(RequestInfo requestInfo, Func<Task> next)
     {
-        if (_logger.IsEnabled(LogLevel.Debug))
+        // A duplicate-bearing tree may still contain unreadable names or values. The next
+        // middleware logs the duplicate path without serializing the body.
+        if (
+            _logger.IsEnabled(LogLevel.Debug)
+            && requestInfo.DuplicatePropertyPath is null
+            && !ReferenceEquals(requestInfo.ParsedBody, No.JsonNode)
+        )
         {
-            string? body = GetBodyForLogging(requestInfo);
-
-            if (!string.IsNullOrEmpty(body))
-            {
-                _logger.LogDebug(
-                    "Entering RequestInfoBodyLoggingMiddleware - {TraceId}",
-                    requestInfo.FrontendRequest.TraceId.Value
-                );
-
-                if (!_maskRequestBodyInLogs)
-                {
-                    _logger.LogDebug(
-                        MessageBody,
-                        requestInfo.Method,
-                        requestInfo.FrontendRequest.Path,
-                        body,
-                        requestInfo.FrontendRequest.TraceId.Value
-                    );
-                }
-                else
-                {
-                    _logger.LogDebug(
-                        MessageBody,
-                        requestInfo.Method,
-                        requestInfo.FrontendRequest.Path,
-                        MaskRequestBody(body, _logger),
-                        requestInfo.FrontendRequest.TraceId.Value
-                    );
-                }
-            }
+            string body = requestInfo.ParsedBody.ToJsonString();
+            _logger.LogDebug(
+                "Entering RequestInfoBodyLoggingMiddleware - {TraceId}",
+                requestInfo.FrontendRequest.TraceId.Value
+            );
+            _logger.LogDebug(
+                MessageBody,
+                requestInfo.Method,
+                LoggingSanitizer.SanitizeInternalValueForLogging(requestInfo.FrontendRequest.Path),
+                _maskRequestBodyInLogs ? MaskRequestBody(body, _logger) : body,
+                requestInfo.FrontendRequest.TraceId.Value
+            );
         }
         await next();
-    }
-
-    private static string? GetBodyForLogging(RequestInfo requestInfo)
-    {
-        if (!string.IsNullOrEmpty(requestInfo.FrontendRequest.Body))
-        {
-            return UtilityService.MinifyRegex().Replace(requestInfo.FrontendRequest.Body, "$1");
-        }
-
-        if (!ReferenceEquals(requestInfo.ParsedBody, No.JsonNode))
-        {
-            return requestInfo.ParsedBody.ToJsonString();
-        }
-
-        return null;
     }
 
     private static string MaskRequestBody(string body, ILogger logger)
@@ -73,7 +47,7 @@ internal class RequestInfoBodyLoggingMiddleware(ILogger _logger, bool _maskReque
         try
         {
             // Deserialize the JSON body in a dynamic object
-            JsonDocument jsonDoc = JsonDocument.Parse(body);
+            using JsonDocument jsonDoc = JsonDocument.Parse(body);
             JsonElement maskedJson = MaskJsonElement(jsonDoc.RootElement);
             return JsonSerializer.Serialize(maskedJson);
         }

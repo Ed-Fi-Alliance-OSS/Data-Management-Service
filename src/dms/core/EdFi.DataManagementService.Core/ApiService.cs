@@ -351,7 +351,7 @@ internal class ApiService : IApiService
         steps.AddRange(GetDatabaseValidationSteps());
         steps.AddRange([
             new ValidateContentTypeMiddleware(_logger),
-            new ParseBodyMiddleware(_logger),
+            new ParseBodyMiddleware(_logger, StringComparer.OrdinalIgnoreCase),
             new RequestInfoBodyLoggingMiddleware(_logger, _appSettings.Value.MaskRequestBodyInLogs),
             new DuplicatePropertiesMiddleware(_logger),
             new ApplicationContextRequirementMiddleware(_applicationContextRequirementLogger),
@@ -524,7 +524,7 @@ internal class ApiService : IApiService
         steps.AddRange(GetDatabaseValidationSteps());
         steps.AddRange([
             new ValidateContentTypeMiddleware(_logger),
-            new ParseBodyMiddleware(_logger),
+            new ParseBodyMiddleware(_logger, StringComparer.OrdinalIgnoreCase),
             new RequestInfoBodyLoggingMiddleware(_logger, _appSettings.Value.MaskRequestBodyInLogs),
             new DuplicatePropertiesMiddleware(_logger),
             _serviceProvider.GetRequiredService<ProfileResolutionMiddleware>(),
@@ -773,7 +773,11 @@ internal class ApiService : IApiService
         var steps = GetIdentityCommonSteps();
         steps.AddRange([
             new ValidateContentTypeMiddleware(_logger, ContentTypePolicy.BaselineJsonOnly),
-            new ParseBodyMiddleware(_logger, _errorContentType: "application/problem+json"),
+            new ParseBodyMiddleware(
+                _logger,
+                StringComparer.Ordinal,
+                errorContentType: "application/problem+json"
+            ),
             new DuplicatePropertiesMiddleware(_logger, errorContentType: "application/problem+json"),
             new IdentityHandler(
                 _identityProviderBoundary,

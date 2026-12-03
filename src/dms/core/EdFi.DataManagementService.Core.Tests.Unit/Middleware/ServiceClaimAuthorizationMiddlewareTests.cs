@@ -208,10 +208,7 @@ public class ServiceClaimAuthorizationMiddlewareTests
             ClaimSet claimSet = new(ClaimSetName, []);
             IClaimSetProvider claimSetProvider = CreateProvider(claimSet);
             _requestInfo = CreateRequestInfo(IdentityOperation.Create);
-            _requestInfo.FrontendRequest = _requestInfo.FrontendRequest with
-            {
-                DuplicatePropertyPath = "$.duplicate",
-            };
+            _requestInfo.DuplicatePropertyPath = "$.duplicate";
             _nextCalls = 0;
             await CreateMiddleware(claimSetProvider)
                 .Execute(_requestInfo, async () =>
