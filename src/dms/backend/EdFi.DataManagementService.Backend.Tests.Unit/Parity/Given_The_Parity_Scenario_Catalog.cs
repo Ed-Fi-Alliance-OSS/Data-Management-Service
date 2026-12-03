@@ -151,6 +151,7 @@ public class Given_The_Parity_Scenario_Catalog
         "Api/AlignedExtensionUnderDescriptorKeyedItemProfile/OmittedWithHiddenCollection",
         "Api/AlignedExtensionUnderDescriptorKeyedItemProfile/AddedItem",
         "Api/AlignedExtensionUnderDescriptorKeyedItemProfile/OmittedSiblingItem",
+        "Api/RejectedProfile/NamedRejectedProfileRefused",
     ];
 
     private static readonly string[] ExpectedProfileIds =

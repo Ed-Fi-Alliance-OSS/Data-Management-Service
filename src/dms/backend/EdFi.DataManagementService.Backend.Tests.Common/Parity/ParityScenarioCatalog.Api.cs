@@ -657,6 +657,13 @@ public static partial class ParityScenarioCatalog
             "PUT and a POST that updates, omitting one of two descriptor-keyed addresses that differ only by descriptor, delete it with its Sample extension and keep the other's.",
             "It_deletes_an_omitted_address_and_its_extension_beside_a_kept_address"
         ),
+        Api(
+            "Api/RejectedProfile/NamedRejectedProfileRefused",
+            "GET, PUT and POST requests naming a rejected profile return 406 invalid-profile-usage. The stored school keeps its name after the refused PUT, and the refused POST stores nothing.",
+            "RejectedProfileScenario.It_refuses_requests_naming_the_rejected_profile_and_changes_nothing",
+            "It_refuses_requests_naming_the_rejected_profile_and_changes_nothing",
+            fixtureSuffix: "RejectedProfile"
+        ),
     ];
 
     /// <summary>
