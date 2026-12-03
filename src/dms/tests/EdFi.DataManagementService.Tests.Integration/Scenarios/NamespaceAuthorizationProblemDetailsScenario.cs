@@ -31,6 +31,14 @@ internal static class NamespaceAuthorizationProblemDetailsScenario
     /// <summary>The synthetic resource's <c>namespace</c> maxLength.</summary>
     private const int MaxNamespaceLength = 255;
 
+    /// <summary>
+    /// 38 emoji: within the synthetic resource's <c>name</c> maxLength of 75, counted in text elements, but 76
+    /// UTF-16 code units, one wider than its <c>nvarchar(75)</c> column on SQL Server.
+    /// </summary>
+    private static readonly string WiderThanSqlServerNameColumn = string.Concat(
+        Enumerable.Repeat(char.ConvertFromUtf32(0x1F600), 38)
+    );
+
     /// <summary>Configured prefixes as the failure formatter renders them: deduplicated and ordinal-sorted.</summary>
     public static IReadOnlyList<string> ConfiguredPrefixes { get; } =
     [AuthorizedPrefix, SecondAuthorizedPrefix];
@@ -242,6 +250,53 @@ internal static class NamespaceAuthorizationProblemDetailsScenario
         );
 
         response.StatusCode.Should().Be(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
+    }
+
+    /// <summary>
+    /// A denied proposed namespace is reported even when the request's name is too wide for its SQL Server
+    /// column: SQL Server refuses that value before its command runs, so the namespace check must run first.
+    /// </summary>
+    public static async Task It_returns_proposed_namespace_mismatch_problem_details_for_a_name_wider_than_its_sql_server_column(
+        ApiIntegrationHarness harness
+    )
+    {
+        await SeedReferenceDataAsync(harness);
+
+        using var response = await PostJsonAsync(
+            harness,
+            NamespaceResourcesEndpoint,
+            CreateNamespaceResourceBody(113, UnauthorizedNamespace, WiderThanSqlServerNameColumn)
+        );
+
+        await AssertProposedNamespaceMismatchAsync(response);
+    }
+
+    /// <summary>
+    /// Once the proposed namespace authorizes, SQL Server refuses the name that is too wide for its column, and
+    /// nothing is stored.
+    /// </summary>
+    public static async Task It_refuses_an_authorized_post_whose_name_is_wider_than_its_sql_server_column(
+        ApiIntegrationHarness harness
+    )
+    {
+        await SeedReferenceDataAsync(harness);
+
+        using var response = await PostJsonAsync(
+            harness,
+            NamespaceResourcesEndpoint,
+            CreateNamespaceResourceBody(114, AuthorizedPrefix + "assessments", WiderThanSqlServerNameColumn)
+        );
+
+        response
+            .StatusCode.Should()
+            .Be(HttpStatusCode.InternalServerError, await response.Content.ReadAsStringAsync());
+
+        using var queryResponse = await harness.HttpClient.GetAsync(
+            $"{NamespaceResourcesEndpoint}?authorizationNamespaceId=114"
+        );
+        var queryBody = await queryResponse.Content.ReadAsStringAsync();
+        queryResponse.StatusCode.Should().Be(HttpStatusCode.OK, queryBody);
+        JsonNode.Parse(queryBody)!.AsArray().Should().BeEmpty();
     }
 
     /// <summary>
@@ -503,13 +558,14 @@ internal static class NamespaceAuthorizationProblemDetailsScenario
 
     private static JsonObject CreateNamespaceResourceBody(
         int authorizationNamespaceId,
-        string? storedNamespace
+        string? storedNamespace,
+        string? name = null
     )
     {
         JsonObject body = new()
         {
             ["authorizationNamespaceId"] = authorizationNamespaceId,
-            ["name"] = $"namespace-problem-details-{authorizationNamespaceId}",
+            ["name"] = name ?? $"namespace-problem-details-{authorizationNamespaceId}",
             ["schoolReference"] = new JsonObject { ["schoolId"] = SchoolId },
             ["classPeriods"] = new JsonArray(),
         };

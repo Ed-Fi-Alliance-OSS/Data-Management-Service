@@ -105,6 +105,18 @@ public sealed class Given_Mssql_NamespaceAuthorizationProblemDetails_For_Create 
         NamespaceAuthorizationProblemDetailsScenario.It_creates_a_resource_with_a_long_matching_post_namespace(
             Harness
         );
+
+    [Test]
+    public Task It_returns_proposed_namespace_mismatch_problem_details_for_a_name_wider_than_its_sql_server_column() =>
+        NamespaceAuthorizationProblemDetailsScenario.It_returns_proposed_namespace_mismatch_problem_details_for_a_name_wider_than_its_sql_server_column(
+            Harness
+        );
+
+    [Test]
+    public Task It_refuses_an_authorized_post_whose_name_is_wider_than_its_sql_server_column() =>
+        NamespaceAuthorizationProblemDetailsScenario.It_refuses_an_authorized_post_whose_name_is_wider_than_its_sql_server_column(
+            Harness
+        );
 }
 
 /// <summary>

@@ -121,7 +121,7 @@ internal static class MssqlParameterDeclarations
     {
         ArgumentNullException.ThrowIfNull(sqlParameter);
 
-        if (sqlParameter.Value is string stringValue && stringValue.Length > maxLength)
+        if (sqlParameter.Value is string stringValue && RefusesString(maxLength, stringValue))
         {
             throw new InvalidOperationException(
                 $"SQL Server string parameter '{parameterName}' carries a value of "
@@ -133,6 +133,14 @@ internal static class MssqlParameterDeclarations
         sqlParameter.SqlDbType = SqlDbType.NVarChar;
         sqlParameter.Size = maxLength is { } length && length <= MaxBoundedNVarCharLength ? length : -1;
     }
+
+    /// <summary>
+    /// Whether <see cref="DeclareString"/> refuses <paramref name="value"/> for a contract of
+    /// <paramref name="maxLength"/>: a string wider than that length in UTF-16 code units, the unit SQL
+    /// Server string columns count. An unbounded contract refuses nothing.
+    /// </summary>
+    public static bool RefusesString(int? maxLength, object? value) =>
+        value is string stringValue && stringValue.Length > maxLength;
 
     private static Action<DbParameter> CreateConfigurator(RelationalScalarType scalarType) =>
         dbParameter =>
