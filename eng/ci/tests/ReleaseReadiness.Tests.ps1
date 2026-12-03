@@ -284,6 +284,25 @@ Describe 'Image rows' {
         $failed[0].Actual | Should -Match ('f' * 64)
     }
 
+    It 'checks the patch and X.Y tags of both images for the pre-release v8.2.0-preview.1' {
+        # The floating tag drops the pre-release suffix: both producers publish X.Y, not X.Y.Z-suffix.
+        $state = Get-FakeReleaseState -IncludeHeld
+        $state.Images.Clear()
+        $digests = [ordered]@{
+            'edfialliance/ed-fi-api:dms-pre-8.2.0-preview.1'                      = 'sha256:' + '3' * 64
+            'edfialliance/ed-fi-api:dms-pre-8.2'                                  = 'sha256:' + '3' * 64
+            'edfialliance/ed-fi-api-configuration-service:cs-pre-8.2.0-preview.1' = 'sha256:' + '4' * 64
+            'edfialliance/ed-fi-api-configuration-service:cs-pre-8.2'             = 'sha256:' + '4' * 64
+        }
+        foreach ($reference in $digests.Keys) { $state.Images[$reference] = $digests[$reference] }
+
+        $seams = New-FakeSeams -State $state
+        $rows = @(Test-ReleaseImage -Image (Get-ReleaseManifest).Images -ReleaseVersion '8.2.0-preview.1' -InspectImage $seams.InspectImage)
+
+        @($rows | ForEach-Object Item) | Should -Be @($digests.Keys)
+        Get-Failed $rows | Should -BeNullOrEmpty
+    }
+
     It 'checks the image named by DmsImage' {
         $state = Get-FakeReleaseState -IncludeHeld
         foreach ($suffix in '8.1.0', '8.1') {
@@ -382,6 +401,38 @@ Describe 'Feed rows' {
         $failed.Count | Should -Be 1
         $failed[0].Category | Should -Be 'Feed'
         $failed[0].Item | Should -Be 'EdFi.Api.Populated.Template.MsSql.5.2.0.Attestation'
+    }
+
+    It 'fails only the row of a package whose version cannot be derived and still checks everything else' {
+        $state = Get-FakeReleaseState -IncludeHeld
+        $seams = New-FakeSeams -State $state
+        $derive = $seams.GetPackageVersion
+        $seams.GetPackageVersion = {
+            param($Package, $ReleaseVersion)
+            if ($Package.Name -ceq 'EdFi.Api.Identity') { throw 'csproj moved on the tag' }
+            & $derive $Package $ReleaseVersion
+        }.GetNewClosure()
+        $rows = @(Invoke-ReleaseReadiness -Tag $script:tag -Commit $script:commit -SourceRoot $TestDrive -Repository $script:repository `
+                -ServiceIndexUrl 'https://feed.example/index.json' -DmsImage 'edfialliance/ed-fi-api' -RepositoryVariables $script:bothVariables @seams)
+
+        $failed = Get-Failed $rows
+        $failed.Count | Should -Be 1
+        $failed[0].Category | Should -Be 'Feed'
+        $failed[0].Item | Should -Be 'EdFi.Api.Identity'
+        $failed[0].Actual | Should -BeLike 'could not be derived: *'
+        $failed[0].Actual | Should -Match 'csproj moved on the tag'
+
+        $packages = @((Get-ReleaseManifest).Packages)
+        $expectedItems = @($packages.Name) + @($packages | Where-Object { $_.AttestationCompanion -ceq 'Required' } | ForEach-Object { "$($_.Name).Attestation" })
+        $feedItems = @($rows | Where-Object Category -eq 'Feed' | ForEach-Object Item)
+        $feedItems | Sort-Object | Should -Be ($expectedItems | Sort-Object)
+        @($feedItems | Where-Object { $_ -ceq 'EdFi.Api.Identity' }).Count | Should -Be 1
+
+        $categories = @($rows | ForEach-Object Category | Select-Object -Unique)
+        $categories | Should -Contain 'Builder'
+        $categories | Should -Contain 'Image'
+        $categories | Should -Contain 'Asset'
+        $categories | Should -Contain 'Feed'
     }
 
     It 'asks the Local view anonymously through Test-PackageInView when no seam is given' {
@@ -624,6 +675,84 @@ Describe 'The default seams' {
             }
             { Get-ImageIndexDigest -Reference 'example/api:dms-pre-8.1.0' } | Should -Throw '*no top-level digest*'
         }
+    }
+}
+
+Describe 'The defaults nothing was passed for' {
+    BeforeAll {
+        # Records what the checks asked for, so a default shows as the literal it resolves to. The
+        # fake state is built from the manifest, so it cannot tell a wrong default from a right one.
+        function Get-DefaultsLookup {
+            param([scriptblock] $Run)
+            $state = Get-FakeReleaseState -IncludeHeld
+            $seams = New-FakeSeams -State $state
+            $images = [System.Collections.Generic.List[string]]::new()
+            $inspect = $seams.InspectImage
+            $seams.InspectImage = { param($Reference) $images.Add($Reference); & $inspect $Reference }.GetNewClosure()
+            $rows = @(& $Run $seams)
+            return @{ Rows = $rows; GitHub = @($state.GitHubCalls); Images = @($images) }
+        }
+
+        function Assert-DefaultsLookup {
+            param($Lookup)
+            Get-Failed $Lookup.Rows | Should -BeNullOrEmpty
+            @($Lookup.GitHub | Where-Object { $_ -notlike '/repos/Ed-Fi-Alliance-OSS/Data-Management-Service/*' }) | Should -BeNullOrEmpty
+            @($Lookup.GitHub).Count | Should -BeGreaterThan 0
+            $Lookup.Images | Should -Contain 'edfialliance/ed-fi-api:dms-pre-8.1.0'
+            $Lookup.Images | Should -Contain 'edfialliance/ed-fi-api:dms-pre-8.1'
+        }
+    }
+
+    It 'checks the default repository, image and feed in Invoke-ReleaseReadiness' {
+        Mock -ModuleName release-readiness Test-PackageInView { $true }
+        $lookup = Get-DefaultsLookup -Run {
+            param($seams)
+            $seams.Remove('TestPackageInView')
+            Invoke-ReleaseReadiness -Tag $script:tag -Commit $script:commit -SourceRoot $TestDrive -RepositoryVariables $script:bothVariables @seams
+        }
+        Assert-DefaultsLookup $lookup
+        # One lookup per package, and one more per attestation companion a template requires.
+        $packages = @((Get-ReleaseManifest).Packages)
+        $lookups = $packages.Count + @($packages | Where-Object { $_.AttestationCompanion -ceq 'Required' }).Count
+        Should -Invoke -ModuleName release-readiness Test-PackageInView -ParameterFilter {
+            $ServiceIndexUrl -ceq 'https://pkgs.dev.azure.com/ed-fi-alliance/Ed-Fi-Alliance-OSS/_packaging/EdFi/nuget/v3/index.json'
+        } -Times $lookups -Exactly
+    }
+
+    It 'checks the default repository, image and feed in Test-ReleaseReadiness.ps1' {
+        $state = Get-FakeReleaseState -IncludeHeld
+        $stateFile = Join-Path $TestDrive "$([guid]::NewGuid()).json"
+        $driver = Join-Path $TestDrive "$([guid]::NewGuid()).ps1"
+        $logFile = Join-Path $TestDrive "$([guid]::NewGuid()).log"
+        ($state | ConvertTo-Json -Depth 10) | Set-Content -LiteralPath $stateFile
+        Set-Content -LiteralPath $driver -Value @"
+`$ErrorActionPreference = 'Stop'
+. '$($script:fakesPath)'
+`$state = Get-Content -LiteralPath '$stateFile' -Raw | ConvertFrom-Json -AsHashtable
+`$state.GitHubCalls = [System.Collections.Generic.List[string]]::new()
+`$state.Feed = [System.Collections.Generic.List[string]]@(`$state.Feed)
+`$seams = New-FakeSeams -State `$state
+`$seams.Remove('TestPackageInView')
+`$inspect = `$seams.InspectImage
+`$seams.InspectImage = { param(`$Reference) Add-Content -LiteralPath '$logFile' -Value "image `$Reference"; & `$inspect `$Reference }.GetNewClosure()
+`$github = `$seams.InvokeGitHubApi
+`$seams.InvokeGitHubApi = { param(`$Path) Add-Content -LiteralPath '$logFile' -Value "github `$Path"; & `$github `$Path }.GetNewClosure()
+# Load the module the script will reuse, and answer the feed's Local view from the fake state.
+Import-Module '$(Join-Path $script:repoRoot 'eng/ci/release-readiness.psm1')'
+& (Get-Module release-readiness) { function script:Test-PackageInView { param(`$ServiceIndexUrl, `$ViewName, `$PackageName, `$Version, `$ApiKey) Add-Content -LiteralPath '$logFile' -Value "feed `$ServiceIndexUrl"; `$true } }
+& '$($script:scriptPath)' -Tag '$($script:tag)' -Commit '$($script:commit)' -SourceRoot '$TestDrive' -RepositoryVariables @{ MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED = 'true'; TEMPLATE_ATTESTATION_SIGNING_ENABLED = 'true' } @seams
+exit `$LASTEXITCODE
+"@
+        $output = & pwsh -NoProfile -File $driver 2>&1 | Out-String
+        $exitCode = $LASTEXITCODE
+        $exitCode | Should -Be 0 -Because $output
+        $log = @(Get-Content -LiteralPath $logFile)
+        $log | Should -Contain 'image edfialliance/ed-fi-api:dms-pre-8.1.0'
+        $log | Should -Contain 'image edfialliance/ed-fi-api:dms-pre-8.1'
+        @($log | Where-Object { $_ -like 'github *' -and $_ -notlike 'github /repos/Ed-Fi-Alliance-OSS/Data-Management-Service/*' }) | Should -BeNullOrEmpty
+        @($log | Where-Object { $_ -like 'github *' }).Count | Should -BeGreaterThan 0
+        @($log | Where-Object { $_ -like 'feed *' } | Select-Object -Unique) |
+            Should -Be @('feed https://pkgs.dev.azure.com/ed-fi-alliance/Ed-Fi-Alliance-OSS/_packaging/EdFi/nuget/v3/index.json')
     }
 }
 
@@ -895,7 +1024,7 @@ jobs:
         $text | Should -Match 'could not be checked out'
     }
 
-    It 'announces readiness through Slack only after a successful run from main in Ed-Fi-Alliance-OSS' {
+    It 'announces readiness through Slack only after a successful run from main or the checked tag in Ed-Fi-Alliance-OSS' {
         $steps = @(Find-Step 'slackapi/slack-github-action')
         $steps.Count | Should -Be 1
         $step = $steps[0]
@@ -909,18 +1038,29 @@ jobs:
         $expression = $expression -replace '^\$\{\{ (.+) \}\}$', '$1'
         # success() and failure() are the step status functions; the evaluator knows neither.
         # A run dispatched from another branch runs that branch's unreviewed tooling, so it may check
-        # but never announce.
+        # but never announce. A run from the tag being checked runs that tag's own reviewed tooling,
+        # so it may announce; a run from any other tag may not.
         foreach ($case in @(
-                @{ Status = 'success'; Owner = 'Ed-Fi-Alliance-OSS'; Ref = 'refs/heads/main'; Posts = $true },
-                @{ Status = 'failure'; Owner = 'Ed-Fi-Alliance-OSS'; Ref = 'refs/heads/main'; Posts = $false },
-                @{ Status = 'cancelled'; Owner = 'Ed-Fi-Alliance-OSS'; Ref = 'refs/heads/main'; Posts = $false },
-                @{ Status = 'success'; Owner = 'someone-else'; Ref = 'refs/heads/main'; Posts = $false },
-                @{ Status = 'success'; Owner = 'Ed-Fi-Alliance-OSS'; Ref = 'refs/heads/feature'; Posts = $false },
-                @{ Status = 'success'; Owner = 'Ed-Fi-Alliance-OSS'; Ref = 'refs/tags/v8.1.0'; Posts = $false })) {
+                @{ Status = 'success'; Owner = 'Ed-Fi-Alliance-OSS'; Ref = 'refs/heads/main'; Type = 'branch'; Name = 'main'; Tag = 'v8.1.0'; Posts = $true },
+                @{ Status = 'failure'; Owner = 'Ed-Fi-Alliance-OSS'; Ref = 'refs/heads/main'; Type = 'branch'; Name = 'main'; Tag = 'v8.1.0'; Posts = $false },
+                @{ Status = 'cancelled'; Owner = 'Ed-Fi-Alliance-OSS'; Ref = 'refs/heads/main'; Type = 'branch'; Name = 'main'; Tag = 'v8.1.0'; Posts = $false },
+                @{ Status = 'success'; Owner = 'someone-else'; Ref = 'refs/heads/main'; Type = 'branch'; Name = 'main'; Tag = 'v8.1.0'; Posts = $false },
+                @{ Status = 'success'; Owner = 'Ed-Fi-Alliance-OSS'; Ref = 'refs/heads/feature'; Type = 'branch'; Name = 'feature'; Tag = 'v8.1.0'; Posts = $false },
+                @{ Status = 'success'; Owner = 'Ed-Fi-Alliance-OSS'; Ref = 'refs/tags/v8.1.0'; Type = 'tag'; Name = 'v8.1.0'; Tag = 'v8.1.0'; Posts = $true },
+                @{ Status = 'failure'; Owner = 'Ed-Fi-Alliance-OSS'; Ref = 'refs/tags/v8.1.0'; Type = 'tag'; Name = 'v8.1.0'; Tag = 'v8.1.0'; Posts = $false },
+                @{ Status = 'success'; Owner = 'someone-else'; Ref = 'refs/tags/v8.1.0'; Type = 'tag'; Name = 'v8.1.0'; Tag = 'v8.1.0'; Posts = $false },
+                @{ Status = 'success'; Owner = 'Ed-Fi-Alliance-OSS'; Ref = 'refs/tags/v8.0.0'; Type = 'tag'; Name = 'v8.0.0'; Tag = 'v8.1.0'; Posts = $false })) {
             $translated = $expression -replace 'success\(\)', ($case.Status -eq 'success' ? 'true' : 'false')
             $translated | Should -Not -Match 'always\(\)|failure\(\)|cancelled\(\)'
-            Test-WorkflowExpression -Expression $translated -Run @{ 'github.repository_owner' = $case.Owner; 'github.ref' = $case.Ref } |
-                Should -Be $case.Posts -Because "status $($case.Status), owner $($case.Owner), ref $($case.Ref)"
+            $run = @{
+                'github.repository_owner' = $case.Owner
+                'github.ref'              = $case.Ref
+                'github.ref_type'         = $case.Type
+                'github.ref_name'         = $case.Name
+                'inputs.tag'              = $case.Tag
+            }
+            Test-WorkflowExpression -Expression $translated -Run $run |
+                Should -Be $case.Posts -Because "status $($case.Status), owner $($case.Owner), ref $($case.Ref), tag $($case.Tag)"
         }
         $expression | Should -Match 'success\(\)'
     }

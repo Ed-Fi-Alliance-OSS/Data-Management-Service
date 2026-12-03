@@ -388,6 +388,13 @@ function Invoke-ReleaseReadiness {
         The full SHA of the commit the release tag points at.
     .PARAMETER SourceRoot
         The root of the tag's source tree, where each package's declared version is read.
+    .PARAMETER Repository
+        The GitHub repository that owns the release. Default: this repository.
+    .PARAMETER ServiceIndexUrl
+        The feed's NuGet v3 service index. Default: the one feed this module reads, held in
+        DefaultServiceIndexUrl.
+    .PARAMETER DmsImage
+        The DMS image repository. Default: the release manifest's.
     .PARAMETER RepositoryVariables
         Repository variable names and values, used to name the hold of a package that is missing.
     .PARAMETER InvokeGitHubApi
@@ -409,7 +416,7 @@ function Invoke-ReleaseReadiness {
         [Parameter(Mandatory)] [string] $SourceRoot,
         [string] $Repository = 'Ed-Fi-Alliance-OSS/Data-Management-Service',
         [string] $ServiceIndexUrl = $script:DefaultServiceIndexUrl,
-        [string] $DmsImage = 'edfialliance/ed-fi-api',
+        [string] $DmsImage,
         [hashtable] $RepositoryVariables = @{},
         [scriptblock] $InvokeGitHubApi,
         [scriptblock] $InspectImage,
@@ -442,7 +449,10 @@ function Invoke-ReleaseReadiness {
         }
     }
 
-    $manifest = Get-ReleaseManifest -DmsImageRepository $DmsImage
+    # The manifest owns the DMS image default.
+    $manifestArguments = @{}
+    if ($PSBoundParameters.ContainsKey('DmsImage')) { $manifestArguments.DmsImageRepository = $DmsImage }
+    $manifest = Get-ReleaseManifest @manifestArguments
     Test-ReleaseManifestSource -SourceRoot $SourceRoot
 
     Test-ReleaseBuilder -Builder $manifest.Builders -ReleaseVersion $releaseVersion -Commit $Commit -Repository $Repository -InvokeGitHubApi $InvokeGitHubApi

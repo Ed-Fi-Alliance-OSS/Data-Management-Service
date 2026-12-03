@@ -38,11 +38,11 @@
     .PARAMETER SourceRoot
         The root of the source tree at the tag.
     .PARAMETER Repository
-        The GitHub repository that owns the release.
+        The GitHub repository that owns the release. Default: Invoke-ReleaseReadiness's.
     .PARAMETER ServiceIndexUrl
-        The feed's NuGet v3 service index. The feed is read anonymously.
+        The feed's NuGet v3 service index. The feed is read anonymously. Default: Invoke-ReleaseReadiness's.
     .PARAMETER DmsImage
-        The DMS image repository.
+        The DMS image repository. Default: the release manifest's.
     .PARAMETER RepositoryVariables
         Repository variable names and values. A package whose publication hold lists a variable
         that is not 'true' here, in any case, is held, and its failed rows say so.
@@ -71,13 +71,13 @@ param(
     $SourceRoot,
 
     [string]
-    $Repository = 'Ed-Fi-Alliance-OSS/Data-Management-Service',
+    $Repository,
 
     [string]
-    $ServiceIndexUrl = 'https://pkgs.dev.azure.com/ed-fi-alliance/Ed-Fi-Alliance-OSS/_packaging/EdFi/nuget/v3/index.json',
+    $ServiceIndexUrl,
 
     [string]
-    $DmsImage = 'edfialliance/ed-fi-api',
+    $DmsImage,
 
     [hashtable]
     $RepositoryVariables = @{},
@@ -104,14 +104,15 @@ Import-Module (Join-Path $PSScriptRoot 'release-readiness.psm1')
 
 Assert-ReleaseRef -ReleaseRef $Tag -Prefix v
 
-# Only the seams the caller supplied are passed, so each default stays the real call.
-$seams = @{}
-foreach ($name in 'InvokeGitHubApi', 'InspectImage', 'TestPackageInView', 'GetPackageVersion') {
-    if ($PSBoundParameters.ContainsKey($name)) { $seams[$name] = $PSBoundParameters[$name] }
+# Only the settings and seams the caller supplied are passed, so each default stays where it is
+# defined: the repository and feed in release-readiness.psm1, the image in release-manifest.psm1,
+# and each seam's real call.
+$optional = @{}
+foreach ($name in 'Repository', 'ServiceIndexUrl', 'DmsImage', 'InvokeGitHubApi', 'InspectImage', 'TestPackageInView', 'GetPackageVersion') {
+    if ($PSBoundParameters.ContainsKey($name)) { $optional[$name] = $PSBoundParameters[$name] }
 }
 
-$rows = @(Invoke-ReleaseReadiness -Tag $Tag -Commit $Commit -SourceRoot $SourceRoot -Repository $Repository `
-        -ServiceIndexUrl $ServiceIndexUrl -DmsImage $DmsImage -RepositoryVariables $RepositoryVariables @seams)
+$rows = @(Invoke-ReleaseReadiness -Tag $Tag -Commit $Commit -SourceRoot $SourceRoot -RepositoryVariables $RepositoryVariables @optional)
 
 # One line per row, opening with its verdict, so no value from an API ever starts a line of the log.
 foreach ($row in $rows) {
