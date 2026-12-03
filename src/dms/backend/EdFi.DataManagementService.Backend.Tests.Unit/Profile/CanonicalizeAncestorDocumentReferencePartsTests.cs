@@ -197,7 +197,7 @@ public class Given_CanonicalizeAncestorDocumentReferenceParts_for_same_natural_k
             ancestorRequestOrdinalPath: default,
             hasRequestOrdinalPath: false,
             rawIdentity: _identity,
-            ancestorVisibleStoredRows: [],
+            storedRowPositions: VisibleStoredRowPositions.Empty,
             rawTargetParentAddress: _grandparentA
         );
 
@@ -226,7 +226,7 @@ public class Given_CanonicalizeAncestorDocumentReferenceParts_for_same_natural_k
             ancestorRequestOrdinalPath: default,
             hasRequestOrdinalPath: false,
             rawIdentity: _identity,
-            ancestorVisibleStoredRows: [],
+            storedRowPositions: VisibleStoredRowPositions.Empty,
             rawTargetParentAddress: _grandparentB
         );
 
@@ -257,7 +257,7 @@ public class Given_CanonicalizeAncestorDocumentReferenceParts_for_same_natural_k
                 ancestorRequestOrdinalPath: default,
                 hasRequestOrdinalPath: false,
                 rawIdentity: _identity,
-                ancestorVisibleStoredRows: [],
+                storedRowPositions: VisibleStoredRowPositions.Empty,
                 rawTargetParentAddress: unknownPartition
             );
 
@@ -310,7 +310,9 @@ public abstract class CanonicalizeAncestorDocumentReferencePartsForSharedNatural
             ancestorRequestOrdinalPath: default,
             hasRequestOrdinalPath: false,
             rawIdentity: identity,
-            ancestorVisibleStoredRows: [.. visibleStoredCodes.Select(SharedReferenceSiblings.StoredRow)],
+            storedRowPositions: new VisibleStoredRowPositions([
+                .. visibleStoredCodes.Select(SharedReferenceSiblings.StoredRow),
+            ]),
             rawTargetParentAddress: _rootAddress
         );
     }

@@ -146,14 +146,19 @@ internal sealed class ProfileCollectionWalker
             _request,
             _currentCollectionRowsByTableAndParentIdentity
         );
-        var storedRowsByJsonScope = BuildStoredRowsByJsonScope(_request);
+        // Positions of the raw visible stored rows within their parent partitions, for the
+        // count-equal positional fallback of ancestor canonicalization.
+        var storedRowPositions = new VisibleStoredRowPositions(
+            _request.ProfileAppliedContext?.VisibleStoredCollectionRows
+                ?? ImmutableArray<VisibleStoredCollectionRow>.Empty
+        );
 
         _visibleStoredRowsByChildScopeAndParent = BuildVisibleStoredRowsIndex(
             _request,
             tablePlanByJsonScope,
             currentRowsByJsonScope,
             _currentRowsByJsonScopeAndParent,
-            storedRowsByJsonScope,
+            storedRowPositions,
             _resolvedReferenceLookups
         );
         _visibleRequestItemsByChildScopeAndParent = BuildVisibleRequestItemsIndex(
@@ -161,7 +166,7 @@ internal sealed class ProfileCollectionWalker
             tablePlanByJsonScope,
             currentRowsByJsonScope,
             _currentRowsByJsonScopeAndParent,
-            storedRowsByJsonScope,
+            storedRowPositions,
             _resolvedReferenceLookups
         );
         CollectionAlignedScopeRequest = BuildCollectionAlignedScopeRequest(
@@ -169,7 +174,7 @@ internal sealed class ProfileCollectionWalker
             tablePlanByJsonScope,
             currentRowsByJsonScope,
             _currentRowsByJsonScopeAndParent,
-            storedRowsByJsonScope,
+            storedRowPositions,
             _resolvedReferenceLookups,
             CreateStoredScopeAddressCanonicalizer(tablePlanByJsonScope)
         );
@@ -2691,41 +2696,6 @@ internal sealed class ProfileCollectionWalker
     }
 
     private static IReadOnlyDictionary<
-        string,
-        ImmutableArray<VisibleStoredCollectionRow>
-    > BuildStoredRowsByJsonScope(RelationalWriteProfileMergeRequest request)
-    {
-        var storedRows =
-            request.ProfileAppliedContext?.VisibleStoredCollectionRows
-            ?? ImmutableArray<VisibleStoredCollectionRow>.Empty;
-
-        if (storedRows.IsDefaultOrEmpty)
-        {
-            return new Dictionary<string, ImmutableArray<VisibleStoredCollectionRow>>(StringComparer.Ordinal);
-        }
-
-        var grouped = new Dictionary<string, List<VisibleStoredCollectionRow>>(StringComparer.Ordinal);
-        foreach (var row in storedRows)
-        {
-            if (!grouped.TryGetValue(row.Address.JsonScope, out var bucket))
-            {
-                bucket = [];
-                grouped[row.Address.JsonScope] = bucket;
-            }
-            bucket.Add(row);
-        }
-
-        var result = new Dictionary<string, ImmutableArray<VisibleStoredCollectionRow>>(
-            StringComparer.Ordinal
-        );
-        foreach (var (scope, bucket) in grouped)
-        {
-            result[scope] = [.. bucket];
-        }
-        return result;
-    }
-
-    private static IReadOnlyDictionary<
         (string ChildJsonScope, ScopeInstanceAddress ParentAddress),
         ImmutableArray<VisibleStoredCollectionRow>
     > BuildVisibleStoredRowsIndex(
@@ -2736,7 +2706,7 @@ internal sealed class ProfileCollectionWalker
             (string JsonScope, ScopeInstanceAddress ParentAddress),
             ImmutableArray<CurrentCollectionRowSnapshot>
         > currentRowsByJsonScopeAndParent,
-        IReadOnlyDictionary<string, ImmutableArray<VisibleStoredCollectionRow>> storedRowsByJsonScope,
+        VisibleStoredRowPositions storedRowPositions,
         FlatteningResolvedReferenceLookupSet resolvedReferenceLookups
     )
     {
@@ -2775,7 +2745,7 @@ internal sealed class ProfileCollectionWalker
                 tablePlanByJsonScope,
                 currentRowsByJsonScope,
                 currentRowsByJsonScopeAndParent,
-                storedRowsByJsonScope,
+                storedRowPositions,
                 resolvedReferenceLookups,
                 request.WritePlan
             );
@@ -2931,7 +2901,7 @@ internal sealed class ProfileCollectionWalker
             (string JsonScope, ScopeInstanceAddress ParentAddress),
             ImmutableArray<CurrentCollectionRowSnapshot>
         > currentRowsByJsonScopeAndParent,
-        IReadOnlyDictionary<string, ImmutableArray<VisibleStoredCollectionRow>> storedRowsByJsonScope,
+        VisibleStoredRowPositions storedRowPositions,
         FlatteningResolvedReferenceLookupSet resolvedReferenceLookups
     )
     {
@@ -2955,7 +2925,7 @@ internal sealed class ProfileCollectionWalker
                     tablePlanByJsonScope,
                     currentRowsByJsonScope,
                     currentRowsByJsonScopeAndParent,
-                    storedRowsByJsonScope,
+                    storedRowPositions,
                     resolvedReferenceLookups,
                     request.WritePlan
                 );
@@ -3017,7 +2987,7 @@ internal sealed class ProfileCollectionWalker
             (string JsonScope, ScopeInstanceAddress ParentAddress),
             ImmutableArray<CurrentCollectionRowSnapshot>
         > currentRowsByJsonScopeAndParent,
-        IReadOnlyDictionary<string, ImmutableArray<VisibleStoredCollectionRow>> storedRowsByJsonScope,
+        VisibleStoredRowPositions storedRowPositions,
         FlatteningResolvedReferenceLookupSet resolvedReferenceLookups,
         Func<ScopeInstanceAddress, ScopeInstanceAddress> canonicalizeStoredAddress
     )
@@ -3049,7 +3019,7 @@ internal sealed class ProfileCollectionWalker
                 tablePlanByJsonScope,
                 currentRowsByJsonScope,
                 currentRowsByJsonScopeAndParent,
-                storedRowsByJsonScope,
+                storedRowPositions,
                 resolvedReferenceLookups,
                 request.WritePlan
             );
@@ -3073,7 +3043,7 @@ internal sealed class ProfileCollectionWalker
                     tablePlanByJsonScope,
                     currentRowsByJsonScope,
                     currentRowsByJsonScopeAndParent,
-                    storedRowsByJsonScope,
+                    storedRowPositions,
                     resolvedReferenceLookups,
                     request.WritePlan
                 )

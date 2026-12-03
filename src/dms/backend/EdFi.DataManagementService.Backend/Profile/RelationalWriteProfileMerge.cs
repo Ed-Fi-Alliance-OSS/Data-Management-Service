@@ -2782,7 +2782,7 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
             (string JsonScope, ScopeInstanceAddress ParentAddress),
             ImmutableArray<CurrentCollectionRowSnapshot>
         > currentRowsByJsonScopeAndParent,
-        IReadOnlyDictionary<string, ImmutableArray<VisibleStoredCollectionRow>> storedRowsByJsonScope,
+        VisibleStoredRowPositions storedRowPositions,
         FlatteningResolvedReferenceLookupSet resolvedReferenceLookups,
         ResourceWritePlan resourceWritePlan
     )
@@ -2792,7 +2792,7 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
             tablePlanByJsonScope,
             currentRowsByJsonScope,
             currentRowsByJsonScopeAndParent,
-            storedRowsByJsonScope,
+            storedRowPositions,
             resolvedReferenceLookups,
             resourceWritePlan,
             requestOrdinalPath: default,
@@ -2831,7 +2831,7 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
             (string JsonScope, ScopeInstanceAddress ParentAddress),
             ImmutableArray<CurrentCollectionRowSnapshot>
         > currentRowsByJsonScopeAndParent,
-        IReadOnlyDictionary<string, ImmutableArray<VisibleStoredCollectionRow>> storedRowsByJsonScope,
+        VisibleStoredRowPositions storedRowPositions,
         FlatteningResolvedReferenceLookupSet resolvedReferenceLookups,
         ResourceWritePlan resourceWritePlan
     )
@@ -2850,7 +2850,7 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
             tablePlanByJsonScope,
             currentRowsByJsonScope,
             currentRowsByJsonScopeAndParent,
-            storedRowsByJsonScope,
+            storedRowPositions,
             resolvedReferenceLookups,
             resourceWritePlan,
             requestOrdinalPath: parsed.OrdinalPath,
@@ -2866,7 +2866,7 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
             (string JsonScope, ScopeInstanceAddress ParentAddress),
             ImmutableArray<CurrentCollectionRowSnapshot>
         > currentRowsByJsonScopeAndParent,
-        IReadOnlyDictionary<string, ImmutableArray<VisibleStoredCollectionRow>> storedRowsByJsonScope,
+        VisibleStoredRowPositions storedRowPositions,
         FlatteningResolvedReferenceLookupSet resolvedReferenceLookups,
         ResourceWritePlan resourceWritePlan,
         ReadOnlySpan<int> requestOrdinalPath,
@@ -2905,16 +2905,12 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
                 ? ImmutableArray<CurrentCollectionRowSnapshot>.Empty
                 : ancestorCurrentRows;
 
-            storedRowsByJsonScope.TryGetValue(ancestor.JsonScope, out var ancestorStoredRows);
-            var ancestorVisibleStoredRows = ancestorStoredRows.IsDefault
-                ? ImmutableArray<VisibleStoredCollectionRow>.Empty
-                : ancestorStoredRows;
-
             // Build the target parent address pair so per-partition positional fallback can
-            // intersect ancestor stored rows (raw URI form) with the right
-            // partition's current rows (canonical ID form). Raw form is built from the
-            // input chain; canonical form uses the in-progress builder so far, mirroring how
-            // BuildContainingScopeAddress walks ancestors during the walker's recursion.
+            // locate the ancestor among the stored rows under its raw (URI form) parent and
+            // pair it with the right partition's current rows (canonical ID form). Raw form is
+            // built from the input chain; canonical form uses the in-progress builder so far,
+            // mirroring how BuildContainingScopeAddress walks ancestors during the walker's
+            // recursion.
             var rawParentAddress = BuildAncestorTargetParentAddress(
                 address.AncestorCollectionInstances,
                 builder,
@@ -2938,7 +2934,7 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
                     descriptorIndices,
                     resolvedReferenceLookups,
                     ancestorRows,
-                    ancestorVisibleStoredRows,
+                    storedRowPositions,
                     rawParentAddress,
                     canonicalParentAddress,
                     currentRowsByJsonScopeAndParent
@@ -2978,7 +2974,7 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
                     ancestorRequestOrdinalPath,
                     ancestorHasRequestOrdinalPath,
                     rawIdentity: ancestor.SemanticIdentityInOrder,
-                    ancestorVisibleStoredRows: ancestorVisibleStoredRows,
+                    storedRowPositions: storedRowPositions,
                     rawTargetParentAddress: rawParentAddress
                 );
             }
@@ -3046,7 +3042,7 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
         IReadOnlyList<int> descriptorIndices,
         FlatteningResolvedReferenceLookupSet resolvedReferenceLookups,
         ImmutableArray<CurrentCollectionRowSnapshot> currentRows,
-        ImmutableArray<VisibleStoredCollectionRow> ancestorVisibleStoredRows,
+        VisibleStoredRowPositions storedRowPositions,
         ScopeInstanceAddress rawTargetParentAddress,
         ScopeInstanceAddress canonicalTargetParentAddress,
         IReadOnlyDictionary<
@@ -3121,7 +3117,7 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
                 descriptorIndices,
                 idx,
                 currentRows,
-                ancestorVisibleStoredRows,
+                storedRowPositions,
                 rawTargetParentAddress,
                 canonicalTargetParentAddress,
                 ancestorTablePlan.TableModel.JsonScope.Canonical,
@@ -3137,17 +3133,23 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
                 // mistakes unmatched current rows for hidden preserves. The throw fires only
                 // when the cache misses, scalar matching is absent or ambiguous, and
                 // count-equal positional pairing cannot resolve (counts diverge or the URI
-                // is absent from the visible-stored ancestor list).
+                // is absent from the target parent partition's visible stored rows).
+                var ancestorJsonScope = ancestorTablePlan.TableModel.JsonScope.Canonical;
+                currentRowsByJsonScopeAndParent.TryGetValue(
+                    (ancestorJsonScope, canonicalTargetParentAddress),
+                    out var partitionCurrentRows
+                );
                 throw new InvalidOperationException(
                     "Cannot canonicalize descriptor-URI ancestor identity for scope "
-                        + $"'{LogSanitizer.SanitizeInternalValueForLog(ancestorTablePlan.TableModel.JsonScope.Canonical)}': "
+                        + $"'{LogSanitizer.SanitizeInternalValueForLog(ancestorJsonScope)}': "
                         + $"stored URI '{LogSanitizer.SanitizeInternalValueForLog(uri)}' for column "
                         + $"'{LogSanitizer.SanitizeInternalValueForLog(binding.ColumnName.Value)}' on table "
                         + $"'{LogSanitizer.SanitizeInternalValueForLog(ProfileBindingClassificationCore.FormatTable(ancestorTablePlan))}' "
                         + "is absent from the request-cycle resolver cache, scalar-match yielded "
                         + "no unique row, and count-equal positional pairing cannot resolve. "
-                        + $"Ancestor visible-stored rows count: {ancestorVisibleStoredRows.Length}, "
-                        + $"current rows count: {currentRows.Length}."
+                        + "Target parent partition visible-stored rows count: "
+                        + $"{storedRowPositions.PartitionRowCount(ancestorJsonScope, rawTargetParentAddress)}, "
+                        + $"current rows count: {(partitionCurrentRows.IsDefault ? 0 : partitionCurrentRows.Length)}."
                 );
             }
 
@@ -3229,7 +3231,7 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
         ReadOnlySpan<int> ancestorRequestOrdinalPath,
         bool hasRequestOrdinalPath,
         ImmutableArray<SemanticIdentityPart> rawIdentity,
-        ImmutableArray<VisibleStoredCollectionRow> ancestorVisibleStoredRows,
+        VisibleStoredRowPositions storedRowPositions,
         ScopeInstanceAddress rawTargetParentAddress
     )
     {
@@ -3312,8 +3314,9 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
             if (resolvedDocumentId is null)
             {
                 positionalCurrentRow ??= TryPairAncestorWithCurrentRowByPosition(
+                    ancestorJsonScope,
                     rawIdentity,
-                    ancestorVisibleStoredRows,
+                    storedRowPositions,
                     rawTargetParentAddress,
                     partitionCurrentRows
                 );
@@ -3426,58 +3429,35 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
 
     /// <summary>
     /// Count-equal positional pairing for ancestor canonicalization within one parent
-    /// partition, shared by the descriptor and document-reference passes. Filters
-    /// <paramref name="ancestorVisibleStoredRows"/> to those under
+    /// partition, shared by the descriptor and document-reference passes. Looks up the
+    /// visible stored row of <paramref name="ancestorJsonScope"/> under
     /// <paramref name="rawTargetParentAddress"/> (Core's raw form, matching how stored rows
-    /// carry <c>Address.ParentAddress</c>). When that count equals the partition's current
-    /// row count, so no hidden row is interleaved, returns the current row at the position
-    /// of the stored row whose raw identity equals <paramref name="rawIdentity"/>. Both sides
-    /// are sorted by stored ordinal within the partition (planner invariant
+    /// carry <c>Address.ParentAddress</c>) whose raw identity equals
+    /// <paramref name="rawIdentity"/> in <paramref name="storedRowPositions"/>. When that
+    /// partition's visible stored row count equals its current row count, so no hidden row
+    /// is interleaved, returns the current row at the stored row's position. Both sides are
+    /// sorted by stored ordinal within the partition (planner invariant
     /// <c>ValidateStoredOrdinalOrder</c> on stored, per-parent bucket sorting on current).
     /// <paramref name="rawIdentity"/> must be Core's form, not one a pass has already
     /// rewritten. Returns <c>null</c> when the counts differ or no stored row matches.
     /// </summary>
     private static CurrentCollectionRowSnapshot? TryPairAncestorWithCurrentRowByPosition(
+        string ancestorJsonScope,
         ImmutableArray<SemanticIdentityPart> rawIdentity,
-        ImmutableArray<VisibleStoredCollectionRow> ancestorVisibleStoredRows,
+        VisibleStoredRowPositions storedRowPositions,
         ScopeInstanceAddress rawTargetParentAddress,
         ImmutableArray<CurrentCollectionRowSnapshot> partitionCurrentRows
-    )
-    {
-        if (partitionCurrentRows.IsDefaultOrEmpty || ancestorVisibleStoredRows.IsDefaultOrEmpty)
-        {
-            return null;
-        }
-
-        var partitionStored = ancestorVisibleStoredRows
-            .Where(row =>
-                ScopeInstanceAddressComparer.ScopeInstanceAddressEquals(
-                    row.Address.ParentAddress,
-                    rawTargetParentAddress
-                )
-            )
-            .ToArray();
-
-        if (partitionStored.Length != partitionCurrentRows.Length)
-        {
-            return null;
-        }
-
-        for (var i = 0; i < partitionStored.Length; i++)
-        {
-            if (
-                SemanticIdentityRawValuesMatch(
-                    partitionStored[i].Address.SemanticIdentityInOrder,
-                    rawIdentity
-                )
-            )
-            {
-                return partitionCurrentRows[i];
-            }
-        }
-
-        return null;
-    }
+    ) =>
+        !partitionCurrentRows.IsDefaultOrEmpty
+        && storedRowPositions.TryGetPositionInCountEqualPartition(
+            ancestorJsonScope,
+            rawTargetParentAddress,
+            rawIdentity,
+            partitionCurrentRows.Length,
+            out var position
+        )
+            ? partitionCurrentRows[position]
+            : null;
 
     /// <summary>
     /// Formats <paramref name="identity"/> for fail-closed exception messages. The output is
@@ -3502,8 +3482,8 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
     ///   (e.g., two parents each with a <c>code = "A"</c> row).</item>
     ///   <item>Strategy 2 — count-equal positional within the same partition, through
     ///   <see cref="TryPairAncestorWithCurrentRowByPosition"/>, which the document-reference
-    ///   pass shares. It locates <paramref name="identity"/> among
-    ///   <paramref name="ancestorVisibleStoredRows"/> under
+    ///   pass shares. It locates <paramref name="identity"/> in
+    ///   <paramref name="storedRowPositions"/> under
     ///   <paramref name="rawTargetParentAddress"/> by raw-value match; this pass copies the
     ///   descriptor id from the same-position current row.</item>
     /// </list>
@@ -3521,7 +3501,7 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
         IReadOnlyList<int> descriptorIndices,
         int descriptorIdx,
         ImmutableArray<CurrentCollectionRowSnapshot> currentRows,
-        ImmutableArray<VisibleStoredCollectionRow> ancestorVisibleStoredRows,
+        VisibleStoredRowPositions storedRowPositions,
         ScopeInstanceAddress rawTargetParentAddress,
         ScopeInstanceAddress canonicalTargetParentAddress,
         string ancestorJsonScope,
@@ -3573,8 +3553,9 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
         // Strategy 2: count-equal positional pairing within the same partition. identity is
         // still Core's raw form here, because the caller rewrites parts into a separate builder.
         var positionalRow = TryPairAncestorWithCurrentRowByPosition(
+            ancestorJsonScope,
             identity,
-            ancestorVisibleStoredRows,
+            storedRowPositions,
             rawTargetParentAddress,
             partitionCurrent
         );
@@ -3641,44 +3622,6 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
             parentAncestors.Add(Pick(k));
         }
         return new ScopeInstanceAddress(parentJsonScope, parentAncestors.MoveToImmutable());
-    }
-
-    /// <summary>
-    /// Structural equality on <see cref="SemanticIdentityPart"/> sequences using the
-    /// serialized JSON form of <see cref="SemanticIdentityPart.Value"/>. Required because
-    /// <see cref="JsonNode"/> uses reference equality, so record-default <c>Equals</c> on
-    /// <c>SemanticIdentityPart</c> rejects two stored URIs that came from different
-    /// <c>JsonValue</c> instances even when their content is identical.
-    /// </summary>
-    private static bool SemanticIdentityRawValuesMatch(
-        ImmutableArray<SemanticIdentityPart> left,
-        ImmutableArray<SemanticIdentityPart> right
-    )
-    {
-        if (left.Length != right.Length)
-        {
-            return false;
-        }
-
-        for (var i = 0; i < left.Length; i++)
-        {
-            if (left[i].IsPresent != right[i].IsPresent)
-            {
-                return false;
-            }
-            if (!string.Equals(left[i].RelativePath, right[i].RelativePath, StringComparison.Ordinal))
-            {
-                return false;
-            }
-            var leftJson = left[i].Value?.ToJsonString();
-            var rightJson = right[i].Value?.ToJsonString();
-            if (!string.Equals(leftJson, rightJson, StringComparison.Ordinal))
-            {
-                return false;
-            }
-        }
-
-        return true;
     }
 
     /// <summary>
