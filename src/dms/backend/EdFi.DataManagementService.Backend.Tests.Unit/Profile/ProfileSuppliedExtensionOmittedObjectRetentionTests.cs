@@ -1092,28 +1092,93 @@ public abstract class ProfileSuppliedExtensionOmittedObjectRetentionTests
     }
 
     /// <summary>
-    /// The profile hides period.code, which is not stored, while code, which shares its canonical
-    /// column, is. period holds nothing else the profile hides. The request sends the code and
-    /// omits period.
+    /// The profile hides period.code, which is optional here, so a stored period can lack it.
+    /// code, which shares its canonical column, is stored as 7, and period holds nothing else the
+    /// profile hides. The request sends the code 7 and omits period. Each alias has a synthetic
+    /// presence column, so period.code's stored alias and its presence are set or absent together.
+    /// </summary>
+    public abstract class Given_A_Supplied_Extension_That_Omits_A_Period_With_A_Hidden_Code
+        : ProfileSuppliedExtensionOmittedObjectRetentionTests
+    {
+        private static readonly string[] _requiredMembersWithOptionalPeriodCode =
+        [
+            .. RequiredExtensionMembers.Where(path => path != "period.code"),
+        ];
+
+        private protected static ExtensionInput HiddenCodeExtension(bool hiddenCodeIsStored) =>
+            new(
+                "A1",
+                101L,
+                [
+                    "Blue",
+                    null,
+                    null,
+                    "2020-01-01",
+                    "R1",
+                    null,
+                    7,
+                    true,
+                    hiddenCodeIsStored ? true : null,
+                    7,
+                    hiddenCodeIsStored ? 7 : null,
+                ],
+                ["hiddenScalar", "period.note", "period.code"],
+                ["I1", "I2"],
+                [],
+                new JsonObject { ["favoriteColor"] = "Green", ["code"] = 7 }
+            );
+
+        private protected void Run(Owner owner, ExtensionInput extension) =>
+            Synthesize(owner, periodHasOwnScope: false, [extension], _requiredMembersWithOptionalPeriodCode);
+    }
+
+    /// <summary>
+    /// The stored hidden period.code keeps period.
+    /// </summary>
+    [TestFixture(Owner.Root)]
+    [TestFixture(Owner.Address)]
+    public class Given_A_Supplied_Extension_That_Omits_A_Period_Whose_Hidden_Code_Is_Stored(Owner owner)
+        : Given_A_Supplied_Extension_That_Omits_A_Period_With_A_Hidden_Code
+    {
+        private readonly ExtensionInput _extension = HiddenCodeExtension(hiddenCodeIsStored: true);
+
+        [SetUp]
+        public void Setup() => Run(owner, _extension);
+
+        [Test]
+        public void It_keeps_the_stored_values_the_period_requires()
+        {
+            MergedMembers(_extension)[BeginDate].Should().Be("2020-01-01");
+            AssertChildRowsAreKeptAsStored(Items, _extension, storedRowCount: 2);
+        }
+
+        [Test]
+        public void It_clears_the_optional_room() => MergedMembers(_extension)[Room].Should().BeNull();
+
+        [Test]
+        public void It_keeps_both_key_unified_members_present()
+        {
+            var members = MergedMembers(_extension);
+            members[Canonical].Should().Be(7);
+            members[CodePresence].Should().Be(true);
+            members[PeriodCodePresence].Should().Be(true);
+        }
+    }
+
+    /// <summary>
+    /// period.code is not stored. The canonical column holds the value of the visible code, which
+    /// the request sends again, so it does not show that period.code is stored, and nothing keeps
+    /// period.
     /// </summary>
     [TestFixture(Owner.Root)]
     [TestFixture(Owner.Address)]
     public class Given_A_Supplied_Extension_That_Omits_A_Period_Whose_Hidden_Code_Is_Not_Stored(Owner owner)
-        : ProfileSuppliedExtensionOmittedObjectRetentionTests
+        : Given_A_Supplied_Extension_That_Omits_A_Period_With_A_Hidden_Code
     {
-        private readonly ExtensionInput _extension = new(
-            "A1",
-            101L,
-            ["Blue", null, null, "2020-01-01", "R1", null, 7, true, null, 7, null],
-            ["hiddenScalar", "period.note", "period.code"],
-            ["I1", "I2"],
-            [],
-            new JsonObject { ["favoriteColor"] = "Green", ["code"] = 7 }
-        );
+        private readonly ExtensionInput _extension = HiddenCodeExtension(hiddenCodeIsStored: false);
 
         [SetUp]
-        public void Setup() =>
-            Synthesize(owner, periodHasOwnScope: false, [_extension], RequiredExtensionMembers);
+        public void Setup() => Run(owner, _extension);
 
         [Test]
         public void It_removes_the_period_in_full()
