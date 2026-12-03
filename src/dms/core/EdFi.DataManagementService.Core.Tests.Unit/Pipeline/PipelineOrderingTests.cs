@@ -22,6 +22,7 @@ using EdFi.DataManagementService.Core.ResourceLoadOrder;
 using EdFi.DataManagementService.Core.Security;
 using EdFi.DataManagementService.Core.Telemetry;
 using EdFi.DataManagementService.Core.Tests.Unit.Middleware;
+using EdFi.DataManagementService.Core.Tests.Unit.Profile;
 using EdFi.DataManagementService.Core.Tests.Unit.TestSupport;
 using EdFi.DataManagementService.Core.Validation;
 using EdFi.DataManagementService.CustomValidation;
@@ -2131,6 +2132,123 @@ public class PipelineOrderingTests
                 )
                 .Should()
                 .BeEquivalentTo(IdentityJsonBodyPipeline, "CreateUpsertPipeline", "CreateUpdatePipeline");
+        }
+    }
+
+    [TestFixture("addresses", "addressTypeDescriptor")]
+    [TestFixture("ADDRESSES", "AddressTypeDescriptor")]
+    public class Given_A_Writable_Profile_With_An_Address_Filter(
+        string addresses,
+        string addressTypeDescriptor
+    ) : PipelineOrderingTests
+    {
+        [Test]
+        public async Task It_keeps_the_physical_address_in_the_backend_writable_body(
+            [Values("POST", "PUT")] string method
+        )
+        {
+            var request = await ApplyProfile(method, "Physical");
+
+            request.FrontendResponse.Should().Be(No.FrontendResponse);
+            request.BackendProfileWriteContext.Should().NotBeNull();
+            var writableBody = request.BackendProfileWriteContext!.Request.WritableRequestBody;
+            JsonNode
+                .DeepEquals(
+                    writableBody,
+                    JsonNode.Parse(
+                        """{"addresses":[{"addressTypeDescriptor":"uri://ed-fi.org/AddressType#Physical","city":"Austin"}]}"""
+                    )
+                )
+                .Should()
+                .BeTrue(writableBody.ToJsonString());
+        }
+
+        [Test]
+        public async Task It_reports_the_mailing_address_at_the_canonical_item_path(
+            [Values("POST", "PUT")] string method
+        )
+        {
+            var request = await ApplyProfile(method, "Mailing");
+
+            request.BackendProfileWriteContext.Should().BeNull();
+            request.FrontendResponse.StatusCode.Should().Be(400);
+            var problem = request.FrontendResponse.Body!;
+            problem["type"]!
+                .GetValue<string>()
+                .Should()
+                .Be("urn:ed-fi:api:bad-request:data-validation-failed");
+            var errors = problem["validationErrors"]!.AsObject();
+            errors.Select(entry => entry.Key).Should().Equal("$.addresses[0]");
+            errors["$.addresses[0]"]!
+                .AsArray()
+                .Select(message => message!.GetValue<string>())
+                .Should()
+                .Equal("Submitted collection item failed the writable profile value filter.");
+        }
+
+        private async Task<RequestInfo> ApplyProfile(string method, string addressType)
+        {
+            var schema = new ApiSchemaBuilder()
+                .WithStartProject()
+                .WithStartResource("Contact")
+                .WithJsonSchemaForInsert(
+                    Json.Schema.JsonSchema.FromText(
+                        """
+                        {
+                            "properties": {
+                                "addresses": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "addressTypeDescriptor": { "type": "string" },
+                                            "city": { "type": "string" }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        """
+                    )
+                )
+                .WithEndResource()
+                .WithEndProject();
+            var provider = new EffectiveApiSchemaProvider(
+                NullLogger<EffectiveApiSchemaProvider>.Instance,
+                A.Fake<ICompiledSchemaCache>()
+            );
+            provider.Initialize(schema.AsApiSchemaNodes());
+            var request = ExtractDocumentInfoMiddlewareTests.CreateRequestInfo(
+                TestHelper.BuildResourceSchema(provider.Documents, "contacts"),
+                Enum.Parse<RequestMethod>(method),
+                $$"""
+                { "{{addresses}}": [{ "{{addressTypeDescriptor}}": "uri://ed-fi.org/AddressType#{{addressType}}", "city": "Austin" }] }
+                """,
+                "/ed-fi/contacts"
+            );
+            request.ProjectSchema = provider.Documents.GetCoreProjectSchema();
+            request.ProfileContext = new(
+                "PhysicalAddresses",
+                ProfileContentType.Write,
+                new ResourceProfile(
+                    "Contact",
+                    null,
+                    null,
+                    ProfileTestFixtures.BuildAddressesIncludeAllWithPhysicalFilter()
+                ),
+                WasExplicitlySpecified: true
+            );
+
+            var service = BuildRoutedResourceApiService(effectiveApiSchemaProvider: provider);
+            string factory =
+                request.Method == RequestMethod.POST ? "CreateUpsertPipeline" : "CreateUpdatePipeline";
+            var pipeline = new PipelineProvider(
+                GetSteps(service, factory)
+                    .Where(step => step is NormalizeWriteBodyMiddleware or ProfileWritePipelineMiddleware)
+                    .ToList()
+            );
+            await pipeline.Run(request);
+            return request;
         }
     }
 
