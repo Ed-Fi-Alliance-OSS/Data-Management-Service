@@ -146,6 +146,11 @@ public class Given_The_Parity_Scenario_Catalog
         "Api/ExcludeOnlyListedMembersProfile/ExcludedCollectionItemKey",
         "Api/ExcludeOnlyListedMembersProfile/IncludeOnlyKeyReferenceAsObject",
         "Api/ExcludeOnlyListedMembersProfile/MalformedExtensionWrapper",
+        "Api/AlignedExtensionUnderDescriptorKeyedItemProfile/Resent",
+        "Api/AlignedExtensionUnderDescriptorKeyedItemProfile/OmittedVisible",
+        "Api/AlignedExtensionUnderDescriptorKeyedItemProfile/OmittedWithHiddenCollection",
+        "Api/AlignedExtensionUnderDescriptorKeyedItemProfile/AddedItem",
+        "Api/AlignedExtensionUnderDescriptorKeyedItemProfile/OmittedSiblingItem",
     ];
 
     private static readonly string[] ExpectedProfileIds =
