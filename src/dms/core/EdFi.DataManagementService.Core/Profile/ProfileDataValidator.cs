@@ -20,6 +20,9 @@ namespace EdFi.DataManagementService.Core.Profile;
 /// </summary>
 internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IProfileDataValidator
 {
+    /// <summary>The structural member that holds a resource's extension namespaces.</summary>
+    private const string ExtensionWrapperName = "_ext";
+
     /// <summary>
     /// Encapsulates common validation parameters to reduce method parameter counts and improve maintainability.
     /// </summary>
@@ -112,8 +115,9 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
     ///   loaded through <see cref="ProfileMemberKindCanonicalizer" /> first, which moves each such
     ///   rule to the kind of the member it names, so this guards only definitions not canonicalized.
     ///   The catalog validates the form that keeps a displaced rule after the rule that wins,
-    ///   and checks server-generated names on the parsed profile with
-    ///   <see cref="CollectServerGeneratedNameFailures(ProfileDefinition)" />
+    ///   and checks invalid rule names (server-generated names and <c>_ext</c> wrapper selectors)
+    ///   on the parsed profile with
+    ///   <see cref="CollectInvalidRuleNameFailures(ProfileDefinition)" />
     /// - Empty profiles are valid
     /// - Multiple resources are validated independently
     /// - Both ReadContentType and WriteContentType are validated
@@ -386,12 +390,41 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
     }
 
     /// <summary>
-    /// Returns a server-generated-field failure for every explicit rule name in
-    /// <paramref name="profileDefinition"/> that is server-generated, without consulting the schema.
-    /// Run it on the profile as parsed: <see cref="ProfileMemberKindCanonicalizer"/> drops the child
-    /// rules of a rule that names a scalar, so <see cref="Validate"/> does not see their names.
+    /// The <c>_ext</c> member is the structural wrapper of a resource's extensions, not a member a
+    /// Property, Object or Collection rule can select: reads project it through Extension rules,
+    /// while writes would treat a rule naming it as an ordinary member, so the two would disagree.
+    /// Returns an Error for such a rule, otherwise null. The message does not name the rule's kind,
+    /// so the rule as parsed and as moved to the member's kind by
+    /// <see cref="ProfileMemberKindCanonicalizer"/> report the same failure.
     /// </summary>
-    internal static IReadOnlyList<ValidationFailure> CollectServerGeneratedNameFailures(
+    private static ValidationFailure? CheckExtensionWrapperSelector(
+        string memberName,
+        ValidationContext context
+    )
+    {
+        if (memberName != ExtensionWrapperName)
+        {
+            return null;
+        }
+
+        return new ValidationFailure(
+            ValidationSeverity.Error,
+            context.ProfileName,
+            context.ResourceName,
+            $"{context.PathPrefix}{memberName}",
+            $"Member '{memberName}' in {context.ContentTypeName} content type is the extension wrapper "
+                + "and is not profile-addressable. Select an extension namespace with an Extension element instead."
+        );
+    }
+
+    /// <summary>
+    /// Returns a failure for every explicit rule name in <paramref name="profileDefinition"/> that
+    /// is not profile-addressable, without consulting the schema: a server-generated name, or a
+    /// Property, Object or Collection rule naming the <c>_ext</c> wrapper. Run it on the profile as
+    /// parsed: <see cref="ProfileMemberKindCanonicalizer"/> drops the child rules of a rule that
+    /// names a scalar, so <see cref="Validate"/> does not see their names.
+    /// </summary>
+    internal static IReadOnlyList<ValidationFailure> CollectInvalidRuleNameFailures(
         ProfileDefinition profileDefinition
     )
     {
@@ -413,7 +446,7 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
                 }
 
                 failures.AddRange(
-                    CollectServerGeneratedNameFailures(
+                    CollectInvalidRuleNameFailures(
                         contentType,
                         new ValidationContext(
                             profileDefinition.ProfileName,
@@ -433,16 +466,17 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
 
     /// <summary>
     /// Recursive walk over every explicit rule name in a content type, emitting a
-    /// server-generated-field failure for any rule whose name is server-generated.
+    /// server-generated-field failure for any rule whose name is server-generated, and an
+    /// extension-wrapper failure for any Property, Object or Collection rule naming <c>_ext</c>.
     /// Runs ahead of schema/member-selection validation so the rejection contract
     /// applies regardless of <see cref="MemberSelection"/>, and so siblings deeper
     /// in the tree are not silently skipped by an IncludeAll ancestor. When a rule
-    /// name is server-generated the walk does not descend into its children: the
-    /// outer name is already invalid, so reporting failures from its bogus subtree
-    /// would be noise. Only server-gen failures are produced here — schema existence
-    /// and identity-path checks remain on their original code paths.
+    /// name is invalid the walk does not descend into its children: the outer name
+    /// is already invalid, so reporting failures from its bogus subtree would be
+    /// noise. Only invalid-name failures are produced here — schema existence and
+    /// identity-path checks remain on their original code paths.
     /// </summary>
-    private static List<ValidationFailure> CollectServerGeneratedNameFailures(
+    private static List<ValidationFailure> CollectInvalidRuleNameFailures(
         ContentTypeDefinition contentType,
         ValidationContext context
     )
@@ -451,7 +485,7 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
 
         foreach (var property in contentType.Properties)
         {
-            AddIfServerGenerated(property.Name, "Property", context, failures);
+            AddIfInvalidRuleName(property.Name, "Property", isMemberRule: true, context, failures);
         }
         foreach (var obj in contentType.Objects)
         {
@@ -475,7 +509,7 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
         List<ValidationFailure> failures
     )
     {
-        if (AddIfServerGenerated(objectRule.Name, "Object", context, failures))
+        if (AddIfInvalidRuleName(objectRule.Name, "Object", isMemberRule: true, context, failures))
         {
             return;
         }
@@ -483,7 +517,7 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
         var childContext = context.WithPathPrefix($"{context.PathPrefix}{objectRule.Name}.");
         foreach (var property in objectRule.Properties ?? [])
         {
-            AddIfServerGenerated(property.Name, "Property", childContext, failures);
+            AddIfInvalidRuleName(property.Name, "Property", isMemberRule: true, childContext, failures);
         }
         foreach (var nested in objectRule.NestedObjects ?? [])
         {
@@ -505,7 +539,7 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
         List<ValidationFailure> failures
     )
     {
-        if (AddIfServerGenerated(collectionRule.Name, "Collection", context, failures))
+        if (AddIfInvalidRuleName(collectionRule.Name, "Collection", isMemberRule: true, context, failures))
         {
             return;
         }
@@ -513,16 +547,17 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
         var childContext = context.WithPathPrefix($"{context.PathPrefix}{collectionRule.Name}[].");
         if (collectionRule.ItemFilter is not null)
         {
-            AddIfServerGenerated(
+            AddIfInvalidRuleName(
                 collectionRule.ItemFilter.PropertyName,
                 "Collection item filter property",
+                isMemberRule: false,
                 childContext,
                 failures
             );
         }
         foreach (var property in collectionRule.Properties ?? [])
         {
-            AddIfServerGenerated(property.Name, "Property", childContext, failures);
+            AddIfInvalidRuleName(property.Name, "Property", isMemberRule: true, childContext, failures);
         }
         foreach (var nested in collectionRule.NestedObjects ?? [])
         {
@@ -544,7 +579,7 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
         List<ValidationFailure> failures
     )
     {
-        if (AddIfServerGenerated(extensionRule.Name, "Extension", context, failures))
+        if (AddIfInvalidRuleName(extensionRule.Name, "Extension", isMemberRule: false, context, failures))
         {
             return;
         }
@@ -552,7 +587,7 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
         var childContext = context.WithPathPrefix($"{context.PathPrefix}_ext.{extensionRule.Name}.");
         foreach (var property in extensionRule.Properties ?? [])
         {
-            AddIfServerGenerated(property.Name, "Property", childContext, failures);
+            AddIfInvalidRuleName(property.Name, "Property", isMemberRule: true, childContext, failures);
         }
         foreach (var nested in extensionRule.Objects ?? [])
         {
@@ -564,14 +599,25 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
         }
     }
 
-    private static bool AddIfServerGenerated(
+    /// <summary>
+    /// Adds the failure for a rule name that is not profile-addressable: any server-generated name,
+    /// and, for a Property, Object or Collection rule (<paramref name="isMemberRule"/>), the
+    /// <c>_ext</c> wrapper. Extension rules name a namespace inside the wrapper, and item filters
+    /// name a value, so neither is a wrapper selector.
+    /// </summary>
+    private static bool AddIfInvalidRuleName(
         string memberName,
         string memberKindLabel,
+        bool isMemberRule,
         ValidationContext context,
         List<ValidationFailure> failures
     )
     {
-        var failure = CheckServerGeneratedField(memberName, memberKindLabel, context);
+        ValidationFailure? failure = CheckServerGeneratedField(memberName, memberKindLabel, context);
+        if (failure is null && isMemberRule)
+        {
+            failure = CheckExtensionWrapperSelector(memberName, context);
+        }
         if (failure is null)
         {
             return false;
@@ -626,10 +672,10 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
             resourceKeys
         );
 
-        // Reject server-generated rule names everywhere before any schema or
-        // member-selection pruning. Schema validation below skips server-gen
+        // Reject invalid rule names (server-generated names and _ext wrapper
+        // selectors) everywhere before any schema or member-selection pruning. Schema validation below skips server-gen
         // names so the pre-pass is the single source of those failures.
-        var failures = CollectServerGeneratedNameFailures(contentType, baseContext);
+        var failures = CollectInvalidRuleNameFailures(contentType, baseContext);
 
         // Resolve every extension rule against the schema at its own location, regardless
         // of member selection (canonicalization walks the whole tree and drops unmatched

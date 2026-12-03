@@ -3673,6 +3673,135 @@ public class CachedProfileServiceTests
     }
 
     /// <summary>
+    /// BusRoute declares its Sample extension under the <c>_ext</c> wrapper. A Property, Object or
+    /// Collection rule naming the wrapper is rejected at load, whatever kind the rule is moved to,
+    /// at the top level or nested, while an Extension rule naming a namespace still loads. Writes
+    /// would otherwise remove the whole wrapper as an ordinary member while reads keep it.
+    /// </summary>
+    [TestFixture("ReadContentType")]
+    [TestFixture("WriteContentType")]
+    public class Given_A_Profile_Selecting_The_Extension_Wrapper(string contentType)
+        : CachedProfileServiceTests
+    {
+        // As logged: the log sanitizer removes the quotes around the member name.
+        private const string WrapperError =
+            "Member _ext in {0} content type is the extension wrapper and is not profile-addressable. "
+            + "Select an extension namespace with an Extension element instead.";
+
+        [TestCase("""<Collection name="_ext" memberSelection="IncludeAll"/>""")]
+        [TestCase("""<Object name="_ext" memberSelection="IncludeAll"/>""")]
+        [TestCase("""<Property name="_ext"/>""")]
+        public async Task It_rejects_a_rule_naming_the_wrapper(string rule)
+        {
+            (ProfileDefinition? definition, CapturingLogger logger) = await Load("ExcludeOnly", rule);
+
+            definition.Should().BeNull();
+            RejectionErrors(logger).Should().Equal(string.Format(WrapperError, ContentTypeLabel));
+        }
+
+        [Test]
+        public async Task It_rejects_a_rule_naming_the_wrapper_inside_a_collection_item()
+        {
+            (ProfileDefinition? definition, CapturingLogger logger) = await Load(
+                "IncludeAll",
+                """
+                <Collection name="addresses" memberSelection="ExcludeOnly">
+                    <Object name="_ext" memberSelection="IncludeAll"/>
+                </Collection>
+                """
+            );
+
+            definition.Should().BeNull();
+            RejectionErrors(logger).Should().Contain(string.Format(WrapperError, ContentTypeLabel));
+        }
+
+        [Test]
+        public async Task It_loads_an_extension_rule_naming_a_namespace()
+        {
+            (ProfileDefinition? definition, CapturingLogger logger) = await Load(
+                "ExcludeOnly",
+                """<Extension name="sample" memberSelection="IncludeAll"/>"""
+            );
+
+            definition.Should().NotBeNull(string.Join(Environment.NewLine, logger.Messages));
+        }
+
+        [Test]
+        public void It_does_not_treat_an_extension_namespace_or_item_filter_named_ext_as_the_wrapper()
+        {
+            ProfileDefinition definition = ProfileDefinitionParser
+                .Parse(
+                    $"""
+                    <Profile name="Wrapper">
+                        <Resource name="BusRoute">
+                            <{contentType} memberSelection="IncludeAll">
+                                <Extension name="_ext" memberSelection="IncludeAll"/>
+                                <Collection name="addresses" memberSelection="IncludeAll">
+                                    <Filter propertyName="_ext" filterMode="IncludeOnly">
+                                        <Value>x</Value>
+                                    </Filter>
+                                </Collection>
+                            </{contentType}>
+                        </Resource>
+                    </Profile>
+                    """
+                )
+                .Definition!;
+
+            ProfileDataValidator.CollectInvalidRuleNameFailures(definition).Should().BeEmpty();
+        }
+
+        private string ContentTypeLabel => contentType == "ReadContentType" ? "read" : "write";
+
+        private static IEnumerable<string> RejectionErrors(CapturingLogger logger)
+        {
+            string logged = logger
+                .Messages.Should()
+                .ContainSingle(logged =>
+                    logged.Level == LogLevel.Error
+                    && logged.Message.StartsWith("Profile validation failed with errors.")
+                )
+                .Subject.Message;
+            return logged[(logged.IndexOf("Errors: ", StringComparison.Ordinal) + 8)..].Split("; ");
+        }
+
+        private async Task<(ProfileDefinition? Definition, CapturingLogger Logger)> Load(
+            string memberSelection,
+            string rules
+        )
+        {
+            string xml = $"""
+                <Profile name="Wrapper">
+                    <Resource name="BusRoute">
+                        <{contentType} memberSelection="{memberSelection}">{rules}</{contentType}>
+                    </Resource>
+                </Profile>
+                """;
+            CmsProfileResponse profile = new(1, "Wrapper", xml);
+            var cmsProvider = A.Fake<IProfileCmsProvider>();
+            A.CallTo(() => cmsProvider.GetProfilesAsync(A<string?>._))
+                .Returns(Task.FromResult<IReadOnlyList<CmsProfileResponse>>([profile]));
+            A.CallTo(() => cmsProvider.GetProfileAsync(1, A<string?>._))
+                .Returns(Task.FromResult<CmsProfileResponse?>(profile));
+
+            var logger = new CapturingLogger();
+            CachedProfileService service = CreateService(
+                cmsProvider,
+                profileDataValidator: new ProfileDataValidator(NullLogger<ProfileDataValidator>.Instance),
+                effectiveApiSchemaProvider: AlignedExtensionCollectionKeyFixture.CreateEffectiveApiSchemaProvider(),
+                logger: logger,
+                collectionItemKeyProvider: new ProfileCollectionItemKeyProvider(
+                    AlignedExtensionCollectionKeyFixture.CreateMappingSetProvider(),
+                    [AlignedExtensionCollectionKeyFixture.CreateRuntimeCompiler()],
+                    NullLogger<ProfileCollectionItemKeyProvider>.Instance
+                )
+            );
+
+            return (await service.GetProfileDefinitionAsync("Wrapper", null), logger);
+        }
+    }
+
+    /// <summary>
     /// The catalog reads collection keys for every resource in the compiled model before it
     /// validates any profile. A School collection of descriptor URIs is keyed by each item's own
     /// value, so reading its keys must not fail the catalog for a profile of another resource, and a

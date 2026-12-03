@@ -970,11 +970,12 @@ internal class CachedProfileService(
                     );
 
                     // Canonicalizing drops the child rules of a rule that names a scalar, so
-                    // server-generated names are also checked on the profile as parsed.
+                    // server-generated names and _ext wrapper selectors are also checked on the
+                    // profile as parsed.
                     ValidationFailure[] parsedNameFailures =
                     [
                         .. ProfileDataValidator
-                            .CollectServerGeneratedNameFailures(parseResult.Definition)
+                            .CollectInvalidRuleNameFailures(parseResult.Definition)
                             .Except(validationResult.Failures),
                     ];
                     if (parsedNameFailures.Length > 0)
