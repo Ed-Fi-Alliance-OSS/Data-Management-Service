@@ -806,6 +806,12 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
         /// Returns these members with only the objects that <paramref name="requestNode"/>, the
         /// request node of one row, omits, or null when it omits none, so no member can be kept.
         /// </summary>
+        /// <remarks>
+        /// <paramref name="requestNode"/> is shaped by the profile, so it also omits each object
+        /// the profile hides, and this method returns that object as omitted. The visibility
+        /// rules preserve the bindings of a hidden object and the rows of the collections under
+        /// it. So a hidden object stays as stored.
+        /// </remarks>
         public RequiredObjectMembers? OmittedFrom(JsonNode requestNode)
         {
             ImmutableArray<string> omittedObjectPaths =

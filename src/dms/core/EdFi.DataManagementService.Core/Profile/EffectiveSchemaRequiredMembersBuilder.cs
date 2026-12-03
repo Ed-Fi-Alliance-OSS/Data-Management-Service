@@ -73,8 +73,10 @@ internal static class EffectiveSchemaRequiredMembersBuilder
     /// Extensions are skipped because each one has its own table scope.
     /// </summary>
     /// <remarks>
-    /// The backend uses these paths to keep a valid document when it keeps a stored row whose
-    /// scope the request omits: a member its parent requires keeps its stored value.
+    /// The backend uses these paths when data the profile hides keeps a stored row, or an object
+    /// stored in a row, that the request omits. Each listed member whose parent object survives
+    /// in it keeps its stored value. A listed collection whose parent object survives keeps its
+    /// stored rows. So the stored document stays valid.
     /// </remarks>
     public static IReadOnlyDictionary<string, IReadOnlySet<string>> BuildRequiredMemberPathsByTableScope(
         JsonNode jsonSchemaForInsert,
