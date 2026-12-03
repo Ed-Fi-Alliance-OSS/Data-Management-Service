@@ -227,17 +227,6 @@ internal static class RelationalWriteTargetLookupSupport
         ArgumentNullException.ThrowIfNull(mappingSet);
         ArgumentNullException.ThrowIfNull(descriptorUri);
 
-        // SQL Server declares the URI at the width the capture predicate and the reference lookup read, and its
-        // binding refuses a wider one before the request's authorization or identity verdict. Both of those
-        // treat a wider URI as a miss, so the probe does too and issues no command.
-        if (
-            mappingSet.Key.Dialect is SqlDialect.Mssql
-            && !NaturalKeyValueConverter.FitsDescriptorUri(SqlDialect.Mssql, descriptorUri)
-        )
-        {
-            return Task.FromResult<ResolvedExistingDocument?>(null);
-        }
-
         return ExecuteLookupAsync(
             commandExecutor,
             BuildDescriptorTargetProbeCommand(mappingSet, resource, descriptorUri),
@@ -402,10 +391,9 @@ internal static class RelationalWriteTargetLookupSupport
                 new RelationalParameter(
                     DescriptorUriParameterName,
                     descriptorUri,
-                    // The capture predicate and the OPENJSON reference lookup read a descriptor URI at this width.
-                    MssqlParameterDeclarations.ForString(
-                        NaturalKeyLookupLimits.MaxMssqlDescriptorUriProbeLength
-                    )
+                    // Unbounded: the database decides every descriptor identity, including a SQL Server collation
+                    // alias longer than any column, so no URI is refused. One declaration keeps one plan.
+                    MssqlParameterDeclarations.ForString(null)
                 ),
             ]
         );
