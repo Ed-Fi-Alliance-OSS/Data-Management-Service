@@ -172,7 +172,7 @@
       ]
     },
     {
-      "name": "IX_SchoolAddressPeriod_ParentCollectionItemId_School_DocumentId",
+      "name": "IX_SchoolAddressPeriod_School_DocumentId_ParentCollectionItemId",
       "table": {
         "schema": "edfi",
         "name": "SchoolAddressPeriod"
@@ -180,8 +180,8 @@
       "kind": "ForeignKeySupport",
       "is_unique": false,
       "key_columns": [
-        "ParentCollectionItemId",
-        "School_DocumentId"
+        "School_DocumentId",
+        "ParentCollectionItemId"
       ]
     },
     {
@@ -235,6 +235,19 @@
       ]
     },
     {
+      "name": "IX_SchoolExtensionAddress_School_DocumentId_BaseColl_b651d1ff47",
+      "table": {
+        "schema": "sample",
+        "name": "SchoolExtensionAddress"
+      },
+      "kind": "ForeignKeySupport",
+      "is_unique": false,
+      "key_columns": [
+        "School_DocumentId",
+        "BaseCollectionItemId"
+      ]
+    },
+    {
       "name": "PK_SchoolExtensionAddress",
       "table": {
         "schema": "sample",
@@ -260,19 +273,6 @@
       ]
     },
     {
-      "name": "IX_SchoolExtensionAddressSponsorReference_BaseCollec_246d3bdfd0",
-      "table": {
-        "schema": "sample",
-        "name": "SchoolExtensionAddressSponsorReference"
-      },
-      "kind": "ForeignKeySupport",
-      "is_unique": false,
-      "key_columns": [
-        "BaseCollectionItemId",
-        "School_DocumentId"
-      ]
-    },
-    {
       "name": "IX_SchoolExtensionAddressSponsorReference_Program_Pr_21c7ea0af9",
       "table": {
         "schema": "sample",
@@ -283,6 +283,19 @@
       "key_columns": [
         "Program_ProgramName",
         "Program_DocumentId"
+      ]
+    },
+    {
+      "name": "IX_SchoolExtensionAddressSponsorReference_School_Doc_eac85b1655",
+      "table": {
+        "schema": "sample",
+        "name": "SchoolExtensionAddressSponsorReference"
+      },
+      "kind": "ForeignKeySupport",
+      "is_unique": false,
+      "key_columns": [
+        "School_DocumentId",
+        "BaseCollectionItemId"
       ]
     },
     {
@@ -375,7 +388,7 @@
       ]
     },
     {
-      "name": "IX_SchoolExtensionInterventionVisit_ParentCollection_03f54ece78",
+      "name": "IX_SchoolExtensionInterventionVisit_School_DocumentI_f92ea3d80d",
       "table": {
         "schema": "sample",
         "name": "SchoolExtensionInterventionVisit"
@@ -383,8 +396,8 @@
       "kind": "ForeignKeySupport",
       "is_unique": false,
       "key_columns": [
-        "ParentCollectionItemId",
-        "School_DocumentId"
+        "School_DocumentId",
+        "ParentCollectionItemId"
       ]
     },
     {
