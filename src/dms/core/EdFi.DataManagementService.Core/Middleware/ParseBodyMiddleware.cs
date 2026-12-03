@@ -161,7 +161,7 @@ namespace EdFi.DataManagementService.Core.Middleware
 
                 if (duplicatePropertyPath is null)
                 {
-                    MaterializeStrings(requestInfo.ParsedBody);
+                    JsonBodyReader.MaterializeStrings(requestInfo.ParsedBody);
                 }
             }
             catch (InvalidOperationException ex)
@@ -183,42 +183,6 @@ namespace EdFi.DataManagementService.Core.Middleware
             }
 
             await next();
-        }
-
-        /// <summary>
-        /// Reads every string value, so a malformed one throws here with its path. Property names were
-        /// already read by the duplicate-property scan, which rejects a malformed one first.
-        /// </summary>
-        private static void MaterializeStrings(JsonNode? node)
-        {
-            switch (node)
-            {
-                case JsonObject jsonObject:
-                    foreach (var property in jsonObject)
-                    {
-                        MaterializeStrings(property.Value);
-                    }
-                    break;
-
-                case JsonArray jsonArray:
-                    foreach (var item in jsonArray)
-                    {
-                        MaterializeStrings(item);
-                    }
-                    break;
-
-                case JsonValue jsonValue
-                    when jsonValue.GetValueKind() == System.Text.Json.JsonValueKind.String:
-                    try
-                    {
-                        _ = jsonValue.GetValue<string>();
-                    }
-                    catch (InvalidOperationException ex)
-                    {
-                        throw new InvalidOperationException($"{ex.Message} Path: {jsonValue.GetPath()}", ex);
-                    }
-                    break;
-            }
         }
     }
 }
