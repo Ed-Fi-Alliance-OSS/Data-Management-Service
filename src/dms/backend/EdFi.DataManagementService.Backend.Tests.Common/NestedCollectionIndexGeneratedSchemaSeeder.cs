@@ -84,6 +84,13 @@ public static class NestedCollectionIndexGeneratedSchemaSeeder
         }
     }
 
+    private enum Variation
+    {
+        None,
+        PerDocument,
+        PerOrdinal,
+    }
+
     private enum ValueKind
     {
         DocumentId,
@@ -104,7 +111,8 @@ public static class NestedCollectionIndexGeneratedSchemaSeeder
         DbColumnName? SourceColumn = null,
         long? ReferencedDocumentId = null,
         string? LiteralSql = null,
-        bool DocumentUnique = false
+        bool DocumentUnique = false,
+        Variation Variation = Variation.None
     );
 
     private sealed record TablePlan(
@@ -114,7 +122,7 @@ public static class NestedCollectionIndexGeneratedSchemaSeeder
         IReadOnlyList<ColumnSource> Columns
     );
 
-    private sealed record RowContext(string DocumentId, string Ordinal);
+    private sealed record RowContext(string DocumentId, string Ordinal, string Instance = "0");
 
     private sealed class SeedBuilder
     {
@@ -129,6 +137,10 @@ public static class NestedCollectionIndexGeneratedSchemaSeeder
         private readonly Dictionary<DbTableName, TablePlan> _plans = [];
         private readonly Dictionary<QualifiedResourceName, long> _prerequisiteDocumentIds = [];
         private readonly HashSet<QualifiedResourceName> _inProgress = [];
+        private readonly Dictionary<QualifiedResourceName, long> _perDocumentPrerequisiteBases = [];
+        private const long PerDocumentPrerequisiteBase = 300_001;
+        private const long PerOrdinalPrerequisiteBase = 250_001;
+        private readonly Dictionary<QualifiedResourceName, long> _perOrdinalPrerequisiteBases = [];
         private readonly List<NestedCollectionIndexSeedCommand> _prerequisiteCommands = [];
         private bool _descriptorNeeded;
 
@@ -187,7 +199,9 @@ public static class NestedCollectionIndexGeneratedSchemaSeeder
             foreach (var table in seededTables)
             {
                 var plan = GetPlan(owner, table);
-                var rows = table.IdentityMetadata.TableKind == DbTableKind.Root ? 1 : RowsPerChildTable;
+                var rows = table.IdentityMetadata.TableKind is DbTableKind.Root or DbTableKind.RootExtension
+                    ? 1
+                    : RowsPerChildTable;
 
                 ownerCommands.Add(BuildTableCommand(plan, rows, "target", _seed.TargetDocumentId, 1));
                 ownerCommands.Add(
@@ -196,7 +210,8 @@ public static class NestedCollectionIndexGeneratedSchemaSeeder
                         rows,
                         "noise",
                         _seed.NoiseStartDocumentId,
-                        _seed.NoiseDocumentCount
+                        _seed.NoiseDocumentCount,
+                        "(d.i + 1)"
                     )
                 );
             }
@@ -305,6 +320,11 @@ public static class NestedCollectionIndexGeneratedSchemaSeeder
                 }
             }
 
+            var variations =
+                resource.ResourceKey.Resource == _seed.Resource
+                    ? ChooseVaryingReferences(table, resourceTables, isRoot, parentFk)
+                    : [];
+
             foreach (var foreignKey in table.Constraints.OfType<TableConstraint.ForeignKey>())
             {
                 if (
@@ -333,10 +353,7 @@ public static class NestedCollectionIndexGeneratedSchemaSeeder
 
                     foreach (var column in columns)
                     {
-                        assigned.TryAdd(
-                            column.ColumnName,
-                            new ColumnSource(ValueKind.Descriptor, column, LiteralSql: DescriptorIdLiteral)
-                        );
+                        assigned.TryAdd(column.ColumnName, new ColumnSource(ValueKind.Descriptor, column));
                     }
 
                     continue;
@@ -353,7 +370,8 @@ public static class NestedCollectionIndexGeneratedSchemaSeeder
                         table,
                         columns[index],
                         foreignKey,
-                        foreignKey.TargetColumns[index]
+                        foreignKey.TargetColumns[index],
+                        variations.GetValueOrDefault(foreignKey)
                     );
                 }
             }
@@ -410,17 +428,12 @@ public static class NestedCollectionIndexGeneratedSchemaSeeder
 
             if (column.Kind is ColumnKind.Scalar)
             {
-                var scalar = column.ScalarType
-                    ?? throw Fail(table, column, "scalar column has no scalar type");
-                var documentUnique =
-                    isRoot
-                    && (
-                        scalar.Kind is ScalarKind.Int32 or ScalarKind.Int64
-                        || (
-                            scalar.Kind is ScalarKind.String
-                            && (scalar.MaxLength is null || scalar.MaxLength >= 12)
-                        )
-                    );
+                if (column.ScalarType is null)
+                {
+                    throw Fail(table, column, "scalar column has no scalar type");
+                }
+
+                var documentUnique = IsDocumentUniqueScalar(column, isRoot);
 
                 return new ColumnSource(ValueKind.Scalar, column, DocumentUnique: documentUnique);
             }
@@ -432,7 +445,8 @@ public static class NestedCollectionIndexGeneratedSchemaSeeder
             DbTableModel table,
             DbColumnModel column,
             TableConstraint.ForeignKey foreignKey,
-            DbColumnName targetColumn
+            DbColumnName targetColumn,
+            Variation variation
         )
         {
             // Concrete root target.
@@ -443,13 +457,14 @@ public static class NestedCollectionIndexGeneratedSchemaSeeder
                     throw Fail(table, column, $"references non-root table '{foreignKey.TargetTable}'");
                 }
 
-                var documentId = EnsurePrerequisite(concrete, table, column);
+                var documentId = EnsureReferenceTarget(concrete, table, column, variation);
                 return new ColumnSource(
                     ValueKind.ReferenceCopy,
                     column,
                     foreignKey.TargetTable,
                     targetColumn,
-                    documentId
+                    documentId,
+                    Variation: variation
                 );
             }
 
@@ -486,7 +501,7 @@ public static class NestedCollectionIndexGeneratedSchemaSeeder
                 );
             }
 
-            var memberDocumentId = EnsurePrerequisite(member, table, column);
+            var memberDocumentId = EnsureReferenceTarget(member, table, column, variation);
             var outputIndex = view
                 .OutputColumnsInSelectOrder.ToList()
                 .FindIndex(output => output.ColumnName == targetColumn);
@@ -507,7 +522,8 @@ public static class NestedCollectionIndexGeneratedSchemaSeeder
                     column,
                     arm.FromTable,
                     source.ColumnName,
-                    memberDocumentId
+                    memberDocumentId,
+                    Variation: variation
                 ),
                 AbstractUnionViewProjectionExpression.StringLiteral text => new ColumnSource(
                     ValueKind.ReferenceCopy,
@@ -521,6 +537,239 @@ public static class NestedCollectionIndexGeneratedSchemaSeeder
                 ),
                 _ => throw Fail(table, column, "unsupported abstract union projection"),
             };
+        }
+
+        /// <summary>
+        /// Chooses, per unique constraint that nothing else makes vary, one required reference to vary: per
+        /// document on the resource root (natural keys must differ between documents) or per row ordinal on a
+        /// child table (sibling rows must differ). Scalars, descriptors, ordinals and collection keys already vary.
+        /// </summary>
+        private Dictionary<TableConstraint.ForeignKey, Variation> ChooseVaryingReferences(
+            DbTableModel table,
+            HashSet<DbTableName> resourceTables,
+            bool isRoot,
+            TableConstraint.ForeignKey? parentFk
+        )
+        {
+            Dictionary<TableConstraint.ForeignKey, Variation> chosen = [];
+            var parentVarying = parentFk
+                ?.Columns.Where(name => !table.IdentityMetadata.RootScopeLocatorColumns.Contains(name))
+                .ToHashSet()
+                ?? [];
+            var variation = isRoot ? Variation.PerDocument : Variation.PerOrdinal;
+            var candidates = table
+                .Constraints.OfType<TableConstraint.ForeignKey>()
+                .Where(fk =>
+                    fk.TargetTable != _documentTable
+                    && fk.TargetTable != _descriptorTable
+                    && !resourceTables.Contains(fk.TargetTable)
+                    && fk.Columns.All(name =>
+                    {
+                        var column = RequireColumn(table, name);
+                        return !column.IsNullable && column.Storage is ColumnStorage.Stored;
+                    })
+                )
+                .ToList();
+
+            foreach (var unique in table.Constraints.OfType<TableConstraint.Unique>())
+            {
+                var varies = unique.Columns.Any(name =>
+                    parentVarying.Contains(name)
+                    || VariesWithoutChoice(RequireColumn(table, name), isRoot)
+                    || chosen.Keys.Any(fk => fk.Columns.Contains(name))
+                );
+
+                if (varies)
+                {
+                    continue;
+                }
+
+                var fk = candidates.Find(candidate => candidate.Columns.Any(unique.Columns.Contains));
+
+                if (fk is null)
+                {
+                    throw Fail(
+                        table,
+                        null,
+                        $"unique constraint '{unique.Name}' has no column that can vary per {(isRoot ? "document" : "row")}"
+                    );
+                }
+
+                chosen[fk] = variation;
+            }
+
+            return chosen;
+        }
+
+        private static bool VariesWithoutChoice(DbColumnModel column, bool isRoot)
+        {
+            if (column.Storage is not ColumnStorage.Stored)
+            {
+                return false;
+            }
+
+            if (isRoot)
+            {
+                return column.Kind == ColumnKind.ParentKeyPart || IsDocumentUniqueScalar(column, true);
+            }
+
+            return column.Kind is ColumnKind.CollectionKey or ColumnKind.Ordinal or ColumnKind.DescriptorFk
+                || (
+                    column.Kind == ColumnKind.Scalar && column.ScalarType is { Kind: not ScalarKind.Boolean }
+                );
+        }
+
+        private static bool IsDocumentUniqueScalar(DbColumnModel column, bool isRoot)
+        {
+            if (!isRoot || column.IsNullable || column.Kind != ColumnKind.Scalar || column.ScalarType is null)
+            {
+                return false;
+            }
+
+            return column.ScalarType.Kind is ScalarKind.Int32 or ScalarKind.Int64
+                || (
+                    column.ScalarType.Kind is ScalarKind.String
+                    && (column.ScalarType.MaxLength is null || column.ScalarType.MaxLength >= 12)
+                );
+        }
+
+        private long EnsureReferenceTarget(
+            ConcreteResourceModel prerequisite,
+            DbTableModel requiringTable,
+            DbColumnModel requiringColumn,
+            Variation variation
+        ) =>
+            variation switch
+            {
+                Variation.PerDocument => EnsurePerDocumentPrerequisite(
+                    prerequisite,
+                    requiringTable,
+                    requiringColumn
+                ),
+                Variation.PerOrdinal => EnsurePerOrdinalPrerequisite(
+                    prerequisite,
+                    requiringTable,
+                    requiringColumn
+                ),
+                _ => EnsurePrerequisite(prerequisite, requiringTable, requiringColumn),
+            };
+
+        private long EnsurePerOrdinalPrerequisite(
+            ConcreteResourceModel prerequisite,
+            DbTableModel requiringTable,
+            DbColumnModel requiringColumn
+        )
+        {
+            var name = prerequisite.ResourceKey.Resource;
+
+            if (name == _seed.Resource)
+            {
+                throw Fail(
+                    requiringTable,
+                    requiringColumn,
+                    $"requires its own resource '{name.ResourceName}' as a prerequisite"
+                );
+            }
+
+            if (_perOrdinalPrerequisiteBases.TryGetValue(name, out var existing))
+            {
+                return existing;
+            }
+
+            if (!_inProgress.Add(name))
+            {
+                throw Fail(
+                    requiringTable,
+                    requiringColumn,
+                    $"required-reference cycle through '{name.ResourceName}'"
+                );
+            }
+
+            var baseId =
+                NestedCollectionIndexScenarioCatalog.ResourceBlock(_modelSet, name)
+                + PerOrdinalPrerequisiteBase;
+            var plan = GetPlan(prerequisite, prerequisite.RelationalModel.Root);
+
+            _prerequisiteCommands.Add(
+                BuildDocumentCommand(
+                    $"prerequisite {name.ResourceName} per-ordinal documents",
+                    prerequisite.ResourceKey.ResourceKeyId,
+                    baseId,
+                    RowsPerChildTable
+                )
+            );
+            _prerequisiteCommands.Add(
+                BuildTableCommand(
+                    plan,
+                    1,
+                    $"prerequisite {name.ResourceName} per-ordinal",
+                    baseId,
+                    RowsPerChildTable
+                )
+            );
+
+            _inProgress.Remove(name);
+            _perOrdinalPrerequisiteBases[name] = baseId;
+            return baseId;
+        }
+
+        private long EnsurePerDocumentPrerequisite(
+            ConcreteResourceModel prerequisite,
+            DbTableModel requiringTable,
+            DbColumnModel requiringColumn
+        )
+        {
+            var name = prerequisite.ResourceKey.Resource;
+
+            if (name == _seed.Resource)
+            {
+                throw Fail(
+                    requiringTable,
+                    requiringColumn,
+                    $"requires its own resource '{name.ResourceName}' as a prerequisite"
+                );
+            }
+
+            if (_perDocumentPrerequisiteBases.TryGetValue(name, out var existing))
+            {
+                return existing;
+            }
+
+            if (!_inProgress.Add(name))
+            {
+                throw Fail(
+                    requiringTable,
+                    requiringColumn,
+                    $"required-reference cycle through '{name.ResourceName}'"
+                );
+            }
+
+            var baseId =
+                NestedCollectionIndexScenarioCatalog.ResourceBlock(_modelSet, name)
+                + PerDocumentPrerequisiteBase;
+            var plan = GetPlan(prerequisite, prerequisite.RelationalModel.Root);
+
+            _prerequisiteCommands.Add(
+                BuildDocumentCommand(
+                    $"prerequisite {name.ResourceName} per-document documents",
+                    prerequisite.ResourceKey.ResourceKeyId,
+                    baseId,
+                    _seed.TotalDocumentCount
+                )
+            );
+            _prerequisiteCommands.Add(
+                BuildTableCommand(
+                    plan,
+                    1,
+                    $"prerequisite {name.ResourceName} per-document",
+                    baseId,
+                    _seed.TotalDocumentCount
+                )
+            );
+
+            _inProgress.Remove(name);
+            _perDocumentPrerequisiteBases[name] = baseId;
+            return baseId;
         }
 
         private long EnsurePrerequisite(
@@ -574,7 +823,7 @@ public static class NestedCollectionIndexGeneratedSchemaSeeder
             return documentId;
         }
 
-        private static string DescriptorIdLiteral => "1";
+        private const int DescriptorCount = RowsPerChildTable;
 
         private IEnumerable<NestedCollectionIndexSeedCommand> BuildDescriptorCommands()
         {
@@ -594,10 +843,10 @@ public static class NestedCollectionIndexGeneratedSchemaSeeder
                 + 1;
 
             yield return BuildDocumentCommand(
-                "shared descriptor document",
+                "shared descriptor documents",
                 descriptor.ResourceKey.ResourceKeyId,
                 documentId,
-                1
+                DescriptorCount
             );
 
             string[] columns =
@@ -609,41 +858,35 @@ public static class NestedCollectionIndexGeneratedSchemaSeeder
                 "CodeValue",
                 "ShortDescription",
             ];
+            var pg = _dialect == SqlDialect.Pgsql;
             string[] values =
             [
-                DescriptorIdLiteral,
-                "@documentId",
+                "(o.n + 1)",
+                "(@documentId + o.n)",
                 "@resourceKeyId",
-                "N'uri://ed-fi.org/DMS-1722'",
-                "N'seed'",
-                "N'seed'",
+                pg ? "'uri://ed-fi.org/DMS-1722'" : "N'uri://ed-fi.org/DMS-1722'",
+                pg ? "('seed' || o.n::text)" : "(N'seed' + CAST(o.n AS nvarchar(10)))",
+                pg ? "'seed'" : "N'seed'",
             ];
-
-            if (_dialect == SqlDialect.Pgsql)
-            {
-                values =
-                [
-                    .. values.Select(value =>
-                        value.StartsWith("N'", StringComparison.Ordinal) ? value[1..] : value
-                    ),
-                ];
-            }
+            var ordinals = pg
+                ? $"generate_series(0, {DescriptorCount - 1}) AS o(n)"
+                : $"(VALUES {string.Join(", ", Enumerable.Range(0, DescriptorCount).Select(n => $"({n})"))}) AS o(n)";
 
             var insert =
                 $"INSERT INTO {QuoteTable(_descriptorTable)} ({string.Join(", ", columns.Select(Quote))}) "
-                + (_dialect == SqlDialect.Pgsql ? "OVERRIDING SYSTEM VALUE " : string.Empty)
-                + $"VALUES ({string.Join(", ", values)})";
+                + (pg ? "OVERRIDING SYSTEM VALUE " : string.Empty)
+                + $"SELECT {string.Join(", ", values)} FROM {ordinals}";
             var text =
                 _dialect == SqlDialect.Pgsql
                     ? insert
                     : $"SET IDENTITY_INSERT {QuoteTable(_descriptorTable)} ON; {insert}; SET IDENTITY_INSERT {QuoteTable(_descriptorTable)} OFF;";
 
             yield return new NestedCollectionIndexSeedCommand(
-                "shared descriptor",
+                "shared descriptors",
                 _descriptorTable,
                 columns,
                 values,
-                1,
+                DescriptorCount,
                 text,
                 [
                     new MaterializedDocumentFixtureSqlParameter("documentId", documentId),
@@ -699,10 +942,11 @@ public static class NestedCollectionIndexGeneratedSchemaSeeder
             int rowsPerDocument,
             string label,
             long documentBase,
-            int documentCount
+            int documentCount,
+            string instance = "0"
         )
         {
-            var context = new RowContext("(@docBase + d.i)", "o.n");
+            var context = new RowContext("(@docBase + d.i)", "o.n", instance);
             var columns = plan.Columns.Select(source => source.Column.ColumnName.Value).ToArray();
             var values = plan.Columns.Select(source => Expression(plan, source, context)).ToArray();
             var insert =
@@ -734,7 +978,7 @@ public static class NestedCollectionIndexGeneratedSchemaSeeder
                 case ValueKind.Ordinal:
                     return context.Ordinal;
                 case ValueKind.Descriptor:
-                    return source.LiteralSql!;
+                    return $"({context.Ordinal} + 1)";
                 case ValueKind.ContentTimestamp:
                     return _dialect == SqlDialect.Pgsql ? "now()" : "SYSUTCDATETIME()";
                 case ValueKind.ContentVersion:
@@ -744,7 +988,7 @@ public static class NestedCollectionIndexGeneratedSchemaSeeder
                 case ValueKind.ReferenceCopy when source.LiteralSql is not null:
                     return source.LiteralSql;
                 case ValueKind.ReferenceCopy:
-                    return ReferenceCopyExpression(plan, source);
+                    return ReferenceCopyExpression(plan, source, context);
                 default:
                     return ScalarExpression(plan, source, context);
             }
@@ -759,7 +1003,7 @@ public static class NestedCollectionIndexGeneratedSchemaSeeder
             return Expression(parent, parentSource, context);
         }
 
-        private string ReferenceCopyExpression(TablePlan plan, ColumnSource source)
+        private string ReferenceCopyExpression(TablePlan plan, ColumnSource source, RowContext context)
         {
             var target = _plans[source.SourceTable!.Value];
             var targetSource = target.Columns.SingleOrDefault(candidate =>
@@ -778,8 +1022,20 @@ public static class NestedCollectionIndexGeneratedSchemaSeeder
             return Expression(
                 target,
                 targetSource,
-                new RowContext(source.ReferencedDocumentId!.Value.ToString(CultureInfo.InvariantCulture), "0")
+                new RowContext(ReferencedDocumentExpression(source, context), "0")
             );
+        }
+
+        private static string ReferencedDocumentExpression(ColumnSource source, RowContext context)
+        {
+            var baseId = source.ReferencedDocumentId!.Value.ToString(CultureInfo.InvariantCulture);
+
+            return source.Variation switch
+            {
+                Variation.PerDocument => $"({baseId} + {context.Instance})",
+                Variation.PerOrdinal => $"({baseId} + {context.Ordinal})",
+                _ => baseId,
+            };
         }
 
         private string ScalarExpression(TablePlan plan, ColumnSource source, RowContext context)
