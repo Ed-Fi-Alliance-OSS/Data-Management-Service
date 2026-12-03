@@ -3453,8 +3453,9 @@ public class CachedProfileServiceTests
             );
         }
 
-        private static string ProfileXml(string profileName, string contentType, string rules) =>
-            $"""
+        private static string ProfileXml(string profileName, string contentType, string rules)
+        {
+            return $"""
                 <Profile name="{profileName}">
                     <Resource name="School">
                         <{contentType} memberSelection="IncludeAll">
@@ -3463,6 +3464,7 @@ public class CachedProfileServiceTests
                     </Resource>
                 </Profile>
                 """;
+        }
 
         private Task<ProfileResolutionResult> Request(RequestMethod method, string profileName) =>
             _service.ResolveProfileAsync(

@@ -105,17 +105,16 @@ public class Given_AssignedProfileGuardMiddleware
         RequestInfo requestInfo = CreateRequestInfo(applicationContextResult, method, headers ?? []);
         bool nextCalled = false;
 
+        Task Next()
+        {
+            nextCalled = true;
+            return Task.CompletedTask;
+        }
+
         await new AssignedProfileGuardMiddleware(
             profileService,
             NullLogger<AssignedProfileGuardMiddleware>.Instance
-        ).Execute(
-            requestInfo,
-            () =>
-            {
-                nextCalled = true;
-                return Task.CompletedTask;
-            }
-        );
+        ).Execute(requestInfo, Next);
 
         return (requestInfo, nextCalled);
     }
