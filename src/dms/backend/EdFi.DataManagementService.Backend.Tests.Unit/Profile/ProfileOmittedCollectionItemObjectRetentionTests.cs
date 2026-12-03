@@ -87,7 +87,7 @@ public abstract class ProfileOmittedCollectionItemObjectRetentionTests
     {
         var (rootColumns, rootBindings) = RootColumns();
         var root = RootPlan(rootColumns, rootBindings);
-        Addresses = AddressesPlan(unifyCodes);
+        Addresses = AddressesPlan(unifyCodes, _periodMembers);
         Items = ChildPlan("ThingAddressPeriodItem", ItemsScope);
         Notes = ChildPlan("ThingAddressPeriodNote", NotesScope);
         var plan = new ResourceWritePlan(
@@ -482,12 +482,26 @@ public abstract class ProfileOmittedCollectionItemObjectRetentionTests
     }
 
     /// <summary>
-    /// The addresses collection, keyed by identityField0, with period's beginDate, room and note
-    /// stored on the address row unless <paramref name="withPeriod"/> is false. When
-    /// <paramref name="unifyCodes"/>, the address's code and period.code share one canonical
-    /// column, each with a synthetic presence column.
+    /// The scalar members of period stored on the address row: beginDate, room and note.
     /// </summary>
-    private static TableWritePlan AddressesPlan(bool unifyCodes, bool withPeriod = true)
+    private static readonly (string ColumnName, string SourceJsonPath)[] _periodMembers =
+    [
+        ("PeriodBeginDate", "$.period.beginDate"),
+        ("PeriodRoom", "$.period.room"),
+        ("PeriodNote", "$.period.note"),
+    ];
+
+    /// <summary>
+    /// The addresses collection, keyed by identityField0, with a string column on the address
+    /// row for each of <paramref name="scalarMembers"/>. When <paramref name="unifyCodes"/>, the
+    /// address's code and period.code share one canonical column, each with a synthetic presence
+    /// column.
+    /// </summary>
+    /// <param name="scalarMembers">The column name and source JSON path of each scalar member.</param>
+    private static TableWritePlan AddressesPlan(
+        bool unifyCodes,
+        params (string ColumnName, string SourceJsonPath)[] scalarMembers
+    )
     {
         var itemId = Column("CollectionItemId", ColumnKind.CollectionKey, null);
         var documentId = Column("Thing_DocumentId", ColumnKind.ParentKeyPart, null);
@@ -501,17 +515,14 @@ public abstract class ProfileOmittedCollectionItemObjectRetentionTests
             Binding(ordinal, new WriteValueSource.Ordinal()),
             ScalarBinding(identity, StringType()),
         ];
-        if (withPeriod)
-        {
-            DbColumnModel[] periodColumns =
-            [
-                Column("PeriodBeginDate", ColumnKind.Scalar, StringType(), "$.period.beginDate"),
-                Column("PeriodRoom", ColumnKind.Scalar, StringType(), "$.period.room"),
-                Column("PeriodNote", ColumnKind.Scalar, StringType(), "$.period.note"),
-            ];
-            columns.AddRange(periodColumns);
-            bindings.AddRange(periodColumns.Select(column => ScalarBinding(column, StringType())));
-        }
+        DbColumnModel[] scalars =
+        [
+            .. scalarMembers.Select(member =>
+                Column(member.ColumnName, ColumnKind.Scalar, StringType(), member.SourceJsonPath)
+            ),
+        ];
+        columns.AddRange(scalars);
+        bindings.AddRange(scalars.Select(column => ScalarBinding(column, StringType())));
         List<KeyUnificationWritePlan> keyUnificationPlans = [];
 
         if (unifyCodes)
@@ -610,7 +621,8 @@ public abstract class ProfileOmittedCollectionItemObjectRetentionTests
                 UpdateByStableRowIdentitySql: "UPDATE",
                 DeleteByStableRowIdentitySql: "DELETE",
                 OrdinalBindingIndex: 2,
-                CompareBindingIndexesInOrder: [IdentityIndex, 2]
+                // Like the compiler: every binding but the row key and the locator, in binding order.
+                CompareBindingIndexesInOrder: [.. Enumerable.Range(2, bindings.Count - 2)]
             ),
             CollectionKeyPreallocationPlan: new CollectionKeyPreallocationPlan(itemId.ColumnName, 0)
         );
@@ -939,7 +951,7 @@ public abstract class ProfileOmittedCollectionItemObjectRetentionTests
         {
             var (rootColumns, rootBindings) = RootColumns();
             var root = RootPlan(rootColumns, rootBindings);
-            var addresses = AddressesPlan(unifyCodes: false, withPeriod: false);
+            var addresses = AddressesPlan(unifyCodes: false);
             _periods = ChildPlan(
                 "ThingAddressPeriod",
                 PeriodsScope,
@@ -1188,6 +1200,335 @@ public abstract class ProfileOmittedCollectionItemObjectRetentionTests
             a2Period[TermBeginDateIndex].Should().BeNull();
             a2Period[TermRoomIndex].Should().BeNull();
             AssertChildRowsAreDeleted(_termItems, A2PeriodItemId, storedRowCount: 1);
+        }
+    }
+
+    /// <summary>
+    /// Stored addresses each hold an outer object with an inner object in it, both inlined on the
+    /// address row. outer.inner.code is required of inner. The profile hides outer.note and
+    /// outer.inner.note; outer.room and outer.inner.label are optional and visible.
+    /// </summary>
+    public abstract class Given_Addresses_With_An_Inner_Object_In_An_Outer_Object
+        : ProfileOmittedCollectionItemObjectRetentionTests
+    {
+        private protected const int OuterRoomIndex = 4;
+        private protected const int OuterNoteIndex = 5;
+        private protected const int InnerCodeIndex = 6;
+        private protected const int InnerLabelIndex = 7;
+        private protected const int InnerNoteIndex = 8;
+        private const string OuterScope = "$.addresses[*].outer";
+        private const string InnerScope = "$.addresses[*].outer.inner";
+
+        /// <summary>
+        /// One stored address and the outer object the request sends for it.
+        /// </summary>
+        /// <param name="Identity">The address identity.</param>
+        /// <param name="ItemId">The stored address row's collection item id.</param>
+        /// <param name="StoredValues">
+        /// Stored values for outer.room, outer.note, outer.inner.code, outer.inner.label and
+        /// outer.inner.note.
+        /// </param>
+        /// <param name="RequestOuter">The outer object the request sends, or null to omit it.</param>
+        private protected sealed record OuterAddressInput(
+            string Identity,
+            long ItemId,
+            object?[] StoredValues,
+            JsonObject? RequestOuter
+        );
+
+        private protected void Run(
+            IReadOnlyList<OuterAddressInput> addresses,
+            params string[] requiredAddressMemberPaths
+        )
+        {
+            var (rootColumns, rootBindings) = RootColumns();
+            var root = RootPlan(rootColumns, rootBindings);
+            Addresses = AddressesPlan(
+                unifyCodes: false,
+                ("OuterRoom", "$.outer.room"),
+                ("OuterNote", "$.outer.note"),
+                ("OuterInnerCode", "$.outer.inner.code"),
+                ("OuterInnerLabel", "$.outer.inner.label"),
+                ("OuterInnerNote", "$.outer.inner.note")
+            );
+            var plan = new ResourceWritePlan(
+                new RelationalResourceModel(
+                    Resource: new QualifiedResourceName("Ed-Fi", "Thing"),
+                    PhysicalSchema: _schema,
+                    StorageKind: ResourceStorageKind.RelationalTables,
+                    Root: root.TableModel,
+                    TablesInDependencyOrder: [root.TableModel, Addresses.TableModel],
+                    DocumentReferenceBindings: [],
+                    DescriptorEdgeSources: []
+                ),
+                [root, Addresses]
+            );
+
+            var requestAddresses = new JsonArray();
+            var addressCandidates = new List<CollectionWriteCandidate>();
+            var visibleRequestItems = new List<VisibleRequestCollectionItem>();
+            var requestScopeStates = new List<RequestScopeState> { RequestVisiblePresentScope("$") };
+            var storedScopeStates = new List<StoredScopeState> { StoredVisiblePresentScope("$") };
+            var visibleStoredRows = new List<VisibleStoredCollectionRow>();
+            var storedAddressRows = new List<object?[]>();
+
+            for (var addressOrdinal = 0; addressOrdinal < addresses.Count; addressOrdinal++)
+            {
+                var address = addresses[addressOrdinal];
+                var rowAddress = new CollectionRowAddress(
+                    AddressesScope,
+                    new ScopeInstanceAddress("$", []),
+                    SemanticIdentity(address.Identity)
+                );
+                AncestorCollectionInstance[] ancestors =
+                [
+                    new(AddressesScope, SemanticIdentity(address.Identity)),
+                ];
+                var outerAddress = new ScopeInstanceAddress(OuterScope, [.. ancestors]);
+                var innerAddress = new ScopeInstanceAddress(InnerScope, [.. ancestors]);
+                var requestOuter = address.RequestOuter;
+                var requestInner = requestOuter?["inner"]?.AsObject();
+
+                var requestItem = new JsonObject { ["identityField0"] = address.Identity };
+                if (requestOuter is not null)
+                {
+                    requestItem["outer"] = requestOuter.DeepClone();
+                }
+                requestAddresses.Add(requestItem);
+
+                // The request holds no hidden member, so outer.note and outer.inner.note are null.
+                addressCandidates.Add(
+                    Candidate(
+                        Addresses,
+                        [addressOrdinal],
+                        address.Identity,
+                        [
+                            requestOuter?["room"]?.GetValue<string>(),
+                            null,
+                            requestInner?["code"]?.GetValue<string>(),
+                            requestInner?["label"]?.GetValue<string>(),
+                            null,
+                        ]
+                    )
+                );
+                visibleRequestItems.Add(
+                    new VisibleRequestCollectionItem(
+                        rowAddress,
+                        Creatable: true,
+                        RequestJsonPath: $"$.addresses[{addressOrdinal}]"
+                    )
+                );
+                requestScopeStates.Add(
+                    new RequestScopeState(outerAddress, RequestVisibility(requestOuter), Creatable: true)
+                );
+                requestScopeStates.Add(
+                    new RequestScopeState(innerAddress, RequestVisibility(requestInner), Creatable: true)
+                );
+
+                storedScopeStates.Add(
+                    new StoredScopeState(outerAddress, ProfileVisibilityKind.VisiblePresent, ["note"])
+                );
+                storedScopeStates.Add(
+                    new StoredScopeState(innerAddress, ProfileVisibilityKind.VisiblePresent, ["note"])
+                );
+                visibleStoredRows.Add(new VisibleStoredCollectionRow(rowAddress, []));
+                storedAddressRows.Add([
+                    address.ItemId,
+                    DocumentId,
+                    addressOrdinal,
+                    address.Identity,
+                    .. address.StoredValues,
+                ]);
+            }
+
+            var body = new JsonObject { ["name"] = "Ada", ["addresses"] = requestAddresses };
+            var request = new ProfileAppliedWriteRequest(
+                body,
+                RootResourceCreatable: true,
+                [.. requestScopeStates],
+                [.. visibleRequestItems]
+            );
+            var context = new ProfileAppliedWriteContext(
+                request,
+                new JsonObject(),
+                [.. storedScopeStates],
+                [.. visibleStoredRows]
+            );
+            var currentState = new RelationalWriteCurrentState(
+                new DocumentMetadataRow(
+                    DocumentId: DocumentId,
+                    DocumentUuid: Guid.Parse("aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb"),
+                    ContentVersion: 1L,
+                    ContentLastModifiedAt: new DateTimeOffset(2026, 4, 17, 12, 0, 0, TimeSpan.Zero),
+                    ResourceKeyId: 1
+                ),
+                [
+                    new HydratedTableRows(
+                        root.TableModel,
+                        [
+                            [DocumentId, "Ada"],
+                        ]
+                    ),
+                    new HydratedTableRows(Addresses.TableModel, storedAddressRows),
+                ],
+                []
+            );
+
+            Outcome = BuildProfileSynthesizer()
+                .Synthesize(
+                    new RelationalWriteProfileMergeRequest(
+                        writePlan: plan,
+                        flattenedWriteSet: new FlattenedWriteSet(
+                            new RootWriteRowBuffer(
+                                root,
+                                [
+                                    new FlattenedWriteValue.Literal(DocumentId),
+                                    new FlattenedWriteValue.Literal("Ada"),
+                                ],
+                                collectionCandidates: addressCandidates
+                            )
+                        ),
+                        writableRequestBody: body,
+                        currentState: currentState,
+                        profileRequest: request,
+                        profileAppliedContext: context,
+                        resolvedReferences: EmptyResolvedReferenceSet()
+                    )
+                    {
+                        RequiredMemberPathsByTableScope = new Dictionary<string, IReadOnlySet<string>>
+                        {
+                            ["$"] = new HashSet<string>(),
+                            [AddressesScope] = new HashSet<string>(requiredAddressMemberPaths),
+                        },
+                    }
+                );
+        }
+
+        private static ProfileVisibilityKind RequestVisibility(JsonObject? requestObject) =>
+            requestObject is null
+                ? ProfileVisibilityKind.VisibleAbsent
+                : ProfileVisibilityKind.VisiblePresent;
+    }
+
+    /// <summary>
+    /// outer requires inner. A1 omits outer, which its hidden outer.note keeps; inner holds
+    /// nothing hidden, so only outer's survival, through inner being required of it, keeps inner
+    /// and its required code. A2 sends outer with inner and a new code. A3 omits outer, which
+    /// holds nothing hidden.
+    /// </summary>
+    [TestFixture]
+    public class Given_An_Omitted_Outer_Object_That_Requires_The_Inner_Object
+        : Given_Addresses_With_An_Inner_Object_In_An_Outer_Object
+    {
+        [SetUp]
+        public void Setup() =>
+            Run(
+                [
+                    new OuterAddressInput("A1", 101L, ["R1", "Hidden", "C1", "L1", null], RequestOuter: null),
+                    new OuterAddressInput(
+                        "A2",
+                        102L,
+                        ["R2", "Hidden", "C2", "L2", null],
+                        new JsonObject
+                        {
+                            ["room"] = "R2x",
+                            ["inner"] = new JsonObject { ["code"] = "C9" },
+                        }
+                    ),
+                    new OuterAddressInput("A3", 103L, ["R3", null, "C3", "L3", null], RequestOuter: null),
+                ],
+                "identityField0",
+                "outer.inner",
+                "outer.inner.code"
+            );
+
+        [Test]
+        public void It_keeps_the_required_code_of_the_inner_object_the_outer_object_requires()
+        {
+            var a1 = MergedAddress("A1");
+            a1[InnerCodeIndex].Should().Be("C1");
+            a1[OuterNoteIndex].Should().Be("Hidden");
+        }
+
+        [Test]
+        public void It_clears_the_optional_members_of_both_objects()
+        {
+            var a1 = MergedAddress("A1");
+            a1[OuterRoomIndex].Should().BeNull();
+            a1[InnerLabelIndex].Should().BeNull();
+        }
+
+        [Test]
+        public void It_takes_a_supplied_inner_object_from_the_request()
+        {
+            var a2 = MergedAddress("A2");
+            a2[OuterRoomIndex].Should().Be("R2x");
+            a2[InnerCodeIndex].Should().Be("C9");
+            a2[InnerLabelIndex].Should().BeNull();
+            a2[OuterNoteIndex].Should().Be("Hidden");
+        }
+
+        [Test]
+        public void It_removes_the_omitted_outer_object_that_holds_nothing_hidden()
+        {
+            var a3 = MergedAddress("A3");
+            a3[OuterRoomIndex].Should().BeNull();
+            a3[InnerCodeIndex].Should().BeNull();
+            a3[InnerLabelIndex].Should().BeNull();
+        }
+    }
+
+    /// <summary>
+    /// inner is optional. A1 and A2 send outer without inner. A1's hidden outer.inner.note keeps
+    /// inner and its required code; A2's inner holds nothing hidden.
+    /// </summary>
+    [TestFixture]
+    public class Given_A_Supplied_Outer_Object_That_Omits_An_Optional_Inner_Object
+        : Given_Addresses_With_An_Inner_Object_In_An_Outer_Object
+    {
+        [SetUp]
+        public void Setup() =>
+            Run(
+                [
+                    new OuterAddressInput(
+                        "A1",
+                        101L,
+                        ["R1", null, "C1", "L1", "Hidden"],
+                        new JsonObject { ["room"] = "R1x" }
+                    ),
+                    new OuterAddressInput(
+                        "A2",
+                        102L,
+                        ["R2", null, "C2", "L2", null],
+                        new JsonObject { ["room"] = "R2x" }
+                    ),
+                ],
+                "identityField0",
+                "outer.inner.code"
+            );
+
+        [Test]
+        public void It_takes_the_outer_object_from_the_request()
+        {
+            MergedAddress("A1")[OuterRoomIndex].Should().Be("R1x");
+            MergedAddress("A2")[OuterRoomIndex].Should().Be("R2x");
+        }
+
+        [Test]
+        public void It_keeps_the_required_code_of_the_inner_object_its_hidden_note_keeps()
+        {
+            var a1 = MergedAddress("A1");
+            a1[InnerCodeIndex].Should().Be("C1");
+            a1[InnerLabelIndex].Should().BeNull();
+            a1[InnerNoteIndex].Should().Be("Hidden");
+        }
+
+        [Test]
+        public void It_removes_the_omitted_inner_object_that_holds_nothing_hidden()
+        {
+            var a2 = MergedAddress("A2");
+            a2[InnerCodeIndex].Should().BeNull();
+            a2[InnerLabelIndex].Should().BeNull();
         }
     }
 
