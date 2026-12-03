@@ -13,8 +13,7 @@ namespace EdFi.DataManagementService.Tests.Integration.Scenarios;
 /// Public HTTP regression for SQL Server write-parameter declarations: a date-time column binds
 /// as <c>datetime2(7)</c>, the column's own type. Left to SqlClient's inference, a UTC
 /// <see cref="DateTime"/> binds as legacy <c>datetime</c>, which rejects years before 1753
-/// before the command executes, and the POST fails with a 500. PostgreSQL already stores such a
-/// value, so the PostgreSQL lane guards parity.
+/// before the command executes, and the POST fails with a 500.
 ///
 /// Bound to <c>FixtureKey.AuthoritativeDs52</c>, where <c>studentAssessment.administrationDate</c>
 /// is the only top-level date-time property.
