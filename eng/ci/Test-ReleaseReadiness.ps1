@@ -13,20 +13,22 @@
         runs. Before a human flips it to a full release, which promotes the packages and images,
         this script checks, from the release manifest:
 
+        Release: the GitHub Release is still a pre-release.
         Builder: the latest run of each builder workflow for the tag concluded success.
         Image:   the pre-release images dms-pre-X.Y.Z, dms-pre-X.Y, cs-pre-X.Y.Z and cs-pre-X.Y
                  resolve, and each X.Y digest equals its X.Y.Z digest.
         Asset:   every release asset the manifest lists is attached to the GitHub Release. An
                  attached asset the manifest does not list is a warning row, not a failure.
-        Feed:    every package is in the feed's Local view at its expected version.
-        Hold:    informational. A package whose publication is held under RepositoryVariables is
-                 not expected on the feed or the release, and its Hold row says which variables
-                 release it.
+        Feed:    every package, and each attestation companion the manifest requires, is in the
+                 feed's Local view at its expected version.
+        Hold:    a package whose publication is held under RepositoryVariables fails, because the
+                 flip would fail promoting it; the row says which variables release it.
 
-        The script prints one row per check, appends a markdown checklist to GITHUB_STEP_SUMMARY
-        when that is set, and exits 1 when any row failed. It reads release facts, such as the
-        version each contract declares, from SourceRoot, the tag's own source tree. The checks run
-        from the checkout the script is in, which is normally main.
+        The script prints one line per check, opening with PASS or FAIL, appends a markdown
+        checklist to GITHUB_STEP_SUMMARY when that is set, and exits 1 when any check failed. It
+        reads release facts, such as the version each contract declares, from SourceRoot, the
+        tag's own source tree. The checks run from the checkout the script is in, which is
+        normally main.
     .PARAMETER Tag
         The release tag, for example v8.1.0.
     .PARAMETER SourceRoot
@@ -39,7 +41,7 @@
         The DMS image repository.
     .PARAMETER RepositoryVariables
         Repository variable names and values. A package whose publication hold lists a variable
-        that is not exactly 'true' here is held.
+        that is not 'true' here, in any case, is held.
     .PARAMETER InvokeGitHubApi
         Seam for tests: param($Path) returns the parsed GitHub REST response.
     .PARAMETER InspectImage
@@ -102,7 +104,10 @@ foreach ($name in 'InvokeGitHubApi', 'InspectImage', 'TestPackageInView', 'GetPa
 $rows = @(Invoke-ReleaseReadiness -Tag $Tag -SourceRoot $SourceRoot -Repository $Repository `
         -ServiceIndexUrl $ServiceIndexUrl -DmsImage $DmsImage -RepositoryVariables $RepositoryVariables @seams)
 
-$rows | Format-Table Category, Item, Expected, Actual, Passed -AutoSize -Wrap | Out-String -Width 250 | Write-Output
+# One line per row, opening with its verdict, so no value from an API ever starts a line of the log.
+foreach ($row in $rows) {
+    Write-Output ('{0} {1} {2}: expected {3}; actual {4}' -f $(if ($row.Passed) { 'PASS' } else { 'FAIL' }), $row.Category, $row.Item, $row.Expected, $row.Actual)
+}
 
 if (-not [string]::IsNullOrWhiteSpace($env:GITHUB_STEP_SUMMARY)) {
     ConvertTo-ReadinessChecklist -Row $rows -Tag $Tag | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding utf8

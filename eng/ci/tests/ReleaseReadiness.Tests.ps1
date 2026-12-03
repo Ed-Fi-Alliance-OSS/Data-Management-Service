@@ -57,7 +57,7 @@ function New-FakeSeams {
         }
         if ($Path -match '^/repos/[^/]+/[^/]+/releases/tags/(?<tag>.+)$') {
             if ($State.ReleaseMissing) { throw 'Not Found' }
-            return @{ assets = @($State.Assets | ForEach-Object { @{ name = $_ } }) }
+            return @{ prerelease = (-not $State.Promoted); assets = @($State.Assets | ForEach-Object { @{ name = $_ } }) }
         }
         throw "Unexpected GitHub path $Path"
     }.GetNewClosure()
@@ -87,8 +87,9 @@ function New-FakeSeams {
     . $script:fakesPath
 
     # A release in which everything is present: every builder succeeded, every image resolves with
-    # matching floating digests, every asset is attached and every package is on the feed. With
-    # the publication variables unset the held packages are absent, as a v-tag push leaves them.
+    # matching floating digests, every asset is attached and every package, with the attestation
+    # companion a SQL Server template requires, is on the feed. With the publication variables unset
+    # the held packages are absent, as a v-tag push leaves them.
     function Get-FakeReleaseState {
         param([switch] $IncludeHeld)
 
@@ -116,6 +117,7 @@ function New-FakeSeams {
             if ($package.PublicationHold.Count -gt 0 -and -not $IncludeHeld) { continue }
             $expected = if ($script:contractVersions.ContainsKey($package.Name)) { $script:contractVersions[$package.Name] } else { $script:version }
             $state.Feed.Add("$($package.Name)|$expected")
+            if ($package.AttestationCompanion -eq 'Required') { $state.Feed.Add("$($package.Name).Attestation|$expected") }
             foreach ($asset in $package.Sbom, $package.Provenance) { if ($asset) { $state.Assets.Add($asset) } }
         }
         foreach ($asset in $manifest.ExtraAssets) { $state.Assets.Add($asset) }
@@ -155,14 +157,26 @@ Describe 'Invoke-ReleaseReadiness with everything present' {
         }
     }
 
-    It 'has one row per builder, image tag, asset and package' {
+    It 'has one row for the release and one per builder, image tag, asset, package and required companion' {
         $manifest = Get-ReleaseManifest
+        @($script:rows | Where-Object Category -eq 'Release').Count | Should -Be 1
         @($script:rows | Where-Object Category -eq 'Builder').Count | Should -Be $manifest.Builders.Count
         @($script:rows | Where-Object Category -eq 'Image').Count | Should -Be 4
-        @($script:rows | Where-Object Category -eq 'Feed').Count | Should -Be $manifest.Packages.Count
+        @($script:rows | Where-Object Category -eq 'Feed').Count | Should -Be ($manifest.Packages.Count + 4)
         $assetCount = @($manifest.Packages | ForEach-Object { $_.Sbom; $_.Provenance } | Where-Object { $_ }).Count + $manifest.ExtraAssets.Count
         @($script:rows | Where-Object Category -eq 'Asset').Count | Should -Be $assetCount
         @($script:rows | Where-Object Category -eq 'Hold') | Should -BeNullOrEmpty
+    }
+
+    It 'checks the attestation companion of each SQL Server template, and of no other package' {
+        $companions = @($script:rows | Where-Object { $_.Category -eq 'Feed' -and $_.Item -like '*.Attestation' } | ForEach-Object Item)
+        @($companions | Sort-Object) | Should -Be @(
+            'EdFi.Api.Minimal.Template.MsSql.5.2.0.Attestation'
+            'EdFi.Api.Minimal.Template.MsSql.6.1.0.Attestation'
+            'EdFi.Api.Populated.Template.MsSql.5.2.0.Attestation'
+            'EdFi.Api.Populated.Template.MsSql.6.1.0.Attestation'
+        )
+        ($script:rows | Where-Object Item -eq 'EdFi.Api.Minimal.Template.MsSql.5.2.0.Attestation').Expected | Should -Match '^8\.1\.0 '
     }
 
     It 'looks each builder up by event and ref, never the skipped v-tag prerelease run' {
@@ -225,7 +239,7 @@ Describe 'Builder rows' {
         $state = Get-FakeReleaseState
         $run = $state.Runs | Where-Object { $_.path -like '*EdFi.Api.Minimal.Template.MsSql.yml' }
         $run.conclusion = 'failure'
-        $failed = Get-Failed (Invoke-Readiness -State $state)
+        $failed = @(Get-Failed (Invoke-Readiness -State $state) | Where-Object Category -ne 'Hold')
         $failed.Count | Should -Be 1
         $failed[0].Category | Should -Be 'Builder'
     }
@@ -296,8 +310,27 @@ Describe 'Asset rows' {
         $state.ReleaseMissing = $true
         $failed = Get-Failed (Invoke-Readiness -State $state -Variables $script:bothVariables)
         $failed.Count | Should -Be 1
-        $failed[0].Category | Should -Be 'Asset'
+        $failed[0].Category | Should -Be 'Release'
         $failed[0].Actual | Should -Match 'Not Found'
+    }
+}
+
+Describe 'Release row' {
+    It 'passes a release that is still a pre-release' {
+        $rows = @(Invoke-Readiness -State (Get-FakeReleaseState -IncludeHeld) -Variables $script:bothVariables)
+        $row = @($rows | Where-Object Category -eq 'Release')
+        $row.Count | Should -Be 1
+        $row[0].Item | Should -Be 'GitHub Release v8.1.0'
+        $row[0].Passed | Should -BeTrue
+    }
+
+    It 'fails a release that is already a full release, so it is not announced as ready to promote' {
+        $state = Get-FakeReleaseState -IncludeHeld
+        $state.Promoted = $true
+        $failed = Get-Failed (Invoke-Readiness -State $state -Variables $script:bothVariables)
+        $failed.Count | Should -Be 1
+        $failed[0].Category | Should -Be 'Release'
+        $failed[0].Actual | Should -Match 'full release'
     }
 }
 
@@ -318,6 +351,15 @@ Describe 'Feed rows' {
         (Get-Failed (Invoke-Readiness -State $state -Variables $script:bothVariables)).Item | Should -Be 'EdFi.Api.Identity'
     }
 
+    It 'fails only the companion row of a SQL Server template whose attestation companion is missing' {
+        $state = Get-FakeReleaseState -IncludeHeld
+        $state.Feed.Remove('EdFi.Api.Populated.Template.MsSql.5.2.0.Attestation|8.1.0') | Out-Null
+        $failed = Get-Failed (Invoke-Readiness -State $state -Variables $script:bothVariables)
+        $failed.Count | Should -Be 1
+        $failed[0].Category | Should -Be 'Feed'
+        $failed[0].Item | Should -Be 'EdFi.Api.Populated.Template.MsSql.5.2.0.Attestation'
+    }
+
     It 'asks the Local view anonymously through Test-PackageInView when no seam is given' {
         $state = Get-FakeReleaseState -IncludeHeld
         $seams = New-FakeSeams -State $state
@@ -328,7 +370,7 @@ Describe 'Feed rows' {
         Get-Failed $rows | Should -BeNullOrEmpty
         Should -Invoke -ModuleName release-readiness Test-PackageInView -ParameterFilter {
             $ViewName -eq 'Local' -and $ApiKey -eq '' -and $ServiceIndexUrl -eq 'https://feed.example/index.json'
-        } -Times (Get-ReleaseManifest).Packages.Count -Exactly
+        } -Times ((Get-ReleaseManifest).Packages.Count + 4) -Exactly
     }
 }
 
@@ -337,40 +379,55 @@ Describe 'Held packages' {
         $script:heldNames = @((Get-ReleaseManifest).Packages | Where-Object { $_.PublicationHold.Count -gt 0 } | ForEach-Object Name)
     }
 
-    It 'expects nothing of the held templates when the variables are <Name>' -ForEach @(
+    # The flip promotes every package, held or not, and promoting a held template fails because it
+    # was never published, so a hold makes the release not ready.
+    It 'fails only the Hold row of each held template when the variables are <Name>' -ForEach @(
         @{ Name = 'absent'; Variables = @{} }
         @{ Name = 'false'; Variables = @{ MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED = 'false'; TEMPLATE_ATTESTATION_SIGNING_ENABLED = 'false' } }
         @{ Name = 'only one true'; Variables = @{ MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED = 'true' } }
-        @{ Name = 'not exactly true'; Variables = @{ MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED = 'True'; TEMPLATE_ATTESTATION_SIGNING_ENABLED = 'true' } }
     ) {
         $state = Get-FakeReleaseState
         $rows = @(Invoke-Readiness -State $state -Variables $Variables)
-        Get-Failed $rows | Should -BeNullOrEmpty
+        $failed = Get-Failed $rows
         $script:heldNames.Count | Should -Be 4
+        @($failed.Category | Select-Object -Unique) | Should -Be @('Hold')
+        @($failed | ForEach-Object Item | Sort-Object) | Should -Be @($script:heldNames | Sort-Object)
         foreach ($name in $script:heldNames) {
-            @($rows | Where-Object { $_.Category -eq 'Feed' -and $_.Item -eq $name }) | Should -BeNullOrEmpty
+            @($rows | Where-Object { $_.Category -eq 'Feed' -and $_.Item -like "$name*" }) | Should -BeNullOrEmpty
         }
         @($rows | Where-Object Category -eq 'Asset').Count | Should -Be (35 - 4 * 2)
     }
 
-    It 'emits one passing Hold row per held package naming the variables' {
+    It 'reads the variables as GitHub expressions compare them, without regard to case: <Value>' -ForEach @(
+        @{ Value = 'True' }
+        @{ Value = 'TRUE' }
+    ) {
+        $variables = @{ MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED = $Value; TEMPLATE_ATTESTATION_SIGNING_ENABLED = 'true' }
+        $rows = @(Invoke-Readiness -State (Get-FakeReleaseState -IncludeHeld) -Variables $variables)
+        Get-Failed $rows | Should -BeNullOrEmpty
+        @($rows | Where-Object Category -eq 'Hold') | Should -BeNullOrEmpty
+        @($rows | Where-Object { $_.Category -eq 'Feed' -and $_.Item -eq 'EdFi.Api.Minimal.Template.MsSql.5.2.0' }) | Should -HaveCount 1
+    }
+
+    It 'says in each Hold row which variables hold it and that the flip would fail' {
         $rows = @(Invoke-Readiness -State (Get-FakeReleaseState) -Variables @{})
         $hold = @($rows | Where-Object Category -eq 'Hold')
         $hold.Count | Should -Be 4
-        $hold.Passed | Should -Not -Contain $false
         (($hold | ForEach-Object Item) | Sort-Object) | Should -Be ($script:heldNames | Sort-Object)
         foreach ($row in $hold) {
+            $row.Passed | Should -BeFalse
+            $row.Expected | Should -Match 'MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED'
+            $row.Expected | Should -Match 'TEMPLATE_ATTESTATION_SIGNING_ENABLED'
             $row.Actual | Should -Match 'held'
-            $row.Actual | Should -Match 'MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED'
-            $row.Actual | Should -Match 'TEMPLATE_ATTESTATION_SIGNING_ENABLED'
+            $row.Actual | Should -Match 'flip'
         }
     }
 
-    It 'accepts a held package asset that is present on the release' {
+    It 'accepts a held package asset that is present on the release without a warning' {
         $state = Get-FakeReleaseState
         $state.Assets.Add('EdFi.Api.Minimal.Template.MsSql.5.2.0-SBOM.zip')
         $rows = @(Invoke-Readiness -State $state -Variables @{})
-        Get-Failed $rows | Should -BeNullOrEmpty
+        @((Get-Failed $rows).Category | Select-Object -Unique) | Should -Be @('Hold')
         @($rows | Where-Object { $_.Actual -match 'warning' }) | Should -BeNullOrEmpty
     }
 
@@ -419,6 +476,82 @@ Describe 'A failing seam' {
     }
 }
 
+Describe 'The default seams' {
+    Context 'Invoke-GitHubApiGet' {
+        BeforeAll {
+            $script:savedToken = $env:GITHUB_TOKEN
+        }
+
+        AfterAll {
+            $env:GITHUB_TOKEN = $script:savedToken
+        }
+
+        BeforeEach {
+            Mock -ModuleName release-readiness Invoke-RestMethod { @{ read = $true } }
+        }
+
+        It 'reads the path from api.github.com with the workflow token as a bearer token' {
+            $env:GITHUB_TOKEN = 'token-value'
+            (Invoke-GitHubApiGet -Path '/repos/o/r/releases/tags/v1.0.0').read | Should -BeTrue
+            Should -Invoke -ModuleName release-readiness Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {
+                $Uri -ceq 'https://api.github.com/repos/o/r/releases/tags/v1.0.0' -and $Method -eq 'Get' -and
+                $Headers.Authorization -ceq 'Bearer token-value' -and $Headers.Accept -ceq 'application/vnd.github+json'
+            }
+        }
+
+        It 'sends no Authorization header when there is no token' {
+            $env:GITHUB_TOKEN = $null
+            Invoke-GitHubApiGet -Path '/repos/o/r/releases/tags/v1.0.0' | Out-Null
+            Should -Invoke -ModuleName release-readiness Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {
+                -not $Headers.ContainsKey('Authorization')
+            }
+        }
+    }
+
+    Context 'Get-ImageIndexDigest' {
+        BeforeAll {
+            $script:digest = 'sha256:' + ('ab' * 32)
+        }
+
+        It 'returns the top-level digest from the JSON form of the descriptor' {
+            Mock -ModuleName release-readiness docker {
+                $global:LASTEXITCODE = 0
+                '{"mediaType": "application/vnd.oci.image.index.v1+json", "digest": "' + $script:digest + '", "size": 1609}'
+            }
+            Get-ImageIndexDigest -Reference 'example/api:dms-pre-8.1.0' | Should -BeExactly $script:digest
+            Should -Invoke -ModuleName release-readiness docker -Times 1 -Exactly -ParameterFilter {
+                ($args -join ' ') -ceq 'buildx imagetools inspect example/api:dms-pre-8.1.0 --format {{json .Manifest}}'
+            }
+        }
+
+        It 'returns nothing for an image the registry does not have' {
+            Mock -ModuleName release-readiness docker {
+                $global:LASTEXITCODE = 1
+                'ERROR: example/api:dms-pre-9.9.9: not found'
+            }
+            Get-ImageIndexDigest -Reference 'example/api:dms-pre-9.9.9' | Should -BeNullOrEmpty
+        }
+
+        It 'throws, without control characters, when the registry cannot be read' {
+            Mock -ModuleName release-readiness docker {
+                $global:LASTEXITCODE = 1
+                "ERROR: connection`nrefused`e[31m"
+            }
+            $failure = { Get-ImageIndexDigest -Reference 'example/api:dms-pre-8.1.0' } | Should -Throw -PassThru
+            $failure.Exception.Message | Should -Match 'exited with code 1: ERROR: connection refused'
+            $failure.Exception.Message | Should -Not -Match '[\x00-\x1F\x7F]'
+        }
+
+        It 'throws when the output carries no top-level digest' {
+            Mock -ModuleName release-readiness docker {
+                $global:LASTEXITCODE = 0
+                '{"mediaType": "application/vnd.oci.image.index.v1+json", "size": 1609}'
+            }
+            { Get-ImageIndexDigest -Reference 'example/api:dms-pre-8.1.0' } | Should -Throw '*no top-level digest*'
+        }
+    }
+}
+
 Describe 'ConvertTo-ReadinessChecklist' {
     It 'marks passed rows checked and failed rows unchecked' {
         $rows = @(
@@ -460,11 +593,41 @@ Describe 'Test-ReleaseReadiness.ps1' {
 & '$($script:scriptPath)' -Tag '$Tag' -SourceRoot '$TestDrive' -RepositoryVariables `$variables @seams
 exit `$LASTEXITCODE
 "@
+            # The runner's own summary path is restored, so a later test file in the same run still has it.
+            $savedSummary = $env:GITHUB_STEP_SUMMARY
             $env:GITHUB_STEP_SUMMARY = $SummaryPath
-            try { $output = & pwsh -NoProfile -File $driver 2>&1 | Out-String }
-            finally { Remove-Item Env:GITHUB_STEP_SUMMARY -ErrorAction SilentlyContinue }
-            return @{ ExitCode = $LASTEXITCODE; Output = $output }
+            try {
+                $output = & pwsh -NoProfile -File $driver 2>&1 | Out-String
+                $exitCode = $LASTEXITCODE
+            }
+            finally { $env:GITHUB_STEP_SUMMARY = $savedSummary }
+            return @{ ExitCode = $exitCode; Output = $output }
         }
+    }
+
+    It 'leaves the caller''s GITHUB_STEP_SUMMARY as it found it' {
+        $saved = $env:GITHUB_STEP_SUMMARY
+        try {
+            $env:GITHUB_STEP_SUMMARY = Join-Path $TestDrive 'runner-summary.md'
+            Invoke-ScriptInChild -State (Get-FakeReleaseState -IncludeHeld) -SummaryPath (Join-Path $TestDrive 'summary-restore.md') | Out-Null
+            $env:GITHUB_STEP_SUMMARY | Should -BeExactly (Join-Path $TestDrive 'runner-summary.md')
+        }
+        finally { $env:GITHUB_STEP_SUMMARY = $saved }
+    }
+
+    It 'prints each row on one line that opens with its verdict, so no value can start a workflow command' {
+        $state = Get-FakeReleaseState -IncludeHeld
+        # A long attached asset name: a table that wrapped it could put its tail at the start of a line.
+        $state.Assets.Add(('word ' * 38) + '::error title=injected::forged')
+        $result = Invoke-ScriptInChild -State $state -SummaryPath (Join-Path $TestDrive 'summary-lines.md')
+        $result.ExitCode | Should -Be 0 -Because $result.Output
+        $lines = @($result.Output -split '\r?\n' | Where-Object { $_ -ne '' })
+        @($lines | Where-Object { $_ -notmatch '^(PASS|FAIL) ' -and $_ -notmatch '^All \d+ readiness checks passed\.$' }) | Should -BeNullOrEmpty
+        @($lines | Where-Object { $_.TrimStart().StartsWith('::') }) | Should -BeNullOrEmpty
+        @($lines | Where-Object { $_ -match 'injected' }) | Should -HaveCount 1
+        @($lines | Where-Object { $_ -match 'injected' })[0] | Should -Match '^PASS Asset '
+        @($lines | Where-Object { $_ -match '^FAIL ' }) | Should -BeNullOrEmpty
+        @($lines | Where-Object { $_ -match '^PASS Feed EdFi\.Api: expected 8\.1\.0 ' }) | Should -HaveCount 1
     }
 
     It 'exits 0 and appends a checklist to the step summary when every row passes' {
@@ -502,10 +665,19 @@ Describe 'the Verify Release Readiness workflow' {
         Import-Module (Join-Path $PSScriptRoot 'WorkflowText.psm1')
         Import-Module (Join-Path $PSScriptRoot 'WorkflowExpression.psm1')
         $script:workflowPath = Join-Path $script:repoRoot '.github/workflows/verify-release-readiness.yml'
-        $script:workflowText = (Get-Content -LiteralPath $script:workflowPath -Raw) -replace "`r`n", "`n"
         $script:jobId = 'verify'
-        $script:job = Get-WorkflowJobText -Workflow $script:workflowText -Id $script:jobId
-        $script:steps = @(Get-WorkflowJobStep -Job $script:job)
+
+        # Workflow text with its comment lines removed, YAML and script alike, so a commented-out
+        # line can neither satisfy nor break a check. Every check below reads only this text.
+        function script:Get-WorkflowCode([string] $Text) {
+            (($Text -replace "`r`n", "`n") -split '\n' | Where-Object { $_ -notmatch '^\s*#' }) -join "`n"
+        }
+        function script:Get-CodeStep([string] $Text) {
+            @(Get-WorkflowJobStep -Job (Get-WorkflowJobText -Workflow (Get-WorkflowCode $Text) -Id $script:jobId))
+        }
+
+        $script:code = Get-WorkflowCode (Get-Content -LiteralPath $script:workflowPath -Raw)
+        $script:steps = @(Get-CodeStep $script:code)
 
         function script:Find-Step([string] $Pattern) {
             @($script:steps | Where-Object { $_ -match $Pattern })
@@ -514,8 +686,25 @@ Describe 'the Verify Release Readiness workflow' {
             for ($i = 0; $i -lt $script:steps.Count; $i++) { if ($script:steps[$i] -match $Pattern) { return $i } }
             return -1
         }
-        # Workflow text with comment lines removed, so a comment cannot satisfy or break a check.
-        $script:code = ($script:workflowText -split '\n' | Where-Object { $_ -notmatch '^\s*#' }) -join "`n"
+    }
+
+    It 'reads no step line from a comment' {
+        $steps = @(Get-CodeStep @'
+jobs:
+  verify:
+    steps:
+      - name: Check release readiness
+        shell: pwsh
+        env:
+          # DMS_IMAGE: ${{ vars.IMAGE_NAME }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          # ./eng/ci/Test-ReleaseReadiness.ps1 @parameters
+          Write-Output 'skipped'
+'@)
+        $steps | Should -HaveCount 1
+        $steps[0] | Should -Not -Match 'DMS_IMAGE|Test-ReleaseReadiness'
+        Get-WorkflowStepRun -Step $steps[0] | Should -BeExactly "Write-Output 'skipped'"
     }
 
     It 'runs only on a manual dispatch' {
@@ -544,7 +733,7 @@ Describe 'the Verify Release Readiness workflow' {
     It 'reads no secret other than the workflow token and the Slack webhook' {
         $names = @([regex]::Matches($script:code, 'secrets\.([A-Za-z0-9_]+)') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
         $names | Should -Be @('GITHUB_TOKEN', 'SLACK_WEBHOOK_URL')
-        $script:code | Should -Not -Match 'ARTIFACTS_API_KEY|AZURE_ARTIFACTS|DOCKER_HUB|DOCKERHUB|secrets\.inherit|toJSON\(secrets\)'
+        $script:code | Should -Not -Match 'ARTIFACTS_API_KEY|AZURE_ARTIFACTS_(USER_NAME|PERSONAL_ACCESS_TOKEN)|DOCKER_HUB|DOCKERHUB|secrets\.inherit|toJSON\(secrets\)'
         $script:code | Should -Not -Match 'docker/login-action'
     }
 
@@ -587,27 +776,55 @@ Describe 'the Verify Release Readiness workflow' {
         $steps.Count | Should -Be 1
         $step = $steps[0]
         $step | Should -Match '(?m)^          GITHUB_TOKEN: \$\{\{ secrets\.GITHUB_TOKEN \}\}$'
-        $step | Should -Match 'MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED: \$\{\{ vars\.MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED \}\}'
-        $step | Should -Match 'TEMPLATE_ATTESTATION_SIGNING_ENABLED: \$\{\{ vars\.TEMPLATE_ATTESTATION_SIGNING_ENABLED \}\}'
-        $step | Should -Match 'REPOSITORY: \$\{\{ github\.repository \}\}'
+        $step | Should -Match '(?m)^          MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED: \$\{\{ vars\.MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED \}\}$'
+        $step | Should -Match '(?m)^          TEMPLATE_ATTESTATION_SIGNING_ENABLED: \$\{\{ vars\.TEMPLATE_ATTESTATION_SIGNING_ENABLED \}\}$'
+        $step | Should -Match '(?m)^          REPOSITORY: \$\{\{ github\.repository \}\}$'
         $run = Get-WorkflowStepRun -Step $step
-        $run | Should -Match '\./eng/ci/Test-ReleaseReadiness\.ps1'
+        $run | Should -Match '(?m)^\./eng/ci/Test-ReleaseReadiness\.ps1 @parameters$'
         $run | Should -Match '(?m)^\s+Tag\s+= \$env:RELEASE_TAG$'
         $run | Should -Match "(?m)^\s+SourceRoot\s+= 'release-source'$"
         $run | Should -Match '(?m)^\s+Repository\s+= \$env:REPOSITORY$'
-        $run | Should -Match '@parameters'
-        $run | Should -Match 'MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED\s+= \$env:MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED'
-        $run | Should -Match 'TEMPLATE_ATTESTATION_SIGNING_ENABLED\s+= \$env:TEMPLATE_ATTESTATION_SIGNING_ENABLED'
+        $run | Should -Match '(?m)^\s+MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED\s+= \$env:MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED$'
+        $run | Should -Match '(?m)^\s+TEMPLATE_ATTESTATION_SIGNING_ENABLED\s+= \$env:TEMPLATE_ATTESTATION_SIGNING_ENABLED$'
     }
 
-    It 'passes the DMS image name only when the repository variable is set' {
+    It 'passes <Parameter> only when the repository variable <Variable> is set' -ForEach @(
+        @{ Parameter = 'DmsImage'; Env = 'DMS_IMAGE'; Variable = 'IMAGE_NAME' }
+        @{ Parameter = 'ServiceIndexUrl'; Env = 'ARTIFACTS_FEED_URL'; Variable = 'AZURE_ARTIFACTS_FEED_URL' }
+    ) {
         $step = @(Find-Step 'Test-ReleaseReadiness\.ps1')[0]
-        $step | Should -Match 'DMS_IMAGE: \$\{\{ vars\.IMAGE_NAME \}\}'
+        $step | Should -Match "(?m)^          ${Env}: \`$\{\{ vars\.$Variable \}\}$"
         $run = Get-WorkflowStepRun -Step $step
-        $run | Should -Match '(?s)IsNullOrWhiteSpace\(\$env:DMS_IMAGE\)\)\s*\{\s*\$parameters\.DmsImage = \$env:DMS_IMAGE'
+        $run | Should -Match "(?s)IsNullOrWhiteSpace\(\`$env:$Env\)\)\s*\{\s*\`$parameters\.$Parameter = \`$env:$Env\s*\}"
     }
 
-    It 'announces readiness through Slack only after a successful run in Ed-Fi-Alliance-OSS' {
+    It 'explains in the summary a release tag that cannot be checked out' {
+        $checkout = Get-StepIndex 'path: release-source'
+        $script:steps[$checkout] | Should -Match '(?m)^        id: release-source$'
+        $explain = @(Find-Step 'steps\.release-source\.outcome')
+        $explain | Should -HaveCount 1
+        (Get-StepIndex 'steps\.release-source\.outcome') | Should -Be ($checkout + 1)
+        $explain[0] | Should -Match "(?m)^        if: failure\(\) && steps\.release-source\.outcome == 'failure'$"
+        $explain[0] | Should -Match '(?m)^          RELEASE_TAG: \$\{\{ inputs\.tag \}\}$'
+
+        $summary = Join-Path $TestDrive 'missing-tag-summary.md'
+        $savedSummary = $env:GITHUB_STEP_SUMMARY
+        $savedTag = $env:RELEASE_TAG
+        try {
+            $env:GITHUB_STEP_SUMMARY = $summary
+            $env:RELEASE_TAG = 'v8.1.99'
+            & ([scriptblock]::Create((Get-WorkflowStepRun -Step $explain[0])))
+        }
+        finally {
+            $env:GITHUB_STEP_SUMMARY = $savedSummary
+            $env:RELEASE_TAG = $savedTag
+        }
+        $text = Get-Content -LiteralPath $summary -Raw
+        $text | Should -Match 'v8\.1\.99'
+        $text | Should -Match 'could not be checked out'
+    }
+
+    It 'announces readiness through Slack only after a successful run from main in Ed-Fi-Alliance-OSS' {
         $steps = @(Find-Step 'slackapi/slack-github-action')
         $steps.Count | Should -Be 1
         $step = $steps[0]
@@ -620,15 +837,19 @@ Describe 'the Verify Release Readiness workflow' {
         $expression | Should -Not -BeNullOrEmpty
         $expression = $expression -replace '^\$\{\{ (.+) \}\}$', '$1'
         # success() and failure() are the step status functions; the evaluator knows neither.
+        # A run dispatched from another branch runs that branch's unreviewed tooling, so it may check
+        # but never announce.
         foreach ($case in @(
-                @{ Status = 'success'; Owner = 'Ed-Fi-Alliance-OSS'; Posts = $true },
-                @{ Status = 'failure'; Owner = 'Ed-Fi-Alliance-OSS'; Posts = $false },
-                @{ Status = 'cancelled'; Owner = 'Ed-Fi-Alliance-OSS'; Posts = $false },
-                @{ Status = 'success'; Owner = 'someone-else'; Posts = $false })) {
+                @{ Status = 'success'; Owner = 'Ed-Fi-Alliance-OSS'; Ref = 'refs/heads/main'; Posts = $true },
+                @{ Status = 'failure'; Owner = 'Ed-Fi-Alliance-OSS'; Ref = 'refs/heads/main'; Posts = $false },
+                @{ Status = 'cancelled'; Owner = 'Ed-Fi-Alliance-OSS'; Ref = 'refs/heads/main'; Posts = $false },
+                @{ Status = 'success'; Owner = 'someone-else'; Ref = 'refs/heads/main'; Posts = $false },
+                @{ Status = 'success'; Owner = 'Ed-Fi-Alliance-OSS'; Ref = 'refs/heads/feature'; Posts = $false },
+                @{ Status = 'success'; Owner = 'Ed-Fi-Alliance-OSS'; Ref = 'refs/tags/v8.1.0'; Posts = $false })) {
             $translated = $expression -replace 'success\(\)', ($case.Status -eq 'success' ? 'true' : 'false')
             $translated | Should -Not -Match 'always\(\)|failure\(\)|cancelled\(\)'
-            Test-WorkflowExpression -Expression $translated -Run @{ 'github.repository_owner' = $case.Owner } |
-                Should -Be $case.Posts -Because "status $($case.Status), owner $($case.Owner)"
+            Test-WorkflowExpression -Expression $translated -Run @{ 'github.repository_owner' = $case.Owner; 'github.ref' = $case.Ref } |
+                Should -Be $case.Posts -Because "status $($case.Status), owner $($case.Owner), ref $($case.Ref)"
         }
         $expression | Should -Match 'success\(\)'
     }

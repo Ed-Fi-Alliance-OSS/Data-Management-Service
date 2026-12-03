@@ -11,8 +11,12 @@
 # each package is derived from the release source the way the promotion steps derive it. A last group
 # reads the real workflows and fails when they and the manifest disagree in either direction: a leg,
 # a promoted package or an attached asset the manifest lacks, or one the manifest lists that no
-# workflow produces. The workflows are read from the repository the test file sits in, so a copy of
-# the tree can be edited and tested without touching the real one.
+# workflow produces. That group finds its subjects rather than naming them: every workflow that runs
+# on a release tag or a release event, every job that attaches a release asset and every job of
+# on-release.yml, so a new workflow or job cannot sit outside the comparison. It also runs the
+# promotion steps themselves and checks the version each promotes. The workflows are read from the
+# repository the test file sits in, so a copy of the tree can be edited and tested without touching
+# the real one.
 
 BeforeDiscovery {
     # The 35 assets of the v8.1.0 release, with every publication switch on. Hard-coded on purpose:
@@ -276,6 +280,91 @@ BeforeAll {
         }
     }
 
+    # Every way a workflow here attaches a release asset. A job that matches is one that uploads.
+    $script:uploadMarker = 'Publish-ReleaseAsset|upload_url|uploads\.github\.com|gh release upload|action-gh-release|UploadName'
+
+    # The id of every job under jobs:.
+    function Get-WorkflowJobId {
+        param([Parameter(Mandatory)] [string] $Workflow)
+        $jobs = [regex]::Match((Get-YamlWithoutCommentLine $Workflow), '(?ms)^jobs:[ \t]*\n(.*)').Groups[1].Value
+        @([regex]::Matches($jobs, '(?m)^  ([A-Za-z0-9_-]+):[ \t]*$') | ForEach-Object { $_.Groups[1].Value })
+    }
+
+    # The events of a workflow's on: block, each with the filter lists under it, such as tags,
+    # branches and types, written as a block list or a flow list. An event with no filter maps to
+    # an empty table.
+    function Get-WorkflowTrigger {
+        param([Parameter(Mandatory)] [string] $Workflow)
+        $text = Get-YamlWithoutCommentLine $Workflow
+        $events = [ordered]@{}
+        $inline = [regex]::Match($text, '(?m)^on:[ \t]*([^\s#].*?)[ \t]*$')
+        if ($inline.Success) {
+            foreach ($name in $inline.Groups[1].Value.Trim('[', ']') -split ',') {
+                if ($name.Trim()) { $events[$name.Trim()] = @{} }
+            }
+            return $events
+        }
+        $block = [regex]::Match($text, '(?ms)^on:[ \t]*\n(.*?)(?=^\S|\z)').Groups[1].Value
+        $eventName = $null
+        $key = $null
+        foreach ($line in $block -split '\n') {
+            if ($line -cmatch '^  ([\w-]+):') {
+                $eventName = $Matches[1]
+                $events[$eventName] = @{}
+                $key = $null
+                continue
+            }
+            if ($null -eq $eventName) { continue }
+            if ($line -cmatch '^    ([\w-]+):[ \t]*(.*?)[ \t]*$') {
+                $key = $Matches[1]
+                $events[$eventName][$key] = [Collections.Generic.List[string]]::new()
+                if ($Matches[2] -match '^\[(.*)\]$') {
+                    foreach ($value in $Matches[1] -split ',') { if ($value.Trim()) { $events[$eventName][$key].Add($value.Trim().Trim('"', "'")) } }
+                }
+                continue
+            }
+            if ($null -ne $key -and $line -cmatch '^      - [ \t]*(.+?)[ \t]*$') { $events[$eventName][$key].Add($Matches[1].Trim('"', "'")) }
+        }
+        return $events
+    }
+
+    # Whether a ref matches a GitHub filter pattern: * matches within a path segment, ** across
+    # them, ? and + quantify the character before them, and [] is a character class.
+    function Test-FilterPattern {
+        param([Parameter(Mandatory)] [string] $Pattern, [Parameter(Mandatory)] [string] $Ref)
+        $regex = [Text.StringBuilder]::new('^')
+        for ($i = 0; $i -lt $Pattern.Length; $i++) {
+            $c = $Pattern[$i]
+            if ($c -eq '*') {
+                if ($i + 1 -lt $Pattern.Length -and $Pattern[$i + 1] -eq '*') { [void] $regex.Append('.*'); $i++ } else { [void] $regex.Append('[^/]*') }
+            }
+            elseif ($c -in '?', '+') { [void] $regex.Append($c) }
+            elseif ($c -eq '[') {
+                $end = $Pattern.IndexOf(']', $i)
+                if ($end -lt 0) { throw "Unclosed character class in filter pattern $Pattern" }
+                [void] $regex.Append($Pattern.Substring($i, $end - $i + 1))
+                $i = $end
+            }
+            else { [void] $regex.Append([regex]::Escape([string] $c)) }
+        }
+        return $Ref -cmatch ($regex.ToString() + '$')
+    }
+
+    # Whether a push trigger, read by Get-WorkflowTrigger, runs for a pushed tag: a tag filter must
+    # match it and no tags-ignore pattern may; a push filtered only by branches never runs for a tag;
+    # an unfiltered push runs for every tag.
+    function Test-PushRunsForTag {
+        param([Parameter(Mandatory)] [hashtable] $Push, [Parameter(Mandatory)] [string] $Tag)
+        if ($Push.ContainsKey('tags') -or $Push.ContainsKey('tags-ignore')) {
+            $tags = @($Push['tags'] | Where-Object { $_ })
+            $included = -not $Push.ContainsKey('tags') -or @($tags | Where-Object { -not $_.StartsWith('!') -and (Test-FilterPattern $_ $Tag) }).Count -gt 0
+            $negated = @($tags | Where-Object { $_.StartsWith('!') -and (Test-FilterPattern $_.Substring(1) $Tag) }).Count -gt 0
+            $ignored = @($Push['tags-ignore'] | Where-Object { $_ -and (Test-FilterPattern $_ $Tag) }).Count -gt 0
+            return $included -and -not $negated -and -not $ignored
+        }
+        return -not ($Push.ContainsKey('branches') -or $Push.ContainsKey('branches-ignore'))
+    }
+
     # A scratch release source holding only the files the version functions read, each declaring a
     # different version so a function pointed at the wrong file gives itself away.
     function New-ReleaseSource {
@@ -385,21 +474,25 @@ Describe 'Get-ReleaseManifest' {
     }
 
     Context 'template attestation and the first-publication hold' {
-        It 'describes each template by engine and attestation companion' {
+        It 'gives every package entry exactly the documented properties' {
+            foreach ($entry in $script:manifest.Packages) {
+                ($entry.PSObject.Properties.Name -join ',') |
+                    Should -BeExactly 'Name,Kind,Producer,Sbom,Provenance,DataStandardVersion,AttestationCompanion,PublicationHold'
+            }
+        }
+
+        It 'requires an attestation companion of each SQL Server template and allows one for each PostgreSQL template' {
             $templates = @($script:manifest.Packages | Where-Object Kind -eq 'Template')
             foreach ($entry in $templates | Where-Object Name -like '*.PostgreSql.*') {
-                $entry.DatabaseEngine | Should -BeExactly 'postgresql'
                 $entry.AttestationCompanion | Should -BeExactly 'Optional'
             }
             foreach ($entry in $templates | Where-Object Name -like '*.MsSql.*') {
-                $entry.DatabaseEngine | Should -BeExactly 'mssql'
                 $entry.AttestationCompanion | Should -BeExactly 'Required'
             }
         }
 
-        It 'gives no non-template package an engine or an attestation companion' {
+        It 'gives no non-template package an attestation companion' {
             foreach ($entry in $script:manifest.Packages | Where-Object Kind -ne 'Template') {
-                $entry.DatabaseEngine | Should -BeNullOrEmpty
                 $entry.AttestationCompanion | Should -BeExactly 'None'
             }
         }
@@ -574,14 +667,20 @@ Describe 'The manifest and the workflows' {
     BeforeAll {
         $script:manifest = Get-ReleaseManifest
 
-        # The jobs of on-prerelease.yml that attach SBOM and provenance assets to a release.
-        $script:attachJobs = @(
-            'attach-dms-artifacts-to-release'
-            'attach-document-cache-admin-artifacts-to-release'
-            'attach-cs-artifacts-to-release'
-            'attach-security-metadata-tools-artifacts-to-release'
-            'attach-dms-host-assembly-manifest'
-        )
+        # The workflows that run on a release tag or a release event and are not builders, each
+        # with the reason. Any other such workflow must be one of the manifest's builders.
+        $script:notBuilders = [ordered]@{
+            'on-release.yml'          = 'the flip itself: it promotes what the builders staged'
+            'copilot-setup-steps.yml' = 'its push trigger has no branch filter, so it runs on a tag push, and it publishes nothing'
+        }
+
+        # The jobs of a workflow that attach a release asset.
+        function Get-UploadingJob {
+            param([Parameter(Mandatory)] [string] $Workflow)
+            foreach ($id in Get-WorkflowJobId -Workflow $Workflow) {
+                if ((Get-YamlWithoutCommentLine (Get-WorkflowJobText -Workflow $Workflow -Id $id)) -match $script:uploadMarker) { $id }
+            }
+        }
 
         function Get-ManifestLeg {
             param([string] $Producer)
@@ -657,6 +756,91 @@ jobs:
 '@
             @(Get-AttachedAssetName -Workflow $workflow -Job 'attach') | Should -Be @('Real.Package-SBOM.zip')
         }
+
+        It 'finds an uploading job by any of the upload forms, and not by a comment' {
+            $workflow = @'
+jobs:
+  attach-by-cli:
+    steps:
+      - name: Attach
+        shell: bash
+        run: |
+          gh release upload "$TAG" extra.zip
+  commented:
+    steps:
+      - name: Nothing
+        shell: bash
+        run: |
+          # gh release upload "$TAG" extra.zip
+          echo done
+'@
+            @(Get-UploadingJob -Workflow $workflow) | Should -Be @('attach-by-cli')
+        }
+
+        It 'reads the triggers in block and flow form, and not from a comment' {
+            $events = Get-WorkflowTrigger -Workflow @'
+on:
+  push:
+    tags: ["v*.*.*", "x-*"]
+    # branches: [main]
+  release:
+    types:
+      - prereleased
+  workflow_dispatch:
+jobs: {}
+'@
+            @($events.Keys) | Should -Be @('push', 'release', 'workflow_dispatch')
+            @($events.push.Keys) | Should -Be @('tags')
+            @($events.push.tags) | Should -Be @('v*.*.*', 'x-*')
+            @($events.release.types) | Should -Be @('prereleased')
+            @((Get-WorkflowTrigger -Workflow "on: [push, release]`njobs: {}").Keys) | Should -Be @('push', 'release')
+        }
+
+        It 'decides whether a push runs for the tag <Tag>: <Runs>' -ForEach @(
+            @{ Push = @{ tags = @('v*.*.*') }; Tag = 'v8.1.0'; Runs = $true }
+            @{ Push = @{ tags = @('v*.*.*') }; Tag = 'dms-pre-8.1.0'; Runs = $false }
+            @{ Push = @{ tags = @('release-*') }; Tag = 'v8.1.0'; Runs = $false }
+            @{ Push = @{ tags = @('v[0-9]+.*') }; Tag = 'v8.1.0'; Runs = $true }
+            @{ Push = @{ tags = @('v*', '!v8.*') }; Tag = 'v8.1.0'; Runs = $false }
+            @{ Push = @{ 'tags-ignore' = @('v*') }; Tag = 'v8.1.0'; Runs = $false }
+            @{ Push = @{ branches = @('main') }; Tag = 'v8.1.0'; Runs = $false }
+            @{ Push = @{ paths = @('src/**') }; Tag = 'v8.1.0'; Runs = $true }
+            @{ Push = @{}; Tag = 'v8.1.0'; Runs = $true }
+        ) {
+            Test-PushRunsForTag -Push $Push -Tag $Tag | Should -Be $Runs
+        }
+    }
+
+    Context 'the builder workflows' {
+        It 'names as a builder every workflow that runs on a release tag or a release event, except the known non-builders' {
+            $triggered = foreach ($file in Get-ChildItem -LiteralPath $script:workflowRoot -Filter '*.yml') {
+                $events = Get-WorkflowTrigger -Workflow (Read-Workflow $file.Name)
+                if ($events.Contains('release') -or ($events.Contains('push') -and (Test-PushRunsForTag -Push $events['push'] -Tag 'v8.1.0'))) {
+                    $file.Name
+                }
+            }
+            $accounted = @(@($script:manifest.Builders.Workflow | Select-Object -Unique) + @($script:notBuilders.Keys))
+            @($triggered | Sort-Object) | Should -Be @($accounted | Sort-Object)
+        }
+
+        It 'runs each builder on the event and the ref the manifest names for it' {
+            foreach ($builder in $script:manifest.Builders) {
+                $events = Get-WorkflowTrigger -Workflow (Read-Workflow $builder.Workflow)
+                $ref = $builder.RefFormat -f '8.1.0'
+                $because = "$($builder.Workflow) must run on the $($builder.Event) of $ref"
+                $events.Contains($builder.Event) | Should -BeTrue -Because $because
+                switch ($builder.Event) {
+                    'push' { Test-PushRunsForTag -Push $events['push'] -Tag $ref | Should -BeTrue -Because $because }
+                    'release' {
+                        # Publishing a pre-release raises both of these activity types.
+                        if ($events['release'].ContainsKey('types')) {
+                            @($events['release']['types'] | Where-Object { $_ -in 'prereleased', 'published' }) | Should -Not -BeNullOrEmpty -Because $because
+                        }
+                    }
+                    default { throw "No trigger check is known for the event $($builder.Event)." }
+                }
+            }
+        }
     }
 
     Context 'the Pkg workflow matrices' {
@@ -727,9 +911,10 @@ jobs:
 
         It 'has a producer workflow in the manifest for every tag-triggered workflow that calls a reusable build' {
             $callers = foreach ($file in Get-ChildItem -LiteralPath $script:workflowRoot -Filter '*.yml') {
-                $text = Get-YamlWithoutCommentLine (Read-Workflow $file.Name)
-                if ($text -match '(?m)^    uses: \./\.github/workflows/build-(sdk-package|minimal-template|populated-template)\.yml[ \t]*$' -and
-                    $text -match '(?m)^      - "v\*\.\*\.\*"[ \t]*$') {
+                $text = Read-Workflow $file.Name
+                $events = Get-WorkflowTrigger -Workflow $text
+                if ((Get-YamlWithoutCommentLine $text) -match '(?m)^    uses: \./\.github/workflows/build-(sdk-package|minimal-template|populated-template)\.yml[ \t]*$' -and
+                    $events.Contains('push') -and (Test-PushRunsForTag -Push $events['push'] -Tag 'v8.1.0')) {
                     $file.Name
                 }
             }
@@ -739,22 +924,93 @@ jobs:
     }
 
     Context 'on-release.yml promotion' {
-        It 'promotes exactly the packages the manifest says on-prerelease.yml produces' {
+        It 'promotes, across every job, exactly the packages the manifest says on-prerelease.yml produces' {
             $text = Read-Workflow 'on-release.yml'
-            $promoted = foreach ($ast in Get-WorkflowPowerShellAst -Workflow $text -Job 'promote-azure-artifact') {
-                Get-PromotedPackageName -Ast $ast
+            $promoted = foreach ($job in Get-WorkflowJobId -Workflow $text) {
+                foreach ($ast in Get-WorkflowPowerShellAst -Workflow $text -Job $job) {
+                    Get-PromotedPackageName -Ast $ast
+                }
             }
             $expected = @($script:manifest.Packages | Where-Object Producer -ceq 'on-prerelease.yml' | ForEach-Object Name)
             $expected | Should -HaveCount 9
             @($promoted | Sort-Object) | Should -Be @($expected | Sort-Object)
         }
+
+        # The promotion steps run for real in a child process, against a release source whose
+        # contracts each declare a different version, with Invoke-Promote and
+        # Invoke-ContractPromotion replaced by aliases that record what would be promoted. Each
+        # package must be promoted at the version the manifest derives for it. The release is a
+        # pre-release version, as a beta release is, because that is where the version functions
+        # differ in how they carry its label.
+        It 'promotes each package at the version the manifest derives from the release source' {
+            $releaseVersion = '8.2.0-beta.1'
+            $source = Join-Path $TestDrive 'promotion-source'
+            New-ReleaseSource -Root $source
+            # The promotion steps import package-helpers.psm1 from the working directory, and its
+            # version functions read their files beside it, so the copy reads this release source.
+            Copy-Item -LiteralPath (Join-Path $script:repoRoot 'package-helpers.psm1') -Destination $source
+            New-Item -ItemType Directory -Force -Path (Join-Path $source 'eng/verification') | Out-Null
+            Copy-Item -LiteralPath (Join-Path $script:repoRoot 'eng/verification/ContractPackageComparison.psm1') -Destination (Join-Path $source 'eng/verification')
+
+            $text = Get-YamlWithoutCommentLine (Read-Workflow 'on-release.yml')
+            $scripts = @(
+                foreach ($step in Get-WorkflowJobStep -Job (Get-WorkflowJobText -Workflow $text -Id 'promote-azure-artifact')) {
+                    $run = Get-WorkflowStepRun -Step $step
+                    if ($run -notmatch 'Invoke-Promote|Invoke-ContractPromotion') { continue }
+                    # Get-VersionNumber, which the workflow runs for steps.tool-release-source, reads
+                    # the release version from the tag; the release version stands in for it.
+                    $run = $run.Replace('${{ env.ARTIFACTS_PACKAGES_URL }}', 'https://packages.invalid').
+                        Replace('${{ env.ARTIFACTS_FEED_URL }}', 'https://feed.invalid/index.json').
+                        Replace('${{ steps.tool-release-source.outputs.dms-v }}', $releaseVersion)
+                    $run | Should -Not -Match '\$\{\{' -Because 'every expression in a promotion step must be substituted by the test'
+                    $run
+                }
+            )
+            $scripts.Count | Should -Be 9
+
+            $capture = Join-Path $TestDrive 'promoted.txt'
+            $driver = Join-Path $TestDrive 'promote-driver.ps1'
+            $stepFiles = for ($i = 0; $i -lt $scripts.Count; $i++) {
+                $path = Join-Path $TestDrive "promote-step-$i.ps1"
+                Set-Content -LiteralPath $path -Value $scripts[$i]
+                $path
+            }
+            Set-Content -LiteralPath $driver -Value @"
+`$ErrorActionPreference = 'Stop'
+`$env:RELEASE_REF = 'v$releaseVersion'
+`$env:ARTIFACTS_USERNAME = 'user'
+`$env:ARTIFACTS_API_KEY = 'key'
+function Save-ContractPromotion { param(`$PackagesURL, `$Username, `$Password, `$ServiceIndexUrl, `$ApiKey, `$PackageName, `$Version) Add-Content -LiteralPath '$capture' -Value "`$PackageName|`$Version" }
+# Invoke-Promote promotes Version when it is given, and otherwise the release ref without its v.
+function Save-Promote { param(`$PackagesURL, `$Username, `$ViewId, `$ReleaseRef, `$Password, `$PackageName, `$Version) Add-Content -LiteralPath '$capture' -Value "`$PackageName|`$(if ([string]::IsNullOrWhiteSpace(`$Version)) { `$ReleaseRef -replace 'v', '' } else { `$Version })" }
+Set-Alias -Name Invoke-ContractPromotion -Value Save-ContractPromotion -Scope Global
+Set-Alias -Name Invoke-Promote -Value Save-Promote -Scope Global
+Set-Location -LiteralPath '$source'
+$(($stepFiles | ForEach-Object { "& { . '$_' }" }) -join "`n")
+"@
+            $output = & pwsh -NoProfile -File $driver 2>&1 | Out-String
+            $LASTEXITCODE | Should -Be 0 -Because $output
+
+            $promoted = @{}
+            foreach ($line in Get-Content -LiteralPath $capture) {
+                $name, $version = $line -split '\|', 2
+                $promoted[$name] = $version
+            }
+            $packages = @($script:manifest.Packages | Where-Object Producer -ceq 'on-prerelease.yml')
+            @($promoted.Keys | Sort-Object) | Should -Be @($packages.Name | Sort-Object)
+            foreach ($package in $packages) {
+                $promoted[$package.Name] | Should -BeExactly (Get-ReleasePackageVersion -Package $package -ReleaseVersion $releaseVersion -SourceRoot $source) -Because "on-release.yml must promote $($package.Name) at its manifest version"
+            }
+        }
     }
 
-    Context 'on-prerelease.yml attached assets' {
-        It 'attaches exactly the SBOM, provenance and extra assets of the packages on-prerelease.yml produces' {
+    Context 'attached assets' {
+        It 'attaches, across every uploading job of on-prerelease.yml, exactly the assets of the packages it produces' {
             $text = Read-Workflow 'on-prerelease.yml'
-            $attached = foreach ($job in $script:attachJobs) {
-                Get-AttachedAssetName -Workflow $text -Job $job
+            $attached = foreach ($job in Get-UploadingJob -Workflow $text) {
+                $names = @(Get-AttachedAssetName -Workflow $text -Job $job)
+                $names | Should -Not -BeNullOrEmpty -Because "job $job uploads a release asset in a form this guard cannot read"
+                $names
             }
             $expected = @(
                 $script:manifest.Packages | Where-Object Producer -ceq 'on-prerelease.yml' |
@@ -763,6 +1019,20 @@ jobs:
             )
             $expected | Should -HaveCount 11
             @($attached | Sort-Object) | Should -Be @($expected | Sort-Object)
+        }
+
+        It 'attaches release assets only where this group reads them' {
+            $uploaders = foreach ($file in Get-ChildItem -LiteralPath $script:workflowRoot -Filter '*.yml') {
+                foreach ($job in Get-UploadingJob -Workflow (Read-Workflow $file.Name)) { "$($file.Name)|$job" }
+            }
+            # on-prerelease.yml is read job by job above; each reusable build attaches in one job,
+            # whose asset names the Pkg workflow matrices pin.
+            $read = @(
+                $uploaders | Where-Object { $_ -like 'on-prerelease.yml|*' }
+                'build-sdk-package.yml', 'build-minimal-template.yml', 'build-populated-template.yml' |
+                    ForEach-Object { "$_|attach-sbom-and-provenance-to-release" }
+            )
+            @($uploaders | Sort-Object) | Should -Be @($read | Sort-Object)
         }
     }
 }

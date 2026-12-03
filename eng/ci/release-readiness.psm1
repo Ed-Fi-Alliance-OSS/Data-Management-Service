@@ -11,15 +11,16 @@
 # starts the builders, and a human then flips it to a full release, which promotes packages and
 # images. Running these checks before the flip replaces looking at each of them by hand.
 #
-# Every check is a primitive that takes the external system it reads as a scriptblock, so a
-# caller can run it against fakes with no network, and so a later check of a published release
-# can reuse the same primitives. Each check returns result rows (Category, Item, Expected,
-# Actual, Passed) and never throws for a failed external call: a call that throws becomes a
-# failed row carrying the message, so one unreachable system does not hide the other results.
+# Every check takes the external system it reads as a scriptblock, so a caller can run it against
+# fakes with no network. Each check returns result rows (Category, Item, Expected, Actual, Passed)
+# and never throws for a failed external call: a call that throws becomes a failed row carrying
+# the message, so one unreachable system does not hide the other results.
 #
-# Row categories are Builder, Image, Asset, Feed and Hold. A Hold row is informational and always
-# passes: it names a package whose publication is held and the repository variables that release
-# it, so the summary shows why that package's feed and asset rows are absent.
+# Row categories are Release, Builder, Image, Asset, Feed and Hold. A Hold row fails: it names a
+# package whose publication is held and the repository variables that release it. The flip
+# promotes every package, held or not, and promoting one that was never published fails, so a
+# held package makes the release not ready. Its feed and asset rows are left out, because the
+# Hold row already says why they are absent.
 #
 # The release facts, such as the version each contract package declares, come from the source
 # tree of the tag being checked, never from the checkout this code runs in.
@@ -42,8 +43,10 @@ $script:MaxRunPages = 10
 
 function ConvertTo-PlainText {
     # A value that came from an API, a registry or an exception: control characters, including
-    # line breaks and escape sequences, become spaces, so it cannot start a workflow command or
-    # add a line to the summary.
+    # line breaks and escape sequences, become spaces, so the value stays on the one line its row
+    # is written on and cannot add a line to the log or the summary. Test-ReleaseReadiness.ps1
+    # opens each of those lines with the row's verdict, so a value never starts a line, where the
+    # runner would read it as a workflow command.
     [CmdletBinding()]
     [OutputType([string])]
     param(
@@ -142,7 +145,9 @@ function Get-HeldPackage {
         Returns the packages whose publication is held under the given repository variables.
     .DESCRIPTION
         A package is held when its manifest entry lists publication variables and any of them is
-        not exactly 'true'. A package with no listed variables is never held.
+        not 'true'. The comparison ignores case, as the workflows' own `vars.X == 'true'`
+        expressions do, so a value both sides read alike decides the same way. A package with no
+        listed variables is never held.
     .PARAMETER Package
         Package entries from Get-ReleaseManifest.
     .PARAMETER RepositoryVariables
@@ -161,7 +166,7 @@ function Get-HeldPackage {
 
     return @($Package | Where-Object {
             $hold = @($_.PublicationHold)
-            $hold.Count -gt 0 -and @($hold | Where-Object { $RepositoryVariables[$_] -cne 'true' }).Count -gt 0
+            $hold.Count -gt 0 -and @($hold | Where-Object { $RepositoryVariables[$_] -ne 'true' }).Count -gt 0
         })
 }
 
@@ -278,8 +283,11 @@ function Test-ReleaseImage {
 function Test-ReleaseAsset {
     <#
     .SYNOPSIS
-        Returns one row per expected release asset, and a passing warning row for each attached
-        asset that is not expected.
+        Returns a row for the GitHub Release, one row per expected release asset, and a passing
+        warning row for each attached asset that is not expected.
+    .DESCRIPTION
+        The Release row fails when the release cannot be read, and when it is already a full
+        release: a promoted release has nothing left to promote, so it is never ready.
     .PARAMETER ExpectedAsset
         The asset names the release must carry.
     .PARAMETER InvokeGitHubApi
@@ -294,14 +302,19 @@ function Test-ReleaseAsset {
         [Parameter(Mandatory)] [scriptblock] $InvokeGitHubApi
     )
 
+    $item = "GitHub Release $Tag"
+    $expected = 'a pre-release, not yet promoted'
     try {
         $release = & $InvokeGitHubApi "/repos/$Repository/releases/tags/$([uri]::EscapeDataString($Tag))"
         $attached = @($release.assets | ForEach-Object { [string] $_.name })
     }
     catch {
-        New-ReadinessRow -Category Asset -Item "GitHub Release $Tag" -Expected 'release can be read' -Actual "could not be read: $($_.Exception.Message)" -Passed $false
+        New-ReadinessRow -Category Release -Item $item -Expected $expected -Actual "could not be read: $($_.Exception.Message)" -Passed $false
         return
     }
+
+    $isPrerelease = $release.prerelease -eq $true
+    New-ReadinessRow -Category Release -Item $item -Expected $expected -Actual $(if ($isPrerelease) { 'a pre-release' } else { 'already a full release' }) -Passed $isPrerelease
 
     foreach ($name in $ExpectedAsset) {
         $present = $name -cin $attached
@@ -346,11 +359,14 @@ function Invoke-ReleaseReadiness {
     .SYNOPSIS
         Runs every readiness check for a release tag and returns the result rows.
     .DESCRIPTION
-        Reads what the release produces from Get-ReleaseManifest. A package whose publication is
-        held under RepositoryVariables is not expected on the feed and its assets are not
-        expected on the release; one passing Hold row per held package says so. A builder is
-        always expected to succeed, held or not. An asset of a held package that is attached
-        anyway is accepted without a warning.
+        Reads what the release produces from Get-ReleaseManifest. A package whose manifest entry
+        requires an attestation companion is expected on the feed together with its .Attestation
+        companion package at the same version, because its promotion refuses to run without it.
+
+        A package whose publication is held under RepositoryVariables gets one failing Hold row in
+        place of its feed and asset rows: the flip promotes it anyway, and that promotion fails
+        because it was never published. A builder is always expected to succeed, held or not. An
+        asset of a held package that is attached anyway is accepted without a warning.
     .PARAMETER Tag
         The release tag, for example v8.1.0.
     .PARAMETER SourceRoot
@@ -423,7 +439,11 @@ function Invoke-ReleaseReadiness {
 
     $versioned = foreach ($package in $expectedPackages) {
         try {
-            [pscustomobject]@{ Name = $package.Name; Version = [string] (& $GetPackageVersion $package $releaseVersion); Error = $null }
+            $version = [string] (& $GetPackageVersion $package $releaseVersion)
+            [pscustomobject]@{ Name = $package.Name; Version = $version; Error = $null }
+            if ($package.AttestationCompanion -ceq 'Required') {
+                [pscustomobject]@{ Name = "$($package.Name).Attestation"; Version = $version; Error = $null }
+            }
         }
         catch {
             [pscustomobject]@{ Name = $package.Name; Version = $null; Error = $_.Exception.Message }
@@ -436,7 +456,7 @@ function Invoke-ReleaseReadiness {
 
     foreach ($package in $held) {
         $variables = $package.PublicationHold -join ', '
-        New-ReadinessRow -Category Hold -Item $package.Name -Expected 'publication held until its variables are all true' -Actual "held: not expected on the feed or the release; set $variables to 'true' to publish" -Passed $true
+        New-ReadinessRow -Category Hold -Item $package.Name -Expected "published: $variables all 'true'" -Actual 'held: never published, and the flip would fail promoting it' -Passed $false
     }
 }
 

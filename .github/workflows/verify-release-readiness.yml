@@ -27,7 +27,8 @@ jobs:
     name: Verify release readiness
     runs-on: ubuntu-latest
     steps:
-      # The tooling comes from the ref this run was dispatched on, normally main.
+      # The tooling comes from the ref this run was dispatched on. Only a run from main announces
+      # readiness; a run from another branch checks with that branch's tooling and stays quiet.
       - name: Checkout the repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -46,11 +47,23 @@ jobs:
       # The release facts, such as the version each contract declares, are read from the tag's own
       # tree, which is kept apart from the tooling above.
       - name: Checkout the release tag
+        id: release-source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: refs/tags/${{ inputs.tag }}
           path: release-source
           persist-credentials: false
+
+      # A tag that is a version but does not exist fails the checkout, before any check could
+      # write the summary, so the summary says why.
+      - name: Explain a release tag that cannot be checked out
+        if: failure() && steps.release-source.outcome == 'failure'
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          "## Release readiness for $env:RELEASE_TAG`n`nThe release tag $env:RELEASE_TAG could not be checked out, so nothing was checked. Check that the tag exists." |
+            Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding utf8
 
       # The feed check compares versions through NuGet's own parsers, which package-helpers.psm1
       # loads from the installed .NET SDK. This pins the same SDK every release job uses.
@@ -66,6 +79,7 @@ jobs:
           RELEASE_TAG: ${{ inputs.tag }}
           REPOSITORY: ${{ github.repository }}
           DMS_IMAGE: ${{ vars.IMAGE_NAME }}
+          ARTIFACTS_FEED_URL: ${{ vars.AZURE_ARTIFACTS_FEED_URL }}
           MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED: ${{ vars.MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED }}
           TEMPLATE_ATTESTATION_SIGNING_ENABLED: ${{ vars.TEMPLATE_ATTESTATION_SIGNING_ENABLED }}
         run: |
@@ -79,14 +93,18 @@ jobs:
               TEMPLATE_ATTESTATION_SIGNING_ENABLED  = $env:TEMPLATE_ATTESTATION_SIGNING_ENABLED
             }
           }
-          # Without the variable, the script checks its own default image.
+          # Without a variable, the script checks its own default image or feed. The feed variable
+          # is the one the package builders publish to and on-release.yml promotes from.
           if (-not [string]::IsNullOrWhiteSpace($env:DMS_IMAGE)) {
             $parameters.DmsImage = $env:DMS_IMAGE
+          }
+          if (-not [string]::IsNullOrWhiteSpace($env:ARTIFACTS_FEED_URL)) {
+            $parameters.ServiceIndexUrl = $env:ARTIFACTS_FEED_URL
           }
           ./eng/ci/Test-ReleaseReadiness.ps1 @parameters
 
       - name: Announce readiness on Slack
-        if: success() && github.repository_owner == 'Ed-Fi-Alliance-OSS'
+        if: success() && github.repository_owner == 'Ed-Fi-Alliance-OSS' && github.ref == 'refs/heads/main'
         uses: slackapi/slack-github-action@485a9d42d3a73031f12ec201c457e2162c45d02d # v2.0.0
         with:
           payload: |

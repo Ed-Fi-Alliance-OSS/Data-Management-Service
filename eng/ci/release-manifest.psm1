@@ -37,18 +37,16 @@ $script:VersionSources = @{
 
 function Get-PackageEntry {
     # One package of the release. Every entry carries the same properties so a caller never has to
-    # test for one: a package without an SBOM, an engine or a hold carries $null or an empty value.
+    # test for one: a package without an SBOM or a hold carries $null or an empty value.
     [CmdletBinding()]
     [OutputType([pscustomobject])]
     param(
         [Parameter(Mandatory)] [string] $Name,
         [Parameter(Mandatory)] [ValidateSet('ReleaseVersion', 'SecurityMetadataTools', 'Contract', 'Template', 'Sdk')] [string] $Kind,
         [Parameter(Mandatory)] [string] $Producer,
-        [Parameter(Mandatory)] [string] $ProducerRefFormat,
         [string] $Sbom,
         [string] $Provenance,
         [string] $DataStandardVersion,
-        [string] $DatabaseEngine,
         [ValidateSet('None', 'Optional', 'Required')] [string] $AttestationCompanion = 'None',
         [string[]] $PublicationHold = @()
     )
@@ -57,11 +55,9 @@ function Get-PackageEntry {
         Name                 = $Name
         Kind                 = $Kind
         Producer             = $Producer
-        ProducerRefFormat    = $ProducerRefFormat
         Sbom                 = if ($Sbom) { $Sbom } else { $null }
         Provenance           = if ($Provenance) { $Provenance } else { $null }
         DataStandardVersion  = if ($DataStandardVersion) { $DataStandardVersion } else { $null }
-        DatabaseEngine       = if ($DatabaseEngine) { $DatabaseEngine } else { $null }
         AttestationCompanion = $AttestationCompanion
         PublicationHold      = [string[]] @($PublicationHold | Where-Object { $_ })
     }
@@ -76,12 +72,12 @@ function Get-ReleaseManifest {
 
         Packages: every NuGet package of the release. Each has Name; Kind (ReleaseVersion,
         SecurityMetadataTools, Contract, Template or Sdk); Producer, the workflow file that builds
-        and publishes it; ProducerRefFormat, the ref that workflow runs for, with {0} standing for
-        the release version; Sbom and Provenance, the names of its release assets, or $null when it
-        has none; DataStandardVersion, DatabaseEngine and AttestationCompanion (None, Optional or
-        Required, whether an .Attestation companion package may or must accompany it); and
-        PublicationHold, the names of the repository variables that must all be 'true' before the
-        package is first published, empty for a package that is never held.
+        and publishes it; Sbom and Provenance, the names of its release assets, or $null when it
+        has none; DataStandardVersion; AttestationCompanion (None, Optional or Required, whether
+        an .Attestation companion package at the same version may or must accompany it, Required
+        meaning its promotion refuses to run without one); and PublicationHold, the names of the
+        repository variables that must all be 'true' before the package is first published, empty
+        for a package that is never held.
 
         Images: the container images. Each has Name, Repository and PrereleasePrefix, the tag
         prefix of the pre-release image that promotion retags.
@@ -114,29 +110,22 @@ function Get-ReleaseManifest {
     # Service packages for the cs-pre- release. Each attaches its SBOM and provenance to the v
     # release.
     $appPackages = @(
-        @{ Name = 'EdFi.Api'; Provenance = 'edfiApi.intoto.jsonl'; Ref = 'dms-pre-{0}'; Kind = 'ReleaseVersion' }
-        @{ Name = 'EdFi.Api.ConfigurationService'; Provenance = 'edfiApiConfig.intoto.jsonl'; Ref = 'cs-pre-{0}'; Kind = 'ReleaseVersion' }
-        @{ Name = 'EdFi.Api.SchemaTools'; Provenance = 'edfiApiSchemaTools.intoto.jsonl'; Ref = 'dms-pre-{0}'; Kind = 'ReleaseVersion' }
-        @{ Name = 'EdFi.Api.DocumentCacheAdmin'; Provenance = 'edfiApiDocumentCacheAdmin.intoto.jsonl'; Ref = 'dms-pre-{0}'; Kind = 'ReleaseVersion' }
+        @{ Name = 'EdFi.Api'; Provenance = 'edfiApi.intoto.jsonl'; Kind = 'ReleaseVersion' }
+        @{ Name = 'EdFi.Api.ConfigurationService'; Provenance = 'edfiApiConfig.intoto.jsonl'; Kind = 'ReleaseVersion' }
+        @{ Name = 'EdFi.Api.SchemaTools'; Provenance = 'edfiApiSchemaTools.intoto.jsonl'; Kind = 'ReleaseVersion' }
+        @{ Name = 'EdFi.Api.DocumentCacheAdmin'; Provenance = 'edfiApiDocumentCacheAdmin.intoto.jsonl'; Kind = 'ReleaseVersion' }
         # Packed by the on-prerelease.yml cs-pre- run. The stable-dispatch Pkg workflow for this
         # package is not part of a release.
-        @{ Name = 'EdFi.Api.SecurityMetadataTools'; Provenance = 'edfiApiSecurityMetadataTools.intoto.jsonl'; Ref = 'cs-pre-{0}'; Kind = 'SecurityMetadataTools' }
+        @{ Name = 'EdFi.Api.SecurityMetadataTools'; Provenance = 'edfiApiSecurityMetadataTools.intoto.jsonl'; Kind = 'SecurityMetadataTools' }
     )
     foreach ($app in $appPackages) {
         $packages.Add((Get-PackageEntry -Name $app.Name -Kind $app.Kind -Producer 'on-prerelease.yml' `
-                -ProducerRefFormat $app.Ref -Sbom "$($app.Name)-SBOM.zip" -Provenance $app.Provenance))
+                -Sbom "$($app.Name)-SBOM.zip" -Provenance $app.Provenance))
     }
 
     # Contracts are versioned on their own surface and carry no release assets here.
-    $contracts = @(
-        @{ Name = 'EdFi.Api.Plugins'; Ref = 'dms-pre-{0}' }
-        @{ Name = 'EdFi.Api.CustomValidation'; Ref = 'dms-pre-{0}' }
-        @{ Name = 'EdFi.Api.Identity'; Ref = 'dms-pre-{0}' }
-        @{ Name = 'EdFi.Api.Secrets'; Ref = 'cs-pre-{0}' }
-    )
-    foreach ($contract in $contracts) {
-        $packages.Add((Get-PackageEntry -Name $contract.Name -Kind Contract -Producer 'on-prerelease.yml' `
-                -ProducerRefFormat $contract.Ref))
+    foreach ($contract in 'EdFi.Api.Plugins', 'EdFi.Api.CustomValidation', 'EdFi.Api.Identity', 'EdFi.Api.Secrets') {
+        $packages.Add((Get-PackageEntry -Name $contract -Kind Contract -Producer 'on-prerelease.yml'))
     }
 
     # Built by the Pkg workflows on the push of the v tag, one package per Data Standard version.
@@ -147,7 +136,7 @@ function Get-ReleaseManifest {
     foreach ($sdk in $sdks) {
         foreach ($standard in '5.2.0', '6.1.0') {
             $name = "$($sdk.Base).Standard.$standard"
-            $packages.Add((Get-PackageEntry -Name $name -Kind Sdk -Producer $sdk.Workflow -ProducerRefFormat 'v{0}' `
+            $packages.Add((Get-PackageEntry -Name $name -Kind Sdk -Producer $sdk.Workflow `
                     -Sbom "$name-SBOM.zip" -Provenance $sdk.Provenance[$standard] -DataStandardVersion $standard))
         }
     }
@@ -155,18 +144,17 @@ function Get-ReleaseManifest {
     # PostgreSQL templates may promote without an attestation companion; SQL Server templates may
     # not, and are held until both publication variables are 'true'.
     $templates = @(
-        @{ Workflow = 'EdFi.Api.Minimal.Template.PostgreSQL.yml'; Base = 'EdFi.Api.Minimal.Template.PostgreSql'; Engine = 'postgresql'; Provenance = @{ '5.2.0' = 'minimal.template.intoto.jsonl'; '6.1.0' = 'minimal.template.6.1.0.intoto.jsonl' } }
-        @{ Workflow = 'EdFi.Api.Minimal.Template.MsSql.yml'; Base = 'EdFi.Api.Minimal.Template.MsSql'; Engine = 'mssql'; Provenance = @{ '5.2.0' = 'minimal.template.mssql.intoto.jsonl'; '6.1.0' = 'minimal.template.mssql.6.1.0.intoto.jsonl' } }
-        @{ Workflow = 'EdFi.Api.Populated.Template.PostgreSQL.yml'; Base = 'EdFi.Api.Populated.Template.PostgreSql'; Engine = 'postgresql'; Provenance = @{ '5.2.0' = 'populated.template.intoto.jsonl'; '6.1.0' = 'populated.template.6.1.0.intoto.jsonl' } }
-        @{ Workflow = 'EdFi.Api.Populated.Template.MsSql.yml'; Base = 'EdFi.Api.Populated.Template.MsSql'; Engine = 'mssql'; Provenance = @{ '5.2.0' = 'populated.template.mssql.intoto.jsonl'; '6.1.0' = 'populated.template.mssql.6.1.0.intoto.jsonl' } }
+        @{ Workflow = 'EdFi.Api.Minimal.Template.PostgreSQL.yml'; Base = 'EdFi.Api.Minimal.Template.PostgreSql'; Mssql = $false; Provenance = @{ '5.2.0' = 'minimal.template.intoto.jsonl'; '6.1.0' = 'minimal.template.6.1.0.intoto.jsonl' } }
+        @{ Workflow = 'EdFi.Api.Minimal.Template.MsSql.yml'; Base = 'EdFi.Api.Minimal.Template.MsSql'; Mssql = $true; Provenance = @{ '5.2.0' = 'minimal.template.mssql.intoto.jsonl'; '6.1.0' = 'minimal.template.mssql.6.1.0.intoto.jsonl' } }
+        @{ Workflow = 'EdFi.Api.Populated.Template.PostgreSQL.yml'; Base = 'EdFi.Api.Populated.Template.PostgreSql'; Mssql = $false; Provenance = @{ '5.2.0' = 'populated.template.intoto.jsonl'; '6.1.0' = 'populated.template.6.1.0.intoto.jsonl' } }
+        @{ Workflow = 'EdFi.Api.Populated.Template.MsSql.yml'; Base = 'EdFi.Api.Populated.Template.MsSql'; Mssql = $true; Provenance = @{ '5.2.0' = 'populated.template.mssql.intoto.jsonl'; '6.1.0' = 'populated.template.mssql.6.1.0.intoto.jsonl' } }
     )
     foreach ($template in $templates) {
-        $isMssql = $template.Engine -eq 'mssql'
+        $isMssql = $template.Mssql
         foreach ($standard in '5.2.0', '6.1.0') {
             $name = "$($template.Base).$standard"
-            $packages.Add((Get-PackageEntry -Name $name -Kind Template -Producer $template.Workflow -ProducerRefFormat 'v{0}' `
+            $packages.Add((Get-PackageEntry -Name $name -Kind Template -Producer $template.Workflow `
                     -Sbom "$name-SBOM.zip" -Provenance $template.Provenance[$standard] -DataStandardVersion $standard `
-                    -DatabaseEngine $template.Engine `
                     -AttestationCompanion $(if ($isMssql) { 'Required' } else { 'Optional' }) `
                     -PublicationHold $(if ($isMssql) { $script:MssqlTemplateHold } else { @() })))
         }
