@@ -483,29 +483,35 @@ public abstract class ProfileOmittedCollectionItemObjectRetentionTests
 
     /// <summary>
     /// The addresses collection, keyed by identityField0, with period's beginDate, room and note
-    /// stored on the address row. When <paramref name="unifyCodes"/>, the address's code and
-    /// period.code share one canonical column, each with a synthetic presence column.
+    /// stored on the address row unless <paramref name="withPeriod"/> is false. When
+    /// <paramref name="unifyCodes"/>, the address's code and period.code share one canonical
+    /// column, each with a synthetic presence column.
     /// </summary>
-    private static TableWritePlan AddressesPlan(bool unifyCodes)
+    private static TableWritePlan AddressesPlan(bool unifyCodes, bool withPeriod = true)
     {
         var itemId = Column("CollectionItemId", ColumnKind.CollectionKey, null);
         var documentId = Column("Thing_DocumentId", ColumnKind.ParentKeyPart, null);
         var ordinal = Column("Ordinal", ColumnKind.Ordinal, null);
         var identity = Column("IdentityField0", ColumnKind.Scalar, StringType(), "$.identityField0");
-        var beginDate = Column("PeriodBeginDate", ColumnKind.Scalar, StringType(), "$.period.beginDate");
-        var room = Column("PeriodRoom", ColumnKind.Scalar, StringType(), "$.period.room");
-        var note = Column("PeriodNote", ColumnKind.Scalar, StringType(), "$.period.note");
-        List<DbColumnModel> columns = [itemId, documentId, ordinal, identity, beginDate, room, note];
+        List<DbColumnModel> columns = [itemId, documentId, ordinal, identity];
         List<WriteColumnBinding> bindings =
         [
             Binding(itemId, new WriteValueSource.Precomputed()),
             Binding(documentId, new WriteValueSource.ParentKeyPart(0)),
             Binding(ordinal, new WriteValueSource.Ordinal()),
             ScalarBinding(identity, StringType()),
-            ScalarBinding(beginDate, StringType()),
-            ScalarBinding(room, StringType()),
-            ScalarBinding(note, StringType()),
         ];
+        if (withPeriod)
+        {
+            DbColumnModel[] periodColumns =
+            [
+                Column("PeriodBeginDate", ColumnKind.Scalar, StringType(), "$.period.beginDate"),
+                Column("PeriodRoom", ColumnKind.Scalar, StringType(), "$.period.room"),
+                Column("PeriodNote", ColumnKind.Scalar, StringType(), "$.period.note"),
+            ];
+            columns.AddRange(periodColumns);
+            bindings.AddRange(periodColumns.Select(column => ScalarBinding(column, StringType())));
+        }
         List<KeyUnificationWritePlan> keyUnificationPlans = [];
 
         if (unifyCodes)
@@ -611,17 +617,29 @@ public abstract class ProfileOmittedCollectionItemObjectRetentionTests
     }
 
     /// <summary>
-    /// A collection under an address's period, keyed by identityField0. The address row is its
-    /// table-backed parent; the compiler also gives it a root-scope locator.
+    /// A collection under a collection row, keyed by identityField0, with a string column for
+    /// each of <paramref name="scalarMembers"/>. The parent collection row is its table-backed
+    /// parent; the compiler also gives it a root-scope locator.
     /// </summary>
-    private static TableWritePlan ChildPlan(string tableName, string jsonScope)
+    /// <param name="scalarMembers">The column name and source JSON path of each scalar member.</param>
+    private static TableWritePlan ChildPlan(
+        string tableName,
+        string jsonScope,
+        params (string ColumnName, string SourceJsonPath)[] scalarMembers
+    )
     {
         var itemId = Column("ChildItemId", ColumnKind.CollectionKey, null);
         var parentItemId = Column("ParentItemId", ColumnKind.ParentKeyPart, null);
         var ordinal = Column("Ordinal", ColumnKind.Ordinal, null);
         var identity = Column("IdentityField0", ColumnKind.Scalar, StringType(), "$.identityField0");
+        DbColumnModel[] scalars =
+        [
+            .. scalarMembers.Select(member =>
+                Column(member.ColumnName, ColumnKind.Scalar, StringType(), member.SourceJsonPath)
+            ),
+        ];
         var rootDocumentId = Column("RootDocumentId", ColumnKind.ParentKeyPart, null);
-        DbColumnModel[] columns = [itemId, parentItemId, ordinal, identity, rootDocumentId];
+        DbColumnModel[] columns = [itemId, parentItemId, ordinal, identity, .. scalars, rootDocumentId];
 
         var table = new DbTableModel(
             Table: new DbTableName(_schema, tableName),
@@ -661,6 +679,7 @@ public abstract class ProfileOmittedCollectionItemObjectRetentionTests
                 Binding(parentItemId, new WriteValueSource.ParentKeyPart(0)),
                 Binding(ordinal, new WriteValueSource.Ordinal()),
                 ScalarBinding(identity, StringType()),
+                .. scalars.Select(column => ScalarBinding(column, StringType())),
                 Binding(rootDocumentId, new WriteValueSource.DocumentId()),
             ],
             KeyUnificationPlans: [],
@@ -673,7 +692,13 @@ public abstract class ProfileOmittedCollectionItemObjectRetentionTests
                 UpdateByStableRowIdentitySql: "UPDATE",
                 DeleteByStableRowIdentitySql: "DELETE",
                 OrdinalBindingIndex: 2,
-                CompareBindingIndexesInOrder: [IdentityIndex, 2]
+                // Like the compiler: every binding but the row key and the locators, in binding order.
+                CompareBindingIndexesInOrder:
+                [
+                    2,
+                    IdentityIndex,
+                    .. Enumerable.Range(IdentityIndex + 1, scalars.Length),
+                ]
             ),
             CollectionKeyPreallocationPlan: new CollectionKeyPreallocationPlan(itemId.ColumnName, 0)
         );
@@ -862,6 +887,308 @@ public abstract class ProfileOmittedCollectionItemObjectRetentionTests
         [Test]
         public void It_keeps_the_hidden_notes_as_stored() =>
             AssertChildRowsAreKeptAsStored(Notes, A1ItemId, storedRowCount: 1);
+    }
+
+    /// <summary>
+    /// Two stored addresses each hold a period P1 whose optional term object requires beginDate
+    /// and an items collection. The profile hides the notes collection under term; term.room is
+    /// optional and visible. Both periods share one semantic identity, so only the full ancestor
+    /// chain, address and period, tells their child rows apart. The request keeps both periods
+    /// and omits each term. A hidden note keeps A1's term in the stored document; every stored
+    /// child of A2's term is visible, so A2's term is removed in full.
+    /// </summary>
+    [TestFixture]
+    public class Given_Periods_With_One_Identity_Under_Two_Addresses_That_Omit_The_Term
+        : ProfileOmittedCollectionItemObjectRetentionTests
+    {
+        private const string PeriodsScope = "$.addresses[*].periods[*]";
+        private const string TermScope = "$.addresses[*].periods[*].term";
+        private const string TermItemsScope = "$.addresses[*].periods[*].term.items[*]";
+        private const string TermNotesScope = "$.addresses[*].periods[*].term.notes[*]";
+        private const string PeriodIdentity = "P1";
+        private const long A1ItemId = 101L;
+        private const long A2ItemId = 102L;
+        private const long A1PeriodItemId = 201L;
+        private const long A2PeriodItemId = 202L;
+        private const int TermBeginDateIndex = 4;
+        private const int TermRoomIndex = 5;
+
+        /// <summary>
+        /// Each stored address with its period: the stored term.beginDate and term.room, and the
+        /// identities of the stored items and notes under the term.
+        /// </summary>
+        private static readonly (
+            string Identity,
+            long ItemId,
+            long PeriodItemId,
+            object?[] StoredTermValues,
+            string[] StoredItems,
+            string[] StoredNotes
+        )[] _storedAddresses =
+        [
+            ("A1", A1ItemId, A1PeriodItemId, ["2020-01-01", "R1"], ["I1", "I2"], ["N1"]),
+            ("A2", A2ItemId, A2PeriodItemId, ["2021-01-01", "R2"], ["J1"], []),
+        ];
+
+        private TableWritePlan _periods = null!;
+        private TableWritePlan _termItems = null!;
+        private TableWritePlan _termNotes = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            var (rootColumns, rootBindings) = RootColumns();
+            var root = RootPlan(rootColumns, rootBindings);
+            var addresses = AddressesPlan(unifyCodes: false, withPeriod: false);
+            _periods = ChildPlan(
+                "ThingAddressPeriod",
+                PeriodsScope,
+                ("TermBeginDate", "$.term.beginDate"),
+                ("TermRoom", "$.term.room")
+            );
+            _termItems = ChildPlan("ThingAddressPeriodTermItem", TermItemsScope);
+            _termNotes = ChildPlan("ThingAddressPeriodTermNote", TermNotesScope);
+            TableWritePlan[] tablePlans = [root, addresses, _periods, _termItems, _termNotes];
+            var plan = new ResourceWritePlan(
+                new RelationalResourceModel(
+                    Resource: new QualifiedResourceName("Ed-Fi", "Thing"),
+                    PhysicalSchema: _schema,
+                    StorageKind: ResourceStorageKind.RelationalTables,
+                    Root: root.TableModel,
+                    TablesInDependencyOrder: [.. tablePlans.Select(tablePlan => tablePlan.TableModel)],
+                    DocumentReferenceBindings: [],
+                    DescriptorEdgeSources: []
+                ),
+                tablePlans
+            );
+
+            var requestAddresses = new JsonArray();
+            var addressCandidates = new List<CollectionWriteCandidate>();
+            var visibleRequestItems = new List<VisibleRequestCollectionItem>();
+            var requestScopeStates = new List<RequestScopeState> { RequestVisiblePresentScope("$") };
+            var storedScopeStates = new List<StoredScopeState> { StoredVisiblePresentScope("$") };
+            var visibleStoredRows = new List<VisibleStoredCollectionRow>();
+            var storedAddressRows = new List<object?[]>();
+            var storedPeriodRows = new List<object?[]>();
+            var storedItemRows = new List<object?[]>();
+            var storedNoteRows = new List<object?[]>();
+            var nextChildItemId = 301L;
+
+            for (var addressOrdinal = 0; addressOrdinal < _storedAddresses.Length; addressOrdinal++)
+            {
+                var (identity, itemId, periodItemId, storedTermValues, storedItems, storedNotes) =
+                    _storedAddresses[addressOrdinal];
+                var addressRowAddress = new CollectionRowAddress(
+                    AddressesScope,
+                    new ScopeInstanceAddress("$", []),
+                    SemanticIdentity(identity)
+                );
+                var addressInstance = new AncestorCollectionInstance(
+                    AddressesScope,
+                    SemanticIdentity(identity)
+                );
+                var periodRowAddress = new CollectionRowAddress(
+                    PeriodsScope,
+                    new ScopeInstanceAddress(AddressesScope, [addressInstance]),
+                    SemanticIdentity(PeriodIdentity)
+                );
+                var termAddress = new ScopeInstanceAddress(
+                    TermScope,
+                    [
+                        addressInstance,
+                        new AncestorCollectionInstance(PeriodsScope, SemanticIdentity(PeriodIdentity)),
+                    ]
+                );
+                var requestPath = $"$.addresses[{addressOrdinal}]";
+
+                // The request keeps the address and its period, and omits the period's term.
+                requestAddresses.Add(
+                    new JsonObject
+                    {
+                        ["identityField0"] = identity,
+                        ["periods"] = new JsonArray(new JsonObject { ["identityField0"] = PeriodIdentity }),
+                    }
+                );
+                addressCandidates.Add(
+                    Candidate(
+                        addresses,
+                        [addressOrdinal],
+                        identity,
+                        [],
+                        [Candidate(_periods, [addressOrdinal, 0], PeriodIdentity, [null, null, DocumentId])]
+                    )
+                );
+                visibleRequestItems.Add(
+                    new VisibleRequestCollectionItem(
+                        addressRowAddress,
+                        Creatable: true,
+                        RequestJsonPath: requestPath
+                    )
+                );
+                visibleRequestItems.Add(
+                    new VisibleRequestCollectionItem(
+                        periodRowAddress,
+                        Creatable: true,
+                        RequestJsonPath: $"{requestPath}.periods[0]"
+                    )
+                );
+                requestScopeStates.Add(
+                    new RequestScopeState(termAddress, ProfileVisibilityKind.VisibleAbsent, Creatable: true)
+                );
+
+                // The stored term holds no hidden member; Core shows its items and none of its notes.
+                storedScopeStates.Add(
+                    new StoredScopeState(termAddress, ProfileVisibilityKind.VisiblePresent, [])
+                );
+                visibleStoredRows.Add(new VisibleStoredCollectionRow(addressRowAddress, []));
+                visibleStoredRows.Add(new VisibleStoredCollectionRow(periodRowAddress, []));
+                storedAddressRows.Add([itemId, DocumentId, addressOrdinal, identity]);
+                storedPeriodRows.Add([
+                    periodItemId,
+                    itemId,
+                    0,
+                    PeriodIdentity,
+                    .. storedTermValues,
+                    DocumentId,
+                ]);
+                for (var itemOrdinal = 0; itemOrdinal < storedItems.Length; itemOrdinal++)
+                {
+                    storedItemRows.Add([
+                        nextChildItemId++,
+                        periodItemId,
+                        itemOrdinal,
+                        storedItems[itemOrdinal],
+                        DocumentId,
+                    ]);
+                    visibleStoredRows.Add(
+                        new VisibleStoredCollectionRow(
+                            new CollectionRowAddress(
+                                TermItemsScope,
+                                termAddress,
+                                SemanticIdentity(storedItems[itemOrdinal])
+                            ),
+                            []
+                        )
+                    );
+                }
+                for (var noteOrdinal = 0; noteOrdinal < storedNotes.Length; noteOrdinal++)
+                {
+                    storedNoteRows.Add([
+                        nextChildItemId++,
+                        periodItemId,
+                        noteOrdinal,
+                        storedNotes[noteOrdinal],
+                        DocumentId,
+                    ]);
+                }
+            }
+
+            var body = new JsonObject { ["name"] = "Ada", ["addresses"] = requestAddresses };
+            var request = new ProfileAppliedWriteRequest(
+                body,
+                RootResourceCreatable: true,
+                [.. requestScopeStates],
+                [.. visibleRequestItems]
+            );
+            var context = new ProfileAppliedWriteContext(
+                request,
+                new JsonObject(),
+                [.. storedScopeStates],
+                [.. visibleStoredRows]
+            );
+            var currentState = new RelationalWriteCurrentState(
+                new DocumentMetadataRow(
+                    DocumentId: DocumentId,
+                    DocumentUuid: Guid.Parse("aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb"),
+                    ContentVersion: 1L,
+                    ContentLastModifiedAt: new DateTimeOffset(2026, 4, 17, 12, 0, 0, TimeSpan.Zero),
+                    ResourceKeyId: 1
+                ),
+                [
+                    new HydratedTableRows(
+                        root.TableModel,
+                        [
+                            [DocumentId, "Ada"],
+                        ]
+                    ),
+                    new HydratedTableRows(addresses.TableModel, storedAddressRows),
+                    new HydratedTableRows(_periods.TableModel, storedPeriodRows),
+                    new HydratedTableRows(_termItems.TableModel, storedItemRows),
+                    new HydratedTableRows(_termNotes.TableModel, storedNoteRows),
+                ],
+                []
+            );
+
+            Outcome = BuildProfileSynthesizer()
+                .Synthesize(
+                    new RelationalWriteProfileMergeRequest(
+                        writePlan: plan,
+                        flattenedWriteSet: new FlattenedWriteSet(
+                            new RootWriteRowBuffer(
+                                root,
+                                [
+                                    new FlattenedWriteValue.Literal(DocumentId),
+                                    new FlattenedWriteValue.Literal("Ada"),
+                                ],
+                                collectionCandidates: addressCandidates
+                            )
+                        ),
+                        writableRequestBody: body,
+                        currentState: currentState,
+                        profileRequest: request,
+                        profileAppliedContext: context,
+                        resolvedReferences: EmptyResolvedReferenceSet()
+                    )
+                    {
+                        RequiredMemberPathsByTableScope = new Dictionary<string, IReadOnlySet<string>>
+                        {
+                            ["$"] = new HashSet<string>(),
+                            [AddressesScope] = new HashSet<string> { "identityField0" },
+                            [PeriodsScope] = new HashSet<string>
+                            {
+                                "identityField0",
+                                "term.beginDate",
+                                "term.items",
+                            },
+                        },
+                    }
+                );
+        }
+
+        /// <summary>
+        /// Returns the merged period of the address, which must be its stored period, updated.
+        /// </summary>
+        private object?[] MergedPeriod(long addressItemId, long periodItemId)
+        {
+            var period = MergedChildRows(_periods, addressItemId).Should().ContainSingle().Subject;
+            period[0].Should().Be(periodItemId);
+            return period;
+        }
+
+        [Test]
+        public void It_keeps_the_required_member_of_the_term_the_hidden_note_keeps_and_clears_the_optional_one()
+        {
+            var a1Period = MergedPeriod(A1ItemId, A1PeriodItemId);
+            a1Period[TermBeginDateIndex].Should().Be("2020-01-01");
+            a1Period[TermRoomIndex].Should().BeNull();
+        }
+
+        [Test]
+        public void It_keeps_the_hidden_note_as_stored() =>
+            AssertChildRowsAreKeptAsStored(_termNotes, A1PeriodItemId, storedRowCount: 1);
+
+        [Test]
+        public void It_keeps_every_row_of_the_required_collection_of_that_term_as_stored() =>
+            AssertChildRowsAreKeptAsStored(_termItems, A1PeriodItemId, storedRowCount: 2);
+
+        [Test]
+        public void It_removes_the_term_whose_stored_children_are_all_visible()
+        {
+            var a2Period = MergedPeriod(A2ItemId, A2PeriodItemId);
+            a2Period[TermBeginDateIndex].Should().BeNull();
+            a2Period[TermRoomIndex].Should().BeNull();
+            AssertChildRowsAreDeleted(_termItems, A2PeriodItemId, storedRowCount: 1);
+        }
     }
 
     /// <summary>
