@@ -58,6 +58,10 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         "application/vnd.ed-fi.graduationplan.requiredassessment-excludes-assessmentreference-property.writable+json";
     private const string AssessmentReferenceIncludedWritable =
         "application/vnd.ed-fi.graduationplan.requiredassessment-includes-assessmentreference.writable+json";
+    private const string UnnamedObjectWritable =
+        "application/vnd.ed-fi.learningstandard.excludeonly-collection-beside-unnamed-object.writable+json";
+    private const string IncludeOnlyUnnamedObjectWritable =
+        "application/vnd.ed-fi.learningstandard.includeonly-description-beside-unnamed-object.writable+json";
     private const string ExtensionWithObjectWritable =
         "application/vnd.ed-fi.school.excludeonly-extension-with-object.writable+json";
     private const string ExtensionObjectWritable =
@@ -1058,6 +1062,149 @@ internal static class ExcludeOnlyListedMembersProfileScenario
             ["namespace"] = "uri://ed-fi.org/Survey",
             ["surveyTitle"] = title,
         };
+
+    // ---------------------------------------------------------------------------------------------
+    // Collection inside an object that the profile does not name
+    // ---------------------------------------------------------------------------------------------
+
+    public static Task It_updates_by_put_a_collection_inside_an_object_the_profile_does_not_name(
+        ApiIntegrationHarness harness
+    ) => UpdateACollectionInsideAnUnnamedObjectAsync(harness, HttpMethod.Put);
+
+    public static Task It_updates_by_post_a_collection_inside_an_object_the_profile_does_not_name(
+        ApiIntegrationHarness harness
+    ) => UpdateACollectionInsideAnUnnamedObjectAsync(harness, HttpMethod.Post);
+
+    /// <summary>
+    /// The rule lists academicSubjects and names no rule for contentStandard, so contentStandard
+    /// stays visible and so do the rows of its authors collection. The update replaces the authors,
+    /// removing a stored one, and keeps the listed academicSubjects as stored.
+    /// </summary>
+    private static async Task UpdateACollectionInsideAnUnnamedObjectAsync(
+        ApiIntegrationHarness harness,
+        HttpMethod method
+    )
+    {
+        await SeedDescriptorsAsync(harness);
+        string learningStandardId = $"UNNAMED-OBJECT-LS-{method.Method}";
+        JsonObject create = LearningStandard(learningStandardId, "Original", "A");
+        create["contentStandard"]!["authors"] = Authors("Author 1", "Author 2");
+        string location = await CreateAsync(harness, LearningStandardsEndpoint, create);
+
+        string description = $"Updated by {method.Method}";
+        JsonObject update = LearningStandard(learningStandardId, description, "A");
+        update["contentStandard"]!["authors"] = Authors("Author 2", "Author 3");
+        update["academicSubjects"] = new JsonArray(
+            new JsonObject
+            {
+                ["academicSubjectDescriptor"] = Descriptor("AcademicSubjectDescriptor", "Science"),
+            }
+        );
+        string path = LearningStandardsEndpoint;
+        HttpStatusCode expectedStatus = HttpStatusCode.OK;
+        if (method == HttpMethod.Put)
+        {
+            update["id"] = location.Split('/')[^1];
+            path = location;
+            expectedStatus = HttpStatusCode.NoContent;
+        }
+
+        using HttpResponseMessage response = await SendAsync(
+            harness,
+            method,
+            path,
+            update,
+            UnnamedObjectWritable
+        );
+        response
+            .StatusCode.Should()
+            .Be(expectedStatus, $"{method}: {await response.Content.ReadAsStringAsync()}");
+
+        JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
+        stored["description"]!.GetValue<string>().Should().Be(description, $"{method}: {stored}");
+        stored["contentStandard"]!["authors"]!
+            .AsArray()
+            .Select(item => item!["author"]!.GetValue<string>())
+            .Should()
+            .Equal(
+                ["Author 2", "Author 3"],
+                $"{method}: the profile does not name contentStandard, so its authors are visible: {stored}"
+            );
+        stored["academicSubjects"]!
+            .AsArray()
+            .Select(item => item!["academicSubjectDescriptor"]!.GetValue<string>())
+            .Should()
+            .Equal(
+                [Descriptor("AcademicSubjectDescriptor", "Mathematics")],
+                $"{method}: the rule lists academicSubjects: {stored}"
+            );
+    }
+
+    public static Task It_keeps_on_put_a_collection_inside_an_object_an_IncludeOnly_rule_does_not_name(
+        ApiIntegrationHarness harness
+    ) => KeepACollectionInsideAnObjectTheIncludeOnlyRuleHidesAsync(harness, HttpMethod.Put);
+
+    public static Task It_keeps_on_post_a_collection_inside_an_object_an_IncludeOnly_rule_does_not_name(
+        ApiIntegrationHarness harness
+    ) => KeepACollectionInsideAnObjectTheIncludeOnlyRuleHidesAsync(harness, HttpMethod.Post);
+
+    /// <summary>
+    /// The IncludeOnly rule includes only description and names no rule for contentStandard, so
+    /// contentStandard is hidden with its authors. The update changes description and keeps
+    /// contentStandard and its authors as stored, ignoring the submitted values.
+    /// </summary>
+    private static async Task KeepACollectionInsideAnObjectTheIncludeOnlyRuleHidesAsync(
+        ApiIntegrationHarness harness,
+        HttpMethod method
+    )
+    {
+        await SeedDescriptorsAsync(harness);
+        string learningStandardId = $"HIDDEN-UNNAMED-OBJECT-LS-{method.Method}";
+        JsonObject create = LearningStandard(learningStandardId, "Original", "A");
+        create["contentStandard"]!["authors"] = Authors("Author 1", "Author 2");
+        string location = await CreateAsync(harness, LearningStandardsEndpoint, create);
+
+        string description = $"Updated by {method.Method}";
+        JsonObject update = LearningStandard(learningStandardId, description, "B");
+        update["contentStandard"]!["authors"] = Authors("Author 3");
+        string path = LearningStandardsEndpoint;
+        HttpStatusCode expectedStatus = HttpStatusCode.OK;
+        if (method == HttpMethod.Put)
+        {
+            update["id"] = location.Split('/')[^1];
+            path = location;
+            expectedStatus = HttpStatusCode.NoContent;
+        }
+
+        using HttpResponseMessage response = await SendAsync(
+            harness,
+            method,
+            path,
+            update,
+            IncludeOnlyUnnamedObjectWritable
+        );
+        response
+            .StatusCode.Should()
+            .Be(expectedStatus, $"{method}: {await response.Content.ReadAsStringAsync()}");
+
+        JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
+        stored["description"]!.GetValue<string>().Should().Be(description, $"{method}: {stored}");
+        stored["contentStandard"]!["title"]!
+            .GetValue<string>()
+            .Should()
+            .Be("A", $"{method}: the IncludeOnly rule hides contentStandard: {stored}");
+        stored["contentStandard"]!["authors"]!
+            .AsArray()
+            .Select(item => item!["author"]!.GetValue<string>())
+            .Should()
+            .Equal(
+                ["Author 1", "Author 2"],
+                $"{method}: the IncludeOnly rule hides contentStandard and its authors: {stored}"
+            );
+    }
+
+    private static JsonArray Authors(params string[] authors) =>
+        new([.. authors.Select(author => (JsonNode)new JsonObject { ["author"] = author })]);
 
     public static async Task It_creates_a_school_without_the_listed_extension(ApiIntegrationHarness harness)
     {

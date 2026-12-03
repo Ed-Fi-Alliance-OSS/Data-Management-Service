@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    An IncludeOnly rule that includes only description and names no rule for contentStandard, so
+    contentStandard and its authors collection are hidden.
+-->
+<Profile name="IncludeOnly-Description-Beside-Unnamed-Object">
+    <Resource name="LearningStandard">
+        <WriteContentType memberSelection="IncludeOnly">
+            <Property name="description" />
+        </WriteContentType>
+    </Resource>
+</Profile>

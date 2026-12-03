@@ -91,6 +91,30 @@ public sealed class Given_Mssql_ExcludeOnlyListedMembersProfile : MssqlApiIntegr
         );
 
     [Test]
+    public Task It_updates_by_put_a_collection_inside_an_object_the_profile_does_not_name() =>
+        ExcludeOnlyListedMembersProfileScenario.It_updates_by_put_a_collection_inside_an_object_the_profile_does_not_name(
+            Harness
+        );
+
+    [Test]
+    public Task It_updates_by_post_a_collection_inside_an_object_the_profile_does_not_name() =>
+        ExcludeOnlyListedMembersProfileScenario.It_updates_by_post_a_collection_inside_an_object_the_profile_does_not_name(
+            Harness
+        );
+
+    [Test]
+    public Task It_keeps_on_put_a_collection_inside_an_object_an_IncludeOnly_rule_does_not_name() =>
+        ExcludeOnlyListedMembersProfileScenario.It_keeps_on_put_a_collection_inside_an_object_an_IncludeOnly_rule_does_not_name(
+            Harness
+        );
+
+    [Test]
+    public Task It_keeps_on_post_a_collection_inside_an_object_an_IncludeOnly_rule_does_not_name() =>
+        ExcludeOnlyListedMembersProfileScenario.It_keeps_on_post_a_collection_inside_an_object_an_IncludeOnly_rule_does_not_name(
+            Harness
+        );
+
+    [Test]
     public Task It_creates_a_school_without_the_listed_extension() =>
         ExcludeOnlyListedMembersProfileScenario.It_creates_a_school_without_the_listed_extension(Harness);
 

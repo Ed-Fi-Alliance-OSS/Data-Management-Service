@@ -138,7 +138,9 @@ public static class StoredSideExistenceLookupBuilder
 
     /// <summary>
     /// Walks the members of a scope's JSON object, handling non-collection child scopes,
-    /// collection child scopes, and extensions.
+    /// collection child scopes, and extensions. Inside a collection item, it then emits states
+    /// for the child non-collection scopes the object lacks: their addresses need the item's
+    /// semantic identity, so <see cref="EmitMissingScopeStates"/> cannot emit them.
     /// </summary>
     private static void WalkScopeMembers(
         string jsonScope,
@@ -154,6 +156,8 @@ public static class StoredSideExistenceLookupBuilder
         HashSet<CollectionRowAddress> visibleRowAddresses
     )
     {
+        HashSet<string>? handledChildScopes = ancestorItems.Count > 0 ? [] : null;
+
         foreach (var kvp in source)
         {
             string memberName = kvp.Key;
@@ -173,7 +177,8 @@ public static class StoredSideExistenceLookupBuilder
                     classifiedRows,
                     visibleScopeAddresses,
                     walkedScopes,
-                    visibleRowAddresses
+                    visibleRowAddresses,
+                    handledChildScopes
                 );
                 continue;
             }
@@ -185,6 +190,7 @@ public static class StoredSideExistenceLookupBuilder
                 && childDesc.ScopeKind == ScopeKind.NonCollection
             )
             {
+                handledChildScopes?.Add(childNonCollectionScope);
                 WalkNonCollectionChild(
                     childNonCollectionScope,
                     memberValue,
@@ -224,6 +230,20 @@ public static class StoredSideExistenceLookupBuilder
             }
 
             // Scalar members are not addressed — skip
+        }
+
+        if (handledChildScopes is not null)
+        {
+            EmitAbsentChildScopeStates(
+                jsonScope,
+                ancestorItems,
+                classifier,
+                addressEngine,
+                scopesByJsonScope,
+                classifiedScopes,
+                walkedScopes,
+                handledChildScopes
+            );
         }
     }
 
@@ -344,92 +364,19 @@ public static class StoredSideExistenceLookupBuilder
             classifiedRows.Add(new VisibleStoredCollectionRow(rowAddress, hiddenPaths));
             visibleRowAddresses.Add(rowAddress);
 
-            // Walk child non-collection scopes inside this collection item
-            var newAncestors = new List<AncestorItemContext>(ancestorItems) { new(jsonScope, item) };
-            HashSet<string> itemHandledChildScopes = [];
-
-            foreach (var kvp in item.AsObject())
-            {
-                string itemMemberName = kvp.Key;
-                JsonNode? itemMemberValue = kvp.Value;
-
-                // Handle _ext inside collection items
-                if (itemMemberName == "_ext")
-                {
-                    WalkExtensions(
-                        jsonScope,
-                        itemMemberValue,
-                        newAncestors,
-                        classifier,
-                        addressEngine,
-                        scopesByJsonScope,
-                        classifiedScopes,
-                        classifiedRows,
-                        visibleScopeAddresses,
-                        walkedScopes,
-                        visibleRowAddresses,
-                        itemHandledChildScopes
-                    );
-                    continue;
-                }
-
-                // Check for nested non-collection scope
-                string nestedNonCollScope = $"{jsonScope}.{itemMemberName}";
-                if (
-                    scopesByJsonScope.TryGetValue(nestedNonCollScope, out var nestedDesc)
-                    && nestedDesc.ScopeKind == ScopeKind.NonCollection
-                )
-                {
-                    itemHandledChildScopes.Add(nestedNonCollScope);
-                    WalkNonCollectionChild(
-                        nestedNonCollScope,
-                        itemMemberValue,
-                        newAncestors,
-                        classifier,
-                        addressEngine,
-                        scopesByJsonScope,
-                        classifiedScopes,
-                        classifiedRows,
-                        visibleScopeAddresses,
-                        walkedScopes,
-                        visibleRowAddresses
-                    );
-                    continue;
-                }
-
-                // Check for nested collection scope
-                string nestedCollScope = $"{jsonScope}.{itemMemberName}[*]";
-                if (
-                    scopesByJsonScope.TryGetValue(nestedCollScope, out var nestedCollDesc)
-                    && nestedCollDesc.ScopeKind == ScopeKind.Collection
-                )
-                {
-                    WalkCollection(
-                        nestedCollScope,
-                        itemMemberValue,
-                        newAncestors,
-                        classifier,
-                        addressEngine,
-                        scopesByJsonScope,
-                        classifiedScopes,
-                        classifiedRows,
-                        visibleScopeAddresses,
-                        walkedScopes,
-                        visibleRowAddresses
-                    );
-                }
-            }
-
-            // Emit states for child non-collection scopes absent from this item
-            EmitAbsentChildScopeStates(
+            // Walk the child scopes inside this collection item
+            WalkScopeMembers(
                 jsonScope,
-                newAncestors,
+                item.AsObject(),
+                new List<AncestorItemContext>(ancestorItems) { new(jsonScope, item) },
                 classifier,
                 addressEngine,
                 scopesByJsonScope,
                 classifiedScopes,
+                classifiedRows,
+                visibleScopeAddresses,
                 walkedScopes,
-                itemHandledChildScopes
+                visibleRowAddresses
             );
         }
     }
@@ -495,8 +442,8 @@ public static class StoredSideExistenceLookupBuilder
 
     /// <summary>
     /// Emits StoredScopeState for child non-collection scopes of the given
-    /// parent scope that were not encountered during a collection item walk.
-    /// Recurses into each absent child to emit descendant states.
+    /// parent scope that were not encountered while walking a collection item or a present
+    /// object inside one. Recurses into each absent child to emit descendant states.
     /// </summary>
     private static void EmitAbsentChildScopeStates(
         string parentScope,

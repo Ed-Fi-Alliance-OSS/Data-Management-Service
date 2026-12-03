@@ -9,7 +9,6 @@ using EdFi.DataManagementService.Backend;
 using EdFi.DataManagementService.Backend.External;
 using EdFi.DataManagementService.Backend.External.Plans;
 using EdFi.DataManagementService.Backend.Tests.Common;
-using EdFi.DataManagementService.Backend.Tests.Unit.Profile;
 using EdFi.DataManagementService.Core.External.Backend;
 using EdFi.DataManagementService.Core.External.Model;
 using FluentAssertions;
@@ -4575,8 +4574,7 @@ public class Given_RelationalWriteFlattener
 
     private static TableWritePlan UseSchoolDocumentReferenceAsSemanticIdentity(TableWritePlan tablePlan)
     {
-        var mergePlan =
-            tablePlan.CollectionMergePlan
+        var mergePlan = tablePlan.CollectionMergePlan
             ?? throw new InvalidOperationException(
                 "Expected the period table to have a collection merge plan."
             );
@@ -5892,7 +5890,7 @@ public class Given_RelationalWriteFlattener_with_an_inlined_parent_collection
     public void Setup()
     {
         _sut = new RelationalWriteFlattener();
-        var (plan, _, _) = NestedTopologyBuilders.BuildRootParentsAndDetailChildrenPlan();
+        var (plan, _, _) = NestedCollectionWritePlans.BuildRootParentsAndDetailChildrenPlan();
         _writePlan = plan;
         _documentUuid = new DocumentUuid(Guid.Parse("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"));
     }
@@ -5958,7 +5956,7 @@ public class Given_RelationalWriteFlattener_with_an_inlined_parent_collection
         parentAFirstChild.OrdinalPath.Should().Equal(0, 0);
         parentAFirstChild.RequestOrder.Should().Be(0);
         parentAFirstChild.SemanticIdentityValues.Should().Equal("A1");
-        // Children plan layout: [ChildItemId, ParentItemId, Ordinal, IdentityField0].
+        // Children plan layout: [ChildItemId, ParentItemId, Ordinal, IdentityField0, RootDocumentId].
         // ParentItemId binds via WriteValueSource.ParentKeyPart(0) so it must point at the
         // owning parent candidate's PhysicalRowIdentity slot 0 (the parent's CollectionItemId).
         parentAFirstChild
