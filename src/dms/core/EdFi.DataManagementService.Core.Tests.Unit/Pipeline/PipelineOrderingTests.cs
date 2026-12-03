@@ -1963,8 +1963,7 @@ public class PipelineOrderingTests
     /// 400 in a media type set by a constructor argument. Only the identity JSON-body pipeline opts in
     /// to application/problem+json, the media type its OpenAPI document declares; the resource write
     /// pipelines keep application/json. The difference lives entirely in a constructor argument, so
-    /// these tests execute the instance the real factory built. They run it directly, so the
-    /// assertion depends on nothing before it in the pipeline.
+    /// these tests run the parser and duplicate check from each factory in their production order.
     /// </summary>
     [TestFixture]
     [Parallelizable]
@@ -2027,80 +2026,86 @@ public class PipelineOrderingTests
             }
         }
 
-        /// <summary>
-        /// The request the frontend hands Core for each rejection: a body it could not parse, an empty
-        /// body, or a parsed body in which it found a repeated property.
-        /// </summary>
-        private static RequestInfo RejectedRequest(string rejection)
-        {
-            RequestInfo requestInfo = No.RequestInfo("body-validation-wiring-trace-id");
-            if (rejection == "duplicate")
-            {
-                requestInfo.DuplicatePropertyPath = "$.FirstName";
-                return requestInfo;
-            }
-            requestInfo.FrontendRequest = rejection switch
-            {
-                "malformed" => requestInfo.FrontendRequest with
-                {
-                    Body = null,
-                    ParsedBody = null,
-                    BodyParseErrorMessage = "'n' is invalid after a value.",
-                },
-                "empty" => requestInfo.FrontendRequest with { Body = null, ParsedBody = null },
-                _ => throw new ArgumentOutOfRangeException(nameof(rejection), rejection, null),
-            };
-            return requestInfo;
-        }
-
-        private static async Task<string?> MediaTypeOfRejection<TStep>(
+        private static async Task<JsonNode> RejectBody(
             string factoryMethodName,
-            string rejection
-        )
-            where TStep : IPipelineStep
-        {
-            IPipelineStep step = GetSteps(BuildRoutedResourceApiService(), factoryMethodName)
-                .OfType<TStep>()
-                .Single();
-            RequestInfo requestInfo = RejectedRequest(rejection);
-
-            await step.Execute(requestInfo, TestHelper.NullNext);
-
-            // Proves the step really rejected the request, so the media type read below is the
-            // rejection's own and not the placeholder of a request that was never answered.
-            requestInfo.FrontendResponse.StatusCode.Should().Be(400);
-
-            return requestInfo.FrontendResponse.ContentType;
-        }
-
-        [TestCase(IdentityJsonBodyPipeline, "malformed", ProblemJson)]
-        [TestCase(IdentityJsonBodyPipeline, "empty", ProblemJson)]
-        [TestCase("CreateUpsertPipeline", "malformed", Json)]
-        [TestCase("CreateUpsertPipeline", "empty", Json)]
-        [TestCase("CreateUpdatePipeline", "malformed", Json)]
-        [TestCase("CreateUpdatePipeline", "empty", Json)]
-        public async Task It_answers_a_body_parse_rejection_in_the_media_type_of_its_pipeline(
-            string factoryMethodName,
-            string rejection,
+            string json,
             string expectedMediaType
         )
         {
-            (await MediaTypeOfRejection<ParseBodyMiddleware>(factoryMethodName, rejection))
-                .Should()
-                .Be(expectedMediaType);
+            using var stream = new MemoryStream(Encoding.UTF8.GetBytes(json));
+            RequestInfo request = No.RequestInfo();
+            request.FrontendRequest = request.FrontendRequest with { Body = null, BodyStream = stream };
+            var pipeline = new PipelineProvider(
+                GetSteps(BuildRoutedResourceApiService(), factoryMethodName)
+                    .Where(step => step is ParseBodyMiddleware or DuplicatePropertiesMiddleware)
+                    .ToList()
+            );
+
+            await pipeline.Run(request);
+
+            request.FrontendResponse.StatusCode.Should().Be(400);
+            request.FrontendResponse.ContentType.Should().Be(expectedMediaType);
+            return request.FrontendResponse.Body!;
         }
 
         [TestCase(IdentityJsonBodyPipeline, ProblemJson)]
         [TestCase("CreateUpsertPipeline", Json)]
         [TestCase("CreateUpdatePipeline", Json)]
-        public async Task It_answers_a_duplicate_property_in_the_media_type_of_its_pipeline(
+        public async Task It_reports_an_empty_body_for_empty_input_and_literal_null(
             string factoryMethodName,
             string expectedMediaType
         )
         {
-            (await MediaTypeOfRejection<DuplicatePropertiesMiddleware>(factoryMethodName, "duplicate"))
+            foreach (string json in new[] { "", "null" })
+            {
+                var problem = await RejectBody(factoryMethodName, json, expectedMediaType);
+                problem["errors"]!
+                    .AsArray()
+                    .Select(e => e!.GetValue<string>())
+                    .Should()
+                    .Equal("A non-empty request body is required.");
+                problem["validationErrors"]!.AsObject().Should().BeEmpty();
+            }
+        }
+
+        [TestCase(IdentityJsonBodyPipeline, ProblemJson)]
+        [TestCase("CreateUpsertPipeline", Json)]
+        [TestCase("CreateUpdatePipeline", Json)]
+        public async Task It_reports_an_exact_duplicate_at_its_submitted_path(
+            string factoryMethodName,
+            string expectedMediaType
+        )
+        {
+            var problem = await RejectBody(
+                factoryMethodName,
+                """{"FirstName":1,"FirstName":2}""",
+                expectedMediaType
+            );
+            var errors = problem["validationErrors"]!.AsObject();
+            errors.Select(e => e.Key).Should().Equal("$.FirstName");
+            errors["$.FirstName"]!
+                .AsArray()
+                .Select(e => e!.GetValue<string>())
                 .Should()
-                .Be(expectedMediaType);
+                .Equal("An item with the same key has already been added.");
+        }
+
+        [TestCase(IdentityJsonBodyPipeline, ProblemJson)]
+        [TestCase("CreateUpsertPipeline", Json)]
+        [TestCase("CreateUpdatePipeline", Json)]
+        public async Task It_reports_malformed_json_before_a_duplicate(
+            string factoryMethodName,
+            string expectedMediaType
+        )
+        {
+            var problem = await RejectBody(
+                factoryMethodName,
+                """{"FirstName":1,"FirstName":2}!""",
+                expectedMediaType
+            );
+            var errors = problem["validationErrors"]!.AsObject();
+            errors.Select(e => e.Key).Should().Equal("$.");
+            errors["$."]![0]!.GetValue<string>().Should().Contain("'!' is invalid after a single JSON value");
         }
 
         /// <summary>
