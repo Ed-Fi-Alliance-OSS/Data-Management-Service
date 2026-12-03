@@ -77,6 +77,13 @@ public static class CreationRequiredMemberResolver
         {
             foreach (string identityPath in scope.SemanticIdentityRelativePathsInOrder)
             {
+                // A scalar item, such as a descriptor URI, is its own key, bound at the item's
+                // scope root: it is the item, not a member the profile could hide.
+                if (identityPath == "$")
+                {
+                    continue;
+                }
+
                 // For dotted paths like "schoolReference.schoolId",
                 // the top-level member ("schoolReference") is what the profile
                 // visibility rules check against.

@@ -208,6 +208,14 @@ public class AddressDerivationEngine(IReadOnlyList<CompiledScopeDescriptor> scop
 
         foreach (var relativePath in relativePathsInOrder)
         {
+            // A scalar item, such as a descriptor URI, is keyed by its own value, bound at the
+            // item's scope root.
+            if (relativePath == "$")
+            {
+                builder.Add(new SemanticIdentityPart(relativePath, item.DeepClone(), true));
+                continue;
+            }
+
             if (TryNavigateRelativePath(item, relativePath, out var present, out var leaf))
             {
                 builder.Add(new SemanticIdentityPart(relativePath, leaf?.DeepClone(), present));

@@ -376,6 +376,14 @@ public sealed class WritableRequestShaper(
                 new VisibleRequestCollectionItem(rowAddress, Creatable: false, itemRequestJsonPath)
             );
 
+            // A scalar item, such as a descriptor URI, has no members for the profile to filter
+            // and is its own key: pass it through, and leave its shape to backend validation.
+            if (item is JsonValue)
+            {
+                outputArray.Add(item.DeepClone());
+                continue;
+            }
+
             // Build filtered item
             var filteredItem = new JsonObject();
             JsonObject itemObj = item.AsObject();
