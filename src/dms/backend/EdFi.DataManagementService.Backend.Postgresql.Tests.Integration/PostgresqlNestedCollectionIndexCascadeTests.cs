@@ -505,7 +505,7 @@ public class Given_A_Postgresql_Nested_Collection_Index_Cascade(string fixtureNa
             [.. scenario.OriginalForeignKeyColumns.Select(column => column.Value)]
         );
 
-        result.IsValid.Should().BeTrue($"{context}: {result.Reason}");
+        result.IsValid.Should().BeTrue($"{context}: {result.Reason}; index: {result.IndexName ?? "<unknown>"}");
     }
 
     private async Task AssertRestoredAsync(NestedCollectionIndexCase scenario, string context)
