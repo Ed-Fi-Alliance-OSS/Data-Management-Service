@@ -523,16 +523,21 @@ a collection rule and one that names an object an object rule, each keeping its
 `memberSelection` and child elements, and one that names a scalar becomes a
 `<Property>` rule. So `<Object name="gradeLevels">` under `ExcludeOnly` excludes
 the `gradeLevels` collection, and under `IncludeOnly` includes it with the
-element's own rule. A collection item filter on an element that names an object
-or scalar is dropped. When an `<Object>` and a `<Collection>` element name the
-same member, the element that comes first in the XML applies, whichever kind it
-is, as the ODS/API takes the first element that names a member. The other is
-still validated against the member as if it applied, so an unknown member or an
-excluded identity member in it rejects the profile. Inside a moved element, at
-any depth, the same holds for several `<Object>` or `<Collection>` elements
-that name one member. The child elements of an
-element that names a scalar select nothing, but a server-generated name among
-them still rejects the profile.
+element's own rule. One exception keeps the write behavior DMS had before rules
+were moved by kind: under a write `IncludeOnly` rule, an `<Object>` element that
+names an array of scalar items, such as descriptor URIs, is dropped, so the
+write leaves the array out. The relational backend stores only object items.
+Validation still checks the element as a collection rule, and reads and the
+other write rules move it as usual. A collection item filter on an element that
+names an object or scalar is dropped. When an `<Object>` and a `<Collection>`
+element name the same member, the element that comes first in the XML applies,
+whichever kind it is, as the ODS/API takes the first element that names a
+member. The other is still validated against the member as if it applied, so an
+unknown member or an excluded identity member in it rejects the profile. Inside
+a moved element, at any depth, the same holds for several `<Object>` or
+`<Collection>` elements that name one member. The child elements of an element
+that names a scalar select nothing, but a server-generated name among them still
+rejects the profile.
 
 Request validation neither requires nor validates a collection, object or
 extension that an `ExcludeOnly` rule lists. A request may omit such a member

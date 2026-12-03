@@ -47,6 +47,10 @@ namespace EdFi.DataManagementService.Core.Profile;
 ///   consumer keys rules by name, so keeping two would fail the first request that reaches the
 ///   member. <c>keepDisplacedRules</c> keeps the others for validation as above.</item>
 ///   <item>A moved rule that names a scalar already listed by a <c>Property</c> rule is dropped.</item>
+///   <item>Under a write IncludeOnly rule, an <c>Object</c> rule that names an array of scalar
+///   items, such as descriptor URIs, is dropped rather than moved, so the write leaves the array out
+///   as it did before rules were moved by kind. The relational backend stores only object items.
+///   Validation still checks the rule as a collection rule.</item>
 /// </list>
 /// <para>
 /// <c>Property</c> rules and extension rule names are not changed here; extension names are
@@ -149,6 +153,16 @@ internal static class ProfileMemberKindCanonicalizer
         /// </summary>
         public bool DropsAbsentRulesUnder(MemberSelection memberSelection) =>
             Readable && memberSelection == MemberSelection.IncludeAll;
+
+        /// <summary>
+        /// Whether a rule with <paramref name="memberSelection"/> drops a child Object rule that
+        /// names an array of scalar items: true for a write IncludeOnly rule, outside validation.
+        /// Before Object rules were moved by member kind, such a rule left the array out of the
+        /// write, and the relational backend cannot store scalar items, so the write keeps leaving
+        /// it out.
+        /// </summary>
+        public bool DropsObjectRulesForScalarArraysUnder(MemberSelection memberSelection) =>
+            !Readable && !KeepDisplacedRules && memberSelection == MemberSelection.IncludeOnly;
     }
 
     /// <summary>The rules one profile node lists, with the schema properties at its location.</summary>
@@ -180,7 +194,7 @@ internal static class ProfileMemberKindCanonicalizer
             members,
             schemaProperties,
             options,
-            options.DropsAbsentRulesUnder(contentType.MemberSelection)
+            contentType.MemberSelection
         );
 
         return ReferenceEquals(canonical, members)
@@ -203,9 +217,10 @@ internal static class ProfileMemberKindCanonicalizer
         Members members,
         JsonObject? schemaProperties,
         Options options,
-        bool dropAbsentRules
+        MemberSelection memberSelection
     )
     {
+        bool dropAbsentRules = options.DropsAbsentRulesUnder(memberSelection);
         bool changed = false;
         List<PropertyRule> properties = [.. members.Properties ?? []];
         List<ObjectRule> objects = [];
@@ -218,7 +233,11 @@ internal static class ProfileMemberKindCanonicalizer
         {
             switch (KindOf(schemaProperties, rule.Name))
             {
-                case MemberKind.Collection:
+                case MemberKind.ScalarCollection
+                    when options.DropsObjectRulesForScalarArraysUnder(memberSelection):
+                    changed = true;
+                    break;
+                case MemberKind.Collection or MemberKind.ScalarCollection:
                     changed = true;
                     movedCollections.Add(
                         CanonicalizeCollection(
@@ -411,7 +430,7 @@ internal static class ProfileMemberKindCanonicalizer
             members,
             MemberProperties(parentProperties, rule.Name),
             options,
-            options.DropsAbsentRulesUnder(rule.MemberSelection)
+            rule.MemberSelection
         );
 
         return ReferenceEquals(canonical, members)
@@ -436,7 +455,7 @@ internal static class ProfileMemberKindCanonicalizer
             members,
             CollectionItemProperties(parentProperties, rule.Name),
             options,
-            options.DropsAbsentRulesUnder(rule.MemberSelection)
+            rule.MemberSelection
         );
 
         return ReferenceEquals(canonical, members)
@@ -471,7 +490,7 @@ internal static class ProfileMemberKindCanonicalizer
             members,
             MemberProperties(ExtensionPropertiesAt(parentProperties), key),
             options,
-            options.DropsAbsentRulesUnder(rule.MemberSelection)
+            rule.MemberSelection
         );
 
         return ReferenceEquals(canonical, members)
@@ -490,12 +509,17 @@ internal static class ProfileMemberKindCanonicalizer
         Scalar,
         Object,
         Collection,
+
+        /// <summary>An array whose items are not objects, such as descriptor URIs.</summary>
+        ScalarCollection,
     }
 
     /// <summary>
     /// Classifies a named member the way scope discovery and request validation do: an array with
     /// an item schema is a collection, an object is an object, and any other declared member is a
-    /// scalar.
+    /// scalar. A collection whose items are not objects is told apart only so that
+    /// <see cref="Options.DropsObjectRulesForScalarArraysUnder"/> can apply; it is otherwise moved
+    /// and kept as any collection.
     /// </summary>
     private static MemberKind KindOf(JsonObject? schemaProperties, string memberName)
     {
@@ -506,7 +530,12 @@ internal static class ProfileMemberKindCanonicalizer
 
         if (ProfileSchemaKind.IsArray(memberSchema))
         {
-            return memberSchema["items"] is JsonObject ? MemberKind.Collection : MemberKind.Scalar;
+            if (memberSchema["items"] is not JsonObject items)
+            {
+                return MemberKind.Scalar;
+            }
+
+            return ProfileSchemaKind.IsObject(items) ? MemberKind.Collection : MemberKind.ScalarCollection;
         }
 
         return ProfileSchemaKind.IsObject(memberSchema) ? MemberKind.Object : MemberKind.Scalar;

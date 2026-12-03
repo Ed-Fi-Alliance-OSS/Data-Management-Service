@@ -318,7 +318,7 @@ public sealed class WritableRequestShaper(
         // (collections are tracked via emittedScopes but not emitted as RequestScopeState)
         emittedScopes.Add(jsonScope);
 
-        if (visibility != ProfileVisibilityKind.VisiblePresent || scopeData == null)
+        if (visibility != ProfileVisibilityKind.VisiblePresent || scopeData is null)
         {
             if (visibility == ProfileVisibilityKind.VisibleAbsent)
             {
@@ -413,7 +413,7 @@ public sealed class WritableRequestShaper(
                         emittedScopes,
                         itemHandledChildScopes
                     );
-                    if (shapedExt != null && shapedExt.Count > 0)
+                    if (shapedExt is not null && shapedExt.Count > 0)
                     {
                         filteredItem["_ext"] = shapedExt;
                     }

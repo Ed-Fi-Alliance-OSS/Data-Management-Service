@@ -21,10 +21,11 @@ namespace EdFi.DataManagementService.Core.Tests.Unit.Profile;
 /// <summary>
 /// A writable IncludeOnly profile whose <c>Object</c> rule names the School's
 /// <c>gradeLevelDescriptors</c> array of descriptor URIs, selecting the items with IncludeAll or
-/// with IncludeOnly and no child rules. The rule is canonicalized to a collection rule, so the
-/// array is visible. Each item is its own key, which no rule inside the item can hide. The scope catalog, request shaping and stored
-/// projection are built the way the profile write middleware builds them, from the compiled
-/// write plan.
+/// with IncludeOnly and no child rules. As before rules were moved by member kind, the rule selects
+/// nothing, so the write leaves the array out: the relational backend stores only object items and
+/// would otherwise reject the request. The scope catalog, request shaping and stored projection are
+/// built the way the profile write middleware builds them, from the compiled write plan, and the
+/// shaped body is flattened by the relational writer.
 /// </summary>
 public abstract class ScalarCollectionItemWriteTests
 {
@@ -43,6 +44,7 @@ public abstract class ScalarCollectionItemWriteTests
 
     protected ResourceWritePlan WritePlan { get; private set; } = null!;
     protected ProfileWritePipelineResult Result { get; private set; } = null!;
+    protected ContentTypeDefinition WriteContentType { get; private set; } = null!;
 
     protected async Task ExecutePipeline(string itemMemberSelection, JsonNode? storedDocument)
     {
@@ -56,6 +58,7 @@ public abstract class ScalarCollectionItemWriteTests
             .Documents.GetCoreProjectSchema()
             .FindResourceSchemaNodeByResourceName(new ResourceName(ResourceName))!["jsonSchemaForInsert"]!;
 
+        // The profile as the catalog caches it.
         ContentTypeDefinition writeContentType = ProfileMemberKindCanonicalizer
             .Canonicalize(
                 ProfileDefinitionParser
@@ -76,11 +79,7 @@ public abstract class ScalarCollectionItemWriteTests
             )
             .Resources[0]
             .WriteContentType!;
-        writeContentType
-            .Collections.Should()
-            .ContainSingle(rule =>
-                rule.Name == "gradeLevelDescriptors" && rule.MemberSelection.ToString() == itemMemberSelection
-            );
+        WriteContentType = writeContentType;
 
         IReadOnlyList<string> identityPaths = ["$.schoolId"];
         IReadOnlyList<CompiledScopeDescriptor> catalog = CompiledScopeAdapterFactory.BuildFromWritePlan(
@@ -115,26 +114,48 @@ public abstract class ScalarCollectionItemWriteTests
         );
     }
 
-    protected void It_keeps_both_descriptor_uris_in_the_shaped_body()
+    protected void It_caches_no_rule_for_the_array()
+    {
+        WriteContentType.Objects.Should().BeEmpty();
+        WriteContentType.Collections.Should().BeEmpty();
+    }
+
+    protected void It_shapes_the_body_without_the_descriptor_uris()
     {
         Result.Failures.Should().BeEmpty();
         Result.DeferredFailures.Should().BeEmpty();
-        Result.Request!.WritableRequestBody["gradeLevelDescriptors"]!
-            .AsArray()
-            .Select(item => item!.GetValue<string>())
-            .Should()
-            .Equal(FirstUri, SecondUri);
+        JsonObject body = Result.Request!.WritableRequestBody.AsObject();
+        body.ContainsKey("gradeLevelDescriptors").Should().BeFalse(body.ToJsonString());
+        body["nameOfInstitution"]!.GetValue<string>().Should().Be("A School");
+        Result.Request.VisibleRequestCollectionItems.Should().BeEmpty();
     }
 
-    protected void It_keys_each_item_by_its_own_uri()
+    /// <summary>
+    /// The relational writer flattens the shaped body into the School row, with its name and no
+    /// gradeLevelDescriptors rows, where the submitted URIs would fail its request validation.
+    /// </summary>
+    protected void It_flattens_the_school_without_descriptor_rows(
+        RelationalWriteOperationKind operationKind,
+        RelationalWriteTargetContext targetContext
+    )
     {
-        Result
-            .Request!.VisibleRequestCollectionItems.Select(item =>
-                item.Address.SemanticIdentityInOrder.Single()
+        FlattenedWriteSet writeSet = new RelationalWriteFlattener().Flatten(
+            new FlatteningInput(
+                operationKind,
+                targetContext,
+                WritePlan,
+                Result.Request!.WritableRequestBody,
+                ResolvedReferenceSets.Create()
             )
-            .Select(part => (part.RelativePath, Value: part.Value!.GetValue<string>(), part.IsPresent))
-            .Should()
-            .Equal(("$", FirstUri, true), ("$", SecondUri, true));
+        );
+
+        writeSet.RootRow.CollectionCandidates.Should().BeEmpty();
+        int nameColumn = writeSet
+            .RootRow.TableWritePlan.ColumnBindings.Select(binding => binding.Column.ColumnName.Value)
+            .ToList()
+            .IndexOf("NameOfInstitution");
+        nameColumn.Should().BeGreaterThanOrEqualTo(0);
+        writeSet.RootRow.Values[nameColumn].Should().Be(new FlattenedWriteValue.Literal("A School"));
     }
 
     [TestFixture("IncludeAll")]
@@ -146,37 +167,18 @@ public abstract class ScalarCollectionItemWriteTests
         public Task Setup() => ExecutePipeline(itemMemberSelection, storedDocument: null);
 
         [Test]
-        public void It_keeps_both_uris_in_the_shaped_body() =>
-            It_keeps_both_descriptor_uris_in_the_shaped_body();
+        public void It_keeps_no_rule_for_the_array() => It_caches_no_rule_for_the_array();
 
         [Test]
-        public void It_keys_each_item_by_its_uri() => It_keys_each_item_by_its_own_uri();
+        public void It_leaves_the_uris_out_of_the_shaped_body() =>
+            It_shapes_the_body_without_the_descriptor_uris();
 
-        /// <summary>
-        /// The relational backend stores only object collection items, with or without a profile,
-        /// so it rejects the shaped body with the same request-shape validation failure.
-        /// </summary>
         [Test]
-        public void It_leaves_the_scalar_items_to_backend_request_validation()
-        {
-            Action flatten = () =>
-                new RelationalWriteFlattener().Flatten(
-                    new FlatteningInput(
-                        RelationalWriteOperationKind.Post,
-                        new RelationalWriteTargetContext.CreateNew(new DocumentUuid(Guid.NewGuid())),
-                        WritePlan,
-                        Result.Request!.WritableRequestBody,
-                        ResolvedReferenceSets.Create()
-                    )
-                );
-
-            flatten
-                .Should()
-                .Throw<RelationalWriteRequestValidationException>()
-                .Which.ValidationFailures.Select(failure => failure.Message)
-                .Should()
-                .ContainSingle(message => message.Contains("expected object items"));
-        }
+        public void It_flattens_a_school_row_without_descriptor_rows() =>
+            It_flattens_the_school_without_descriptor_rows(
+                RelationalWriteOperationKind.Post,
+                new RelationalWriteTargetContext.CreateNew(new DocumentUuid(Guid.NewGuid()))
+            );
     }
 
     [TestFixture("IncludeAll")]
@@ -188,21 +190,31 @@ public abstract class ScalarCollectionItemWriteTests
         public Task Setup() =>
             ExecutePipeline(
                 itemMemberSelection,
-                JsonNode.Parse("""{ "schoolId": 1, "nameOfInstitution": "A School" }""")
+                JsonNode.Parse("""{ "schoolId": 1, "nameOfInstitution": "Stored School" }""")
             );
 
         [Test]
-        public void It_keeps_both_uris_in_the_shaped_body() =>
-            It_keeps_both_descriptor_uris_in_the_shaped_body();
+        public void It_keeps_no_rule_for_the_array() => It_caches_no_rule_for_the_array();
 
         [Test]
-        public void It_keys_each_item_by_its_uri() => It_keys_each_item_by_its_own_uri();
+        public void It_leaves_the_uris_out_of_the_shaped_body() =>
+            It_shapes_the_body_without_the_descriptor_uris();
 
         [Test]
-        public void It_projects_the_stored_state() =>
-            Result.Context!.Request.WritableRequestBody["gradeLevelDescriptors"]!
-                .AsArray()
+        public void It_flattens_a_school_row_without_descriptor_rows() =>
+            It_flattens_the_school_without_descriptor_rows(
+                RelationalWriteOperationKind.Put,
+                new RelationalWriteTargetContext.ExistingDocument(1, new DocumentUuid(Guid.NewGuid()))
+            );
+
+        [Test]
+        public void It_projects_the_stored_school_without_descriptor_rows()
+        {
+            Result.Context!.VisibleStoredBody["nameOfInstitution"]!
+                .GetValue<string>()
                 .Should()
-                .HaveCount(2);
+                .Be("Stored School");
+            Result.Context.VisibleStoredCollectionRows.Should().BeEmpty();
+        }
     }
 }

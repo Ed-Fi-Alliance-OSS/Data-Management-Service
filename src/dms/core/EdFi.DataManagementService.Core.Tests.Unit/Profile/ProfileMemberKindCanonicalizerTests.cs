@@ -21,8 +21,9 @@ namespace EdFi.DataManagementService.Core.Tests.Unit.Profile;
 [TestFixture]
 public class Given_Profile_Rules_That_Name_Members_By_Kind
 {
-    // gradeLevels and addresses are collections, contentStandard and localEducationAgencyReference
-    // objects, and webSite and nameOfInstitution scalars. addresses items hold a periods collection
+    // gradeLevels and addresses are collections, gradeLevelDescriptors an array of descriptor URIs,
+    // contentStandard and localEducationAgencyReference objects, and webSite and nameOfInstitution
+    // scalars. addresses items hold a periods collection
     // and a city scalar; the sample extension holds a pets collection and a nickname scalar.
     private const string SchoolSchema = """
         { "type": "object", "properties": {
@@ -35,6 +36,7 @@ public class Given_Profile_Rules_That_Name_Members_By_Kind
                 "title": { "type": "string" },
                 "authors": { "type": "array", "items": { "type": "object", "properties": {
                     "author": { "type": "string" } } } } } },
+            "gradeLevelDescriptors": { "type": "array", "items": { "type": "string" } },
             "gradeLevels": { "type": "array", "items": { "type": "object", "properties": {
                 "gradeLevelDescriptor": { "type": "string" } } } },
             "addresses": { "type": "array", "items": { "type": "object", "properties": {
@@ -586,6 +588,69 @@ public class Given_Profile_Rules_That_Name_Members_By_Kind
         );
 
         result.Failures.Should().BeEmpty();
+    }
+
+    [Test]
+    public void It_drops_an_object_element_naming_a_scalar_array_under_a_write_IncludeOnly_rule()
+    {
+        var result = CanonicalizeXml(
+            "IncludeOnly",
+            """
+            <Object name="gradeLevelDescriptors" memberSelection="IncludeAll"/>
+            <Object name="gradeLevels" memberSelection="IncludeAll"/>
+            """
+        );
+
+        result.Objects.Should().BeEmpty();
+        result
+            .Collections.Select(rule => rule.Name)
+            .Should()
+            .Equal(["gradeLevels"], "an array of object items is still moved");
+    }
+
+    [Test]
+    public void It_validates_an_object_element_naming_a_scalar_array_as_a_collection_rule()
+    {
+        CanonicalizeXml(
+            "IncludeOnly",
+            """<Object name="gradeLevelDescriptors" memberSelection="IncludeAll"/>""",
+            keepDisplacedRules: true
+        )
+            .Collections.Should()
+            .ContainSingle(rule => rule.Name == "gradeLevelDescriptors");
+    }
+
+    [TestCase("ExcludeOnly")]
+    [TestCase("IncludeAll")]
+    public void It_moves_an_object_element_naming_a_scalar_array_under_other_write_rules(
+        string memberSelection
+    )
+    {
+        CanonicalizeXml(
+            memberSelection,
+            """<Object name="gradeLevelDescriptors" memberSelection="IncludeAll"/>"""
+        )
+            .Collections.Should()
+            .ContainSingle(rule => rule.Name == "gradeLevelDescriptors");
+    }
+
+    [Test]
+    public void It_keeps_a_collection_element_naming_a_scalar_array_under_a_write_IncludeOnly_rule()
+    {
+        CanonicalizeXml(
+            "IncludeOnly",
+            """<Collection name="gradeLevelDescriptors" memberSelection="IncludeAll"/>"""
+        )
+            .Collections.Should()
+            .ContainSingle(rule => rule.Name == "gradeLevelDescriptors");
+    }
+
+    [Test]
+    public void It_moves_an_object_element_naming_a_scalar_array_under_a_read_IncludeOnly_rule()
+    {
+        CanonicalizeRead(Content(MemberSelection.IncludeOnly, objects: [Object("gradeLevelDescriptors")]))
+            .Collections.Should()
+            .ContainSingle(rule => rule.Name == "gradeLevelDescriptors");
     }
 
     private ContentTypeDefinition CanonicalizeRead(
