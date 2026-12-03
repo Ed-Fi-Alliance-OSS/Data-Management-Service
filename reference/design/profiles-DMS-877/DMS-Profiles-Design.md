@@ -80,9 +80,9 @@ Accept: application/json, application/vnd.ed-fi.student.exclude-birthdate.readab
 Only the selected entry is checked, so a selected entry that does not match the
 profile format `application/vnd.ed-fi.{resource}.{profile}.{readable|writable}+json`
 answers 400 (section 8.4), and a profile listed after it, or only with `q=0`, is
-ignored. Only the media type is checked against that format. DMS ignores the
-parameters after a `;`, so a valid profile media type with malformed parameters
-is accepted.
+ignored. Only the media type is checked against that format. In an `Accept`
+header DMS ignores the parameters after a `;`, so a valid profile media type
+with malformed parameters is accepted.
 When no entry is selected, the GET proceeds as if it named no profile, and the
 client's assignments decide which profile applies (section 2.3). ODS/API 7.3.2
 instead checks only the start of each raw `Accept` field, so it skips a field
@@ -1248,6 +1248,7 @@ table:
 
 | Scenario | HTTP | Error Type |
 |----------|------|------------|
+| `Content-Type` (POST/PUT) that is not a valid media type, including malformed parameters on a profile media type | 415 | `unsupported-media-type` |
 | Profile media type doesn't match the Ed-Fi profile format (parameters after `;` are not checked) | 400 | `profile:invalid-profile-usage` |
 | Invalid usage type in header (not "readable"/"writable") | 400 | `profile:invalid-profile-usage` |
 | Wrong usage type for HTTP method (writable with GET) | 400 | `profile:invalid-profile-usage` |
@@ -1268,15 +1269,21 @@ table:
 
 **Note:** All error types use the `urn:ed-fi:api:` prefix.
 
-**Note:** When a header matches the profile format, DMS checks it in this order
-and answers the first failure: a profile name the catalog rejected (406), an
-unknown profile name (406 for GET, 415 for POST and PUT), a profile not assigned
+**Note:** The checks run in this order on a resource request. On POST and PUT,
+the whole `Content-Type` value, parameters included, must first parse as a
+supported media type, or the request answers 415 before any profile lookup. A
+client with a rejected profile assigned is then answered 406, whatever the
+method or header, so on a write it gets 406 even when the header names an
+unknown profile. After those checks, a header that matches the profile format
+is resolved in this order, answering the first failure: a profile name the
+catalog rejected (406), an unknown profile name (406 for GET, 415 for POST and PUT), a profile not assigned
 to the client when an assigned profile covers the resource and method (403), a
 resource that doesn't match the requested resource (400), a usage type that
 doesn't suit the method (400), and a profile that doesn't cover the resource
 (400, or 403 under the same assignment condition). So a GET whose `Accept`
 header names a rejected profile with writable usage answers 406 in DMS. The
-ODS/API checks the usage type first and answers 400.
+ODS/API checks the usage type first and answers 400. Change Query GETs use
+the narrower checks described in section 8.1 instead of this sequence.
 
 **Note:** The 503 rows apply to resource requests, token info, and the profile
 metadata endpoints. A failed fetch of profile data from the Configuration
