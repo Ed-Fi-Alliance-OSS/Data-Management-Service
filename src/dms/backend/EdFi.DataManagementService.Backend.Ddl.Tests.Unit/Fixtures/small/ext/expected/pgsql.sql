@@ -1079,7 +1079,7 @@ END $$;
 
 CREATE INDEX IF NOT EXISTS "IX_School_ContentVersion" ON "edfi"."School" ("ContentVersion");
 
-CREATE INDEX IF NOT EXISTS "IX_SchoolExtensionAddress_BaseCollectionItemId_Schoo_8db7cde2b1" ON "sample"."SchoolExtensionAddress" ("BaseCollectionItemId", "School_DocumentId");
+CREATE INDEX IF NOT EXISTS "IX_SchoolExtensionAddress_School_DocumentId_BaseColl_b651d1ff47" ON "sample"."SchoolExtensionAddress" ("School_DocumentId", "BaseCollectionItemId");
 
 CREATE OR REPLACE FUNCTION "edfi"."TF_TR_School_Stamp"()
 RETURNS TRIGGER AS $func$

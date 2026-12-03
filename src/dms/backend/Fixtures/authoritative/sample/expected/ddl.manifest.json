@@ -5,13 +5,13 @@
     {
       "dialect": "mssql",
       "mssql_physical_schema_version": "v2",
-      "normalized_sql_sha256": "cc9fe9857eb3a435f603518ac13f311c2f52eb449cbb04863f17a47dda1d4408",
-      "statement_count": 4496
+      "normalized_sql_sha256": "6707289e87d74c28c919d46a538281723b058da6fb719e4d100c333f44d94549",
+      "statement_count": 4499
     },
     {
       "dialect": "pgsql",
-      "normalized_sql_sha256": "2bbf0a7c7f468e437a05b674e8e7bc49fb6f53a61bcfb229b9edaa3ed81abf37",
-      "statement_count": 8242
+      "normalized_sql_sha256": "1f864525afb21dcb5fc2294182d487371ec93bc49485821f358ef0c9c1eb7bbc",
+      "statement_count": 8245
     }
   ]
 }
