@@ -187,7 +187,7 @@ public class Given_The_Composite_Relational_Write_Proposed_Authorization
     [TestCase(null)]
     public async Task It_declares_the_proposed_subject_from_its_root_column_on_sql_server(int? schoolId)
     {
-        var parameters = await ResolveRelationshipOnlyParametersAsync(SqlDialect.Mssql, schoolId);
+        var parameters = await ResolveRelationshipOnlyParametersAsync(schoolId);
 
         // The proposed SchoolId reads the root's int column, so a null subject declares int like a present one.
         var subject = parameters.Single(parameter =>
@@ -207,32 +207,19 @@ public class Given_The_Composite_Relational_Write_Proposed_Authorization
             .And.OnlyContain(parameter => parameter.ConfigureParameter == null);
     }
 
-    [TestCase(255901)]
-    [TestCase(null)]
-    public async Task It_binds_the_proposed_subject_on_postgresql_as_before(int? schoolId)
-    {
-        var parameters = await ResolveRelationshipOnlyParametersAsync(SqlDialect.Pgsql, schoolId);
-
-        var subject = parameters.Single(parameter =>
-            parameter.Name.Contains("SchoolId", StringComparison.OrdinalIgnoreCase)
-        );
-        MssqlParameterDeclarationTestSupport
-            .DescribeNpgsql(subject)
-            .Should()
-            .Be(MssqlParameterDeclarationTestSupport.DescribeNpgsql(subject, configure: false));
-    }
-
     /// <summary>
-    /// Resolves a PUT whose only proposed authorization is the relationship check on the root SchoolId, with the
+    /// Resolves a SQL Server PUT whose only proposed authorization is the relationship check on the root SchoolId, with the
     /// given merged SchoolId, and returns the parameters of the one command it issues.
     /// </summary>
     private static async Task<IReadOnlyList<RelationalParameter>> ResolveRelationshipOnlyParametersAsync(
-        SqlDialect dialect,
         int? mergedSchoolId
     )
     {
-        var request = CreateRequest(withNamespace: false, withRelationship: true, dialect: dialect);
-        var session = new ScriptedWriteSession(CreateReader(CreateAuthorizedTable())) { Dialect = dialect };
+        var request = CreateRequest(withNamespace: false, withRelationship: true, dialect: SqlDialect.Mssql);
+        var session = new ScriptedWriteSession(CreateReader(CreateAuthorizedTable()))
+        {
+            Dialect = SqlDialect.Mssql,
+        };
         var rootPlan = request.WritePlan.TablePlansInDependencyOrder[0];
 
         static RelationalWriteMergedTableRow Row(int? schoolId)

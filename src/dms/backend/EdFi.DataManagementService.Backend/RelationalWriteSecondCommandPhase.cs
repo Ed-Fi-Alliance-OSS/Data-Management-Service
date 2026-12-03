@@ -1058,9 +1058,10 @@ internal sealed class CompositeRelationalWriteSecondCommand(
     }
 
     /// <summary>
-    /// Whether binding the DML statements will refuse a value: on SQL Server, a string wider than its
-    /// column in UTF-16 code units, which can be within the request's <c>maxLength</c> (counted in text
-    /// elements). PostgreSQL declares nothing and refuses nothing.
+    /// Whether binding the DML statements will refuse a value, by the same rule the binding applies
+    /// (<see cref="MssqlParameterDeclarations.Refuses"/>): on SQL Server, a string wider than its column in
+    /// UTF-16 code units, which can be within the request's <c>maxLength</c> (counted in text elements), or a
+    /// decimal with more integer digits than its column holds. PostgreSQL declares nothing and refuses nothing.
     /// </summary>
     private static bool BindsARefusedValue(RelationalWriteExecutorRequest request, DmlPreparation preparation)
     {
@@ -1078,9 +1079,9 @@ internal sealed class CompositeRelationalWriteSecondCommand(
                 for (var bindingIndex = 0; bindingIndex < bindings.Length; bindingIndex++)
                 {
                     if (
-                        bindings[bindingIndex].Column.ScalarType is { Kind: ScalarKind.String } scalarType
+                        bindings[bindingIndex].Column.ScalarType is { } scalarType
                         && row.Values[bindingIndex] is FlattenedWriteValue.Literal(var value)
-                        && MssqlParameterDeclarations.RefusesString(scalarType.MaxLength, value)
+                        && MssqlParameterDeclarations.Refuses(scalarType, value)
                     )
                     {
                         return true;

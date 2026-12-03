@@ -135,11 +135,50 @@ internal static class MssqlParameterDeclarations
     }
 
     /// <summary>
-    /// Whether <see cref="DeclareString"/> refuses <paramref name="value"/> for a contract of
-    /// <paramref name="maxLength"/>: a string wider than that length in UTF-16 code units, the unit SQL
-    /// Server string columns count. An unbounded contract refuses nothing.
+    /// Whether declaring a parameter as <paramref name="scalarType"/> refuses <paramref name="value"/> before
+    /// execution: a string wider than its length in UTF-16 code units, the unit SQL Server string columns
+    /// count, or a decimal with more integer digits than its precision and scale hold. The configurators
+    /// throw exactly when this is true, so a caller can decide what a refusal would pre-empt before binding.
     /// </summary>
-    public static bool RefusesString(int? maxLength, object? value) =>
+    public static bool Refuses(RelationalScalarType scalarType, object? value)
+    {
+        ArgumentNullException.ThrowIfNull(scalarType);
+
+        return scalarType.Kind switch
+        {
+            ScalarKind.String => RefusesString(scalarType.MaxLength, value),
+            ScalarKind.Decimal => value is decimal decimalValue
+                && scalarType.Decimal is { } decimalType
+                && !TryConvertDecimal(decimalValue, decimalType.Precision, decimalType.Scale, out _),
+            _ => false,
+        };
+    }
+
+    /// <summary>
+    /// Converts <paramref name="value"/> to <c>decimal(precision, scale)</c>, rounding half away from zero as
+    /// SQL Server rounds an assignment to the column. A <see cref="SqlDecimal"/> covers every SQL Server scale,
+    /// beyond CLR <see cref="decimal"/>'s 28. Returns <see langword="false"/> when the value has more integer
+    /// digits than the type holds.
+    /// </summary>
+    public static bool TryConvertDecimal(decimal value, int precision, int scale, out SqlDecimal converted)
+    {
+        try
+        {
+            converted = SqlDecimal.ConvertToPrecScale(new SqlDecimal(value), precision, scale);
+            return true;
+        }
+        catch (Exception exception) when (exception is SqlTruncateException or OverflowException)
+        {
+            converted = SqlDecimal.Null;
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// A string wider than <paramref name="maxLength"/> in UTF-16 code units. An unbounded contract refuses
+    /// nothing.
+    /// </summary>
+    private static bool RefusesString(int? maxLength, object? value) =>
         value is string stringValue && stringValue.Length > maxLength;
 
     private static Action<DbParameter> CreateConfigurator(RelationalScalarType scalarType) =>
@@ -159,7 +198,7 @@ internal static class MssqlParameterDeclarations
     /// SqlClient treats a <see cref="SqlParameter.Scale"/> of 0 as unset and would declare the value's own
     /// scale, so the value is rounded first. A <see cref="SqlDecimal"/> covers SQL Server's whole range
     /// (scales above CLR <see cref="decimal"/>'s 28) and binds without a CLR round trip. A value with too
-    /// many integer digits for the precision throws <see cref="SqlTruncateException"/> before execution.
+    /// many integer digits for the precision is refused before execution, as <see cref="Refuses"/> reports.
     /// </remarks>
     private static void DeclareDecimal(SqlParameter sqlParameter, RelationalScalarType scalarType)
     {
@@ -177,7 +216,15 @@ internal static class MssqlParameterDeclarations
 
         if (sqlParameter.Value is decimal value)
         {
-            sqlParameter.Value = SqlDecimal.ConvertToPrecScale(new SqlDecimal(value), precision, scale);
+            if (!TryConvertDecimal(value, precision, scale, out var converted))
+            {
+                throw new InvalidOperationException(
+                    $"SQL Server decimal parameter '{sqlParameter.ParameterName}' carries a value with more "
+                        + $"integer digits than its declared decimal({precision},{scale}) holds. It is not bound."
+                );
+            }
+
+            sqlParameter.Value = converted;
         }
     }
 }

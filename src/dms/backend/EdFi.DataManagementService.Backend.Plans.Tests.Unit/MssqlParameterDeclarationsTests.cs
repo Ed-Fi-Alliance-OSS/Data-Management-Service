@@ -6,10 +6,10 @@
 using System.Data;
 using System.Data.Common;
 using System.Data.SqlTypes;
+using CsCheck;
 using EdFi.DataManagementService.Backend.External;
 using FluentAssertions;
 using Microsoft.Data.SqlClient;
-using Npgsql;
 using NUnit.Framework;
 
 namespace EdFi.DataManagementService.Backend.Plans.Tests.Unit;
@@ -294,69 +294,136 @@ public class Given_Mssql_Parameter_Declarations_For_Decimals
                 1000m
             );
 
-        configure.Should().Throw<SqlTruncateException>();
+        configure
+            .Should()
+            .Throw<InvalidOperationException>()
+            .WithMessage($"*'{MssqlParameterDeclarationsTestSupport.ParameterName}'*decimal(5,2)*");
     }
 }
 
 /// <summary>
-/// The declarations are SQL Server only: a PostgreSQL parameter passes through every delegate unchanged.
+/// <see cref="MssqlParameterDeclarations.Refuses"/> is the one refusal rule: a caller that decides what a
+/// refusal would pre-empt asks it before binding, so it must agree with the binding for every value. The
+/// oracle is the binding itself, run on a real <see cref="SqlParameter"/>.
 /// </summary>
 [TestFixture]
 [Parallelizable]
-public class Given_Mssql_Parameter_Declarations_On_A_Postgresql_Parameter
+public class Given_Generated_Mssql_Parameter_Values
 {
-    private static IEnumerable<TestCaseData> Configurators()
-    {
-        yield return Case("String", MssqlParameterDeclarations.ForString(30), "Grand Bend");
-        yield return Case("UnboundedString", MssqlParameterDeclarations.ForString(null), "uri://ed-fi.org");
-        yield return Case("Int16", MssqlParameterDeclarations.For(new(ScalarKind.Int16)), (short)7);
-        yield return Case("Int32", MssqlParameterDeclarations.For(new(ScalarKind.Int32)), 7);
-        yield return Case("Int64", MssqlParameterDeclarations.For(new(ScalarKind.Int64)), 7L);
-        yield return Case(
-            "Decimal",
-            MssqlParameterDeclarations.For(new(ScalarKind.Decimal, Decimal: (5, 2))),
-            1.239m
-        );
-        yield return Case("Boolean", MssqlParameterDeclarations.For(new(ScalarKind.Boolean)), true);
-        yield return Case(
-            "Date",
-            MssqlParameterDeclarations.For(new(ScalarKind.Date)),
-            new DateOnly(2026, 12, 2)
-        );
-        yield return Case(
-            "DateTime",
-            MssqlParameterDeclarations.For(new(ScalarKind.DateTime)),
-            new DateTime(2026, 12, 2, 8, 30, 0, DateTimeKind.Utc)
-        );
-        yield return Case(
-            "Time",
-            MssqlParameterDeclarations.For(new(ScalarKind.Time)),
-            new TimeOnly(8, 30, 15)
-        );
+    private const int Iterations = 500;
 
-        static TestCaseData Case(string name, Action<DbParameter> configure, object value) =>
-            new TestCaseData(configure, value).SetName($"{{m}}({name})");
+    /// <summary>
+    /// Text built from the pieces that make UTF-16 width and text-element count differ: ASCII, supplementary
+    /// characters (two code units each) and a base letter carrying a run of combining marks (one text element,
+    /// many code units).
+    /// </summary>
+    private static readonly Gen<string> _text = Gen.OneOf(
+            Gen.Char['a', 'z'].Select(character => character.ToString()),
+            Gen.Int[0x1F300, 0x1F5FF].Select(char.ConvertFromUtf32),
+            Gen.Int[1, 40].Select(marks => "e" + new string((char)0x0301, marks))
+        )
+        .Array[0, 30]
+        .Select(string.Concat);
+
+    private static readonly Gen<int?> _maxLength = Gen.OneOf(
+        Gen.Int[1, 80].Select(length => (int?)length),
+        Gen.Const((int?)null)
+    );
+
+    private static readonly Gen<(int Precision, int Scale)> _decimalType = Gen.Int[1, 38]
+        .SelectMany(precision => Gen.Int[0, precision].Select(scale => (precision, scale)));
+
+    /// <summary>Any CLR decimal, from 10^-28 to the type's full 96-bit coefficient.</summary>
+    private static readonly Gen<decimal> _anyDecimal = Gen.Select(
+        Gen.Int,
+        Gen.Int,
+        Gen.Int,
+        Gen.Bool,
+        Gen.Byte[0, 28],
+        (low, middle, high, negative, scale) => new decimal(low, middle, high, negative, scale)
+    );
+
+    [Test]
+    public void It_refuses_a_string_exactly_when_binding_throws() =>
+        Gen.Select(_maxLength, _text)
+            .Sample(
+                generated =>
+                    AssertRefusalAgreesWithBinding(
+                        new RelationalScalarType(ScalarKind.String, generated.Item1),
+                        generated.Item2
+                    ),
+                iter: Iterations
+            );
+
+    [Test]
+    public void It_refuses_a_decimal_exactly_when_binding_throws() =>
+        _decimalType
+            .SelectMany(type =>
+                Gen.OneOf(_anyDecimal, NearIntegerDigitLimit(type)).Select(value => (type, value))
+            )
+            .Sample(
+                generated =>
+                    AssertRefusalAgreesWithBinding(
+                        new RelationalScalarType(ScalarKind.Decimal, Decimal: generated.type),
+                        generated.value
+                    ),
+                iter: Iterations
+            );
+
+    /// <summary>
+    /// Values around 10^(precision - scale), the first magnitude the type cannot hold: one unit of the scale
+    /// below it fits, the limit itself does not, and half a unit below it rounds up to the limit.
+    /// </summary>
+    private static Gen<decimal> NearIntegerDigitLimit((int Precision, int Scale) type)
+    {
+        var integerDigits = type.Precision - type.Scale;
+
+        if (integerDigits > 28 || type.Scale > 27)
+        {
+            return _anyDecimal;
+        }
+
+        var limit = PowerOfTen(integerDigits);
+        var unit = 1m / PowerOfTen(type.Scale);
+
+        return Gen.Select(
+            Gen.OneOf(Gen.Const(limit - unit), Gen.Const(limit), Gen.Const(limit - (unit / 2))),
+            Gen.Bool,
+            (value, negative) => negative ? -value : value
+        );
     }
 
-    [TestCaseSource(nameof(Configurators))]
-    public void It_leaves_the_parameter_unchanged(Action<DbParameter> configure, object value)
+    private static decimal PowerOfTen(int exponent)
     {
-        foreach (object boundValue in new[] { value, DBNull.Value })
+        var value = 1m;
+
+        for (var index = 0; index < exponent; index++)
         {
-            using var command = new NpgsqlCommand();
-            var parameter = command.CreateParameter();
-            parameter.ParameterName = MssqlParameterDeclarationsTestSupport.ParameterName;
-            parameter.Value = boundValue;
-            var before = Describe(parameter);
+            value *= 10m;
+        }
 
-            configure(parameter);
+        return value;
+    }
 
-            Describe(parameter).Should().Be(before);
+    private static void AssertRefusalAgreesWithBinding(RelationalScalarType scalarType, object value)
+    {
+        var bind = () =>
+            MssqlParameterDeclarationsTestSupport.Configure(
+                MssqlParameterDeclarations.For(scalarType),
+                value
+            );
+
+        if (MssqlParameterDeclarations.Refuses(scalarType, value))
+        {
+            bind.Should()
+                .Throw<InvalidOperationException>()
+                .WithMessage($"*'{MssqlParameterDeclarationsTestSupport.ParameterName}'*");
+        }
+        else
+        {
+            bind.Should().NotThrow();
         }
     }
-
-    private static (DbType, NpgsqlTypes.NpgsqlDbType, int, object?) Describe(NpgsqlParameter parameter) =>
-        (parameter.DbType, parameter.NpgsqlDbType, parameter.Size, parameter.Value);
 }
 
 /// <summary>

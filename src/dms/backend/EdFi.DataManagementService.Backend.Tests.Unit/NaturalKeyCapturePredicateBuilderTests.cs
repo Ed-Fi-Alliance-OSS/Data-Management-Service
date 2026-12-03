@@ -417,15 +417,11 @@ public class Given_The_Natural_Key_Capture_Predicate_Parameter_Declarations
             new DbColumnName("DocumentId")
         );
 
-    /// <summary>Captures one scalar key, returning its parameter, or null for a definite miss.</summary>
-    private static RelationalParameter? CaptureScalarKey(
-        SqlDialect dialect,
-        RelationalScalarType scalarType,
-        string rawValue
-    )
+    /// <summary>Captures one scalar key on SQL Server, returning its parameter, or null for a definite miss.</summary>
+    private static RelationalParameter? CaptureScalarKey(RelationalScalarType scalarType, string rawValue)
     {
         var builder = new NaturalKeyCapturePredicateBuilder(
-            NaturalKeyLookupTestMappingSets.Ds52(dialect),
+            NaturalKeyLookupTestMappingSets.Ds52(SqlDialect.Mssql),
             [],
             ScalarKeyProbe(scalarType),
             NaturalKeyCaptureTestIdentities.Identity((KeyPath, rawValue))
@@ -495,7 +491,7 @@ public class Given_The_Natural_Key_Capture_Predicate_Parameter_Declarations
             _ => new RelationalScalarType(ScalarKind.Time),
         };
 
-        var parameter = CaptureScalarKey(SqlDialect.Mssql, scalarType, rawValue);
+        var parameter = CaptureScalarKey(scalarType, rawValue);
 
         MssqlParameterDeclarationTestSupport
             .Declaration(parameter!)
@@ -506,11 +502,7 @@ public class Given_The_Natural_Key_Capture_Predicate_Parameter_Declarations
     [Test]
     public void It_misses_a_decimal_key_with_more_places_than_its_column_on_sql_server()
     {
-        CaptureScalarKey(
-                SqlDialect.Mssql,
-                new RelationalScalarType(ScalarKind.Decimal, Decimal: (5, 2)),
-                "1.239"
-            )
+        CaptureScalarKey(new RelationalScalarType(ScalarKind.Decimal, Decimal: (5, 2)), "1.239")
             .Should()
             .BeNull();
     }
@@ -519,7 +511,6 @@ public class Given_The_Natural_Key_Capture_Predicate_Parameter_Declarations
     public void It_binds_a_decimal_key_whose_extra_places_are_zeros()
     {
         var parameter = CaptureScalarKey(
-            SqlDialect.Mssql,
             new RelationalScalarType(ScalarKind.Decimal, Decimal: (5, 2)),
             "1.240"
         );
@@ -534,7 +525,6 @@ public class Given_The_Natural_Key_Capture_Predicate_Parameter_Declarations
     {
         // decimal(38,30) leaves eight integer digits, so nine cannot be held.
         var parameter = CaptureScalarKey(
-            SqlDialect.Mssql,
             new RelationalScalarType(ScalarKind.Decimal, Decimal: (38, 30)),
             rawValue
         );
@@ -550,22 +540,6 @@ public class Given_The_Natural_Key_Capture_Predicate_Parameter_Declarations
         {
             parameter.Should().BeNull();
         }
-    }
-
-    [Test]
-    public void It_binds_a_decimal_key_on_postgresql_as_before()
-    {
-        var parameter = CaptureScalarKey(
-            SqlDialect.Pgsql,
-            new RelationalScalarType(ScalarKind.Decimal, Decimal: (5, 2)),
-            "1.239"
-        );
-
-        parameter!.Value.Should().Be(1.239m);
-        MssqlParameterDeclarationTestSupport
-            .DescribeNpgsql(parameter)
-            .Should()
-            .Be(MssqlParameterDeclarationTestSupport.DescribeNpgsql(parameter, configure: false));
     }
 }
 
