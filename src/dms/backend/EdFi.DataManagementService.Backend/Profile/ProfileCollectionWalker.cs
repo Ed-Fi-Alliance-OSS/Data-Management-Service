@@ -170,7 +170,8 @@ internal sealed class ProfileCollectionWalker
             currentRowsByJsonScope,
             _currentRowsByJsonScopeAndParent,
             storedRowsByJsonScope,
-            _resolvedReferenceLookups
+            _resolvedReferenceLookups,
+            CreateStoredScopeAddressCanonicalizer(tablePlanByJsonScope)
         );
 
         _directChildCollectionPlansByParentScope = BuildDirectChildCollectionPlansByParentScope(
@@ -371,29 +372,11 @@ internal sealed class ProfileCollectionWalker
                     );
             }
 
-            var canonicalizedVisibleStoredRows = visibleStoredRowsForScope;
-            if (documentIdentityParts.Count > 0)
-            {
-                canonicalizedVisibleStoredRows =
-                    RelationalWriteProfileMergeSynthesizer.CanonicalizeDocumentReferenceStoredRows(
-                        canonicalizedVisibleStoredRows,
-                        documentIdentityParts,
-                        tablePlan,
-                        _resolvedReferenceLookups,
-                        currentRowsForScope
-                    );
-            }
-            if (descriptorIdentityIndices.Count > 0)
-            {
-                canonicalizedVisibleStoredRows =
-                    RelationalWriteProfileMergeSynthesizer.CanonicalizeDescriptorStoredRows(
-                        canonicalizedVisibleStoredRows,
-                        tablePlan,
-                        descriptorIdentityIndices,
-                        _resolvedReferenceLookups,
-                        currentRowsForScope
-                    );
-            }
+            var canonicalizedVisibleStoredRows = CanonicalizeStoredRowIdentities(
+                tablePlan,
+                visibleStoredRowsForScope,
+                currentRowsForScope
+            );
 
             var input = new ProfileCollectionScopeInput(
                 JsonScope: jsonScope,
@@ -1161,6 +1144,147 @@ internal sealed class ProfileCollectionWalker
             _descriptorIdentityIndicesByPlan[tablePlan] = cached;
         }
         return cached;
+    }
+
+    /// <summary>
+    /// Replaces the document-reference natural keys and descriptor URIs in the semantic
+    /// identities of <paramref name="storedRows"/>, the visible stored rows of one parent
+    /// partition, with the backend ids of <paramref name="currentRows"/>, that partition's
+    /// current rows. References resolve first, so a descriptor that falls back to matching
+    /// current rows compares the resolved document ids of the other identity parts.
+    /// </summary>
+    private ImmutableArray<VisibleStoredCollectionRow> CanonicalizeStoredRowIdentities(
+        TableWritePlan tablePlan,
+        ImmutableArray<VisibleStoredCollectionRow> storedRows,
+        ImmutableArray<CurrentCollectionRowSnapshot> currentRows
+    )
+    {
+        var documentIdentityParts = GetCachedDocumentIdentityParts(tablePlan);
+        if (documentIdentityParts.Count > 0)
+        {
+            storedRows = RelationalWriteProfileMergeSynthesizer.CanonicalizeDocumentReferenceStoredRows(
+                storedRows,
+                documentIdentityParts,
+                tablePlan,
+                _resolvedReferenceLookups,
+                currentRows
+            );
+        }
+
+        var descriptorIdentityIndices = GetCachedDescriptorIdentityIndices(tablePlan);
+        if (descriptorIdentityIndices.Count > 0)
+        {
+            storedRows = RelationalWriteProfileMergeSynthesizer.CanonicalizeDescriptorStoredRows(
+                storedRows,
+                tablePlan,
+                descriptorIdentityIndices,
+                _resolvedReferenceLookups,
+                currentRows
+            );
+        }
+
+        return storedRows;
+    }
+
+    /// <summary>
+    /// Returns a function that re-addresses a stored scope state's ancestor collection items to
+    /// the identities the collection planner matches them by.
+    /// </summary>
+    /// <remarks>
+    /// Core emits stored scope states only under visible stored collection items, so each
+    /// ancestor is a visible stored row. Its canonical identity is that row's identity after
+    /// <see cref="CanonicalizeStoredRowIdentities"/> over its parent partition, the same
+    /// canonicalization the walk gives the planner, rather than an ancestor-only resolution.
+    /// Each partition is canonicalized once, on the first state under it, and its rows are
+    /// looked up by raw identity under their canonical parent. An ancestor with no visible
+    /// stored row keeps Core's identity, so the scope lookup reports the contract mismatch.
+    /// </remarks>
+    private Func<ScopeInstanceAddress, ScopeInstanceAddress> CreateStoredScopeAddressCanonicalizer(
+        IReadOnlyDictionary<string, TableWritePlan> tablePlanByJsonScope
+    )
+    {
+        var canonicalizedPartitions = new HashSet<(string, ScopeInstanceAddress)>(
+            ChildScopeAndParentComparer.Instance
+        );
+        // Keyed by the indexed visible stored row's address: its canonical parent and raw identity.
+        var canonicalIdentityByRawRow = new Dictionary<
+            CollectionRowAddress,
+            ImmutableArray<SemanticIdentityPart>
+        >(CollectionRowAddressComparer.Instance);
+
+        ImmutableArray<SemanticIdentityPart> ResolveIdentity(
+            AncestorCollectionInstance ancestor,
+            ScopeInstanceAddress parentAddress
+        )
+        {
+            if (
+                !tablePlanByJsonScope.TryGetValue(ancestor.JsonScope, out var tablePlan)
+                || (
+                    GetCachedDocumentIdentityParts(tablePlan).Count == 0
+                    && GetCachedDescriptorIdentityIndices(tablePlan).Count == 0
+                )
+            )
+            {
+                return ancestor.SemanticIdentityInOrder;
+            }
+
+            var partitionKey = (ancestor.JsonScope, parentAddress);
+            if (
+                canonicalizedPartitions.Add(partitionKey)
+                && _visibleStoredRowsByChildScopeAndParent.TryGetValue(partitionKey, out var storedRows)
+            )
+            {
+                _currentRowsByJsonScopeAndParent.TryGetValue(partitionKey, out var currentRows);
+                var canonicalRows = CanonicalizeStoredRowIdentities(
+                    tablePlan,
+                    storedRows,
+                    currentRows.IsDefault ? ImmutableArray<CurrentCollectionRowSnapshot>.Empty : currentRows
+                );
+
+                for (var i = 0; i < storedRows.Length; i++)
+                {
+                    canonicalIdentityByRawRow.TryAdd(
+                        storedRows[i].Address,
+                        canonicalRows[i].Address.SemanticIdentityInOrder
+                    );
+                }
+            }
+
+            return canonicalIdentityByRawRow.TryGetValue(
+                new CollectionRowAddress(ancestor.JsonScope, parentAddress, ancestor.SemanticIdentityInOrder),
+                out var canonicalIdentity
+            )
+                ? canonicalIdentity
+                : ancestor.SemanticIdentityInOrder;
+        }
+
+        return address =>
+        {
+            var ancestors = address.AncestorCollectionInstances;
+            AncestorCollectionInstance[]? canonicalAncestors = null;
+
+            for (var i = 0; i < ancestors.Length; i++)
+            {
+                var parentAddress = new ScopeInstanceAddress(
+                    ComputeParentJsonScope(ancestors[i].JsonScope),
+                    canonicalAncestors is null ? ancestors[..i] : [.. canonicalAncestors.AsSpan(0, i)]
+                );
+                var identity = ResolveIdentity(ancestors[i], parentAddress);
+
+                if (identity != ancestors[i].SemanticIdentityInOrder)
+                {
+                    canonicalAncestors ??= [.. ancestors];
+                    canonicalAncestors[i] = ancestors[i] with { SemanticIdentityInOrder = identity };
+                }
+            }
+
+            return canonicalAncestors is null
+                ? address
+                : address with
+                {
+                    AncestorCollectionInstances = [.. canonicalAncestors],
+                };
+        };
     }
 
     private static ScopeInstanceAddress BuildAlignedScopeAddress(
@@ -2870,15 +2994,16 @@ internal sealed class ProfileCollectionWalker
     /// <para>Core addresses these states by the document identities of their ancestor collection
     /// items (descriptor URIs, document-reference natural keys), while the walker addresses an
     /// aligned scope instance by the canonicalized identity of the matched, hidden or inserted
-    /// parent row. Re-addressing the states the same way <see cref="BuildVisibleStoredRowsIndex"/>
-    /// and <see cref="BuildVisibleRequestItemsIndex"/> canonicalize row ancestors lets the aligned
-    /// scope lookup, <see cref="ProfileSeparateScopeDescendantStates.Collect"/> and the direct-scope
+    /// parent row. Re-addressing the states to those backend-id ancestors lets the aligned scope
+    /// lookup, <see cref="ProfileSeparateScopeDescendantStates.Collect"/> and the direct-scope
     /// address checks in the separate-table classifier all compare one form. Each side keeps its
-    /// own states: a stored state is canonicalized against the current rows, and a request state
-    /// through the request-cycle reference cache at the request path of the visible request item
-    /// that is its innermost ancestor, so an inserted reference-keyed item resolves too. A request
-    /// state with no such item (a parent the request recases, which the ancestor alignment already
-    /// matched to a stored row) is canonicalized against the current rows.</para>
+    /// own states: a stored state through <paramref name="canonicalizeStoredAddress"/>, which takes
+    /// each ancestor's identity from the planner's canonicalization of the visible stored rows
+    /// (see <see cref="CreateStoredScopeAddressCanonicalizer"/>), and a request state through the
+    /// request-cycle reference cache at the request path of the visible request item that is its
+    /// innermost ancestor, so an inserted reference-keyed item resolves too. A request state with
+    /// no such item (a parent the request recases, which the ancestor alignment already matched to
+    /// a stored row) is canonicalized against the current rows.</para>
     /// <para>Only these states are re-addressed, and only in the returned request: the hidden-path
     /// expansion in <see cref="BuildVisibleStoredRowsIndex"/> matches raw stored-state ancestors
     /// against raw row addresses, and states the walker never looks up by address are left as
@@ -2893,7 +3018,8 @@ internal sealed class ProfileCollectionWalker
             ImmutableArray<CurrentCollectionRowSnapshot>
         > currentRowsByJsonScopeAndParent,
         IReadOnlyDictionary<string, ImmutableArray<VisibleStoredCollectionRow>> storedRowsByJsonScope,
-        FlatteningResolvedReferenceLookupSet resolvedReferenceLookups
+        FlatteningResolvedReferenceLookupSet resolvedReferenceLookups,
+        Func<ScopeInstanceAddress, ScopeInstanceAddress> canonicalizeStoredAddress
     )
     {
         var ownedByCollectionAlignedScopeByJsonScope = new Dictionary<string, bool>(StringComparer.Ordinal);
@@ -2971,7 +3097,7 @@ internal sealed class ProfileCollectionWalker
                 state => state.Address,
                 (state, address) => state with { Address = address },
                 IsOwnedByCollectionAlignedScope,
-                CanonicalizeAgainstCurrentRows,
+                canonicalizeStoredAddress,
                 nameof(ProfileAppliedWriteContext.StoredScopeStates)
             );
 

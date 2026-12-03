@@ -307,12 +307,24 @@ internal static class SharedReferenceSiblings
         TableWritePlan RootPlan,
         TableWritePlan ParentsPlan,
         TableWritePlan AlignedPlan
-    ) BuildPlan()
+    ) BuildPlan() => BuildPlan(WithCodeIdentityMember);
+
+    /// <summary>
+    /// Builds the plan with the semantic identity member that
+    /// <paramref name="addIdentityMember"/> appends to the parents plan after its
+    /// <c>ParentReference_DocumentId</c> member.
+    /// </summary>
+    public static (
+        ResourceWritePlan Plan,
+        TableWritePlan RootPlan,
+        TableWritePlan ParentsPlan,
+        TableWritePlan AlignedPlan
+    ) BuildPlan(Func<TableWritePlan, TableWritePlan> addIdentityMember)
     {
         var (docRefPlan, docRefParentsPlan, _) =
             DocumentReferenceBackedNestedTopologyBuilders.BuildRootParentsAndChildrenPlan();
         var rootPlan = docRefPlan.TablePlansInDependencyOrder[0];
-        var parentsPlan = WithCodeIdentityMember(docRefParentsPlan);
+        var parentsPlan = addIdentityMember(docRefParentsPlan);
         var alignedPlan = BuildCollectionWithAlignedExtensionAndInlinedDescendantPlan(
             descendantScopeRelativePath: DetailScope,
             descendantBindingRelativePath: $"{DetailScope}.someField"
@@ -366,19 +378,40 @@ internal static class SharedReferenceSiblings
             SourceJsonPath: codePath,
             TargetResource: null
         );
-        var codeBindingIndex = parentsPlan.ColumnBindings.Length;
+
+        return WithIdentityMember(
+            parentsPlan,
+            codeColumn,
+            codePath,
+            new WriteValueSource.Scalar(codePath, codeType)
+        );
+    }
+
+    /// <summary>
+    /// Appends <paramref name="column"/>, its binding, and a semantic identity member at
+    /// <paramref name="relativePath"/> to <paramref name="parentsPlan"/>, after its existing
+    /// members.
+    /// </summary>
+    public static TableWritePlan WithIdentityMember(
+        TableWritePlan parentsPlan,
+        DbColumnModel column,
+        JsonPathExpression relativePath,
+        WriteValueSource source
+    )
+    {
+        var bindingIndex = parentsPlan.ColumnBindings.Length;
         var mergePlan = parentsPlan.CollectionMergePlan!;
 
         return new TableWritePlan(
             TableModel: parentsPlan.TableModel with
             {
-                Columns = [.. parentsPlan.TableModel.Columns, codeColumn],
+                Columns = [.. parentsPlan.TableModel.Columns, column],
                 IdentityMetadata = parentsPlan.TableModel.IdentityMetadata with
                 {
                     SemanticIdentityBindings =
                     [
                         .. parentsPlan.TableModel.IdentityMetadata.SemanticIdentityBindings,
-                        new CollectionSemanticIdentityBinding(codePath, codeColumn.ColumnName),
+                        new CollectionSemanticIdentityBinding(relativePath, column.ColumnName),
                     ],
                 },
             },
@@ -387,25 +420,25 @@ internal static class SharedReferenceSiblings
             DeleteByParentSql: parentsPlan.DeleteByParentSql,
             BulkInsertBatching: parentsPlan.BulkInsertBatching with
             {
-                ParametersPerRow = codeBindingIndex + 1,
+                ParametersPerRow = bindingIndex + 1,
             },
             ColumnBindings:
             [
                 .. parentsPlan.ColumnBindings,
-                new WriteColumnBinding(codeColumn, new WriteValueSource.Scalar(codePath, codeType), "Code"),
+                new WriteColumnBinding(column, source, column.ColumnName.Value),
             ],
             KeyUnificationPlans: parentsPlan.KeyUnificationPlans,
             CollectionMergePlan: new CollectionMergePlan(
                 SemanticIdentityBindings:
                 [
                     .. mergePlan.SemanticIdentityBindings,
-                    new CollectionMergeSemanticIdentityBinding(codePath, codeBindingIndex),
+                    new CollectionMergeSemanticIdentityBinding(relativePath, bindingIndex),
                 ],
                 StableRowIdentityBindingIndex: mergePlan.StableRowIdentityBindingIndex,
                 UpdateByStableRowIdentitySql: mergePlan.UpdateByStableRowIdentitySql,
                 DeleteByStableRowIdentitySql: mergePlan.DeleteByStableRowIdentitySql,
                 OrdinalBindingIndex: mergePlan.OrdinalBindingIndex,
-                CompareBindingIndexesInOrder: [.. mergePlan.CompareBindingIndexesInOrder, codeBindingIndex]
+                CompareBindingIndexesInOrder: [.. mergePlan.CompareBindingIndexesInOrder, bindingIndex]
             ),
             CollectionKeyPreallocationPlan: parentsPlan.CollectionKeyPreallocationPlan
         );
@@ -714,5 +747,194 @@ public class Given_sibling_collection_items_sharing_a_referenced_document_with_a
             );
         }
         return ResolvedReferenceSets.Create(successfulDocumentReferencesByPath: references);
+    }
+}
+
+/// <summary>
+/// DMS-1742 review regression: the parents plan of <see cref="SharedReferenceSiblings"/> keyed by
+/// a document reference and a descriptor. Stored item V is visible and stored item H is hidden by
+/// the profile; neither has a collection-aligned extension row. The request omits V, so V's
+/// descriptor URI is absent from request resolution, and Core emits V's visible-absent aligned and
+/// <c>detail</c> scope states. Re-addressing those states must resolve V's identity the way the
+/// collection planner does, reference first, instead of failing on the descriptor fallback that
+/// compares V's raw reference natural key with stored document ids. The hidden sibling rules out
+/// positional pairing. The merge must delete V and keep H.
+/// </summary>
+[TestFixture]
+public class Given_an_omitted_item_keyed_by_a_document_reference_and_a_descriptor_beside_a_hidden_sibling
+{
+    private const string ParentsScope = SharedReferenceSiblings.ParentsScope;
+    private const string AlignedScope = SharedReferenceSiblings.AlignedScope;
+    private const string DetailScope = SharedReferenceSiblings.DetailScope;
+    private const string VisibleNaturalKey = "nk-visible";
+    private const string VisibleUri = "uri://ed-fi.org/ParentTypeDescriptor#A";
+    private const long DocumentId = 345L;
+    private const long VisibleItemId = 100L;
+    private const long HiddenItemId = 200L;
+
+    private TableWritePlan _parentsPlan = null!;
+    private TableWritePlan _alignedPlan = null!;
+    private ProfileMergeOutcome _outcome;
+
+    [SetUp]
+    public void Setup()
+    {
+        var (plan, rootPlan, parentsPlan, alignedPlan) = SharedReferenceSiblings.BuildPlan(
+            WithParentTypeDescriptorIdentityMember
+        );
+        _parentsPlan = parentsPlan;
+        _alignedPlan = alignedPlan;
+
+        ImmutableArray<SemanticIdentityPart> visibleIdentity =
+        [
+            new SemanticIdentityPart(
+                DocumentReferenceBackedNestedTopologyBuilders.ParentReferenceParentIdRelativePath,
+                JsonValue.Create(VisibleNaturalKey),
+                IsPresent: true
+            ),
+            new SemanticIdentityPart(
+                DescriptorBackedNestedTopologyBuilders.ParentDescriptorRelativePath,
+                JsonValue.Create(VisibleUri),
+                IsPresent: true
+            ),
+        ];
+
+        var body = new JsonObject { ["parents"] = new JsonArray() };
+        var request = new ProfileAppliedWriteRequest(
+            body,
+            RootResourceCreatable: true,
+            [RequestVisiblePresentScope("$")],
+            []
+        );
+        var context = new ProfileAppliedWriteContext(
+            request,
+            new JsonObject(),
+            [
+                StoredVisiblePresentScope("$"),
+                StoredVisibleAbsentState(AlignedScope, visibleIdentity),
+                StoredVisibleAbsentState(DetailScope, visibleIdentity),
+            ],
+            [
+                new VisibleStoredCollectionRow(
+                    new CollectionRowAddress(
+                        ParentsScope,
+                        new ScopeInstanceAddress("$", []),
+                        visibleIdentity
+                    ),
+                    ImmutableArray<string>.Empty
+                ),
+            ]
+        );
+
+        var currentState = new RelationalWriteCurrentState(
+            new DocumentMetadataRow(
+                DocumentId: DocumentId,
+                DocumentUuid: Guid.Parse("cccccccc-1742-2222-3333-dddddddddddd"),
+                ContentVersion: 1L,
+                ContentLastModifiedAt: new DateTimeOffset(2026, 12, 3, 12, 0, 0, TimeSpan.Zero),
+                ResourceKeyId: 1
+            ),
+            [
+                new HydratedTableRows(
+                    rootPlan.TableModel,
+                    [
+                        [DocumentId],
+                    ]
+                ),
+                new HydratedTableRows(
+                    parentsPlan.TableModel,
+                    [
+                        [VisibleItemId, DocumentId, 1, 901L, VisibleNaturalKey, 11],
+                        [HiddenItemId, DocumentId, 2, 902L, "nk-hidden", 22],
+                    ]
+                ),
+                new HydratedTableRows(alignedPlan.TableModel, []),
+            ],
+            []
+        );
+
+        var flattened = new FlattenedWriteSet(
+            new RootWriteRowBuffer(rootPlan, [new FlattenedWriteValue.Literal(DocumentId)])
+        );
+
+        _outcome = BuildProfileSynthesizer()
+            .Synthesize(
+                new RelationalWriteProfileMergeRequest(
+                    writePlan: plan,
+                    flattenedWriteSet: flattened,
+                    writableRequestBody: body,
+                    currentState: currentState,
+                    profileRequest: request,
+                    profileAppliedContext: context,
+                    resolvedReferences: ResolvedReferenceSets.Create()
+                )
+            );
+    }
+
+    [Test]
+    public void It_merges_without_a_rejection() => _outcome.IsRejection.Should().BeFalse();
+
+    [Test]
+    public void It_deletes_the_omitted_visible_item_and_keeps_its_hidden_sibling()
+    {
+        // The persister deletes the current rows absent from the merged rows.
+        var parentsTable = TableState(_parentsPlan);
+        Keys(parentsTable.CurrentRows).Should().Equal(VisibleItemId, HiddenItemId);
+        Keys(parentsTable.MergedRows).Should().Equal(HiddenItemId);
+    }
+
+    [Test]
+    public void It_writes_no_aligned_rows() =>
+        _outcome
+            .MergeResult!.TablesInDependencyOrder.Where(table =>
+                table.TableWritePlan.TableModel.Table == _alignedPlan.TableModel.Table
+            )
+            .SelectMany(table => table.MergedRows)
+            .Should()
+            .BeEmpty();
+
+    private RelationalWriteMergedTableState TableState(TableWritePlan tablePlan) =>
+        _outcome.MergeResult!.TablesInDependencyOrder.Single(table =>
+            table.TableWritePlan.TableModel.Table == tablePlan.TableModel.Table
+        );
+
+    private static object?[] Keys(ImmutableArray<RelationalWriteMergedTableRow> rows) =>
+        [.. rows.Select(row => ((FlattenedWriteValue.Literal)row.Values[0]).Value)];
+
+    private static StoredScopeState StoredVisibleAbsentState(
+        string scope,
+        ImmutableArray<SemanticIdentityPart> parentIdentity
+    ) =>
+        new(
+            new ScopeInstanceAddress(scope, [new AncestorCollectionInstance(ParentsScope, parentIdentity)]),
+            ProfileVisibilityKind.VisibleAbsent,
+            ImmutableArray<string>.Empty
+        );
+
+    private static TableWritePlan WithParentTypeDescriptorIdentityMember(TableWritePlan parentsPlan)
+    {
+        var descriptorPath = new JsonPathExpression(
+            DescriptorBackedNestedTopologyBuilders.ParentDescriptorPath,
+            []
+        );
+        var descriptorResource = DescriptorBackedNestedTopologyBuilders.ParentTypeDescriptorResource;
+
+        return SharedReferenceSiblings.WithIdentityMember(
+            parentsPlan,
+            new DbColumnModel(
+                ColumnName: new DbColumnName("ParentTypeDescriptor_Id"),
+                Kind: ColumnKind.DescriptorFk,
+                ScalarType: new RelationalScalarType(ScalarKind.Int32),
+                IsNullable: false,
+                SourceJsonPath: descriptorPath,
+                TargetResource: descriptorResource
+            ),
+            new JsonPathExpression(DescriptorBackedNestedTopologyBuilders.ParentDescriptorRelativePath, []),
+            new WriteValueSource.DescriptorReference(
+                descriptorResource,
+                descriptorPath,
+                DescriptorValuePath: null
+            )
+        );
     }
 }
