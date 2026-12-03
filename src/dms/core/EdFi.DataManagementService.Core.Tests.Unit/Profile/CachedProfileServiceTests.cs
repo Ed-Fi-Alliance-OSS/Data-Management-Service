@@ -3199,16 +3199,15 @@ public class CachedProfileServiceTests
             );
         }
 
-        private static string ProfileXml(string profileName, string contentType, string rules) =>
-            $"""
-                <Profile name="{profileName}">
-                    <Resource name="School">
-                        <{contentType} memberSelection="IncludeAll">
-                            {rules}
-                        </{contentType}>
-                    </Resource>
-                </Profile>
-                """;
+        private static string ProfileXml(string profileName, string contentType, string rules) => $"""
+            <Profile name="{profileName}">
+                <Resource name="School">
+                    <{contentType} memberSelection="IncludeAll">
+                        {rules}
+                    </{contentType}>
+                </Resource>
+            </Profile>
+            """;
 
         private Task<ProfileResolutionResult> Request(RequestMethod method, string profileName) =>
             _service.ResolveProfileAsync(
@@ -3268,26 +3267,47 @@ public class CachedProfileServiceTests
     }
 
     /// <summary>
-    /// The profile XSD allows a Property, Object or Collection name that is empty or whitespace. The
-    /// parser keeps it as written, so validation rejects it as an unknown member, at the root and
-    /// inside a nested ExcludeOnly rule, and the catalog logs that error and does not load the profile.
+    /// The profile XSD allows a Property, Object or Collection name that is empty or whitespace. As the
+    /// ODS/API does, the parser skips an empty name, so the catalog loads a profile with one in any
+    /// mode that validates members, at the root and inside a nested rule. It keeps a whitespace name
+    /// as written, so validation rejects it as an unknown member wherever members are validated, and
+    /// the catalog logs that error and does not load the profile.
     /// </summary>
     [TestFixture]
-    public class Given_ExcludeOnly_Profiles_Naming_A_Whitespace_Member : CachedProfileServiceTests
+    public class Given_Profiles_Naming_An_Empty_Or_Whitespace_Member : CachedProfileServiceTests
     {
+        public enum Scope
+        {
+            RootWriteExcludeOnly,
+            RootReadIncludeOnly,
+            RootWriteIncludeAll,
+            NestedReadExcludeOnly,
+            NestedWriteIncludeOnly,
+            NestedWriteIncludeAll,
+        }
+
+        [Test]
+        public async Task It_loads_a_profile_naming_an_empty_member(
+            [Values("Property", "Object", "Collection")] string kind,
+            [Values] Scope scope
+        )
+        {
+            (ProfileDefinition? definition, CapturingLogger logger) = await Load(
+                ContentType(scope, Named(kind, ""))
+            );
+
+            definition.Should().NotBeNull(string.Join(Environment.NewLine, logger.Messages));
+            logger
+                .Messages.Should()
+                .NotContain(logged => logged.Message.StartsWith("Profile validation failed with errors."));
+        }
+
         [TestCase("Property", "Property ' ' in write content type does not exist in resource 'School'.")]
         [TestCase("Object", "Object ' ' in write content type does not exist in resource 'School'.")]
         [TestCase("Collection", "Collection ' ' in write content type does not exist in resource 'School'.")]
         public async Task It_rejects_a_root_member_rule_named_with_whitespace(string kind, string error)
         {
-            await ShouldReject(
-                $"""
-                <WriteContentType memberSelection="ExcludeOnly">
-                    {WhitespaceNamed(kind)}
-                </WriteContentType>
-                """,
-                error
-            );
+            await ShouldReject(ContentType(Scope.RootWriteExcludeOnly, Named(kind, " ")), error);
         }
 
         [TestCase("Property", "Property ' ' in collection 'addresses' (read content type) does not exist.")]
@@ -3304,31 +3324,122 @@ public class CachedProfileServiceTests
             string error
         )
         {
-            await ShouldReject(
-                $"""
-                <ReadContentType memberSelection="IncludeAll">
-                    <Collection name="addresses" memberSelection="ExcludeOnly">
-                        {WhitespaceNamed(kind)}
-                    </Collection>
-                </ReadContentType>
-                """,
-                error
-            );
+            await ShouldReject(ContentType(Scope.NestedReadExcludeOnly, Named(kind, " ")), error);
         }
 
+        [TestCase(
+            "Property",
+            Scope.RootReadIncludeOnly,
+            "Property ' ' in read content type does not exist in resource 'School'."
+        )]
+        [TestCase(
+            "Object",
+            Scope.RootReadIncludeOnly,
+            "Object ' ' in read content type does not exist in resource 'School'."
+        )]
+        [TestCase(
+            "Collection",
+            Scope.RootReadIncludeOnly,
+            "Collection ' ' in read content type does not exist in resource 'School'."
+        )]
+        [TestCase(
+            "Property",
+            Scope.NestedWriteIncludeOnly,
+            "Property ' ' in collection 'addresses' (write content type) does not exist."
+        )]
+        [TestCase(
+            "Object",
+            Scope.NestedWriteIncludeOnly,
+            "Nested object ' ' in collection 'addresses' (write content type) does not exist."
+        )]
+        [TestCase(
+            "Collection",
+            Scope.NestedWriteIncludeOnly,
+            "Collection ' ' in collection 'addresses' (write content type) does not exist."
+        )]
+        [TestCase(
+            "Object",
+            Scope.RootWriteIncludeAll,
+            "Object ' ' in write content type does not exist in resource 'School'."
+        )]
+        [TestCase(
+            "Collection",
+            Scope.RootWriteIncludeAll,
+            "Collection ' ' in write content type does not exist in resource 'School'."
+        )]
+        [TestCase(
+            "Object",
+            Scope.NestedWriteIncludeAll,
+            "Nested object ' ' in collection 'addresses' (write content type) does not exist."
+        )]
+        [TestCase(
+            "Collection",
+            Scope.NestedWriteIncludeAll,
+            "Collection ' ' in collection 'addresses' (write content type) does not exist."
+        )]
+        public async Task It_rejects_a_member_rule_named_with_whitespace_in_other_validated_scopes(
+            string kind,
+            Scope scope,
+            string error
+        )
+        {
+            await ShouldReject(ContentType(scope, Named(kind, " ")), error);
+        }
+
+        private static string ContentType(Scope scope, string rule) =>
+            scope switch
+            {
+                Scope.RootWriteExcludeOnly => Write("ExcludeOnly", rule),
+                Scope.RootReadIncludeOnly => Read("IncludeOnly", rule),
+                Scope.RootWriteIncludeAll => Write("IncludeAll", rule),
+                Scope.NestedReadExcludeOnly => Read("IncludeAll", Addresses("ExcludeOnly", rule)),
+                Scope.NestedWriteIncludeOnly => Write("IncludeAll", Addresses("IncludeOnly", rule)),
+                Scope.NestedWriteIncludeAll => Write("IncludeAll", Addresses("IncludeAll", rule)),
+                _ => throw new ArgumentOutOfRangeException(nameof(scope)),
+            };
+
+        private static string Read(string memberSelection, string rules) =>
+            $"""<ReadContentType memberSelection="{memberSelection}">{rules}</ReadContentType>""";
+
+        private static string Write(string memberSelection, string rules) =>
+            $"""<WriteContentType memberSelection="{memberSelection}">{rules}</WriteContentType>""";
+
+        private static string Addresses(string memberSelection, string rules) =>
+            $"""<Collection name="addresses" memberSelection="{memberSelection}">{rules}</Collection>""";
+
         /// <summary>
-        /// A rule of <paramref name="kind"/> named with a space, as the CMS profile XSD accepts it:
+        /// A rule of <paramref name="kind"/> with the given name, as the CMS profile XSD accepts it:
         /// Object and Collection require memberSelection, which Property does not allow.
         /// </summary>
-        private static string WhitespaceNamed(string kind) =>
+        private static string Named(string kind, string name) =>
             kind == "Property"
-                ? """<Property name=" "/>"""
-                : $"""<{kind} name=" " memberSelection="IncludeAll"/>""";
+                ? $"""<Property name="{name}"/>"""
+                : $"""<{kind} name="{name}" memberSelection="IncludeAll"/>""";
 
         private static async Task ShouldReject(string contentType, string error)
         {
+            (ProfileDefinition? definition, CapturingLogger logger) = await Load(contentType);
+
+            definition.Should().BeNull();
+
+            LoggedMessage record = logger
+                .Messages.Should()
+                .ContainSingle(logged => logged.Message.StartsWith("Profile validation failed with errors."))
+                .Subject;
+            record.Level.Should().Be(LogLevel.Error, record.Message);
+            string logged = record.Message;
+            logged[(logged.IndexOf("Errors: ", StringComparison.Ordinal) + 8)..]
+                .Split("; ")
+                .Should()
+                .Equal([LoggingSanitizer.SanitizeInternalValueForLogging(error)], logged);
+        }
+
+        private static async Task<(ProfileDefinition? Definition, CapturingLogger Logger)> Load(
+            string contentType
+        )
+        {
             string xml = $"""
-                <Profile name="WhitespaceMember">
+                <Profile name="NamedMember">
                     <Resource name="School">
                         {contentType}
                     </Resource>
@@ -3350,7 +3461,7 @@ public class CachedProfileServiceTests
             var schemaProvider = A.Fake<IEffectiveApiSchemaProvider>();
             A.CallTo(() => schemaProvider.Documents).Returns(apiSchemaDocuments);
 
-            CmsProfileResponse profile = new(1, "WhitespaceMember", xml);
+            CmsProfileResponse profile = new(1, "NamedMember", xml);
             var cmsProvider = A.Fake<IProfileCmsProvider>();
             A.CallTo(() => cmsProvider.GetProfilesAsync(A<string?>._))
                 .Returns(Task.FromResult<IReadOnlyList<CmsProfileResponse>>([profile]));
@@ -3365,18 +3476,7 @@ public class CachedProfileServiceTests
                 logger: logger
             );
 
-            (await service.GetProfileDefinitionAsync("WhitespaceMember", null)).Should().BeNull();
-
-            LoggedMessage record = logger
-                .Messages.Should()
-                .ContainSingle(logged => logged.Message.StartsWith("Profile validation failed with errors."))
-                .Subject;
-            record.Level.Should().Be(LogLevel.Error, record.Message);
-            string logged = record.Message;
-            logged[(logged.IndexOf("Errors: ", StringComparison.Ordinal) + 8)..]
-                .Split("; ")
-                .Should()
-                .Equal([LoggingSanitizer.SanitizeInternalValueForLogging(error)], logged);
+            return (await service.GetProfileDefinitionAsync("NamedMember", null), logger);
         }
     }
 }

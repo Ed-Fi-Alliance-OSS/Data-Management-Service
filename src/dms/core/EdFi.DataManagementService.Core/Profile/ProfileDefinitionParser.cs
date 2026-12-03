@@ -132,18 +132,19 @@ public static class ProfileDefinitionParser
     }
 
     /// <remarks>
-    /// A member rule (Property, Object or Collection) without a <c>name</c> attribute is skipped.
-    /// A present name is kept as written, even when it is empty or whitespace, which the profile XSD
-    /// allows. A scope that validates the rule, such as ExcludeOnly, then rejects it as a member the
-    /// resource does not have; a read IncludeAll scope ignores it, as it ignores any absent member.
+    /// A member rule (Property, Object or Collection) whose <c>name</c> attribute is missing or empty
+    /// is skipped, as the ODS/API skips it. Any other name is kept as written, even when it is only
+    /// whitespace, which the profile XSD allows. A scope that validates the rule, such as ExcludeOnly,
+    /// then rejects it as a member the resource does not have; a read IncludeAll scope ignores it, as
+    /// it ignores any absent member.
     /// </remarks>
     private static IReadOnlyList<PropertyRule> ParseProperties(XElement parentElement)
     {
         return parentElement
             .Elements("Property")
             .Select(e => e.Attribute("name")?.Value)
-            .OfType<string>()
-            .Select(name => new PropertyRule(name))
+            .Where(name => !string.IsNullOrEmpty(name))
+            .Select(name => new PropertyRule(name!))
             .ToList();
     }
 
@@ -171,9 +172,9 @@ public static class ProfileDefinitionParser
 
     private static ObjectRule? ParseObject(XElement objectElement, int sourceOrder)
     {
-        // A present name is kept as written; see ParseProperties.
+        // A missing or empty name is skipped and any other name kept as written; see ParseProperties.
         string? name = objectElement.Attribute("name")?.Value;
-        if (name is null)
+        if (string.IsNullOrEmpty(name))
         {
             return null;
         }
@@ -212,9 +213,9 @@ public static class ProfileDefinitionParser
 
     private static CollectionRule? ParseCollection(XElement collectionElement, int sourceOrder)
     {
-        // A present name is kept as written; see ParseProperties.
+        // A missing or empty name is skipped and any other name kept as written; see ParseProperties.
         string? name = collectionElement.Attribute("name")?.Value;
-        if (name is null)
+        if (string.IsNullOrEmpty(name))
         {
             return null;
         }
