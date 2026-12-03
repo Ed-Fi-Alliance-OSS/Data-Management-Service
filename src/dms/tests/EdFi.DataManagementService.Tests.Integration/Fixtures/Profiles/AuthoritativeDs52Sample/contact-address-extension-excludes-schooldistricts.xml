@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    A writable Contact profile that keeps addresses and their Sample extension visible, and
+    whose address extension rule is ExcludeOnly and lists schoolDistricts, so each address
+    extension's schoolDistricts collection is excluded in full.
+-->
+<Profile name="Contact-Address-Extension-Excludes-SchoolDistricts">
+    <Resource name="Contact">
+        <WriteContentType memberSelection="IncludeAll">
+            <Collection name="addresses" memberSelection="IncludeAll">
+                <Extension name="sample" memberSelection="ExcludeOnly">
+                    <Collection name="schoolDistricts" memberSelection="IncludeAll" />
+                </Extension>
+            </Collection>
+        </WriteContentType>
+    </Resource>
+</Profile>

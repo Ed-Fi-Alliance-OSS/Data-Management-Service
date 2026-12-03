@@ -637,6 +637,31 @@ public static partial class ParityScenarioCatalog
             "A malformed extension wrapper is rejected as invalid data on POST and PUT.",
             "It_rejects_a_malformed_extension_wrapper_as_invalid_data"
         ),
+        DescriptorKeyedItemExtension(
+            "Resent",
+            "PUT and a POST that updates through a profile that does not name a descriptor-keyed address keep its resent Sample extension unchanged.",
+            "It_updates_a_contact_whose_address_has_a_stored_extension"
+        ),
+        DescriptorKeyedItemExtension(
+            "OmittedVisible",
+            "PUT and a POST that updates, omitting a descriptor-keyed address's fully visible Sample extension, delete the extension and keep the address.",
+            "It_deletes_the_visible_address_extension_that_an_update_omits"
+        ),
+        DescriptorKeyedItemExtension(
+            "OmittedWithHiddenCollection",
+            "PUT and a POST that updates, omitting a descriptor-keyed address's Sample extension whose schoolDistricts the profile excludes, keep the hidden schoolDistricts and the required onBusRoute and clear the visible complex.",
+            "It_keeps_the_hidden_school_districts_and_required_on_bus_route_when_an_update_omits_the_extension"
+        ),
+        DescriptorKeyedItemExtension(
+            "AddedItem",
+            "PUT and a POST that updates add a descriptor-keyed address with a Sample extension beside a stored one.",
+            "It_adds_a_second_address_with_an_extension_through_the_profile"
+        ),
+        DescriptorKeyedItemExtension(
+            "OmittedSiblingItem",
+            "PUT and a POST that updates, omitting one of two descriptor-keyed addresses that differ only by descriptor, delete it with its Sample extension and keep the other's.",
+            "It_deletes_an_omitted_address_and_its_extension_beside_a_kept_address"
+        ),
     ];
 
     /// <summary>
@@ -669,6 +694,20 @@ public static partial class ParityScenarioCatalog
             $"ExcludeOnlyListedMembersProfileScenario.{method}",
             method,
             fixtureSuffix: "ExcludeOnlyListedMembersProfile"
+        );
+
+    /// <summary>
+    /// A row for a profiled update of a Sample Contact address, keyed by descriptors, with a stored
+    /// extension row, covered by mirrored fixtures declared in the
+    /// <c>Given_{Engine}_AlignedExtensionUnderDescriptorKeyedItemProfile.cs</c> wrapper files.
+    /// </summary>
+    private static ParityScenario DescriptorKeyedItemExtension(string name, string contract, string method) =>
+        Api(
+            $"Api/AlignedExtensionUnderDescriptorKeyedItemProfile/{name}",
+            contract,
+            $"AlignedExtensionUnderDescriptorKeyedItemProfileScenario.{method}",
+            method,
+            fixtureSuffix: "AlignedExtensionUnderDescriptorKeyedItemProfile"
         );
 
     private static ParityScenario Api(

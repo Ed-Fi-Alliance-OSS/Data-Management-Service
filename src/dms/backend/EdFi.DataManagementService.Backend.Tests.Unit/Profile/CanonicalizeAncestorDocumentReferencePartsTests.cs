@@ -8,6 +8,7 @@ using System.Text.Json.Nodes;
 using EdFi.DataManagementService.Backend.External;
 using EdFi.DataManagementService.Backend.External.Plans;
 using EdFi.DataManagementService.Backend.Profile;
+using EdFi.DataManagementService.Backend.Tests.Common;
 using EdFi.DataManagementService.Core.Profile;
 using FluentAssertions;
 using NUnit.Framework;
@@ -194,7 +195,10 @@ public class Given_CanonicalizeAncestorDocumentReferenceParts_for_same_natural_k
             canonicalTargetParentAddress: _grandparentA,
             currentRowsByJsonScopeAndParent: _partitionMap,
             ancestorRequestOrdinalPath: default,
-            hasRequestOrdinalPath: false
+            hasRequestOrdinalPath: false,
+            rawIdentity: _identity,
+            storedRowPositions: VisibleStoredRowPositions.Empty,
+            rawTargetParentAddress: _grandparentA
         );
 
         result[0]
@@ -220,7 +224,10 @@ public class Given_CanonicalizeAncestorDocumentReferenceParts_for_same_natural_k
             canonicalTargetParentAddress: _grandparentB,
             currentRowsByJsonScopeAndParent: _partitionMap,
             ancestorRequestOrdinalPath: default,
-            hasRequestOrdinalPath: false
+            hasRequestOrdinalPath: false,
+            rawIdentity: _identity,
+            storedRowPositions: VisibleStoredRowPositions.Empty,
+            rawTargetParentAddress: _grandparentB
         );
 
         result[0]
@@ -248,7 +255,10 @@ public class Given_CanonicalizeAncestorDocumentReferenceParts_for_same_natural_k
                 canonicalTargetParentAddress: unknownPartition,
                 currentRowsByJsonScopeAndParent: _partitionMap,
                 ancestorRequestOrdinalPath: default,
-                hasRequestOrdinalPath: false
+                hasRequestOrdinalPath: false,
+                rawIdentity: _identity,
+                storedRowPositions: VisibleStoredRowPositions.Empty,
+                rawTargetParentAddress: unknownPartition
             );
 
         act.Should()
@@ -257,5 +267,81 @@ public class Given_CanonicalizeAncestorDocumentReferenceParts_for_same_natural_k
                     + "reference cache, the helper preserves the Slice 4 fail-closed shape"
             )
             .WithMessage("*target parent partition*");
+    }
+}
+
+/// <summary>
+/// DMS-1742 review fix: two sibling rows in one parent partition carry the same reference
+/// natural key and differ only in <c>code</c>, so the natural-key match is ambiguous. The
+/// helper then pairs the ancestor with the current row at its visible stored position, but only
+/// when the partition's visible stored and current row counts agree. The two current rows carry
+/// different FK values only so these tests can observe which row the pairing chose.
+/// </summary>
+public abstract class CanonicalizeAncestorDocumentReferencePartsForSharedNaturalKeySiblings
+{
+    private static readonly ScopeInstanceAddress _rootAddress = new("$", []);
+
+    protected static ImmutableArray<SemanticIdentityPart> Canonicalize(
+        string code,
+        params string[] visibleStoredCodes
+    )
+    {
+        var (plan, _, parentsPlan, _) = SharedReferenceSiblings.BuildPlan();
+        var partitionMap = AncestorDocumentReferencePartsFixtures.PartitionMap(
+            (
+                SharedReferenceSiblings.ParentsScope,
+                _rootAddress,
+                [
+                    AncestorDocumentReferencePartsFixtures.ParentRowSnapshot(100L, "nk-p1", 901L),
+                    AncestorDocumentReferencePartsFixtures.ParentRowSnapshot(200L, "nk-p1", 902L),
+                ]
+            )
+        );
+        var identity = SharedReferenceSiblings.Identity(code);
+
+        return RelationalWriteProfileMergeSynthesizer.CanonicalizeAncestorDocumentReferenceParts(
+            identity,
+            parentsPlan,
+            RelationalWriteProfileMergeSynthesizer.ResolveDocumentReferenceIdentityParts(plan, parentsPlan),
+            SharedReferenceSiblings.ParentsScope,
+            FlatteningResolvedReferenceLookupSet.Create(plan, ResolvedReferenceSets.Create()),
+            canonicalTargetParentAddress: _rootAddress,
+            currentRowsByJsonScopeAndParent: partitionMap,
+            ancestorRequestOrdinalPath: default,
+            hasRequestOrdinalPath: false,
+            rawIdentity: identity,
+            storedRowPositions: new VisibleStoredRowPositions([
+                .. visibleStoredCodes.Select(SharedReferenceSiblings.StoredRow),
+            ]),
+            rawTargetParentAddress: _rootAddress
+        );
+    }
+}
+
+[TestFixture]
+public class Given_CanonicalizeAncestorDocumentReferenceParts_for_shared_natural_key_siblings_that_are_all_visible
+    : CanonicalizeAncestorDocumentReferencePartsForSharedNaturalKeySiblings
+{
+    [Test]
+    public void It_pairs_the_second_sibling_with_the_second_current_row() =>
+        Canonicalize("B", "A", "B")[0].Value!.GetValue<long>().Should().Be(902L);
+
+    [Test]
+    public void It_keeps_the_other_semantic_identity_member() =>
+        Canonicalize("B", "A", "B")[1].Value!.GetValue<string>().Should().Be("B");
+}
+
+[TestFixture]
+public class Given_CanonicalizeAncestorDocumentReferenceParts_for_shared_natural_key_siblings_with_a_hidden_sibling
+    : CanonicalizeAncestorDocumentReferencePartsForSharedNaturalKeySiblings
+{
+    [Test]
+    public void It_fails_closed_because_positions_do_not_correspond()
+    {
+        var act = () => Canonicalize("A", "A");
+
+        act.Should()
+            .Throw<InvalidOperationException>()
+            .WithMessage("*count-equal positional pairing cannot resolve*");
     }
 }

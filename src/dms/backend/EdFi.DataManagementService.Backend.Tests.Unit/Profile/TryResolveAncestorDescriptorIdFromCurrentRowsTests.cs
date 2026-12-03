@@ -125,7 +125,7 @@ public class Given_TryResolveAncestorDescriptorIdFromCurrentRows_for_descriptor_
             descriptorIndices: [0],
             descriptorIdx: 0,
             currentRows,
-            storedRows,
+            new VisibleStoredRowPositions(storedRows),
             rawTargetParentAddress: AncestorDescriptorIdFixtures.RootParent,
             canonicalTargetParentAddress: AncestorDescriptorIdFixtures.RootParent,
             ancestorJsonScope: AncestorDescriptorIdFixtures.AncestorScope,
@@ -155,7 +155,7 @@ public class Given_TryResolveAncestorDescriptorIdFromCurrentRows_for_descriptor_
             descriptorIndices: [0],
             descriptorIdx: 0,
             currentRows: ImmutableArray<CurrentCollectionRowSnapshot>.Empty,
-            ancestorVisibleStoredRows: ImmutableArray<VisibleStoredCollectionRow>.Empty,
+            storedRowPositions: VisibleStoredRowPositions.Empty,
             rawTargetParentAddress: AncestorDescriptorIdFixtures.RootParent,
             canonicalTargetParentAddress: AncestorDescriptorIdFixtures.RootParent,
             ancestorJsonScope: AncestorDescriptorIdFixtures.AncestorScope,
@@ -209,7 +209,7 @@ public class Given_TryResolveAncestorDescriptorIdFromCurrentRows_for_descriptor_
             descriptorIndices: [0],
             descriptorIdx: 0,
             currentRows,
-            storedRows,
+            new VisibleStoredRowPositions(storedRows),
             rawTargetParentAddress: AncestorDescriptorIdFixtures.RootParent,
             canonicalTargetParentAddress: AncestorDescriptorIdFixtures.RootParent,
             ancestorJsonScope: AncestorDescriptorIdFixtures.AncestorScope,
@@ -259,7 +259,7 @@ public class Given_TryResolveAncestorDescriptorIdFromCurrentRows_when_stored_cou
             descriptorIndices: [0],
             descriptorIdx: 0,
             currentRows,
-            storedRows,
+            new VisibleStoredRowPositions(storedRows),
             rawTargetParentAddress: AncestorDescriptorIdFixtures.RootParent,
             canonicalTargetParentAddress: AncestorDescriptorIdFixtures.RootParent,
             ancestorJsonScope: AncestorDescriptorIdFixtures.AncestorScope,
@@ -326,7 +326,7 @@ public class Given_TryResolveAncestorDescriptorIdFromCurrentRows_for_descriptor_
             descriptorIndices: [0],
             descriptorIdx: 0,
             scopeWideCurrent,
-            storedRows,
+            new VisibleStoredRowPositions(storedRows),
             rawTargetParentAddress: partitionB,
             canonicalTargetParentAddress: partitionB,
             ancestorJsonScope: AncestorDescriptorIdFixtures.AncestorScope,
@@ -336,6 +336,64 @@ public class Given_TryResolveAncestorDescriptorIdFromCurrentRows_for_descriptor_
 
     [Test]
     public void It_resolves_via_target_partition_positional_pairing() => _result.Should().Be(2222);
+}
+
+/// <summary>
+/// The same raw descriptor URI is stored under two parents at different positions: first under
+/// parent A and second under parent B. Positional pairing must locate the URI among the stored
+/// rows under the target raw parent B, not at its first position in the scope.
+/// </summary>
+[TestFixture]
+public class Given_TryResolveAncestorDescriptorIdFromCurrentRows_for_a_uri_stored_under_two_parents_at_different_positions
+{
+    private int? _result;
+
+    [SetUp]
+    public void Setup()
+    {
+        const string outerScope = "$.outer[*]";
+        const string urban = "uri://example.org/Zone#Urban";
+        const string rural = "uri://example.org/Zone#Rural";
+        var partitionA = AncestorDescriptorIdFixtures.NestedParent(outerScope, 1L);
+        var partitionB = AncestorDescriptorIdFixtures.NestedParent(outerScope, 2L);
+
+        ImmutableArray<CurrentCollectionRowSnapshot> partitionACurrent =
+        [
+            AncestorDescriptorIdFixtures.Snapshot(11L, ("$.zoneDescriptor", JsonValue.Create(1111))),
+            AncestorDescriptorIdFixtures.Snapshot(12L, ("$.zoneDescriptor", JsonValue.Create(1112))),
+        ];
+        ImmutableArray<CurrentCollectionRowSnapshot> partitionBCurrent =
+        [
+            AncestorDescriptorIdFixtures.Snapshot(21L, ("$.zoneDescriptor", JsonValue.Create(2221))),
+            AncestorDescriptorIdFixtures.Snapshot(22L, ("$.zoneDescriptor", JsonValue.Create(2222))),
+        ];
+        ImmutableArray<VisibleStoredCollectionRow> storedRows =
+        [
+            AncestorDescriptorIdFixtures.StoredRow(partitionA, ("$.zoneDescriptor", JsonValue.Create(rural))),
+            AncestorDescriptorIdFixtures.StoredRow(partitionA, ("$.zoneDescriptor", JsonValue.Create(urban))),
+            AncestorDescriptorIdFixtures.StoredRow(partitionB, ("$.zoneDescriptor", JsonValue.Create(urban))),
+            AncestorDescriptorIdFixtures.StoredRow(partitionB, ("$.zoneDescriptor", JsonValue.Create(rural))),
+        ];
+
+        _result = RelationalWriteProfileMergeSynthesizer.TryResolveAncestorDescriptorIdFromCurrentRows(
+            AncestorDescriptorIdFixtures.Identity(("$.zoneDescriptor", JsonValue.Create(rural))),
+            descriptorIndices: [0],
+            descriptorIdx: 0,
+            [.. partitionACurrent, .. partitionBCurrent],
+            new VisibleStoredRowPositions(storedRows),
+            rawTargetParentAddress: partitionB,
+            canonicalTargetParentAddress: partitionB,
+            ancestorJsonScope: AncestorDescriptorIdFixtures.AncestorScope,
+            currentRowsByJsonScopeAndParent: AncestorDescriptorIdFixtures.PartitionMap(
+                (AncestorDescriptorIdFixtures.AncestorScope, partitionA, partitionACurrent),
+                (AncestorDescriptorIdFixtures.AncestorScope, partitionB, partitionBCurrent)
+            )
+        );
+    }
+
+    [Test]
+    public void It_pairs_with_the_current_row_at_the_uris_position_under_the_target_parent() =>
+        _result.Should().Be(2222);
 }
 
 [TestFixture]
@@ -372,7 +430,7 @@ public class Given_TryResolveAncestorDescriptorIdFromCurrentRows_for_mixed_ident
             descriptorIndices: [1],
             descriptorIdx: 1,
             currentRows,
-            ancestorVisibleStoredRows: ImmutableArray<VisibleStoredCollectionRow>.Empty,
+            storedRowPositions: VisibleStoredRowPositions.Empty,
             rawTargetParentAddress: AncestorDescriptorIdFixtures.RootParent,
             canonicalTargetParentAddress: AncestorDescriptorIdFixtures.RootParent,
             ancestorJsonScope: AncestorDescriptorIdFixtures.AncestorScope,
@@ -437,7 +495,7 @@ public class Given_TryResolveAncestorDescriptorIdFromCurrentRows_for_mixed_ident
             descriptorIndices: [1],
             descriptorIdx: 1,
             scopeWideCurrent,
-            ancestorVisibleStoredRows: ImmutableArray<VisibleStoredCollectionRow>.Empty,
+            storedRowPositions: VisibleStoredRowPositions.Empty,
             rawTargetParentAddress: partitionB,
             canonicalTargetParentAddress: partitionB,
             ancestorJsonScope: AncestorDescriptorIdFixtures.AncestorScope,
@@ -470,7 +528,9 @@ public class Given_TryResolveAncestorDescriptorIdFromCurrentRows_with_a_wide_doc
             [0],
             0,
             currentRows,
-            [AncestorDescriptorIdFixtures.StoredRow(parent, ("$.kindDescriptor", identity[0].Value))],
+            new VisibleStoredRowPositions([
+                AncestorDescriptorIdFixtures.StoredRow(parent, ("$.kindDescriptor", identity[0].Value)),
+            ]),
             parent,
             parent,
             AncestorDescriptorIdFixtures.AncestorScope,

@@ -12,7 +12,10 @@ using EdFi.DataManagementService.Core.Profile;
 
 namespace EdFi.DataManagementService.Backend.Profile;
 
+/// <param name="scopeInstanceRequest">The merge request carrying only the scope states of the
+/// collection-aligned scope instance at <paramref name="scopeAddress"/>, addressed as it is.</param>
 internal delegate SeparateScopeSynthesisResult SynthesizeSeparateScopeInstanceDelegate(
+    RelationalWriteProfileMergeRequest scopeInstanceRequest,
     TableWritePlan tablePlan,
     ScopeInstanceAddress scopeAddress,
     ImmutableArray<FlattenedWriteValue> parentPhysicalIdentityValues,
@@ -67,6 +70,25 @@ internal sealed class ProfileCollectionWalker
         (string JsonScope, ScopeInstanceAddress ParentAddress),
         ImmutableArray<CurrentCollectionRowSnapshot>
     > _currentRowsByJsonScopeAndParent;
+
+    // Core's request and stored scope states owned by collection-aligned extension scope tables,
+    // keyed by the owning table's JsonScope and the Core ancestor chain the states are addressed
+    // by, which is the chain of one parent request item or stored row. Read only for the
+    // instances the walk dispatches (see BuildAlignedScopeInstanceRequest).
+    private readonly IReadOnlyDictionary<
+        ScopeInstanceAddress,
+        CollectionAlignedScopeStates
+    > _alignedScopeStatesByInstance;
+
+    // Core's address of each visible request item, keyed by its request JSON path. The visible
+    // request items index replaces each item's ancestors with backend ids, so this is where the
+    // walk reads the Core ancestor chain of the request item it visits. Empty when the request
+    // has no collection-aligned scope states.
+    private readonly IReadOnlyDictionary<string, CollectionRowAddress?> _coreRequestItemAddressByPath;
+
+    // The collection scopes on the Core ancestor chain of some collection-aligned scope state.
+    // Only rows of these scopes need their Core chains.
+    private readonly HashSet<string> _alignedScopeAncestorScopes;
 
     // Per-merge precomputed caches. EnumerateDirectChildCollectionScopes used to scan
     // TablePlansInDependencyOrder on every recursive parent walk; caching the direct-child
@@ -139,14 +161,19 @@ internal sealed class ProfileCollectionWalker
             _request,
             _currentCollectionRowsByTableAndParentIdentity
         );
-        var storedRowsByJsonScope = BuildStoredRowsByJsonScope(_request);
+        // Positions of the raw visible stored rows within their parent partitions, for the
+        // count-equal positional fallback of ancestor canonicalization.
+        var storedRowPositions = new VisibleStoredRowPositions(
+            _request.ProfileAppliedContext?.VisibleStoredCollectionRows
+                ?? ImmutableArray<VisibleStoredCollectionRow>.Empty
+        );
 
         _visibleStoredRowsByChildScopeAndParent = BuildVisibleStoredRowsIndex(
             _request,
             tablePlanByJsonScope,
             currentRowsByJsonScope,
             _currentRowsByJsonScopeAndParent,
-            storedRowsByJsonScope,
+            storedRowPositions,
             _resolvedReferenceLookups
         );
         _visibleRequestItemsByChildScopeAndParent = BuildVisibleRequestItemsIndex(
@@ -154,8 +181,19 @@ internal sealed class ProfileCollectionWalker
             tablePlanByJsonScope,
             currentRowsByJsonScope,
             _currentRowsByJsonScopeAndParent,
-            storedRowsByJsonScope,
+            storedRowPositions,
             _resolvedReferenceLookups
+        );
+        _alignedScopeStatesByInstance = GroupCollectionAlignedScopeStates(_request);
+        _coreRequestItemAddressByPath =
+            _alignedScopeStatesByInstance.Count == 0
+                ? new Dictionary<string, CollectionRowAddress?>()
+                : BuildCoreRequestItemAddressByPath(_request);
+        _alignedScopeAncestorScopes = new HashSet<string>(
+            _alignedScopeStatesByInstance.Keys.SelectMany(instance =>
+                instance.AncestorCollectionInstances.Select(ancestor => ancestor.JsonScope)
+            ),
+            StringComparer.Ordinal
         );
 
         _directChildCollectionPlansByParentScope = BuildDirectChildCollectionPlansByParentScope(
@@ -356,29 +394,20 @@ internal sealed class ProfileCollectionWalker
                     );
             }
 
-            var canonicalizedVisibleStoredRows = visibleStoredRowsForScope;
-            if (documentIdentityParts.Count > 0)
-            {
-                canonicalizedVisibleStoredRows =
-                    RelationalWriteProfileMergeSynthesizer.CanonicalizeDocumentReferenceStoredRows(
-                        canonicalizedVisibleStoredRows,
-                        documentIdentityParts,
-                        tablePlan,
-                        _resolvedReferenceLookups,
-                        currentRowsForScope
-                    );
-            }
-            if (descriptorIdentityIndices.Count > 0)
-            {
-                canonicalizedVisibleStoredRows =
-                    RelationalWriteProfileMergeSynthesizer.CanonicalizeDescriptorStoredRows(
-                        canonicalizedVisibleStoredRows,
-                        tablePlan,
-                        descriptorIdentityIndices,
-                        _resolvedReferenceLookups,
-                        currentRowsForScope
-                    );
-            }
+            var canonicalizedVisibleStoredRows = CanonicalizeStoredRowIdentities(
+                tablePlan,
+                visibleStoredRowsForScope,
+                currentRowsForScope
+            );
+
+            // Collection-aligned scope states under a matched row are addressed by its stored
+            // row's Core identity; keep it by the key the planner matches the row by.
+            var coreStoredIdentityByPlannedKey = !_alignedScopeAncestorScopes.Contains(jsonScope)
+                ? null
+                : BuildCoreStoredIdentityByPlannedKey(
+                    visibleStoredRowsForScope,
+                    canonicalizedVisibleStoredRows
+                );
 
             var input = new ProfileCollectionScopeInput(
                 JsonScope: jsonScope,
@@ -439,7 +468,7 @@ internal sealed class ProfileCollectionWalker
                 {
                     case ProfileCollectionPlanEntry.MatchedUpdateEntry matchedEntry:
                         // Resolve the concrete request item node from the writable request body.
-                        var (_, concreteRequestItemNode) = ResolveCandidateRequestItem(
+                        var (matchedRequestItem, concreteRequestItemNode) = ResolveCandidateRequestItem(
                             nameof(ProfileCollectionPlanEntry.MatchedUpdateEntry),
                             jsonScope,
                             writableRequestBody,
@@ -483,7 +512,16 @@ internal sealed class ProfileCollectionWalker
                             ParentPhysicalIdentityValues: matchedRowPhysicalIdentity,
                             RequestSubstructure: matchedEntry.RequestCandidate,
                             ParentRequestNode: concreteRequestItemNode
-                        );
+                        )
+                        {
+                            CoreRequestAncestors = ResolveCoreRequestAncestors(matchedRequestItem),
+                            CoreStoredAncestors = ResolveCoreStoredAncestors(
+                                parentContext,
+                                jsonScope,
+                                coreStoredIdentityByPlannedKey,
+                                matchedEntry.StoredRow
+                            ),
+                        };
                         var matchedNestedOutcome = WalkChildren(matchedRowContext, WalkMode.Normal);
                         if (matchedNestedOutcome is not null)
                         {
@@ -566,7 +604,7 @@ internal sealed class ProfileCollectionWalker
                         // when planning ran; recover it from the candidate-key lookup
                         // we already built. The lookup must contain it because every
                         // VisibleInsertEntry corresponds to a creatable VisibleRequestItem.
-                        var (_, insertConcreteRequestItemNode) = ResolveCandidateRequestItem(
+                        var (insertRequestItem, insertConcreteRequestItemNode) = ResolveCandidateRequestItem(
                             nameof(ProfileCollectionPlanEntry.VisibleInsertEntry),
                             jsonScope,
                             writableRequestBody,
@@ -578,7 +616,10 @@ internal sealed class ProfileCollectionWalker
                             ParentPhysicalIdentityValues: insertedPhysicalIdentity,
                             RequestSubstructure: insertEntry.RequestCandidate,
                             ParentRequestNode: insertConcreteRequestItemNode
-                        );
+                        )
+                        {
+                            CoreRequestAncestors = ResolveCoreRequestAncestors(insertRequestItem),
+                        };
                         var insertedNestedOutcome = WalkChildren(insertedContext, WalkMode.Normal);
                         if (insertedNestedOutcome is not null)
                         {
@@ -796,18 +837,29 @@ internal sealed class ProfileCollectionWalker
                     + "SynthesizeSeparateScopeInstance delegate was supplied."
             );
 
+        // scopeAddress carries the backend-id ancestors of the matched or inserted parent row, and
+        // the instance request carries this instance's scope states addressed the same way.
         var scopeAddress = BuildAlignedScopeAddress(parentContext, alignedScopeTablePlan);
-        var requestScope = ProfileMemberGovernanceRules.LookupRequestScope(
-            _request.ProfileRequest,
+        var scopeInstanceRequest = BuildAlignedScopeInstanceRequest(
+            parentContext,
+            alignedScopeTablePlan,
             scopeAddress
         );
-        var storedScope = _request.ProfileAppliedContext is null
+        var requestScope = ProfileMemberGovernanceRules.LookupRequestScope(
+            scopeInstanceRequest.ProfileRequest,
+            scopeAddress
+        );
+        var storedScope = scopeInstanceRequest.ProfileAppliedContext is null
             ? null
-            : ProfileMemberGovernanceRules.LookupStoredScope(_request.ProfileAppliedContext, scopeAddress);
+            : ProfileMemberGovernanceRules.LookupStoredScope(
+                scopeInstanceRequest.ProfileAppliedContext,
+                scopeAddress
+            );
 
         var attachedScopeData = TryLocateAttachedAlignedScopeData(parentContext, alignedScopeTablePlan);
         var scopedRequestNode = TryResolveAlignedScopeRequestNode(parentContext, alignedScopeTablePlan);
         var result = synthesizeSeparateScopeInstance(
+            scopeInstanceRequest,
             alignedScopeTablePlan,
             scopeAddress,
             parentContext.ParentPhysicalIdentityValues,
@@ -819,6 +871,7 @@ internal sealed class ProfileCollectionWalker
         );
 
         return HandleAlignedScopeSynthesisResult(
+            parentContext,
             alignedScopeTablePlan,
             scopeAddress,
             attachedScopeData,
@@ -865,6 +918,7 @@ internal sealed class ProfileCollectionWalker
     }
 
     private ProfileMergeOutcome? HandleAlignedScopeSynthesisResult(
+        ProfileCollectionWalkerContext parentContext,
         TableWritePlan alignedScopeTablePlan,
         ScopeInstanceAddress alignedScopeAddress,
         CandidateAttachedAlignedScopeData? attachedScopeData,
@@ -937,6 +991,9 @@ internal sealed class ProfileCollectionWalker
         )
         {
             PreservedChildCollectionScopes = result.RequiredChildCollectionScopes,
+            // The aligned scope is no collection, so scopes under it share its parent row's chains.
+            CoreRequestAncestors = parentContext.CoreRequestAncestors,
+            CoreStoredAncestors = parentContext.CoreStoredAncestors,
         };
 
         return WalkChildren(alignedContext, recursionMode);
@@ -1141,6 +1198,256 @@ internal sealed class ProfileCollectionWalker
             _descriptorIdentityIndicesByPlan[tablePlan] = cached;
         }
         return cached;
+    }
+
+    /// <summary>
+    /// Replaces the document-reference natural keys and descriptor URIs in the semantic
+    /// identities of <paramref name="storedRows"/>, the visible stored rows of one parent
+    /// partition, with the backend ids of <paramref name="currentRows"/>, that partition's
+    /// current rows. References resolve first, so a descriptor that falls back to matching
+    /// current rows compares the resolved document ids of the other identity parts.
+    /// </summary>
+    private ImmutableArray<VisibleStoredCollectionRow> CanonicalizeStoredRowIdentities(
+        TableWritePlan tablePlan,
+        ImmutableArray<VisibleStoredCollectionRow> storedRows,
+        ImmutableArray<CurrentCollectionRowSnapshot> currentRows
+    )
+    {
+        var documentIdentityParts = GetCachedDocumentIdentityParts(tablePlan);
+        if (documentIdentityParts.Count > 0)
+        {
+            storedRows = RelationalWriteProfileMergeSynthesizer.CanonicalizeDocumentReferenceStoredRows(
+                storedRows,
+                documentIdentityParts,
+                tablePlan,
+                _resolvedReferenceLookups,
+                currentRows
+            );
+        }
+
+        var descriptorIdentityIndices = GetCachedDescriptorIdentityIndices(tablePlan);
+        if (descriptorIdentityIndices.Count > 0)
+        {
+            storedRows = RelationalWriteProfileMergeSynthesizer.CanonicalizeDescriptorStoredRows(
+                storedRows,
+                tablePlan,
+                descriptorIdentityIndices,
+                _resolvedReferenceLookups,
+                currentRows
+            );
+        }
+
+        return storedRows;
+    }
+
+    /// <summary>
+    /// Returns the Core identity of each visible stored row in a partition, keyed by the identity
+    /// key the collection planner matches the row's canonicalized identity to a current row by.
+    /// </summary>
+    private static Dictionary<
+        string,
+        ImmutableArray<SemanticIdentityPart>
+    > BuildCoreStoredIdentityByPlannedKey(
+        ImmutableArray<VisibleStoredCollectionRow> visibleStoredRows,
+        ImmutableArray<VisibleStoredCollectionRow> canonicalizedVisibleStoredRows
+    )
+    {
+        var result = new Dictionary<string, ImmutableArray<SemanticIdentityPart>>(StringComparer.Ordinal);
+        foreach (var (row, canonicalizedRow) in visibleStoredRows.Zip(canonicalizedVisibleStoredRows))
+        {
+            result.TryAdd(
+                SemanticIdentityKeys.BuildKey(canonicalizedRow.Address.SemanticIdentityInOrder),
+                row.Address.SemanticIdentityInOrder
+            );
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Returns the Core ancestor chain of the request-side scopes under the visited
+    /// <paramref name="requestItem"/>: Core's ancestors of the item followed by the item itself.
+    /// Empty when no collection-aligned scope state has the item's scope as an ancestor.
+    /// </summary>
+    private ImmutableArray<AncestorCollectionInstance> ResolveCoreRequestAncestors(
+        VisibleRequestCollectionItem requestItem
+    ) =>
+        _alignedScopeAncestorScopes.Contains(requestItem.Address.JsonScope)
+        && _coreRequestItemAddressByPath.TryGetValue(requestItem.RequestJsonPath, out var coreAddress)
+        && coreAddress is not null
+            ? AppendAncestor(
+                coreAddress.ParentAddress.AncestorCollectionInstances,
+                coreAddress.JsonScope,
+                coreAddress.SemanticIdentityInOrder
+            )
+            : [];
+
+    /// <summary>
+    /// Returns the Core ancestor chain of the stored-side scopes under the visited matched row:
+    /// the parent's chain followed by the row's visible stored row, by its Core identity.
+    /// Empty when no collection-aligned scope state has the row's scope as an ancestor.
+    /// </summary>
+    private static ImmutableArray<AncestorCollectionInstance> ResolveCoreStoredAncestors(
+        ProfileCollectionWalkerContext parentContext,
+        string jsonScope,
+        Dictionary<string, ImmutableArray<SemanticIdentityPart>>? coreStoredIdentityByPlannedKey,
+        CurrentCollectionRowSnapshot matchedStoredRow
+    ) =>
+        coreStoredIdentityByPlannedKey is not null
+        && coreStoredIdentityByPlannedKey.TryGetValue(
+            SemanticIdentityKeys.BuildKey(matchedStoredRow.SemanticIdentityInOrder),
+            out var coreIdentity
+        )
+            ? AppendAncestor(parentContext.CoreStoredAncestors, jsonScope, coreIdentity)
+            : [];
+
+    private static ImmutableArray<AncestorCollectionInstance> AppendAncestor(
+        ImmutableArray<AncestorCollectionInstance> ancestors,
+        string jsonScope,
+        ImmutableArray<SemanticIdentityPart> semanticIdentity
+    ) =>
+        (ancestors.IsDefault ? ImmutableArray<AncestorCollectionInstance>.Empty : ancestors).Add(
+            new AncestorCollectionInstance(jsonScope, semanticIdentity)
+        );
+
+    /// <summary>
+    /// Returns the merge request that the collection-aligned scope instance at
+    /// <paramref name="scopeAddress"/> is looked up and synthesized with: <see cref="_request"/>
+    /// with only that instance's request and stored scope states, those of the aligned scope and
+    /// of the non-collection scopes inlined on its table, each addressed as
+    /// <paramref name="scopeAddress"/> is.
+    /// </summary>
+    /// <remarks>
+    /// <para>Core addresses these states by the Core identities of their ancestor collection
+    /// items (descriptor URIs, document-reference natural keys), while the walker addresses an
+    /// aligned scope instance by the backend ids of its matched or inserted parent row. The
+    /// instance's states are the ones Core addressed by the chain of the parent's request item or
+    /// stored row, which <paramref name="parentContext"/> carries, so nothing is resolved here and
+    /// a state under an item the walk never visits, such as a child of an omitted parent, is never
+    /// read.</para>
+    /// <para>Request and stored states stay apart: stored states are under the stored row's
+    /// chain and request states under the request item's chain.
+    /// <see cref="RelationalWriteProfileMergeSynthesizer.AlignRequestAncestorsToStoredIdentities"/>
+    /// rewrites an ancestor the request recases to the stored row's identity in request items and
+    /// request states alike, but never a request item's own identity, so when it rewrote the
+    /// parent row itself, the request states are under the stored row's chain instead.</para>
+    /// <para>Synthesizing the instance consults no other scope state, so the request carries no
+    /// other. When the instance's own state is missing, the lookups find none and the synthesis
+    /// reports the contract mismatch.</para>
+    /// </remarks>
+    private RelationalWriteProfileMergeRequest BuildAlignedScopeInstanceRequest(
+        ProfileCollectionWalkerContext parentContext,
+        TableWritePlan alignedScopeTablePlan,
+        ScopeInstanceAddress scopeAddress
+    )
+    {
+        var alignedTableScope = alignedScopeTablePlan.TableModel.JsonScope.Canonical;
+        var storedRowStates = FindAlignedScopeStates(alignedTableScope, parentContext.CoreStoredAncestors);
+        var requestItemStates = FindAlignedScopeStates(alignedTableScope, parentContext.CoreRequestAncestors);
+
+        // Both chains are read for request states, so a scope addressed under each still fails
+        // closed as two states for one scope of the instance.
+        IReadOnlyList<RequestScopeState>? requestScopeStates = requestItemStates?.RequestScopeStates;
+        if (storedRowStates is not null && !ReferenceEquals(storedRowStates, requestItemStates))
+        {
+            requestScopeStates = requestScopeStates is null
+                ? storedRowStates.RequestScopeStates
+                : [.. requestScopeStates, .. storedRowStates.RequestScopeStates];
+        }
+
+        var profileAppliedContext = _request.ProfileAppliedContext;
+
+        return _request with
+        {
+            ProfileRequest = _request.ProfileRequest with
+            {
+                RequestScopeStates = ReAddressAlignedScopeInstanceStates(
+                    requestScopeStates,
+                    state => state.Address,
+                    (state, address) => state with { Address = address },
+                    scopeAddress,
+                    nameof(ProfileAppliedWriteRequest.RequestScopeStates)
+                ),
+            },
+            ProfileAppliedContext = profileAppliedContext is null
+                ? null
+                : profileAppliedContext with
+                {
+                    StoredScopeStates = ReAddressAlignedScopeInstanceStates(
+                        storedRowStates?.StoredScopeStates,
+                        state => state.Address,
+                        (state, address) => state with { Address = address },
+                        scopeAddress,
+                        nameof(ProfileAppliedWriteContext.StoredScopeStates)
+                    ),
+                },
+        };
+    }
+
+    private CollectionAlignedScopeStates? FindAlignedScopeStates(
+        string alignedTableScope,
+        ImmutableArray<AncestorCollectionInstance> coreAncestors
+    ) =>
+        !coreAncestors.IsDefaultOrEmpty
+        && _alignedScopeStatesByInstance.TryGetValue(
+            new ScopeInstanceAddress(alignedTableScope, coreAncestors),
+            out var states
+        )
+            ? states
+            : null;
+
+    /// <summary>
+    /// Returns <paramref name="instanceStates"/>, the states Core addressed one collection-aligned
+    /// scope instance by, re-addressed to the ancestors of <paramref name="scopeAddress"/>. Two
+    /// states for one scope of the instance would make the lookup pick one of them silently, so
+    /// that fails closed.
+    /// </summary>
+    private static ImmutableArray<TState> ReAddressAlignedScopeInstanceStates<TState>(
+        IReadOnlyList<TState>? instanceStates,
+        Func<TState, ScopeInstanceAddress> getAddress,
+        Func<TState, ScopeInstanceAddress, TState> withAddress,
+        ScopeInstanceAddress scopeAddress,
+        string streamName
+    )
+    {
+        if (instanceStates is not { Count: > 0 })
+        {
+            return [];
+        }
+
+        var reAddressedStates = ImmutableArray.CreateBuilder<TState>(instanceStates.Count);
+
+        foreach (var state in instanceStates)
+        {
+            var jsonScope = getAddress(state).JsonScope;
+
+            for (var i = 0; i < reAddressedStates.Count; i++)
+            {
+                if (
+                    string.Equals(
+                        getAddress(reAddressedStates[i]).JsonScope,
+                        jsonScope,
+                        StringComparison.Ordinal
+                    )
+                )
+                {
+                    throw new InvalidOperationException(
+                        $"Two {streamName} entries for scope "
+                            + $"'{LogSanitizer.SanitizeInternalValueForLog(jsonScope)}' address the same "
+                            + "collection-aligned scope instance, so the scope lookup cannot tell them apart."
+                    );
+                }
+            }
+
+            reAddressedStates.Add(
+                withAddress(
+                    state,
+                    new ScopeInstanceAddress(jsonScope, scopeAddress.AncestorCollectionInstances)
+                )
+            );
+        }
+
+        return reAddressedStates.MoveToImmutable();
     }
 
     private static ScopeInstanceAddress BuildAlignedScopeAddress(
@@ -2547,41 +2854,6 @@ internal sealed class ProfileCollectionWalker
     }
 
     private static IReadOnlyDictionary<
-        string,
-        ImmutableArray<VisibleStoredCollectionRow>
-    > BuildStoredRowsByJsonScope(RelationalWriteProfileMergeRequest request)
-    {
-        var storedRows =
-            request.ProfileAppliedContext?.VisibleStoredCollectionRows
-            ?? ImmutableArray<VisibleStoredCollectionRow>.Empty;
-
-        if (storedRows.IsDefaultOrEmpty)
-        {
-            return new Dictionary<string, ImmutableArray<VisibleStoredCollectionRow>>(StringComparer.Ordinal);
-        }
-
-        var grouped = new Dictionary<string, List<VisibleStoredCollectionRow>>(StringComparer.Ordinal);
-        foreach (var row in storedRows)
-        {
-            if (!grouped.TryGetValue(row.Address.JsonScope, out var bucket))
-            {
-                bucket = [];
-                grouped[row.Address.JsonScope] = bucket;
-            }
-            bucket.Add(row);
-        }
-
-        var result = new Dictionary<string, ImmutableArray<VisibleStoredCollectionRow>>(
-            StringComparer.Ordinal
-        );
-        foreach (var (scope, bucket) in grouped)
-        {
-            result[scope] = [.. bucket];
-        }
-        return result;
-    }
-
-    private static IReadOnlyDictionary<
         (string ChildJsonScope, ScopeInstanceAddress ParentAddress),
         ImmutableArray<VisibleStoredCollectionRow>
     > BuildVisibleStoredRowsIndex(
@@ -2592,7 +2864,7 @@ internal sealed class ProfileCollectionWalker
             (string JsonScope, ScopeInstanceAddress ParentAddress),
             ImmutableArray<CurrentCollectionRowSnapshot>
         > currentRowsByJsonScopeAndParent,
-        IReadOnlyDictionary<string, ImmutableArray<VisibleStoredCollectionRow>> storedRowsByJsonScope,
+        VisibleStoredRowPositions storedRowPositions,
         FlatteningResolvedReferenceLookupSet resolvedReferenceLookups
     )
     {
@@ -2631,7 +2903,7 @@ internal sealed class ProfileCollectionWalker
                 tablePlanByJsonScope,
                 currentRowsByJsonScope,
                 currentRowsByJsonScopeAndParent,
-                storedRowsByJsonScope,
+                storedRowPositions,
                 resolvedReferenceLookups,
                 request.WritePlan
             );
@@ -2787,7 +3059,7 @@ internal sealed class ProfileCollectionWalker
             (string JsonScope, ScopeInstanceAddress ParentAddress),
             ImmutableArray<CurrentCollectionRowSnapshot>
         > currentRowsByJsonScopeAndParent,
-        IReadOnlyDictionary<string, ImmutableArray<VisibleStoredCollectionRow>> storedRowsByJsonScope,
+        VisibleStoredRowPositions storedRowPositions,
         FlatteningResolvedReferenceLookupSet resolvedReferenceLookups
     )
     {
@@ -2811,7 +3083,7 @@ internal sealed class ProfileCollectionWalker
                     tablePlanByJsonScope,
                     currentRowsByJsonScope,
                     currentRowsByJsonScopeAndParent,
-                    storedRowsByJsonScope,
+                    storedRowPositions,
                     resolvedReferenceLookups,
                     request.WritePlan
                 );
@@ -2838,6 +3110,96 @@ internal sealed class ProfileCollectionWalker
         {
             result[key] = [.. bucket];
         }
+        return result;
+    }
+
+    /// <summary>
+    /// Groups the request and stored scope states that collection-aligned extension scope tables
+    /// own, each aligned scope's own and those of the non-collection scopes inlined on its table,
+    /// by the owning table's JsonScope and the Core ancestor chain the states are addressed by.
+    /// The states keep Core's addresses.
+    /// </summary>
+    private static IReadOnlyDictionary<
+        ScopeInstanceAddress,
+        CollectionAlignedScopeStates
+    > GroupCollectionAlignedScopeStates(RelationalWriteProfileMergeRequest request)
+    {
+        var alignedTableScopeByJsonScope = new Dictionary<string, string?>(StringComparer.Ordinal);
+        var statesByInstance = new Dictionary<ScopeInstanceAddress, CollectionAlignedScopeStates>(
+            ScopeInstanceAddressComparer.Instance
+        );
+
+        CollectionAlignedScopeStates? FindInstanceStates(ScopeInstanceAddress address)
+        {
+            if (address.AncestorCollectionInstances.IsDefaultOrEmpty)
+            {
+                return null;
+            }
+
+            if (!alignedTableScopeByJsonScope.TryGetValue(address.JsonScope, out var alignedTableScope))
+            {
+                var ownerTablePlan = ProfileBindingClassificationCore.ResolveOwnerTablePlan(
+                    address.JsonScope,
+                    request.WritePlan
+                );
+                alignedTableScope =
+                    ownerTablePlan?.TableModel.IdentityMetadata.TableKind
+                    is DbTableKind.CollectionExtensionScope
+                        ? ownerTablePlan.TableModel.JsonScope.Canonical
+                        : null;
+                alignedTableScopeByJsonScope[address.JsonScope] = alignedTableScope;
+            }
+
+            if (alignedTableScope is null)
+            {
+                return null;
+            }
+
+            var instance = new ScopeInstanceAddress(alignedTableScope, address.AncestorCollectionInstances);
+
+            if (!statesByInstance.TryGetValue(instance, out var states))
+            {
+                states = new CollectionAlignedScopeStates();
+                statesByInstance[instance] = states;
+            }
+
+            return states;
+        }
+
+        foreach (var state in request.ProfileRequest.RequestScopeStates)
+        {
+            FindInstanceStates(state.Address)?.RequestScopeStates.Add(state);
+        }
+
+        foreach (
+            var state in request.ProfileAppliedContext?.StoredScopeStates
+                ?? ImmutableArray<StoredScopeState>.Empty
+        )
+        {
+            FindInstanceStates(state.Address)?.StoredScopeStates.Add(state);
+        }
+
+        return statesByInstance;
+    }
+
+    /// <summary>
+    /// Indexes Core's address of each visible request item by the item's request JSON path. A
+    /// path Core repeats maps to no address, so neither item's scope states are found.
+    /// </summary>
+    private static Dictionary<string, CollectionRowAddress?> BuildCoreRequestItemAddressByPath(
+        RelationalWriteProfileMergeRequest request
+    )
+    {
+        var result = new Dictionary<string, CollectionRowAddress?>(StringComparer.Ordinal);
+
+        foreach (var item in request.ProfileRequest.VisibleRequestCollectionItems)
+        {
+            if (!result.TryAdd(item.RequestJsonPath, item.Address))
+            {
+                result[item.RequestJsonPath] = null;
+            }
+        }
+
         return result;
     }
 
@@ -2987,6 +3349,16 @@ internal sealed class ProfileCollectionWalker
                 ex
             );
         }
+    }
+
+    /// <summary>
+    /// The request and stored scope states Core addressed one collection-aligned extension scope
+    /// table's states by under one ancestor chain, as Core addresses them.
+    /// </summary>
+    private sealed class CollectionAlignedScopeStates
+    {
+        public List<RequestScopeState> RequestScopeStates { get; } = [];
+        public List<StoredScopeState> StoredScopeStates { get; } = [];
     }
 
     /// <summary>
