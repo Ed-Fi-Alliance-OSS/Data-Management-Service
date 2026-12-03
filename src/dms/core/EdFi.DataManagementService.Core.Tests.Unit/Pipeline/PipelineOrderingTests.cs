@@ -572,7 +572,8 @@ public class PipelineOrderingTests
     private static ApiService BuildRoutedResourceApiService(
         ICollectionPagingTelemetry? collectionPagingTelemetry = null,
         IDocumentValidator? documentValidator = null,
-        IEffectiveApiSchemaProvider? effectiveApiSchemaProvider = null
+        IEffectiveApiSchemaProvider? effectiveApiSchemaProvider = null,
+        bool bypassTypeCoercion = false
     )
     {
         var services = new ServiceCollection();
@@ -593,7 +594,12 @@ public class PipelineOrderingTests
         );
 
         var appSettingsOptions = Options.Create(
-            new AppSettings { AllowIdentityUpdateOverrides = "", MaskRequestBodyInLogs = false }
+            new AppSettings
+            {
+                AllowIdentityUpdateOverrides = "",
+                MaskRequestBodyInLogs = false,
+                BypassTypeCoercion = bypassTypeCoercion,
+            }
         );
         services.AddSingleton(appSettingsOptions);
         services.AddSingleton<IDatabaseFingerprintReader, NullDatabaseFingerprintReader>();
@@ -2286,10 +2292,72 @@ public class PipelineOrderingTests
             A.CallTo(() => validator.Validate(A<RequestInfo>._)).MustNotHaveHappened();
         }
 
-        private static string SchoolBody(string extraProperty) => $$"""
+        [TestCase("schoolId", "optionalProperty")]
+        [TestCase("SCHOOLID", "OPTIONALPROPERTY")]
+        public async Task It_coerces_the_school_id_and_prunes_only_the_unknown_property(
+            string schoolId,
+            string optionalProperty
+        )
+        {
+            var body = SchoolBody(
+                $$"""
+                "{{optionalProperty}}": "West Campus",
+                "unknownProperty": true,
+                """,
+                schoolId
+            );
+            var request = Context(body, RequestMethod.POST);
+
+            await RunBodyPipeline(request, new DocumentValidator(new CompiledSchemaCache()));
+
+            request.FrontendResponse.Should().Be(No.FrontendResponse);
+            request.ParsedBody["schoolId"]!.GetValue<long>().Should().Be(123);
+            request.ParsedBody["optionalProperty"]!.GetValue<string>().Should().Be("West Campus");
+            request.ParsedBody.AsObject().ContainsKey("unknownProperty").Should().BeFalse();
+        }
+
+        [TestCase("schoolId")]
+        [TestCase("SCHOOLID")]
+        public async Task It_reports_the_school_id_type_error_when_coercion_is_bypassed(string schoolId)
+        {
+            var request = Context(SchoolBody("", schoolId), RequestMethod.POST);
+
+            await RunBodyPipeline(
+                request,
+                new DocumentValidator(new CompiledSchemaCache()),
+                bypassTypeCoercion: true
+            );
+
+            AssertTypeError(request, "schoolId", "integer");
+        }
+
+        [TestCase("educationOrganizationCategories")]
+        [TestCase("EDUCATIONORGANIZATIONCATEGORIES")]
+        public async Task It_reports_the_array_type_error_at_the_schema_path(string categories)
+        {
+            var request = Context(SchoolBody($"\"{categories}\":\"School\","));
+
+            await RunBodyPipeline(request, new DocumentValidator(new CompiledSchemaCache()));
+
+            AssertTypeError(request, "educationOrganizationCategories", "array");
+        }
+
+        private static void AssertTypeError(RequestInfo request, string property, string expectedType)
+        {
+            request.FrontendResponse.StatusCode.Should().Be(400);
+            var errors = request.FrontendResponse.Body!["validationErrors"]!.AsObject();
+            errors.Select(entry => entry.Key).Should().Equal("$." + property);
+            errors["$." + property]!
+                .AsArray()
+                .Select(message => message!.GetValue<string>())
+                .Should()
+                .Equal($"{property} Value is \"string\" but should be \"{expectedType}\"");
+        }
+
+        private static string SchoolBody(string extraProperty, string schoolId = "schoolId") => $$"""
             {
                 {{extraProperty}}
-                "schoolId":"123",
+                "{{schoolId}}":"123",
                 "nameOfInstitution":"School",
                 "gradeLevels":{"gradeLevelDescriptor":"uri://example.org/GradeLevelDescriptor#1"}
             }
@@ -2331,7 +2399,8 @@ public class PipelineOrderingTests
         private static Task RunBodyPipeline(
             RequestInfo request,
             IDocumentValidator validator,
-            bool includeProfileResolution = false
+            bool includeProfileResolution = false,
+            bool bypassTypeCoercion = false
         )
         {
             var provider = A.Fake<IEffectiveApiSchemaProvider>();
@@ -2343,7 +2412,8 @@ public class PipelineOrderingTests
                 );
             var service = BuildRoutedResourceApiService(
                 documentValidator: validator,
-                effectiveApiSchemaProvider: provider
+                effectiveApiSchemaProvider: provider,
+                bypassTypeCoercion: bypassTypeCoercion
             );
             string factory =
                 request.Method == RequestMethod.POST ? "CreateUpsertPipeline" : "CreateUpdatePipeline";
