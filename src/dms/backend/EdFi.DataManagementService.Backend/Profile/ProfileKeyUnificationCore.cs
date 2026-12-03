@@ -262,6 +262,45 @@ internal static class ProfileKeyUnificationCore
     }
 
     /// <summary>
+    /// Returns the key-unification members of the root table that the profile hides,
+    /// classified exactly as the root resolver classifies them.
+    /// </summary>
+    internal static ImmutableArray<KeyUnificationMemberWritePlan> FindHiddenRootTableMembers(
+        TableWritePlan tableWritePlan,
+        ProfileAppliedWriteRequest profileRequest,
+        ProfileAppliedWriteContext? profileAppliedContext
+    )
+    {
+        ArgumentNullException.ThrowIfNull(tableWritePlan);
+        ArgumentNullException.ThrowIfNull(profileRequest);
+
+        if (tableWritePlan.KeyUnificationPlans.Length == 0)
+        {
+            return [];
+        }
+
+        var candidateScopes = ProfileBindingClassificationCore.BuildCandidateScopeSet(
+            profileRequest,
+            profileAppliedContext
+        );
+
+        return
+        [
+            .. tableWritePlan
+                .KeyUnificationPlans.SelectMany(plan => plan.MembersInOrder)
+                .Where(member =>
+                    ClassifyMemberVisibility(
+                        tableWritePlan,
+                        member,
+                        profileRequest,
+                        profileAppliedContext,
+                        candidateScopes
+                    ) == MemberVisibility.HiddenGoverned
+                ),
+        ];
+    }
+
+    /// <summary>
     /// Returns whether <paramref name="member"/> is present in the stored row, by the rule the
     /// resolver applies to a hidden member: a non-null presence column, or a non-null member
     /// value when the member has no presence column. Throws, as the resolver does, when the
