@@ -92,7 +92,7 @@ function Invoke-Promote {
         $Version
     )
 
-    $version = if ([string]::IsNullOrWhiteSpace($Version)) { $ReleaseRef -replace "v", "" } else { $Version }
+    $version = if ([string]::IsNullOrWhiteSpace($Version)) { $ReleaseRef -replace "^v", "" } else { $Version }
 
     $body = @{
         data      = @{

@@ -909,7 +909,7 @@ jobs:
         run: |
           Import-Module ./package-helpers.psm1
 
-          $releaseVersion = $env:RELEASE_REF -replace "v", ""
+          $releaseVersion = $env:RELEASE_REF -replace "^v", ""
           $companionPackageName = "${{ inputs.package_name }}.Attestation"
           $credential = New-Object -TypeName PSCredential -ArgumentList $env:ARTIFACTS_USERNAME, (ConvertTo-SecureString -String $env:ARTIFACTS_API_KEY -AsPlainText -Force)
 
