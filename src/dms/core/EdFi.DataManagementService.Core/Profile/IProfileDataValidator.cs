@@ -17,9 +17,13 @@ internal interface IProfileDataValidator
     /// </summary>
     /// <param name="profileDefinition">The parsed profile definition to validate.</param>
     /// <param name="effectiveApiSchemaProvider">Provider for accessing the effective API schema documents.</param>
+    /// <param name="collectionItemKeys">
+    /// The key members of each resource's collection items, from the compiled relational model.
+    /// </param>
     /// <returns>A validation result containing any errors or warnings found.</returns>
     ProfileValidationResult Validate(
         ProfileDefinition profileDefinition,
-        IEffectiveApiSchemaProvider effectiveApiSchemaProvider
+        IEffectiveApiSchemaProvider effectiveApiSchemaProvider,
+        ProfileCollectionItemKeys collectionItemKeys
     );
 }

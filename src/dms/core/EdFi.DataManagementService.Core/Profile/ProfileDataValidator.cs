@@ -4,8 +4,8 @@
 // See the LICENSE and NOTICES files in the project root for more information.
 
 using System.Text.Json.Nodes;
+using EdFi.DataManagementService.Backend.External;
 using EdFi.DataManagementService.Core.ApiSchema;
-using EdFi.DataManagementService.Core.ApiSchema.Model;
 using EdFi.DataManagementService.Core.External.Model;
 using EdFi.DataManagementService.Core.Utilities;
 using Microsoft.Extensions.Logging;
@@ -29,7 +29,7 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
         string ContentTypeName,
         string PathPrefix,
         HashSet<string>? IdentityPaths,
-        ResourceSchema? ResourceSchema,
+        ResourceKeys? Keys,
         IReadOnlyList<CollectionItemKeyPath>? ItemKeyPaths = null
     )
     {
@@ -42,17 +42,15 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
         /// </summary>
         public ValidationContext ForMemberSelection(MemberSelection memberSelection)
         {
-            if (memberSelection != MemberSelection.ExcludeOnly || ResourceSchema is null)
+            if (memberSelection != MemberSelection.ExcludeOnly || Keys is null)
             {
                 return this with { IdentityPaths = null, ItemKeyPaths = null };
             }
 
             return this with
             {
-                IdentityPaths = ResourceSchema
-                    .IdentityJsonPaths.Select(jp => jp.Value.Replace("[*]", "[]"))
-                    .ToHashSet(),
-                ItemKeyPaths = CollectionItemKeyPaths(ResourceSchema),
+                IdentityPaths = Keys.IdentityPaths,
+                ItemKeyPaths = Keys.ItemKeyPaths,
             };
         }
 
@@ -81,115 +79,17 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
             identityPath == memberPath
             || identityPath.StartsWith($"{memberPath}.", StringComparison.Ordinal)
             || identityPath.StartsWith($"{memberPath}[", StringComparison.Ordinal);
-
-        private static List<CollectionItemKeyPath> CollectionItemKeyPaths(ResourceSchema resourceSchema)
-        {
-            List<CollectionItemKeyPath> keyPaths = [];
-            AddKeyPaths(resourceSchema.ArrayUniquenessConstraints, keyPaths);
-            AddReferenceDerivedKeyPaths(resourceSchema, keyPaths);
-            return keyPaths;
-
-            // Mirrors the relational model's SemanticIdentityCompilationPass: a collection item with
-            // no array uniqueness constraint is keyed by the identity of its one document reference,
-            // when exactly one is local to the item. A reference under an extension of the item or
-            // in a nested collection belongs to another scope.
-            static void AddReferenceDerivedKeyPaths(
-                ResourceSchema resourceSchema,
-                List<CollectionItemKeyPath> keyPaths
-            )
-            {
-                HashSet<string> keyedItems = keyPaths.Select(key => key.ItemPrefix).ToHashSet();
-
-                var candidates = resourceSchema
-                    .DocumentPaths.Where(documentPath =>
-                        documentPath.IsReference && !documentPath.IsDescriptor
-                    )
-                    .Select(documentPath =>
-                        documentPath
-                            .ReferenceJsonPathsElements.Select(element =>
-                                element.ReferenceJsonPath.Value.Replace("[*]", "[]")
-                            )
-                            .ToList()
-                    )
-                    .Where(referencePaths => referencePaths.Count > 0)
-                    .Select(referencePaths =>
-                        (ItemPrefix: LocalItemPrefix(referencePaths[0]), referencePaths)
-                    )
-                    .Where(candidate =>
-                        candidate.ItemPrefix is not null && !keyedItems.Contains(candidate.ItemPrefix)
-                    )
-                    .GroupBy(candidate => candidate.ItemPrefix!, StringComparer.Ordinal);
-
-                foreach (var itemCandidates in candidates)
-                {
-                    if (itemCandidates.Count() != 1)
-                    {
-                        continue;
-                    }
-
-                    keyPaths.AddRange(
-                        itemCandidates
-                            .Single()
-                            .referencePaths.Select(keyPath => new CollectionItemKeyPath(
-                                itemCandidates.Key,
-                                keyPath
-                            ))
-                    );
-                }
-            }
-
-            // The collection item that owns a reference, given one of its identity paths, such as
-            // $.classPeriods[].classPeriodReference.schoolId; null when the reference is not inside a
-            // collection item, or is inside an extension of the item.
-            static string? LocalItemPrefix(string referenceJsonPath)
-            {
-                int itemEnd = referenceJsonPath.LastIndexOf("[].", StringComparison.Ordinal);
-                if (itemEnd < 0)
-                {
-                    return null;
-                }
-
-                string itemPrefix = referenceJsonPath[..(itemEnd + 3)];
-                return
-                    referenceJsonPath[itemPrefix.Length..].StartsWith("_ext.", StringComparison.Ordinal)
-                    || referenceJsonPath[itemPrefix.Length..].Contains("._ext.", StringComparison.Ordinal)
-                    ? null
-                    : itemPrefix;
-            }
-
-            static void AddKeyPaths(
-                IReadOnlyList<ArrayUniquenessConstraint>? constraints,
-                List<CollectionItemKeyPath> keyPaths
-            )
-            {
-                foreach (ArrayUniquenessConstraint constraint in constraints ?? [])
-                {
-                    foreach (string path in (constraint.Paths ?? []).Select(path => path.Value))
-                    {
-                        // A nested constraint's paths are relative to its base path.
-                        string keyPath = (
-                            constraint.BasePath is { } basePath ? basePath.Value + path[1..] : path
-                        ).Replace("[*]", "[]");
-                        int itemEnd = keyPath.LastIndexOf("[].", StringComparison.Ordinal);
-                        if (itemEnd >= 0)
-                        {
-                            keyPaths.Add(new CollectionItemKeyPath(keyPath[..(itemEnd + 3)], keyPath));
-                        }
-                    }
-
-                    AddKeyPaths(constraint.NestedConstraints, keyPaths);
-                }
-            }
-        }
     }
 
     /// <summary>
-    /// A key member of a collection item, from the resource's array uniqueness constraints or,
-    /// for an item with none, from the identity of its one document reference.
-    /// <paramref name="ItemPrefix"/> is the path of the item it keys, such as
-    /// <c>$.addresses[].</c>, and <paramref name="KeyPath"/> the key member's path beneath it.
+    /// The identity members of one resource, resolved once for all of its content types: the
+    /// resource's identity paths from the API schema, and the key members of its collection items
+    /// from the compiled relational model (see <see cref="ProfileCollectionItemKeys"/>).
     /// </summary>
-    private sealed record CollectionItemKeyPath(string ItemPrefix, string KeyPath);
+    private sealed record ResourceKeys(
+        HashSet<string> IdentityPaths,
+        IReadOnlyList<CollectionItemKeyPath> ItemKeyPaths
+    );
 
     /// <summary>
     /// Validates a profile definition against the effective API schema.
@@ -198,12 +98,16 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
     /// </summary>
     /// <param name="profileDefinition">The parsed profile definition to validate.</param>
     /// <param name="effectiveApiSchemaProvider">Provider for accessing the effective API schema documents.</param>
+    /// <param name="collectionItemKeys">
+    /// The key members of each resource's collection items, from the compiled relational model.
+    /// </param>
     /// <returns>A validation result containing any errors or warnings found.</returns>
     /// <remarks>
     /// Validation Rules:
     /// - IncludeOnly mode: All references must exist (errors if not)
     /// - ExcludeOnly mode: All references must exist and none may be or contain an identity
-    ///   member (errors if not)
+    ///   member (errors if not): a resource identity member, or a key member of a collection
+    ///   item from <paramref name="collectionItemKeys"/>
     /// - A Collection or Object rule must name a member of that kind (errors if not). Profiles are
     ///   loaded through <see cref="ProfileMemberKindCanonicalizer" /> first, which moves each such
     ///   rule to the kind of the member it names, so this guards only definitions not canonicalized.
@@ -222,7 +126,8 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
     /// </remarks>
     public ProfileValidationResult Validate(
         ProfileDefinition profileDefinition,
-        IEffectiveApiSchemaProvider effectiveApiSchemaProvider
+        IEffectiveApiSchemaProvider effectiveApiSchemaProvider,
+        ProfileCollectionItemKeys collectionItemKeys
     )
     {
         string sanitizedProfileName = LoggingSanitizer.SanitizeInternalValueForLogging(
@@ -233,7 +138,7 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
 
         logger.LogDebug("Starting validation of profile '{ProfileName}'", sanitizedProfileName);
 
-        var failures = ValidateResources(profileDefinition, effectiveApiSchemaProvider);
+        var failures = ValidateResources(profileDefinition, effectiveApiSchemaProvider, collectionItemKeys);
 
         if (failures.Count == 0)
         {
@@ -303,7 +208,8 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
     /// </summary>
     private static List<ValidationFailure> ValidateResources(
         ProfileDefinition profileDefinition,
-        IEffectiveApiSchemaProvider effectiveApiSchemaProvider
+        IEffectiveApiSchemaProvider effectiveApiSchemaProvider,
+        ProfileCollectionItemKeys collectionItemKeys
     )
     {
         var failures = new List<ValidationFailure>();
@@ -313,7 +219,7 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
         foreach (var resourceProfile in profileDefinition.Resources)
         {
             // Find the resource schema across core and extensions (single traversal)
-            JsonNode? resourceSchemaNode = FindResourceSchemaNode(
+            (JsonNode? resourceSchemaNode, ProjectName projectName) = FindResourceSchemaNode(
                 resourceProfile.ResourceName,
                 projectSchemas
             );
@@ -338,7 +244,9 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
                 ValidateResourceMemberSelection(
                     resourceProfile,
                     resourceSchemaNode,
-                    profileDefinition.ProfileName
+                    projectName,
+                    profileDefinition.ProfileName,
+                    collectionItemKeys
                 )
             );
         }
@@ -347,9 +255,10 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
     }
 
     /// <summary>
-    /// Finds the resource schema node by searching through all project schemas once.
+    /// Finds the resource schema node, and the project that defines it, by searching through all
+    /// project schemas once.
     /// </summary>
-    private static JsonNode? FindResourceSchemaNode(
+    private static (JsonNode? ResourceSchemaNode, ProjectName ProjectName) FindResourceSchemaNode(
         string resourceName,
         IEnumerable<ProjectSchema> projectSchemas
     )
@@ -361,10 +270,10 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
             );
             if (resourceNode is not null)
             {
-                return resourceNode;
+                return (resourceNode, projectSchema.ProjectName);
             }
         }
-        return null;
+        return (null, default);
     }
 
     /// <summary>
@@ -373,10 +282,34 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
     private static List<ValidationFailure> ValidateResourceMemberSelection(
         ResourceProfile resourceProfile,
         JsonNode resourceSchemaNode,
-        string profileName
+        ProjectName projectName,
+        string profileName,
+        ProfileCollectionItemKeys collectionItemKeys
     )
     {
         var failures = new List<ValidationFailure>();
+
+        // The resource's identity paths come from the API schema; its collection items' keys come
+        // from the compiled relational model, which every resource in the API schema is part of.
+        var resourceSchema = new ResourceSchema(resourceSchemaNode);
+        if (
+            !collectionItemKeys.TryGetKeyPaths(
+                new QualifiedResourceName(projectName.Value, resourceSchema.ResourceName.Value),
+                out IReadOnlyList<CollectionItemKeyPath> itemKeyPaths
+            )
+        )
+        {
+            failures.Add(
+                new ValidationFailure(
+                    ValidationSeverity.Error,
+                    profileName,
+                    resourceProfile.ResourceName,
+                    null,
+                    $"Resource '{resourceProfile.ResourceName}' does not exist in the compiled relational model."
+                )
+            );
+            return failures;
+        }
 
         // Get the JSON schema properties
         var jsonSchema = resourceSchemaNode["jsonSchemaForInsert"] as JsonObject;
@@ -387,8 +320,10 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
             return failures;
         }
 
-        // Get resource schema to access identity paths
-        var resourceSchema = new ResourceSchema(resourceSchemaNode);
+        var resourceKeys = new ResourceKeys(
+            resourceSchema.IdentityJsonPaths.Select(jp => jp.Value.Replace("[*]", "[]")).ToHashSet(),
+            itemKeyPaths
+        );
 
         // Validate ReadContentType members
         if (resourceProfile.ReadContentType is not null)
@@ -400,7 +335,7 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
                     profileName,
                     resourceProfile.ResourceName,
                     "read",
-                    resourceSchema
+                    resourceKeys
                 )
             );
         }
@@ -415,7 +350,7 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
                     profileName,
                     resourceProfile.ResourceName,
                     "write",
-                    resourceSchema
+                    resourceKeys
                 )
             );
         }
@@ -679,7 +614,7 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
         string profileName,
         string resourceName,
         string contentTypeName,
-        ResourceSchema resourceSchema
+        ResourceKeys resourceKeys
     )
     {
         var baseContext = new ValidationContext(
@@ -688,7 +623,7 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
             contentTypeName,
             string.Empty,
             null,
-            resourceSchema
+            resourceKeys
         );
 
         // Reject server-generated rule names everywhere before any schema or

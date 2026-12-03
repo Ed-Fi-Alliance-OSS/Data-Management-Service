@@ -108,9 +108,16 @@ Extension Validation.
   object and collection it lists in full, so listing a reference or object that holds an identity
   member also excludes that identity member. As in the ODS/API, the key members of a collection
   item are identity members of the item: a rule inside the item cannot exclude them, while a rule
-  that lists the whole collection can. The keys are those the relational model compiles: the
-  paths of the resource's `arrayUniquenessConstraints` or, for an item with none, the identity of
-  its one document reference, such as `classPeriodReference` on BellSchedule `classPeriods`.
+  that lists the whole collection can. The keys are the semantic identity bindings of each
+  collection table in the deployment's compiled relational mapping set, not inferred from the API
+  schema. That covers base and extension collections, and keeps the compiler's choices: a
+  collection's own `arrayUniquenessConstraints` paths, including an extension's constraint that
+  the compiler aligns onto a base collection, take precedence; an item with none is keyed by the
+  identity of its one document reference, such as `classPeriodReference` on BellSchedule
+  `classPeriods`. The merged API schema can lose an extension constraint whose relative paths
+  match a base one, so the compiled keys are authoritative. The catalog resolves the mapping set
+  once per build; if it cannot, the build fails as unavailable profile data (503) and is retried
+  on the next request.
 - **Severity**: Error
 - **Example**: `<Property name="schoolId"/>` rejects a School profile,
   `<Object name="schoolReference"/>` rejects a StudentSchoolAssociation profile, and a

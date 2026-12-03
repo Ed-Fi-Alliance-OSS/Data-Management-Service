@@ -143,7 +143,8 @@ public class Given_Profile_Rules_That_Name_Members_By_Kind
                 _effectiveApiSchemaProvider,
                 keepDisplacedRules: true
             ),
-            _effectiveApiSchemaProvider
+            _effectiveApiSchemaProvider,
+            TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
         );
 
     [Test]
@@ -479,7 +480,11 @@ public class Given_Profile_Rules_That_Name_Members_By_Kind
 
         ProfileValidationResult result = new ProfileDataValidator(
             A.Fake<ILogger<ProfileDataValidator>>()
-        ).Validate(definition, _effectiveApiSchemaProvider);
+        ).Validate(
+            definition,
+            _effectiveApiSchemaProvider,
+            TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+        );
 
         result.HasErrors.Should().BeTrue();
         result
@@ -505,7 +510,11 @@ public class Given_Profile_Rules_That_Name_Members_By_Kind
 
         ProfileValidationResult result = new ProfileDataValidator(
             A.Fake<ILogger<ProfileDataValidator>>()
-        ).Validate(definition, _effectiveApiSchemaProvider);
+        ).Validate(
+            definition,
+            _effectiveApiSchemaProvider,
+            TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+        );
 
         result.Failures.Should().BeEmpty();
     }

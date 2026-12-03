@@ -6,6 +6,7 @@
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using EdFi.DataManagementService.Backend.External;
 using EdFi.DataManagementService.Core.ApiSchema;
 using EdFi.DataManagementService.Core.Configuration;
 using EdFi.DataManagementService.Core.Model;
@@ -100,14 +101,21 @@ public class CachedProfileServiceTests
         HybridCache? cache = null,
         IProfileDataValidator? profileDataValidator = null,
         IEffectiveApiSchemaProvider? effectiveApiSchemaProvider = null,
-        ILogger<CachedProfileService>? logger = null
+        ILogger<CachedProfileService>? logger = null,
+        IProfileCollectionItemKeyProvider? collectionItemKeyProvider = null
     )
     {
         // Default validator returns success for all profiles
         var validator = profileDataValidator ?? A.Fake<IProfileDataValidator>();
         if (profileDataValidator is null)
         {
-            A.CallTo(() => validator.Validate(A<ProfileDefinition>._, A<IEffectiveApiSchemaProvider>._))
+            A.CallTo(() =>
+                    validator.Validate(
+                        A<ProfileDefinition>._,
+                        A<IEffectiveApiSchemaProvider>._,
+                        A<ProfileCollectionItemKeys>._
+                    )
+                )
                 .Returns(ProfileValidationResult.Success);
         }
 
@@ -120,10 +128,19 @@ public class CachedProfileServiceTests
             A.CallTo(() => schemaProvider.Documents).Returns(CreateMinimalApiSchemaDocuments());
         }
 
+        // By default every resource in the schema is in the compiled model, with no collection keys.
+        var keyProvider = collectionItemKeyProvider ?? A.Fake<IProfileCollectionItemKeyProvider>();
+        if (collectionItemKeyProvider is null)
+        {
+            A.CallTo(() => keyProvider.GetAsync(A<CancellationToken>._))
+                .ReturnsLazily(() => TestProfileCollectionItemKeys.For(schemaProvider));
+        }
+
         return new CachedProfileService(
             cmsProvider,
             validator,
             schemaProvider,
+            keyProvider,
             cache ?? CreateHybridCache(),
             new CacheSettings { ProfileCacheExpirationSeconds = 1800 },
             logger ?? NullLogger<CachedProfileService>.Instance
@@ -1169,7 +1186,8 @@ public class CachedProfileServiceTests
                 A.CallTo(() =>
                         fakeValidator.Validate(
                             A<ProfileDefinition>.That.Matches(p => p.ProfileName == "StudentProfile"),
-                            A<IEffectiveApiSchemaProvider>._
+                            A<IEffectiveApiSchemaProvider>._,
+                            A<ProfileCollectionItemKeys>._
                         )
                     )
                     .Returns(ProfileValidationResult.Success);
@@ -1177,7 +1195,8 @@ public class CachedProfileServiceTests
                 A.CallTo(() =>
                         fakeValidator.Validate(
                             A<ProfileDefinition>.That.Matches(p => p.ProfileName == "WarningProfile"),
-                            A<IEffectiveApiSchemaProvider>._
+                            A<IEffectiveApiSchemaProvider>._,
+                            A<ProfileCollectionItemKeys>._
                         )
                     )
                     .Returns(
@@ -1240,7 +1259,8 @@ public class CachedProfileServiceTests
                 A.CallTo(() =>
                         fakeValidator.Validate(
                             A<ProfileDefinition>.That.Matches(p => p.ProfileName == "StudentProfile"),
-                            A<IEffectiveApiSchemaProvider>._
+                            A<IEffectiveApiSchemaProvider>._,
+                            A<ProfileCollectionItemKeys>._
                         )
                     )
                     .Returns(ProfileValidationResult.Success);
@@ -1248,7 +1268,8 @@ public class CachedProfileServiceTests
                 A.CallTo(() =>
                         fakeValidator.Validate(
                             A<ProfileDefinition>.That.Matches(p => p.ProfileName == "ErrorProfile"),
-                            A<IEffectiveApiSchemaProvider>._
+                            A<IEffectiveApiSchemaProvider>._,
+                            A<ProfileCollectionItemKeys>._
                         )
                     )
                     .Returns(
@@ -2110,9 +2131,19 @@ public class CachedProfileServiceTests
             }
 
             var validator = A.Fake<IProfileDataValidator>();
-            A.CallTo(() => validator.Validate(A<ProfileDefinition>._, A<IEffectiveApiSchemaProvider>._))
+            A.CallTo(() =>
+                    validator.Validate(
+                        A<ProfileDefinition>._,
+                        A<IEffectiveApiSchemaProvider>._,
+                        A<ProfileCollectionItemKeys>._
+                    )
+                )
                 .ReturnsLazily(
-                    (ProfileDefinition definition, IEffectiveApiSchemaProvider _) =>
+                    (
+                        ProfileDefinition definition,
+                        IEffectiveApiSchemaProvider _,
+                        ProfileCollectionItemKeys _
+                    ) =>
                         definition.ProfileName == "RejectedProfile"
                             ? new ProfileValidationResult([
                                 new ValidationFailure(
@@ -2580,9 +2611,19 @@ public class CachedProfileServiceTests
             A.CallTo(() => schemaProvider.Documents).Returns(apiSchemaDocuments);
 
             var validator = A.Fake<IProfileDataValidator>();
-            A.CallTo(() => validator.Validate(A<ProfileDefinition>._, A<IEffectiveApiSchemaProvider>._))
+            A.CallTo(() =>
+                    validator.Validate(
+                        A<ProfileDefinition>._,
+                        A<IEffectiveApiSchemaProvider>._,
+                        A<ProfileCollectionItemKeys>._
+                    )
+                )
                 .ReturnsLazily(
-                    (ProfileDefinition definition, IEffectiveApiSchemaProvider _) =>
+                    (
+                        ProfileDefinition definition,
+                        IEffectiveApiSchemaProvider _,
+                        ProfileCollectionItemKeys _
+                    ) =>
                     {
                         _validated.Add(definition);
                         return ProfileValidationResult.Success;
@@ -2737,9 +2778,19 @@ public class CachedProfileServiceTests
             }
 
             var validator = A.Fake<IProfileDataValidator>();
-            A.CallTo(() => validator.Validate(A<ProfileDefinition>._, A<IEffectiveApiSchemaProvider>._))
+            A.CallTo(() =>
+                    validator.Validate(
+                        A<ProfileDefinition>._,
+                        A<IEffectiveApiSchemaProvider>._,
+                        A<ProfileCollectionItemKeys>._
+                    )
+                )
                 .ReturnsLazily(
-                    (ProfileDefinition definition, IEffectiveApiSchemaProvider _) =>
+                    (
+                        ProfileDefinition definition,
+                        IEffectiveApiSchemaProvider _,
+                        ProfileCollectionItemKeys _
+                    ) =>
                         definition.ProfileName == "campuspolicy"
                             ? new ProfileValidationResult([
                                 new ValidationFailure(
@@ -3477,6 +3528,221 @@ public class CachedProfileServiceTests
             );
 
             return (await service.GetProfileDefinitionAsync("NamedMember", null), logger);
+        }
+    }
+
+    /// <summary>
+    /// The catalog checks ExcludeOnly rules against collection item keys from the compiled
+    /// relational model. Here the Sample extension's own addresses collection is keyed by
+    /// streetNumberName, a key the merged API schema loses, so a rule inside it may not exclude
+    /// streetNumberName but may exclude its schoolReference. Base addresses items are keyed by their
+    /// constraint, periods items by their one reference, and a rule may still exclude a whole
+    /// collection.
+    /// </summary>
+    [TestFixture("ReadContentType")]
+    [TestFixture("WriteContentType")]
+    public class Given_A_Catalog_Keying_Collections_From_The_Compiled_Model(string contentType)
+        : CachedProfileServiceTests
+    {
+        [Test]
+        public async Task It_rejects_excluding_the_key_of_an_extension_collection_item()
+        {
+            (ProfileDefinition? definition, CapturingLogger logger) = await Load(
+                Extension(Addresses("""<Property name="streetNumberName"/>"""))
+            );
+
+            definition.Should().BeNull();
+            RejectionErrors(logger)
+                .Should()
+                .ContainSingle()
+                .Which.Should()
+                .Contain("streetNumberName")
+                .And.Contain("identity member");
+        }
+
+        [Test]
+        public async Task It_loads_excluding_a_reference_that_does_not_key_an_extension_collection_item()
+        {
+            (ProfileDefinition? definition, CapturingLogger logger) = await Load(
+                Extension(Addresses("""<Property name="schoolReference"/>"""))
+            );
+
+            definition.Should().NotBeNull(string.Join(Environment.NewLine, logger.Messages));
+        }
+
+        [Test]
+        public async Task It_rejects_excluding_the_key_of_a_base_collection_item()
+        {
+            (ProfileDefinition? definition, CapturingLogger logger) = await Load(
+                Addresses("""<Property name="streetNumberName"/>""")
+            );
+
+            definition.Should().BeNull();
+            RejectionErrors(logger).Should().ContainSingle().Which.Should().Contain("streetNumberName");
+        }
+
+        [Test]
+        public async Task It_loads_excluding_a_reference_that_does_not_key_a_base_collection_item()
+        {
+            (ProfileDefinition? definition, CapturingLogger logger) = await Load(
+                Addresses("""<Property name="schoolReference"/>""")
+            );
+
+            definition.Should().NotBeNull(string.Join(Environment.NewLine, logger.Messages));
+        }
+
+        [Test]
+        public async Task It_rejects_excluding_the_reference_that_keys_a_collection_item()
+        {
+            (ProfileDefinition? definition, CapturingLogger logger) = await Load(
+                """
+                <Collection name="addresses" memberSelection="IncludeAll">
+                    <Collection name="periods" memberSelection="ExcludeOnly">
+                        <Property name="schoolReference"/>
+                    </Collection>
+                </Collection>
+                """
+            );
+
+            definition.Should().BeNull();
+            RejectionErrors(logger).Should().ContainSingle().Which.Should().Contain("schoolReference");
+        }
+
+        [Test]
+        public async Task It_loads_excluding_a_whole_keyed_collection()
+        {
+            (ProfileDefinition? definition, CapturingLogger logger) = await Load(
+                """
+                <Extension name="sample" memberSelection="ExcludeOnly">
+                    <Collection name="addresses" memberSelection="IncludeAll"/>
+                </Extension>
+                """
+            );
+
+            definition.Should().NotBeNull(string.Join(Environment.NewLine, logger.Messages));
+        }
+
+        private static string Extension(string rules) =>
+            $"""<Extension name="sample" memberSelection="IncludeAll">{rules}</Extension>""";
+
+        private static string Addresses(string rules) =>
+            $"""<Collection name="addresses" memberSelection="ExcludeOnly">{rules}</Collection>""";
+
+        private static IEnumerable<string> RejectionErrors(CapturingLogger logger)
+        {
+            LoggedMessage record = logger
+                .Messages.Should()
+                .ContainSingle(logged => logged.Message.StartsWith("Profile validation failed with errors."))
+                .Subject;
+            string logged = record.Message;
+            return logged[(logged.IndexOf("Errors: ", StringComparison.Ordinal) + 8)..].Split("; ");
+        }
+
+        private async Task<(ProfileDefinition? Definition, CapturingLogger Logger)> Load(string rules)
+        {
+            string xml = $"""
+                <Profile name="CompiledKeys">
+                    <Resource name="BusRoute">
+                        <{contentType} memberSelection="IncludeAll">{rules}</{contentType}>
+                    </Resource>
+                </Profile>
+                """;
+            CmsProfileResponse profile = new(1, "CompiledKeys", xml);
+            var cmsProvider = A.Fake<IProfileCmsProvider>();
+            A.CallTo(() => cmsProvider.GetProfilesAsync(A<string?>._))
+                .Returns(Task.FromResult<IReadOnlyList<CmsProfileResponse>>([profile]));
+            A.CallTo(() => cmsProvider.GetProfileAsync(1, A<string?>._))
+                .Returns(Task.FromResult<CmsProfileResponse?>(profile));
+
+            var logger = new CapturingLogger();
+            CachedProfileService service = CreateService(
+                cmsProvider,
+                profileDataValidator: new ProfileDataValidator(NullLogger<ProfileDataValidator>.Instance),
+                effectiveApiSchemaProvider: AlignedExtensionCollectionKeyFixture.CreateEffectiveApiSchemaProvider(),
+                logger: logger,
+                collectionItemKeyProvider: new ProfileCollectionItemKeyProvider(
+                    AlignedExtensionCollectionKeyFixture.CreateMappingSetProvider(),
+                    [AlignedExtensionCollectionKeyFixture.CreateRuntimeCompiler()],
+                    NullLogger<ProfileCollectionItemKeyProvider>.Instance
+                )
+            );
+
+            return (await service.GetProfileDefinitionAsync("CompiledKeys", null), logger);
+        }
+    }
+
+    /// <summary>
+    /// The catalog resolves collection keys after the empty-catalog fast path and before it
+    /// validates any profile. When the mapping set cannot be resolved, the catalog build fails as
+    /// unavailable profile data and nothing is cached, so a later request builds it again.
+    /// </summary>
+    [TestFixture]
+    public class Given_Collection_Keys_That_Are_Unavailable_Once : CachedProfileServiceTests
+    {
+        private const string Xml = """
+            <Profile name="CompiledKeys">
+                <Resource name="BusRoute">
+                    <ReadContentType memberSelection="IncludeAll"/>
+                </Resource>
+            </Profile>
+            """;
+
+        [Test]
+        public async Task It_fails_as_unavailable_then_loads_the_profile_on_the_next_request()
+        {
+            var compiler = AlignedExtensionCollectionKeyFixture.CreateRuntimeCompiler();
+            var mappingSetProvider = A.Fake<IMappingSetProvider>();
+            A.CallTo(() => mappingSetProvider.GetOrCreateAsync(A<MappingSetKey>._, A<CancellationToken>._))
+                .Throws(new MappingSetUnavailableException("No mapping pack yet."))
+                .Once()
+                .Then.ReturnsLazily(
+                    (MappingSetKey key, CancellationToken cancel) => compiler.CompileAsync(key, cancel)
+                );
+            CachedProfileService service = CreateCatalog(
+                [new CmsProfileResponse(1, "CompiledKeys", Xml)],
+                new ProfileCollectionItemKeyProvider(
+                    mappingSetProvider,
+                    [compiler],
+                    NullLogger<ProfileCollectionItemKeyProvider>.Instance
+                )
+            );
+
+            await service
+                .Invoking(s => s.GetProfileDefinitionAsync("CompiledKeys", null))
+                .Should()
+                .ThrowAsync<ProfileDataUnavailableException>();
+            (await service.GetProfileDefinitionAsync("CompiledKeys", null)).Should().NotBeNull();
+        }
+
+        [Test]
+        public async Task It_does_not_resolve_collection_keys_for_an_empty_catalog()
+        {
+            var keyProvider = A.Fake<IProfileCollectionItemKeyProvider>();
+            CachedProfileService service = CreateCatalog([], keyProvider);
+
+            (await service.GetProfileDefinitionAsync("CompiledKeys", null)).Should().BeNull();
+            A.CallTo(() => keyProvider.GetAsync(A<CancellationToken>._)).MustNotHaveHappened();
+        }
+
+        private static CachedProfileService CreateCatalog(
+            IReadOnlyList<CmsProfileResponse> profiles,
+            IProfileCollectionItemKeyProvider keyProvider
+        )
+        {
+            var cmsProvider = A.Fake<IProfileCmsProvider>();
+            A.CallTo(() => cmsProvider.GetProfilesAsync(A<string?>._)).Returns(Task.FromResult(profiles));
+            foreach (CmsProfileResponse profile in profiles)
+            {
+                A.CallTo(() => cmsProvider.GetProfileAsync(profile.Id, A<string?>._))
+                    .Returns(Task.FromResult<CmsProfileResponse?>(profile));
+            }
+
+            return CreateService(
+                cmsProvider,
+                profileDataValidator: new ProfileDataValidator(NullLogger<ProfileDataValidator>.Instance),
+                effectiveApiSchemaProvider: AlignedExtensionCollectionKeyFixture.CreateEffectiveApiSchemaProvider(),
+                collectionItemKeyProvider: keyProvider
+            );
         }
     }
 }

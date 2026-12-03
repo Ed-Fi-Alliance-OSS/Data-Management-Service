@@ -144,6 +144,7 @@ public static class DmsCoreServiceExtensions
             .AddSingleton<ValidateEducationOrganizationProjectionTargetSchemaMiddleware>()
             .AddSingleton<ResolveEducationOrganizationProjectionMappingSetMiddleware>()
             .AddSingleton<IProfileCmsProvider, ConfigurationServiceProfileProvider>()
+            .AddSingleton<IProfileCollectionItemKeyProvider, ProfileCollectionItemKeyProvider>()
             .AddSingleton<IProfileService, CachedProfileService>()
             .AddSingleton<IReadableProfileProjector, ReadableProfileProjector>()
             .AddSingleton<IProfileDataValidator, ProfileDataValidator>()

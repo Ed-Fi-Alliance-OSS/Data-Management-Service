@@ -4,6 +4,7 @@
 // See the LICENSE and NOTICES files in the project root for more information.
 
 using System.Text.Json.Nodes;
+using EdFi.DataManagementService.Backend.External;
 using EdFi.DataManagementService.Core.ApiSchema;
 using EdFi.DataManagementService.Core.Profile;
 using FakeItEasy;
@@ -429,7 +430,11 @@ public class ProfileDataValidatorTests
             );
             var profile = new ProfileDefinition("TestProfile", [resourceProfile]);
 
-            var result = new ProfileDataValidator(_logger).Validate(profile, _effectiveApiSchemaProvider);
+            var result = new ProfileDataValidator(_logger).Validate(
+                profile,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Only an unknown IncludeAll extension under an ExcludeOnly parent is tolerated.
             bool tolerated = unknownExtension && memberSelection == MemberSelection.ExcludeOnly;
@@ -487,7 +492,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", []);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.Should().NotBeNull();
@@ -506,7 +515,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.IsValid.Should().BeTrue();
@@ -523,7 +536,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.IsValid.Should().BeFalse();
@@ -559,7 +576,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.HasErrors.Should().BeFalse();
@@ -582,7 +603,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.IsValid.Should().BeTrue();
@@ -612,7 +637,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.IsValid.Should().BeTrue();
@@ -642,7 +671,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.IsValid.Should().BeFalse();
@@ -678,7 +711,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.IsValid.Should().BeFalse();
@@ -721,7 +758,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.IsValid.Should().BeFalse();
@@ -753,7 +794,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.IsValid.Should().BeTrue();
@@ -783,7 +828,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.IsValid.Should().BeFalse();
@@ -820,7 +869,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.IsValid.Should().BeFalse();
@@ -887,7 +940,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.IsValid.Should().BeFalse();
@@ -954,7 +1011,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.IsValid.Should().BeFalse();
@@ -1022,7 +1083,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.IsValid.Should().BeFalse();
@@ -1095,7 +1160,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.IsValid.Should().BeFalse();
@@ -1167,7 +1236,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.IsValid.Should().BeFalse();
@@ -1240,7 +1313,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.IsValid.Should().BeFalse();
@@ -1307,7 +1384,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.IsValid.Should().BeTrue();
@@ -1367,7 +1448,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.IsValid.Should().BeFalse();
@@ -1442,7 +1527,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.IsValid.Should().BeFalse();
@@ -1483,7 +1572,11 @@ public class ProfileDataValidatorTests
             );
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.IsValid.Should().BeFalse();
@@ -1523,7 +1616,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.IsValid.Should().BeFalse();
@@ -1565,7 +1662,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert — the unknown extension is reported once, as an error, by the
             // mode-independent unknown-extension pre-pass.
@@ -1597,7 +1698,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.IsValid.Should().BeFalse();
@@ -1633,7 +1738,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.HasErrors.Should().BeTrue();
@@ -1671,7 +1780,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.IsValid.Should().BeFalse();
@@ -1705,7 +1818,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.HasErrors.Should().BeTrue();
@@ -1737,7 +1854,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.HasErrors.Should().BeTrue();
@@ -1769,7 +1890,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.HasErrors.Should().BeTrue();
@@ -1837,7 +1962,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.IsValid.Should().BeTrue();
@@ -1874,7 +2003,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.HasErrors.Should().BeTrue();
@@ -1916,7 +2049,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.HasErrors.Should().BeTrue();
@@ -1956,7 +2093,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.HasErrors.Should().BeTrue();
@@ -1997,7 +2138,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert — Sample resolves to schema key sample, so there is no missing-extension failure.
             result.IsValid.Should().BeTrue();
@@ -2031,7 +2176,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert — unknown extension under IncludeOnly is an error (profile is dropped at load).
             result.HasErrors.Should().BeTrue();
@@ -2071,7 +2220,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert — ExcludeOnly tolerates a missing reference: a warning is emitted (so the
             // profile still loads), and canonicalization drops the rule so no unresolved runtime
@@ -2170,7 +2323,11 @@ public class ProfileDataValidatorTests
                 ]
             );
 
-            var result = new ProfileDataValidator(_logger).Validate(profile, _effectiveApiSchemaProvider);
+            var result = new ProfileDataValidator(_logger).Validate(
+                profile,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             result.IsValid.Should().BeFalse();
             result.HasWarnings.Should().BeFalse();
@@ -2272,7 +2429,11 @@ public class ProfileDataValidatorTests
                 ]
             );
 
-            var result = new ProfileDataValidator(_logger).Validate(profile, _effectiveApiSchemaProvider);
+            var result = new ProfileDataValidator(_logger).Validate(
+                profile,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             string prefix = container switch
             {
@@ -2331,7 +2492,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert — IncludeAll tolerates a missing reference: a warning (clear feedback)
             // rather than a silent drop, and the rule is dropped by canonicalization.
@@ -2376,7 +2541,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert — error (profile rejected), not a warning that loads the profile with the
             // explicit IncludeOnly restriction silently dropped.
@@ -2424,7 +2593,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert — feedback is emitted (not silently dropped) with the nested rule's full
             // path; severity follows the enclosing IncludeAll object, so it is a warning.
@@ -2471,7 +2644,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert — reported with the collection-item path; severity follows the IncludeOnly
             // collection, so it is an error.
@@ -2525,7 +2702,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert — reported with the full extension-child object path; severity follows the
             // IncludeOnly object, so it is an error.
@@ -2580,7 +2761,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert — reported with the full extension-child collection path; severity follows
             // the IncludeOnly collection, so it is an error.
@@ -2616,7 +2801,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert — both resolve to schema key "sample", so the collision is rejected with an
             // error rather than throwing during navigation.
@@ -2652,7 +2841,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert — two missing-reference warnings (one per unresolved name), no error, and no
             // duplicate-collision failure.
@@ -2706,7 +2899,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert — the profile is rejected for the missing object alone.
             result.IsValid.Should().BeFalse();
@@ -2758,7 +2955,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert — the profile is rejected for the missing collection alone.
             result.IsValid.Should().BeFalse();
@@ -2799,7 +3000,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert — samplestaff resolves to schema key sampleStaff; no missing-extension failure.
             result.IsValid.Should().BeTrue();
@@ -2843,7 +3048,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.HasErrors.Should().BeTrue();
@@ -2894,7 +3103,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.HasErrors.Should().BeTrue();
@@ -2927,7 +3140,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert — exactly one failure, the server-gen message
             result.Failures.Should().HaveCount(1);
@@ -2963,7 +3180,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.IsValid.Should().BeTrue();
@@ -2991,7 +3212,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.HasErrors.Should().BeTrue();
@@ -3023,7 +3248,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.HasErrors.Should().BeTrue();
@@ -3055,7 +3284,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.HasErrors.Should().BeTrue();
@@ -3107,7 +3340,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.HasErrors.Should().BeTrue();
@@ -3163,7 +3400,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.HasErrors.Should().BeTrue();
@@ -3216,7 +3457,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.HasErrors.Should().BeTrue();
@@ -3255,7 +3500,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.HasErrors.Should().BeTrue();
@@ -3296,7 +3545,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.HasErrors.Should().BeTrue();
@@ -3340,7 +3593,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.HasErrors.Should().BeTrue();
@@ -3393,7 +3650,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.HasErrors.Should().BeTrue();
@@ -3434,7 +3695,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.HasErrors.Should().BeTrue();
@@ -3476,7 +3741,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.HasErrors.Should().BeTrue();
@@ -3516,7 +3785,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.HasErrors.Should().BeTrue();
@@ -3569,7 +3842,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert — server-gen failure carries the full path.
             result
@@ -3621,7 +3898,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.HasErrors.Should().BeTrue();
@@ -3717,7 +3998,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert — exactly one failure: the server-generated item filter.
             result.HasErrors.Should().BeTrue();
@@ -3786,6 +4071,7 @@ public class ProfileDataValidatorTests
         ];
 
         private IEffectiveApiSchemaProvider _effectiveApiSchemaProvider = null!;
+        private ProfileCollectionItemKeys _collectionItemKeys = null!;
 
         [SetUp]
         public void Setup()
@@ -3804,52 +4090,22 @@ public class ProfileDataValidatorTests
             resourceNode["identityJsonPaths"] = new JsonArray([
                 .. _identityPaths.Select(path => (JsonNode)JsonValue.Create(path)),
             ]);
-            // addresses items are keyed by city, each address's periods by beginDate, and
-            // assessments items by the identifier in their assessmentReference.
-            resourceNode["arrayUniquenessConstraints"] = JsonNode.Parse(
-                """
-                [
-                    { "paths": ["$.addresses[*].city"],
-                      "nestedConstraints": [
-                        { "basePath": "$.addresses[*]", "paths": ["$.periods[*].beginDate"] } ] },
-                    { "paths": ["$.assessments[*].assessmentReference.assessmentIdentifier"] }
-                ]
-                """
-            );
-            // classPeriods has no uniqueness constraint, so, as in the relational model, its items
-            // are keyed by the identity of their one reference. programs items hold two references,
-            // so neither keys them, and addresses keeps its explicit key over its zoneReference.
-            resourceNode["documentPathsMapping"] = JsonNode.Parse(
-                """
-                {
-                    "ClassPeriod": { "isReference": true, "isDescriptor": false,
-                        "projectName": "Ed-Fi", "resourceName": "ClassPeriod",
-                        "referenceJsonPaths": [
-                            { "identityJsonPath": "$.classPeriodName",
-                              "referenceJsonPath": "$.classPeriods[*].classPeriodReference.classPeriodName" },
-                            { "identityJsonPath": "$.schoolReference.schoolId",
-                              "referenceJsonPath": "$.classPeriods[*].classPeriodReference.schoolId" } ] },
-                    "Program": { "isReference": true, "isDescriptor": false,
-                        "projectName": "Ed-Fi", "resourceName": "Program",
-                        "referenceJsonPaths": [
-                            { "identityJsonPath": "$.programName",
-                              "referenceJsonPath": "$.programs[*].programReference.programName" } ] },
-                    "Staff": { "isReference": true, "isDescriptor": false,
-                        "projectName": "Ed-Fi", "resourceName": "Staff",
-                        "referenceJsonPaths": [
-                            { "identityJsonPath": "$.staffUniqueId",
-                              "referenceJsonPath": "$.programs[*].staffReference.staffUniqueId" } ] },
-                    "Zone": { "isReference": true, "isDescriptor": false,
-                        "projectName": "Ed-Fi", "resourceName": "Zone",
-                        "referenceJsonPaths": [
-                            { "identityJsonPath": "$.zoneId",
-                              "referenceJsonPath": "$.addresses[*].zoneReference.zoneId" } ] }
-                }
-                """
-            );
-
             _effectiveApiSchemaProvider = A.Fake<IEffectiveApiSchemaProvider>();
             A.CallTo(() => _effectiveApiSchemaProvider.Documents).Returns(apiSchemaDocuments);
+
+            // The collection item keys as the compiled relational model resolves them: addresses
+            // items are keyed by city and each address's periods by beginDate; assessments items by
+            // the identifier in their assessmentReference; classPeriods items, which have no
+            // uniqueness constraint, by the identity of their one reference. programs and keys have
+            // none here, and addresses is not keyed by its zoneReference.
+            _collectionItemKeys = TestProfileCollectionItemKeys.For(
+                apiSchemaDocuments,
+                ("School", "$.addresses[].city"),
+                ("School", "$.addresses[].periods[].beginDate"),
+                ("School", "$.assessments[].assessmentReference.assessmentIdentifier"),
+                ("School", "$.classPeriods[].classPeriodReference.classPeriodName"),
+                ("School", "$.classPeriods[].classPeriodReference.schoolId")
+            );
         }
 
         private ProfileValidationResult Validate(ContentTypeDefinition content, bool writable = false) =>
@@ -3865,7 +4121,8 @@ public class ProfileDataValidatorTests
                         ),
                     ]
                 ),
-                _effectiveApiSchemaProvider
+                _effectiveApiSchemaProvider,
+                _collectionItemKeys
             );
 
         private static ContentTypeDefinition ExcludeOnly(
@@ -4444,6 +4701,61 @@ public class ProfileDataValidatorTests
             )
                 .Failures.Should()
                 .BeEmpty();
+        }
+    }
+
+    /// <summary>
+    /// Every resource in the API schema is part of the compiled relational model. A resource the
+    /// model lacks has no known collection keys, so its profile is rejected rather than loaded
+    /// without key validation.
+    /// </summary>
+    [TestFixture]
+    public class Given_A_Resource_Missing_From_The_Compiled_Model : ProfileDataValidatorTests
+    {
+        [Test]
+        public void It_rejects_the_profile()
+        {
+            var apiSchemaDocuments = new ApiSchemaBuilder()
+                .WithStartProject()
+                .WithStartResource("School")
+                .WithEndResource()
+                .WithEndProject()
+                .ToApiSchemaDocuments();
+            var effectiveApiSchemaProvider = A.Fake<IEffectiveApiSchemaProvider>();
+            A.CallTo(() => effectiveApiSchemaProvider.Documents).Returns(apiSchemaDocuments);
+            var definition = new ProfileDefinition(
+                "Repro",
+                [
+                    new ResourceProfile(
+                        "School",
+                        null,
+                        new ContentTypeDefinition(MemberSelection.IncludeAll, [], [], [], []),
+                        null
+                    ),
+                ]
+            );
+
+            var result = new ProfileDataValidator(A.Fake<ILogger<ProfileDataValidator>>()).Validate(
+                definition,
+                effectiveApiSchemaProvider,
+                ProfileCollectionItemKeys.From(
+                    new Dictionary<QualifiedResourceName, IReadOnlyList<CollectionItemKeyPath>>()
+                )
+            );
+
+            result
+                .Failures.Should()
+                .ContainSingle()
+                .Which.Should()
+                .BeEquivalentTo(
+                    new ValidationFailure(
+                        ValidationSeverity.Error,
+                        "Repro",
+                        "School",
+                        null,
+                        "Resource 'School' does not exist in the compiled relational model."
+                    )
+                );
         }
     }
 }

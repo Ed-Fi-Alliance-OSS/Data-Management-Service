@@ -134,6 +134,7 @@ internal class CachedProfileService(
     IProfileCmsProvider profileCmsProvider,
     IProfileDataValidator profileDataValidator,
     IEffectiveApiSchemaProvider effectiveApiSchemaProvider,
+    IProfileCollectionItemKeyProvider collectionItemKeyProvider,
     HybridCache hybridCache,
     CacheSettings cacheSettings,
     ILogger<CachedProfileService> logger
@@ -884,6 +885,14 @@ internal class CachedProfileService(
                     );
                 }
 
+                // Collection item keys come from the compiled relational model, resolved once for the
+                // whole catalog. When the model is unavailable this throws
+                // ProfileDataUnavailableException out of this factory, so the catalog is not cached
+                // without key validation and the next request tries again.
+                ProfileCollectionItemKeys collectionItemKeys = await collectionItemKeyProvider.GetAsync(
+                    cancel
+                );
+
                 // Fetch the profile definitions with bounded parallelism. Any failed fetch, of the list
                 // or of one definition, throws ProfileDataUnavailableException out of this factory, so
                 // a partial catalog is never cached. Only a CMS 404 for a definition comes back as
@@ -956,7 +965,8 @@ internal class CachedProfileService(
                             effectiveApiSchemaProvider,
                             keepDisplacedRules: true
                         ),
-                        effectiveApiSchemaProvider
+                        effectiveApiSchemaProvider,
+                        collectionItemKeys
                     );
 
                     // Canonicalizing drops the child rules of a rule that names a scalar, so
