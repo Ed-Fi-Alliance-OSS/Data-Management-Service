@@ -10,8 +10,10 @@ using EdFi.DataManagementService.Tests.Integration.Scenarios;
 namespace EdFi.DataManagementService.Tests.Integration.Tests.Mssql;
 
 /// <summary>
-/// SQL Server API regression: a date-time before 1753 is declared <c>datetime2(7)</c> from its
-/// column, so it stores and round-trips instead of failing as an inferred <c>datetime</c>.
+/// SQL Server API regressions: a date-time before 1753 is declared <c>datetime2(7)</c> from its
+/// column, so it stores and round-trips instead of failing as an inferred <c>datetime</c>; and the
+/// descriptor identity probe declares its URI <c>nvarchar(max)</c>, so a collation alias wider than
+/// 4,000 code units still matches the stored descriptor.
 /// </summary>
 public sealed class Given_Mssql_SqlServerWriteDeclarations : MssqlApiIntegrationTestBase
 {
@@ -20,4 +22,10 @@ public sealed class Given_Mssql_SqlServerWriteDeclarations : MssqlApiIntegration
     [Test]
     public Task It_stores_and_returns_a_date_time_before_1753() =>
         SqlServerWriteDeclarationScenario.It_stores_and_returns_a_date_time_before_1753(Harness);
+
+    [Test]
+    public Task It_keeps_the_stored_identity_for_a_descriptor_alias_wider_than_4000_code_units() =>
+        SqlServerWriteDeclarationScenario.It_keeps_the_stored_identity_for_a_descriptor_alias_wider_than_4000_code_units(
+            Harness
+        );
 }

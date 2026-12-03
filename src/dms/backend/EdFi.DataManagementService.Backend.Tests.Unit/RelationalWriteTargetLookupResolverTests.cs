@@ -321,24 +321,32 @@ public class Given_The_Descriptor_Target_Probe_Command(SqlDialect dialect)
 }
 
 /// <summary>
-/// SQL Server declares the descriptor probe's URI at the width the capture predicate and the reference lookup
-/// read. A wider URI is a miss without a command: binding would refuse it before the request's authorization
-/// or identity verdict, and the client would get a 500 instead of that verdict.
+/// SQL Server declares the descriptor probe's URI <c>nvarchar(max)</c>, whatever its length: the database decides
+/// every descriptor identity, including a collation alias wider than any column, so the probe refuses no URI and
+/// sends each one whole.
 /// </summary>
 [TestFixture]
 [Parallelizable]
-public class Given_The_Mssql_Descriptor_Target_Probe_Width
+public class Given_The_Mssql_Descriptor_Target_Probe_Declaration
 {
     private const string UriPrefix = "uri://ed-fi.org/ProgramTypeDescriptor#";
+    private const long OwningDocumentId = 900_002L;
+    private const long ContentVersion = 42L;
 
     /// <summary>
-    /// A code value of one text element, a base letter carrying combining marks, so it passes a
-    /// <c>maxLength</c> of 50 while the URI is wider than the probe's width in UTF-16 code units.
+    /// Code value <c>A</c> followed by one emoji ZWJ sequence: two text elements, so it passes a
+    /// <c>maxLength</c> of 50, in a URI of 4,241 UTF-16 code units. SQL Server's identity collation leaves the
+    /// emoji and the joiners unweighted, so it compares equal to a stored <c>A</c>.
     /// </summary>
-    private static readonly string WiderThanProbeUri =
-        UriPrefix + "e" + new string((char)0x0301, NaturalKeyLookupLimits.MaxMssqlDescriptorUriProbeLength);
+    private static readonly string AliasWiderThan4000Uri =
+        UriPrefix
+        + "A"
+        + string.Concat(Enumerable.Repeat(char.ConvertFromUtf32(0x1F600) + (char)0x200D, 1400))
+        + char.ConvertFromUtf32(0x1F600);
 
-    private static InMemoryRelationalCommandExecutor CreateExecutor(int executions) =>
+    private readonly DocumentUuid _documentUuid = new(Guid.NewGuid());
+
+    private static InMemoryRelationalCommandExecutor CreateMissingExecutor(int executions) =>
         new(
             [
                 .. Enumerable
@@ -350,21 +358,44 @@ public class Given_The_Mssql_Descriptor_Target_Probe_Width
             SqlDialect.Mssql
         );
 
+    private InMemoryRelationalCommandExecutor CreateMatchingExecutor() =>
+        new(
+            [
+                new InMemoryRelationalCommandExecution([
+                    InMemoryRelationalResultSet.Create(
+                        RelationalAccessTestData.CreateRow(
+                            ("DescriptorId", 7),
+                            ("DocumentId", OwningDocumentId),
+                            ("DocumentUuid", _documentUuid.Value),
+                            ("ContentVersion", ContentVersion)
+                        )
+                    ),
+                ]),
+            ],
+            SqlDialect.Mssql
+        );
+
     [Test]
-    public async Task It_declares_the_uri_at_the_probe_width_for_short_and_long_uris()
+    public void It_builds_a_uri_wider_than_4000_code_units_from_two_text_elements()
     {
-        var commandExecutor = CreateExecutor(3);
+        AliasWiderThan4000Uri.Length.Should().Be(4241);
+        new System.Globalization.StringInfo(AliasWiderThan4000Uri[UriPrefix.Length..])
+            .LengthInTextElements.Should()
+            .Be(2);
+    }
+
+    [Test]
+    public async Task It_declares_the_uri_unbounded_for_short_long_and_wider_than_4000_unit_uris()
+    {
+        var commandExecutor = CreateMissingExecutor(4);
 
         foreach (
             var uri in new[]
             {
                 UriPrefix + "Career",
                 UriPrefix + new string('x', 3000),
-                UriPrefix
-                    + new string(
-                        'x',
-                        NaturalKeyLookupLimits.MaxMssqlDescriptorUriProbeLength - UriPrefix.Length
-                    ),
+                UriPrefix + new string('x', 4000 - UriPrefix.Length),
+                AliasWiderThan4000Uri,
             }
         )
         {
@@ -382,50 +413,56 @@ public class Given_The_Mssql_Descriptor_Target_Probe_Width
                 MssqlParameterDeclarationTestSupport.Declaration(command.Parameters.Single())
             )
             .Should()
-            .HaveCount(3)
-            .And.AllBeEquivalentTo(
-                (
-                    SqlDbType.NVarChar,
-                    NaturalKeyLookupLimits.MaxMssqlDescriptorUriProbeLength,
-                    (byte)0,
-                    (byte)0
-                )
-            );
+            .HaveCount(4)
+            .And.AllBeEquivalentTo((SqlDbType.NVarChar, -1, (byte)0, (byte)0));
     }
 
     [Test]
-    public async Task It_resolves_a_post_uri_wider_than_the_probe_width_to_a_create_without_a_command()
+    public async Task It_resolves_a_post_alias_wider_than_4000_units_to_the_document_the_database_matches()
     {
-        var commandExecutor = CreateExecutor(0);
-        var candidateDocumentUuid = new DocumentUuid(Guid.NewGuid());
+        var commandExecutor = CreateMatchingExecutor();
 
         var result = await RelationalWriteTargetLookupSupport.ResolveDescriptorForPostAsync(
             commandExecutor,
             NaturalKeyLookupTestMappingSets.Ds52(SqlDialect.Mssql),
             NaturalKeyLookupTestMappingSets.ProgramTypeDescriptor,
-            WiderThanProbeUri,
-            candidateDocumentUuid
+            AliasWiderThan4000Uri,
+            new DocumentUuid(Guid.NewGuid())
         );
 
         result
             .Should()
-            .BeEquivalentTo(new RelationalWriteTargetLookupResult.CreateNew(candidateDocumentUuid));
-        commandExecutor.Commands.Should().BeEmpty();
+            .BeEquivalentTo(
+                new RelationalWriteTargetLookupResult.ExistingDocument(
+                    OwningDocumentId,
+                    _documentUuid,
+                    ContentVersion
+                )
+            );
+        commandExecutor
+            .Commands.Single()
+            .Parameters.Single()
+            .Value.Should()
+            .Be(AliasWiderThan4000Uri, "the probe sends the whole URI for SQL Server to compare");
     }
 
     [Test]
-    public async Task It_resolves_no_document_for_a_put_identity_wider_than_the_probe_width_without_a_command()
+    public async Task It_resolves_a_put_alias_wider_than_4000_units_to_the_document_the_database_matches()
     {
-        var commandExecutor = CreateExecutor(0);
+        var commandExecutor = CreateMatchingExecutor();
 
         var documentId = await RelationalWriteTargetLookupSupport.TryResolveDescriptorDocumentIdAsync(
             commandExecutor,
             NaturalKeyLookupTestMappingSets.Ds52(SqlDialect.Mssql),
             NaturalKeyLookupTestMappingSets.ProgramTypeDescriptor,
-            WiderThanProbeUri
+            AliasWiderThan4000Uri
         );
 
-        documentId.Should().BeNull();
-        commandExecutor.Commands.Should().BeEmpty();
+        documentId.Should().Be(OwningDocumentId);
+        commandExecutor
+            .Commands.Single()
+            .Parameters.Single()
+            .Value.Should()
+            .Be(AliasWiderThan4000Uri, "the probe sends the whole URI for SQL Server to compare");
     }
 }

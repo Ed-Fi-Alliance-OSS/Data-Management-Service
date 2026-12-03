@@ -637,14 +637,18 @@ internal sealed class CompositeRelationalWriteSecondCommand(
             (
                 relationshipCommand is not null
                 && !CanCoBatchRelationshipIntoDml(runtimeCheck!, relationshipCommand, budget)
-            ) || BindsARefusedValue(request, preparation)
+            )
+            || (
+                (namespacePlan is not null || customViewPlan is not null || relationshipCommand is not null)
+                && BindsARefusedValue(request, preparation)
+            )
         )
         {
             // Create artifacts only after proposed authorization: a check that cannot join the command has
             // to run, and pass, before the data-modifying statements are built at all. So do the checks of
             // a command whose binding will refuse a value: the refusal stops the command before any of its
-            // statements runs, and would otherwise preempt the denial the caller must see. With nothing to
-            // authorize this issues no command.
+            // statements runs, and would otherwise preempt the denial the caller must see. A write with no
+            // proposed check has no denial to preempt, so its values are not scanned.
             if (
                 await RunProposedFiltersOnlyAsync(
                         request,
