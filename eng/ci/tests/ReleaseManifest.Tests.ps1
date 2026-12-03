@@ -10,11 +10,14 @@
 # added or dropped without updating the manifest fails here, and check that the expected version of
 # each package is derived from the release source the way the promotion steps derive it. A last group
 # reads the real workflows and fails when they and the manifest disagree in either direction: a leg,
-# a promoted package or an attached asset the manifest lacks, or one the manifest lists that no
-# workflow produces. That group finds its subjects rather than naming them: every workflow that runs
-# on a release tag or a release event, every job that attaches a release asset and every job of
-# on-release.yml, so a new workflow or job cannot sit outside the comparison. It also runs the
-# promotion steps themselves and checks the version each promotes. The workflows are read from the
+# a published or promoted package, a retagged image or an attached asset the manifest lacks, or one
+# the manifest lists that no workflow produces. That group finds its subjects rather than naming
+# them: every workflow that runs on a release tag or a release event, every job that attaches a
+# release asset or holds the feed token, and every package and image promotion in on-release.yml,
+# so a new workflow, publishing job or promotion cannot sit outside the comparison. It also runs
+# the steps that decide what the manifest records: the promotion steps, for the version each
+# promotes and whether a template needs its attestation companion; the steps that create the
+# pre-releases; and the steps that name the images the flip retags. The workflows are read from the
 # repository the test file sits in, so a copy of the tree can be edited and tested without touching
 # the real one.
 
@@ -116,6 +119,11 @@ BeforeAll {
     function Read-Workflow {
         param([Parameter(Mandatory)] [string] $Name)
         (Get-Content -LiteralPath (Join-Path $script:workflowRoot $Name) -Raw) -replace "`r`n", "`n"
+    }
+
+    # GitHub runs a workflow file with either extension.
+    function Get-WorkflowFile {
+        Get-ChildItem -Path (Join-Path $script:workflowRoot '*') -Include '*.yml', '*.yaml' -File
     }
 
     # A name that appears only in a comment is not something a workflow builds, so every reader below
@@ -666,6 +674,9 @@ Describe 'Get-ReleasePackageVersion' {
 Describe 'The manifest and the workflows' {
     BeforeAll {
         $script:manifest = Get-ReleaseManifest
+        # Get-VersionNumber writes the version outputs the pre-release steps read. No -Force, for
+        # the reason package-helpers.psm1 gives.
+        Import-Module (Join-Path $script:repoRoot 'package-helpers.psm1')
 
         # The workflows that run on a release tag or a release event and are not builders, each
         # with the reason. Any other such workflow must be one of the manifest's builders.
@@ -680,6 +691,45 @@ Describe 'The manifest and the workflows' {
             foreach ($id in Get-WorkflowJobId -Workflow $Workflow) {
                 if ((Get-YamlWithoutCommentLine (Get-WorkflowJobText -Workflow $Workflow -Id $id)) -match $script:uploadMarker) { $id }
             }
+        }
+
+        # The job of a producer workflow that hands its reusable build the feed token: the one
+        # whose run publishes.
+        function Get-PublishingJob {
+            param([Parameter(Mandatory)] [string] $Workflow)
+            foreach ($id in Get-WorkflowJobId -Workflow $Workflow) {
+                $job = Get-WorkflowJobText -Workflow $Workflow -Id $id
+                if ($job -match '(?m)^      AZURE_ARTIFACTS_PERSONAL_ACCESS_TOKEN: \$\{\{ secrets\.AZURE_ARTIFACTS_PERSONAL_ACCESS_TOKEN \}\}[ \t]*$') { $job }
+            }
+        }
+
+        # Runs a template promotion step in a child process, with the feed answering the probe for
+        # the attestation companion with ProbeStatus and Invoke-Promote recording what it would
+        # promote.
+        function Invoke-TemplatePromotion {
+            param([string] $Script, [string] $Engine, [int] $ProbeStatus)
+            $id = [guid]::NewGuid().ToString('N')
+            $capture = Join-Path $TestDrive "template-$id.txt"
+            $step = Join-Path $TestDrive "template-$id.ps1"
+            $driver = Join-Path $TestDrive "template-$id-driver.ps1"
+            Set-Content -LiteralPath $capture -Value $null
+            Set-Content -LiteralPath $step -Value $Script
+            Set-Content -LiteralPath $driver -Value @"
+`$ErrorActionPreference = 'Stop'
+`$env:RELEASE_REF = 'v8.1.0'
+`$env:DATABASE_ENGINE = '$Engine'
+`$env:ARTIFACTS_USERNAME = 'user'
+`$env:ARTIFACTS_API_KEY = 'key'
+function Save-Probe { param(`$Uri, `$Method, `$Credential, [switch] `$SkipHttpErrorCheck) [pscustomobject]@{ StatusCode = $ProbeStatus } }
+function Save-Promote { param(`$PackagesURL, `$Username, `$ViewId, `$ReleaseRef, `$Password, `$PackageName, `$Version) Add-Content -LiteralPath '$capture' -Value `$PackageName }
+Set-Alias -Name Invoke-WebRequest -Value Save-Probe -Scope Global
+Set-Alias -Name Invoke-Promote -Value Save-Promote -Scope Global
+Set-Location -LiteralPath '$($script:repoRoot)'
+& { . '$step' }
+"@
+            & pwsh -NoProfile -File $driver *> $null
+            $exitCode = $LASTEXITCODE
+            return @{ ExitCode = $exitCode; Promoted = @(Get-Content -LiteralPath $capture | Where-Object { $_ }) }
         }
 
         function Get-ManifestLeg {
@@ -813,7 +863,7 @@ jobs: {}
 
     Context 'the builder workflows' {
         It 'names as a builder every workflow that runs on a release tag or a release event, except the known non-builders' {
-            $triggered = foreach ($file in Get-ChildItem -LiteralPath $script:workflowRoot -Filter '*.yml') {
+            $triggered = foreach ($file in Get-WorkflowFile) {
                 $events = Get-WorkflowTrigger -Workflow (Read-Workflow $file.Name)
                 if ($events.Contains('release') -or ($events.Contains('push') -and (Test-PushRunsForTag -Push $events['push'] -Tag 'v8.1.0'))) {
                     $file.Name
@@ -840,6 +890,58 @@ jobs: {}
                     default { throw "No trigger check is known for the event $($builder.Event)." }
                 }
             }
+        }
+    }
+
+    Context 'the pre-releases' {
+        # The release-event builders run for the pre-releases the push builders create, so each
+        # creating step runs here, with the version outputs Get-VersionNumber writes for v8.1.0.
+        It 'creates, from the push builders, exactly the pre-releases the release-event builders run for' {
+            # Pester mocks only a command that exists, and the MinVer tool need not be installed.
+            $definedMinver = $null -eq (Get-Command minver -ErrorAction SilentlyContinue)
+            if ($definedMinver) { function global:minver { } }
+            Mock -ModuleName package-helpers dotnet { }
+            Mock -ModuleName package-helpers minver { '8.1.0' }
+            Mock Invoke-RestMethod { $script:createdRelease = $Body | ConvertFrom-Json }
+            $savedOutput = $env:GITHUB_OUTPUT
+            $created = [Collections.Generic.List[string]]::new()
+            try {
+                foreach ($workflow in @($script:manifest.Builders | Where-Object Event -eq 'push' | ForEach-Object Workflow | Select-Object -Unique)) {
+                    $text = Get-YamlWithoutCommentLine (Read-Workflow $workflow)
+                    foreach ($id in Get-WorkflowJobId -Workflow $text) {
+                        $steps = @(Get-WorkflowJobStep -Job (Get-WorkflowJobText -Workflow $text -Id $id))
+                        foreach ($step in $steps) {
+                            $run = Get-WorkflowStepRun -Step $step
+                            if ($run -notmatch '\btag_name\b') { continue }
+                            foreach ($output in @([regex]::Matches($run, '\$\{\{ steps\.([\w-]+)\.outputs\.([\w-]+) \}\}') | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique)) {
+                                $producing = @($steps | Where-Object { $_ -match "(?m)^        id: $([regex]::Escape($output))[ \t]*$" })
+                                $producing | Should -HaveCount 1 -Because "job $id of $workflow must have one step $output"
+                                $prefix = [regex]::Match((Get-WorkflowStepRun -Step $producing[0]), '(?m)^Get-VersionNumber -projectPrefix "([a-z]+)"$')
+                                $prefix.Success | Should -BeTrue -Because "step $output of $workflow must write its outputs through Get-VersionNumber"
+                                $env:GITHUB_OUTPUT = Join-Path $TestDrive "versions-$([guid]::NewGuid().ToString('N')).txt"
+                                Get-VersionNumber -projectPrefix $prefix.Groups[1].Value | Out-Null
+                                foreach ($line in Get-Content -LiteralPath $env:GITHUB_OUTPUT) {
+                                    $key, $value = $line -split '=', 2
+                                    $run = $run.Replace("`${{ steps.$output.outputs.$key }}", $value)
+                                }
+                            }
+                            $run = $run.Replace('${{ github.sha }}', '0123456789abcdef0123456789abcdef01234567').Replace('${{ env.API_URL }}', 'https://api.invalid/repos/test/repo')
+                            $run | Should -Not -Match '\$\{\{' -Because "every expression in the step of $workflow that creates a release must be substituted by the test"
+                            $script:createdRelease = $null
+                            & ([scriptblock]::Create($run)) | Out-Null
+                            $script:createdRelease.prerelease | Should -BeTrue -Because "$workflow must create a pre-release"
+                            $created.Add($script:createdRelease.tag_name)
+                        }
+                    }
+                }
+            }
+            finally {
+                $env:GITHUB_OUTPUT = $savedOutput
+                if ($definedMinver) { Remove-Item -LiteralPath function:global:minver }
+            }
+            $expected = @($script:manifest.Builders | Where-Object Event -eq 'release' | ForEach-Object { $_.RefFormat -f '8.1.0' })
+            $expected | Should -HaveCount 2
+            @($created | Sort-Object) | Should -Be @($expected | Sort-Object)
         }
     }
 
@@ -909,8 +1011,61 @@ jobs: {}
             @($names | Sort-Object) | Should -Be @($expected | Sort-Object)
         }
 
+        It 'publishes the packages of <Workflow> on the push of the release tag, from the one job that holds the feed token' -ForEach $script:producers {
+            $publishing = @(Get-PublishingJob -Workflow (Get-YamlWithoutCommentLine (Read-Workflow $Workflow)))
+            $publishing | Should -HaveCount 1 -Because "$Workflow must publish from one job"
+            $value = [regex]::Match($publishing[0], '(?m)^      publish_package:[ \t]*(.+?)[ \t]*$').Groups[1].Value
+            # True, or an expression whose first operand is true on a push.
+            $value | Should -Match "^(true|\`$\{\{ github\.event_name != 'workflow_dispatch' \|\| .+ \}\})$" -Because "$Workflow must publish on the push of the release tag"
+        }
+
+        It 'holds the packages of <Workflow> behind exactly the variables its publishing job requires' -ForEach $script:producers {
+            $publishing = @(Get-PublishingJob -Workflow (Get-YamlWithoutCommentLine (Read-Workflow $Workflow)))
+            $publishing | Should -HaveCount 1
+            $condition = [regex]::Match($publishing[0], '(?m)^    if:[ \t]*(.+)$').Groups[1].Value
+            $required = @([regex]::Matches($condition, "\bvars\.([A-Z0-9_]+) == 'true'") | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
+            foreach ($package in $script:manifest.Packages | Where-Object Producer -ceq $Workflow) {
+                @($package.PublicationHold | Sort-Object) | Should -Be $required -Because "$($package.Name) is held by the variables $Workflow publishes it behind"
+            }
+        }
+
+        It 'promotes the templates of <Workflow> with the attestation companion the manifest requires' -ForEach @($script:producers | Where-Object { $_.Reusable -ne 'build-sdk-package.yml' }) {
+            $publishing = @(Get-PublishingJob -Workflow (Get-YamlWithoutCommentLine (Read-Workflow $Workflow)))
+            $publishing | Should -HaveCount 1
+            $engine = [regex]::Match($publishing[0], '(?m)^      database_engine:[ \t]*(\S+)[ \t]*$')
+            $engine.Success | Should -BeTrue -Because "$Workflow must pass its database engine to $Reusable"
+            $reusable = Get-YamlWithoutCommentLine (Read-Workflow $Reusable)
+            $steps = @(Get-WorkflowJobStep -Job (Get-WorkflowJobText -Workflow $reusable -Id 'promote-azure-package') |
+                    ForEach-Object { Get-WorkflowStepRun -Step $_ } | Where-Object { $_ -match 'Invoke-Promote' })
+            $steps | Should -HaveCount 1
+
+            # Every leg of a workflow runs the same step with the same engine.
+            $packages = @($script:manifest.Packages | Where-Object Producer -ceq $Workflow)
+            $companion = @($packages.AttestationCompanion | Select-Object -Unique)
+            $companion | Should -HaveCount 1
+            $name = $packages[0].Name
+            $script = $steps[0].Replace('${{ inputs.package_name }}', $name).Replace('${{ env.ARTIFACTS_PACKAGES_URL }}', 'https://packages.invalid')
+            $script | Should -Not -Match '\$\{\{'
+
+            $published = Invoke-TemplatePromotion -Script $script -Engine $engine.Groups[1].Value -ProbeStatus 200
+            $published.ExitCode | Should -Be 0
+            $published.Promoted | Should -Be @("$name.Attestation", $name) -Because 'a published companion is promoted first'
+            $absent = Invoke-TemplatePromotion -Script $script -Engine $engine.Groups[1].Value -ProbeStatus 404
+            switch ($companion[0]) {
+                'Required' {
+                    $absent.ExitCode | Should -Not -Be 0 -Because "$name must not promote without its companion"
+                    $absent.Promoted | Should -BeNullOrEmpty
+                }
+                'Optional' {
+                    $absent.ExitCode | Should -Be 0 -Because "$name may promote without its companion"
+                    $absent.Promoted | Should -Be @($name)
+                }
+                default { throw "A template's companion is Required or Optional, not $($companion[0])." }
+            }
+        }
+
         It 'has a producer workflow in the manifest for every tag-triggered workflow that calls a reusable build' {
-            $callers = foreach ($file in Get-ChildItem -LiteralPath $script:workflowRoot -Filter '*.yml') {
+            $callers = foreach ($file in Get-WorkflowFile) {
                 $text = Read-Workflow $file.Name
                 $events = Get-WorkflowTrigger -Workflow $text
                 if ((Get-YamlWithoutCommentLine $text) -match '(?m)^    uses: \./\.github/workflows/build-(sdk-package|minimal-template|populated-template)\.yml[ \t]*$' -and
@@ -936,14 +1091,54 @@ jobs: {}
             @($promoted | Sort-Object) | Should -Be @($expected | Sort-Object)
         }
 
+        It 'promotes packages and images only through the helpers this group reads' {
+            $text = Get-YamlWithoutCommentLine (Read-Workflow 'on-release.yml')
+            foreach ($job in Get-WorkflowJobId -Workflow $text) {
+                # The whole step is read, so a one-line run: or an action is seen as well as a script.
+                foreach ($step in Get-WorkflowJobStep -Job (Get-WorkflowJobText -Workflow $text -Id $job)) {
+                    $step | Should -Not -Match 'docker/build-push-action|packagesBatch|imagetools|docker\s+(tag|push)|\bcrane\b|\bskopeo\b|\boras\b' -Because "job $job must promote through Invoke-Promote, Invoke-ContractPromotion or Invoke-ReleaseImagePromotion.ps1"
+                }
+            }
+        }
+
+        # Each image promotion retags the image its PRE_IMAGE names, which a bash step composes;
+        # that step runs here for v8.1.0.
+        It 'retags, across every job, exactly the pre-release images the manifest names' {
+            $text = Get-YamlWithoutCommentLine (Read-Workflow 'on-release.yml')
+            $sources = [Collections.Generic.List[string]]::new()
+            foreach ($job in Get-WorkflowJobId -Workflow $text) {
+                $steps = @(Get-WorkflowJobStep -Job (Get-WorkflowJobText -Workflow $text -Id $job))
+                foreach ($promotion in @($steps | Where-Object { (Get-WorkflowStepRun -Step $_) -match 'Invoke-ReleaseImagePromotion' })) {
+                    Get-WorkflowStepRun -Step $promotion | Should -Match '(?m)^\./eng/ci/Invoke-ReleaseImagePromotion\.ps1 -Source \$env:PRE_IMAGE ' -Because "job $job must retag the image PRE_IMAGE names"
+                    $output = [regex]::Match($promotion, '(?m)^          PRE_IMAGE: \$\{\{ steps\.([\w-]+)\.outputs\.PRE_IMAGE \}\}[ \t]*$')
+                    $output.Success | Should -BeTrue -Because "job $job must read PRE_IMAGE from a step output"
+                    $preparing = @($steps | Where-Object { $_ -match "(?m)^        id: $([regex]::Escape($output.Groups[1].Value))[ \t]*$" })
+                    $preparing | Should -HaveCount 1
+                    $preparing[0] | Should -Not -Match '(?m)^        shell:' -Because 'the step runs in the default bash shell, as it does here'
+                    $run = (Get-WorkflowStepRun -Step $preparing[0]).Replace('${{ vars.IMAGE_NAME }}', 'example/dms-image')
+                    $run | Should -Not -Match '\$\{\{'
+                    $outputPath = Join-Path $TestDrive "image-$job.txt"
+                    Set-Content -LiteralPath $outputPath -Value $null
+                    $printed = $run | & env -i "PATH=$env:PATH" 'RELEASE_REF=v8.1.0' "GITHUB_OUTPUT=$outputPath" bash -e 2>&1
+                    $LASTEXITCODE | Should -Be 0 -Because ($printed | Out-String)
+                    $image = @(Get-Content -LiteralPath $outputPath | Where-Object { $_ -like 'PRE_IMAGE=*' })
+                    $image | Should -HaveCount 1
+                    $sources.Add($image[0].Substring('PRE_IMAGE='.Length))
+                }
+            }
+            $expected = @((Get-ReleaseManifest -DmsImageRepository 'example/dms-image').Images | ForEach-Object { "$($_.Repository):$($_.PrereleasePrefix)8.1.0" })
+            $expected | Should -HaveCount 2
+            @($sources | Sort-Object) | Should -Be @($expected | Sort-Object)
+        }
+
         # The promotion steps run for real in a child process, against a release source whose
         # contracts each declare a different version, with Invoke-Promote and
-        # Invoke-ContractPromotion replaced by aliases that record what would be promoted. Each
-        # package must be promoted at the version the manifest derives for it. The release is a
-        # pre-release version, as a beta release is, because that is where the version functions
-        # differ in how they carry its label.
+        # Invoke-ContractPromotion replaced by an alias, and Invoke-Promote recording the request
+        # it would send. Each package must be promoted at the version the manifest derives for it.
+        # The release is a pre-release version whose label carries a v, because that is where the
+        # version functions differ in how they carry it.
         It 'promotes each package at the version the manifest derives from the release source' {
-            $releaseVersion = '8.2.0-beta.1'
+            $releaseVersion = '8.2.0-preview.1'
             $source = Join-Path $TestDrive 'promotion-source'
             New-ReleaseSource -Root $source
             # The promotion steps import package-helpers.psm1 from the working directory, and its
@@ -981,10 +1176,10 @@ jobs: {}
 `$env:ARTIFACTS_USERNAME = 'user'
 `$env:ARTIFACTS_API_KEY = 'key'
 function Save-ContractPromotion { param(`$PackagesURL, `$Username, `$Password, `$ServiceIndexUrl, `$ApiKey, `$PackageName, `$Version) Add-Content -LiteralPath '$capture' -Value "`$PackageName|`$Version" }
-# Invoke-Promote promotes Version when it is given, and otherwise the release ref without its v.
-function Save-Promote { param(`$PackagesURL, `$Username, `$ViewId, `$ReleaseRef, `$Password, `$PackageName, `$Version) Add-Content -LiteralPath '$capture' -Value "`$PackageName|`$(if ([string]::IsNullOrWhiteSpace(`$Version)) { `$ReleaseRef -replace 'v', '' } else { `$Version })" }
+# Invoke-Promote runs as it is; the promotion request it sends is recorded instead.
+function Save-WebRequest { param(`$Method, `$ContentType, `$Credential, `$URI, `$Body, [switch] `$UseBasicParsing) if (`$URI -like '*/nuget/packagesBatch*') { `$package = (`$Body | ConvertFrom-Json).packages[0]; Add-Content -LiteralPath '$capture' -Value "`$(`$package.id)|`$(`$package.version)" } }
 Set-Alias -Name Invoke-ContractPromotion -Value Save-ContractPromotion -Scope Global
-Set-Alias -Name Invoke-Promote -Value Save-Promote -Scope Global
+Set-Alias -Name Invoke-WebRequest -Value Save-WebRequest -Scope Global
 Set-Location -LiteralPath '$source'
 $(($stepFiles | ForEach-Object { "& { . '$_' }" }) -join "`n")
 "@
@@ -1001,6 +1196,24 @@ $(($stepFiles | ForEach-Object { "& { . '$_' }" }) -join "`n")
             foreach ($package in $packages) {
                 $promoted[$package.Name] | Should -BeExactly (Get-ReleasePackageVersion -Package $package -ReleaseVersion $releaseVersion -SourceRoot $source) -Because "on-release.yml must promote $($package.Name) at its manifest version"
             }
+        }
+    }
+
+    Context 'on-prerelease.yml publishing' {
+        It 'publishes, from every job that holds the feed token, exactly the packages the manifest says it produces' {
+            $text = Get-YamlWithoutCommentLine (Read-Workflow 'on-prerelease.yml')
+            $names = Get-WorkflowEnvValue -Workflow $text
+            $published = foreach ($job in Get-WorkflowJobId -Workflow $text) {
+                $jobText = Get-WorkflowJobText -Workflow $text -Id $job
+                if ($jobText -notmatch 'secrets\.AZURE_ARTIFACTS_') { continue }
+                $variables = @([regex]::Matches($jobText, '\$\{\{ env\.(\w+_PACKAGE_NAME) \}\}') | ForEach-Object { $_.Groups[1].Value } | Select-Object -Unique)
+                $variables | Should -HaveCount 1 -Because "job $job holds the feed token, so it must name through env the one package it publishes"
+                $names.ContainsKey($variables[0]) | Should -BeTrue -Because "env.$($variables[0]) must be set at the top of on-prerelease.yml"
+                $names[$variables[0]]
+            }
+            $expected = @($script:manifest.Packages | Where-Object Producer -ceq 'on-prerelease.yml' | ForEach-Object Name)
+            $expected | Should -HaveCount 9
+            @($published | Sort-Object) | Should -Be @($expected | Sort-Object)
         }
     }
 
@@ -1022,7 +1235,7 @@ $(($stepFiles | ForEach-Object { "& { . '$_' }" }) -join "`n")
         }
 
         It 'attaches release assets only where this group reads them' {
-            $uploaders = foreach ($file in Get-ChildItem -LiteralPath $script:workflowRoot -Filter '*.yml') {
+            $uploaders = foreach ($file in Get-WorkflowFile) {
                 foreach ($job in Get-UploadingJob -Workflow (Read-Workflow $file.Name)) { "$($file.Name)|$job" }
             }
             # on-prerelease.yml is read job by job above; each reusable build attaches in one job,

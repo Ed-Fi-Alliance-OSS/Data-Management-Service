@@ -13,16 +13,18 @@
         runs. Before a human flips it to a full release, which promotes the packages and images,
         this script checks, from the release manifest:
 
-        Release: the GitHub Release is still a pre-release.
-        Builder: the latest run of each builder workflow for the tag concluded success.
-        Image:   the pre-release images dms-pre-X.Y.Z, dms-pre-X.Y, cs-pre-X.Y.Z and cs-pre-X.Y
-                 resolve, and each X.Y digest equals its X.Y.Z digest.
-        Asset:   every release asset the manifest lists is attached to the GitHub Release. An
-                 attached asset the manifest does not list is a warning row, not a failure.
-        Feed:    every package, and each attestation companion the manifest requires, is in the
-                 feed's Local view at its expected version.
-        Hold:    a package whose publication is held under RepositoryVariables fails, because the
-                 flip would fail promoting it; the row says which variables release it.
+        Manifest: when the tag's tree carries a release manifest, it is the one checked with.
+        Release:  the GitHub Release is still a pre-release.
+        Builder:  the latest run of each builder workflow for the tag's commit concluded success.
+        Image:    the pre-release images dms-pre-X.Y.Z, dms-pre-X.Y, cs-pre-X.Y.Z and cs-pre-X.Y
+                  resolve, and each X.Y digest equals its X.Y.Z digest.
+        Asset:    every release asset the manifest lists is attached to the GitHub Release and
+                  uploaded. An attached asset the manifest does not list is a warning row, not a
+                  failure.
+        Feed:     every package, and each attestation companion the manifest requires, is in the
+                  feed's Local view at its expected version. A package whose publication is held
+                  under RepositoryVariables is expected too, as the flip promotes it anyway; its
+                  failed rows name the hold.
 
         The script prints one line per check, opening with PASS or FAIL, appends a markdown
         checklist to GITHUB_STEP_SUMMARY when that is set, and exits 1 when any check failed. It
@@ -31,6 +33,8 @@
         normally main.
     .PARAMETER Tag
         The release tag, for example v8.1.0.
+    .PARAMETER Commit
+        The full SHA of the commit the release tag points at.
     .PARAMETER SourceRoot
         The root of the source tree at the tag.
     .PARAMETER Repository
@@ -41,7 +45,7 @@
         The DMS image repository.
     .PARAMETER RepositoryVariables
         Repository variable names and values. A package whose publication hold lists a variable
-        that is not 'true' here, in any case, is held.
+        that is not 'true' here, in any case, is held, and its failed rows say so.
     .PARAMETER InvokeGitHubApi
         Seam for tests: param($Path) returns the parsed GitHub REST response.
     .PARAMETER InspectImage
@@ -56,6 +60,11 @@ param(
     [Parameter(Mandatory)]
     [string]
     $Tag,
+
+    [Parameter(Mandatory)]
+    [ValidatePattern('^[0-9a-f]{40}$')]
+    [string]
+    $Commit,
 
     [Parameter(Mandatory)]
     [string]
@@ -101,7 +110,7 @@ foreach ($name in 'InvokeGitHubApi', 'InspectImage', 'TestPackageInView', 'GetPa
     if ($PSBoundParameters.ContainsKey($name)) { $seams[$name] = $PSBoundParameters[$name] }
 }
 
-$rows = @(Invoke-ReleaseReadiness -Tag $Tag -SourceRoot $SourceRoot -Repository $Repository `
+$rows = @(Invoke-ReleaseReadiness -Tag $Tag -Commit $Commit -SourceRoot $SourceRoot -Repository $Repository `
         -ServiceIndexUrl $ServiceIndexUrl -DmsImage $DmsImage -RepositoryVariables $RepositoryVariables @seams)
 
 # One line per row, opening with its verdict, so no value from an API ever starts a line of the log.

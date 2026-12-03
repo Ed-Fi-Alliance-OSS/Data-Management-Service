@@ -21,6 +21,7 @@ BeforeAll {
     $script:tag = 'v8.1.0'
     $script:version = '8.1.0'
     $script:repository = 'Ed-Fi-Alliance-OSS/Data-Management-Service'
+    $script:commit = '0123456789abcdef0123456789abcdef01234567'
     $script:bothVariables = @{
         MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED = 'true'
         TEMPLATE_ATTESTATION_SIGNING_ENABLED  = 'true'
@@ -50,14 +51,17 @@ function New-FakeSeams {
         if ($Path -match '^/repos/[^/]+/[^/]+/actions/runs\?(?<query>.*)$') {
             $query = @{}
             foreach ($pair in $Matches.query -split '&') { $k, $v = $pair -split '=', 2; $query[$k] = [uri]::UnescapeDataString($v) }
-            $matching = @($State.Runs | Where-Object { $_.event -eq $query.event -and $_.head_branch -eq $query.branch })
+            $matching = @($State.Runs | Where-Object { $_.event -eq $query.event -and $_.head_branch -eq $query.branch -and (-not $query.head_sha -or $_.head_sha -eq $query.head_sha) })
             $perPage = [int] $query.per_page
             $page = [int] $query.page
             return @{ total_count = $matching.Count; workflow_runs = @($matching | Select-Object -Skip (($page - 1) * $perPage) -First $perPage) }
         }
         if ($Path -match '^/repos/[^/]+/[^/]+/releases/tags/(?<tag>.+)$') {
             if ($State.ReleaseMissing) { throw 'Not Found' }
-            return @{ prerelease = (-not $State.Promoted); assets = @($State.Assets | ForEach-Object { @{ name = $_ } }) }
+            return @{
+                prerelease = (-not $State.Promoted)
+                assets     = @($State.Assets | ForEach-Object { @{ name = $_; state = $(if ($_ -in $State.IncompleteAssets) { 'starter' } else { 'uploaded' }) } })
+            }
         }
         throw "Unexpected GitHub path $Path"
     }.GetNewClosure()
@@ -101,7 +105,7 @@ function New-FakeSeams {
                     $runNumber++
                     @{
                         path = ".github/workflows/$($builder.Workflow)"; event = $builder.Event
-                        head_branch = ($builder.RefFormat -f $script:version); run_number = $runNumber
+                        head_branch = ($builder.RefFormat -f $script:version); head_sha = $script:commit; run_number = $runNumber
                         status = 'completed'; conclusion = 'success'
                     }
                 })
@@ -111,7 +115,7 @@ function New-FakeSeams {
             Versions    = $script:contractVersions
         }
         # The skipped on-prerelease.yml run for the v tag itself is not a builder.
-        $state.Runs += @{ path = '.github/workflows/on-prerelease.yml'; event = 'release'; head_branch = $script:tag; run_number = 99; status = 'completed'; conclusion = 'skipped' }
+        $state.Runs += @{ path = '.github/workflows/on-prerelease.yml'; event = 'release'; head_branch = $script:tag; head_sha = $script:commit; run_number = 99; status = 'completed'; conclusion = 'skipped' }
 
         foreach ($package in $manifest.Packages) {
             if ($package.PublicationHold.Count -gt 0 -and -not $IncludeHeld) { continue }
@@ -132,9 +136,9 @@ function New-FakeSeams {
     }
 
     function Invoke-Readiness {
-        param([hashtable] $State, [hashtable] $Variables = @{}, [string] $DmsImage = 'edfialliance/ed-fi-api')
+        param([hashtable] $State, [hashtable] $Variables = @{}, [string] $DmsImage = 'edfialliance/ed-fi-api', [string] $SourceRoot = $TestDrive)
         $seams = New-FakeSeams -State $State
-        Invoke-ReleaseReadiness -Tag $script:tag -SourceRoot $TestDrive -Repository $script:repository `
+        Invoke-ReleaseReadiness -Tag $script:tag -Commit $script:commit -SourceRoot $SourceRoot -Repository $script:repository `
             -ServiceIndexUrl 'https://feed.example/index.json' -DmsImage $DmsImage -RepositoryVariables $Variables @seams
     }
 
@@ -165,7 +169,7 @@ Describe 'Invoke-ReleaseReadiness with everything present' {
         @($script:rows | Where-Object Category -eq 'Feed').Count | Should -Be ($manifest.Packages.Count + 4)
         $assetCount = @($manifest.Packages | ForEach-Object { $_.Sbom; $_.Provenance } | Where-Object { $_ }).Count + $manifest.ExtraAssets.Count
         @($script:rows | Where-Object Category -eq 'Asset').Count | Should -Be $assetCount
-        @($script:rows | Where-Object Category -eq 'Hold') | Should -BeNullOrEmpty
+        @($script:rows.Category | Select-Object -Unique | Sort-Object) | Should -Be @('Asset', 'Builder', 'Feed', 'Image', 'Release')
     }
 
     It 'checks the attestation companion of each SQL Server template, and of no other package' {
@@ -179,10 +183,10 @@ Describe 'Invoke-ReleaseReadiness with everything present' {
         ($script:rows | Where-Object Item -eq 'EdFi.Api.Minimal.Template.MsSql.5.2.0.Attestation').Expected | Should -Match '^8\.1\.0 '
     }
 
-    It 'looks each builder up by event and ref, never the skipped v-tag prerelease run' {
-        $script:state.GitHubCalls | Should -Contain "/repos/$($script:repository)/actions/runs?event=release&branch=dms-pre-8.1.0&per_page=100&page=1"
-        $script:state.GitHubCalls | Should -Contain "/repos/$($script:repository)/actions/runs?event=push&branch=v8.1.0&per_page=100&page=1"
-        $script:state.GitHubCalls | Should -Not -Contain "/repos/$($script:repository)/actions/runs?event=release&branch=v8.1.0&per_page=100&page=1"
+    It 'looks each builder up by event, ref and the tag''s commit, never the skipped v-tag prerelease run' {
+        $script:state.GitHubCalls | Should -Contain "/repos/$($script:repository)/actions/runs?event=release&branch=dms-pre-8.1.0&head_sha=$($script:commit)&per_page=100&page=1"
+        $script:state.GitHubCalls | Should -Contain "/repos/$($script:repository)/actions/runs?event=push&branch=v8.1.0&head_sha=$($script:commit)&per_page=100&page=1"
+        @($script:state.GitHubCalls | Where-Object { $_ -like '*event=release&branch=v8.1.0&*' }) | Should -BeNullOrEmpty
     }
 
     It 'expects each package at the version the release source declares' {
@@ -220,26 +224,37 @@ Describe 'Builder rows' {
 
     It 'judges the latest run: a rerun that succeeded passes and a later failure fails' {
         $state = Get-FakeReleaseState -IncludeHeld
-        $state.Runs += @{ path = '.github/workflows/on-dms-merge-or-tag.yml'; event = 'push'; head_branch = 'v8.1.0'; run_number = 0; status = 'completed'; conclusion = 'failure' }
+        $state.Runs += @{ path = '.github/workflows/on-dms-merge-or-tag.yml'; event = 'push'; head_branch = 'v8.1.0'; head_sha = $script:commit; run_number = 0; status = 'completed'; conclusion = 'failure' }
         Get-Failed (Invoke-Readiness -State $state -Variables $script:bothVariables) | Should -BeNullOrEmpty
 
-        $state.Runs += @{ path = '.github/workflows/on-dms-merge-or-tag.yml'; event = 'push'; head_branch = 'v8.1.0'; run_number = 500; status = 'completed'; conclusion = 'failure' }
+        $state.Runs += @{ path = '.github/workflows/on-dms-merge-or-tag.yml'; event = 'push'; head_branch = 'v8.1.0'; head_sha = $script:commit; run_number = 500; status = 'completed'; conclusion = 'failure' }
         (Get-Failed (Invoke-Readiness -State $state -Variables $script:bothVariables)).Count | Should -Be 1
+    }
+
+    It 'judges only runs of the tag''s commit, so a run of another commit never stands in for it' {
+        $state = Get-FakeReleaseState -IncludeHeld
+        $run = $state.Runs | Where-Object { $_.path -like '*on-dms-merge-or-tag.yml' }
+        $run.conclusion = 'failure'
+        $state.Runs += @{ path = '.github/workflows/on-dms-merge-or-tag.yml'; event = 'push'; head_branch = 'v8.1.0'; head_sha = 'f' * 40; run_number = 500; status = 'completed'; conclusion = 'success' }
+        $failed = Get-Failed (Invoke-Readiness -State $state -Variables $script:bothVariables)
+        $failed.Count | Should -Be 1
+        $failed[0].Item | Should -Match 'on-dms-merge-or-tag\.yml'
+        $failed[0].Expected | Should -Match $script:commit.Substring(0, 12)
     }
 
     It 'finds a run on a later page of the run list' {
         $state = Get-FakeReleaseState -IncludeHeld
         # 100 runs of other workflows on the same ref push the run being looked for onto page 2.
-        $filler = 1..100 | ForEach-Object { @{ path = '.github/workflows/other.yml'; event = 'push'; head_branch = 'v8.1.0'; run_number = 1000 + $_; status = 'completed'; conclusion = 'success' } }
+        $filler = 1..100 | ForEach-Object { @{ path = '.github/workflows/other.yml'; event = 'push'; head_branch = 'v8.1.0'; head_sha = $script:commit; run_number = 1000 + $_; status = 'completed'; conclusion = 'success' } }
         $state.Runs = @($filler) + @($state.Runs)
         Get-Failed (Invoke-Readiness -State $state -Variables $script:bothVariables) | Should -BeNullOrEmpty
     }
 
     It 'still requires a held template builder to succeed' {
-        $state = Get-FakeReleaseState
+        $state = Get-FakeReleaseState -IncludeHeld
         $run = $state.Runs | Where-Object { $_.path -like '*EdFi.Api.Minimal.Template.MsSql.yml' }
         $run.conclusion = 'failure'
-        $failed = @(Get-Failed (Invoke-Readiness -State $state) | Where-Object Category -ne 'Hold')
+        $failed = @(Get-Failed (Invoke-Readiness -State $state))
         $failed.Count | Should -Be 1
         $failed[0].Category | Should -Be 'Builder'
     }
@@ -287,6 +302,15 @@ Describe 'Asset rows' {
         $failed.Count | Should -Be 1
         $failed[0].Category | Should -Be 'Asset'
         $failed[0].Item | Should -Be 'edfiApi.intoto.jsonl'
+    }
+
+    It 'fails an attached asset whose upload never completed, and only that row' {
+        $state = Get-FakeReleaseState -IncludeHeld
+        $state.IncompleteAssets = @('edfiApiConfig.intoto.jsonl')
+        $failed = Get-Failed (Invoke-Readiness -State $state -Variables $script:bothVariables)
+        $failed.Count | Should -Be 1
+        $failed[0].Item | Should -Be 'edfiApiConfig.intoto.jsonl'
+        $failed[0].Actual | Should -Match 'starter'
     }
 
     It 'fails the extra asset host-assembly-manifest.md when it is missing' {
@@ -365,7 +389,7 @@ Describe 'Feed rows' {
         $seams = New-FakeSeams -State $state
         $seams.Remove('TestPackageInView')
         Mock -ModuleName release-readiness Test-PackageInView { $true }
-        $rows = @(Invoke-ReleaseReadiness -Tag $script:tag -SourceRoot $TestDrive -Repository $script:repository `
+        $rows = @(Invoke-ReleaseReadiness -Tag $script:tag -Commit $script:commit -SourceRoot $TestDrive -Repository $script:repository `
                 -ServiceIndexUrl 'https://feed.example/index.json' -RepositoryVariables $script:bothVariables @seams)
         Get-Failed $rows | Should -BeNullOrEmpty
         Should -Invoke -ModuleName release-readiness Test-PackageInView -ParameterFilter {
@@ -379,73 +403,89 @@ Describe 'Held packages' {
         $script:heldNames = @((Get-ReleaseManifest).Packages | Where-Object { $_.PublicationHold.Count -gt 0 } | ForEach-Object Name)
     }
 
-    # The flip promotes every package, held or not, and promoting a held template fails because it
-    # was never published, so a hold makes the release not ready.
-    It 'fails only the Hold row of each held template when the variables are <Name>' -ForEach @(
+    # The flip promotes every package whether or not its hold is still on, so a held package is
+    # checked like any other: it is ready only if it was published.
+    It 'fails the feed and asset rows of each unpublished held template, naming the hold, when the variables are <Name>' -ForEach @(
         @{ Name = 'absent'; Variables = @{} }
         @{ Name = 'false'; Variables = @{ MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED = 'false'; TEMPLATE_ATTESTATION_SIGNING_ENABLED = 'false' } }
         @{ Name = 'only one true'; Variables = @{ MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED = 'true' } }
     ) {
-        $state = Get-FakeReleaseState
-        $rows = @(Invoke-Readiness -State $state -Variables $Variables)
-        $failed = Get-Failed $rows
+        $failed = Get-Failed (Invoke-Readiness -State (Get-FakeReleaseState) -Variables $Variables)
         $script:heldNames.Count | Should -Be 4
-        @($failed.Category | Select-Object -Unique) | Should -Be @('Hold')
-        @($failed | ForEach-Object Item | Sort-Object) | Should -Be @($script:heldNames | Sort-Object)
-        foreach ($name in $script:heldNames) {
-            @($rows | Where-Object { $_.Category -eq 'Feed' -and $_.Item -like "$name*" }) | Should -BeNullOrEmpty
+        @($failed.Category | Select-Object -Unique | Sort-Object) | Should -Be @('Asset', 'Feed')
+        @($failed | Where-Object Category -eq 'Feed' | ForEach-Object Item | Sort-Object) |
+            Should -Be @($script:heldNames | ForEach-Object { $_; "$_.Attestation" } | Sort-Object)
+        @($failed | Where-Object Category -eq 'Asset').Count | Should -Be (4 * 2)
+        foreach ($row in $failed) {
+            $row.Actual | Should -Match "held until MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED and TEMPLATE_ATTESTATION_SIGNING_ENABLED are 'true'"
         }
-        @($rows | Where-Object Category -eq 'Asset').Count | Should -Be (35 - 4 * 2)
     }
 
-    It 'reads the variables as GitHub expressions compare them, without regard to case: <Value>' -ForEach @(
+    It 'passes a held template that was published before the hold was put back' {
+        Get-Failed (Invoke-Readiness -State (Get-FakeReleaseState -IncludeHeld) -Variables @{}) | Should -BeNullOrEmpty
+    }
+
+    It 'names no hold once the variables are <Value>, as GitHub expressions compare them without regard to case' -ForEach @(
         @{ Value = 'True' }
         @{ Value = 'TRUE' }
     ) {
         $variables = @{ MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED = $Value; TEMPLATE_ATTESTATION_SIGNING_ENABLED = 'true' }
-        $rows = @(Invoke-Readiness -State (Get-FakeReleaseState -IncludeHeld) -Variables $variables)
-        Get-Failed $rows | Should -BeNullOrEmpty
-        @($rows | Where-Object Category -eq 'Hold') | Should -BeNullOrEmpty
-        @($rows | Where-Object { $_.Category -eq 'Feed' -and $_.Item -eq 'EdFi.Api.Minimal.Template.MsSql.5.2.0' }) | Should -HaveCount 1
-    }
-
-    It 'says in each Hold row which variables hold it and that the flip would fail' {
-        $rows = @(Invoke-Readiness -State (Get-FakeReleaseState) -Variables @{})
-        $hold = @($rows | Where-Object Category -eq 'Hold')
-        $hold.Count | Should -Be 4
-        (($hold | ForEach-Object Item) | Sort-Object) | Should -Be ($script:heldNames | Sort-Object)
-        foreach ($row in $hold) {
-            $row.Passed | Should -BeFalse
-            $row.Expected | Should -Match 'MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED'
-            $row.Expected | Should -Match 'TEMPLATE_ATTESTATION_SIGNING_ENABLED'
-            $row.Actual | Should -Match 'held'
-            $row.Actual | Should -Match 'flip'
-        }
-    }
-
-    It 'accepts a held package asset that is present on the release without a warning' {
-        $state = Get-FakeReleaseState
-        $state.Assets.Add('EdFi.Api.Minimal.Template.MsSql.5.2.0-SBOM.zip')
-        $rows = @(Invoke-Readiness -State $state -Variables @{})
-        @((Get-Failed $rows).Category | Select-Object -Unique) | Should -Be @('Hold')
-        @($rows | Where-Object { $_.Actual -match 'warning' }) | Should -BeNullOrEmpty
+        $failed = Get-Failed (Invoke-Readiness -State (Get-FakeReleaseState) -Variables $variables)
+        $failed | Should -Not -BeNullOrEmpty
+        @($failed | Where-Object { $_.Actual -match 'held' }) | Should -BeNullOrEmpty
     }
 
     It 'fails only the feed row of a template missing once both variables are true' {
         $state = Get-FakeReleaseState -IncludeHeld
         $state.Feed.Remove('EdFi.Api.Populated.Template.MsSql.6.1.0|8.1.0') | Out-Null
-        $rows = @(Invoke-Readiness -State $state -Variables $script:bothVariables)
-        $failed = Get-Failed $rows
+        $failed = Get-Failed (Invoke-Readiness -State $state -Variables $script:bothVariables)
         $failed.Count | Should -Be 1
         $failed[0].Category | Should -Be 'Feed'
         $failed[0].Item | Should -Be 'EdFi.Api.Populated.Template.MsSql.6.1.0'
-        @($rows | Where-Object Category -eq 'Hold') | Should -BeNullOrEmpty
+        $failed[0].Actual | Should -BeExactly 'missing'
     }
 
     It 'expects the held assets once both variables are true' {
         $state = Get-FakeReleaseState -IncludeHeld
         $state.Assets.Remove('minimal.template.mssql.intoto.jsonl') | Out-Null
         (Get-Failed (Invoke-Readiness -State $state -Variables $script:bothVariables)).Item | Should -Be 'minimal.template.mssql.intoto.jsonl'
+    }
+}
+
+# The manifest this run checks with is main's, while the builders ran, and the flip runs, the tag's
+# workflows. A tag that carries a different manifest describes a different release.
+Describe 'Manifest row' {
+    BeforeAll {
+        $script:manifestSource = Join-Path $script:repoRoot 'eng/ci/release-manifest.psm1'
+        function New-TagSource {
+            [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Writes only the disposable Pester TestDrive fixture.')]
+            param([string] $Name, [string] $Text)
+            $root = Join-Path $TestDrive $Name
+            New-Item -ItemType Directory -Force -Path (Join-Path $root 'eng/ci') | Out-Null
+            Set-Content -LiteralPath (Join-Path $root 'eng/ci/release-manifest.psm1') -Value $Text -NoNewline
+            $root
+        }
+    }
+
+    It 'adds no manifest row for a tag that carries no manifest' {
+        @(Invoke-Readiness -State (Get-FakeReleaseState -IncludeHeld) -Variables $script:bothVariables |
+                Where-Object Category -eq 'Manifest') | Should -BeNullOrEmpty
+    }
+
+    It 'passes a tag that carries the same manifest, whatever its line endings' {
+        $text = (Get-Content -LiteralPath $script:manifestSource -Raw) -replace "`r?`n", "`r`n"
+        $rows = @(Invoke-Readiness -State (Get-FakeReleaseState -IncludeHeld) -Variables $script:bothVariables -SourceRoot (New-TagSource 'same' $text))
+        Get-Failed $rows | Should -BeNullOrEmpty
+        @($rows | Where-Object Category -eq 'Manifest') | Should -HaveCount 1
+    }
+
+    It 'fails a tag that carries a different manifest, and says to run the check from the tag' {
+        $text = (Get-Content -LiteralPath $script:manifestSource -Raw).Replace("'EdFi.Api.Plugins', 'EdFi.Api.CustomValidation'", "'EdFi.Api.CustomValidation'")
+        $text | Should -Not -BeExactly (Get-Content -LiteralPath $script:manifestSource -Raw)
+        $failed = Get-Failed (Invoke-Readiness -State (Get-FakeReleaseState -IncludeHeld) -Variables $script:bothVariables -SourceRoot (New-TagSource 'different' $text))
+        $failed.Count | Should -Be 1
+        $failed[0].Category | Should -Be 'Manifest'
+        $failed[0].Actual | Should -Match 'from the tag'
     }
 }
 
@@ -504,6 +544,41 @@ Describe 'The default seams' {
             Invoke-GitHubApiGet -Path '/repos/o/r/releases/tags/v1.0.0' | Out-Null
             Should -Invoke -ModuleName release-readiness Invoke-RestMethod -Times 1 -Exactly -ParameterFilter {
                 -not $Headers.ContainsKey('Authorization')
+            }
+        }
+
+        It 'gives up on a request after a minute, so a stalled API becomes a failed row' {
+            Invoke-GitHubApiGet -Path '/repos/o/r/releases/tags/v1.0.0' | Out-Null
+            Should -Invoke -ModuleName release-readiness Invoke-RestMethod -Times 1 -Exactly -ParameterFilter { $TimeoutSec -eq 60 }
+        }
+    }
+
+    Context 'the expected package versions' {
+        # A release source whose contracts each declare a version the real repository does not,
+        # so versions read from anywhere but SourceRoot give themselves away.
+        It 'reads each declared version from SourceRoot when no seam is given' {
+            $source = Join-Path $TestDrive 'version-source'
+            $files = @{
+                'src/plugins/Directory.Build.props' = '<Project><PropertyGroup><VersionPrefix>1.1.0</VersionPrefix></PropertyGroup></Project>'
+                'src/dms/core/EdFi.DataManagementService.CustomValidation/EdFi.DataManagementService.CustomValidation.csproj' = '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><VersionPrefix>1.2.0</VersionPrefix></PropertyGroup></Project>'
+                'src/dms/core/EdFi.DataManagementService.Identity/EdFi.DataManagementService.Identity.csproj' = '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><VersionPrefix>1.3.0</VersionPrefix></PropertyGroup></Project>'
+                'src/config/contracts/EdFi.DmsConfigurationService.Secrets/EdFi.DmsConfigurationService.Secrets.csproj' = '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><Version>1.4.0</Version></PropertyGroup></Project>'
+                'src/config/clis/EdFi.DmsConfigurationService.SecurityMetadataTools/EdFi.DmsConfigurationService.SecurityMetadataTools.csproj' = '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><SecurityMetadataToolsPatchVersion>2</SecurityMetadataToolsPatchVersion></PropertyGroup></Project>'
+            }
+            foreach ($relative in $files.Keys) {
+                $path = Join-Path $source $relative
+                New-Item -ItemType Directory -Force -Path (Split-Path -Parent $path) | Out-Null
+                Set-Content -LiteralPath $path -Value $files[$relative]
+            }
+            $seams = New-FakeSeams -State (Get-FakeReleaseState -IncludeHeld)
+            $seams.Remove('GetPackageVersion')
+
+            $rows = @(Invoke-ReleaseReadiness -Tag $script:tag -Commit $script:commit -SourceRoot $source -Repository $script:repository `
+                    -ServiceIndexUrl 'https://feed.example/index.json' -RepositoryVariables $script:bothVariables @seams)
+
+            Get-Failed $rows | Should -BeNullOrEmpty
+            foreach ($name in $script:contractVersions.Keys) {
+                ($rows | Where-Object { $_.Category -eq 'Feed' -and $_.Item -eq $name }).Expected | Should -BeLike "$($script:contractVersions[$name]) *"
             }
         }
     }
@@ -590,7 +665,7 @@ Describe 'Test-ReleaseReadiness.ps1' {
 `$state.Feed = [System.Collections.Generic.List[string]]@(`$state.Feed)
 `$variables = Get-Content -LiteralPath '$stateFile.vars' -Raw | ConvertFrom-Json -AsHashtable
 `$seams = New-FakeSeams -State `$state
-& '$($script:scriptPath)' -Tag '$Tag' -SourceRoot '$TestDrive' -RepositoryVariables `$variables @seams
+& '$($script:scriptPath)' -Tag '$Tag' -Commit '$($script:commit)' -SourceRoot '$TestDrive' -RepositoryVariables `$variables @seams
 exit `$LASTEXITCODE
 "@
             # The runner's own summary path is restored, so a later test file in the same run still has it.
@@ -603,16 +678,6 @@ exit `$LASTEXITCODE
             finally { $env:GITHUB_STEP_SUMMARY = $savedSummary }
             return @{ ExitCode = $exitCode; Output = $output }
         }
-    }
-
-    It 'leaves the caller''s GITHUB_STEP_SUMMARY as it found it' {
-        $saved = $env:GITHUB_STEP_SUMMARY
-        try {
-            $env:GITHUB_STEP_SUMMARY = Join-Path $TestDrive 'runner-summary.md'
-            Invoke-ScriptInChild -State (Get-FakeReleaseState -IncludeHeld) -SummaryPath (Join-Path $TestDrive 'summary-restore.md') | Out-Null
-            $env:GITHUB_STEP_SUMMARY | Should -BeExactly (Join-Path $TestDrive 'runner-summary.md')
-        }
-        finally { $env:GITHUB_STEP_SUMMARY = $saved }
     }
 
     It 'prints each row on one line that opens with its verdict, so no value can start a workflow command' {
@@ -726,6 +791,10 @@ jobs:
         $script:code | Should -Not -Match '(?m)^[ ]+permissions:'
     }
 
+    It 'stops a stalled check after 15 minutes rather than the six-hour default' {
+        Get-WorkflowJobText -Workflow $script:code -Id $script:jobId | Should -Match '(?m)^    timeout-minutes: 15$'
+    }
+
     It 'binds no environment' {
         $script:code | Should -Not -Match '(?m)^[ ]*environment:'
     }
@@ -779,9 +848,11 @@ jobs:
         $step | Should -Match '(?m)^          MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED: \$\{\{ vars\.MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED \}\}$'
         $step | Should -Match '(?m)^          TEMPLATE_ATTESTATION_SIGNING_ENABLED: \$\{\{ vars\.TEMPLATE_ATTESTATION_SIGNING_ENABLED \}\}$'
         $step | Should -Match '(?m)^          REPOSITORY: \$\{\{ github\.repository \}\}$'
+        $step | Should -Match '(?m)^          RELEASE_COMMIT: \$\{\{ steps\.release-source\.outputs\.commit \}\}$'
         $run = Get-WorkflowStepRun -Step $step
         $run | Should -Match '(?m)^\./eng/ci/Test-ReleaseReadiness\.ps1 @parameters$'
         $run | Should -Match '(?m)^\s+Tag\s+= \$env:RELEASE_TAG$'
+        $run | Should -Match '(?m)^\s+Commit\s+= \$env:RELEASE_COMMIT$'
         $run | Should -Match "(?m)^\s+SourceRoot\s+= 'release-source'$"
         $run | Should -Match '(?m)^\s+Repository\s+= \$env:REPOSITORY$'
         $run | Should -Match '(?m)^\s+MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED\s+= \$env:MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED$'

@@ -26,6 +26,8 @@ jobs:
   verify:
     name: Verify release readiness
     runs-on: ubuntu-latest
+    # A normal run takes minutes; a stalled registry or feed fails it here rather than in six hours.
+    timeout-minutes: 15
     steps:
       # The tooling comes from the ref this run was dispatched on. Only a run from main announces
       # readiness; a run from another branch checks with that branch's tooling and stays quiet.
@@ -77,6 +79,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ inputs.tag }}
+          RELEASE_COMMIT: ${{ steps.release-source.outputs.commit }}
           REPOSITORY: ${{ github.repository }}
           DMS_IMAGE: ${{ vars.IMAGE_NAME }}
           ARTIFACTS_FEED_URL: ${{ vars.AZURE_ARTIFACTS_FEED_URL }}
@@ -86,6 +89,7 @@ jobs:
           # A hold is released only by the variables the manifest names, so they are passed as read.
           $parameters = @{
             Tag                 = $env:RELEASE_TAG
+            Commit              = $env:RELEASE_COMMIT
             SourceRoot          = 'release-source'
             Repository          = $env:REPOSITORY
             RepositoryVariables = @{
@@ -93,8 +97,9 @@ jobs:
               TEMPLATE_ATTESTATION_SIGNING_ENABLED  = $env:TEMPLATE_ATTESTATION_SIGNING_ENABLED
             }
           }
-          # Without a variable, the script checks its own default image or feed. The feed variable
-          # is the one the package builders publish to and on-release.yml promotes from.
+          # Without a variable, the script checks its own default image or feed. The reusable
+          # package builds publish to the feed variable and on-prerelease.yml to the script's
+          # default URL, so the two must name the same feed.
           if (-not [string]::IsNullOrWhiteSpace($env:DMS_IMAGE)) {
             $parameters.DmsImage = $env:DMS_IMAGE
           }

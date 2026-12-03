@@ -16,14 +16,13 @@
 # and never throws for a failed external call: a call that throws becomes a failed row carrying
 # the message, so one unreachable system does not hide the other results.
 #
-# Row categories are Release, Builder, Image, Asset, Feed and Hold. A Hold row fails: it names a
-# package whose publication is held and the repository variables that release it. The flip
-# promotes every package, held or not, and promoting one that was never published fails, so a
-# held package makes the release not ready. Its feed and asset rows are left out, because the
-# Hold row already says why they are absent.
+# Row categories are Manifest, Release, Builder, Image, Asset and Feed. A package whose publication
+# is held is checked like any other, because the flip promotes it whether or not the hold is still
+# on: it is ready only if it was published. A failed row of a held package names the hold.
 #
 # The release facts, such as the version each contract package declares, come from the source
-# tree of the tag being checked, never from the checkout this code runs in.
+# tree of the tag being checked, never from the checkout this code runs in. The manifest is this
+# checkout's, so a tag that carries a different one fails the Manifest row.
 
 $ErrorActionPreference = 'Stop'
 
@@ -40,6 +39,9 @@ $script:DefaultServiceIndexUrl = 'https://pkgs.dev.azure.com/ed-fi-alliance/Ed-F
 
 $script:RunsPerPage = 100
 $script:MaxRunPages = 10
+
+# A GitHub request that has not answered by then fails its row instead of holding the run.
+$script:RequestTimeoutSeconds = 60
 
 function ConvertTo-PlainText {
     # A value that came from an API, a registry or an exception: control characters, including
@@ -102,7 +104,7 @@ function Invoke-GitHubApiGet {
         $headers.Authorization = "Bearer $env:GITHUB_TOKEN"
     }
 
-    return Invoke-RestMethod -Uri "https://api.github.com$Path" -Headers $headers -Method Get
+    return Invoke-RestMethod -Uri "https://api.github.com$Path" -Headers $headers -Method Get -TimeoutSec $script:RequestTimeoutSeconds
 }
 
 function Get-ImageIndexDigest {
@@ -175,10 +177,15 @@ function Test-ReleaseBuilder {
     .SYNOPSIS
         Returns one row per builder workflow: whether its latest run for the release succeeded.
     .DESCRIPTION
-        Runs are listed by event and ref and matched to the builder by workflow file. The latest
-        run is judged, by run number, because a rerun is a new attempt of the same run and its
-        conclusion is that of the latest attempt, while a new push is a new run. A run that has
-        not completed, or did not conclude success, fails the row.
+        Runs are listed by event, ref and commit and matched to the builder by workflow file. The
+        latest run is judged, by run number, because a rerun is a new attempt of the same run and
+        its conclusion is that of the latest attempt, while a new push is a new run. A run that has
+        not completed, or did not conclude success, fails the row. Only the event the manifest
+        names is listed, so a builder recovered by a manual dispatch rather than a rerun keeps its
+        failed run as the latest and fails here.
+    .PARAMETER Commit
+        The full SHA of the commit the release tag points at. A run of any other commit is not a
+        run of this release.
     .PARAMETER InvokeGitHubApi
         Returns the parsed response for a GitHub REST path, or throws.
     #>
@@ -187,6 +194,7 @@ function Test-ReleaseBuilder {
     param(
         [Parameter(Mandatory)] [object[]] $Builder,
         [Parameter(Mandatory)] [string] $ReleaseVersion,
+        [Parameter(Mandatory)] [string] $Commit,
         [Parameter(Mandatory)] [string] $Repository,
         [Parameter(Mandatory)] [scriptblock] $InvokeGitHubApi
     )
@@ -194,15 +202,15 @@ function Test-ReleaseBuilder {
     foreach ($builder in $Builder) {
         $ref = $builder.RefFormat -f $ReleaseVersion
         $item = "$($builder.Workflow) ($($builder.Event) $ref)"
-        $expected = 'latest run completed with success'
+        $expected = "latest run on $($Commit.Substring(0, 12)) completed with success"
         try {
             $path = ".github/workflows/$($builder.Workflow)"
             $latest = $null
             for ($page = 1; $page -le $script:MaxRunPages; $page++) {
-                $query = "event=$($builder.Event)&branch=$([uri]::EscapeDataString($ref))&per_page=$($script:RunsPerPage)&page=$page"
+                $query = "event=$($builder.Event)&branch=$([uri]::EscapeDataString($ref))&head_sha=$Commit&per_page=$($script:RunsPerPage)&page=$page"
                 $response = & $InvokeGitHubApi "/repos/$Repository/actions/runs?$query"
                 $runs = @($response.workflow_runs)
-                foreach ($run in @($runs | Where-Object { $_.path -ceq $path })) {
+                foreach ($run in @($runs | Where-Object { $_.path -ceq $path -and $_.head_sha -ceq $Commit })) {
                     if ($null -eq $latest -or [int] $run.run_number -gt [int] $latest.run_number) {
                         $latest = $run
                     }
@@ -287,7 +295,9 @@ function Test-ReleaseAsset {
         warning row for each attached asset that is not expected.
     .DESCRIPTION
         The Release row fails when the release cannot be read, and when it is already a full
-        release: a promoted release has nothing left to promote, so it is never ready.
+        release: a promoted release has nothing left to promote, so it is never ready. An asset
+        counts as attached only once its upload completed; one GitHub still holds in another
+        state, as a failed upload can leave it, fails its row.
     .PARAMETER ExpectedAsset
         The asset names the release must carry.
     .PARAMETER InvokeGitHubApi
@@ -307,6 +317,8 @@ function Test-ReleaseAsset {
     try {
         $release = & $InvokeGitHubApi "/repos/$Repository/releases/tags/$([uri]::EscapeDataString($Tag))"
         $attached = @($release.assets | ForEach-Object { [string] $_.name })
+        $state = @{}
+        foreach ($asset in @($release.assets)) { $state[[string] $asset.name] = [string] $asset.state }
     }
     catch {
         New-ReadinessRow -Category Release -Item $item -Expected $expected -Actual "could not be read: $($_.Exception.Message)" -Passed $false
@@ -317,8 +329,8 @@ function Test-ReleaseAsset {
     New-ReadinessRow -Category Release -Item $item -Expected $expected -Actual $(if ($isPrerelease) { 'a pre-release' } else { 'already a full release' }) -Passed $isPrerelease
 
     foreach ($name in $ExpectedAsset) {
-        $present = $name -cin $attached
-        New-ReadinessRow -Category Asset -Item $name -Expected 'attached' -Actual $(if ($present) { 'attached' } else { 'missing' }) -Passed $present
+        $actual = if ($name -cnotin $attached) { 'missing' } elseif ($state[$name] -ceq 'uploaded') { 'attached' } else { "attached in state $($state[$name]), not uploaded" }
+        New-ReadinessRow -Category Asset -Item $name -Expected 'attached' -Actual $actual -Passed ($actual -ceq 'attached')
     }
 
     foreach ($name in $attached | Where-Object { $_ -cnotin $ExpectedAsset }) {
@@ -363,16 +375,21 @@ function Invoke-ReleaseReadiness {
         requires an attestation companion is expected on the feed together with its .Attestation
         companion package at the same version, because its promotion refuses to run without it.
 
-        A package whose publication is held under RepositoryVariables gets one failing Hold row in
-        place of its feed and asset rows: the flip promotes it anyway, and that promotion fails
-        because it was never published. A builder is always expected to succeed, held or not. An
-        asset of a held package that is attached anyway is accepted without a warning.
+        A package whose publication is held under RepositoryVariables is expected like any other,
+        because the flip promotes it whether or not the hold is still on. Its failed feed and asset
+        rows name the variables that hold it, which is why it was likely never published.
+
+        When the tag's source tree carries eng/ci/release-manifest.psm1, a Manifest row compares it
+        with the one this module reads: a tag with a different manifest builds and promotes a
+        different release than the one checked here. A tag with none gets no Manifest row.
     .PARAMETER Tag
         The release tag, for example v8.1.0.
+    .PARAMETER Commit
+        The full SHA of the commit the release tag points at.
     .PARAMETER SourceRoot
         The root of the tag's source tree, where each package's declared version is read.
     .PARAMETER RepositoryVariables
-        Repository variable names and values, used to decide which packages are held.
+        Repository variable names and values, used to name the hold of a package that is missing.
     .PARAMETER InvokeGitHubApi
         Seam: param($Path) returns the parsed GitHub REST response. Default: Invoke-GitHubApiGet.
     .PARAMETER InspectImage
@@ -388,6 +405,7 @@ function Invoke-ReleaseReadiness {
     [OutputType([pscustomobject[]])]
     param(
         [Parameter(Mandatory)] [string] $Tag,
+        [Parameter(Mandatory)] [string] $Commit,
         [Parameter(Mandatory)] [string] $SourceRoot,
         [string] $Repository = 'Ed-Fi-Alliance-OSS/Data-Management-Service',
         [string] $ServiceIndexUrl = $script:DefaultServiceIndexUrl,
@@ -425,19 +443,24 @@ function Invoke-ReleaseReadiness {
     }
 
     $manifest = Get-ReleaseManifest -DmsImageRepository $DmsImage
-    $held = @(Get-HeldPackage -Package $manifest.Packages -RepositoryVariables $RepositoryVariables)
-    $expectedPackages = @($manifest.Packages | Where-Object { $_.Name -cnotin $held.Name })
+    Test-ReleaseManifestSource -SourceRoot $SourceRoot
 
-    Test-ReleaseBuilder -Builder $manifest.Builders -ReleaseVersion $releaseVersion -Repository $Repository -InvokeGitHubApi $InvokeGitHubApi
+    Test-ReleaseBuilder -Builder $manifest.Builders -ReleaseVersion $releaseVersion -Commit $Commit -Repository $Repository -InvokeGitHubApi $InvokeGitHubApi
     Test-ReleaseImage -Image $manifest.Images -ReleaseVersion $releaseVersion -InspectImage $InspectImage
 
-    $expectedAssets = @(@($expectedPackages | ForEach-Object { $_.Sbom; $_.Provenance } | Where-Object { $_ }) + @($manifest.ExtraAssets))
-    $assetRows = @(Test-ReleaseAsset -Tag $Tag -Repository $Repository -ExpectedAsset $expectedAssets -InvokeGitHubApi $InvokeGitHubApi)
-    # An asset a held package brought along anyway is not unexpected.
-    $heldAssets = @($held | ForEach-Object { $_.Sbom; $_.Provenance } | Where-Object { $_ })
-    $assetRows | Where-Object { -not ($_.Passed -and $_.Item -cin $heldAssets -and $_.Expected -ceq 'not in the manifest') }
+    # A failed row of a held package says why it is likely absent.
+    $holdNote = @{}
+    foreach ($package in @(Get-HeldPackage -Package $manifest.Packages -RepositoryVariables $RepositoryVariables)) {
+        $note = "publication held until $($package.PublicationHold -join ' and ') are 'true'"
+        foreach ($item in $package.Name, "$($package.Name).Attestation", $package.Sbom, $package.Provenance) {
+            if ($item) { $holdNote[$item] = $note }
+        }
+    }
 
-    $versioned = foreach ($package in $expectedPackages) {
+    $expectedAssets = @(@($manifest.Packages | ForEach-Object { $_.Sbom; $_.Provenance } | Where-Object { $_ }) + @($manifest.ExtraAssets))
+    $assetRows = @(Test-ReleaseAsset -Tag $Tag -Repository $Repository -ExpectedAsset $expectedAssets -InvokeGitHubApi $InvokeGitHubApi)
+
+    $versioned = foreach ($package in $manifest.Packages) {
         try {
             $version = [string] (& $GetPackageVersion $package $releaseVersion)
             [pscustomobject]@{ Name = $package.Name; Version = $version; Error = $null }
@@ -449,14 +472,54 @@ function Invoke-ReleaseReadiness {
             [pscustomobject]@{ Name = $package.Name; Version = $null; Error = $_.Exception.Message }
         }
     }
-    Test-ReleaseFeed -Package @($versioned | Where-Object { $null -eq $_.Error }) -TestPackageInView $TestPackageInView
-    foreach ($failure in @($versioned | Where-Object { $null -ne $_.Error })) {
-        New-ReadinessRow -Category Feed -Item $failure.Name -Expected 'expected version can be derived' -Actual "could not be derived: $($failure.Error)" -Passed $false
+    $feedRows = @(
+        Test-ReleaseFeed -Package @($versioned | Where-Object { $null -eq $_.Error }) -TestPackageInView $TestPackageInView
+        foreach ($failure in @($versioned | Where-Object { $null -ne $_.Error })) {
+            New-ReadinessRow -Category Feed -Item $failure.Name -Expected 'expected version can be derived' -Actual "could not be derived: $($failure.Error)" -Passed $false
+        }
+    )
+
+    foreach ($row in @($assetRows) + @($feedRows)) {
+        if (-not $row.Passed -and $row.Category -cin 'Asset', 'Feed' -and $holdNote.ContainsKey($row.Item)) {
+            $row.Actual = "$($row.Actual); $($holdNote[$row.Item])"
+        }
+        $row
+    }
+}
+
+function Test-ReleaseManifestSource {
+    <#
+    .SYNOPSIS
+        Returns a Manifest row when the tag's source tree carries a release manifest: whether it is
+        the one this module reads.
+    .DESCRIPTION
+        The builders ran, and the flip runs, the tag's own workflows, while this module reads the
+        manifest of the checkout it runs from. A tag whose manifest differs builds and promotes a
+        different release than the one checked here, so the row fails and says to run the check
+        from the tag. The files are compared as text, with line endings ignored. A tag whose tree
+        has no manifest, from before it existed, gets no row.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)] [string] $SourceRoot
+    )
+
+    $tagManifest = Join-Path $SourceRoot 'eng/ci/release-manifest.psm1'
+    if (-not (Test-Path -LiteralPath $tagManifest -PathType Leaf)) {
+        return
     }
 
-    foreach ($package in $held) {
-        $variables = $package.PublicationHold -join ', '
-        New-ReadinessRow -Category Hold -Item $package.Name -Expected "published: $variables all 'true'" -Actual 'held: never published, and the flip would fail promoting it' -Passed $false
+    $item = 'eng/ci/release-manifest.psm1'
+    $expected = "the tag's, so the release checked is the one the flip promotes"
+    try {
+        $read = { param($Path) (Get-Content -LiteralPath $Path -Raw) -replace "`r`n", "`n" }
+        $same = (& $read $tagManifest) -ceq (& $read (Join-Path $PSScriptRoot 'release-manifest.psm1'))
+        $actual = if ($same) { "the tag's" } else { "differs from the tag's: run this check from the tag" }
+        New-ReadinessRow -Category Manifest -Item $item -Expected $expected -Actual $actual -Passed $same
+    }
+    catch {
+        New-ReadinessRow -Category Manifest -Item $item -Expected $expected -Actual "could not be read: $($_.Exception.Message)" -Passed $false
     }
 }
 
@@ -490,4 +553,4 @@ function ConvertTo-ReadinessChecklist {
     return ($lines -join "`n") + "`n"
 }
 
-Export-ModuleMember -Function Invoke-ReleaseReadiness, Test-ReleaseBuilder, Test-ReleaseImage, Test-ReleaseAsset, Test-ReleaseFeed, Get-HeldPackage, ConvertTo-ReadinessChecklist, Invoke-GitHubApiGet, Get-ImageIndexDigest
+Export-ModuleMember -Function Invoke-ReleaseReadiness, Test-ReleaseManifestSource, Test-ReleaseBuilder, Test-ReleaseImage, Test-ReleaseAsset, Test-ReleaseFeed, Get-HeldPackage, ConvertTo-ReadinessChecklist, Invoke-GitHubApiGet, Get-ImageIndexDigest
