@@ -684,7 +684,7 @@ flowchart TD
     R -->|Yes| S[Delete scoped row, or keep it and clear its visible bindings, except schema-required ones, when hidden data is stored under it]
     R -->|No| T[Clear visible bindings and preserve hidden ones. An object that hidden data keeps retains its required members and collections]
     P -->|VisiblePresent| U{Visible stored scope exists at the same address?}
-    U -->|Yes| V[Update existing scope in place]
+    U -->|Yes| V[Update existing scope in place. An object the request omits from a separate-table row that hidden data keeps retains its required members and collections]
     U -->|No| W{RequestScopeState.Creatable?}
     W -->|Yes| Y{Separate-table scope?}
     Y -->|Yes| Z[Insert scoped row]
@@ -720,11 +720,11 @@ For non-collection scopes, hidden branches care about whether a physical stored 
 | Separate-table scope | `VisibleAbsent` | No visible stored scope exists | No | `Delete/Clear` is a no-op because there is no visible row to delete |
 | Separate-table scope | `VisibleAbsent` | Visible stored scope exists | No | `Delete` the existing scoped row. When the row holds a stored value of a hidden member (in a hidden-governed binding, or in a key-unification canonical column a hidden member supplies), or a collection directly under it holds a stored row the profile does not show, keep the row instead: clear its visible bindings, preserve its hidden ones, and merge child collections as though the request sent them empty, except that a member the schema requires of its parent object keeps its stored value, and a required child collection keeps its stored rows, when that parent object survives in the kept row: the scope itself always survives, and a nested object survives when it still holds hidden data or its own parent requires it and survives. The kept row then still reads back as a valid document. Hidden rows under a visible child-collection item do not keep the row; they are deleted with that item (see the collection outcome table) |
 | Separate-table scope | `VisiblePresent` | No visible stored scope exists | Yes | `Insert` when `Creatable=true`; otherwise reject before DML |
-| Separate-table scope | `VisiblePresent` | Visible stored scope exists | No | `Update` the existing scoped row in place using hidden-member overlay |
+| Separate-table scope | `VisiblePresent` | Visible stored scope exists | No | `Update` the existing scoped row in place using hidden-member overlay. An object stored in the row that the request omits, and that hidden data keeps in storage, keeps what its schema requires (see the inlined `VisibleAbsent` outcome) |
 | Inlined scope | `Hidden` | No stored bindings currently materialized for that scope surface | No | `Preserve` the owning row unchanged for that scope surface |
 | Inlined scope | `Hidden` | Stored bindings exist for that scope surface | No | `Preserve` the existing hidden-governed bindings unchanged |
 | Inlined scope | `VisibleAbsent` | No visible stored scope exists | No | `Delete/Clear` means clear the visible compiled bindings for that scope surface; if they are already clear, the result is a no-op |
-| Inlined scope | `VisibleAbsent` | Visible stored scope exists | No | `Delete/Clear` means clear the visible compiled bindings for that scope surface and preserve bindings still governed by `HiddenMemberPaths`. When hidden data (a hidden binding, a stored hidden key-unified member, or hidden rows in a collection under the object) keeps the omitted object in storage, the object keeps what its schema requires, so the document stays valid: required members, key-unified ones included, keep their stored values, and required collections under it keep their stored rows. An object that holds nothing hidden is cleared in full. This applies to an object on the root row and to one in a matched collection item, where the item's own request node and stored data decide |
+| Inlined scope | `VisibleAbsent` | Visible stored scope exists | No | `Delete/Clear` means clear the visible compiled bindings for that scope surface and preserve bindings still governed by `HiddenMemberPaths`. When hidden data (a hidden binding, a stored hidden key-unified member, or hidden rows in a collection under the object) keeps the omitted object in storage, the object keeps what its schema requires, so the document stays valid: required members, key-unified ones included, keep their stored values, and required collections under it keep their stored rows. An object that holds nothing hidden is cleared in full. This applies to an object on the root row, to one in a matched collection item, and to one in the row of a separate-table scope the request supplies, such as a root or collection-aligned extension. A matched item or a scope instance is decided on its own request node and stored data |
 | Inlined scope | `VisiblePresent` | No visible stored scope exists | Yes | materialize the visible bindings in the owning row when `Creatable=true`; otherwise reject before DML |
 | Inlined scope | `VisiblePresent` | Visible stored scope exists | No | `Update` the visible bindings in place using hidden-member overlay |
 
@@ -783,13 +783,14 @@ Normative rules:
 
 - **Matched visible non-collection scopes stored in separate tables**
   - backend updates the existing row using the same compiled-binding overlay model,
-  - preserves columns governed by `HiddenMemberPaths`, and
+  - preserves columns governed by `HiddenMemberPaths`,
+  - when the request supplies the scope but omits an object stored in its row that hidden data keeps in storage, preserves the members and the rows of child collections the schema requires of that object, and
   - deletes the row only when the scope state is `VisibleAbsent` and nothing hidden is stored under it; otherwise it keeps the row, clears its visible bindings except those the schema requires of an object that survives in the kept row, and preserves its hidden bindings, hidden child-collection rows, and the rows of child collections the schema requires of such an object.
 
 - **Inlined parent/root-row scopes**
   - the parent/root row is updated in place,
   - when the inlined scope is `VisiblePresent`, backend overlays visible request/resolved values and preserves bindings governed by `HiddenMemberPaths`,
-  - when the inlined scope is `VisibleAbsent`, backend clears only the compiled bindings belonging to the visible scope surface and preserves bindings governed by `HiddenMemberPaths`, keeping the required members and collections of an object, on the root row or a matched collection item, that hidden data keeps in storage, and
+  - when the inlined scope is `VisibleAbsent`, backend clears only the compiled bindings belonging to the visible scope surface and preserves bindings governed by `HiddenMemberPaths`, keeping the required members and collections of an object, on the root row, a matched collection item, or a supplied separate-table scope's row, that hidden data keeps in storage, and
   - when the inlined scope is `Hidden`, backend preserves those bindings unchanged.
 
 - **Extension scopes and extension columns**
@@ -1023,7 +1024,7 @@ Related redesign discussion:
 - **Visible and absent 1:1 or common-type scope**
   - backend applies normal `PUT` semantics:
     - delete the persisted scoped row when the request intentionally omits it, unless hidden data is stored under the row; then keep the row as the outcome table for a `VisibleAbsent` separate-table scope describes, or
-    - when that scope is inlined into a parent row, clear only the visible compiled bindings for that scope after binding accounting, and preserve bindings still governed by `HiddenMemberPaths` (for example shared canonical key-unification storage or hidden reference/descriptor bindings). An omitted object that hidden data keeps in storage, on the root row or in a matched collection item, also keeps the members and collections its schema requires.
+    - when that scope is inlined into a parent row, clear only the visible compiled bindings for that scope after binding accounting, and preserve bindings still governed by `HiddenMemberPaths` (for example shared canonical key-unification storage or hidden reference/descriptor bindings). An omitted object that hidden data keeps in storage, on the root row, in a matched collection item, or in the row of a separate-table scope the request supplies, also keeps the members and collections its schema requires.
 
 - **Visible and present 1:1 or common-type scope**
   - backend inserts or updates the scoped row/columns as normal,

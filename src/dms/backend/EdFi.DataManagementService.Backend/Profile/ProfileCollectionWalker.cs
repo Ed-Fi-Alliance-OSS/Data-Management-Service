@@ -108,8 +108,8 @@ internal sealed class ProfileCollectionWalker
     private readonly Dictionary<TableWritePlan, IReadOnlyList<int>> _descriptorIdentityIndicesByPlan = [];
     private readonly Dictionary<
         TableWritePlan,
-        RelationalWriteProfileMergeSynthesizer.RequiredItemMembers?
-    > _requiredItemMembersByPlan = [];
+        RelationalWriteProfileMergeSynthesizer.RequiredObjectMembers?
+    > _requiredObjectMembersByPlan = [];
 
     public ProfileCollectionWalker(
         RelationalWriteProfileMergeRequest request,
@@ -488,13 +488,13 @@ internal sealed class ProfileCollectionWalker
 
                         // An object this item omits, which the hidden data under it keeps in the
                         // stored item, keeps the members and collections the schema requires.
-                        var keptOmittedObjectMembers = GetCachedRequiredItemMembers(tablePlan)
-                            is not { } requiredItemMembers
+                        var keptOmittedObjectMembers = GetRequiredObjectMembers(tablePlan)
+                            is not { } requiredObjectMembers
                             ? null
                             : RelationalWriteProfileMergeSynthesizer.KeepRequiredMembersOfOmittedItemObjects(
                                 resourceWritePlan,
                                 tablePlan,
-                                requiredItemMembers,
+                                requiredObjectMembers,
                                 profileRequest,
                                 matchedEntry.StoredRow,
                                 matchedEntry.HiddenMemberPaths,
@@ -1500,18 +1500,18 @@ internal sealed class ProfileCollectionWalker
     /// Returns, from a per-merge cache, the members the schema requires of the rows of
     /// <paramref name="tablePlan"/>, or null when no nested object holds one.
     /// </summary>
-    private RelationalWriteProfileMergeSynthesizer.RequiredItemMembers? GetCachedRequiredItemMembers(
+    internal RelationalWriteProfileMergeSynthesizer.RequiredObjectMembers? GetRequiredObjectMembers(
         TableWritePlan tablePlan
     )
     {
-        if (!_requiredItemMembersByPlan.TryGetValue(tablePlan, out var cached))
+        if (!_requiredObjectMembersByPlan.TryGetValue(tablePlan, out var cached))
         {
-            cached = RelationalWriteProfileMergeSynthesizer.RequiredItemMembers.For(
+            cached = RelationalWriteProfileMergeSynthesizer.RequiredObjectMembers.For(
                 _request.RequiredMemberPathsByTableScope?.GetValueOrDefault(
                     tablePlan.TableModel.JsonScope.Canonical
                 )
             );
-            _requiredItemMembersByPlan[tablePlan] = cached;
+            _requiredObjectMembersByPlan[tablePlan] = cached;
         }
         return cached;
     }
