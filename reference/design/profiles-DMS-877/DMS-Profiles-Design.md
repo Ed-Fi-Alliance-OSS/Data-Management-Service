@@ -1276,14 +1276,15 @@ client with a rejected profile assigned is then answered 406, whatever the
 method or header, so on a write it gets 406 even when the header names an
 unknown profile. After those checks, a header that matches the profile format
 is resolved in this order, answering the first failure: a profile name the
-catalog rejected (406), an unknown profile name (406 for GET, 415 for POST and PUT), a profile not assigned
-to the client when an assigned profile covers the resource and method (403), a
-resource that doesn't match the requested resource (400), a usage type that
-doesn't suit the method (400), and a profile that doesn't cover the resource
-(400, or 403 under the same assignment condition). So a GET whose `Accept`
-header names a rejected profile with writable usage answers 406 in DMS. The
-ODS/API checks the usage type first and answers 400. Change Query GETs use
-the narrower checks described in section 8.1 instead of this sequence.
+catalog rejected (406), an unknown profile name (406 for GET, 415 for POST and
+PUT), a profile not assigned to the client when an assigned profile covers the
+resource and method (403), a resource that doesn't match the requested resource
+(400), a usage type that doesn't suit the method (400), and a profile that
+doesn't cover the resource (400, or 403 under the same assignment condition).
+So a GET whose `Accept` header names a rejected profile with writable usage
+answers 406 in DMS. The ODS/API checks the usage type first and answers 400.
+Change Query GETs use the narrower checks described in section 8.1 instead of
+this sequence.
 
 **Note:** The 503 rows apply to resource requests, token info, and the profile
 metadata endpoints. A failed fetch of profile data from the Configuration
