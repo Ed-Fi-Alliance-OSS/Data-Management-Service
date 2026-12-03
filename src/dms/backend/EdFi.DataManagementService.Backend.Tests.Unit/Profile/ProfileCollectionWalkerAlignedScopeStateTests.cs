@@ -289,3 +289,430 @@ public class Given_descriptor_keyed_collection_items_whose_aligned_extension_inl
             ResourceKeyId: 1
         );
 }
+
+/// <summary>
+/// The document-reference-backed parents plan from
+/// <see cref="DocumentReferenceBackedNestedTopologyBuilders"/> with <c>code</c> added to the
+/// semantic identity, so siblings can reference the same document, plus a collection-aligned
+/// extension whose table inlines the non-collection scope <c>detail</c>.
+/// </summary>
+internal static class SharedReferenceSiblings
+{
+    public const string ParentsScope = DocumentReferenceBackedNestedTopologyBuilders.ParentsScope;
+    public const string AlignedScope = "$.parents[*]._ext.aligned";
+    public const string DetailScope = "$.parents[*]._ext.aligned.detail";
+
+    public static (
+        ResourceWritePlan Plan,
+        TableWritePlan RootPlan,
+        TableWritePlan ParentsPlan,
+        TableWritePlan AlignedPlan
+    ) BuildPlan()
+    {
+        var (docRefPlan, docRefParentsPlan, _) =
+            DocumentReferenceBackedNestedTopologyBuilders.BuildRootParentsAndChildrenPlan();
+        var rootPlan = docRefPlan.TablePlansInDependencyOrder[0];
+        var parentsPlan = WithCodeIdentityMember(docRefParentsPlan);
+        var alignedPlan = BuildCollectionWithAlignedExtensionAndInlinedDescendantPlan(
+            descendantScopeRelativePath: DetailScope,
+            descendantBindingRelativePath: $"{DetailScope}.someField"
+        ).TablePlansInDependencyOrder[2];
+
+        var plan = new ResourceWritePlan(
+            docRefPlan.Model with
+            {
+                TablesInDependencyOrder =
+                [
+                    rootPlan.TableModel,
+                    parentsPlan.TableModel,
+                    alignedPlan.TableModel,
+                ],
+            },
+            [rootPlan, parentsPlan, alignedPlan]
+        );
+
+        return (plan, rootPlan, parentsPlan, alignedPlan);
+    }
+
+    public static ImmutableArray<SemanticIdentityPart> Identity(string code) =>
+        [
+            new SemanticIdentityPart(
+                DocumentReferenceBackedNestedTopologyBuilders.ParentReferenceParentIdRelativePath,
+                JsonValue.Create(DocumentReferenceBackedNestedTopologyBuilders.ParentNaturalKey),
+                IsPresent: true
+            ),
+            new SemanticIdentityPart("$.code", JsonValue.Create(code), IsPresent: true),
+        ];
+
+    public static VisibleStoredCollectionRow StoredRow(string code) =>
+        new(
+            new CollectionRowAddress(ParentsScope, new ScopeInstanceAddress("$", []), Identity(code)),
+            ImmutableArray<string>.Empty
+        );
+
+    /// <summary>
+    /// Appends a <c>Code</c> scalar column, binding, and semantic identity member to
+    /// <paramref name="parentsPlan"/>, after its <c>ParentReference_DocumentId</c> member.
+    /// </summary>
+    private static TableWritePlan WithCodeIdentityMember(TableWritePlan parentsPlan)
+    {
+        var codePath = new JsonPathExpression("$.code", []);
+        var codeType = new RelationalScalarType(ScalarKind.String, MaxLength: 60);
+        var codeColumn = new DbColumnModel(
+            ColumnName: new DbColumnName("Code"),
+            Kind: ColumnKind.Scalar,
+            ScalarType: codeType,
+            IsNullable: false,
+            SourceJsonPath: codePath,
+            TargetResource: null
+        );
+        var codeBindingIndex = parentsPlan.ColumnBindings.Length;
+        var mergePlan = parentsPlan.CollectionMergePlan!;
+
+        return new TableWritePlan(
+            TableModel: parentsPlan.TableModel with
+            {
+                Columns = [.. parentsPlan.TableModel.Columns, codeColumn],
+                IdentityMetadata = parentsPlan.TableModel.IdentityMetadata with
+                {
+                    SemanticIdentityBindings =
+                    [
+                        .. parentsPlan.TableModel.IdentityMetadata.SemanticIdentityBindings,
+                        new CollectionSemanticIdentityBinding(codePath, codeColumn.ColumnName),
+                    ],
+                },
+            },
+            InsertSql: parentsPlan.InsertSql,
+            UpdateSql: parentsPlan.UpdateSql,
+            DeleteByParentSql: parentsPlan.DeleteByParentSql,
+            BulkInsertBatching: parentsPlan.BulkInsertBatching with
+            {
+                ParametersPerRow = codeBindingIndex + 1,
+            },
+            ColumnBindings:
+            [
+                .. parentsPlan.ColumnBindings,
+                new WriteColumnBinding(codeColumn, new WriteValueSource.Scalar(codePath, codeType), "Code"),
+            ],
+            KeyUnificationPlans: parentsPlan.KeyUnificationPlans,
+            CollectionMergePlan: new CollectionMergePlan(
+                SemanticIdentityBindings:
+                [
+                    .. mergePlan.SemanticIdentityBindings,
+                    new CollectionMergeSemanticIdentityBinding(codePath, codeBindingIndex),
+                ],
+                StableRowIdentityBindingIndex: mergePlan.StableRowIdentityBindingIndex,
+                UpdateByStableRowIdentitySql: mergePlan.UpdateByStableRowIdentitySql,
+                DeleteByStableRowIdentitySql: mergePlan.DeleteByStableRowIdentitySql,
+                OrdinalBindingIndex: mergePlan.OrdinalBindingIndex,
+                CompareBindingIndexesInOrder: [.. mergePlan.CompareBindingIndexesInOrder, codeBindingIndex]
+            ),
+            CollectionKeyPreallocationPlan: parentsPlan.CollectionKeyPreallocationPlan
+        );
+    }
+}
+
+/// <summary>
+/// DMS-1742 review regression: stored siblings A and B reference the same document and differ
+/// only in <c>code</c>, so the reference natural key matches both current rows. The request
+/// matches A and B and inserts sibling C with the same reference. Core addresses each item's
+/// collection-aligned and inlined <c>detail</c> scope states by the item's natural key.
+/// Re-addressing those states must pair each with its own item the way the collection planner
+/// resolves the rows, instead of rejecting the shared natural key as ambiguous.
+/// <para>With extension data, A and B have stored aligned rows and the request sends all three;
+/// A's stored <c>detail</c> state hides <c>someField</c>, so A keeps its stored value while B and
+/// C take the request's. Without extension data, Core still emits visible-absent aligned and
+/// <c>detail</c> states on both sides; main merged that case.</para>
+/// </summary>
+[TestFixture(true)]
+[TestFixture(false)]
+public class Given_sibling_collection_items_sharing_a_referenced_document_with_a_collection_aligned_extension(
+    bool withExtensionData
+)
+{
+    private const string ParentsScope = SharedReferenceSiblings.ParentsScope;
+    private const string AlignedScope = SharedReferenceSiblings.AlignedScope;
+    private const string DetailScope = SharedReferenceSiblings.DetailScope;
+    private const long DocumentId = 345L;
+    private const long ParentReferenceDocumentId = 999L;
+
+    private static readonly (string Code, string FavoriteColor, string SomeField)[] _requestItems =
+    [
+        ("A", "Blue", "request A"),
+        ("B", "Green", "request B"),
+        ("C", "Purple", "request C"),
+    ];
+
+    private TableWritePlan _parentsPlan = null!;
+    private TableWritePlan _alignedPlan = null!;
+    private ProfileMergeOutcome _outcome;
+
+    [SetUp]
+    public void Setup()
+    {
+        var (plan, rootPlan, parentsPlan, alignedPlan) = SharedReferenceSiblings.BuildPlan();
+        _parentsPlan = parentsPlan;
+        _alignedPlan = alignedPlan;
+
+        var body = new JsonObject
+        {
+            ["parents"] = new JsonArray([.. _requestItems.Select(item => RequestBodyItem(item))]),
+        };
+
+        var request = new ProfileAppliedWriteRequest(
+            body,
+            RootResourceCreatable: true,
+            [
+                RequestVisiblePresentScope("$"),
+                .. _requestItems.SelectMany(item =>
+                    new[] { RequestState(AlignedScope, item.Code), RequestState(DetailScope, item.Code) }
+                ),
+            ],
+            [
+                .. _requestItems.Select(
+                    (item, index) =>
+                        new VisibleRequestCollectionItem(
+                            new CollectionRowAddress(
+                                ParentsScope,
+                                new ScopeInstanceAddress("$", []),
+                                SharedReferenceSiblings.Identity(item.Code)
+                            ),
+                            Creatable: true,
+                            $"$.parents[{index}]"
+                        )
+                ),
+            ]
+        );
+        var context = new ProfileAppliedWriteContext(
+            request,
+            new JsonObject(),
+            [
+                StoredVisiblePresentScope("$"),
+                StoredState(AlignedScope, "A"),
+                StoredState(DetailScope, "A", "someField"),
+                StoredState(AlignedScope, "B"),
+                StoredState(DetailScope, "B"),
+            ],
+            [SharedReferenceSiblings.StoredRow("A"), SharedReferenceSiblings.StoredRow("B")]
+        );
+
+        var naturalKey = DocumentReferenceBackedNestedTopologyBuilders.ParentNaturalKey;
+        var currentState = new RelationalWriteCurrentState(
+            new DocumentMetadataRow(
+                DocumentId: DocumentId,
+                DocumentUuid: Guid.Parse("bbbbbbbb-1742-2222-3333-cccccccccccc"),
+                ContentVersion: 1L,
+                ContentLastModifiedAt: new DateTimeOffset(2026, 12, 3, 12, 0, 0, TimeSpan.Zero),
+                ResourceKeyId: 1
+            ),
+            [
+                new HydratedTableRows(
+                    rootPlan.TableModel,
+                    [
+                        [DocumentId],
+                    ]
+                ),
+                new HydratedTableRows(
+                    parentsPlan.TableModel,
+                    [
+                        [100L, DocumentId, 1, ParentReferenceDocumentId, naturalKey, "A"],
+                        [200L, DocumentId, 2, ParentReferenceDocumentId, naturalKey, "B"],
+                    ]
+                ),
+                new HydratedTableRows(
+                    alignedPlan.TableModel,
+                    withExtensionData
+                        ?
+                        [
+                            [100L, "Red", "stored A"],
+                            [200L, "Yellow", "stored B"],
+                        ]
+                        : []
+                ),
+            ],
+            []
+        );
+
+        var flattened = new FlattenedWriteSet(
+            new RootWriteRowBuffer(
+                rootPlan,
+                [new FlattenedWriteValue.Literal(DocumentId)],
+                collectionCandidates: [.. _requestItems.Select((item, index) => Candidate(item, index))]
+            )
+        );
+
+        _outcome = BuildProfileSynthesizer()
+            .Synthesize(
+                new RelationalWriteProfileMergeRequest(
+                    writePlan: plan,
+                    flattenedWriteSet: flattened,
+                    writableRequestBody: body,
+                    currentState: currentState,
+                    profileRequest: request,
+                    profileAppliedContext: context,
+                    resolvedReferences: ResolvedReferences()
+                )
+            );
+    }
+
+    [Test]
+    public void It_merges_without_a_rejection() => _outcome.IsRejection.Should().BeFalse();
+
+    [Test]
+    public void It_matches_both_stored_siblings_and_inserts_the_third() =>
+        MergedRows(_parentsPlan)
+            .Select(row => row.Values[0] is FlattenedWriteValue.Literal key ? key.Value : "inserted")
+            .Should()
+            .BeEquivalentTo(new object[] { 100L, 200L, "inserted" });
+
+    [Test]
+    public void It_writes_each_aligned_row_under_its_own_items_scope_states()
+    {
+        (object?, object?)[] expected = withExtensionData
+            ? [("Blue", "stored A"), ("Green", "request B"), ("Purple", "request C")]
+            : [];
+
+        MergedRows(_alignedPlan)
+            .Select(row => (Value(row, 1), Value(row, 2)))
+            .Should()
+            .BeEquivalentTo(expected, options => options.WithStrictOrdering());
+    }
+
+    private RelationalWriteMergedTableRow[] MergedRows(TableWritePlan tablePlan) =>
+        _outcome
+            .MergeResult!.TablesInDependencyOrder.Where(table =>
+                table.TableWritePlan.TableModel.Table == tablePlan.TableModel.Table
+            )
+            .SelectMany(table => table.MergedRows)
+            .ToArray();
+
+    private static object? Value(RelationalWriteMergedTableRow row, int bindingIndex) =>
+        ((FlattenedWriteValue.Literal)row.Values[bindingIndex]).Value;
+
+    private JsonObject RequestBodyItem((string Code, string FavoriteColor, string SomeField) item)
+    {
+        var node = new JsonObject
+        {
+            ["parentReference"] = new JsonObject
+            {
+                ["parentId"] = DocumentReferenceBackedNestedTopologyBuilders.ParentNaturalKey,
+            },
+            ["code"] = item.Code,
+        };
+        if (withExtensionData)
+        {
+            node["_ext"] = new JsonObject
+            {
+                ["aligned"] = new JsonObject
+                {
+                    ["favoriteColor"] = item.FavoriteColor,
+                    ["detail"] = new JsonObject { ["someField"] = item.SomeField },
+                },
+            };
+        }
+        return node;
+    }
+
+    private RequestScopeState RequestState(string scope, string code) =>
+        withExtensionData
+            ? RequestVisiblePresentScopeWithAncestors(
+                scope,
+                ParentsScope,
+                SharedReferenceSiblings.Identity(code)
+            )
+            : RequestVisibleAbsentScopeWithAncestors(
+                scope,
+                ParentsScope,
+                SharedReferenceSiblings.Identity(code)
+            );
+
+    private StoredScopeState StoredState(string scope, string code, params string[] hiddenMemberPaths) =>
+        withExtensionData
+            ? StoredVisiblePresentScopeWithAncestors(
+                scope,
+                ParentsScope,
+                SharedReferenceSiblings.Identity(code),
+                hiddenMemberPaths
+            )
+            : new StoredScopeState(
+                new ScopeInstanceAddress(
+                    scope,
+                    [new AncestorCollectionInstance(ParentsScope, SharedReferenceSiblings.Identity(code))]
+                ),
+                ProfileVisibilityKind.VisibleAbsent,
+                ImmutableArray<string>.Empty
+            );
+
+    private CollectionWriteCandidate Candidate(
+        (string Code, string FavoriteColor, string SomeField) item,
+        int requestOrder
+    )
+    {
+        var values = new FlattenedWriteValue[_parentsPlan.ColumnBindings.Length];
+        for (var i = 0; i < values.Length; i++)
+        {
+            values[i] = new FlattenedWriteValue.Literal(null);
+        }
+        // The flattener leaves the collection key unresolved until preallocation.
+        values[0] = FlattenedWriteValue.UnresolvedCollectionItemId.Create();
+        values[3] = new FlattenedWriteValue.Literal(ParentReferenceDocumentId);
+        values[4] = new FlattenedWriteValue.Literal(
+            DocumentReferenceBackedNestedTopologyBuilders.ParentNaturalKey
+        );
+        values[5] = new FlattenedWriteValue.Literal(item.Code);
+
+        return new CollectionWriteCandidate(
+            tableWritePlan: _parentsPlan,
+            ordinalPath: [requestOrder],
+            requestOrder: requestOrder,
+            values: values,
+            semanticIdentityValues: [ParentReferenceDocumentId, item.Code],
+            semanticIdentityInOrder: SemanticIdentityTestHelpers.InferSemanticIdentityInOrderForTests(
+                _parentsPlan,
+                [ParentReferenceDocumentId, item.Code]
+            ),
+            attachedAlignedScopeData: withExtensionData
+                ?
+                [
+                    new CandidateAttachedAlignedScopeData(
+                        _alignedPlan,
+                        [
+                            new FlattenedWriteValue.Literal(null),
+                            new FlattenedWriteValue.Literal(item.FavoriteColor),
+                            new FlattenedWriteValue.Literal(item.SomeField),
+                        ],
+                        hasSubmittedScopeData: true
+                    ),
+                ]
+                : null
+        );
+    }
+
+    private static ResolvedReferenceSet ResolvedReferences()
+    {
+        var references = new Dictionary<JsonPath, ResolvedDocumentReference>();
+        for (var i = 0; i < _requestItems.Length; i++)
+        {
+            var path = new JsonPath($"$.parents[{i}].parentReference");
+            references[path] = new ResolvedDocumentReference(
+                Reference: new DocumentReference(
+                    ResourceInfo: new BaseResourceInfo(
+                        new ProjectName("Ed-Fi"),
+                        new ResourceName("Parent"),
+                        false
+                    ),
+                    DocumentIdentity: new DocumentIdentity([
+                        new DocumentIdentityElement(
+                            new JsonPath("$.parentId"),
+                            DocumentReferenceBackedNestedTopologyBuilders.ParentNaturalKey
+                        ),
+                    ]),
+                    Path: path
+                ),
+                DocumentId: ParentReferenceDocumentId,
+                ResourceKeyId: 11
+            );
+        }
+        return ResolvedReferenceSets.Create(successfulDocumentReferencesByPath: references);
+    }
+}

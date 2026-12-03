@@ -2764,10 +2764,12 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
     /// <paramref name="currentRowsByJsonScopeAndParent"/> by <c>(ancestor scope, canonical
     /// target parent address)</c>) so siblings in different parent instances are not
     /// treated as ambiguous matches, mirroring the descriptor pass's partitioning. When
-    /// the natural-key parts cannot be uniquely resolved within that partition (and the
-    /// request-side cache also misses), the helper fails closed rather than leaving the
-    /// URI/natural-key in place silently, avoiding the same lookup-miss-via-form-mismatch
-    /// shape the descriptor pass closes.</para>
+    /// the natural-key parts match more than one row in that partition, as for siblings
+    /// that reference the same document, the ancestor pairs with the current row at its
+    /// stored position if the partition's visible stored and current row counts agree.
+    /// When neither resolves (and the request-side cache also misses), the helper fails
+    /// closed rather than leaving the URI/natural-key in place silently, avoiding the same
+    /// lookup-miss-via-form-mismatch shape the descriptor pass closes.</para>
     ///
     /// <para>If <paramref name="address"/> has no ancestor instances, returns the original
     /// reference unchanged. If no ancestor changes, returns the original reference.</para>
@@ -2974,7 +2976,10 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
                     canonicalParentAddress,
                     currentRowsByJsonScopeAndParent,
                     ancestorRequestOrdinalPath,
-                    ancestorHasRequestOrdinalPath
+                    ancestorHasRequestOrdinalPath,
+                    rawIdentity: ancestor.SemanticIdentityInOrder,
+                    ancestorVisibleStoredRows: ancestorVisibleStoredRows,
+                    rawTargetParentAddress: rawParentAddress
                 );
             }
 
@@ -3192,11 +3197,22 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
     /// <see cref="DocumentReferenceIdentityPartsMatch"/>.
     /// </para>
     /// <para>
+    /// When the natural-key match is ambiguous, the helper falls back to count-equal
+    /// positional pairing within the same partition, the way the collection planner's row
+    /// resolver (<see cref="TryResolveDocumentIdFromCurrentRows"/>) and the descriptor pass
+    /// do. This matters when two sibling rows reference the same document and differ only
+    /// in another semantic identity member: the reference natural key matches both rows.
+    /// The pairing locates <paramref name="rawIdentity"/> among the visible stored rows
+    /// under <paramref name="rawTargetParentAddress"/>, so it compares Core's form with
+    /// Core's form even after the descriptor pass rewrote <paramref name="identity"/>.
+    /// </para>
+    /// <para>
     /// When deterministic resolution fails — no partition rows, no scalar parts, ambiguous
-    /// or no match — the helper fails closed (Shape B) with a descriptive
-    /// <see cref="InvalidOperationException"/>. Silent partial canonicalization is
-    /// explicitly avoided: a stale natural-key form would mask the same lookup-miss shape
-    /// in nested recursion that the descriptor pass closes for descriptor URIs.
+    /// or no match, and no count-equal positional pairing — the helper fails closed
+    /// (Shape B) with a descriptive <see cref="InvalidOperationException"/>. Silent partial
+    /// canonicalization is explicitly avoided: a stale natural-key form would mask the same
+    /// lookup-miss shape in nested recursion that the descriptor pass closes for descriptor
+    /// URIs.
     /// </para>
     /// </summary>
     internal static ImmutableArray<SemanticIdentityPart> CanonicalizeAncestorDocumentReferenceParts(
@@ -3211,7 +3227,10 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
             ImmutableArray<CurrentCollectionRowSnapshot>
         > currentRowsByJsonScopeAndParent,
         ReadOnlySpan<int> ancestorRequestOrdinalPath,
-        bool hasRequestOrdinalPath
+        bool hasRequestOrdinalPath,
+        ImmutableArray<SemanticIdentityPart> rawIdentity,
+        ImmutableArray<VisibleStoredCollectionRow> ancestorVisibleStoredRows,
+        ScopeInstanceAddress rawTargetParentAddress
     )
     {
         ImmutableArray<SemanticIdentityPart>.Builder? builder = null;
@@ -3227,6 +3246,7 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
             ) && !partitionRows.IsDefault
                 ? partitionRows
                 : ImmutableArray<CurrentCollectionRowSnapshot>.Empty;
+        CurrentCollectionRowSnapshot? positionalCurrentRow = null;
 
         foreach (var documentIdentityPart in documentReferenceParts)
         {
@@ -3287,6 +3307,21 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
                 partitionCurrentRows
             );
 
+            // Ambiguous or no natural-key match: pair the ancestor with the partition's
+            // current row at the same position, when no hidden row is interleaved.
+            if (resolvedDocumentId is null)
+            {
+                positionalCurrentRow ??= TryPairAncestorWithCurrentRowByPosition(
+                    rawIdentity,
+                    ancestorVisibleStoredRows,
+                    rawTargetParentAddress,
+                    partitionCurrentRows
+                );
+                resolvedDocumentId = positionalCurrentRow is null
+                    ? null
+                    : TryGetInt64CurrentRowValue(positionalCurrentRow, documentIdentityPart.Binding.FkColumn);
+            }
+
             if (resolvedDocumentId is null)
             {
                 throw new InvalidOperationException(
@@ -3295,7 +3330,8 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
                         + $"{LogSanitizer.SanitizeInternalValueForLog(FormatIdentity(identity))} could not be "
                         + "uniquely resolved against the target parent partition's current rows "
                         + $"for FK column '{LogSanitizer.SanitizeInternalValueForLog(documentIdentityPart.Binding.FkColumn.Value)}' "
-                        + $"on table '{LogSanitizer.SanitizeInternalValueForLog(ProfileBindingClassificationCore.FormatTable(ancestorTablePlan))}'. "
+                        + $"on table '{LogSanitizer.SanitizeInternalValueForLog(ProfileBindingClassificationCore.FormatTable(ancestorTablePlan))}', "
+                        + "and count-equal positional pairing cannot resolve. "
                         + "Ancestor document-reference canonicalization fails closed here to avoid "
                         + "lookup misses caused by mixed canonical and natural-key identity forms. "
                         + "This typically indicates either partition coverage is incomplete for "
@@ -3323,8 +3359,8 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
     /// <see cref="TryResolveDocumentIdFromCurrentRows"/>'s full-match then scalar-fallback
     /// strategies. Callers (the ancestor canonicalization path) restrict
     /// <paramref name="currentRows"/> to a single parent partition so the uniqueness checks
-    /// here do not conflate siblings in different parent instances; positional fallback is
-    /// not available at ancestor canonicalization time.
+    /// here do not conflate siblings in different parent instances; the caller applies the
+    /// positional fallback (<see cref="TryPairAncestorWithCurrentRowByPosition"/>).
     /// <para>
     /// Natural-key matching is descriptor-aware — when the natural key contains a
     /// <see cref="ColumnKind.DescriptorFk"/> part, the stored URI is canonicalized via
@@ -3389,6 +3425,61 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
     }
 
     /// <summary>
+    /// Count-equal positional pairing for ancestor canonicalization within one parent
+    /// partition, shared by the descriptor and document-reference passes. Filters
+    /// <paramref name="ancestorVisibleStoredRows"/> to those under
+    /// <paramref name="rawTargetParentAddress"/> (Core's raw form, matching how stored rows
+    /// carry <c>Address.ParentAddress</c>). When that count equals the partition's current
+    /// row count, so no hidden row is interleaved, returns the current row at the position
+    /// of the stored row whose raw identity equals <paramref name="rawIdentity"/>. Both sides
+    /// are sorted by stored ordinal within the partition (planner invariant
+    /// <c>ValidateStoredOrdinalOrder</c> on stored, per-parent bucket sorting on current).
+    /// <paramref name="rawIdentity"/> must be Core's form, not one a pass has already
+    /// rewritten. Returns <c>null</c> when the counts differ or no stored row matches.
+    /// </summary>
+    private static CurrentCollectionRowSnapshot? TryPairAncestorWithCurrentRowByPosition(
+        ImmutableArray<SemanticIdentityPart> rawIdentity,
+        ImmutableArray<VisibleStoredCollectionRow> ancestorVisibleStoredRows,
+        ScopeInstanceAddress rawTargetParentAddress,
+        ImmutableArray<CurrentCollectionRowSnapshot> partitionCurrentRows
+    )
+    {
+        if (partitionCurrentRows.IsDefaultOrEmpty || ancestorVisibleStoredRows.IsDefaultOrEmpty)
+        {
+            return null;
+        }
+
+        var partitionStored = ancestorVisibleStoredRows
+            .Where(row =>
+                ScopeInstanceAddressComparer.ScopeInstanceAddressEquals(
+                    row.Address.ParentAddress,
+                    rawTargetParentAddress
+                )
+            )
+            .ToArray();
+
+        if (partitionStored.Length != partitionCurrentRows.Length)
+        {
+            return null;
+        }
+
+        for (var i = 0; i < partitionStored.Length; i++)
+        {
+            if (
+                SemanticIdentityRawValuesMatch(
+                    partitionStored[i].Address.SemanticIdentityInOrder,
+                    rawIdentity
+                )
+            )
+            {
+                return partitionCurrentRows[i];
+            }
+        }
+
+        return null;
+    }
+
+    /// <summary>
     /// Formats <paramref name="identity"/> for fail-closed exception messages. The output is
     /// passed through <see cref="LogSanitizer.SanitizeInternalValueForLog"/> at the call site to prevent
     /// log forging via schema-sourced control characters.
@@ -3409,15 +3500,12 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
     ///   <see cref="TryResolveByScalarMatch"/> within that partition only. Scope-wide scalar
     ///   matching would falsely treat siblings in different parent partitions as ambiguous
     ///   (e.g., two parents each with a <c>code = "A"</c> row).</item>
-    ///   <item>Strategy 2 — count-equal positional within the same partition. Filters
-    ///   <paramref name="ancestorVisibleStoredRows"/> by
-    ///   <paramref name="rawTargetParentAddress"/> (raw URI form mirrors how upstream emits
-    ///   stored rows' <c>Address.ParentAddress</c>) and pairs the result 1:1 with the
-    ///   partition's current rows when counts are equal — both sides are sorted by stored
-    ///   ordinal within the partition (planner invariant <c>ValidateStoredOrdinalOrder</c>
-    ///   on stored, per-parent bucket sorting on current). Locates
-    ///   <paramref name="identity"/> in the partition's stored rows by raw-value match and
-    ///   copies the descriptor id from the same-position current row.</item>
+    ///   <item>Strategy 2 — count-equal positional within the same partition, through
+    ///   <see cref="TryPairAncestorWithCurrentRowByPosition"/>, which the document-reference
+    ///   pass shares. It locates <paramref name="identity"/> among
+    ///   <paramref name="ancestorVisibleStoredRows"/> under
+    ///   <paramref name="rawTargetParentAddress"/> by raw-value match; this pass copies the
+    ///   descriptor id from the same-position current row.</item>
     /// </list>
     /// <para>
     /// Returns <c>null</c> when no strategy resolves (or when the partition map has no
@@ -3482,49 +3570,27 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
             }
         }
 
-        var partitionStored = ancestorVisibleStoredRows.IsDefaultOrEmpty
-            ? ImmutableArray<VisibleStoredCollectionRow>.Empty
-            :
-            [
-                .. ancestorVisibleStoredRows.Where(r =>
-                    ScopeInstanceAddressComparer.ScopeInstanceAddressEquals(
-                        r.Address.ParentAddress,
-                        rawTargetParentAddress
-                    )
-                ),
-            ];
+        // Strategy 2: count-equal positional pairing within the same partition. identity is
+        // still Core's raw form here, because the caller rewrites parts into a separate builder.
+        var positionalRow = TryPairAncestorWithCurrentRowByPosition(
+            identity,
+            ancestorVisibleStoredRows,
+            rawTargetParentAddress,
+            partitionCurrent
+        );
 
-        if (partitionStored.IsDefaultOrEmpty || partitionCurrent.Length != partitionStored.Length)
+        if (positionalRow is null || descriptorIdx >= positionalRow.SemanticIdentityInOrder.Length)
         {
             return null;
         }
 
-        for (var i = 0; i < partitionStored.Length; i++)
-        {
-            if (!SemanticIdentityRawValuesMatch(partitionStored[i].Address.SemanticIdentityInOrder, identity))
-            {
-                continue;
-            }
-
-            if (descriptorIdx >= partitionCurrent[i].SemanticIdentityInOrder.Length)
-            {
-                return null;
-            }
-
-            var positionalPart = partitionCurrent[i].SemanticIdentityInOrder[descriptorIdx];
-            if (
-                positionalPart.IsPresent
-                && positionalPart.Value is JsonValue jv
-                && jv.TryGetValue<int>(out var positionalId)
-            )
-            {
-                return positionalId;
-            }
-
-            return null;
-        }
-
-        return null;
+        var positionalPart = positionalRow.SemanticIdentityInOrder[descriptorIdx];
+        return
+            positionalPart.IsPresent
+            && positionalPart.Value is JsonValue jv
+            && jv.TryGetValue<int>(out var positionalId)
+            ? positionalId
+            : null;
     }
 
     /// <summary>
