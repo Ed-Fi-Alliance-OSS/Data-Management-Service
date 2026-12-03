@@ -801,16 +801,45 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
             ];
             return objectPaths.IsEmpty ? null : new RequiredObjectMembers(memberPaths, objectPaths);
         }
+
+        /// <summary>
+        /// Returns these members with only the objects that <paramref name="requestNode"/>, the
+        /// request node of one row, omits, or null when it omits none, so no member can be kept.
+        /// </summary>
+        public RequiredObjectMembers? OmittedFrom(JsonNode requestNode)
+        {
+            ImmutableArray<string> omittedObjectPaths =
+            [
+                .. ObjectPaths.Where(objectPath => !IsObjectPresent(requestNode, objectPath)),
+            ];
+            return omittedObjectPaths.IsEmpty ? null : this with { ObjectPaths = omittedObjectPaths };
+        }
+
+        /// <summary>
+        /// Returns whether <paramref name="itemNode"/> holds an object at the dotted
+        /// <paramref name="objectPath"/>, such as <c>period</c>.
+        /// </summary>
+        private static bool IsObjectPresent(JsonNode itemNode, string objectPath)
+        {
+            JsonNode? node = itemNode;
+            foreach (var segment in objectPath.Split('.'))
+            {
+                node = node is JsonObject jsonObject ? jsonObject[segment] : null;
+                if (node is null)
+                {
+                    return false;
+                }
+            }
+            return node is JsonObject;
+        }
     }
 
     /// <summary>
     /// Keeps the members the schema requires of an object that a matched collection item omits,
-    /// when the object survives in the stored item because it still holds data the profile hides:
-    /// a hidden member on the row, a stored hidden key-unified member, or hidden rows in a
-    /// collection under it in this item. The survival rule is the one a kept extension row applies
-    /// (see <see cref="KeptRowRequiredMembers"/>), so an omitted object that holds nothing hidden
-    /// is still cleared in full. Omission is read from the item's own request node, so each item
-    /// is decided on its own data, and a member the item sends takes its value from the request.
+    /// when hidden data in this item keeps the object in the stored document (see
+    /// <see cref="FindKeptMembersOfOmittedObjects"/>). The item's own request node and stored row
+    /// decide this, so each item is decided on its own data. Each kept member is added to the row's
+    /// hidden member paths, and each kept collection is returned as a required child collection.
     /// </summary>
     /// <param name="requiredMembers">The members the schema requires of the table's rows.</param>
     /// <param name="findChildCollectionScopesWithHiddenRows">
@@ -828,10 +857,7 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
         Func<IReadOnlySet<string>> findChildCollectionScopesWithHiddenRows
     )
     {
-        bool IsOmittedObject(string objectPath) =>
-            objectPath.Length > 0 && !IsObjectPresent(requestItemNode, objectPath);
-
-        if (!requiredMembers.ObjectPaths.Any(IsOmittedObject))
+        if (requiredMembers.OmittedFrom(requestItemNode) is not { } omittedMembers)
         {
             return new KeptOmittedItemObjectMembers(hiddenMemberPaths, []);
         }
@@ -850,20 +876,16 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
             tablePlan,
             hiddenMemberPaths
         );
-        var keptMembers = new KeptRowRequiredMembers(
+        var isKeptOmittedMember = FindKeptMembersOfOmittedObjects(
             writePlan,
             tablePlan,
+            omittedMembers,
             StoredHiddenValues(dispositions, storedRow.ProjectedCurrentRow.Values),
-            requiredMembers.MemberPaths,
             findChildCollectionScopesWithHiddenRows(),
             hiddenKeyUnifiedMembers.Where(member =>
                 ProfileKeyUnificationCore.IsStoredMemberPresent(member, storedRow.CurrentRowByColumnName)
             )
         );
-
-        bool IsKeptOmittedMember(string tableRelativePath) =>
-            keptMembers.IsKept(tableRelativePath)
-            && IsOmittedObject(KeptRowRequiredMembers.ParentPath(tableRelativePath));
 
         ImmutableArray<string> existingHiddenPaths = hiddenMemberPaths.IsDefault ? [] : hiddenMemberPaths;
         var keptPaths = new HashSet<string>(existingHiddenPaths, StringComparer.Ordinal);
@@ -881,7 +903,7 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
                     tablePlan,
                     bindingIndex
                 );
-                if (IsKeptOmittedMember(path) && keptPaths.Add(path))
+                if (isKeptOmittedMember(path) && keptPaths.Add(path))
                 {
                     addedPaths.Add(path);
                 }
@@ -890,7 +912,7 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
         foreach (var member in tablePlan.KeyUnificationPlans.SelectMany(plan => plan.MembersInOrder))
         {
             var path = TableRelativeGoverningPath(tablePlan, member);
-            if (!hiddenKeyUnifiedMembers.Contains(member) && IsKeptOmittedMember(path) && keptPaths.Add(path))
+            if (!hiddenKeyUnifiedMembers.Contains(member) && isKeptOmittedMember(path) && keptPaths.Add(path))
             {
                 addedPaths.Add(path);
             }
@@ -898,26 +920,8 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
 
         return new KeptOmittedItemObjectMembers(
             addedPaths.Count == 0 ? hiddenMemberPaths : [.. existingHiddenPaths, .. addedPaths],
-            FindRequiredChildCollectionScopes(writePlan, tablePlan, IsKeptOmittedMember)
+            FindRequiredChildCollectionScopes(writePlan, tablePlan, isKeptOmittedMember)
         );
-    }
-
-    /// <summary>
-    /// Returns whether <paramref name="itemNode"/> holds an object at the dotted
-    /// <paramref name="objectPath"/>, such as <c>period</c>.
-    /// </summary>
-    private static bool IsObjectPresent(JsonNode itemNode, string objectPath)
-    {
-        JsonNode? node = itemNode;
-        foreach (var segment in objectPath.Split('.'))
-        {
-            node = node is JsonObject jsonObject ? jsonObject[segment] : null;
-            if (node is null)
-            {
-                return false;
-            }
-        }
-        return node is JsonObject;
     }
 
     private SeparateScopeSynthesisResult SynthesizeSeparateTable(
@@ -1324,19 +1328,7 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
             descendantStates
         );
 
-        var isKept = FindKeptMembersOfOmittedObjects(
-            request.WritePlan,
-            tablePlan,
-            requiredObjectMembers,
-            scopedRequestNode,
-            requestScope,
-            storedScope,
-            descendantStates,
-            classification,
-            currentRowProjection,
-            findChildCollectionScopesWithHiddenRows
-        );
-        if (isKept is null)
+        if (requiredObjectMembers?.OmittedFrom(scopedRequestNode) is not { } omittedMembers)
         {
             return new SeparateScopeRowState(
                 BuildOverlaidState(
@@ -1357,6 +1349,23 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
             );
         }
 
+        // The hidden data is read from the row's classification before any member is kept, so a
+        // kept member never proves hidden data.
+        var isKept = FindKeptMembersOfOmittedObjects(
+            request.WritePlan,
+            tablePlan,
+            omittedMembers,
+            StoredHiddenValues(classification.BindingsByIndex, currentRowProjection.ProjectedRow.Values),
+            findChildCollectionScopesWithHiddenRows(),
+            ProfileKeyUnificationCore
+                .FindHiddenSeparateTableMembers(tablePlan, requestScope, storedScope, descendantStates)
+                .Where(member =>
+                    ProfileKeyUnificationCore.IsStoredMemberPresent(
+                        member,
+                        currentRowProjection.ColumnNameProjection
+                    )
+                )
+        );
         return BuildKeptRowState(
             request,
             tablePlan,
@@ -1375,60 +1384,51 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
     }
 
     /// <summary>
-    /// Decides which members a stored row whose scope the request supplies keeps of the objects
-    /// stored in it that the request omits. Such an object keeps the members its schema requires
-    /// when it survives in the stored document because it still holds data the profile hides: a
-    /// hidden member on the row, a stored hidden key-unified member, or hidden rows in a
-    /// collection under it in this scope instance. The survival rule is the one a kept row
-    /// applies (see <see cref="KeptRowRequiredMembers"/>), so an omitted object that holds
-    /// nothing hidden is still cleared in full. The hidden data is read from the row's
-    /// classification before any member is kept, so a kept member never proves hidden data.
-    /// Omission is read from the scope's own request node, so each scope instance is decided on
-    /// its own data, and a member the request sends takes its value from the request.
+    /// Decides which members a stored row keeps of the objects stored in it that the request omits,
+    /// for a matched collection item or a separate-table scope the request supplies. Such an object
+    /// keeps the members its schema requires when it survives in the stored document because it
+    /// still holds data the profile hides: a hidden member on the row, a stored hidden key-unified
+    /// member, or hidden rows in a collection under it in this row. The survival rule is the one a
+    /// kept row applies (see <see cref="KeptRowRequiredMembers"/>), so an omitted object that holds
+    /// nothing hidden is still cleared in full. Each row is decided on its own request node (see
+    /// <see cref="RequiredObjectMembers.OmittedFrom"/>) and stored data, and a member the request
+    /// sends takes its value from the request.
     /// </summary>
-    /// <returns>
-    /// Whether the member at a table-relative path keeps its stored value, or null when the request
-    /// omits no object that holds a required member.
-    /// </returns>
-    private static Func<string, bool>? FindKeptMembersOfOmittedObjects(
+    /// <param name="omittedMembers">
+    /// The members the schema requires of the table's rows, with the objects this row's request
+    /// omits.
+    /// </param>
+    /// <param name="storedHiddenValues">
+    /// The stored value of each binding the profile hides on the row, and null for every other
+    /// binding (see <see cref="StoredHiddenValues"/>).
+    /// </param>
+    /// <param name="childCollectionScopesWithHiddenRows">
+    /// The collections directly under this row that hold a hidden row.
+    /// </param>
+    /// <param name="storedHiddenKeyUnifiedMembers">
+    /// The key-unified members the profile hides that are present in the stored row.
+    /// </param>
+    /// <returns>Whether the member at a table-relative path keeps its stored value.</returns>
+    private static Func<string, bool> FindKeptMembersOfOmittedObjects(
         ResourceWritePlan writePlan,
         TableWritePlan tablePlan,
-        RequiredObjectMembers? requiredObjectMembers,
-        JsonNode scopedRequestNode,
-        RequestScopeState? requestScope,
-        StoredScopeState? storedScope,
-        ProfileSeparateScopeDescendantStates descendantStates,
-        ProfileSeparateTableBindingClassification classification,
-        CurrentSeparateScopeRowProjection currentRowProjection,
-        Func<IReadOnlySet<string>> findChildCollectionScopesWithHiddenRows
+        RequiredObjectMembers omittedMembers,
+        FlattenedWriteValue[] storedHiddenValues,
+        IReadOnlySet<string> childCollectionScopesWithHiddenRows,
+        IEnumerable<KeyUnificationMemberWritePlan> storedHiddenKeyUnifiedMembers
     )
     {
-        bool IsOmittedObject(string objectPath) =>
-            objectPath.Length > 0 && !IsObjectPresent(scopedRequestNode, objectPath);
-
-        if (requiredObjectMembers is null || !requiredObjectMembers.ObjectPaths.Any(IsOmittedObject))
-        {
-            return null;
-        }
-
         var keptMembers = new KeptRowRequiredMembers(
             writePlan,
             tablePlan,
-            StoredHiddenValues(classification.BindingsByIndex, currentRowProjection.ProjectedRow.Values),
-            requiredObjectMembers.MemberPaths,
-            findChildCollectionScopesWithHiddenRows(),
-            ProfileKeyUnificationCore
-                .FindHiddenSeparateTableMembers(tablePlan, requestScope, storedScope, descendantStates)
-                .Where(member =>
-                    ProfileKeyUnificationCore.IsStoredMemberPresent(
-                        member,
-                        currentRowProjection.ColumnNameProjection
-                    )
-                )
+            storedHiddenValues,
+            omittedMembers.MemberPaths,
+            childCollectionScopesWithHiddenRows,
+            storedHiddenKeyUnifiedMembers
         );
         return tableRelativePath =>
             keptMembers.IsKept(tableRelativePath)
-            && IsOmittedObject(KeptRowRequiredMembers.ParentPath(tableRelativePath));
+            && omittedMembers.ObjectPaths.Contains(KeptRowRequiredMembers.ParentPath(tableRelativePath));
     }
 
     /// <summary>

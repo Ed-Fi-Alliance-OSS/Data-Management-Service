@@ -63,6 +63,10 @@ public abstract class ProfileOmittedCollectionItemObjectRetentionTests
     /// <param name="StoredNotes">Identities of the stored notes under period, which the profile hides.</param>
     /// <param name="RequestPeriod">The period the request sends, or null to omit it.</param>
     /// <param name="RequestCode">The address code the request sends, or null to omit it.</param>
+    /// <param name="PeriodHidden">
+    /// Whether the profile hides all of period for this address. Core then reports period as
+    /// hidden on both sides and shows none of its stored items, and the request holds no period.
+    /// </param>
     private protected sealed record AddressInput(
         string Identity,
         long ItemId,
@@ -71,7 +75,8 @@ public abstract class ProfileOmittedCollectionItemObjectRetentionTests
         string[] StoredItems,
         string[] StoredNotes,
         JsonObject? RequestPeriod = null,
-        int? RequestCode = null
+        int? RequestCode = null,
+        bool PeriodHidden = false
     );
 
     private protected void Synthesize(
@@ -176,20 +181,21 @@ public abstract class ProfileOmittedCollectionItemObjectRetentionTests
                     RequestJsonPath: requestPath
                 )
             );
+            var requestPeriodVisibility = address.RequestPeriod is null
+                ? ProfileVisibilityKind.VisibleAbsent
+                : ProfileVisibilityKind.VisiblePresent;
             requestScopeStates.Add(
-                new RequestScopeState(
-                    periodAddress,
-                    address.RequestPeriod is null
-                        ? ProfileVisibilityKind.VisibleAbsent
-                        : ProfileVisibilityKind.VisiblePresent,
-                    Creatable: true
-                )
+                address.PeriodHidden
+                    ? new RequestScopeState(periodAddress, ProfileVisibilityKind.Hidden, Creatable: false)
+                    : new RequestScopeState(periodAddress, requestPeriodVisibility, Creatable: true)
             );
 
             storedScopeStates.Add(
                 new StoredScopeState(
                     periodAddress,
-                    ProfileVisibilityKind.VisiblePresent,
+                    address.PeriodHidden
+                        ? ProfileVisibilityKind.Hidden
+                        : ProfileVisibilityKind.VisiblePresent,
                     [.. address.HiddenPeriodPaths]
                 )
             );
@@ -220,6 +226,10 @@ public abstract class ProfileOmittedCollectionItemObjectRetentionTests
                     address.StoredItems[itemOrdinal],
                     DocumentId,
                 ]);
+                if (address.PeriodHidden)
+                {
+                    continue;
+                }
                 visibleStoredRows.Add(
                     new VisibleStoredCollectionRow(
                         new CollectionRowAddress(
@@ -790,6 +800,68 @@ public abstract class ProfileOmittedCollectionItemObjectRetentionTests
         [Test]
         public void It_removes_the_period_of_the_address_that_holds_nothing_hidden() =>
             AssertTheAddressThatHoldsNothingHiddenLosesItsPeriod();
+    }
+
+    /// <summary>
+    /// The profile hides all of A1's period, so the request holds none of it, and Core reports
+    /// period, with all its members, and its items as hidden. Period's absence from the request
+    /// node also reads as an omitted object, but the hidden period, its items included, stays
+    /// exactly as stored.
+    /// </summary>
+    [TestFixture]
+    public class Given_An_Address_Whose_Period_The_Profile_Hides
+        : ProfileOmittedCollectionItemObjectRetentionTests
+    {
+        private const long A1ItemId = 101L;
+
+        [SetUp]
+        public void Setup() =>
+            Synthesize(
+                unifyCodes: false,
+                [
+                    new AddressInput(
+                        "A1",
+                        A1ItemId,
+                        ["2020-01-01", "R1", "Hidden"],
+                        ["beginDate", "room", "note"],
+                        ["I1", "I2"],
+                        ["N1"],
+                        PeriodHidden: true
+                    ),
+                ],
+                "identityField0",
+                "period.beginDate",
+                "period.items"
+            );
+
+        [Test]
+        public void It_keeps_the_address_row_as_stored()
+        {
+            var current = TableState(Addresses)
+                .CurrentRows.Select(RowValues)
+                .Should()
+                .ContainSingle()
+                .Subject;
+            var merged = MergedAddress("A1");
+            merged.Should().Equal(current);
+            merged[BeginDateIndex].Should().Be("2020-01-01");
+            merged[RoomIndex].Should().Be("R1");
+            merged[NoteIndex].Should().Be("Hidden");
+        }
+
+        [Test]
+        public void It_keeps_every_row_of_the_required_collection_as_stored()
+        {
+            var current = CurrentChildRows(Items, A1ItemId);
+            current.Select(row => row[IdentityIndex]).Should().Equal("I1", "I2");
+            MergedChildRows(Items, A1ItemId)
+                .Should()
+                .BeEquivalentTo(current, options => options.WithStrictOrdering());
+        }
+
+        [Test]
+        public void It_keeps_the_hidden_notes_as_stored() =>
+            AssertChildRowsAreKeptAsStored(Notes, A1ItemId, storedRowCount: 1);
     }
 
     /// <summary>
