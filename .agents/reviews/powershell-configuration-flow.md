@@ -267,6 +267,13 @@ manual, `main` push, tag, or stable-release events.
 
 ## 9. Report Findings
 
+**Check each finding's evidence before reporting it.** Open the line where the value is actually
+used and cite it in `Consumer`. Include the AST output that shows the call, assignment, or argument
+the PowerShell claim rests on; a query that ran but does not show it is not evidence. Quote the
+relevant expression for each env, Compose, or workflow hop needed to establish the impact, with any
+credential value replaced by its key name. If you cannot show a required step, report the finding
+as unconfirmed and name the missing step.
+
 Report a finding only when it has an impact in a supported mode: a wrong value at a consumer, a
 forbidden operation, a hang, or a missing or misleading failure. Use this shape:
 
