@@ -65,6 +65,26 @@ POST/PUT: Content-Type: application/vnd.ed-fi.student.exclude-birthdate.writable
 
 Note: Profiles do not apply to DELETE operations.
 
+A GET's `Accept` header can list several media types, in one comma-separated
+field or in repeated `Accept` fields. DMS searches the fields in order, and the
+entries of each field in order, and selects the first entry that names an Ed-Fi
+profile (a media type that starts with `application/vnd.ed-fi.`), skipping an
+entry whose quality is zero (`q=0`). Other quality values do not change the
+order. For example, the following header selects `exclude-birthdate`, because
+standard JSON listed first does not bypass a profile listed after it.
+
+```text
+Accept: application/json, application/vnd.ed-fi.student.exclude-birthdate.readable+json
+```
+
+Only the selected entry is checked, so a malformed selected entry answers 400
+(section 8.4), and a profile listed after it, or only with `q=0`, is ignored.
+When no entry is selected, the GET proceeds as if it named no profile, and the
+client's assignments decide which profile applies (section 2.3). ODS/API 7.3.2
+instead checks only the start of each raw `Accept` field, so it skips a field
+that begins with `application/json`. A POST or PUT names its profile in its
+`Content-Type` header instead.
+
 ### 2.3 Implicit Profile Application
 
 When a client's application has exactly **one** profile assigned that covers
@@ -1176,21 +1196,24 @@ failures at Error. As in the ODS/API, it keeps a rejected profile out of
 discovery, OpenAPI and profile selection, but remembers that it exists.
 Rejected and unknown profiles are then answered differently:
 
-- A request that names a rejected profile in its `Accept` or `Content-Type`
-  header answers 406 for GET, PUT and POST, saying the profile is configured
-  but invalid. Profile names in headers match case-insensitively, and a rejected
+- A GET whose `Accept` header selects a rejected profile (section 2.2), or a PUT
+  or POST whose `Content-Type` header names one, answers 406, saying the profile
+  is configured but invalid. Only the entry a GET selects can produce this 406.
+  A rejected profile listed after the selected one, or only with `q=0`, does not
+  cause it. Profile names in headers match case-insensitively, and a rejected
   name is checked first, as in the ODS/API: when CMS holds a loaded profile and
   a rejected one whose names differ only in case, a header naming either
-  spelling answers the rejected 406. A name the catalog does not list answers
-  406 for GET and 415 for POST/PUT, saying the profile is not supported by this
-  host.
+  spelling answers the rejected 406. A selected or named profile the catalog
+  does not list answers 406 for GET and 415 for POST/PUT, saying the profile is
+  not supported by this host.
 - Every resource request from a client that has a rejected profile assigned
   answers 406, whatever the resource, method or profile header, saying the
-  assigned profile is configured but invalid. This takes precedence over
-  profile selection, including a valid profile named in the header; a
-  malformed profile header is still answered 400 first. The ODS/API also
-  refuses these requests, but through an unhandled exception that answers 500;
-  DMS answers 406 instead.
+  assigned profile is configured but invalid. DMS checks the assignments
+  separately from the header, so this holds when the `Accept` header selects a
+  valid profile, mentions a profile only with `q=0`, or selects none. It takes
+  precedence over profile selection. A malformed profile header is still
+  answered 400 first. The ODS/API also refuses these requests, but through an
+  unhandled exception that answers 500; DMS answers 406 instead.
 - DELETE and Change Query requests apply no profile. Both refuse a client that
   has a rejected profile assigned. The check runs on resource DELETE requests
   and on the resource Change Query GETs for `/deletes` and `/keyChanges`. The
@@ -1198,16 +1221,17 @@ Rejected and unknown profiles are then answered differently:
   request that reaches the check resolves the client's application context and
   then its cached profile assignments, including for a client with no profiles
   assigned. A missing application context answers 401. An unavailable
-  application context answers 503, as does a failed Configuration Service
-  lookup of the assignments on a cache miss. The check fails closed. Earlier
-  releases resolved the application context in these pipelines only when the
-  resource used ownership-based authorization. A Change Query GET also checks a
-  profile named in its `Accept` header, as the ODS/API does before it
-  dispatches the request. A malformed header answers 400, a rejected name 406
-  configured but invalid, and an unknown name 406 not supported by this host. A
-  writable header naming a loaded profile answers 400, as on other GETs. A
-  readable header that names a loaded profile, or standard JSON, gets the usual
-  Change Query response without the profile. DELETE ignores profile headers.
+  application context answers 503, as does a failed Configuration Service lookup
+  of the assignments on a cache miss. The check fails closed. Earlier releases
+  resolved the application context in these pipelines only when the resource
+  used ownership-based authorization. A Change Query GET also checks the profile
+  its `Accept` header selects (section 2.2), as the ODS/API checks a profile
+  header before it dispatches the request. A malformed header answers 400, a
+  rejected name 406 configured but invalid, and an unknown name 406 not
+  supported by this host. A writable header naming a loaded profile answers 400,
+  as on other GETs. A readable header that names a loaded profile, or standard
+  JSON, gets the usual Change Query response without the profile. DELETE ignores
+  profile headers.
 - A profile CMS lists but answers 404 for is absent, not rejected, and an
   assigned profile id the catalog does not list is still dropped.
 
@@ -1227,7 +1251,7 @@ fails with an unhandled 500:
 | Profile doesn't cover the requested resource | 400 | `profile:invalid-profile-usage` |
 | Profile doesn't exist (GET) | 406 | `profile:invalid-profile-usage` |
 | Profile doesn't exist (POST/PUT) | 415 | `profile:invalid-profile-usage` |
-| Profile named in the header is misconfigured/invalid (GET, PUT or POST) | 406 | `profile:invalid-profile-usage` |
+| Profile selected by `Accept` (GET) or named in `Content-Type` (PUT, POST) is misconfigured/invalid | 406 | `profile:invalid-profile-usage` |
 | Client has a misconfigured/invalid profile assigned (any resource request) | 406 | `profile:invalid-profile-usage` |
 | Resource not available for usage type in profile | 405 | `profile:method-usage` |
 | Multiple profiles assigned, none specified | 403 | `security:data-policy:incorrect-usage` |
@@ -1335,8 +1359,9 @@ For readable content-type with POST/PUT:
 
 #### Profile Configured but Invalid (406)
 
-A header that names a rejected profile, for GET, PUT or POST (`Content-Type`
-for POST/PUT):
+A GET whose `Accept` header selects a rejected profile (section 2.2), or a PUT
+or POST whose `Content-Type` header names one (the message then names
+`Content-Type`):
 
 ```json
 {

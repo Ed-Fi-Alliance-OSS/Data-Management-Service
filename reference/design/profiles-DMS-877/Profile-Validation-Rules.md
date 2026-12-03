@@ -79,11 +79,14 @@ Extension Validation.
   property for a scalar), keeping its member selection and child rules, so the rules above apply
   to the member it names. When an `Object` and a `Collection` element name the same member, the
   element that comes first in the XML applies, whichever kind it is, as in the ODS/API; the other
-  is still validated against the member as if it applied. The child rules of a
-  rule that names a scalar select nothing, but a server-generated name among them is still an
-  error. DMS does not move a `Property` rule. Use a `Property` rule for a scalar, descriptor or
-  reference object such as `schoolReference` (see DMS-Profiles-Design.md, section 7.1). DMS-1747
-  tracks `Property` rules that name collections or other objects.
+  is still validated against the member as if it applied. The child rules of a rule that names a
+  scalar select nothing, but a server-generated name among them is still an error. One exception
+  keeps earlier write behavior. Under a write IncludeOnly rule, the loaded profile drops an
+  `Object` rule that names an array of scalar items, such as descriptor URIs, so the write leaves
+  the array out, because the relational backend stores only object items. Validation still checks
+  that rule as a `Collection` rule. DMS does not move a `Property` rule. Use a `Property` rule for
+  a scalar, descriptor or reference object such as `schoolReference` (see DMS-Profiles-Design.md,
+  section 7.1). DMS-1747 tracks `Property` rules that name collections or other objects.
 - **Severity**: None
 - **Example**: `<Collection name="webSite" memberSelection="IncludeAll"/>` lists the `webSite`
   scalar, and `<Object name="gradeLevels" memberSelection="IncludeAll"/>` the `gradeLevels`
