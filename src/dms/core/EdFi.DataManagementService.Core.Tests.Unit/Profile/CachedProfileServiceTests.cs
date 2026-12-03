@@ -11,6 +11,7 @@ using EdFi.DataManagementService.Core.ApiSchema;
 using EdFi.DataManagementService.Core.Configuration;
 using EdFi.DataManagementService.Core.Model;
 using EdFi.DataManagementService.Core.Profile;
+using EdFi.DataManagementService.Core.Tests.Unit.ApiSchema;
 using EdFi.DataManagementService.Core.Utilities;
 using FakeItEasy;
 using FluentAssertions;
@@ -2735,6 +2736,119 @@ public class CachedProfileServiceTests
             errors.Should().OnlyHaveUniqueItems(logged);
             errors.Should().ContainSingle(error => error == ServerGeneratedIdMessage, logged);
             errors.Should().Contain(error => error.Contains("NoSuchProperty"), logged);
+        }
+    }
+
+    /// <summary>
+    /// A descriptor's identity is its namespace and codeValue, though its API schema lists no
+    /// identityJsonPaths, as for TPDM's AccreditationStatusDescriptor. An ExcludeOnly rule naming
+    /// either one is rejected at load with an Error, and a GET naming the profile answers 406
+    /// configured but invalid. A rule naming another member still loads.
+    /// </summary>
+    [TestFixture]
+    public class Given_An_ExcludeOnly_Profile_For_An_Authoritative_Descriptor : CachedProfileServiceTests
+    {
+        private const string ProfileName = "DescriptorExclusion";
+
+        private static readonly Lazy<ApiSchemaDocuments> _apiSchemaDocuments = new(() =>
+            new ApiSchemaDocuments(
+                new ApiSchemaDocumentNodes(
+                    PackagedApiSchemaContract.LoadPackagedRootNode("DataStandard52ApiSchemaPackageRoot"),
+                    [
+                        PackagedApiSchemaContract.LoadStagedExtensionRootNode(
+                            "EdFi.DataStandard52.TPDM.ApiSchema"
+                        ),
+                    ]
+                ),
+                NullLogger.Instance
+            )
+        );
+
+        private static (CachedProfileService Service, CapturingLogger Logger) CreateExcludingService(
+            string member
+        )
+        {
+            string xml = $"""
+                <Profile name="{ProfileName}">
+                    <Resource name="AccreditationStatusDescriptor">
+                        <ReadContentType memberSelection="ExcludeOnly">
+                            <Property name="{member}"/>
+                        </ReadContentType>
+                    </Resource>
+                </Profile>
+                """;
+            CmsProfileResponse profile = new(1, ProfileName, xml);
+            var cmsProvider = A.Fake<IProfileCmsProvider>();
+            A.CallTo(() => cmsProvider.GetApplicationProfileInfoAsync(A<long>._, A<string?>._))
+                .Returns(new ApplicationProfileInfo(1, []));
+            A.CallTo(() => cmsProvider.GetProfilesAsync(A<string?>._))
+                .Returns(Task.FromResult<IReadOnlyList<CmsProfileResponse>>([profile]));
+            A.CallTo(() => cmsProvider.GetProfileAsync(1, A<string?>._))
+                .Returns(Task.FromResult<CmsProfileResponse?>(profile));
+
+            var schemaProvider = A.Fake<IEffectiveApiSchemaProvider>();
+            A.CallTo(() => schemaProvider.Documents).Returns(_apiSchemaDocuments.Value);
+
+            var logger = new CapturingLogger();
+            CachedProfileService service = CreateService(
+                cmsProvider,
+                profileDataValidator: new ProfileDataValidator(NullLogger<ProfileDataValidator>.Instance),
+                effectiveApiSchemaProvider: schemaProvider,
+                logger: logger
+            );
+            return (service, logger);
+        }
+
+        [TestCase("codeValue")]
+        [TestCase("namespace")]
+        public async Task It_rejects_excluding_an_identity_member_and_answers_a_GET_naming_it_with_406(
+            string member
+        )
+        {
+            (CachedProfileService service, CapturingLogger logger) = CreateExcludingService(member);
+
+            (await service.GetProfileDefinitionAsync(ProfileName, null)).Should().BeNull();
+            LoggedMessage record = logger
+                .Messages.Should()
+                .ContainSingle(logged => logged.Message.StartsWith("Profile validation failed with errors."))
+                .Subject;
+            record.Level.Should().Be(LogLevel.Error, record.Message);
+            record
+                .Message.Should()
+                .Contain($"Property {member} in read content type ExcludeOnly is an identity member");
+
+            ProfileResolutionResult result = await service.ResolveProfileAsync(
+                new ParsedProfileHeader(
+                    "AccreditationStatusDescriptor",
+                    ProfileName,
+                    ProfileUsageType.Readable
+                ),
+                RequestMethod.GET,
+                "AccreditationStatusDescriptor",
+                applicationId: 1,
+                tenantId: null
+            );
+
+            result.IsSuccess.Should().BeFalse();
+            result.Error!.StatusCode.Should().Be(406);
+            result.Error.ErrorType.Should().Be("urn:ed-fi:api:profile:invalid-profile-usage");
+            result
+                .Error.Errors.Should()
+                .Equal(
+                    "The profile specified by the content type in the 'Accept' header is configured but invalid."
+                );
+        }
+
+        [Test]
+        public async Task It_loads_excluding_a_member_outside_the_identity()
+        {
+            (CachedProfileService service, CapturingLogger logger) = CreateExcludingService(
+                "shortDescription"
+            );
+
+            (await service.GetProfileDefinitionAsync(ProfileName, null))
+                .Should()
+                .NotBeNull(string.Join(Environment.NewLine, logger.Messages));
         }
     }
 

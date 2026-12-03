@@ -23,6 +23,9 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
     /// <summary>The structural member that holds a resource's extension namespaces.</summary>
     private const string ExtensionWrapperName = "_ext";
 
+    /// <summary>The members that form a descriptor's identity.</summary>
+    private static readonly string[] DescriptorIdentityPaths = ["$.namespace", "$.codeValue"];
+
     /// <summary>
     /// Encapsulates common validation parameters to reduce method parameter counts and improve maintainability.
     /// </summary>
@@ -324,10 +327,18 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
             return failures;
         }
 
-        var resourceKeys = new ResourceKeys(
-            resourceSchema.IdentityJsonPaths.Select(jp => jp.Value.Replace("[*]", "[]")).ToHashSet(),
-            itemKeyPaths
-        );
+        HashSet<string> identityPaths = resourceSchema
+            .IdentityJsonPaths.Select(jp => jp.Value.Replace("[*]", "[]"))
+            .ToHashSet();
+
+        // A descriptor's identity is its namespace and codeValue (see DescriptorDocument), which
+        // its API schema does not list in identityJsonPaths.
+        if (resourceSchema.IsDescriptor)
+        {
+            identityPaths.UnionWith(DescriptorIdentityPaths);
+        }
+
+        var resourceKeys = new ResourceKeys(identityPaths, itemKeyPaths);
 
         // Validate ReadContentType members
         if (resourceProfile.ReadContentType is not null)
