@@ -1074,6 +1074,18 @@ the extension:
   under an `IncludeAll` parent every extension is included. A listed
   extension's own `memberSelection` filters its members.
 
+Select an extension with an `<Extension>` element that names its namespace.
+The `_ext` member is the structural wrapper that holds the namespaces. A
+`Property`, `Object` or `Collection` rule that names `_ext` at any depth makes
+the profile invalid at load with an Error. For example,
+`<Collection name="_ext" memberSelection="IncludeAll"/>` rejects the profile,
+and `<Extension name="Sample" memberSelection="IncludeAll"/>` selects the
+Sample extension.
+
+This rule keeps reads and writes consistent. A write would treat a rule naming
+`_ext` as an ordinary member and could remove the submitted wrapper. A read
+projects `_ext` only through `<Extension>` elements and would still return it.
+
 #### Extension XML Structure
 
 ```xml
@@ -1173,13 +1185,22 @@ Rejected and unknown profiles are then answered differently:
   refuses these requests, but through an unhandled exception that answers 500;
   DMS answers 406 instead.
 - DELETE and Change Query requests apply no profile. Both refuse a client that
-  has a rejected profile assigned. A Change Query GET also checks a profile
-  named in its `Accept` header, as the ODS/API does before it dispatches the
-  request: a malformed header answers 400, a rejected name 406 configured but
-  invalid, and an unknown name 406 not supported by this host. A writable header
-  naming a loaded profile answers 400, as on other GETs. A readable header that
-  names a loaded profile, or standard JSON, gets the usual Change Query response
-  without the profile. DELETE ignores profile headers.
+  has a rejected profile assigned. The check runs on resource DELETE requests
+  and on the resource Change Query GETs for `/deletes` and `/keyChanges`. The
+  fixed `availableChangeVersions` endpoint uses a separate pipeline. Each
+  request that reaches the check resolves the client's application context and
+  then its cached profile assignments, including for a client with no profiles
+  assigned. A missing application context answers 401. An unavailable
+  application context answers 503, as does a failed Configuration Service
+  lookup of the assignments on a cache miss. The check fails closed. Earlier
+  releases resolved the application context in these pipelines only when the
+  resource used ownership-based authorization. A Change Query GET also checks a
+  profile named in its `Accept` header, as the ODS/API does before it
+  dispatches the request. A malformed header answers 400, a rejected name 406
+  configured but invalid, and an unknown name 406 not supported by this host. A
+  writable header naming a loaded profile answers 400, as on other GETs. A
+  readable header that names a loaded profile, or standard JSON, gets the usual
+  Change Query response without the profile. DELETE ignores profile headers.
 - A profile CMS lists but answers 404 for is absent, not rejected, and an
   assigned profile id the catalog does not list is still dropped.
 
@@ -1217,8 +1238,11 @@ Service answers 503 rather than any of the profile answers above. Building a
 non-empty catalog also resolves the deployment's relational mapping set, whose
 compiled collection keys validate each profile. See
 [Profile-Validation-Rules.md](./Profile-Validation-Rules.md). When that mapping
-set is unavailable, DMS logs the cause and answers 503. Neither failure is
-cached. The next request that needs the unavailable data retries its load.
+set is unavailable, DMS logs the cause and answers 503. The profile cache stores
+only completed catalogs. A request that needs the catalog after a failed build
+starts another build. A mapping set provider with a nonzero
+`MappingPacks:FailureCooldownSeconds` returns its cached mapping failure until
+the cooldown expires.
 
 ### 8.3 Error Response Format
 

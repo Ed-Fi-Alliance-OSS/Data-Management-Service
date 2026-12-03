@@ -116,8 +116,10 @@ Extension Validation.
   identity of its one document reference, such as `classPeriodReference` on BellSchedule
   `classPeriods`. The merged API schema can lose an extension constraint whose relative paths
   match a base one, so the compiled keys are authoritative. The catalog resolves the mapping set
-  once per build; if it cannot, the build fails as unavailable profile data (503) and is retried
-  on the next request.
+  once per build; if it cannot, the build fails as unavailable profile data (503). The next
+  request that needs the catalog builds it again. A mapping set provider with a nonzero
+  `MappingPacks:FailureCooldownSeconds` returns its cached mapping failure until the cooldown
+  expires.
 - **Severity**: Error
 - **Example**: `<Property name="schoolId"/>` rejects a School profile,
   `<Object name="schoolReference"/>` rejects a StudentSchoolAssociation profile, and a
@@ -153,6 +155,16 @@ does not have differently:
   loads
 
 ## General Validation Rules
+
+### Extension Wrapper
+
+A `Property`, `Object` or `Collection` rule that names the `_ext` wrapper makes the profile
+invalid with an Error, in every member selection mode and at any depth. Select an extension with
+an `Extension` rule that names its namespace.
+
+For example, `<Collection name="_ext" memberSelection="IncludeAll"/>` and
+`<Object name="_ext" memberSelection="IncludeAll"/>` reject the profile.
+`<Extension name="Sample" memberSelection="IncludeAll"/>` selects the Sample extension.
 
 ### Empty Profiles
 
