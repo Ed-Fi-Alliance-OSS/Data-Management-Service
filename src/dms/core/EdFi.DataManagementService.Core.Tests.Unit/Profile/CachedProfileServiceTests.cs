@@ -2101,7 +2101,7 @@ public class CachedProfileServiceTests
     }
 
     /// <summary>
-    /// Profiles the catalog rejects at load time (DMS-1703): a request that names one, or comes from
+    /// Profiles the catalog rejects at load time: a request that names one, or comes from
     /// a client that has one assigned, is refused with 406 invalid-profile-usage, as the ODS/API does,
     /// rather than treated as an unknown profile or served without it.
     /// </summary>

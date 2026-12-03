@@ -4018,7 +4018,7 @@ public class ProfileDataValidatorTests
     }
 
     /// <summary>
-    /// ExcludeOnly rules the ODS/API rejects at load time (DMS-1703): a rule that names a member
+    /// ExcludeOnly rules the ODS/API rejects at load time: a rule that names a member
     /// the resource does not have, or that excludes an identity member, is an error at any level.
     /// </summary>
     public class Given_ExcludeOnly_rules_the_ODS_API_rejects

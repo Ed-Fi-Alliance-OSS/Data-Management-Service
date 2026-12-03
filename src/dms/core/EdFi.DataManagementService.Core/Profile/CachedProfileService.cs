@@ -900,7 +900,7 @@ internal class CachedProfileService(
                 //
                 // Bounded as load mitigation: the catalog is all-or-nothing, so one failed fetch
                 // fails the whole attempt, and the unbounded burst of one request per profile
-                // coincided with the CMS timeouts tracked in DMS-1556 (their cause is not
+                // coincided with observed CMS timeouts (their cause is not
                 // established). After the first failure no further fetches start, so a failing
                 // attempt ends sooner and stops adding load to a struggling CMS.
                 var fetchResults = new (long ProfileId, CmsProfileResponse? Response)[profiles.Count];

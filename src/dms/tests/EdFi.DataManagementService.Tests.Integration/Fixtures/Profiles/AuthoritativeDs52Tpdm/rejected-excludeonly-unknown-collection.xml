@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    The DMS-1703 reproduction: a write-only ExcludeOnly rule names a collection School does not have.
+    A write-only ExcludeOnly rule names a collection School does not have.
     DMS rejects it when the catalog loads, as the ODS/API does, so a request that names it, or that
     comes from a client assigned it, is refused with 406 rather than answered 405 or 500.
 -->

@@ -665,7 +665,7 @@ public class PipelineOrderingTests
 
     /// <summary>
     /// The resource pipelines that resolve no profile refuse a client with a rejected profile
-    /// assigned (DMS-1703). The guard sits where the other resource pipelines resolve the profile,
+    /// assigned. The guard sits where the other resource pipelines resolve the profile,
     /// and every resource pipeline runs exactly one of the two.
     /// </summary>
     [TestFixture]

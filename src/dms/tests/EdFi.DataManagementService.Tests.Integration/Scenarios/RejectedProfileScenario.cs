@@ -12,8 +12,8 @@ namespace EdFi.DataManagementService.Tests.Integration.Scenarios;
 
 /// <summary>
 /// A profile the catalog rejects at load time is refused with 406 invalid-profile-usage, as in the
-/// ODS/API (DMS-1703): when a request names it, and on every resource request from a client assigned
-/// it. Runs the Jira reproduction through <c>Fixtures/Profiles/AuthoritativeDs52Tpdm</c>.
+/// ODS/API: when a request names it, and on every resource request from a client assigned
+/// it. Runs the reported reproduction through <c>Fixtures/Profiles/AuthoritativeDs52Tpdm</c>.
 /// </summary>
 internal static class RejectedProfileScenario
 {

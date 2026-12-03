@@ -675,8 +675,8 @@ public static class ProfileDefinitions
         """;
 
     /// <summary>
-    /// Invalid profile: a write-only ExcludeOnly rule names a collection School does not have (the
-    /// DMS-1703 reproduction). Expected behavior: Profile loading fails with error, and GET, PUT and
+    /// Invalid profile: a write-only ExcludeOnly rule names a collection School does not have.
+    /// Expected behavior: Profile loading fails with error, and GET, PUT and
     /// POST naming it, or any request from a client assigned it, return 406 rather than 405 or 500.
     /// </summary>
     public const string InvalidExcludeOnlyUnknownCollectionName = "E2E-Invalid-ExcludeOnly-UnknownCollection";

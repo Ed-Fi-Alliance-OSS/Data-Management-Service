@@ -216,7 +216,7 @@ Feature: Profile Definition Validation
 
     Rule: A request that names a rejected profile is refused with 406, whatever the method
 
-        # The DMS-1703 reproduction: a write-only ExcludeOnly rule names a collection School does not
+        # A write-only ExcludeOnly rule names a collection School does not
         # have. Once loaded, it answered 405 to GET and 500 to PUT and POST; rejected, it answers 406.
         @e2e-ci-shard-2
         Scenario: 08 GET, PUT and POST naming a rejected write-only profile return 406 and change nothing
