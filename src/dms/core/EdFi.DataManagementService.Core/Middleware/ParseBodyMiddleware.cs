@@ -29,13 +29,22 @@ internal class ParseBodyMiddleware(
         var request = requestInfo.FrontendRequest;
         logger.LogDebug("Entering ParseBodyMiddleware - {TraceId}", request.TraceId.Value);
 
-        var result = request.BodyStream is { } stream
-            ? await JsonBodyReader.ReadAsync(
-                stream,
-                propertyNameComparer,
-                requestInfo.RequestCancellationToken
-            )
-            : ReadLegacyBody(request);
+        JsonBodyReadResult result;
+        try
+        {
+            result = request.BodyStream is { } stream
+                ? await JsonBodyReader.ReadAsync(
+                    stream,
+                    propertyNameComparer,
+                    requestInfo.RequestCancellationToken
+                )
+                : ReadLegacyBody(request);
+        }
+        catch (IOException ex)
+        {
+            requestInfo.BodyReadException = ex;
+            throw;
+        }
 
         if (result.ParseErrorMessage is { } error)
         {
@@ -91,7 +100,7 @@ internal class ParseBodyMiddleware(
         await next();
     }
 
-    // Used until the HTTP adapter and direct Core callers forward streams.
+    // Used until the remaining direct Core callers forward streams.
     private JsonBodyReadResult ReadLegacyBody(FrontendRequest request)
     {
         if (request.BodyParseErrorMessage is not null)
