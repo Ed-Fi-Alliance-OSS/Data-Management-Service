@@ -1053,9 +1053,7 @@ the extension:
   object inside the extension is kept only when that object is kept for its
   own hidden data. For example, a profile that excludes `schoolDistricts` from
   the Sample address extension keeps the required `onBusRoute` when a write
-  omits the extension. Until DMS-1742 is fixed, that particular update fails
-  earlier with HTTP 500, because Sample's address items are keyed by
-  descriptors.
+  omits the extension.
 - An extension the `ExcludeOnly` parent does not list is included with all its
   members.
 - Under an `IncludeOnly` parent, only listed extensions are included, and

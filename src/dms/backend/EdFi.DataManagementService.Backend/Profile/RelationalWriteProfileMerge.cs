@@ -282,7 +282,10 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
             );
 
             // The walker invokes this delegate only while walking, after construction has
-            // assigned it, so the delegate can ask the walker about hidden child rows.
+            // assigned it, so the delegate can ask the walker about hidden child rows. Each
+            // collection-aligned scope instance is synthesized with the walker's request, whose
+            // scope states carry the same backend-id ancestors as scopeAddress, so the inlined
+            // descendant states it collects belong to that instance.
             ProfileCollectionWalker walker = null!;
             walker = new ProfileCollectionWalker(
                 request,
@@ -299,7 +302,7 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
                     currentRowProjection
                 ) =>
                     SynthesizeSeparateScopeInstance(
-                        request,
+                        walker.CollectionAlignedScopeRequest,
                         tablePlan,
                         scopeAddress,
                         separateScopeParentPhysicalIdentityValues,

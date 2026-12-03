@@ -68,6 +68,13 @@ internal sealed class ProfileCollectionWalker
         ImmutableArray<CurrentCollectionRowSnapshot>
     > _currentRowsByJsonScopeAndParent;
 
+    /// <summary>
+    /// The merge request that collection-aligned extension scopes are looked up and synthesized
+    /// with: <see cref="_request"/> with the scope states those scopes own re-addressed to
+    /// backend-id ancestors. See <see cref="BuildCollectionAlignedScopeRequest"/>.
+    /// </summary>
+    internal RelationalWriteProfileMergeRequest CollectionAlignedScopeRequest { get; }
+
     // Per-merge precomputed caches. EnumerateDirectChildCollectionScopes used to scan
     // TablePlansInDependencyOrder on every recursive parent walk; caching the direct-child
     // plan list per parent JsonScope makes each enumeration a dictionary lookup. The other
@@ -150,6 +157,14 @@ internal sealed class ProfileCollectionWalker
             _resolvedReferenceLookups
         );
         _visibleRequestItemsByChildScopeAndParent = BuildVisibleRequestItemsIndex(
+            _request,
+            tablePlanByJsonScope,
+            currentRowsByJsonScope,
+            _currentRowsByJsonScopeAndParent,
+            storedRowsByJsonScope,
+            _resolvedReferenceLookups
+        );
+        CollectionAlignedScopeRequest = BuildCollectionAlignedScopeRequest(
             _request,
             tablePlanByJsonScope,
             currentRowsByJsonScope,
@@ -796,14 +811,19 @@ internal sealed class ProfileCollectionWalker
                     + "SynthesizeSeparateScopeInstance delegate was supplied."
             );
 
+        // scopeAddress carries the backend-id ancestors of the matched, hidden or inserted parent
+        // row, so the scope states come from the request whose aligned scope states carry them too.
         var scopeAddress = BuildAlignedScopeAddress(parentContext, alignedScopeTablePlan);
         var requestScope = ProfileMemberGovernanceRules.LookupRequestScope(
-            _request.ProfileRequest,
+            CollectionAlignedScopeRequest.ProfileRequest,
             scopeAddress
         );
-        var storedScope = _request.ProfileAppliedContext is null
+        var storedScope = CollectionAlignedScopeRequest.ProfileAppliedContext is null
             ? null
-            : ProfileMemberGovernanceRules.LookupStoredScope(_request.ProfileAppliedContext, scopeAddress);
+            : ProfileMemberGovernanceRules.LookupStoredScope(
+                CollectionAlignedScopeRequest.ProfileAppliedContext,
+                scopeAddress
+            );
 
         var attachedScopeData = TryLocateAttachedAlignedScopeData(parentContext, alignedScopeTablePlan);
         var scopedRequestNode = TryResolveAlignedScopeRequestNode(parentContext, alignedScopeTablePlan);
@@ -2839,6 +2859,224 @@ internal sealed class ProfileCollectionWalker
             result[key] = [.. bucket];
         }
         return result;
+    }
+
+    /// <summary>
+    /// Returns <paramref name="request"/> with the request and stored scope states owned by a
+    /// collection-aligned extension scope table re-addressed to backend-id ancestor identities: the
+    /// aligned scope's own states and those of the non-collection scopes inlined on its table.
+    /// </summary>
+    /// <remarks>
+    /// <para>Core addresses these states by the document identities of their ancestor collection
+    /// items (descriptor URIs, document-reference natural keys), while the walker addresses an
+    /// aligned scope instance by the canonicalized identity of the matched, hidden or inserted
+    /// parent row. Re-addressing the states the same way <see cref="BuildVisibleStoredRowsIndex"/>
+    /// and <see cref="BuildVisibleRequestItemsIndex"/> canonicalize row ancestors lets the aligned
+    /// scope lookup, <see cref="ProfileSeparateScopeDescendantStates.Collect"/> and the direct-scope
+    /// address checks in the separate-table classifier all compare one form. Each side keeps its
+    /// own states: a stored state is canonicalized against the current rows, and a request state
+    /// through the request-cycle reference cache at the request path of the visible request item
+    /// that is its innermost ancestor, so an inserted reference-keyed item resolves too. A request
+    /// state with no such item (a parent the request recases, which the ancestor alignment already
+    /// matched to a stored row) is canonicalized against the current rows.</para>
+    /// <para>Only these states are re-addressed, and only in the returned request: the hidden-path
+    /// expansion in <see cref="BuildVisibleStoredRowsIndex"/> matches raw stored-state ancestors
+    /// against raw row addresses, and states the walker never looks up by address are left as
+    /// Core emitted them.</para>
+    /// </remarks>
+    private static RelationalWriteProfileMergeRequest BuildCollectionAlignedScopeRequest(
+        RelationalWriteProfileMergeRequest request,
+        IReadOnlyDictionary<string, TableWritePlan> tablePlanByJsonScope,
+        IReadOnlyDictionary<string, ImmutableArray<CurrentCollectionRowSnapshot>> currentRowsByJsonScope,
+        IReadOnlyDictionary<
+            (string JsonScope, ScopeInstanceAddress ParentAddress),
+            ImmutableArray<CurrentCollectionRowSnapshot>
+        > currentRowsByJsonScopeAndParent,
+        IReadOnlyDictionary<string, ImmutableArray<VisibleStoredCollectionRow>> storedRowsByJsonScope,
+        FlatteningResolvedReferenceLookupSet resolvedReferenceLookups
+    )
+    {
+        var ownedByCollectionAlignedScopeByJsonScope = new Dictionary<string, bool>(StringComparer.Ordinal);
+
+        bool IsOwnedByCollectionAlignedScope(ScopeInstanceAddress address)
+        {
+            if (address.AncestorCollectionInstances.IsDefaultOrEmpty)
+            {
+                return false;
+            }
+
+            if (!ownedByCollectionAlignedScopeByJsonScope.TryGetValue(address.JsonScope, out var owned))
+            {
+                owned =
+                    ProfileBindingClassificationCore
+                        .ResolveOwnerTablePlan(address.JsonScope, request.WritePlan)
+                        ?.TableModel.IdentityMetadata.TableKind is DbTableKind.CollectionExtensionScope;
+                ownedByCollectionAlignedScopeByJsonScope[address.JsonScope] = owned;
+            }
+
+            return owned;
+        }
+
+        ScopeInstanceAddress CanonicalizeAgainstCurrentRows(ScopeInstanceAddress address) =>
+            RelationalWriteProfileMergeSynthesizer.CanonicalizeAddressAncestors(
+                address,
+                tablePlanByJsonScope,
+                currentRowsByJsonScope,
+                currentRowsByJsonScopeAndParent,
+                storedRowsByJsonScope,
+                resolvedReferenceLookups,
+                request.WritePlan
+            );
+
+        Dictionary<ScopeInstanceAddress, string>? requestJsonPathByItemInstance = null;
+
+        ScopeInstanceAddress CanonicalizeRequestAddress(ScopeInstanceAddress address)
+        {
+            requestJsonPathByItemInstance ??= BuildRequestJsonPathByItemInstance(
+                request.ProfileRequest.VisibleRequestCollectionItems
+            );
+
+            var ancestors = address.AncestorCollectionInstances;
+            return requestJsonPathByItemInstance.TryGetValue(
+                new ScopeInstanceAddress(ancestors[^1].JsonScope, ancestors),
+                out var requestJsonPath
+            )
+                ? RelationalWriteProfileMergeSynthesizer.CanonicalizeAddressAncestorsForRequestItem(
+                    address,
+                    requestJsonPath,
+                    tablePlanByJsonScope,
+                    currentRowsByJsonScope,
+                    currentRowsByJsonScopeAndParent,
+                    storedRowsByJsonScope,
+                    resolvedReferenceLookups,
+                    request.WritePlan
+                )
+                : CanonicalizeAgainstCurrentRows(address);
+        }
+
+        var requestScopeStates = ReAddressCollectionAlignedScopeStates(
+            request.ProfileRequest.RequestScopeStates,
+            state => state.Address,
+            (state, address) => state with { Address = address },
+            IsOwnedByCollectionAlignedScope,
+            CanonicalizeRequestAddress,
+            nameof(ProfileAppliedWriteRequest.RequestScopeStates)
+        );
+
+        var profileAppliedContext = request.ProfileAppliedContext;
+        var storedScopeStates = profileAppliedContext is null
+            ? default
+            : ReAddressCollectionAlignedScopeStates(
+                profileAppliedContext.StoredScopeStates,
+                state => state.Address,
+                (state, address) => state with { Address = address },
+                IsOwnedByCollectionAlignedScope,
+                CanonicalizeAgainstCurrentRows,
+                nameof(ProfileAppliedWriteContext.StoredScopeStates)
+            );
+
+        var requestChanged = requestScopeStates != request.ProfileRequest.RequestScopeStates;
+        var storedChanged =
+            profileAppliedContext is not null && storedScopeStates != profileAppliedContext.StoredScopeStates;
+
+        if (!requestChanged && !storedChanged)
+        {
+            return request;
+        }
+
+        return request with
+        {
+            ProfileRequest = requestChanged
+                ? request.ProfileRequest with
+                {
+                    RequestScopeStates = requestScopeStates,
+                }
+                : request.ProfileRequest,
+            ProfileAppliedContext = storedChanged
+                ? profileAppliedContext! with
+                {
+                    StoredScopeStates = storedScopeStates,
+                }
+                : profileAppliedContext,
+        };
+    }
+
+    /// <summary>
+    /// Maps each visible request item's instance address (its ancestor chain extended by the item
+    /// itself, the shape of the ancestor chain of a scope state under it) to its request JSON path.
+    /// </summary>
+    private static Dictionary<ScopeInstanceAddress, string> BuildRequestJsonPathByItemInstance(
+        ImmutableArray<VisibleRequestCollectionItem> visibleRequestItems
+    )
+    {
+        var result = new Dictionary<ScopeInstanceAddress, string>(ScopeInstanceAddressComparer.Instance);
+
+        foreach (var item in visibleRequestItems)
+        {
+            var itemAncestors = item.Address.ParentAddress.AncestorCollectionInstances.Add(
+                new AncestorCollectionInstance(item.Address.JsonScope, item.Address.SemanticIdentityInOrder)
+            );
+            result.TryAdd(
+                new ScopeInstanceAddress(item.Address.JsonScope, itemAncestors),
+                item.RequestJsonPath
+            );
+        }
+
+        return result;
+    }
+
+    /// <summary>
+    /// Returns <paramref name="states"/> with the address of every state that
+    /// <paramref name="isCollectionAlignedScopeState"/> selects replaced by its canonicalized form,
+    /// or <paramref name="states"/> itself when none changes. Two selected states that canonicalize
+    /// to one address would make the address lookup pick one of them silently, so that fails closed.
+    /// </summary>
+    private static ImmutableArray<TState> ReAddressCollectionAlignedScopeStates<TState>(
+        ImmutableArray<TState> states,
+        Func<TState, ScopeInstanceAddress> getAddress,
+        Func<TState, ScopeInstanceAddress, TState> withAddress,
+        Func<ScopeInstanceAddress, bool> isCollectionAlignedScopeState,
+        Func<ScopeInstanceAddress, ScopeInstanceAddress> canonicalize,
+        string streamName
+    )
+    {
+        if (states.IsDefaultOrEmpty)
+        {
+            return states;
+        }
+
+        TState[]? reAddressed = null;
+        var canonicalAddresses = new HashSet<ScopeInstanceAddress>(ScopeInstanceAddressComparer.Instance);
+
+        for (var i = 0; i < states.Length; i++)
+        {
+            var address = getAddress(states[i]);
+            if (!isCollectionAlignedScopeState(address))
+            {
+                continue;
+            }
+
+            var canonicalAddress = canonicalize(address);
+            if (!canonicalAddresses.Add(canonicalAddress))
+            {
+                throw new InvalidOperationException(
+                    $"Two {streamName} entries for scope "
+                        + $"'{LogSanitizer.SanitizeInternalValueForLog(address.JsonScope)}' canonicalize to the "
+                        + "same backend scope instance address, so the collection-aligned scope lookup "
+                        + "cannot tell them apart."
+                );
+            }
+
+            if (ReferenceEquals(canonicalAddress, address))
+            {
+                continue;
+            }
+
+            reAddressed ??= [.. states];
+            reAddressed[i] = withAddress(states[i], canonicalAddress);
+        }
+
+        return reAddressed is null ? states : ImmutableArray.Create(reAddressed);
     }
 
     /// <summary>

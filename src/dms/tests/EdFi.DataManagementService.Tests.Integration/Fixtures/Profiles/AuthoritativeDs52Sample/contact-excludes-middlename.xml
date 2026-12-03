@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    A writable Contact profile that only excludes the optional middleName. It does not name
+    addresses or their Sample extension, so both stay fully visible.
+-->
+<Profile name="Contact-Excludes-MiddleName">
+    <Resource name="Contact">
+        <WriteContentType memberSelection="ExcludeOnly">
+            <Property name="middleName" />
+        </WriteContentType>
+    </Resource>
+</Profile>
