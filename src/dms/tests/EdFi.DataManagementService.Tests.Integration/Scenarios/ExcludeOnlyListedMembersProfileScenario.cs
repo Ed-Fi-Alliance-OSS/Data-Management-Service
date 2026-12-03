@@ -1015,6 +1015,31 @@ internal static class ExcludeOnlyListedMembersProfileScenario
     {
         await SeedSchoolYearsAsync(harness);
 
+        // The profile hides the required schoolYearTypeReference, so it cannot create a Survey.
+        const string RefusedSurveyIdentifier = "PROPERTY-SCHOOL-YEAR-CREATE";
+        JsonObject create = Survey(RefusedSurveyIdentifier, "Original");
+        create["schoolYearTypeReference"] = new JsonObject { ["schoolYear"] = 2027 };
+        using (
+            HttpResponseMessage createResponse = await SendAsync(
+                harness,
+                HttpMethod.Post,
+                SurveysEndpoint,
+                create,
+                SurveySchoolYearPropertyExcludedWritable
+            )
+        )
+        {
+            string body = await createResponse.Content.ReadAsStringAsync();
+            createResponse.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
+            JsonNode.Parse(body)!["type"]!.GetValue<string>().Should().Be(DataPolicyEnforcedType);
+        }
+
+        JsonArray afterRefusal = await GetManyAsync(
+            harness,
+            $"{SurveysEndpoint}?surveyIdentifier={RefusedSurveyIdentifier}"
+        );
+        afterRefusal.Should().BeEmpty("a refused create must not store the survey");
+
         // A Property rule hides schoolYearTypeReference from the write as well, but request
         // validation still requires the reference, so the request sends one, and its value is
         // ignored. The update must take the school year from storage.

@@ -564,7 +564,7 @@ public static partial class ParityScenarioCatalog
         ),
         ListedMembers(
             "ListedKeyUnifiedReferenceProperty",
-            "PUT and a POST that updates keep a Survey's schoolYearTypeReference, listed as a Property and sent with another school year, whose school year shares a non-nullable column with an absent sessionReference.",
+            "A POST that would create a Survey returns 400 data-policy-enforced and stores nothing. PUT and a POST that updates keep the stored school year when a Property rule hides schoolYearTypeReference and there is no sessionReference.",
             "It_keeps_the_stored_school_year_when_an_update_lists_a_key_unified_reference_as_a_property"
         ),
         ListedMembers(
