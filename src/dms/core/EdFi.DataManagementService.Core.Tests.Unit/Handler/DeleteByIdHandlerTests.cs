@@ -859,7 +859,6 @@ actual: {_requestInfo.FrontendResponse.Body}
         public async Task Setup()
         {
             _requestInfo.FrontendRequest = new FrontendRequest(
-                Body: "{}",
                 Form: [],
                 Headers: new Dictionary<string, string> { ["If-Match"] = "\"72\"" },
                 Path: "/ed-fi/assessments/aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb",

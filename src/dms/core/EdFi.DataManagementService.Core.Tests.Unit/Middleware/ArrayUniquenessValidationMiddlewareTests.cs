@@ -46,7 +46,6 @@ public class ArrayUniquenessValidationMiddlewareTests
     {
         FrontendRequest frontEndRequest = new(
             Path: $"ed-fi/{endpointName}",
-            Body: rawJsonBody,
             Form: null,
             Headers: [],
             QueryParameters: [],
@@ -105,7 +104,6 @@ public class ArrayUniquenessValidationMiddlewareTests
     {
         FrontendRequest frontEndRequest = new(
             Path: $"ed-fi/{endpointName}",
-            Body: jsonBody,
             Form: null,
             Headers: [],
             QueryParameters: [],
@@ -147,7 +145,6 @@ public class ArrayUniquenessValidationMiddlewareTests
     {
         FrontendRequest frontEndRequest = new(
             Path: $"ed-fi/{endpointName}",
-            Body: jsonBody,
             Form: null,
             Headers: [],
             QueryParameters: [],

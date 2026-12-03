@@ -69,7 +69,7 @@ internal static class JsonBodyReader
         }
     }
 
-    internal static JsonBodyReadResult Parse(ReadOnlySpan<byte> body, StringComparer nameComparer)
+    private static JsonBodyReadResult Parse(ReadOnlySpan<byte> body, StringComparer nameComparer)
     {
         if (body.StartsWith(Encoding.UTF8.Preamble))
         {
@@ -133,7 +133,7 @@ internal static class JsonBodyReader
     /// Reads every string value, so a malformed one throws here with its path. Property names were
     /// already read by the duplicate-property scan, which rejects a malformed one first.
     /// </summary>
-    internal static void MaterializeStrings(JsonNode? node)
+    private static void MaterializeStrings(JsonNode? node)
     {
         switch (node)
         {

@@ -36,7 +36,6 @@ public class ExtractDocumentInfoMiddlewareTests
     {
         return new(
             new(
-                Body: body,
                 Form: null,
                 Headers: [],
                 QueryParameters: [],

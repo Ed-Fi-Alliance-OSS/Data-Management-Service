@@ -92,7 +92,6 @@ internal static class No
     /// </summary>
     public static FrontendRequest CreateFrontendRequest(string traceId) =>
         new(
-            Body: "{}",
             Form: [],
             Headers: [],
             Path: "",

@@ -73,11 +73,17 @@ public class Given_Duplicate_Property_Path_Scanning(string json, bool expectedFo
     {
         _found = DuplicatePropertyPathScanner.TryFindFirstDuplicatePropertyPath(
             Encoding.UTF8.GetBytes(json),
+            StringComparer.Ordinal,
             out _path
         );
-        _emptyFound = DuplicatePropertyPathScanner.TryFindFirstDuplicatePropertyPath("{}"u8, out _emptyPath);
+        _emptyFound = DuplicatePropertyPathScanner.TryFindFirstDuplicatePropertyPath(
+            "{}"u8,
+            StringComparer.Ordinal,
+            out _emptyPath
+        );
         _repeatedFound = DuplicatePropertyPathScanner.TryFindFirstDuplicatePropertyPath(
             Encoding.UTF8.GetBytes(json),
+            StringComparer.Ordinal,
             out _repeatedPath
         );
     }

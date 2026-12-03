@@ -3,8 +3,6 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
-using System.Text;
-using EdFi.DataManagementService.Core.External.Frontend;
 using EdFi.DataManagementService.Core.Model;
 using EdFi.DataManagementService.Core.Pipeline;
 using EdFi.DataManagementService.Core.Utilities;
@@ -32,13 +30,11 @@ internal class ParseBodyMiddleware(
         JsonBodyReadResult result;
         try
         {
-            result = request.BodyStream is { } stream
-                ? await JsonBodyReader.ReadAsync(
-                    stream,
-                    propertyNameComparer,
-                    requestInfo.RequestCancellationToken
-                )
-                : ReadLegacyBody(request);
+            result = await JsonBodyReader.ReadAsync(
+                request.BodyStream,
+                propertyNameComparer,
+                requestInfo.RequestCancellationToken
+            );
         }
         catch (IOException ex)
         {
@@ -98,34 +94,5 @@ internal class ParseBodyMiddleware(
         requestInfo.ParsedBody = result.ParsedBody;
         requestInfo.DuplicatePropertyPath = result.DuplicatePropertyPath;
         await next();
-    }
-
-    // Used until the remaining direct Core callers forward streams.
-    private JsonBodyReadResult ReadLegacyBody(FrontendRequest request)
-    {
-        if (request.BodyParseErrorMessage is not null)
-        {
-            return new(null, ParseErrorMessage: request.BodyParseErrorMessage);
-        }
-
-        if (request.ParsedBody is null)
-        {
-            return request.Body is null
-                ? default
-                : JsonBodyReader.Parse(Encoding.UTF8.GetBytes(request.Body), propertyNameComparer);
-        }
-
-        if (request.DuplicatePropertyPath is null)
-        {
-            try
-            {
-                JsonBodyReader.MaterializeStrings(request.ParsedBody);
-            }
-            catch (InvalidOperationException ex)
-            {
-                return new(null, ParseErrorMessage: ex.Message, HasMalformedString: true);
-            }
-        }
-        return new(request.ParsedBody, request.DuplicatePropertyPath);
     }
 }
