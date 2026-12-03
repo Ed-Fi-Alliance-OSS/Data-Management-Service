@@ -1207,12 +1207,18 @@ fails with an unhandled 500:
 | Profile excludes required members (non-creatable) | 400 | `data-policy-enforced` |
 | Profile excludes required child item members | 400 | `data-policy-enforced` |
 | Profile data unavailable from the Configuration Service (any failure other than a 404 for a single profile, including timeout, transport, malformed response, or a 404 for the application) | 503 | `service-unavailable` |
+| Relational mapping set unavailable while DMS builds the profile catalog | 503 | `service-unavailable` |
 
 **Note:** All error types use the `urn:ed-fi:api:` prefix.
 
-**Note:** The 503 row applies to resource requests, token info, and the profile
+**Note:** The 503 rows apply to resource requests, token info, and the profile
 metadata endpoints. A failed fetch of profile data from the Configuration
-Service answers 503 rather than any of the profile answers above.
+Service answers 503 rather than any of the profile answers above. Building a
+non-empty catalog also resolves the deployment's relational mapping set, whose
+compiled collection keys validate each profile. See
+[Profile-Validation-Rules.md](./Profile-Validation-Rules.md). When that mapping
+set is unavailable, DMS logs the cause and answers 503. Neither failure is
+cached. The next request that needs the unavailable data retries its load.
 
 ### 8.3 Error Response Format
 

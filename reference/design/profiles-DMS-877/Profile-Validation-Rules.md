@@ -109,9 +109,9 @@ Extension Validation.
   member also excludes that identity member. As in the ODS/API, the key members of a collection
   item are identity members of the item: a rule inside the item cannot exclude them, while a rule
   that lists the whole collection can. The keys are the semantic identity bindings of each
-  collection table in the deployment's compiled relational mapping set, not inferred from the API
-  schema. That covers base and extension collections, and keeps the compiler's choices: a
-  collection's own `arrayUniquenessConstraints` paths, including an extension's constraint that
+  collection table in the deployment's compiled relational mapping set. That covers base and
+  extension collections, and keeps the compiler's choices: a collection's own
+  `arrayUniquenessConstraints` paths, including an extension's constraint that
   the compiler aligns onto a base collection, take precedence; an item with none is keyed by the
   identity of its one document reference, such as `classPeriodReference` on BellSchedule
   `classPeriods`. The merged API schema can lose an extension constraint whose relative paths
