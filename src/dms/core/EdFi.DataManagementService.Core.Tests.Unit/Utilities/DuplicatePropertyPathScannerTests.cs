@@ -100,3 +100,62 @@ public class Given_Duplicate_Property_Path_Scanning(string json, bool expectedFo
     [Test]
     public void It_reports_the_same_path_on_a_repeated_scan() => _repeatedPath.Should().Be(expectedPath);
 }
+
+[TestFixture]
+public class Given_Duplicate_Property_Path_Scanning_With_A_Name_Comparer
+{
+    private const string MultipleRepeats =
+        """{"Items":[{},{"Ref":{"unknown":1,"Unknown":2},"exact":3,"exact":4}],"later":5,"later":6}""";
+
+    [TestCase(MultipleRepeats, StringComparison.OrdinalIgnoreCase, "$.Items[1].Ref.Unknown")]
+    [TestCase(MultipleRepeats, StringComparison.Ordinal, "$.Items[1].exact")]
+    [TestCase("""{"key":1,"key":2,"KEY":3}""", StringComparison.OrdinalIgnoreCase, "$.key")]
+    public void It_reports_the_first_matching_sibling_in_submitted_spelling(
+        string json,
+        StringComparison comparison,
+        string expectedPath
+    )
+    {
+        bool found = DuplicatePropertyPathScanner.TryFindFirstDuplicatePropertyPath(
+            Encoding.UTF8.GetBytes(json),
+            StringComparer.FromComparison(comparison),
+            out string path
+        );
+
+        found.Should().BeTrue();
+        path.Should().Be(expectedPath);
+    }
+
+    [TestCase(StringComparison.Ordinal)]
+    [TestCase(StringComparison.OrdinalIgnoreCase)]
+    public void It_keeps_sibling_names_local_to_each_object(StringComparison comparison)
+    {
+        var json = """{"x":1,"Ref":{"X":2},"Items":[{"x":3},{"x":4},{"X":5}]}"""u8;
+
+        bool found = DuplicatePropertyPathScanner.TryFindFirstDuplicatePropertyPath(
+            json,
+            StringComparer.FromComparison(comparison),
+            out string path
+        );
+
+        found.Should().BeFalse();
+        path.Should().BeEmpty();
+    }
+
+    [TestCase(StringComparison.Ordinal)]
+    [TestCase(StringComparison.OrdinalIgnoreCase)]
+    public void It_names_the_object_containing_a_malformed_property_name(StringComparison comparison)
+    {
+        Action scan = () =>
+            DuplicatePropertyPathScanner.TryFindFirstDuplicatePropertyPath(
+                """{"Items":[{},{"Ref":{"\uD800":1}}]}"""u8,
+                StringComparer.FromComparison(comparison),
+                out _
+            );
+
+        scan.Should()
+            .Throw<InvalidOperationException>()
+            .Which.Message.Should()
+            .EndWith(" Path: $.Items[1].Ref");
+    }
+}
