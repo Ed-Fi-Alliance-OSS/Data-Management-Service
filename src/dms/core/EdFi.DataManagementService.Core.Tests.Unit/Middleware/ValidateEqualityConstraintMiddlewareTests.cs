@@ -53,10 +53,11 @@ public class ValidateEqualityConstraintMiddlewareTests
         return new ValidateEqualityConstraintMiddleware(NullLogger.Instance, equalityConstraintValidator);
     }
 
-    internal RequestInfo Context(FrontendRequest frontendRequest, RequestMethod method)
+    internal RequestInfo Context(FrontendRequest frontendRequest, RequestMethod method, JsonNode parsedBody)
     {
         RequestInfo _requestInfo = new(frontendRequest, method, No.ServiceProvider)
         {
+            ParsedBody = parsedBody,
             ApiSchemaDocuments = SchemaDocuments(),
             PathComponents = new(
                 ProjectEndpointName: new("ed-fi"),
@@ -112,14 +113,13 @@ public class ValidateEqualityConstraintMiddlewareTests
                 """;
             var frontEndRequest = new FrontendRequest(
                 "ed-fi/bellschedules",
-                Body: jsonData,
                 Form: null,
                 Headers: [],
                 QueryParameters: [],
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
-            _requestInfo = Context(frontEndRequest, RequestMethod.POST);
+            _requestInfo = Context(frontEndRequest, RequestMethod.POST, JsonNode.Parse(jsonData)!);
             await Middleware().Execute(_requestInfo, Next());
         }
 
@@ -169,34 +169,21 @@ public class ValidateEqualityConstraintMiddlewareTests
                 """;
             var frontEndRequest = new FrontendRequest(
                 "ed-fi/bellschedules",
-                Body: jsonData,
                 Form: null,
                 Headers: [],
                 QueryParameters: [],
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
-            _requestInfo = Context(frontEndRequest, RequestMethod.POST);
-
-            if (_requestInfo.FrontendRequest.Body != null)
-            {
-                var body = JsonNode.Parse(_requestInfo.FrontendRequest.Body);
-                if (body != null)
-                {
-                    _requestInfo.ParsedBody = body;
-                }
-            }
+            _requestInfo = Context(frontEndRequest, RequestMethod.POST, JsonNode.Parse(jsonData)!);
 
             _nextCalls = 0;
             await Middleware()
-                .Execute(
-                    _requestInfo,
-                    () =>
-                    {
-                        _nextCalls++;
-                        return Task.CompletedTask;
-                    }
-                );
+                .Execute(_requestInfo, () =>
+                {
+                    _nextCalls++;
+                    return Task.CompletedTask;
+                });
         }
 
         [Test]
@@ -289,15 +276,13 @@ public class ValidateEqualityConstraintMiddlewareTests
 
             var frontEndRequest = new FrontendRequest(
                 "ed-fi/bellschedules",
-                Body: rawBody,
                 Form: null,
                 Headers: [],
                 QueryParameters: [],
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
-            _requestInfo = Context(frontEndRequest, RequestMethod.POST);
-            _requestInfo.ParsedBody = JsonNode.Parse(rawBody)!;
+            _requestInfo = Context(frontEndRequest, RequestMethod.POST, JsonNode.Parse(rawBody)!);
             _requestInfo.BackendProfileWriteContext = new BackendProfileWriteContext(
                 Request: new ProfileAppliedWriteRequest(
                     WritableRequestBody: JsonNode.Parse(shapedBody)!,
@@ -311,14 +296,11 @@ public class ValidateEqualityConstraintMiddlewareTests
             );
 
             await Middleware()
-                .Execute(
-                    _requestInfo,
-                    () =>
-                    {
-                        _nextCalled = true;
-                        return Task.CompletedTask;
-                    }
-                );
+                .Execute(_requestInfo, () =>
+                {
+                    _nextCalled = true;
+                    return Task.CompletedTask;
+                });
         }
 
         [Test]

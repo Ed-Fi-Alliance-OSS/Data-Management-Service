@@ -46,7 +46,6 @@ public class ArrayUniquenessValidationMiddlewareTests
     {
         FrontendRequest frontEndRequest = new(
             Path: $"ed-fi/{endpointName}",
-            Body: rawJsonBody,
             Form: null,
             Headers: [],
             QueryParameters: [],
@@ -88,14 +87,11 @@ public class ArrayUniquenessValidationMiddlewareTests
         var nextCalled = false;
 
         await Middleware()
-            .Execute(
-                requestInfo,
-                () =>
-                {
-                    nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            .Execute(requestInfo, () =>
+            {
+                nextCalled = true;
+                return Task.CompletedTask;
+            });
 
         return (requestInfo, nextCalled);
     }
@@ -108,7 +104,6 @@ public class ArrayUniquenessValidationMiddlewareTests
     {
         FrontendRequest frontEndRequest = new(
             Path: $"ed-fi/{endpointName}",
-            Body: jsonBody,
             Form: null,
             Headers: [],
             QueryParameters: [],
@@ -150,7 +145,6 @@ public class ArrayUniquenessValidationMiddlewareTests
     {
         FrontendRequest frontEndRequest = new(
             Path: $"ed-fi/{endpointName}",
-            Body: jsonBody,
             Form: null,
             Headers: [],
             QueryParameters: [],
@@ -180,14 +174,11 @@ public class ArrayUniquenessValidationMiddlewareTests
         var nextCalled = false;
 
         await Middleware()
-            .Execute(
-                requestInfo,
-                () =>
-                {
-                    nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            .Execute(requestInfo, () =>
+            {
+                nextCalled = true;
+                return Task.CompletedTask;
+            });
 
         return (requestInfo, nextCalled);
     }

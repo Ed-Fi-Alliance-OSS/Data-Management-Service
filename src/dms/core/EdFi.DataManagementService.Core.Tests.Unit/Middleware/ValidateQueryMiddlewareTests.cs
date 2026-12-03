@@ -280,15 +280,6 @@ public class ValidateQueryMiddlewareTests
                     ?? new JsonObject()
             );
 
-            if (docRefContext.FrontendRequest.Body != null)
-            {
-                var body = JsonNode.Parse(docRefContext.FrontendRequest.Body);
-                if (body != null)
-                {
-                    docRefContext.ParsedBody = body;
-                }
-            }
-
             return docRefContext;
         }
 
@@ -459,14 +450,11 @@ public class ValidateQueryMiddlewareTests
             _requestInfo = NewRequestInfo("abcdef");
 
             await Middleware()
-                .Execute(
-                    _requestInfo,
-                    () =>
-                    {
-                        _nextCalled = true;
-                        return Task.CompletedTask;
-                    }
-                );
+                .Execute(_requestInfo, () =>
+                {
+                    _nextCalled = true;
+                    return Task.CompletedTask;
+                });
         }
 
         [Test]
@@ -498,14 +486,11 @@ public class ValidateQueryMiddlewareTests
             bool nextCalled = false;
 
             await Middleware()
-                .Execute(
-                    requestInfo,
-                    () =>
-                    {
-                        nextCalled = true;
-                        return Task.CompletedTask;
-                    }
-                );
+                .Execute(requestInfo, () =>
+                {
+                    nextCalled = true;
+                    return Task.CompletedTask;
+                });
 
             nextCalled.Should().BeTrue();
         }
@@ -554,15 +539,6 @@ public class ValidateQueryMiddlewareTests
                 docRefContext.ProjectSchema.FindResourceSchemaNodeByEndpointName(new("academicWeeks"))
                     ?? new JsonObject()
             );
-
-            if (docRefContext.FrontendRequest.Body != null)
-            {
-                var body = JsonNode.Parse(docRefContext.FrontendRequest.Body);
-                if (body != null)
-                {
-                    docRefContext.ParsedBody = body;
-                }
-            }
 
             return docRefContext;
         }
@@ -641,15 +617,6 @@ public class ValidateQueryMiddlewareTests
                     ?? new JsonObject()
             );
 
-            if (docRefContext.FrontendRequest.Body != null)
-            {
-                var body = JsonNode.Parse(docRefContext.FrontendRequest.Body);
-                if (body != null)
-                {
-                    docRefContext.ParsedBody = body;
-                }
-            }
-
             return docRefContext;
         }
 
@@ -719,15 +686,6 @@ public class ValidateQueryMiddlewareTests
                 docRefContext.ProjectSchema.FindResourceSchemaNodeByEndpointName(new("academicWeeks"))
                     ?? new JsonObject()
             );
-
-            if (docRefContext.FrontendRequest.Body != null)
-            {
-                var body = JsonNode.Parse(docRefContext.FrontendRequest.Body);
-                if (body != null)
-                {
-                    docRefContext.ParsedBody = body;
-                }
-            }
 
             return docRefContext;
         }

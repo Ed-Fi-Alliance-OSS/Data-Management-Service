@@ -3,7 +3,6 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
-using System.Text.Json.Nodes;
 using EdFi.DataManagementService.Core.External.Model;
 
 namespace EdFi.DataManagementService.Core.External.Frontend;
@@ -17,10 +16,6 @@ public record FrontendRequest(
     /// The path must not include query parameters
     /// </summary>
     string Path,
-    /// <summary>
-    /// Request body provided by the frontend service as a raw string, or null if there is no body
-    /// </summary>
-    string? Body,
     /// <summary>
     /// Request form provided by the frontend service as a dictionary, or null if the Content-Type header isn't "x-www-form-urlencoded"
     /// </summary>
@@ -49,18 +44,6 @@ public record FrontendRequest(
     /// </summary>
     string? Tenant = null,
     /// <summary>
-    /// Request body provided by the frontend service as a parsed JSON body, or null if there is no pre-parsed body
-    /// </summary>
-    JsonNode? ParsedBody = null,
-    /// <summary>
-    /// Error message from a failed frontend JSON parse, or null if parsing succeeded or was not attempted
-    /// </summary>
-    string? BodyParseErrorMessage = null,
-    /// <summary>
-    /// JSON path for the first duplicate property found by the frontend, or null if none was found or scanning was not attempted
-    /// </summary>
-    string? DuplicatePropertyPath = null,
-    /// <summary>
     /// The content coding negotiated by the frontend for a successful resource response.
     /// </summary>
     ResponseContentCoding ResponseContentCoding = ResponseContentCoding.Identity,
@@ -76,7 +59,11 @@ public record FrontendRequest(
     /// <summary>
     /// The caller-owned UTF-8 JSON body, read from its current position during request processing.
     /// </summary>
-    Stream? BodyStream = null
+    Stream? BodyStream = null,
+    /// <summary>
+    /// Raw JSON text for token introspection. Resource writes and Identity JSON operations use BodyStream.
+    /// </summary>
+    string? Body = null
 )
 {
     /// <summary>

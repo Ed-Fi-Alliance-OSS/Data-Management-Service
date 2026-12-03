@@ -79,10 +79,15 @@ namespace EdFi.DataManagementService.Core.Tests.Unit.Middleware
             return new CoerceRequestValuesMiddleware(NullLogger.Instance);
         }
 
-        internal RequestInfo Context(FrontendRequest frontendRequest, RequestMethod method)
+        internal RequestInfo Context(
+            FrontendRequest frontendRequest,
+            RequestMethod method,
+            JsonNode parsedBody
+        )
         {
             RequestInfo _requestInfo = new(frontendRequest, method, No.ServiceProvider)
             {
+                ParsedBody = parsedBody,
                 ApiSchemaDocuments = SchemaDocuments(),
                 PathComponents = new(
                     ProjectEndpointName: new("ed-fi"),
@@ -97,15 +102,6 @@ namespace EdFi.DataManagementService.Core.Tests.Unit.Middleware
                 _requestInfo.ProjectSchema.FindResourceSchemaNodeByEndpointName(new("schools"))
                     ?? new JsonObject()
             );
-
-            if (_requestInfo.FrontendRequest.Body != null)
-            {
-                var body = JsonNode.Parse(_requestInfo.FrontendRequest.Body);
-                if (body != null)
-                {
-                    _requestInfo.ParsedBody = body;
-                }
-            }
 
             return _requestInfo;
         }
@@ -125,14 +121,13 @@ namespace EdFi.DataManagementService.Core.Tests.Unit.Middleware
 
                 var frontEndRequest = new FrontendRequest(
                     Path: "ed-fi/schools",
-                    Body: jsonData,
                     Form: null,
                     Headers: [],
                     QueryParameters: [],
                     TraceId: new TraceId("traceId"),
                     RouteQualifiers: []
                 );
-                _requestInfo = Context(frontEndRequest, RequestMethod.POST);
+                _requestInfo = Context(frontEndRequest, RequestMethod.POST, JsonNode.Parse(jsonData)!);
                 await Middleware().Execute(_requestInfo, Next());
             }
 
@@ -233,14 +228,13 @@ namespace EdFi.DataManagementService.Core.Tests.Unit.Middleware
 
                 var frontEndRequest = new FrontendRequest(
                     Path: "ed-fi/schools",
-                    Body: jsonData,
                     Form: null,
                     Headers: [],
                     QueryParameters: [],
                     TraceId: new TraceId("traceId"),
                     RouteQualifiers: []
                 );
-                _requestInfo = Context(frontEndRequest, RequestMethod.POST);
+                _requestInfo = Context(frontEndRequest, RequestMethod.POST, JsonNode.Parse(jsonData)!);
                 await Middleware().Execute(_requestInfo, Next());
             }
 
@@ -296,14 +290,13 @@ namespace EdFi.DataManagementService.Core.Tests.Unit.Middleware
 
                 var frontEndRequest = new FrontendRequest(
                     Path: "ed-fi/schools",
-                    Body: jsonData,
                     Form: null,
                     Headers: [],
                     QueryParameters: [],
                     TraceId: new TraceId("traceId"),
                     RouteQualifiers: []
                 );
-                _requestInfo = Context(frontEndRequest, RequestMethod.POST);
+                _requestInfo = Context(frontEndRequest, RequestMethod.POST, JsonNode.Parse(jsonData)!);
                 await Middleware().Execute(_requestInfo, Next());
             }
 
@@ -349,14 +342,13 @@ namespace EdFi.DataManagementService.Core.Tests.Unit.Middleware
 
                 var frontEndRequest = new FrontendRequest(
                     Path: "ed-fi/schools",
-                    Body: jsonData,
                     Form: null,
                     Headers: [],
                     QueryParameters: [],
                     TraceId: new TraceId("traceId"),
                     RouteQualifiers: []
                 );
-                _requestInfo = Context(frontEndRequest, RequestMethod.POST);
+                _requestInfo = Context(frontEndRequest, RequestMethod.POST, JsonNode.Parse(jsonData)!);
                 _act = () => Middleware().Execute(_requestInfo, Next());
             }
 

@@ -129,7 +129,7 @@ public class ApiServiceWriteCancellationTests
     private static FrontendRequest BuildFrontendRequest() =>
         new(
             Path: "/ed-fi/students",
-            Body: "{}",
+            BodyStream: TestHelper.JsonBodyStream("{}"),
             Form: null,
             Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             {

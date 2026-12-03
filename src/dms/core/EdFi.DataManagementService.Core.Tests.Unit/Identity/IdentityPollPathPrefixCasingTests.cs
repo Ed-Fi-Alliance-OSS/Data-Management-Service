@@ -205,10 +205,10 @@ internal static class IdentityPollPathPrefixCasingTestSupport
             ]
         );
 
-    public static FrontendRequest BuildFrontendRequest(string path, JsonNode? parsedBody) =>
+    public static FrontendRequest BuildFrontendRequest(string path, string? body = null) =>
         new(
             Path: path,
-            Body: null,
+            BodyStream: TestHelper.JsonBodyStream(body),
             Form: null,
             Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             {
@@ -216,9 +216,7 @@ internal static class IdentityPollPathPrefixCasingTestSupport
             },
             QueryParameters: [],
             TraceId: new TraceId("identity-poll-prefix-casing"),
-            RouteQualifiers: [],
-            Tenant: null,
-            ParsedBody: parsedBody
+            RouteQualifiers: []
         );
 }
 
@@ -251,7 +249,7 @@ public class Given_A_Find_Request_Whose_Path_Has_A_Differently_Cased_Identity_Se
         _response = await apiService.IdentityFind(
             IdentityPollPathPrefixCasingTestSupport.BuildFrontendRequest(
                 "/tenantA/Identity/V2/Identities/find",
-                new JsonArray("605943412")
+                """["605943412"]"""
             ),
             CancellationToken.None
         );
@@ -299,7 +297,7 @@ public class Given_A_Search_Request_Whose_Path_Has_A_Differently_Cased_Identity_
         _response = await apiService.IdentitySearch(
             IdentityPollPathPrefixCasingTestSupport.BuildFrontendRequest(
                 "/tenantA/IDENTITY/v2/IDENTITIES/search",
-                new JsonArray(new JsonObject())
+                "[{}]"
             ),
             CancellationToken.None
         );
@@ -347,8 +345,7 @@ public class Given_An_Incomplete_Results_Poll_Whose_Path_Has_A_Differently_Cased
 
         _response = await apiService.IdentityResults(
             IdentityPollPathPrefixCasingTestSupport.BuildFrontendRequest(
-                "/tenantA/Identity/V2/Identities/results/{token}",
-                parsedBody: null
+                "/tenantA/Identity/V2/Identities/results/{token}"
             ),
             "poll-prefix-token-9",
             CancellationToken.None
@@ -399,7 +396,7 @@ public class Given_A_Find_Request_Whose_Prefix_Values_Spell_The_Identity_Segment
         _response = await apiService.IdentityFind(
             IdentityPollPathPrefixCasingTestSupport.BuildFrontendRequest(
                 "/identity/v2/identities/identity/v2/identities/find",
-                new JsonArray("605943412")
+                """["605943412"]"""
             ),
             CancellationToken.None
         );

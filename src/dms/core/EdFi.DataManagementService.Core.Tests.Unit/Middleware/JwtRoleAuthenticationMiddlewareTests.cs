@@ -52,7 +52,6 @@ public class JwtRoleAuthenticationMiddlewareTests
         RequestInfo requestInfo = new(
             new FrontendRequest(
                 Path: "/test",
-                Body: "{}",
                 Form: null,
                 Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 {
@@ -83,14 +82,11 @@ public class JwtRoleAuthenticationMiddlewareTests
             )
             .Returns((principal, clientAuthorizations));
 
-        await middleware.Execute(
-            requestInfo,
-            () =>
-            {
-                nextCalled = true;
-                return Task.CompletedTask;
-            }
-        );
+        await middleware.Execute(requestInfo, () =>
+        {
+            nextCalled = true;
+            return Task.CompletedTask;
+        });
 
         return (requestInfo, nextCalled);
     }
@@ -107,7 +103,6 @@ public class JwtRoleAuthenticationMiddlewareTests
         {
             var frontendRequest = new FrontendRequest(
                 Path: "/test",
-                Body: "{}",
                 Form: null,
                 Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
                 QueryParameters: [],
@@ -118,14 +113,11 @@ public class JwtRoleAuthenticationMiddlewareTests
 
             var (middleware, _, _) = CreateMiddleware();
 
-            await middleware.Execute(
-                _requestInfo,
-                () =>
-                {
-                    _nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(_requestInfo, () =>
+            {
+                _nextCalled = true;
+                return Task.CompletedTask;
+            });
         }
 
         [Test]
@@ -179,7 +171,6 @@ public class JwtRoleAuthenticationMiddlewareTests
         {
             var frontendRequest = new FrontendRequest(
                 Path: "/test",
-                Body: "{}",
                 Form: null,
                 Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 {
@@ -193,14 +184,11 @@ public class JwtRoleAuthenticationMiddlewareTests
 
             var (middleware, _, _) = CreateMiddleware();
 
-            await middleware.Execute(
-                _requestInfo,
-                () =>
-                {
-                    _nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(_requestInfo, () =>
+            {
+                _nextCalled = true;
+                return Task.CompletedTask;
+            });
         }
 
         [Test]
@@ -237,7 +225,6 @@ public class JwtRoleAuthenticationMiddlewareTests
         {
             var frontendRequest = new FrontendRequest(
                 Path: "/test",
-                Body: "{}",
                 Form: null,
                 Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 {
@@ -259,14 +246,11 @@ public class JwtRoleAuthenticationMiddlewareTests
                 )
                 .Returns((null, null));
 
-            await middleware.Execute(
-                _requestInfo,
-                () =>
-                {
-                    _nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(_requestInfo, () =>
+            {
+                _nextCalled = true;
+                return Task.CompletedTask;
+            });
         }
 
         [Test]
@@ -300,7 +284,6 @@ public class JwtRoleAuthenticationMiddlewareTests
         {
             var frontendRequest = new FrontendRequest(
                 Path: "/test",
-                Body: "{}",
                 Form: null,
                 Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 {
@@ -337,14 +320,11 @@ public class JwtRoleAuthenticationMiddlewareTests
                 )
                 .Returns((principal, clientAuthorizations));
 
-            await middleware.Execute(
-                _requestInfo,
-                () =>
-                {
-                    _nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(_requestInfo, () =>
+            {
+                _nextCalled = true;
+                return Task.CompletedTask;
+            });
         }
 
         [Test]
@@ -384,7 +364,6 @@ public class JwtRoleAuthenticationMiddlewareTests
         {
             var frontendRequest = new FrontendRequest(
                 Path: "/test",
-                Body: "{}",
                 Form: null,
                 Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 {
@@ -421,14 +400,11 @@ public class JwtRoleAuthenticationMiddlewareTests
                 )
                 .Returns((principal, clientAuthorizations));
 
-            await middleware.Execute(
-                _requestInfo,
-                () =>
-                {
-                    _nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(_requestInfo, () =>
+            {
+                _nextCalled = true;
+                return Task.CompletedTask;
+            });
         }
 
         [Test]
@@ -457,7 +433,6 @@ public class JwtRoleAuthenticationMiddlewareTests
         {
             var frontendRequest = new FrontendRequest(
                 Path: "/test",
-                Body: "{}",
                 Form: null,
                 Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 {
@@ -494,14 +469,11 @@ public class JwtRoleAuthenticationMiddlewareTests
                 )
                 .Returns((principal, clientAuthorizations));
 
-            await middleware.Execute(
-                _requestInfo,
-                () =>
-                {
-                    _nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(_requestInfo, () =>
+            {
+                _nextCalled = true;
+                return Task.CompletedTask;
+            });
         }
 
         [Test]
@@ -836,7 +808,6 @@ public class JwtRoleAuthenticationMiddlewareTests
         {
             var frontendRequest = new FrontendRequest(
                 Path: "/test",
-                Body: "{}",
                 Form: null,
                 Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 {
@@ -869,14 +840,11 @@ public class JwtRoleAuthenticationMiddlewareTests
                 )
                 .Returns((principal, clientAuthorizations));
 
-            await middleware.Execute(
-                _requestInfo,
-                () =>
-                {
-                    _nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(_requestInfo, () =>
+            {
+                _nextCalled = true;
+                return Task.CompletedTask;
+            });
         }
 
         [Test]
@@ -911,7 +879,6 @@ public class JwtRoleAuthenticationMiddlewareTests
         {
             var frontendRequest = new FrontendRequest(
                 Path: "/test",
-                Body: "{}",
                 Form: null,
                 Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 {
@@ -925,14 +892,11 @@ public class JwtRoleAuthenticationMiddlewareTests
 
             var (middleware, _, _) = CreateMiddleware();
 
-            await middleware.Execute(
-                _requestInfo,
-                () =>
-                {
-                    _nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(_requestInfo, () =>
+            {
+                _nextCalled = true;
+                return Task.CompletedTask;
+            });
         }
 
         [Test]
@@ -967,7 +931,6 @@ public class JwtRoleAuthenticationMiddlewareTests
         {
             var frontendRequest = new FrontendRequest(
                 Path: "/test",
-                Body: "{}",
                 Form: null,
                 Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 {
@@ -1004,14 +967,11 @@ public class JwtRoleAuthenticationMiddlewareTests
                 )
                 .Returns((principal, clientAuthorizations));
 
-            await middleware.Execute(
-                _requestInfo,
-                () =>
-                {
-                    _nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(_requestInfo, () =>
+            {
+                _nextCalled = true;
+                return Task.CompletedTask;
+            });
         }
 
         [Test]

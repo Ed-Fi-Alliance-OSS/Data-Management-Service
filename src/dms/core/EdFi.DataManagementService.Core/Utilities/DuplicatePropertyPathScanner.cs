@@ -12,14 +12,8 @@ namespace EdFi.DataManagementService.Core.Utilities;
 /// Finds the first duplicate property in original JSON tokens, preserving the existing path format.
 /// Callers must validate the complete JSON first: scanning returns immediately on a duplicate.
 /// </summary>
-public static class DuplicatePropertyPathScanner
+internal static class DuplicatePropertyPathScanner
 {
-    /// <summary>
-    /// Scans for exact duplicate property names using ordinal comparison.
-    /// </summary>
-    public static bool TryFindFirstDuplicatePropertyPath(ReadOnlySpan<byte> json, out string path) =>
-        TryFindFirstDuplicatePropertyPath(json, StringComparer.Ordinal, out path);
-
     /// <summary>
     /// Compares sibling names using <paramref name="nameComparer"/> and returns true with the
     /// first duplicate's path, or false with an empty path.

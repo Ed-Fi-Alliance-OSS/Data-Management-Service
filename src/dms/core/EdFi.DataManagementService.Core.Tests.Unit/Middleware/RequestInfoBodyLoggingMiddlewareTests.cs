@@ -50,7 +50,7 @@ public class RequestInfoBodyLoggingMiddlewareTests
         {
             using var stream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(json));
             var request = No.RequestInfo();
-            request.FrontendRequest = request.FrontendRequest with { Body = null, BodyStream = stream };
+            request.FrontendRequest = request.FrontendRequest with { BodyStream = stream };
             var logger = new RecordingLogger();
             var logging = new RequestInfoBodyLoggingMiddleware(logger, mask);
             var duplicates = new DuplicatePropertiesMiddleware(logger);
@@ -90,7 +90,6 @@ public class RequestInfoBodyLoggingMiddlewareTests
             var request = No.RequestInfo();
             request.FrontendRequest = request.FrontendRequest with
             {
-                Body = null,
                 BodyStream = stream,
                 Path = "/ed-fi/\r\nschools",
             };
@@ -135,7 +134,6 @@ public class RequestInfoBodyLoggingMiddlewareTests
 
             FrontendRequest frontEndRequest = new(
                 Path: "ed-fi/schools",
-                Body: """{ "schoolId":"12345", "nameOfInstitution":"School Test"}""",
                 Form: null,
                 Headers: [],
                 QueryParameters: [],
@@ -145,7 +143,7 @@ public class RequestInfoBodyLoggingMiddlewareTests
 
             _requestInfo = new(frontEndRequest, RequestMethod.POST, No.ServiceProvider)
             {
-                ParsedBody = System.Text.Json.Nodes.JsonNode.Parse(frontEndRequest.Body!)!,
+                ParsedBody = JsonNode.Parse("""{ "schoolId":"12345", "nameOfInstitution":"School Test"}""")!,
             };
 
             await Middleware(_logger!, true).Execute(_requestInfo, NullNext);
@@ -199,7 +197,6 @@ public class RequestInfoBodyLoggingMiddlewareTests
 
             FrontendRequest frontEndRequest = new(
                 Path: "ed-fi/schools",
-                Body: """{"schoolId":"12345","nameOfInstitution":"School Test"}""",
                 Form: null,
                 Headers: [],
                 QueryParameters: [],
@@ -209,7 +206,7 @@ public class RequestInfoBodyLoggingMiddlewareTests
 
             _requestInfo = new(frontEndRequest, RequestMethod.POST, No.ServiceProvider)
             {
-                ParsedBody = System.Text.Json.Nodes.JsonNode.Parse(frontEndRequest.Body!)!,
+                ParsedBody = JsonNode.Parse("""{"schoolId":"12345","nameOfInstitution":"School Test"}""")!,
             };
 
             await Middleware(_logger!, false).Execute(_requestInfo, NullNext);
@@ -265,7 +262,6 @@ public class RequestInfoBodyLoggingMiddlewareTests
 
             FrontendRequest frontEndRequest = new(
                 Path: "ed-fi/schools",
-                Body: """{ "schoolId":"12345", "nameOfInstitution":"School Test"}""",
                 Form: null,
                 Headers: [],
                 QueryParameters: [],
@@ -275,7 +271,7 @@ public class RequestInfoBodyLoggingMiddlewareTests
 
             _requestInfo = new(frontEndRequest, RequestMethod.POST, No.ServiceProvider)
             {
-                ParsedBody = System.Text.Json.Nodes.JsonNode.Parse(frontEndRequest.Body!)!,
+                ParsedBody = JsonNode.Parse("""{ "schoolId":"12345", "nameOfInstitution":"School Test"}""")!,
             };
 
             await Middleware(_logger!, true).Execute(_requestInfo, NullNext);
@@ -329,7 +325,6 @@ public class RequestInfoBodyLoggingMiddlewareTests
 
             FrontendRequest frontEndRequest = new(
                 Path: "ed-fi/schools",
-                Body: """{ "schoolId":"12345", "nameOfInstitution":"School Test"}""",
                 Form: null,
                 Headers: [],
                 QueryParameters: [],
@@ -339,7 +334,7 @@ public class RequestInfoBodyLoggingMiddlewareTests
 
             _requestInfo = new(frontEndRequest, RequestMethod.POST, No.ServiceProvider)
             {
-                ParsedBody = JsonNode.Parse(frontEndRequest.Body!)!,
+                ParsedBody = JsonNode.Parse("""{ "schoolId":"12345", "nameOfInstitution":"School Test"}""")!,
             };
 
             await Middleware(_logger!, true).Execute(_requestInfo, NullNext);

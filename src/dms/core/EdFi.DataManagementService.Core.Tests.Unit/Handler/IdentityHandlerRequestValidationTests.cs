@@ -169,9 +169,8 @@ public class IdentityHandlerRequestValidationTests
 
         requestInfo.FrontendRequest = requestInfo.FrontendRequest with
         {
-            Body = body,
+            BodyStream = TestHelper.JsonBodyStream(body),
             Headers = headers,
-            ParsedBody = null,
         };
         return requestInfo;
     }
