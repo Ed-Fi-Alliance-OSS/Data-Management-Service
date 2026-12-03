@@ -22,7 +22,8 @@ namespace EdFi.DataManagementService.Backend.Plans;
 /// compiles the batch again. Each declaration here mirrors the column type that
 /// <c>SqlDialectBase.RenderColumnType</c> renders for SQL Server, and is the same for a short value, a long
 /// value and a null. Every delegate does nothing for a parameter that is not a <see cref="SqlParameter"/>,
-/// so other providers keep their own inference.
+/// so other providers keep their own inference. A delegate reads <see cref="DbParameter.Value"/> to refuse a
+/// value or round a decimal, so it must run after the binding site assigns the value.
 /// </remarks>
 internal static class MssqlParameterDeclarations
 {

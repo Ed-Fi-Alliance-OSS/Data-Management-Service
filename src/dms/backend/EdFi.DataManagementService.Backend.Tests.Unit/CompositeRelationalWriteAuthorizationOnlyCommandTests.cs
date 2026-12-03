@@ -207,6 +207,48 @@ public class Given_The_Composite_Relational_Write_Proposed_Authorization
             .And.OnlyContain(parameter => parameter.ConfigureParameter == null);
     }
 
+    [Test]
+    public async Task It_declares_the_write_namespace_strings_as_nvarchar_max_on_sql_server()
+    {
+        var request = CreateRequest(withNamespace: true, withRelationship: false, dialect: SqlDialect.Mssql);
+        var session = new ScriptedWriteSession(CreateReader(CreateAuthorizedTable()))
+        {
+            Dialect = SqlDialect.Mssql,
+        };
+
+        var resolution = await CreateSut()
+            .ResolveAsync(
+                request,
+                CreateMergeResult(request),
+                RelationalWriteSecondCommandMode.AuthorizationOnly,
+                session
+            );
+
+        // The composite command builds the proposed check as a write, so the rewritten proposed namespace and
+        // prefix pattern keep one declaration whatever their lengths, and the write batch keeps one plan.
+        resolution.ImmediateResult.Should().BeNull();
+        var namespaceDeclarations = MssqlParameterDeclarationTestSupport
+            .Declarations(session.Commands.Should().ContainSingle().Subject)
+            .Where(declaration =>
+                declaration.Key.Contains("proposedNamespace", StringComparison.OrdinalIgnoreCase)
+                || declaration.Key.Contains("namespacePrefixes", StringComparison.OrdinalIgnoreCase)
+            )
+            .ToArray();
+
+        namespaceDeclarations
+            .Should()
+            .Contain(declaration =>
+                declaration.Key.Contains("proposedNamespace", StringComparison.OrdinalIgnoreCase)
+            )
+            .And.Contain(declaration =>
+                declaration.Key.Contains("namespacePrefixes", StringComparison.OrdinalIgnoreCase)
+            );
+        namespaceDeclarations
+            .Select(declaration => declaration.Value)
+            .Should()
+            .AllBeEquivalentTo((SqlDbType.NVarChar, -1, (byte)0, (byte)0));
+    }
+
     /// <summary>
     /// Resolves a SQL Server PUT whose only proposed authorization is the relationship check on the root SchoolId, with the
     /// given merged SchoolId, and returns the parameters of the one command it issues.
