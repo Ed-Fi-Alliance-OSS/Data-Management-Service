@@ -37,7 +37,7 @@
   "abstract_union_views": [],
   "indexes": [
     {
-      "name": "IX_ParentResourceExtensionParent_BaseCollectionItemId_ParentResource_DocumentId",
+      "name": "IX_ParentResourceExtensionParent_ParentResource_DocumentId_BaseCollectionItemId",
       "table": {
         "schema": "aligned",
         "name": "ParentResourceExtensionParent"
@@ -45,8 +45,8 @@
       "kind": "ForeignKeySupport",
       "is_unique": false,
       "key_columns": [
-        "BaseCollectionItemId",
-        "ParentResource_DocumentId"
+        "ParentResource_DocumentId",
+        "BaseCollectionItemId"
       ]
     },
     {
