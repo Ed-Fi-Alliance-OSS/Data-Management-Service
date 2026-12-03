@@ -117,7 +117,7 @@ internal class RequestResponseLoggingMiddleware(ILogger _logger) : IPipelineStep
             {
                 throw;
             }
-            catch (Exception ex)
+            catch (Exception ex) when (!ReferenceEquals(ex, requestInfo.BodyReadException))
             {
                 stopwatch.Stop();
                 var statusCode = GetFailureStatusCode(requestInfo);

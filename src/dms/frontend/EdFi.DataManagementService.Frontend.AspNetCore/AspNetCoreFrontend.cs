@@ -3,12 +3,10 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
-using System.Buffers;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using EdFi.DataManagementService.Core.External.Frontend;
 using EdFi.DataManagementService.Core.External.Interface;
@@ -39,68 +37,6 @@ public static class AspNetCoreFrontend
             DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         };
 
-    /// <summary>
-    /// Takes an HttpRequest and returns a deserialized request body
-    /// </summary>
-    private static async Task<JsonBodyExtractionResult> ExtractJsonBodyFrom(HttpRequest request)
-    {
-        byte[] rentedBuffer = ArrayPool<byte>.Shared.Rent(GetInitialBodyBufferSize(request.ContentLength));
-        int bodyLength = 0;
-
-        try
-        {
-            while (true)
-            {
-                var readResult = await request.BodyReader.ReadAsync(request.HttpContext.RequestAborted);
-                var buffer = readResult.Buffer;
-
-                if (!buffer.IsEmpty)
-                {
-                    rentedBuffer = EnsureBodyBufferCapacity(rentedBuffer, bodyLength, buffer.Length);
-                    buffer.CopyTo(rentedBuffer.AsSpan(bodyLength));
-                    bodyLength += checked((int)buffer.Length);
-                }
-
-                request.BodyReader.AdvanceTo(buffer.End);
-
-                if (readResult.IsCompleted)
-                {
-                    break;
-                }
-            }
-
-            ReadOnlySpan<byte> body = StripUtf8Bom(rentedBuffer.AsSpan(0, bodyLength));
-
-            if (body.IsEmpty || IsWhiteSpace(body))
-            {
-                return JsonBodyExtractionResult.Empty;
-            }
-
-            try
-            {
-                return new JsonBodyExtractionResult(
-                    JsonNode.Parse(body),
-                    null,
-                    DuplicatePropertyPathScanner.TryFindFirstDuplicatePropertyPath(
-                        body,
-                        out string duplicatePath
-                    )
-                        ? duplicatePath
-                        : null
-                );
-            }
-            catch (Exception ex)
-            {
-                return new JsonBodyExtractionResult(null, ex.Message, null);
-            }
-        }
-        finally
-        {
-            rentedBuffer.AsSpan(0, bodyLength).Clear();
-            ArrayPool<byte>.Shared.Return(rentedBuffer);
-        }
-    }
-
     private static async Task<string?> ExtractRawBodyFrom(HttpRequest request)
     {
         using StreamReader bodyReader = new(
@@ -110,113 +46,9 @@ public static class AspNetCoreFrontend
             bufferSize: 1024,
             leaveOpen: true
         );
-        string requestBody = await bodyReader.ReadToEndAsync();
+        string requestBody = await bodyReader.ReadToEndAsync(request.HttpContext.RequestAborted);
 
         return string.IsNullOrEmpty(requestBody) ? null : requestBody;
-    }
-
-    private static int GetInitialBodyBufferSize(long? contentLength)
-    {
-        const int DefaultInitialBufferSize = 4096;
-
-        if (contentLength is > 0 and <= int.MaxValue)
-        {
-            return Math.Max((int)contentLength, 1);
-        }
-
-        return DefaultInitialBufferSize;
-    }
-
-    private static byte[] EnsureBodyBufferCapacity(byte[] buffer, int length, long additionalLength)
-    {
-        if (additionalLength > int.MaxValue - length)
-        {
-            throw new InvalidOperationException("The request body is too large.");
-        }
-
-        int requiredLength = length + (int)additionalLength;
-
-        if (requiredLength <= buffer.Length)
-        {
-            return buffer;
-        }
-
-        int newLength = buffer.Length;
-        while (newLength < requiredLength)
-        {
-            newLength = checked(newLength * 2);
-        }
-
-        byte[] newBuffer = ArrayPool<byte>.Shared.Rent(newLength);
-        buffer.AsSpan(0, length).CopyTo(newBuffer);
-        buffer.AsSpan(0, length).Clear();
-        ArrayPool<byte>.Shared.Return(buffer);
-        return newBuffer;
-    }
-
-    // Keep normal JSON bodies on the allocation-free span path, but match the previous
-    // StreamReader/string.IsNullOrWhiteSpace behavior for BOM and Unicode whitespace.
-    private static ReadOnlySpan<byte> StripUtf8Bom(ReadOnlySpan<byte> body)
-    {
-        const byte utf8BomFirstByte = 0xEF;
-        const byte utf8BomSecondByte = 0xBB;
-        const byte utf8BomThirdByte = 0xBF;
-
-        return
-            body.Length >= 3
-            && body[0] == utf8BomFirstByte
-            && body[1] == utf8BomSecondByte
-            && body[2] == utf8BomThirdByte
-            ? body[3..]
-            : body;
-    }
-
-    private static bool IsWhiteSpace(ReadOnlySpan<byte> body)
-    {
-        for (int i = 0; i < body.Length; i++)
-        {
-            byte value = body[i];
-
-            if (value is (byte)' ' or (byte)'\t' or (byte)'\n' or (byte)'\v' or (byte)'\f' or (byte)'\r')
-            {
-                continue;
-            }
-
-            if (value < 0x80)
-            {
-                return false;
-            }
-
-            return IsUtf8WhiteSpace(body[i..]);
-        }
-
-        return true;
-    }
-
-    private static bool IsUtf8WhiteSpace(ReadOnlySpan<byte> body)
-    {
-        while (!body.IsEmpty)
-        {
-            OperationStatus status = Rune.DecodeFromUtf8(body, out Rune rune, out int bytesConsumed);
-
-            if (status != OperationStatus.Done || !Rune.IsWhiteSpace(rune))
-            {
-                return false;
-            }
-
-            body = body[bytesConsumed..];
-        }
-
-        return true;
-    }
-
-    private readonly record struct JsonBodyExtractionResult(
-        JsonNode? ParsedBody,
-        string? ParseErrorMessage,
-        string? DuplicatePropertyPath
-    )
-    {
-        public static JsonBodyExtractionResult Empty { get; } = new(null, null, null);
     }
 
     /// <summary>
@@ -224,7 +56,7 @@ public static class AspNetCoreFrontend
     /// </summary>
     private static async Task<Dictionary<string, string>> ExtractFormFrom(HttpRequest request)
     {
-        var formCollection = await request.ReadFormAsync();
+        var formCollection = await request.ReadFormAsync(request.HttpContext.RequestAborted);
         return formCollection.ToDictionary(kvp => kvp.Key, kvp => kvp.Value.ToString());
     }
 
@@ -717,26 +549,18 @@ public static class AspNetCoreFrontend
     /// <summary>
     /// Converts an AspNetCore HttpRequest to a DMS FrontendRequest
     /// </summary>
-    private static async Task<FrontendRequest> FromRequest(
+    private static FrontendRequest FromRequest(
         HttpRequest httpRequest,
         string dmsPath,
         IOptions<AppSettings> appSettings,
-        bool includeBody,
-        bool includeForm,
-        bool parseJsonBody = true
+        bool includeBody = false
     )
     {
-        JsonBodyExtractionResult jsonBody =
-            includeBody && parseJsonBody
-                ? await ExtractJsonBodyFrom(httpRequest)
-                : JsonBodyExtractionResult.Empty;
-        string? rawBody = includeBody && !parseJsonBody ? await ExtractRawBodyFrom(httpRequest) : null;
-
         bool canonicalizePartitionNumber = IsPartitionsPath(dmsPath);
 
         return new(
-            Body: rawBody,
-            Form: includeForm ? await ExtractFormFrom(httpRequest) : null,
+            Body: null,
+            Form: null,
             Headers: ExtractHeadersFrom(httpRequest),
             Path: $"/{dmsPath}",
             // Repeated exact names and case variants already collapse to one entry in the query
@@ -750,9 +574,7 @@ public static class AspNetCoreFrontend
             TraceId: ExtractTraceIdFrom(httpRequest, appSettings),
             RouteQualifiers: ExtractRouteQualifiersFrom(httpRequest, appSettings),
             Tenant: ExtractTenantFrom(httpRequest, appSettings),
-            ParsedBody: jsonBody.ParsedBody,
-            BodyParseErrorMessage: jsonBody.ParseErrorMessage,
-            DuplicatePropertyPath: jsonBody.DuplicatePropertyPath,
+            BodyStream: includeBody ? httpRequest.Body : null,
             ResponseContentCoding: HttpMethods.IsGet(httpRequest.Method)
                 ? ResolveResponseContentCoding(httpRequest.HttpContext)
                 : ResponseContentCoding.Identity
@@ -913,13 +735,7 @@ public static class AspNetCoreFrontend
     {
         return ToResult(
             await apiService.Upsert(
-                await FromRequest(
-                    httpContext.Request,
-                    dmsPath,
-                    appSettings,
-                    includeBody: true,
-                    includeForm: false
-                ),
+                FromRequest(httpContext.Request, dmsPath, appSettings, includeBody: true),
                 httpContext.RequestAborted
             ),
             httpContext,
@@ -939,13 +755,7 @@ public static class AspNetCoreFrontend
     {
         return ToResult(
             await apiService.Get(
-                await FromRequest(
-                    httpContext.Request,
-                    dmsPath,
-                    appSettings,
-                    includeBody: false,
-                    includeForm: false
-                ),
+                FromRequest(httpContext.Request, dmsPath, appSettings),
                 httpContext.RequestAborted
             ),
             httpContext,
@@ -965,13 +775,7 @@ public static class AspNetCoreFrontend
     {
         return ToResult(
             await apiService.UpdateById(
-                await FromRequest(
-                    httpContext.Request,
-                    dmsPath,
-                    appSettings,
-                    includeBody: true,
-                    includeForm: false
-                ),
+                FromRequest(httpContext.Request, dmsPath, appSettings, includeBody: true),
                 httpContext.RequestAborted
             ),
             httpContext,
@@ -991,13 +795,7 @@ public static class AspNetCoreFrontend
     {
         return ToResult(
             await apiService.DeleteById(
-                await FromRequest(
-                    httpContext.Request,
-                    dmsPath,
-                    appSettings,
-                    includeBody: false,
-                    includeForm: false
-                ),
+                FromRequest(httpContext.Request, dmsPath, appSettings),
                 httpContext.RequestAborted
             ),
             httpContext,
@@ -1021,18 +819,14 @@ public static class AspNetCoreFrontend
                 StringComparison.OrdinalIgnoreCase
             ) == true;
 
+        var request = FromRequest(httpContext.Request, string.Empty, appSettings) with
+        {
+            Form = isUrlEncodedForm ? await ExtractFormFrom(httpContext.Request) : null,
+            Body = isUrlEncodedForm ? null : await ExtractRawBodyFrom(httpContext.Request),
+        };
+
         return ToResult(
-            await apiService.GetTokenInfo(
-                await FromRequest(
-                    httpContext.Request,
-                    string.Empty,
-                    appSettings,
-                    includeBody: !isUrlEncodedForm,
-                    includeForm: isUrlEncodedForm,
-                    parseJsonBody: false
-                ),
-                httpContext.RequestAborted
-            ),
+            await apiService.GetTokenInfo(request, httpContext.RequestAborted),
             httpContext,
             string.Empty
         );
@@ -1049,13 +843,7 @@ public static class AspNetCoreFrontend
     {
         return ToResult(
             await apiService.GetAvailableChangeVersions(
-                await FromRequest(
-                    httpContext.Request,
-                    string.Empty,
-                    appSettings,
-                    includeBody: false,
-                    includeForm: false
-                ),
+                FromRequest(httpContext.Request, string.Empty, appSettings),
                 httpContext.RequestAborted
             ),
             httpContext,
@@ -1075,13 +863,7 @@ public static class AspNetCoreFrontend
     {
         return ToResult(
             await apiService.GetTrackedChanges(
-                await FromRequest(
-                    httpContext.Request,
-                    dmsPath,
-                    appSettings,
-                    includeBody: false,
-                    includeForm: false
-                ),
+                FromRequest(httpContext.Request, dmsPath, appSettings),
                 httpContext.RequestAborted
             ),
             httpContext,
@@ -1103,13 +885,7 @@ public static class AspNetCoreFrontend
     {
         return ToResult(
             await apiService.MethodNotAllowed(
-                await FromRequest(
-                    httpContext.Request,
-                    dmsPath,
-                    appSettings,
-                    includeBody: false,
-                    includeForm: false
-                ),
+                FromRequest(httpContext.Request, dmsPath, appSettings),
                 httpContext.Request.Method
             ),
             httpContext,
@@ -1132,13 +908,7 @@ public static class AspNetCoreFrontend
     {
         return ToResult(
             await apiService.MethodNotAllowedForTrackedChange(
-                await FromRequest(
-                    httpContext.Request,
-                    dmsPath,
-                    appSettings,
-                    includeBody: false,
-                    includeForm: false
-                ),
+                FromRequest(httpContext.Request, dmsPath, appSettings),
                 httpContext.Request.Method
             ),
             httpContext,
@@ -1187,13 +957,7 @@ public static class AspNetCoreFrontend
     {
         string dmsPath = httpContext.Request.Path.ToUriComponent().TrimStart('/');
 
-        FrontendRequest frontendRequest = await FromRequest(
-            httpContext.Request,
-            dmsPath,
-            appSettings,
-            includeBody: false,
-            includeForm: false
-        );
+        FrontendRequest frontendRequest = FromRequest(httpContext.Request, dmsPath, appSettings);
 
         frontendRequest = frontendRequest with
         {
@@ -1304,7 +1068,7 @@ public static class AspNetCoreFrontend
     /// value, and no query-parameter canonicalization applies (identity has no partitions
     /// operation).
     /// </summary>
-    private static async Task<FrontendRequest> FromIdentityRequest(
+    private static FrontendRequest FromIdentityRequest(
         HttpRequest httpRequest,
         string path,
         IOptions<AppSettings> appSettings,
@@ -1312,10 +1076,6 @@ public static class AspNetCoreFrontend
         bool includeBody
     )
     {
-        JsonBodyExtractionResult jsonBody = includeBody
-            ? await ExtractJsonBodyFrom(httpRequest)
-            : JsonBodyExtractionResult.Empty;
-
         return new(
             Body: null,
             Form: null,
@@ -1328,9 +1088,7 @@ public static class AspNetCoreFrontend
             TraceId: ExtractTraceIdFrom(httpRequest, appSettings),
             RouteQualifiers: ExtractRouteQualifiersFrom(httpRequest, appSettings),
             Tenant: ExtractTenantFrom(httpRequest, appSettings),
-            ParsedBody: jsonBody.ParsedBody,
-            BodyParseErrorMessage: jsonBody.ParseErrorMessage,
-            DuplicatePropertyPath: jsonBody.DuplicatePropertyPath,
+            BodyStream: includeBody ? httpRequest.Body : null,
             ResponseContentCoding: HttpMethods.IsGet(httpRequest.Method)
                 ? ResolveResponseContentCoding(httpRequest.HttpContext)
                 : ResponseContentCoding.Identity,
@@ -1349,7 +1107,7 @@ public static class AspNetCoreFrontend
     )
     {
         string dmsPath = ExtractIdentityDmsPath(httpContext.Request);
-        FrontendRequest frontendRequest = await FromIdentityRequest(
+        FrontendRequest frontendRequest = FromIdentityRequest(
             httpContext.Request,
             BuildIdentityTemplatePath(httpContext.Request, string.Empty),
             appSettings,
@@ -1378,7 +1136,7 @@ public static class AspNetCoreFrontend
     )
     {
         string dmsPath = ExtractIdentityDmsPath(httpContext.Request);
-        FrontendRequest frontendRequest = await FromIdentityRequest(
+        FrontendRequest frontendRequest = FromIdentityRequest(
             httpContext.Request,
             BuildIdentityTemplatePath(httpContext.Request, "/{id}"),
             appSettings,
@@ -1404,7 +1162,7 @@ public static class AspNetCoreFrontend
     )
     {
         string dmsPath = ExtractIdentityDmsPath(httpContext.Request);
-        FrontendRequest frontendRequest = await FromIdentityRequest(
+        FrontendRequest frontendRequest = FromIdentityRequest(
             httpContext.Request,
             BuildIdentityTemplatePath(httpContext.Request, "/find"),
             appSettings,
@@ -1430,7 +1188,7 @@ public static class AspNetCoreFrontend
     )
     {
         string dmsPath = ExtractIdentityDmsPath(httpContext.Request);
-        FrontendRequest frontendRequest = await FromIdentityRequest(
+        FrontendRequest frontendRequest = FromIdentityRequest(
             httpContext.Request,
             BuildIdentityTemplatePath(httpContext.Request, "/search"),
             appSettings,
@@ -1458,7 +1216,7 @@ public static class AspNetCoreFrontend
     )
     {
         string dmsPath = ExtractIdentityDmsPath(httpContext.Request);
-        FrontendRequest frontendRequest = await FromIdentityRequest(
+        FrontendRequest frontendRequest = FromIdentityRequest(
             httpContext.Request,
             BuildIdentityTemplatePath(httpContext.Request, "/results/{token}"),
             appSettings,
