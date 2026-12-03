@@ -132,6 +132,7 @@ public class Given_The_Parity_Scenario_Catalog
         "Api/ExcludeOnlyListedMembersProfile/VisibleExtensionListingItsOnlyReference",
         "Api/ExcludeOnlyListedMembersProfile/OmittedObjectKeptByListedCollection",
         "Api/ExcludeOnlyListedMembersProfile/ListedKeyUnifiedReference",
+        "Api/ExcludeOnlyListedMembersProfile/ListedKeyUnifiedReferenceProperty",
         "Api/ExcludeOnlyListedMembersProfile/UnnamedObjectCollectionUpdateByPut",
         "Api/ExcludeOnlyListedMembersProfile/UnnamedObjectCollectionUpdateByPost",
         "Api/ExcludeOnlyListedMembersProfile/IncludeOnlyHiddenObjectCollectionKeptOnPut",

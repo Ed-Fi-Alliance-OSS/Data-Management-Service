@@ -91,6 +91,12 @@ public sealed class Given_Mssql_ExcludeOnlyListedMembersProfile : MssqlApiIntegr
         );
 
     [Test]
+    public Task It_keeps_the_stored_school_year_when_an_update_lists_a_key_unified_reference_as_a_property() =>
+        ExcludeOnlyListedMembersProfileScenario.It_keeps_the_stored_school_year_when_an_update_lists_a_key_unified_reference_as_a_property(
+            Harness
+        );
+
+    [Test]
     public Task It_updates_by_put_a_collection_inside_an_object_the_profile_does_not_name() =>
         ExcludeOnlyListedMembersProfileScenario.It_updates_by_put_a_collection_inside_an_object_the_profile_does_not_name(
             Harness

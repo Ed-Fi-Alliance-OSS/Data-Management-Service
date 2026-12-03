@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    The Property form of Survey-Excludes-SchoolYearTypeReference: the ExcludeOnly rule lists the
+    required schoolYearTypeReference as a Property. Its schoolYear is key-unified with the optional
+    sessionReference into a non-nullable column, so an update without a sessionReference must take
+    the school year from storage.
+-->
+<Profile name="Survey-Excludes-SchoolYearTypeReference-Property">
+    <Resource name="Survey">
+        <WriteContentType memberSelection="ExcludeOnly">
+            <Property name="schoolYearTypeReference" />
+        </WriteContentType>
+    </Resource>
+</Profile>

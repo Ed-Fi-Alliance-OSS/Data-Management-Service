@@ -72,6 +72,8 @@ internal static class ExcludeOnlyListedMembersProfileScenario
     private const string SurveysEndpoint = "/data/ed-fi/surveys";
     private const string SurveySchoolYearExcludedWritable =
         "application/vnd.ed-fi.survey.survey-excludes-schoolyeartypereference.writable+json";
+    private const string SurveySchoolYearPropertyExcludedWritable =
+        "application/vnd.ed-fi.survey.survey-excludes-schoolyeartypereference-property.writable+json";
     private const string IdentityReferenceWritable =
         "application/vnd.ed-fi.studentschoolassociation.excludeonly-identity-reference.writable+json";
 
@@ -987,6 +989,49 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         ApiIntegrationHarness harness
     )
     {
+        await SeedSchoolYearsAsync(harness);
+
+        // The listed schoolYearTypeReference is excluded, so the request may send or omit it, and a
+        // sent value is ignored. Its schoolYear shares a non-nullable column with the absent
+        // sessionReference, so the update must take the school year from storage.
+        foreach (HttpMethod method in new[] { HttpMethod.Put, HttpMethod.Post })
+        {
+            foreach (bool sendsReference in new[] { true, false })
+            {
+                await UpdateSurveyAndExpectStoredSchoolYearAsync(
+                    harness,
+                    SurveySchoolYearExcludedWritable,
+                    $"LISTED-SCHOOL-YEAR-{method.Method}-{(sendsReference ? "SENT" : "OMITTED")}",
+                    method,
+                    sendsReference
+                );
+            }
+        }
+    }
+
+    public static async Task It_keeps_the_stored_school_year_when_an_update_lists_a_key_unified_reference_as_a_property(
+        ApiIntegrationHarness harness
+    )
+    {
+        await SeedSchoolYearsAsync(harness);
+
+        // A Property rule hides schoolYearTypeReference from the write as well, but request
+        // validation still requires the reference, so the request sends one, and its value is
+        // ignored. The update must take the school year from storage.
+        foreach (HttpMethod method in new[] { HttpMethod.Put, HttpMethod.Post })
+        {
+            await UpdateSurveyAndExpectStoredSchoolYearAsync(
+                harness,
+                SurveySchoolYearPropertyExcludedWritable,
+                $"PROPERTY-SCHOOL-YEAR-{method.Method}",
+                method,
+                sendsReference: true
+            );
+        }
+    }
+
+    private static async Task SeedSchoolYearsAsync(ApiIntegrationHarness harness)
+    {
         foreach (int year in new[] { 2027, 2028 })
         {
             using HttpResponseMessage schoolYear = await SendAsync(
@@ -1003,56 +1048,56 @@ internal static class ExcludeOnlyListedMembersProfileScenario
             );
             schoolYear.StatusCode.Should().BeOneOf(HttpStatusCode.Created, HttpStatusCode.OK);
         }
+    }
 
-        // The listed schoolYearTypeReference is excluded, so the request may send or omit it, and a
-        // sent value is ignored. Its schoolYear shares a non-nullable column with the absent
-        // sessionReference, so the update must take the school year from storage.
-        foreach (HttpMethod method in new[] { HttpMethod.Put, HttpMethod.Post })
+    /// <summary>
+    /// Creates a Survey with school year 2027 and no sessionReference, updates its title through
+    /// <paramref name="writable"/>, optionally sending school year 2028, and expects the stored
+    /// school year to stay 2027.
+    /// </summary>
+    private static async Task UpdateSurveyAndExpectStoredSchoolYearAsync(
+        ApiIntegrationHarness harness,
+        string writable,
+        string surveyIdentifier,
+        HttpMethod method,
+        bool sendsReference
+    )
+    {
+        JsonObject create = Survey(surveyIdentifier, "Original");
+        create["schoolYearTypeReference"] = new JsonObject { ["schoolYear"] = 2027 };
+        string location = await CreateAsync(harness, SurveysEndpoint, create);
+
+        JsonObject update = Survey(surveyIdentifier, "Updated");
+        if (sendsReference)
         {
-            foreach (bool sendsReference in new[] { true, false })
-            {
-                string name = $"{method.Method}-{(sendsReference ? "SENT" : "OMITTED")}";
-                JsonObject create = Survey($"LISTED-SCHOOL-YEAR-{name}", "Original");
-                create["schoolYearTypeReference"] = new JsonObject { ["schoolYear"] = 2027 };
-                string location = await CreateAsync(harness, SurveysEndpoint, create);
-
-                JsonObject update = Survey($"LISTED-SCHOOL-YEAR-{name}", "Updated");
-                if (sendsReference)
-                {
-                    update["schoolYearTypeReference"] = new JsonObject { ["schoolYear"] = 2028 };
-                }
-                string path = SurveysEndpoint;
-                HttpStatusCode expectedStatus = HttpStatusCode.OK;
-                if (method == HttpMethod.Put)
-                {
-                    update["id"] = location.Split('/')[^1];
-                    path = location;
-                    expectedStatus = HttpStatusCode.NoContent;
-                }
-
-                using (
-                    HttpResponseMessage response = await SendAsync(
-                        harness,
-                        method,
-                        path,
-                        update,
-                        SurveySchoolYearExcludedWritable
-                    )
-                )
-                {
-                    response
-                        .StatusCode.Should()
-                        .Be(expectedStatus, $"{name}: {await response.Content.ReadAsStringAsync()}");
-                }
-
-                JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
-                stored["surveyTitle"]!.GetValue<string>().Should().Be("Updated", $"{name}: {stored}");
-                int? storedSchoolYear = stored["schoolYearTypeReference"]?["schoolYear"]?.GetValue<int>();
-                storedSchoolYear
-                    .Should()
-                    .Be(2027, $"{name}: the rule lists schoolYearTypeReference: {stored}");
-            }
+            update["schoolYearTypeReference"] = new JsonObject { ["schoolYear"] = 2028 };
         }
+        string path = SurveysEndpoint;
+        HttpStatusCode expectedStatus = HttpStatusCode.OK;
+        if (method == HttpMethod.Put)
+        {
+            update["id"] = location.Split('/')[^1];
+            path = location;
+            expectedStatus = HttpStatusCode.NoContent;
+        }
+
+        using (HttpResponseMessage response = await SendAsync(harness, method, path, update, writable))
+        {
+            response
+                .StatusCode.Should()
+                .Be(expectedStatus, $"{surveyIdentifier}: {await response.Content.ReadAsStringAsync()}");
+        }
+
+        JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
+        stored["surveyTitle"]!.GetValue<string>().Should().Be("Updated", $"{surveyIdentifier}: {stored}");
+        stored
+            .ContainsKey("sessionReference")
+            .Should()
+            .BeFalse($"{surveyIdentifier}: no other reference supplies the school year: {stored}");
+        int? storedSchoolYear = stored["schoolYearTypeReference"]?["schoolYear"]?.GetValue<int>();
+        storedSchoolYear
+            .Should()
+            .Be(2027, $"{surveyIdentifier}: the profile hides schoolYearTypeReference: {stored}");
     }
 
     private static JsonObject Survey(string surveyIdentifier, string title) =>
