@@ -44,8 +44,10 @@ internal static class ProfileCollectionMatchedRowOverlay
     /// <param name="requestCandidate">The matched flattened request candidate, binding-index-aligned.</param>
     /// <param name="hiddenMemberPaths">
     /// Pre-computed hidden member paths from the matched
-    /// <see cref="VisibleStoredCollectionRow.HiddenMemberPaths"/>. Supplied explicitly so
-    /// the row-level classifier bypasses stored scope-state derivation.
+    /// <see cref="VisibleStoredCollectionRow.HiddenMemberPaths"/>, plus the members the item keeps
+    /// of an object it omits (see
+    /// <see cref="RelationalWriteProfileMergeSynthesizer.KeepRequiredMembersOfOmittedItemObjects"/>).
+    /// Supplied explicitly so the row-level classifier bypasses stored scope-state derivation.
     /// </param>
     /// <param name="finalOrdinal">The position-derived ordinal (0-based storage position) to stamp onto the row. DMS internal collection ordinals are 0-based storage positions, not Ed-Fi semantic sequence values.</param>
     /// <param name="parentPhysicalRowIdentityValues">

@@ -26,7 +26,9 @@ namespace EdFi.DataManagementService.Backend.Profile;
 /// <see cref="CurrentCollectionRowSnapshot.ProjectedCurrentRow"/>.
 /// </param>
 /// <param name="HiddenMemberPaths">
-/// Hidden member paths from the matched <see cref="VisibleStoredCollectionRow.HiddenMemberPaths"/>.
+/// Hidden member paths from the matched <see cref="VisibleStoredCollectionRow.HiddenMemberPaths"/>,
+/// plus the members the item keeps of an object it omits (see
+/// <see cref="RelationalWriteProfileMergeSynthesizer.KeepRequiredMembersOfOmittedItemObjects"/>).
 /// Replaces the scope-state-derived hidden-path set used by the root and separate-table resolvers.
 /// </param>
 /// <param name="OrdinalPath">

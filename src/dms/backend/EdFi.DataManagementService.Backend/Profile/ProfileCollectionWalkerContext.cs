@@ -69,8 +69,9 @@ internal sealed record ProfileCollectionWalkerContext(
 {
     /// <summary>
     /// Child collection scopes whose stored rows a normal-mode walk keeps as stored, because
-    /// the parent is a stored row kept although the request omits it, and the schema requires
-    /// these collections. Default or empty for every other parent.
+    /// the request omits the parent, or an object stored on the parent row, which the hidden
+    /// data under it keeps, and the schema requires these collections of it. Default or empty
+    /// for every other parent.
     /// </summary>
     public ImmutableArray<string> PreservedChildCollectionScopes { get; init; }
 
