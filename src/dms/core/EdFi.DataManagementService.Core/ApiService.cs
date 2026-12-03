@@ -356,6 +356,7 @@ internal class ApiService : IApiService
             new DuplicatePropertiesMiddleware(_logger),
             new ApplicationContextRequirementMiddleware(_applicationContextRequirementLogger),
             _serviceProvider.GetRequiredService<ProfileResolutionMiddleware>(),
+            new NormalizeWriteBodyMiddleware(_effectiveApiSchemaProvider),
             new RejectResourceIdentifierMiddleware(_logger),
             new CoerceDateFormatMiddleware(_logger),
             new CoerceDateTimesMiddleware(_logger),
@@ -528,7 +529,7 @@ internal class ApiService : IApiService
             new RequestInfoBodyLoggingMiddleware(_logger, _appSettings.Value.MaskRequestBodyInLogs),
             new DuplicatePropertiesMiddleware(_logger),
             _serviceProvider.GetRequiredService<ProfileResolutionMiddleware>(),
-            // Preserve profile-error precedence; normalize after duplicate detection and before coercion and validation.
+            new NormalizeWriteBodyMiddleware(_effectiveApiSchemaProvider),
             new NormalizePutIdMiddleware(_logger),
             new CoerceDateFormatMiddleware(_logger),
             new CoerceDateTimesMiddleware(_logger),
