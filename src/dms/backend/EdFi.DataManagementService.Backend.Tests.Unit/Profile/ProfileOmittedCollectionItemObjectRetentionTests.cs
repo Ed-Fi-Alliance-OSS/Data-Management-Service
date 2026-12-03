@@ -42,7 +42,8 @@ public abstract class ProfileOmittedCollectionItemObjectRetentionTests
     private const int ChildParentItemIdIndex = 1;
     private static readonly DbSchemaName _schema = new("edfi");
 
-    private protected RelationalWriteMergeResult Result { get; private set; } = null!;
+    private protected ProfileMergeOutcome Outcome { get; private set; }
+    private protected RelationalWriteMergeResult Result => UnwrapMergeResult(Outcome);
     private protected TableWritePlan Addresses { get; private set; } = null!;
     private protected TableWritePlan Items { get; private set; } = null!;
     private protected TableWritePlan Notes { get; private set; } = null!;
@@ -277,36 +278,34 @@ public abstract class ProfileOmittedCollectionItemObjectRetentionTests
             []
         );
 
-        Result = UnwrapMergeResult(
-            BuildProfileSynthesizer()
-                .Synthesize(
-                    new RelationalWriteProfileMergeRequest(
-                        writePlan: plan,
-                        flattenedWriteSet: new FlattenedWriteSet(
-                            new RootWriteRowBuffer(
-                                root,
-                                [
-                                    new FlattenedWriteValue.Literal(DocumentId),
-                                    new FlattenedWriteValue.Literal("Ada"),
-                                ],
-                                collectionCandidates: addressCandidates
-                            )
-                        ),
-                        writableRequestBody: body,
-                        currentState: currentState,
-                        profileRequest: request,
-                        profileAppliedContext: context,
-                        resolvedReferences: EmptyResolvedReferenceSet()
-                    )
-                    {
-                        RequiredMemberPathsByTableScope = new Dictionary<string, IReadOnlySet<string>>
-                        {
-                            ["$"] = new HashSet<string>(),
-                            [AddressesScope] = new HashSet<string>(requiredAddressMemberPaths),
-                        },
-                    }
+        Outcome = BuildProfileSynthesizer()
+            .Synthesize(
+                new RelationalWriteProfileMergeRequest(
+                    writePlan: plan,
+                    flattenedWriteSet: new FlattenedWriteSet(
+                        new RootWriteRowBuffer(
+                            root,
+                            [
+                                new FlattenedWriteValue.Literal(DocumentId),
+                                new FlattenedWriteValue.Literal("Ada"),
+                            ],
+                            collectionCandidates: addressCandidates
+                        )
+                    ),
+                    writableRequestBody: body,
+                    currentState: currentState,
+                    profileRequest: request,
+                    profileAppliedContext: context,
+                    resolvedReferences: EmptyResolvedReferenceSet()
                 )
-        );
+                {
+                    RequiredMemberPathsByTableScope = new Dictionary<string, IReadOnlySet<string>>
+                    {
+                        ["$"] = new HashSet<string>(),
+                        [AddressesScope] = new HashSet<string>(requiredAddressMemberPaths),
+                    },
+                }
+            );
     }
 
     private protected static object?[] RowValues(RelationalWriteMergedTableRow row) =>
@@ -861,21 +860,28 @@ public abstract class ProfileOmittedCollectionItemObjectRetentionTests
 
     /// <summary>
     /// The profile hides period.note, which is stored and keeps period. period requires
-    /// period.code, which is visible and the only stored source of the canonical value.
+    /// period.code, which is visible and the only stored source of the canonical value, 7.
     /// </summary>
-    [TestFixture]
-    public class Given_A_Required_Key_Unified_Member_Of_A_Period_Kept_By_Hidden_Data
+    public abstract class Given_A_Period_Kept_By_Hidden_Data_That_Requires_A_Key_Unified_Member
         : Given_An_Address_That_Omits_A_Period_With_A_Key_Unified_Member
     {
-        [SetUp]
-        public void Setup() =>
+        /// <param name="requestCode">The address code the request sends, or null to omit it.</param>
+        private protected void Run(int? requestCode) =>
             Run(
                 ["note"],
                 ["2020-01-01", "R1", "Hidden", 7, null, true, null, 7],
-                null,
+                requestCode,
                 "period.beginDate",
                 "period.code"
             );
+    }
+
+    [TestFixture]
+    public class Given_A_Required_Key_Unified_Member_Of_A_Period_Kept_By_Hidden_Data
+        : Given_A_Period_Kept_By_Hidden_Data_That_Requires_A_Key_Unified_Member
+    {
+        [SetUp]
+        public void Setup() => Run(requestCode: null);
 
         [Test]
         public void It_keeps_the_canonical_value_and_presence_of_the_required_member()
@@ -893,6 +899,51 @@ public abstract class ProfileOmittedCollectionItemObjectRetentionTests
             a1[BeginDateIndex].Should().Be("2020-01-01");
             a1[NoteIndex].Should().Be("Hidden");
             a1[RoomIndex].Should().BeNull();
+        }
+    }
+
+    [TestFixture]
+    public class Given_The_Request_Sends_The_Stored_Code
+        : Given_A_Period_Kept_By_Hidden_Data_That_Requires_A_Key_Unified_Member
+    {
+        [SetUp]
+        public void Setup() => Run(requestCode: 7);
+
+        [Test]
+        public void It_stores_the_code_with_both_members_present()
+        {
+            var a1 = MergedAddress("A1");
+            a1[CanonicalIndex].Should().Be(7);
+            a1[CodePresenceIndex].Should().Be(true);
+            a1[PeriodCodePresenceIndex].Should().Be(true);
+            a1[BeginDateIndex].Should().Be("2020-01-01");
+            a1[NoteIndex].Should().Be("Hidden");
+            a1[RoomIndex].Should().BeNull();
+        }
+    }
+
+    /// <summary>
+    /// The collection walker runs inside the merge's deferred request validation, so the
+    /// conflict comes back as the merge's validation failure.
+    /// </summary>
+    [TestFixture]
+    public class Given_The_Request_Changes_The_Code
+        : Given_A_Period_Kept_By_Hidden_Data_That_Requires_A_Key_Unified_Member
+    {
+        [SetUp]
+        public void Setup() => Run(requestCode: 9);
+
+        [Test]
+        public void It_rejects_the_write_as_a_key_unification_conflict()
+        {
+            Outcome.MergeResult.Should().BeNull();
+            var failure = Outcome.ValidationFailure!.ValidationFailures.Should().ContainSingle().Subject;
+            failure.Path.Value.Should().Be("$.addresses[*].period.code");
+            failure
+                .Message.Should()
+                .Contain("Key-unification conflict")
+                .And.Contain("resolved to 9")
+                .And.Contain("resolved to 7");
         }
     }
 

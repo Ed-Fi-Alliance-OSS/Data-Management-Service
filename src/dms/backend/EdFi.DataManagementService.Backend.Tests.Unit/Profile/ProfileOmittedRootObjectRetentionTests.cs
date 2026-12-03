@@ -695,21 +695,28 @@ public abstract class ProfileOmittedRootObjectRetentionTests
 
     /// <summary>
     /// The profile hides period.note, which is stored and keeps period. period requires
-    /// period.code, which is visible and the only stored source of the canonical value.
+    /// period.code, which is visible and the only stored source of the canonical value, 7.
     /// </summary>
-    [TestFixture]
-    public class Given_A_Required_Key_Unified_Member_Of_An_Object_Kept_By_Hidden_Data
+    public abstract class Given_An_Object_Kept_By_Hidden_Data_That_Requires_A_Key_Unified_Member
         : Given_An_Omitted_Object_With_A_Key_Unified_Member
     {
-        [SetUp]
-        public void Setup() =>
+        /// <param name="requestCode">The root code the request sends, or null to omit it.</param>
+        protected void Run(int? requestCode) =>
             Run(
-                requestCode: null,
+                requestCode,
                 hiddenPeriodPaths: ["note"],
                 storedRoot: ["Ada", "2020-01-01", "Hidden", 7, null, true, null, 7],
                 "period.beginDate",
                 "period.code"
             );
+    }
+
+    [TestFixture]
+    public class Given_A_Required_Key_Unified_Member_Of_An_Object_Kept_By_Hidden_Data
+        : Given_An_Object_Kept_By_Hidden_Data_That_Requires_A_Key_Unified_Member
+    {
+        [SetUp]
+        public void Setup() => Run(requestCode: null);
 
         [Test]
         public void It_keeps_the_canonical_value_and_presence_of_the_required_member()
@@ -726,6 +733,52 @@ public abstract class ProfileOmittedRootObjectRetentionTests
             var merged = MergedRoot();
             merged[BeginDateIndex].Should().Be("2020-01-01");
             merged[NoteIndex].Should().Be("Hidden");
+        }
+    }
+
+    [TestFixture]
+    public class Given_The_Request_Sends_The_Stored_Code
+        : Given_An_Object_Kept_By_Hidden_Data_That_Requires_A_Key_Unified_Member
+    {
+        [SetUp]
+        public void Setup() => Run(requestCode: 7);
+
+        [Test]
+        public void It_stores_the_code_with_both_members_present()
+        {
+            var merged = MergedRoot();
+            merged[CanonicalIndex].Should().Be(7);
+            merged[CodePresenceIndex].Should().Be(true);
+            merged[PeriodCodePresenceIndex].Should().Be(true);
+            merged[BeginDateIndex].Should().Be("2020-01-01");
+            merged[NoteIndex].Should().Be("Hidden");
+        }
+    }
+
+    /// <summary>
+    /// The root resolver runs before the merge defers request validation, so the conflict
+    /// escapes synthesis for the write executor to report.
+    /// </summary>
+    [TestFixture]
+    public class Given_The_Request_Changes_The_Code
+        : Given_An_Object_Kept_By_Hidden_Data_That_Requires_A_Key_Unified_Member
+    {
+        [Test]
+        public void It_rejects_the_write_as_a_key_unification_conflict()
+        {
+            var failure = FluentActions
+                .Invoking(() => Run(requestCode: 9))
+                .Should()
+                .Throw<RelationalWriteRequestValidationException>()
+                .Which.ValidationFailures.Should()
+                .ContainSingle()
+                .Subject;
+            failure.Path.Value.Should().Be("$.period.code");
+            failure
+                .Message.Should()
+                .Contain("Key-unification conflict")
+                .And.Contain("resolved to 9")
+                .And.Contain("resolved to 7");
         }
     }
 

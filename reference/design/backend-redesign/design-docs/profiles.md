@@ -815,15 +815,18 @@ backend MUST assign exactly one of the following outcomes:
   - the binding is driven by the visible request surface for that scope instance and is written from request/resolved/precomputed values.
   - this includes canonical key-unification storage bindings when at least one visible member path in the corresponding unification class is being written.
   - this binding-accounting summary does not relax the normative key-unification algorithm in `key-unification.md`: canonical source selection still evaluates the full `KeyUnificationWritePlan.MembersInOrder`, and disagreement between present member values still fails closed rather than silently preferring a visible value over a preserved hidden one.
+  - this includes a canonical binding that a written visible member shares with a kept required member, defined under hidden-and-preserved. A present kept alias takes part in the agreement check above, and its synthetic presence binding stays hidden-and-preserved.
 
 - **Hidden and preserved**
   - the binding is governed only by hidden member paths for that scope instance, so backend copies the current stored value unchanged.
   - this includes hidden reference FK bindings, hidden descriptor FK bindings, canonical key-unification storage columns fed only by hidden members, and synthetic presence columns whose governing member path is hidden.
+  - a kept required member is a member the schema requires of an omitted object that hidden data keeps in storage (see the inlined `VisibleAbsent` outcome). It counts as a hidden member here, so this outcome also covers any binding governed only by hidden or kept required members, FK and synthetic presence bindings included, and any canonical key-unification storage column that only those members feed.
 
 - **Cleared when the scope is visible but absent**
   - the scope state is `VisibleAbsent` and normal `PUT` semantics clear that binding because it belongs only to the visible surface being removed.
   - for separate-table scopes, deleting the row satisfies this outcome for that row's non-storage-managed bindings.
   - if a storage binding is also governed by a preserved hidden member path (for example a shared canonical key-unification column), it is not cleared; it falls under hidden-and-preserved instead.
+  - a binding that hidden-and-preserved covers through a kept required member is not cleared either.
 
 - **Storage-managed**
   - the binding is owned by executor/storage mechanics rather than by profile member visibility.
@@ -835,8 +838,8 @@ How `HiddenMemberPaths` maps to compiled bindings:
 - A direct scalar/member binding is governed by its own scope-relative path.
 - A document-reference FK binding and any propagated/reference-identity storage bindings derived from that reference are governed by the reference member paths that produced them. Hidden reference members therefore preserve both the FK column and any derived storage bindings.
 - A descriptor FK binding is governed by the descriptor member path that produced the resolved `..._DescriptorId`.
-- A key-unification canonical storage binding is governed by the full member set in the corresponding `KeyUnificationWritePlan`. Hidden aliases are never written directly; they are preserved indirectly through the canonical storage binding and its presence gates.
-- A synthetic `..._Present` binding is governed by the optional member path whose presence it tracks: visible/present writes recompute it, hidden members preserve it, and visible-absent clears it when no preserved hidden member path still governs the same storage state.
+- A key-unification canonical storage binding is governed by the full member set in the corresponding `KeyUnificationWritePlan`. Hidden aliases and kept required aliases are never written directly; they are preserved indirectly through the canonical storage binding and its presence gates.
+- A synthetic `..._Present` binding is governed by the optional member path whose presence it tracks: visible/present writes recompute it, hidden members preserve it, and visible-absent clears it when no preserved hidden member path or kept required member still governs the same storage state.
 - Generated/computed `UnifiedAlias` columns MUST NOT appear in direct profiled DML. If a dialect persists them physically, they are still accounted for indirectly through the canonical storage column plus optional presence column that defines the alias expression.
 
 Defensive validation:
