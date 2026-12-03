@@ -401,7 +401,8 @@ reordered plus 3 added (sample extension: `ContactExtensionAddress`,
 `StudentEducationOrganizationAssociationExtensionAddress` and
 `StudentEducationOrganizationAssociationExtensionStudentCharacteristic`) per dialect. The
 three added indexes have no previous index to drop, because a parent-first unique key stood in
-for them. Long PostgreSQL names are shortened with a hash suffix, so take exact old and new
+for them; they add index storage and maintenance work to writes on those tables. Long PostgreSQL
+names are shortened with a hash suffix, so take exact old and new
 names from generated output rather than composing them by hand.
 
 **This does not change `EffectiveSchemaHash` or `RelationalMappingVersion` (`v3`).** DMS starts
@@ -422,8 +423,13 @@ database creates the new index next to the old one and drops nothing. Choose one
       `CREATE INDEX CONCURRENTLY IF NOT EXISTS` with the same name and columns to avoid blocking
       writes; on SQL Server add `WITH (ONLINE = ON)` where the edition supports it. Building an
       index scans the table, takes locks as described by your engine for the chosen option, and
-      needs temporary space, so schedule it for a low-traffic period.
-   3. Verify the new index exists with the expected key order (catalog queries below).
+      needs temporary space, so schedule it for a low-traffic period. PostgreSQL concurrent index
+      creation and dropping must run outside a transaction block; `ddl provision` runs in a
+      transaction and cannot execute these concurrent statements.
+   3. Verify the new index exists with the expected key order (catalog queries below). On
+      PostgreSQL, also require `indisvalid` to be true. A failed concurrent build can leave an
+      invalid index that `IF NOT EXISTS` skips; drop that invalid index and recreate it before
+      proceeding.
    4. Drop each superseded index only after its replacement is verified. PostgreSQL:
       `DROP INDEX CONCURRENTLY IF EXISTS "edfi"."IX_SchoolAddressPeriod_ParentCollectionItemId_School_DocumentId";`
       SQL Server:
@@ -438,6 +444,7 @@ Verify key order in the catalog. PostgreSQL:
 
 ```sql
 SELECT i.relname AS index_name,
+       ix.indisvalid,
        string_agg(a.attname, ', ' ORDER BY k.ord) AS key_columns
 FROM pg_index ix
 JOIN pg_class i ON i.oid = ix.indexrelid
@@ -446,7 +453,7 @@ JOIN pg_namespace n ON n.oid = t.relnamespace
 CROSS JOIN LATERAL unnest(ix.indkey) WITH ORDINALITY AS k(attnum, ord)
 JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum
 WHERE n.nspname = 'edfi' AND t.relname = 'SchoolAddressPeriod'
-GROUP BY i.relname;
+GROUP BY i.relname, ix.indisvalid;
 ```
 
 SQL Server:

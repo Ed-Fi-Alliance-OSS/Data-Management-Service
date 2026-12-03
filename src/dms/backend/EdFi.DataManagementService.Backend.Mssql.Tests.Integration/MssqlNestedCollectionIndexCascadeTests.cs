@@ -476,7 +476,7 @@ public class Given_A_Mssql_Nested_Collection_Index_Cascade(string fixtureName)
             [.. scenario.OriginalForeignKeyColumns.Select(column => column.Value)]
         );
 
-        result.IsValid.Should().BeTrue($"{context}: {result.Reason}");
+        result.IsValid.Should().BeTrue($"{context}: {result.Reason}; index: {result.IndexName ?? "<unknown>"}");
     }
 
     private static async Task AssertRestoredAsync(

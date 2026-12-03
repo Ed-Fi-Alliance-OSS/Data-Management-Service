@@ -116,7 +116,6 @@ public static class NestedCollectionIndexGeneratedSchemaSeeder
     );
 
     private sealed record TablePlan(
-        ConcreteResourceModel Resource,
         DbTableModel Table,
         DbTableName? ParentTable,
         IReadOnlyList<ColumnSource> Columns
@@ -399,7 +398,7 @@ public static class NestedCollectionIndexGeneratedSchemaSeeder
                 }
             }
 
-            var plan = new TablePlan(resource, table, parentFk?.TargetTable, ordered);
+            var plan = new TablePlan(table, parentFk?.TargetTable, ordered);
             _plans[table.Table] = plan;
             return plan;
         }
@@ -638,28 +637,26 @@ public static class NestedCollectionIndexGeneratedSchemaSeeder
             DbTableModel requiringTable,
             DbColumnModel requiringColumn,
             Variation variation
-        ) =>
-            variation switch
+        )
+        {
+            var (cache, offset, count, suffix, documentSuffix) = variation switch
             {
-                Variation.PerDocument => EnsurePerDocumentPrerequisite(
-                    prerequisite,
-                    requiringTable,
-                    requiringColumn
+                Variation.PerDocument => (
+                    _perDocumentPrerequisiteBases,
+                    PerDocumentPrerequisiteBase,
+                    _seed.TotalDocumentCount,
+                    " per-document",
+                    " documents"
                 ),
-                Variation.PerOrdinal => EnsurePerOrdinalPrerequisite(
-                    prerequisite,
-                    requiringTable,
-                    requiringColumn
+                Variation.PerOrdinal => (
+                    _perOrdinalPrerequisiteBases,
+                    PerOrdinalPrerequisiteBase,
+                    RowsPerChildTable,
+                    " per-ordinal",
+                    " documents"
                 ),
-                _ => EnsurePrerequisite(prerequisite, requiringTable, requiringColumn),
+                _ => (_prerequisiteDocumentIds, 1L, 1, "", " document"),
             };
-
-        private long EnsurePerOrdinalPrerequisite(
-            ConcreteResourceModel prerequisite,
-            DbTableModel requiringTable,
-            DbColumnModel requiringColumn
-        )
-        {
             var name = prerequisite.ResourceKey.Resource;
 
             if (name == _seed.Resource)
@@ -671,7 +668,7 @@ public static class NestedCollectionIndexGeneratedSchemaSeeder
                 );
             }
 
-            if (_perOrdinalPrerequisiteBases.TryGetValue(name, out var existing))
+            if (cache.TryGetValue(name, out var existing))
             {
                 return existing;
             }
@@ -685,141 +682,22 @@ public static class NestedCollectionIndexGeneratedSchemaSeeder
                 );
             }
 
-            var baseId =
-                NestedCollectionIndexScenarioCatalog.ResourceBlock(_modelSet, name)
-                + PerOrdinalPrerequisiteBase;
+            var documentId = NestedCollectionIndexScenarioCatalog.ResourceBlock(_modelSet, name) + offset;
             var plan = GetPlan(prerequisite, prerequisite.RelationalModel.Root);
+            var label = $"prerequisite {name.ResourceName}{suffix}";
 
             _prerequisiteCommands.Add(
                 BuildDocumentCommand(
-                    $"prerequisite {name.ResourceName} per-ordinal documents",
-                    prerequisite.ResourceKey.ResourceKeyId,
-                    baseId,
-                    RowsPerChildTable
-                )
-            );
-            _prerequisiteCommands.Add(
-                BuildTableCommand(
-                    plan,
-                    1,
-                    $"prerequisite {name.ResourceName} per-ordinal",
-                    baseId,
-                    RowsPerChildTable
-                )
-            );
-
-            _inProgress.Remove(name);
-            _perOrdinalPrerequisiteBases[name] = baseId;
-            return baseId;
-        }
-
-        private long EnsurePerDocumentPrerequisite(
-            ConcreteResourceModel prerequisite,
-            DbTableModel requiringTable,
-            DbColumnModel requiringColumn
-        )
-        {
-            var name = prerequisite.ResourceKey.Resource;
-
-            if (name == _seed.Resource)
-            {
-                throw Fail(
-                    requiringTable,
-                    requiringColumn,
-                    $"requires its own resource '{name.ResourceName}' as a prerequisite"
-                );
-            }
-
-            if (_perDocumentPrerequisiteBases.TryGetValue(name, out var existing))
-            {
-                return existing;
-            }
-
-            if (!_inProgress.Add(name))
-            {
-                throw Fail(
-                    requiringTable,
-                    requiringColumn,
-                    $"required-reference cycle through '{name.ResourceName}'"
-                );
-            }
-
-            var baseId =
-                NestedCollectionIndexScenarioCatalog.ResourceBlock(_modelSet, name)
-                + PerDocumentPrerequisiteBase;
-            var plan = GetPlan(prerequisite, prerequisite.RelationalModel.Root);
-
-            _prerequisiteCommands.Add(
-                BuildDocumentCommand(
-                    $"prerequisite {name.ResourceName} per-document documents",
-                    prerequisite.ResourceKey.ResourceKeyId,
-                    baseId,
-                    _seed.TotalDocumentCount
-                )
-            );
-            _prerequisiteCommands.Add(
-                BuildTableCommand(
-                    plan,
-                    1,
-                    $"prerequisite {name.ResourceName} per-document",
-                    baseId,
-                    _seed.TotalDocumentCount
-                )
-            );
-
-            _inProgress.Remove(name);
-            _perDocumentPrerequisiteBases[name] = baseId;
-            return baseId;
-        }
-
-        private long EnsurePrerequisite(
-            ConcreteResourceModel prerequisite,
-            DbTableModel requiringTable,
-            DbColumnModel requiringColumn
-        )
-        {
-            var name = prerequisite.ResourceKey.Resource;
-
-            if (name == _seed.Resource)
-            {
-                throw Fail(
-                    requiringTable,
-                    requiringColumn,
-                    $"requires its own resource '{name.ResourceName}' as a prerequisite"
-                );
-            }
-
-            if (_prerequisiteDocumentIds.TryGetValue(name, out var existing))
-            {
-                return existing;
-            }
-
-            if (!_inProgress.Add(name))
-            {
-                throw Fail(
-                    requiringTable,
-                    requiringColumn,
-                    $"required-reference cycle through '{name.ResourceName}'"
-                );
-            }
-
-            var documentId = NestedCollectionIndexScenarioCatalog.ResourceBlock(_modelSet, name) + 1;
-            var plan = GetPlan(prerequisite, prerequisite.RelationalModel.Root);
-
-            _prerequisiteCommands.Add(
-                BuildDocumentCommand(
-                    $"prerequisite {name.ResourceName} document",
+                    $"{label}{documentSuffix}",
                     prerequisite.ResourceKey.ResourceKeyId,
                     documentId,
-                    1
+                    count
                 )
             );
-            _prerequisiteCommands.Add(
-                BuildTableCommand(plan, 1, $"prerequisite {name.ResourceName}", documentId, 1)
-            );
+            _prerequisiteCommands.Add(BuildTableCommand(plan, 1, label, documentId, count));
 
             _inProgress.Remove(name);
-            _prerequisiteDocumentIds[name] = documentId;
+            cache[name] = documentId;
             return documentId;
         }
 
