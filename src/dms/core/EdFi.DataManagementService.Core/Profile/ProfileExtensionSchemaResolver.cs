@@ -26,10 +26,17 @@ internal static class ProfileExtensionSchemaResolver
     public static JsonObject? MemberProperties(JsonObject? schemaProperties, string memberName) =>
         (schemaProperties?[memberName] as JsonObject)?["properties"] as JsonObject;
 
-    /// <summary>The <c>items.properties</c> object of a named collection's schema node, or null.</summary>
+    /// <summary>
+    /// The <c>items.properties</c> object of a named collection's schema node, or null when the
+    /// member is absent or is not an array with an item schema. Scalar items, such as descriptor
+    /// URIs, have no named members, so their collection yields an empty object.
+    /// </summary>
     public static JsonObject? CollectionItemProperties(JsonObject? schemaProperties, string collectionName) =>
-        ((schemaProperties?[collectionName] as JsonObject)?["items"] as JsonObject)?["properties"]
-        as JsonObject;
+        schemaProperties?[collectionName] is JsonObject memberSchema
+        && ProfileSchemaKind.IsArray(memberSchema)
+        && memberSchema["items"] is JsonObject items
+            ? items["properties"] as JsonObject ?? []
+            : null;
 
     /// <summary>
     /// Resolves the canonical schema extension key for <paramref name="name"/> from the supplied

@@ -10,7 +10,9 @@ namespace EdFi.DataManagementService.Core.Profile;
 /// <summary>
 /// A key member of a collection item. <paramref name="ItemPrefix"/> is the path of the item it
 /// keys, such as <c>$.addresses[].</c>, and <paramref name="KeyPath"/> the key member's path
-/// beneath it, such as <c>$.addresses[].city</c>. Collection segments are written <c>[]</c>.
+/// beneath it, such as <c>$.addresses[].city</c>, or the item's own path, such as
+/// <c>$.gradeLevelDescriptors[]</c>, when a scalar item is its own key. Collection segments are
+/// written <c>[]</c>.
 /// </summary>
 internal sealed record CollectionItemKeyPath(string ItemPrefix, string KeyPath);
 
@@ -49,7 +51,8 @@ internal sealed class ProfileCollectionItemKeys
 
             foreach (DbTableModel table in resource.RelationalModel.TablesInDependencyOrder)
             {
-                string itemPrefix = $"{ToProfilePath(table.JsonScope.Canonical)}.";
+                string itemPath = ToProfilePath(table.JsonScope.Canonical);
+                string itemPrefix = $"{itemPath}.";
 
                 foreach (
                     CollectionSemanticIdentityBinding binding in table
@@ -57,11 +60,14 @@ internal sealed class ProfileCollectionItemKeys
                         .SemanticIdentityBindings
                 )
                 {
-                    // A relative path is written from the scope's own root, such as $.city.
+                    // A relative path is written from the scope's own root, such as $.city. A scalar
+                    // item, such as a descriptor URI, is keyed by its own value, written $: the key
+                    // is the item itself, which only a rule listing the whole collection reaches.
+                    string relativePath = ToProfilePath(binding.RelativePath.Canonical);
                     keyPaths.Add(
                         new CollectionItemKeyPath(
                             itemPrefix,
-                            itemPrefix + ToProfilePath(binding.RelativePath.Canonical)[2..]
+                            relativePath == "$" ? itemPath : itemPrefix + relativePath[2..]
                         )
                     );
                 }

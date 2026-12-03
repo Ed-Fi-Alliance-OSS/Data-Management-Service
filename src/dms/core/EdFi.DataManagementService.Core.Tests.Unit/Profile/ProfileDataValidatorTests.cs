@@ -4758,4 +4758,141 @@ public class ProfileDataValidatorTests
                 );
         }
     }
+
+    /// <summary>
+    /// A collection of descriptor URIs has scalar items keyed by their own value. A rule naming the
+    /// collection validates against the compiled model's keys, with no named members inside its
+    /// items, and a rule of the wrong kind or for an absent item member is still an error.
+    /// Definitions here are parsed but not canonicalized, so wrong-kind rules reach validation.
+    /// </summary>
+    [TestFixture]
+    public class Given_A_Scalar_Descriptor_Array_In_The_Compiled_Model : ProfileDataValidatorTests
+    {
+        private ProfileCollectionItemKeys _keys = null!;
+
+        [SetUp]
+        public async Task Setup()
+        {
+            var compiler = ScalarDescriptorArrayKeyFixture.CreateRuntimeCompiler();
+            _keys = ProfileCollectionItemKeys.FromModel(
+                (await compiler.CompileAsync(compiler.GetCurrentKey(), CancellationToken.None)).Model
+            );
+        }
+
+        [TestCase("ExcludeOnly", "IncludeAll")]
+        [TestCase("ExcludeOnly", "ExcludeOnly")]
+        [TestCase("IncludeOnly", "IncludeAll")]
+        [TestCase("IncludeOnly", "IncludeOnly")]
+        public void It_accepts_a_rule_for_the_collection(string parentSelection, string collectionSelection)
+        {
+            Validate(
+                $"""
+                <ReadContentType memberSelection="{parentSelection}">
+                    <Collection name="gradeLevelDescriptors" memberSelection="{collectionSelection}"/>
+                </ReadContentType>
+                <WriteContentType memberSelection="{parentSelection}">
+                    <Collection name="gradeLevelDescriptors" memberSelection="{collectionSelection}"/>
+                </WriteContentType>
+                """
+            )
+                .Failures.Should()
+                .BeEmpty();
+        }
+
+        [Test]
+        public void It_rejects_a_member_rule_inside_the_scalar_items()
+        {
+            Validate(
+                """
+                <WriteContentType memberSelection="IncludeAll">
+                    <Collection name="gradeLevelDescriptors" memberSelection="ExcludeOnly">
+                        <Property name="codeValue"/>
+                    </Collection>
+                </WriteContentType>
+                """
+            )
+                .Failures.Should()
+                .ContainSingle()
+                .Which.Should()
+                .Match<ValidationFailure>(failure =>
+                    failure.Severity == ValidationSeverity.Error
+                    && failure.Message.Contains("'codeValue'")
+                    && failure.Message.Contains("does not exist")
+                );
+        }
+
+        [Test]
+        public void It_warns_of_an_extension_rule_inside_the_scalar_items()
+        {
+            Validate(
+                """
+                <ReadContentType memberSelection="IncludeAll">
+                    <Collection name="gradeLevelDescriptors" memberSelection="IncludeAll">
+                        <Extension name="sample" memberSelection="IncludeAll"/>
+                    </Collection>
+                </ReadContentType>
+                """
+            )
+                .Failures.Select(failure => $"{failure.Severity}: {failure.Message}")
+                .Should()
+                .Equal(
+                    "Warning: Extension 'sample' in read content type does not exist in resource 'School'."
+                );
+        }
+
+        [Test]
+        public void It_rejects_an_object_rule_naming_the_collection()
+        {
+            Validate(
+                """
+                <ReadContentType memberSelection="ExcludeOnly">
+                    <Object name="gradeLevelDescriptors" memberSelection="IncludeAll"/>
+                </ReadContentType>
+                """
+            )
+                .Failures.Should()
+                .ContainSingle()
+                .Which.Message.Should()
+                .Be(
+                    "Object 'gradeLevelDescriptors' in read content type is not an object in resource 'School'."
+                );
+        }
+
+        [Test]
+        public void It_rejects_a_collection_rule_naming_a_scalar_property()
+        {
+            Validate(
+                """
+                <ReadContentType memberSelection="ExcludeOnly">
+                    <Collection name="nameOfInstitution" memberSelection="IncludeAll"/>
+                </ReadContentType>
+                """
+            )
+                .Failures.Should()
+                .ContainSingle()
+                .Which.Message.Should()
+                .Be(
+                    "Collection 'nameOfInstitution' in read content type is not a collection in resource 'School'."
+                );
+        }
+
+        private ProfileValidationResult Validate(string contentTypes)
+        {
+            ProfileDefinition definition = ProfileDefinitionParser
+                .Parse(
+                    $"""
+                    <Profile name="ScalarArray">
+                        <Resource name="School">{contentTypes}</Resource>
+                    </Profile>
+                    """
+                )
+                .Definition!;
+
+            return new ProfileDataValidator(A.Fake<ILogger<ProfileDataValidator>>()).Validate(
+                definition,
+                ScalarDescriptorArrayKeyFixture.CreateEffectiveApiSchemaProvider(),
+                _keys
+            );
+        }
+    }
 }

@@ -3250,15 +3250,16 @@ public class CachedProfileServiceTests
             );
         }
 
-        private static string ProfileXml(string profileName, string contentType, string rules) => $"""
-            <Profile name="{profileName}">
-                <Resource name="School">
-                    <{contentType} memberSelection="IncludeAll">
-                        {rules}
-                    </{contentType}>
-                </Resource>
-            </Profile>
-            """;
+        private static string ProfileXml(string profileName, string contentType, string rules) =>
+            $"""
+                <Profile name="{profileName}">
+                    <Resource name="School">
+                        <{contentType} memberSelection="IncludeAll">
+                            {rules}
+                        </{contentType}>
+                    </Resource>
+                </Profile>
+                """;
 
         private Task<ProfileResolutionResult> Request(RequestMethod method, string profileName) =>
             _service.ResolveProfileAsync(
@@ -3668,6 +3669,100 @@ public class CachedProfileServiceTests
             );
 
             return (await service.GetProfileDefinitionAsync("CompiledKeys", null), logger);
+        }
+    }
+
+    /// <summary>
+    /// The catalog reads collection keys for every resource in the compiled model before it
+    /// validates any profile. A School collection of descriptor URIs is keyed by each item's own
+    /// value, so reading its keys must not fail the catalog for a profile of another resource, and a
+    /// profile naming that collection loads.
+    /// </summary>
+    [TestFixture("ReadContentType")]
+    [TestFixture("WriteContentType")]
+    public class Given_A_Catalog_Whose_Compiled_Model_Has_A_Scalar_Descriptor_Array(string contentType)
+        : CachedProfileServiceTests
+    {
+        [Test]
+        public async Task It_loads_a_profile_of_an_unrelated_resource()
+        {
+            (ProfileDefinition? definition, CapturingLogger logger) = await Load(
+                "Student",
+                """<Property name="firstName"/>"""
+            );
+
+            definition.Should().NotBeNull(string.Join(Environment.NewLine, logger.Messages));
+        }
+
+        [Test]
+        public async Task It_loads_a_profile_excluding_the_whole_collection()
+        {
+            (ProfileDefinition? definition, CapturingLogger logger) = await Load(
+                "School",
+                """<Collection name="gradeLevelDescriptors" memberSelection="IncludeAll"/>"""
+            );
+
+            definition.Should().NotBeNull(string.Join(Environment.NewLine, logger.Messages));
+        }
+
+        [Test]
+        public async Task It_rejects_a_profile_naming_a_member_inside_the_scalar_items()
+        {
+            (ProfileDefinition? definition, CapturingLogger logger) = await Load(
+                "School",
+                """
+                <Collection name="gradeLevelDescriptors" memberSelection="ExcludeOnly">
+                    <Property name="codeValue"/>
+                </Collection>
+                """
+            );
+
+            definition.Should().BeNull(string.Join(Environment.NewLine, logger.Messages));
+            logger
+                .Messages.Should()
+                .ContainSingle(logged =>
+                    logged.Level == LogLevel.Error
+                    && logged.Message.StartsWith("Profile validation failed with errors.")
+                    && logged.Message.EndsWith(
+                        "Errors: Property codeValue in collection gradeLevelDescriptors "
+                            + $"{(contentType == "ReadContentType" ? "read" : "write")} content type does not exist."
+                    )
+                );
+        }
+
+        private async Task<(ProfileDefinition? Definition, CapturingLogger Logger)> Load(
+            string resourceName,
+            string excludedRules
+        )
+        {
+            string xml = $"""
+                <Profile name="ScalarArray">
+                    <Resource name="{resourceName}">
+                        <{contentType} memberSelection="ExcludeOnly">{excludedRules}</{contentType}>
+                    </Resource>
+                </Profile>
+                """;
+            CmsProfileResponse profile = new(1, "ScalarArray", xml);
+            var cmsProvider = A.Fake<IProfileCmsProvider>();
+            A.CallTo(() => cmsProvider.GetProfilesAsync(A<string?>._))
+                .Returns(Task.FromResult<IReadOnlyList<CmsProfileResponse>>([profile]));
+            A.CallTo(() => cmsProvider.GetProfileAsync(1, A<string?>._))
+                .Returns(Task.FromResult<CmsProfileResponse?>(profile));
+
+            var logger = new CapturingLogger();
+            CachedProfileService service = CreateService(
+                cmsProvider,
+                profileDataValidator: new ProfileDataValidator(NullLogger<ProfileDataValidator>.Instance),
+                effectiveApiSchemaProvider: ScalarDescriptorArrayKeyFixture.CreateEffectiveApiSchemaProvider(),
+                logger: logger,
+                collectionItemKeyProvider: new ProfileCollectionItemKeyProvider(
+                    ScalarDescriptorArrayKeyFixture.CreateMappingSetProvider(),
+                    [ScalarDescriptorArrayKeyFixture.CreateRuntimeCompiler()],
+                    NullLogger<ProfileCollectionItemKeyProvider>.Instance
+                )
+            );
+
+            return (await service.GetProfileDefinitionAsync("ScalarArray", null), logger);
         }
     }
 

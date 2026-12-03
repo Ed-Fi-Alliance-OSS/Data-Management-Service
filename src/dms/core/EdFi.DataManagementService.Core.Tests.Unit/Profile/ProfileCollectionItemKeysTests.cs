@@ -170,11 +170,147 @@ internal static class AlignedExtensionCollectionKeyFixture
         }
         """;
 
+    private static readonly CompiledProfileSchema Schema = new(CoreProjectSchema, SampleProjectSchema);
+
     /// <summary>
     /// The effective API schema profile validation reads, with the extension merged into the core
     /// resource as the deployment merges it.
     /// </summary>
-    public static IEffectiveApiSchemaProvider CreateEffectiveApiSchemaProvider()
+    public static IEffectiveApiSchemaProvider CreateEffectiveApiSchemaProvider() =>
+        Schema.CreateEffectiveApiSchemaProvider();
+
+    /// <summary>
+    /// A runtime compiler for the same schema, with the strict passes the deployment compiles with.
+    /// </summary>
+    public static RuntimeMappingSetCompiler CreateRuntimeCompiler() => Schema.CreateRuntimeCompiler();
+
+    /// <summary>A mapping set provider that compiles the schema, as a deployment's provider does.</summary>
+    public static IMappingSetProvider CreateMappingSetProvider() => Schema.CreateMappingSetProvider();
+}
+
+/// <summary>
+/// A School whose gradeLevelDescriptors collection holds descriptor URIs rather than objects, keyed
+/// by the item value itself, beside a Student with no collections. The relational model compiles
+/// the array to its own table and binds the item's key at the scope root, a relative path of
+/// <c>$</c>. The items have no named members.
+/// </summary>
+internal static class ScalarDescriptorArrayKeyFixture
+{
+    public static readonly QualifiedResourceName School = new("Ed-Fi", "School");
+    public static readonly QualifiedResourceName Student = new("Ed-Fi", "Student");
+
+    private const string CoreProjectSchema = """
+        {
+          "apiSchemaVersion": "1.0.0",
+          "projectSchema": {
+            "projectName": "Ed-Fi",
+            "projectEndpointName": "ed-fi",
+            "projectVersion": "1.0.0",
+            "isExtensionProject": false,
+            "abstractResources": {},
+            "resourceNameMapping": {
+              "GradeLevelDescriptor": "gradeLevelDescriptors", "School": "schools", "Student": "students"
+            },
+            "caseInsensitiveEndpointNameMapping": {
+              "gradeleveldescriptors": "gradeLevelDescriptors", "schools": "schools", "students": "students"
+            },
+            "resourceSchemas": {
+              "gradeLevelDescriptors": {
+                "resourceName": "GradeLevelDescriptor",
+                "isDescriptor": true,
+                "isResourceExtension": false,
+                "isSubclass": false,
+                "allowIdentityUpdates": false,
+                "dateTimeJsonPaths": [], "booleanJsonPaths": [], "numericJsonPaths": [], "equalityConstraints": [],
+                "arrayUniquenessConstraints": [],
+                "identityJsonPaths": [],
+                "documentPathsMapping": {},
+                "jsonSchemaForInsert": {
+                  "type": "object",
+                  "properties": {
+                    "namespace": { "type": "string", "maxLength": 255 },
+                    "codeValue": { "type": "string", "maxLength": 50 },
+                    "shortDescription": { "type": "string", "maxLength": 75 },
+                    "description": { "type": "string", "maxLength": 1024 },
+                    "effectiveBeginDate": { "type": "string", "format": "date" },
+                    "effectiveEndDate": { "type": "string", "format": "date" }
+                  },
+                  "required": ["namespace", "codeValue", "shortDescription"]
+                }
+              },
+              "schools": {
+                "resourceName": "School",
+                "isDescriptor": false,
+                "isResourceExtension": false,
+                "isSubclass": false,
+                "allowIdentityUpdates": false,
+                "dateTimeJsonPaths": [], "booleanJsonPaths": [], "numericJsonPaths": [], "equalityConstraints": [],
+                "arrayUniquenessConstraints": [ { "paths": ["$.gradeLevelDescriptors[*]"] } ],
+                "identityJsonPaths": ["$.schoolId"],
+                "documentPathsMapping": {
+                  "SchoolId": { "isReference": false, "isPartOfIdentity": true, "isRequired": true,
+                    "path": "$.schoolId" },
+                  "GradeLevelDescriptor": { "isReference": true, "isDescriptor": true, "isRequired": false,
+                    "projectName": "Ed-Fi", "resourceName": "GradeLevelDescriptor",
+                    "path": "$.gradeLevelDescriptors[*]" }
+                },
+                "jsonSchemaForInsert": {
+                  "type": "object",
+                  "properties": {
+                    "schoolId": { "type": "integer" },
+                    "nameOfInstitution": { "type": "string", "maxLength": 75 },
+                    "gradeLevelDescriptors": { "type": "array",
+                      "items": { "type": "string", "maxLength": 306 } }
+                  },
+                  "required": ["schoolId"]
+                }
+              },
+              "students": {
+                "resourceName": "Student",
+                "isDescriptor": false,
+                "isResourceExtension": false,
+                "isSubclass": false,
+                "allowIdentityUpdates": false,
+                "dateTimeJsonPaths": [], "booleanJsonPaths": [], "numericJsonPaths": [], "equalityConstraints": [],
+                "arrayUniquenessConstraints": [],
+                "identityJsonPaths": ["$.studentUniqueId"],
+                "documentPathsMapping": {
+                  "StudentUniqueId": { "isReference": false, "isPartOfIdentity": true, "isRequired": true,
+                    "path": "$.studentUniqueId" }
+                },
+                "jsonSchemaForInsert": {
+                  "type": "object",
+                  "properties": {
+                    "studentUniqueId": { "type": "string", "maxLength": 32 },
+                    "firstName": { "type": "string", "maxLength": 75 }
+                  },
+                  "required": ["studentUniqueId"]
+                }
+              }
+            }
+          }
+        }
+        """;
+
+    private static readonly CompiledProfileSchema Schema = new(CoreProjectSchema);
+
+    /// <inheritdoc cref="AlignedExtensionCollectionKeyFixture.CreateEffectiveApiSchemaProvider"/>
+    public static IEffectiveApiSchemaProvider CreateEffectiveApiSchemaProvider() =>
+        Schema.CreateEffectiveApiSchemaProvider();
+
+    /// <inheritdoc cref="AlignedExtensionCollectionKeyFixture.CreateRuntimeCompiler"/>
+    public static RuntimeMappingSetCompiler CreateRuntimeCompiler() => Schema.CreateRuntimeCompiler();
+
+    /// <inheritdoc cref="AlignedExtensionCollectionKeyFixture.CreateMappingSetProvider"/>
+    public static IMappingSetProvider CreateMappingSetProvider() => Schema.CreateMappingSetProvider();
+}
+
+/// <summary>
+/// A core project schema and its extensions, normalized and compiled as a deployment compiles them.
+/// </summary>
+internal sealed class CompiledProfileSchema(string coreProjectSchema, params string[] extensionProjectSchemas)
+{
+    public IEffectiveApiSchemaProvider CreateEffectiveApiSchemaProvider()
     {
         var provider = new EffectiveApiSchemaProvider(
             NullLogger<EffectiveApiSchemaProvider>.Instance,
@@ -184,14 +320,10 @@ internal static class AlignedExtensionCollectionKeyFixture
         return provider;
     }
 
-    /// <summary>
-    /// A runtime compiler for the same schema, with the strict passes the deployment compiles with.
-    /// </summary>
-    public static RuntimeMappingSetCompiler CreateRuntimeCompiler() =>
+    public RuntimeMappingSetCompiler CreateRuntimeCompiler() =>
         new(() => EffectiveSchemaSet, new MappingSetCompiler(), SqlDialect.Pgsql, new PgsqlDialectRules());
 
-    /// <summary>A mapping set provider that compiles the schema, as a deployment's provider does.</summary>
-    public static IMappingSetProvider CreateMappingSetProvider()
+    public IMappingSetProvider CreateMappingSetProvider()
     {
         var compiler = CreateRuntimeCompiler();
         var provider = A.Fake<IMappingSetProvider>();
@@ -202,7 +334,7 @@ internal static class AlignedExtensionCollectionKeyFixture
         return provider;
     }
 
-    private static ApiSchemaDocumentNodes NormalizedNodes
+    private ApiSchemaDocumentNodes NormalizedNodes
     {
         get
         {
@@ -210,8 +342,8 @@ internal static class AlignedExtensionCollectionKeyFixture
                 NullLogger<ApiSchemaInputNormalizer>.Instance
             ).Normalize(
                 new ApiSchemaDocumentNodes(
-                    JsonNode.Parse(CoreProjectSchema)!,
-                    [JsonNode.Parse(SampleProjectSchema)!]
+                    JsonNode.Parse(coreProjectSchema)!,
+                    [.. extensionProjectSchemas.Select(schema => JsonNode.Parse(schema)!)]
                 )
             );
 
@@ -221,7 +353,7 @@ internal static class AlignedExtensionCollectionKeyFixture
         }
     }
 
-    private static EffectiveSchemaSet EffectiveSchemaSet =>
+    private EffectiveSchemaSet EffectiveSchemaSet =>
         new EffectiveSchemaSetBuilder(
             new EffectiveSchemaHashProvider(NullLogger<EffectiveSchemaHashProvider>.Instance),
             new ResourceKeySeedProvider(NullLogger<ResourceKeySeedProvider>.Instance)
@@ -286,6 +418,67 @@ public class ProfileCollectionItemKeysTests
 
         private IEnumerable<string> KeysOf(string itemPrefix) =>
             _keyPaths.Where(key => key.ItemPrefix == itemPrefix).Select(key => key.KeyPath);
+    }
+
+    /// <summary>
+    /// A collection of descriptor URIs is keyed by each item's value, which the compiled model binds
+    /// at the item's scope root. The key path is the item itself, which no member rule inside the
+    /// item can name, so only a rule listing the whole collection reaches it.
+    /// </summary>
+    [TestFixture]
+    public class Given_A_Compiled_Model_With_A_Scalar_Descriptor_Array : ProfileCollectionItemKeysTests
+    {
+        private MappingSet _mappingSet = null!;
+
+        [SetUp]
+        public async Task Setup()
+        {
+            var compiler = ScalarDescriptorArrayKeyFixture.CreateRuntimeCompiler();
+            _mappingSet = await compiler.CompileAsync(compiler.GetCurrentKey(), CancellationToken.None);
+        }
+
+        [Test]
+        public void It_compiles_the_item_key_at_the_scope_root()
+        {
+            DbTableModel table = _mappingSet
+                .Model.ConcreteResourcesInNameOrder.Single(resource =>
+                    resource.ResourceKey.Resource == ScalarDescriptorArrayKeyFixture.School
+                )
+                .RelationalModel.TablesInDependencyOrder.Single(table =>
+                    table.JsonScope.Canonical == "$.gradeLevelDescriptors[*]"
+                );
+
+            table
+                .IdentityMetadata.SemanticIdentityBindings.Select(binding => binding.RelativePath.Canonical)
+                .Should()
+                .Equal("$");
+        }
+
+        [Test]
+        public void It_keys_each_item_by_the_item_itself()
+        {
+            ProfileCollectionItemKeys
+                .FromModel(_mappingSet.Model)
+                .TryGetKeyPaths(ScalarDescriptorArrayKeyFixture.School, out var keyPaths)
+                .Should()
+                .BeTrue();
+
+            keyPaths
+                .Should()
+                .Equal(new CollectionItemKeyPath("$.gradeLevelDescriptors[].", "$.gradeLevelDescriptors[]"));
+        }
+
+        [Test]
+        public void It_reads_the_keys_of_every_other_resource()
+        {
+            ProfileCollectionItemKeys
+                .FromModel(_mappingSet.Model)
+                .TryGetKeyPaths(ScalarDescriptorArrayKeyFixture.Student, out var keyPaths)
+                .Should()
+                .BeTrue();
+
+            keyPaths.Should().BeEmpty();
+        }
     }
 
     /// <summary>
