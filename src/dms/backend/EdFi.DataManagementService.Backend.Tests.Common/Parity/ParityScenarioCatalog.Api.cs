@@ -563,6 +563,11 @@ public static partial class ParityScenarioCatalog
             "It_keeps_the_stored_school_year_when_an_update_lists_a_key_unified_reference"
         ),
         ListedMembers(
+            "ListedKeyUnifiedReferenceProperty",
+            "A POST that would create a Survey returns 400 data-policy-enforced and stores nothing. PUT and a POST that updates keep the stored school year when a Property rule hides schoolYearTypeReference and there is no sessionReference.",
+            "It_keeps_the_stored_school_year_when_an_update_lists_a_key_unified_reference_as_a_property"
+        ),
+        ListedMembers(
             "UnnamedObjectCollectionUpdateByPut",
             "A PUT through an ExcludeOnly rule that names no rule for an object replaces the rows of the collection inside it, and keeps a listed collection as stored.",
             "It_updates_by_put_a_collection_inside_an_object_the_profile_does_not_name"
