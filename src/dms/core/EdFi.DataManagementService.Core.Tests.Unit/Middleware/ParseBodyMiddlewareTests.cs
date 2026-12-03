@@ -25,12 +25,90 @@ public class ParseBodyMiddlewareTests
 
     internal static IPipelineStep Middleware()
     {
-        return new ParseBodyMiddleware(NullLogger.Instance);
+        return new ParseBodyMiddleware(NullLogger.Instance, StringComparer.OrdinalIgnoreCase);
     }
 
     internal static IPipelineStep ProblemJsonMiddleware()
     {
-        return new ParseBodyMiddleware(NullLogger.Instance, _errorContentType: ProblemJson);
+        return new ParseBodyMiddleware(
+            NullLogger.Instance,
+            StringComparer.Ordinal,
+            errorContentType: ProblemJson
+        );
+    }
+
+    [TestFixture]
+    public class Given_A_Stream_Body : ParseBodyMiddlewareTests
+    {
+        [Test]
+        public async Task It_keeps_submitted_text_in_a_syntax_diagnostic_out_of_the_log()
+        {
+            using var stream = new MemoryStream("""{"value":falPRIVATE}"""u8.ToArray());
+            var requestInfo = No.RequestInfo();
+            requestInfo.FrontendRequest = requestInfo.FrontendRequest with
+            {
+                BodyStream = stream,
+                Body = null,
+            };
+            var logger = new RecordingLogger();
+
+            await new ParseBodyMiddleware(logger, StringComparer.OrdinalIgnoreCase).Execute(
+                requestInfo,
+                NullNext
+            );
+
+            requestInfo.FrontendResponse.StatusCode.Should().Be(400);
+            requestInfo.FrontendResponse.Body!["validationErrors"]!["$."]![0]!
+                .GetValue<string>()
+                .Should()
+                .Contain("PRIVATE");
+            logger.Records.Should().OnlyContain(r => !r.Message.Contains("PRIVATE"));
+            logger.Records.Where(r => r.Exception is not null).Should().BeEmpty();
+        }
+
+        [Test]
+        public async Task It_returns_the_empty_body_error_for_json_null()
+        {
+            using var stream = new MemoryStream("null"u8.ToArray());
+            var requestInfo = No.RequestInfo();
+            requestInfo.FrontendRequest = requestInfo.FrontendRequest with
+            {
+                BodyStream = stream,
+                Body = null,
+            };
+
+            await Middleware()
+                .Execute(requestInfo, () => throw new AssertionException("Empty body continued"));
+
+            stream.Position.Should().Be(stream.Length);
+            requestInfo.FrontendResponse.StatusCode.Should().Be(400);
+            requestInfo.FrontendResponse.Body!["errors"]![0]!
+                .GetValue<string>()
+                .Should()
+                .Be("A non-empty request body is required.");
+        }
+
+        [Test]
+        public async Task It_propagates_request_cancellation()
+        {
+            using var source = new CancellationTokenSource();
+            using var stream = new MemoryStream("{}"u8.ToArray());
+            var requestInfo = No.RequestInfo();
+            requestInfo.FrontendRequest = requestInfo.FrontendRequest with
+            {
+                BodyStream = stream,
+                Body = null,
+            };
+            requestInfo.RequestCancellationToken = source.Token;
+            await source.CancelAsync();
+
+            Func<Task> act = () => Middleware().Execute(requestInfo, NullNext);
+
+            (await act.Should().ThrowAsync<OperationCanceledException>())
+                .Which.CancellationToken.Should()
+                .Be(source.Token);
+            requestInfo.FrontendResponse.Should().Be(No.FrontendResponse);
+        }
     }
 
     [TestFixture]
@@ -249,14 +327,11 @@ public class ParseBodyMiddlewareTests
             );
             _requestInfo = new(frontEndRequest, RequestMethod.POST, No.ServiceProvider);
             await Middleware()
-                .Execute(
-                    _requestInfo,
-                    () =>
-                    {
-                        _nextWasCalled = true;
-                        return Task.CompletedTask;
-                    }
-                );
+                .Execute(_requestInfo, () =>
+                {
+                    _nextWasCalled = true;
+                    return Task.CompletedTask;
+                });
         }
 
         [Test]
@@ -371,6 +446,19 @@ public class ParseBodyMiddlewareTests
             () => throw new InvalidOperationException(DownstreamMessage);
 
         [Test]
+        public async Task It_propagates_the_exception_after_parsing_the_stream()
+        {
+            using var stream = new MemoryStream("""{"schoolId":1}"""u8.ToArray());
+            var requestInfo = RequestWith(parsedBody: null, body: null);
+            requestInfo.FrontendRequest = requestInfo.FrontendRequest with { BodyStream = stream };
+
+            Func<Task> act = () => Middleware().Execute(requestInfo, ThrowingNext);
+
+            await act.Should().ThrowAsync<InvalidOperationException>().WithMessage(DownstreamMessage);
+            requestInfo.FrontendResponse.Should().Be(No.FrontendResponse);
+        }
+
+        [Test]
         public async Task It_propagates_the_exception_when_the_frontend_pre_parsed_the_body()
         {
             var requestInfo = RequestWith(JsonNode.Parse("""{ "schoolId": 1 }"""), body: null);
@@ -444,14 +532,11 @@ public class ParseBodyMiddlewareTests
         {
             _requestInfo = new(Request(), RequestMethod.POST, No.ServiceProvider);
             await ProblemJsonMiddleware()
-                .Execute(
-                    _requestInfo,
-                    () =>
-                    {
-                        _nextWasCalled = true;
-                        return Task.CompletedTask;
-                    }
-                );
+                .Execute(_requestInfo, () =>
+                {
+                    _nextWasCalled = true;
+                    return Task.CompletedTask;
+                });
 
             _defaultRequestInfo = new(Request(), RequestMethod.POST, No.ServiceProvider);
             await Middleware().Execute(_defaultRequestInfo, NullNext);
@@ -511,14 +596,11 @@ public class ParseBodyMiddlewareTests
             );
             _requestInfo = new(frontEndRequest, RequestMethod.POST, No.ServiceProvider);
             await ProblemJsonMiddleware()
-                .Execute(
-                    _requestInfo,
-                    () =>
-                    {
-                        _nextWasCalled = true;
-                        return Task.CompletedTask;
-                    }
-                );
+                .Execute(_requestInfo, () =>
+                {
+                    _nextWasCalled = true;
+                    return Task.CompletedTask;
+                });
         }
 
         [Test]
@@ -592,14 +674,11 @@ public class ParseBodyMiddlewareTests
         {
             _requestInfo = RequestFor(body, frontendParsed);
             await Middleware()
-                .Execute(
-                    _requestInfo,
-                    () =>
-                    {
-                        _nextWasCalled = true;
-                        return Task.CompletedTask;
-                    }
-                );
+                .Execute(_requestInfo, () =>
+                {
+                    _nextWasCalled = true;
+                    return Task.CompletedTask;
+                });
         }
 
         [Test]
@@ -645,13 +724,14 @@ public class ParseBodyMiddlewareTests
         {
             _logger = new RecordingLogger();
             _requestInfo = RequestFor("""{"a\r\nFORGED":"\uD800"}""", frontendParsed);
-            await new ParseBodyMiddleware(_logger).Execute(_requestInfo, () => Task.CompletedTask);
+            await new ParseBodyMiddleware(_logger, StringComparer.OrdinalIgnoreCase).Execute(
+                _requestInfo,
+                () => Task.CompletedTask
+            );
         }
 
         private LogRecord MalformedStringRecord() =>
-            _logger.Records.Single(record =>
-                record.Message.StartsWith("The request body contains a malformed string")
-            );
+            _logger.Records.Single(record => record.Properties.ContainsKey("Detail"));
 
         [Test]
         public void It_does_not_attach_the_exception_to_the_log_record()
@@ -697,14 +777,11 @@ public class ParseBodyMiddlewareTests
         {
             _requestInfo = RequestFor(body, frontendParsed: false);
             await Middleware()
-                .Execute(
-                    _requestInfo,
-                    () =>
-                    {
-                        _nextWasCalled = true;
-                        return Task.CompletedTask;
-                    }
-                );
+                .Execute(_requestInfo, () =>
+                {
+                    _nextWasCalled = true;
+                    return Task.CompletedTask;
+                });
         }
 
         [Test]
@@ -741,14 +818,11 @@ public class ParseBodyMiddlewareTests
                 frontendParsed
             );
             await Middleware()
-                .Execute(
-                    _requestInfo,
-                    () =>
-                    {
-                        _nextWasCalled = true;
-                        return Task.CompletedTask;
-                    }
-                );
+                .Execute(_requestInfo, () =>
+                {
+                    _nextWasCalled = true;
+                    return Task.CompletedTask;
+                });
         }
 
         [Test]
@@ -791,17 +865,12 @@ public class ParseBodyMiddlewareTests
             _requestInfo = RequestFor(body, frontendParsed, frontendParsed ? duplicatePath : null);
             var duplicateDetection = DuplicatePropertiesMiddlewareTest.Middleware();
             await Middleware()
-                .Execute(
-                    _requestInfo,
-                    () =>
-                        duplicateDetection.Execute(
-                            _requestInfo,
-                            () =>
-                            {
-                                _nextWasCalled = true;
-                                return Task.CompletedTask;
-                            }
-                        )
+                .Execute(_requestInfo, () =>
+                    duplicateDetection.Execute(_requestInfo, () =>
+                    {
+                        _nextWasCalled = true;
+                        return Task.CompletedTask;
+                    })
                 );
         }
 

@@ -188,7 +188,8 @@ public class IdentityHandlerRequestValidationTests
         );
         var parseBody = new ParseBodyMiddleware(
             NullLogger<ParseBodyMiddleware>.Instance,
-            _errorContentType: "application/problem+json"
+            StringComparer.Ordinal,
+            errorContentType: "application/problem+json"
         );
         var duplicateProperties = new DuplicatePropertiesMiddleware(
             NullLogger<DuplicatePropertiesMiddleware>.Instance,
@@ -196,17 +197,12 @@ public class IdentityHandlerRequestValidationTests
         );
         var handler = CreateHandler();
 
-        await contentType.Execute(
-            requestInfo,
-            async () =>
-                await parseBody.Execute(
-                    requestInfo,
-                    async () =>
-                        await duplicateProperties.Execute(
-                            requestInfo,
-                            async () => await handler.Execute(requestInfo, TestHelper.NullNext)
-                        )
+        await contentType.Execute(requestInfo, async () =>
+            await parseBody.Execute(requestInfo, async () =>
+                await duplicateProperties.Execute(requestInfo, async () =>
+                    await handler.Execute(requestInfo, TestHelper.NullNext)
                 )
+            )
         );
     }
 

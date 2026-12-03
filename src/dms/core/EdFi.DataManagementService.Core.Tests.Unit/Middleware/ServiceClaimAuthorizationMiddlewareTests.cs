@@ -126,14 +126,11 @@ public class ServiceClaimAuthorizationMiddlewareTests
             var nextCalled = false;
 
             await CreateMiddleware(claimSetProvider)
-                .Execute(
-                    requestInfo,
-                    () =>
-                    {
-                        nextCalled = true;
-                        return Task.CompletedTask;
-                    }
-                );
+                .Execute(requestInfo, () =>
+                {
+                    nextCalled = true;
+                    return Task.CompletedTask;
+                });
 
             nextCalled.Should().BeTrue();
             requestInfo.FrontendResponse.Should().Be(No.FrontendResponse);
@@ -211,23 +208,17 @@ public class ServiceClaimAuthorizationMiddlewareTests
             ClaimSet claimSet = new(ClaimSetName, []);
             IClaimSetProvider claimSetProvider = CreateProvider(claimSet);
             _requestInfo = CreateRequestInfo(IdentityOperation.Create);
-            _requestInfo.FrontendRequest = _requestInfo.FrontendRequest with
-            {
-                DuplicatePropertyPath = "$.duplicate",
-            };
+            _requestInfo.DuplicatePropertyPath = "$.duplicate";
             _nextCalls = 0;
             await CreateMiddleware(claimSetProvider)
-                .Execute(
-                    _requestInfo,
-                    async () =>
-                    {
-                        _nextCalls++;
-                        await new DuplicatePropertiesMiddleware(NullLogger.Instance).Execute(
-                            _requestInfo,
-                            TestHelper.NullNext
-                        );
-                    }
-                );
+                .Execute(_requestInfo, async () =>
+                {
+                    _nextCalls++;
+                    await new DuplicatePropertiesMiddleware(NullLogger.Instance).Execute(
+                        _requestInfo,
+                        TestHelper.NullNext
+                    );
+                });
         }
 
         [Test]
@@ -675,14 +666,11 @@ public class ServiceClaimAuthorizationMiddlewareTests
     )
     {
         int continuations = 0;
-        await middleware.Execute(
-            requestInfo,
-            () =>
-            {
-                continuations++;
-                return Task.CompletedTask;
-            }
-        );
+        await middleware.Execute(requestInfo, () =>
+        {
+            continuations++;
+            return Task.CompletedTask;
+        });
         return continuations;
     }
 
@@ -1038,14 +1026,11 @@ public class ServiceClaimAuthorizationMiddlewareTests
                     claimSetProvider,
                     requirement: ServiceClaimRequirement.EducationOrganizationProjection
                 )
-                .Execute(
-                    _requestInfo,
-                    () =>
-                    {
-                        _nextCalled = true;
-                        return Task.CompletedTask;
-                    }
-                );
+                .Execute(_requestInfo, () =>
+                {
+                    _nextCalled = true;
+                    return Task.CompletedTask;
+                });
         }
 
         [Test]
@@ -1109,14 +1094,11 @@ public class ServiceClaimAuthorizationMiddlewareTests
                     claimSetProvider,
                     requirement: ServiceClaimRequirement.EducationOrganizationProjection
                 )
-                .Execute(
-                    requestInfo,
-                    () =>
-                    {
-                        nextCalled = true;
-                        return Task.CompletedTask;
-                    }
-                );
+                .Execute(requestInfo, () =>
+                {
+                    nextCalled = true;
+                    return Task.CompletedTask;
+                });
 
             nextCalled.Should().BeFalse();
             requestInfo.FrontendResponse.StatusCode.Should().Be(403);
@@ -1158,14 +1140,11 @@ public class ServiceClaimAuthorizationMiddlewareTests
                     CreateProvider(new ClaimSet(ClaimSetName, [.. resourceClaims])),
                     requirement: ServiceClaimRequirement.EducationOrganizationProjection
                 )
-                .Execute(
-                    requestInfo,
-                    () =>
-                    {
-                        nextCalled = true;
-                        return Task.CompletedTask;
-                    }
-                );
+                .Execute(requestInfo, () =>
+                {
+                    nextCalled = true;
+                    return Task.CompletedTask;
+                });
 
             return (requestInfo, nextCalled);
         }
@@ -1338,14 +1317,11 @@ public class ServiceClaimAuthorizationMiddlewareTests
                     claimSetProvider,
                     requirement: ServiceClaimRequirement.EducationOrganizationProjection
                 )
-                .Execute(
-                    requestInfo,
-                    () =>
-                    {
-                        nextCalled = true;
-                        return Task.CompletedTask;
-                    }
-                );
+                .Execute(requestInfo, () =>
+                {
+                    nextCalled = true;
+                    return Task.CompletedTask;
+                });
 
             nextCalled.Should().BeFalse();
             requestInfo.FrontendResponse.StatusCode.Should().Be(500);
