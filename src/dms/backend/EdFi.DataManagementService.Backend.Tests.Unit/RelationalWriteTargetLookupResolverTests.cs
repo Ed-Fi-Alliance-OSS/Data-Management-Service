@@ -306,50 +306,6 @@ public class Given_The_Descriptor_Target_Probe_Command(SqlDialect dialect)
     }
 
     [Test]
-    public async Task It_declares_the_uri_at_the_descriptor_probe_width_for_short_and_long_uris()
-    {
-        var longUri = "uri://ed-fi.org/ProgramTypeDescriptor#" + new string('x', 3000);
-        var commandExecutor = new InMemoryRelationalCommandExecutor(
-            [new InMemoryRelationalCommandExecution([InMemoryRelationalResultSet.Create()])],
-            dialect
-        );
-        await RelationalWriteTargetLookupSupport.ResolveDescriptorForPostAsync(
-            commandExecutor,
-            NaturalKeyLookupTestMappingSets.Ds52(dialect),
-            NaturalKeyLookupTestMappingSets.ProgramTypeDescriptor,
-            longUri,
-            new DocumentUuid(Guid.NewGuid())
-        );
-        var shortParameter = _command.Parameters.Single();
-        var longParameter = commandExecutor.Commands.Single().Parameters.Single();
-
-        foreach (var parameter in new[] { shortParameter, longParameter })
-        {
-            if (dialect == SqlDialect.Mssql)
-            {
-                MssqlParameterDeclarationTestSupport
-                    .Declaration(parameter)
-                    .Should()
-                    .Be(
-                        (
-                            SqlDbType.NVarChar,
-                            NaturalKeyLookupLimits.MaxMssqlDescriptorUriProbeLength,
-                            (byte)0,
-                            (byte)0
-                        )
-                    );
-            }
-            else
-            {
-                MssqlParameterDeclarationTestSupport
-                    .DescribeNpgsql(parameter)
-                    .Should()
-                    .Be(MssqlParameterDeclarationTestSupport.DescribeNpgsql(parameter, configure: false));
-            }
-        }
-    }
-
-    [Test]
     public void It_returns_the_owning_document_rather_than_the_descriptor_key()
     {
         _result
@@ -361,5 +317,115 @@ public class Given_The_Descriptor_Target_Probe_Command(SqlDialect dialect)
                     ContentVersion
                 )
             );
+    }
+}
+
+/// <summary>
+/// SQL Server declares the descriptor probe's URI at the width the capture predicate and the reference lookup
+/// read. A wider URI is a miss without a command: binding would refuse it before the request's authorization
+/// or identity verdict, and the client would get a 500 instead of that verdict.
+/// </summary>
+[TestFixture]
+[Parallelizable]
+public class Given_The_Mssql_Descriptor_Target_Probe_Width
+{
+    private const string UriPrefix = "uri://ed-fi.org/ProgramTypeDescriptor#";
+
+    /// <summary>
+    /// A code value of one text element, a base letter carrying combining marks, so it passes a
+    /// <c>maxLength</c> of 50 while the URI is wider than the probe's width in UTF-16 code units.
+    /// </summary>
+    private static readonly string WiderThanProbeUri =
+        UriPrefix + "e" + new string((char)0x0301, NaturalKeyLookupLimits.MaxMssqlDescriptorUriProbeLength);
+
+    private static InMemoryRelationalCommandExecutor CreateExecutor(int executions) =>
+        new(
+            [
+                .. Enumerable
+                    .Range(0, executions)
+                    .Select(_ => new InMemoryRelationalCommandExecution([
+                        InMemoryRelationalResultSet.Create(),
+                    ])),
+            ],
+            SqlDialect.Mssql
+        );
+
+    [Test]
+    public async Task It_declares_the_uri_at_the_probe_width_for_short_and_long_uris()
+    {
+        var commandExecutor = CreateExecutor(3);
+
+        foreach (
+            var uri in new[]
+            {
+                UriPrefix + "Career",
+                UriPrefix + new string('x', 3000),
+                UriPrefix
+                    + new string(
+                        'x',
+                        NaturalKeyLookupLimits.MaxMssqlDescriptorUriProbeLength - UriPrefix.Length
+                    ),
+            }
+        )
+        {
+            await RelationalWriteTargetLookupSupport.ResolveDescriptorForPostAsync(
+                commandExecutor,
+                NaturalKeyLookupTestMappingSets.Ds52(SqlDialect.Mssql),
+                NaturalKeyLookupTestMappingSets.ProgramTypeDescriptor,
+                uri,
+                new DocumentUuid(Guid.NewGuid())
+            );
+        }
+
+        commandExecutor
+            .Commands.Select(command =>
+                MssqlParameterDeclarationTestSupport.Declaration(command.Parameters.Single())
+            )
+            .Should()
+            .HaveCount(3)
+            .And.AllBeEquivalentTo(
+                (
+                    SqlDbType.NVarChar,
+                    NaturalKeyLookupLimits.MaxMssqlDescriptorUriProbeLength,
+                    (byte)0,
+                    (byte)0
+                )
+            );
+    }
+
+    [Test]
+    public async Task It_resolves_a_post_uri_wider_than_the_probe_width_to_a_create_without_a_command()
+    {
+        var commandExecutor = CreateExecutor(0);
+        var candidateDocumentUuid = new DocumentUuid(Guid.NewGuid());
+
+        var result = await RelationalWriteTargetLookupSupport.ResolveDescriptorForPostAsync(
+            commandExecutor,
+            NaturalKeyLookupTestMappingSets.Ds52(SqlDialect.Mssql),
+            NaturalKeyLookupTestMappingSets.ProgramTypeDescriptor,
+            WiderThanProbeUri,
+            candidateDocumentUuid
+        );
+
+        result
+            .Should()
+            .BeEquivalentTo(new RelationalWriteTargetLookupResult.CreateNew(candidateDocumentUuid));
+        commandExecutor.Commands.Should().BeEmpty();
+    }
+
+    [Test]
+    public async Task It_resolves_no_document_for_a_put_identity_wider_than_the_probe_width_without_a_command()
+    {
+        var commandExecutor = CreateExecutor(0);
+
+        var documentId = await RelationalWriteTargetLookupSupport.TryResolveDescriptorDocumentIdAsync(
+            commandExecutor,
+            NaturalKeyLookupTestMappingSets.Ds52(SqlDialect.Mssql),
+            NaturalKeyLookupTestMappingSets.ProgramTypeDescriptor,
+            WiderThanProbeUri
+        );
+
+        documentId.Should().BeNull();
+        commandExecutor.Commands.Should().BeEmpty();
     }
 }

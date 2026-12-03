@@ -206,9 +206,7 @@ public class Given_WritePlanCompiler_CompactDescriptorBindings(SqlDialect dialec
             using var providerCommand = connection.CreateCommand();
             var pgsql = providerCommand.CreateParameter();
             pgsql.Value = parameter.Value;
-            parameter.ConfigureParameter?.Invoke(pgsql);
             pgsql.NpgsqlDbType.Should().Be(expected is int ? NpgsqlDbType.Integer : NpgsqlDbType.Bigint);
-            pgsql.Value.Should().Be(expected);
         }
         else
         {

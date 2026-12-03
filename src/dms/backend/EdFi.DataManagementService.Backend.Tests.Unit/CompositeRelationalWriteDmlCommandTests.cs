@@ -816,6 +816,34 @@ public class Given_The_Composite_Relational_Write_Second_Command_In_Dml_Mode
         ShouldCarryNoDataModifyingStatement(session.Commands.Should().ContainSingle().Subject);
     }
 
+    [Test]
+    public async Task It_returns_a_put_namespace_denial_before_binding_an_update_value_wider_than_its_column()
+    {
+        var request = CreateExistingTargetRequest(withProposedAuthorization: true, dialect: SqlDialect.Mssql);
+        var session = new ScriptedWriteSession(new FakeDbException("AUTH1", "AUTH1"))
+        {
+            Dialect = SqlDialect.Mssql,
+        };
+
+        var resolution = await CreateMssqlNamespaceDenyingSut()
+            .ResolveAsync(
+                request,
+                CreateChangedRootMergeResult(request, WiderThanNameColumn),
+                RelationalWriteSecondCommandMode.Dml,
+                session
+            );
+
+        // The refused value sits in the row an UPDATE binds, so the checks have to run on their own first here
+        // too, and the denial leaves no DML behind.
+        resolution
+            .ImmediateResult.Should()
+            .BeOfType<RelationalWriteExecutorResult.Update>()
+            .Which.Result.Should()
+            .BeOfType<UpdateResult.UpdateFailureNamespaceNotAuthorized>();
+        resolution.PersistResult.Should().BeNull();
+        ShouldCarryNoDataModifyingStatement(session.Commands.Should().ContainSingle().Subject);
+    }
+
     /// <summary>
     /// 38 emoji: within the root Name column's maxLength of 75 in text elements, but 76 UTF-16 code units,
     /// one wider than the column on SQL Server.
@@ -1339,8 +1367,15 @@ public class Given_The_Composite_Relational_Write_Second_Command_In_Dml_Mode
             commandBudget: commandBudget
         );
 
-    private static RelationalWriteExecutorRequest CreateExistingTargetRequest() =>
-        CreateInput(new RelationalWriteTargetRequest.Put(ExistingDocumentUuid))
+    private static RelationalWriteExecutorRequest CreateExistingTargetRequest(
+        bool withProposedAuthorization = false,
+        SqlDialect dialect = SqlDialect.Pgsql
+    ) =>
+        CreateInput(
+                new RelationalWriteTargetRequest.Put(ExistingDocumentUuid),
+                withProposedAuthorization,
+                dialect
+            )
             .Resolve(new RelationalWriteTargetContext.ExistingDocument(345L, ExistingDocumentUuid, 44L));
 
     private static RelationalWriteExecutorRequest CreateCreatedTargetRequest(
@@ -1425,14 +1460,15 @@ public class Given_The_Composite_Relational_Write_Second_Command_In_Dml_Mode
     /// so the statement builder has to resolve it the way production does.
     /// </summary>
     private static RelationalWriteMergeResult CreateChangedRootMergeResult(
-        RelationalWriteExecutorRequest request
+        RelationalWriteExecutorRequest request,
+        string mergedName = "Lincoln High"
     ) =>
         new(
             [
                 new RelationalWriteMergedTableState(
                     request.WritePlan.TablePlansInDependencyOrder[0],
                     [CreateRootRow(255901, "Lincoln High")],
-                    [CreateRootRow(255902, "Lincoln High")]
+                    [CreateRootRow(255902, mergedName)]
                 ),
             ],
             supportsGuardedNoOp: true

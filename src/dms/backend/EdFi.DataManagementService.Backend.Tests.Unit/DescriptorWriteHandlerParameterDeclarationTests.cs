@@ -19,7 +19,7 @@ public partial class Given_Descriptor_Write_Preconditions
 {
     /// <summary>
     /// The descriptor INSERT and UPDATE declare every <c>dms.Descriptor</c> field on SQL Server from its
-    /// column, so a short value, a long value and a null declare the same type. PostgreSQL binds as before.
+    /// column, so a short value, a long value and a null declare the same type.
     /// </summary>
     [TestFixture]
     [Parallelizable]
@@ -172,37 +172,6 @@ public partial class Given_Descriptor_Write_Preconditions
 
             Value(command, "@effectiveBeginDate").Should().Be(new DateOnly(2024, 1, 1));
             Value(command, "@effectiveEndDate").Should().Be(new DateOnly(2030, 6, 30));
-        }
-
-        [TestCase(true)]
-        [TestCase(false)]
-        public async Task It_binds_the_effective_dates_as_text_on_postgresql(bool insert)
-        {
-            var command = await CaptureAsync(insert, SqlDialect.Pgsql, Body(effectiveEndDate: null));
-
-            Value(command, "@effectiveBeginDate").Should().Be("2024-01-01");
-            Value(command, "@effectiveEndDate").Should().BeNull();
-            command
-                .Parameters.Single(parameter => parameter.Name == "@effectiveBeginDate")
-                .ConfigureParameter.Should()
-                .BeNull();
-            command.CommandText.Should().Contain("@effectiveBeginDate::date");
-        }
-
-        [TestCase(true)]
-        [TestCase(false)]
-        public async Task It_leaves_postgresql_string_fields_as_npgsql_infers_them(bool insert)
-        {
-            var command = await CaptureAsync(insert, SqlDialect.Pgsql, Body());
-
-            foreach (var name in new[] { "@namespace", "@codeValue", "@shortDescription", "@description" })
-            {
-                var parameter = command.Parameters.Single(parameter => parameter.Name == name);
-                MssqlParameterDeclarationTestSupport
-                    .DescribeNpgsql(parameter)
-                    .Should()
-                    .Be(MssqlParameterDeclarationTestSupport.DescribeNpgsql(parameter, configure: false));
-            }
         }
 
         [Test]

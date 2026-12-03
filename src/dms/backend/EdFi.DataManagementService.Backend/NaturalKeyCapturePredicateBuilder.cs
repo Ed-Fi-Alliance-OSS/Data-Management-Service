@@ -223,22 +223,12 @@ internal sealed class NaturalKeyCapturePredicateBuilder
     }
 
     /// <summary>
-    /// Whether <paramref name="value"/> fits <c>decimal(precision, scale)</c> without rounding. A
-    /// <see cref="SqlDecimal"/> covers every SQL Server scale, beyond CLR <see cref="decimal"/>'s 28.
+    /// Whether <paramref name="value"/> fits <c>decimal(precision, scale)</c> without rounding, by the
+    /// conversion the SQL Server binding applies.
     /// </summary>
-    private static bool IsExactAt(decimal value, int precision, int scale)
-    {
-        var sqlValue = new SqlDecimal(value);
-
-        try
-        {
-            return (SqlDecimal.ConvertToPrecScale(sqlValue, precision, scale) == sqlValue).IsTrue;
-        }
-        catch (Exception exception) when (exception is SqlTruncateException or OverflowException)
-        {
-            return false;
-        }
-    }
+    private static bool IsExactAt(decimal value, int precision, int scale) =>
+        MssqlParameterDeclarations.TryConvertDecimal(value, precision, scale, out var converted)
+        && (converted == new SqlDecimal(value)).IsTrue;
 
     /// <summary>
     /// Resolves a descriptor URI to its <c>int DescriptorId</c> with the same fold the descriptor's unique
