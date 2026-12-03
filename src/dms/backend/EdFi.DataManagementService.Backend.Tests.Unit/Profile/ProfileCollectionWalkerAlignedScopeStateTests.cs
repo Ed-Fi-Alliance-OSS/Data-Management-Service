@@ -755,10 +755,11 @@ public class Given_sibling_collection_items_sharing_a_referenced_document_with_a
 /// a document reference and a descriptor. Stored item V is visible and stored item H is hidden by
 /// the profile; neither has a collection-aligned extension row. The request omits V, so V's
 /// descriptor URI is absent from request resolution, and Core emits V's visible-absent aligned and
-/// <c>detail</c> scope states. Re-addressing those states must resolve V's identity the way the
-/// collection planner does, reference first, instead of failing on the descriptor fallback that
-/// compares V's raw reference natural key with stored document ids. The hidden sibling rules out
-/// positional pairing. The merge must delete V and keep H.
+/// <c>detail</c> scope states. The walker deletes V without dispatching its aligned instance, so
+/// those states must not be resolved apart from the collection planner, which resolves V's
+/// reference first: a descriptor fallback would compare V's raw reference natural key with stored
+/// document ids, and the hidden sibling rules out positional pairing. The merge must delete V and
+/// keep H.
 /// </summary>
 [TestFixture]
 public class Given_an_omitted_item_keyed_by_a_document_reference_and_a_descriptor_beside_a_hidden_sibling
@@ -935,6 +936,623 @@ public class Given_an_omitted_item_keyed_by_a_document_reference_and_a_descripto
                 descriptorPath,
                 DescriptorValuePath: null
             )
+        );
+    }
+}
+
+/// <summary>
+/// A root, a parents collection keyed by the scalar <c>identityField0</c>, a nested children
+/// collection keyed by a descriptor, and a collection-aligned extension of each child at
+/// <see cref="AlignedScope"/>. Optionally, <c>identityField0</c> uses the SQL Server identity
+/// collation, so a parent the request recases matches its stored row.
+/// </summary>
+internal static class DescriptorKeyedChildrenWithAlignedExtension
+{
+    public const string ParentsScope = NestedCollectionWritePlans.ParentsScope;
+    public const string ChildrenScope = "$.parents[*].children[*]";
+    public const string AlignedScope = "$.parents[*].children[*]._ext.aligned";
+    public const string ChildDescriptorPath = "$.parents[*].children[*].childTypeDescriptor";
+    public const string ChildDescriptorRelativePath = "$.childTypeDescriptor";
+
+    public static readonly QualifiedResourceName ChildTypeDescriptorResource = new(
+        "Ed-Fi",
+        "ChildTypeDescriptor"
+    );
+
+    private static readonly DbSchemaName _schema = new("edfi");
+
+    public static (
+        ResourceWritePlan Plan,
+        TableWritePlan RootPlan,
+        TableWritePlan ParentsPlan,
+        TableWritePlan ChildrenPlan,
+        TableWritePlan AlignedPlan
+    ) BuildPlan(bool parentIdentityUsesSqlServerIdentityCollation = false)
+    {
+        var rootPlan = NestedCollectionWritePlans.BuildMinimalRootPlan();
+        var parentsPlan = NestedCollectionWritePlans.BuildParentsCollectionPlan();
+        if (parentIdentityUsesSqlServerIdentityCollation)
+        {
+            // Binding 3 is the parents' identityField0 semantic identity member.
+            var identityBinding = parentsPlan.ColumnBindings[3];
+            parentsPlan = parentsPlan with
+            {
+                ColumnBindings = parentsPlan.ColumnBindings.SetItem(
+                    3,
+                    identityBinding with
+                    {
+                        Column = identityBinding.Column with { UsesSqlServerIdentityCollation = true },
+                    }
+                ),
+            };
+        }
+        var childrenPlan = BuildChildrenPlan();
+        var alignedPlan = BuildAlignedPlan();
+
+        var plan = new ResourceWritePlan(
+            new RelationalResourceModel(
+                Resource: new QualifiedResourceName("Ed-Fi", "DescriptorKeyedChildrenTest"),
+                PhysicalSchema: _schema,
+                StorageKind: ResourceStorageKind.RelationalTables,
+                Root: rootPlan.TableModel,
+                TablesInDependencyOrder:
+                [
+                    rootPlan.TableModel,
+                    parentsPlan.TableModel,
+                    childrenPlan.TableModel,
+                    alignedPlan.TableModel,
+                ],
+                DocumentReferenceBindings: [],
+                DescriptorEdgeSources:
+                [
+                    new DescriptorEdgeSource(
+                        IsIdentityComponent: false,
+                        DescriptorValuePath: new JsonPathExpression(ChildDescriptorPath, []),
+                        Table: childrenPlan.TableModel.Table,
+                        FkColumn: new DbColumnName("ChildTypeDescriptor_Id"),
+                        DescriptorResource: ChildTypeDescriptorResource
+                    ),
+                ]
+            ),
+            [rootPlan, parentsPlan, childrenPlan, alignedPlan]
+        );
+
+        return (plan, rootPlan, parentsPlan, childrenPlan, alignedPlan);
+    }
+
+    public static ImmutableArray<SemanticIdentityPart> ParentIdentity(string value) =>
+        [new SemanticIdentityPart("$.identityField0", JsonValue.Create(value), IsPresent: true)];
+
+    public static ImmutableArray<SemanticIdentityPart> ChildIdentity(string uri) =>
+        [new SemanticIdentityPart(ChildDescriptorRelativePath, JsonValue.Create(uri), IsPresent: true)];
+
+    public static ScopeInstanceAddress ParentAddress(string parent) =>
+        new(ParentsScope, [new AncestorCollectionInstance(ParentsScope, ParentIdentity(parent))]);
+
+    public static ScopeInstanceAddress AlignedAddress(string parent, string childUri) =>
+        new(
+            AlignedScope,
+            [
+                new AncestorCollectionInstance(ParentsScope, ParentIdentity(parent)),
+                new AncestorCollectionInstance(ChildrenScope, ChildIdentity(childUri)),
+            ]
+        );
+
+    /// <summary>
+    /// Layout: [ChildItemId, ParentItemId, Ordinal, ChildTypeDescriptor_Id], keyed by the
+    /// descriptor. ParentItemId refers to slot 0 of the parents table's PhysicalRowIdentity.
+    /// </summary>
+    private static TableWritePlan BuildChildrenPlan()
+    {
+        var childItemIdColumn = new DbColumnModel(
+            ColumnName: new DbColumnName("ChildItemId"),
+            Kind: ColumnKind.CollectionKey,
+            ScalarType: null,
+            IsNullable: false,
+            SourceJsonPath: null,
+            TargetResource: null
+        );
+        var parentItemIdColumn = new DbColumnModel(
+            ColumnName: new DbColumnName("ParentItemId"),
+            Kind: ColumnKind.ParentKeyPart,
+            ScalarType: null,
+            IsNullable: false,
+            SourceJsonPath: null,
+            TargetResource: null
+        );
+        var ordinalColumn = new DbColumnModel(
+            ColumnName: new DbColumnName("Ordinal"),
+            Kind: ColumnKind.Ordinal,
+            ScalarType: null,
+            IsNullable: false,
+            SourceJsonPath: null,
+            TargetResource: null
+        );
+        var descriptorPath = new JsonPathExpression(ChildDescriptorPath, []);
+        var descriptorColumn = new DbColumnModel(
+            ColumnName: new DbColumnName("ChildTypeDescriptor_Id"),
+            Kind: ColumnKind.DescriptorFk,
+            ScalarType: new RelationalScalarType(ScalarKind.Int32),
+            IsNullable: false,
+            SourceJsonPath: descriptorPath,
+            TargetResource: ChildTypeDescriptorResource
+        );
+        DbColumnModel[] columns = [childItemIdColumn, parentItemIdColumn, ordinalColumn, descriptorColumn];
+        var identityPath = new JsonPathExpression(ChildDescriptorRelativePath, []);
+
+        var tableModel = new DbTableModel(
+            Table: new DbTableName(_schema, "ChildrenTable"),
+            JsonScope: new JsonPathExpression(ChildrenScope, []),
+            Key: new TableKey(
+                "PK_ChildrenTable",
+                [new DbKeyColumn(new DbColumnName("ChildItemId"), ColumnKind.CollectionKey)]
+            ),
+            Columns: columns,
+            Constraints: []
+        )
+        {
+            IdentityMetadata = new DbTableIdentityMetadata(
+                TableKind: DbTableKind.Collection,
+                PhysicalRowIdentityColumns: [new DbColumnName("ChildItemId")],
+                RootScopeLocatorColumns: [],
+                ImmediateParentScopeLocatorColumns: [new DbColumnName("ParentItemId")],
+                SemanticIdentityBindings:
+                [
+                    new CollectionSemanticIdentityBinding(identityPath, descriptorColumn.ColumnName),
+                ]
+            ),
+        };
+
+        return new TableWritePlan(
+            TableModel: tableModel,
+            InsertSql: "INSERT INTO edfi.\"ChildrenTable\" VALUES (@ChildItemId)",
+            UpdateSql: null,
+            DeleteByParentSql: null,
+            BulkInsertBatching: new BulkInsertBatchingInfo(1000, columns.Length, 65535),
+            ColumnBindings:
+            [
+                new WriteColumnBinding(childItemIdColumn, new WriteValueSource.Precomputed(), "ChildItemId"),
+                new WriteColumnBinding(
+                    parentItemIdColumn,
+                    new WriteValueSource.ParentKeyPart(0),
+                    "ParentItemId"
+                ),
+                new WriteColumnBinding(ordinalColumn, new WriteValueSource.Ordinal(), "Ordinal"),
+                new WriteColumnBinding(
+                    descriptorColumn,
+                    new WriteValueSource.DescriptorReference(
+                        ChildTypeDescriptorResource,
+                        descriptorPath,
+                        DescriptorValuePath: null
+                    ),
+                    "ChildTypeDescriptor_Id"
+                ),
+            ],
+            KeyUnificationPlans: [],
+            CollectionMergePlan: new CollectionMergePlan(
+                SemanticIdentityBindings: [new CollectionMergeSemanticIdentityBinding(identityPath, 3)],
+                StableRowIdentityBindingIndex: 0,
+                UpdateByStableRowIdentitySql: "UPDATE edfi.\"ChildrenTable\" SET X = @X WHERE \"ChildItemId\" = @ChildItemId",
+                DeleteByStableRowIdentitySql: "DELETE FROM edfi.\"ChildrenTable\" WHERE \"ChildItemId\" = @ChildItemId",
+                OrdinalBindingIndex: 2,
+                CompareBindingIndexesInOrder: [3, 2]
+            ),
+            CollectionKeyPreallocationPlan: new CollectionKeyPreallocationPlan(
+                new DbColumnName("ChildItemId"),
+                0
+            )
+        );
+    }
+
+    /// <summary>
+    /// Layout: [ChildItemId, FavoriteColor], one row per child, keyed by the child row's
+    /// PhysicalRowIdentity.
+    /// </summary>
+    private static TableWritePlan BuildAlignedPlan()
+    {
+        var childItemIdColumn = new DbColumnModel(
+            ColumnName: new DbColumnName("ChildItemId"),
+            Kind: ColumnKind.ParentKeyPart,
+            ScalarType: null,
+            IsNullable: false,
+            SourceJsonPath: null,
+            TargetResource: null
+        );
+        var favoriteColorPath = new JsonPathExpression($"{AlignedScope}.favoriteColor", []);
+        var favoriteColorType = new RelationalScalarType(ScalarKind.String, MaxLength: 60);
+        var favoriteColorColumn = new DbColumnModel(
+            ColumnName: new DbColumnName("FavoriteColor"),
+            Kind: ColumnKind.Scalar,
+            ScalarType: favoriteColorType,
+            IsNullable: true,
+            SourceJsonPath: favoriteColorPath,
+            TargetResource: null
+        );
+
+        var tableModel = new DbTableModel(
+            Table: new DbTableName(new DbSchemaName("sample"), "ChildrenAlignedExtension"),
+            JsonScope: new JsonPathExpression(AlignedScope, []),
+            Key: new TableKey(
+                "PK_ChildrenAlignedExtension",
+                [new DbKeyColumn(new DbColumnName("ChildItemId"), ColumnKind.ParentKeyPart)]
+            ),
+            Columns: [childItemIdColumn, favoriteColorColumn],
+            Constraints: []
+        )
+        {
+            IdentityMetadata = new DbTableIdentityMetadata(
+                TableKind: DbTableKind.CollectionExtensionScope,
+                PhysicalRowIdentityColumns: [new DbColumnName("ChildItemId")],
+                RootScopeLocatorColumns: [],
+                ImmediateParentScopeLocatorColumns: [new DbColumnName("ChildItemId")],
+                SemanticIdentityBindings: []
+            ),
+        };
+
+        return new TableWritePlan(
+            TableModel: tableModel,
+            InsertSql: "INSERT INTO sample.\"ChildrenAlignedExtension\" DEFAULT VALUES",
+            UpdateSql: null,
+            DeleteByParentSql: null,
+            BulkInsertBatching: new BulkInsertBatchingInfo(1000, 2, 65535),
+            ColumnBindings:
+            [
+                new WriteColumnBinding(
+                    childItemIdColumn,
+                    new WriteValueSource.ParentKeyPart(0),
+                    "ChildItemId"
+                ),
+                new WriteColumnBinding(
+                    favoriteColorColumn,
+                    new WriteValueSource.Scalar(favoriteColorPath, favoriteColorType),
+                    "FavoriteColor"
+                ),
+            ],
+            KeyUnificationPlans: []
+        );
+    }
+}
+
+/// <summary>
+/// DMS-1742 review regression: stored parent P1 has two children keyed by a descriptor, visible
+/// child V and child H that the profile hides. Stored parent P2 has one child, C. Each child can
+/// have a collection-aligned extension row. The request omits P1 and resends P2 and C with C's
+/// extension, so the walker deletes P1 without visiting its children and merges C's aligned
+/// instance. Core emits a stored aligned scope state for V, visible-present when V has a stored
+/// extension row and visible-absent when it does not. V's descriptor URI is absent from request
+/// resolution, its identity is descriptor-only, and the hidden sibling rules out positional
+/// pairing, so V's identity cannot be resolved. Aligned scope states must be resolved only for
+/// the instances the walker dispatches: resolving V's state at walker construction, or with
+/// every state when C's instance is dispatched, fails the merge.
+/// </summary>
+/// <remarks>
+/// When the request recases P2 and C, P2's <c>identityField0</c> uses the SQL Server identity
+/// collation, so the planner matches the request's <c>p2</c> to the stored <c>P2</c>, and the
+/// request spells C's descriptor URI in lower case. Core's request ancestors are aligned to the
+/// stored parent spelling, but C keeps the request's descriptor spelling, so C's aligned request
+/// state is addressed only by the request item's chain and its stored state only by the stored
+/// row's chain.
+/// </remarks>
+[TestFixture(true, false)]
+[TestFixture(false, false)]
+[TestFixture(true, true)]
+public class Given_an_omitted_parent_of_a_visible_and_a_hidden_descriptor_keyed_child_beside_a_dispatched_aligned_instance(
+    bool visibleChildHasStoredExtensionRow,
+    bool requestRecasesKeptParentAndChild
+)
+{
+    private const string ParentsScope = DescriptorKeyedChildrenWithAlignedExtension.ParentsScope;
+    private const string ChildrenScope = DescriptorKeyedChildrenWithAlignedExtension.ChildrenScope;
+    private const string OmittedParent = "P1";
+    private const string KeptParent = "P2";
+    private const string VisibleChildUri = "uri://ed-fi.org/ChildTypeDescriptor#V";
+    private const string KeptChildUri = "uri://ed-fi.org/ChildTypeDescriptor#C";
+    private const int VisibleChildDescriptorId = 11;
+    private const int HiddenChildDescriptorId = 22;
+    private const int KeptChildDescriptorId = 33;
+    private const long DocumentId = 345L;
+    private const long OmittedParentItemId = 100L;
+    private const long KeptParentItemId = 200L;
+    private const long VisibleChildItemId = 1001L;
+    private const long HiddenChildItemId = 1002L;
+    private const long KeptChildItemId = 2001L;
+
+    private readonly string _requestKeptParent = requestRecasesKeptParentAndChild ? "p2" : KeptParent;
+    private readonly string _requestKeptChildUri = requestRecasesKeptParentAndChild
+        ? "uri://ed-fi.org/childtypedescriptor#c"
+        : KeptChildUri;
+
+    private TableWritePlan _parentsPlan = null!;
+    private TableWritePlan _alignedPlan = null!;
+    private ProfileMergeOutcome _outcome;
+
+    [SetUp]
+    public void Setup()
+    {
+        var (plan, rootPlan, parentsPlan, childrenPlan, alignedPlan) =
+            DescriptorKeyedChildrenWithAlignedExtension.BuildPlan(
+                parentIdentityUsesSqlServerIdentityCollation: requestRecasesKeptParentAndChild
+            );
+        _parentsPlan = parentsPlan;
+        _alignedPlan = alignedPlan;
+
+        var body = new JsonObject
+        {
+            ["parents"] = new JsonArray(
+                new JsonObject
+                {
+                    ["identityField0"] = _requestKeptParent,
+                    ["children"] = new JsonArray(
+                        new JsonObject
+                        {
+                            ["childTypeDescriptor"] = _requestKeptChildUri,
+                            ["_ext"] = new JsonObject
+                            {
+                                ["aligned"] = new JsonObject { ["favoriteColor"] = "Blue" },
+                            },
+                        }
+                    ),
+                }
+            ),
+        };
+
+        var request = new ProfileAppliedWriteRequest(
+            body,
+            RootResourceCreatable: true,
+            [
+                RequestVisiblePresentScope("$"),
+                new RequestScopeState(
+                    DescriptorKeyedChildrenWithAlignedExtension.AlignedAddress(
+                        _requestKeptParent,
+                        _requestKeptChildUri
+                    ),
+                    ProfileVisibilityKind.VisiblePresent,
+                    Creatable: true
+                ),
+            ],
+            [
+                new VisibleRequestCollectionItem(
+                    new CollectionRowAddress(
+                        ParentsScope,
+                        new ScopeInstanceAddress("$", []),
+                        DescriptorKeyedChildrenWithAlignedExtension.ParentIdentity(_requestKeptParent)
+                    ),
+                    Creatable: true,
+                    "$.parents[0]"
+                ),
+                new VisibleRequestCollectionItem(
+                    new CollectionRowAddress(
+                        ChildrenScope,
+                        DescriptorKeyedChildrenWithAlignedExtension.ParentAddress(_requestKeptParent),
+                        DescriptorKeyedChildrenWithAlignedExtension.ChildIdentity(_requestKeptChildUri)
+                    ),
+                    Creatable: true,
+                    "$.parents[0].children[0]"
+                ),
+            ]
+        );
+        var context = new ProfileAppliedWriteContext(
+            request,
+            new JsonObject(),
+            [
+                StoredVisiblePresentScope("$"),
+                new StoredScopeState(
+                    DescriptorKeyedChildrenWithAlignedExtension.AlignedAddress(
+                        OmittedParent,
+                        VisibleChildUri
+                    ),
+                    visibleChildHasStoredExtensionRow
+                        ? ProfileVisibilityKind.VisiblePresent
+                        : ProfileVisibilityKind.VisibleAbsent,
+                    ImmutableArray<string>.Empty
+                ),
+                new StoredScopeState(
+                    DescriptorKeyedChildrenWithAlignedExtension.AlignedAddress(KeptParent, KeptChildUri),
+                    ProfileVisibilityKind.VisiblePresent,
+                    ImmutableArray<string>.Empty
+                ),
+            ],
+            [
+                StoredParentRow(OmittedParent),
+                StoredParentRow(KeptParent),
+                StoredChildRow(OmittedParent, VisibleChildUri),
+                StoredChildRow(KeptParent, KeptChildUri),
+            ]
+        );
+
+        List<object?[]> alignedRows =
+        [
+            [KeptChildItemId, "Red"],
+        ];
+        if (visibleChildHasStoredExtensionRow)
+        {
+            alignedRows.Insert(0, [VisibleChildItemId, "Yellow"]);
+        }
+
+        var currentState = new RelationalWriteCurrentState(
+            new DocumentMetadataRow(
+                DocumentId: DocumentId,
+                DocumentUuid: Guid.Parse("eeeeeeee-1742-2222-3333-ffffffffffff"),
+                ContentVersion: 1L,
+                ContentLastModifiedAt: new DateTimeOffset(2026, 12, 3, 12, 0, 0, TimeSpan.Zero),
+                ResourceKeyId: 1
+            ),
+            [
+                new HydratedTableRows(
+                    rootPlan.TableModel,
+                    [
+                        [DocumentId],
+                    ]
+                ),
+                new HydratedTableRows(
+                    parentsPlan.TableModel,
+                    [
+                        [OmittedParentItemId, DocumentId, 1, OmittedParent],
+                        [KeptParentItemId, DocumentId, 2, KeptParent],
+                    ]
+                ),
+                new HydratedTableRows(
+                    childrenPlan.TableModel,
+                    [
+                        [VisibleChildItemId, OmittedParentItemId, 1, VisibleChildDescriptorId],
+                        [HiddenChildItemId, OmittedParentItemId, 2, HiddenChildDescriptorId],
+                        [KeptChildItemId, KeptParentItemId, 1, KeptChildDescriptorId],
+                    ]
+                ),
+                new HydratedTableRows(alignedPlan.TableModel, alignedRows),
+            ],
+            // The stored spelling of C's descriptor, so the request's spelling resolves it.
+            [new HydratedDescriptorRows([new DescriptorUriRow(KeptChildDescriptorId, KeptChildUri)])]
+        );
+
+        var flattened = new FlattenedWriteSet(
+            new RootWriteRowBuffer(
+                rootPlan,
+                [new FlattenedWriteValue.Literal(DocumentId)],
+                collectionCandidates: [KeptParentCandidate(parentsPlan, childrenPlan)]
+            )
+        );
+
+        _outcome = BuildProfileSynthesizer()
+            .Synthesize(
+                new RelationalWriteProfileMergeRequest(
+                    writePlan: plan,
+                    flattenedWriteSet: flattened,
+                    writableRequestBody: body,
+                    currentState: currentState,
+                    profileRequest: request,
+                    profileAppliedContext: context,
+                    resolvedReferences: KeptChildDescriptorResolution()
+                )
+            );
+    }
+
+    [Test]
+    public void It_merges_without_a_rejection() => _outcome.IsRejection.Should().BeFalse();
+
+    [Test]
+    public void It_schedules_the_omitted_parent_for_deletion()
+    {
+        // The persister deletes the current rows absent from the merged rows.
+        var parentsTable = TableState(_parentsPlan);
+        Keys(parentsTable.CurrentRows).Should().Equal(OmittedParentItemId, KeptParentItemId);
+        Keys(parentsTable.MergedRows).Should().Equal(KeptParentItemId);
+    }
+
+    [Test]
+    public void It_merges_the_request_extension_into_the_kept_childs_aligned_row()
+    {
+        var alignedTable = TableState(_alignedPlan);
+        Keys(alignedTable.MergedRows).Should().Equal(KeptChildItemId);
+        alignedTable
+            .MergedRows.Select(row => ((FlattenedWriteValue.Literal)row.Values[1]).Value)
+            .Should()
+            .Equal("Blue");
+    }
+
+    private RelationalWriteMergedTableState TableState(TableWritePlan tablePlan) =>
+        _outcome.MergeResult!.TablesInDependencyOrder.Single(table =>
+            table.TableWritePlan.TableModel.Table == tablePlan.TableModel.Table
+        );
+
+    private static object?[] Keys(ImmutableArray<RelationalWriteMergedTableRow> rows) =>
+        [.. rows.Select(row => ((FlattenedWriteValue.Literal)row.Values[0]).Value)];
+
+    private static VisibleStoredCollectionRow StoredParentRow(string parent) =>
+        new(
+            new CollectionRowAddress(
+                ParentsScope,
+                new ScopeInstanceAddress("$", []),
+                DescriptorKeyedChildrenWithAlignedExtension.ParentIdentity(parent)
+            ),
+            ImmutableArray<string>.Empty
+        );
+
+    private static VisibleStoredCollectionRow StoredChildRow(string parent, string childUri) =>
+        new(
+            new CollectionRowAddress(
+                ChildrenScope,
+                DescriptorKeyedChildrenWithAlignedExtension.ParentAddress(parent),
+                DescriptorKeyedChildrenWithAlignedExtension.ChildIdentity(childUri)
+            ),
+            ImmutableArray<string>.Empty
+        );
+
+    private CollectionWriteCandidate KeptParentCandidate(
+        TableWritePlan parentsPlan,
+        TableWritePlan childrenPlan
+    )
+    {
+        var childCandidate = new CollectionWriteCandidate(
+            tableWritePlan: childrenPlan,
+            ordinalPath: [0, 0],
+            requestOrder: 0,
+            values:
+            [
+                new FlattenedWriteValue.Literal(null),
+                new FlattenedWriteValue.Literal(null),
+                new FlattenedWriteValue.Literal(null),
+                new FlattenedWriteValue.Literal(KeptChildDescriptorId),
+            ],
+            semanticIdentityValues: [KeptChildDescriptorId],
+            semanticIdentityInOrder: SemanticIdentityTestHelpers.InferSemanticIdentityInOrderForTests(
+                childrenPlan,
+                [KeptChildDescriptorId]
+            ),
+            attachedAlignedScopeData:
+            [
+                new CandidateAttachedAlignedScopeData(
+                    _alignedPlan,
+                    [new FlattenedWriteValue.Literal(null), new FlattenedWriteValue.Literal("Blue")],
+                    hasSubmittedScopeData: true
+                ),
+            ]
+        );
+
+        return new CollectionWriteCandidate(
+            tableWritePlan: parentsPlan,
+            ordinalPath: [0],
+            requestOrder: 0,
+            values:
+            [
+                new FlattenedWriteValue.Literal(null),
+                new FlattenedWriteValue.Literal(null),
+                new FlattenedWriteValue.Literal(null),
+                new FlattenedWriteValue.Literal(_requestKeptParent),
+            ],
+            semanticIdentityValues: [_requestKeptParent],
+            semanticIdentityInOrder: SemanticIdentityTestHelpers.InferSemanticIdentityInOrderForTests(
+                parentsPlan,
+                [_requestKeptParent]
+            ),
+            collectionCandidates: [childCandidate]
+        );
+    }
+
+    private ResolvedReferenceSet KeptChildDescriptorResolution()
+    {
+        var path = new JsonPath("$.parents[0].children[0].childTypeDescriptor");
+
+        return ResolvedReferenceSets.Create(
+            successfulDescriptorReferencesByPath: new Dictionary<JsonPath, ResolvedDescriptorReference>
+            {
+                [path] = new(
+                    Reference: new DescriptorReference(
+                        ResourceInfo: new BaseResourceInfo(
+                            new ProjectName("Ed-Fi"),
+                            new ResourceName("ChildTypeDescriptor"),
+                            true
+                        ),
+                        DocumentIdentity: new DocumentIdentity([
+                            new DocumentIdentityElement(new JsonPath("$.descriptor"), _requestKeptChildUri),
+                        ]),
+                        Path: path
+                    ),
+                    DescriptorId: KeptChildDescriptorId,
+                    DocumentId: 5000000000L + KeptChildDescriptorId,
+                    ResourceKeyId: 1
+                ),
+            }
         );
     }
 }

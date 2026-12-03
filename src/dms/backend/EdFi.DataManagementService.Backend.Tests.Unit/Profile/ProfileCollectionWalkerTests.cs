@@ -613,6 +613,7 @@ public class Given_a_top_level_collection_with_a_collection_aligned_extension_sc
     }
 
     private SeparateScopeSynthesisResult SynthesizeAlignedScope(
+        RelationalWriteProfileMergeRequest scopeInstanceRequest,
         TableWritePlan tablePlan,
         ScopeInstanceAddress scopeAddress,
         ImmutableArray<FlattenedWriteValue> parentPhysicalIdentityValues,
@@ -6814,6 +6815,7 @@ public class Given_a_collection_row_with_an_aligned_extension_scope_containing_a
     }
 
     private static SeparateScopeSynthesisResult SynthesizeAlignedScope(
+        RelationalWriteProfileMergeRequest scopeInstanceRequest,
         TableWritePlan tablePlan,
         ScopeInstanceAddress scopeAddress,
         ImmutableArray<FlattenedWriteValue> parentPhysicalIdentityValues,

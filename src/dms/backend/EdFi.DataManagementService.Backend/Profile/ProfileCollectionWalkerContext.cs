@@ -73,4 +73,20 @@ internal sealed record ProfileCollectionWalkerContext(
     /// these collections. Default or empty for every other parent.
     /// </summary>
     public ImmutableArray<string> PreservedChildCollectionScopes { get; init; }
+
+    /// <summary>
+    /// The ancestor chain Core addresses request-side scopes under this parent by: the ancestors
+    /// of the parent's visible request item followed by the item itself, with Core identities.
+    /// Set only when the request has collection-aligned scope states; empty or default otherwise
+    /// and for a parent with no request item.
+    /// </summary>
+    public ImmutableArray<AncestorCollectionInstance> CoreRequestAncestors { get; init; }
+
+    /// <summary>
+    /// The ancestor chain Core addresses stored-side scopes under this parent by: the ancestors
+    /// of the parent's visible stored row followed by the row itself, with Core identities. Set
+    /// only when the request has collection-aligned scope states; empty or default otherwise, for a
+    /// parent with no stored row, and for the root, whose chain is empty.
+    /// </summary>
+    public ImmutableArray<AncestorCollectionInstance> CoreStoredAncestors { get; init; }
 }
