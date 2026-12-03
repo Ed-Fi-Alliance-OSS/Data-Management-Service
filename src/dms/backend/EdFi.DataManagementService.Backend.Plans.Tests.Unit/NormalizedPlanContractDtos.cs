@@ -499,7 +499,17 @@ internal sealed record ResourceReadPlanDto
     public DocumentReferenceLookupPlanDto? DocumentReferenceLookup { get; init; }
 }
 
-internal sealed record KeysetTableContractDto(string TempTableName, string DocumentIdColumnName);
+/// <summary>
+/// Keyset relation of a read plan: a keyset temp table (<paramref name="TempTableName" />) or, when that is
+/// <see langword="null" />, the PostgreSQL page keyset relation named by its array parameter and carrier
+/// setting.
+/// </summary>
+internal sealed record KeysetTableContractDto(
+    string? TempTableName,
+    string DocumentIdColumnName,
+    string? PgsqlDocumentIdsParameterName = null,
+    string? PgsqlCarrierSettingName = null
+);
 
 internal sealed record TableReadPlanDto(
     DbTableNameDto Table,

@@ -1733,7 +1733,9 @@ public class Given_MappingSetManifestJsonEmitter
     {
         return new ReadPlanDiagnosticSummary(
             KeysetTable: new KeysetTableSummary(
-                TempTableName: readPlan.KeysetTable.Table.Name,
+                TempTableName: readPlan.KeysetTable.Table is SqlRelationRef.TempTable tempTable
+                    ? tempTable.Name
+                    : throw new InvalidOperationException("Expected a keyset temp table."),
                 DocumentIdColumnName: readPlan.KeysetTable.DocumentIdColumnName.Value
             ),
             TablePlans: readPlan

@@ -22,7 +22,7 @@ public class Given_KeysetTableConventions
     {
         var keysetContract = KeysetTableConventions.GetKeysetTableContract(dialect);
 
-        keysetContract.Table.Name.Should().Be(expectedTableName);
+        keysetContract.Table.Should().Be(new SqlRelationRef.TempTable(expectedTableName));
         keysetContract.DocumentIdColumnName.Should().Be(new DbColumnName("DocumentId"));
     }
 

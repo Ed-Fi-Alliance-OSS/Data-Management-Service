@@ -10,6 +10,21 @@ namespace EdFi.DataManagementService.Backend.External.Plans;
 /// </summary>
 public static class KeysetTableConventions
 {
+    /// <summary>
+    /// Bare name of the PostgreSQL <c>bigint[]</c> parameter that a page keyset relation reads.
+    /// </summary>
+    public const string PgsqlDocumentIdsParameterName = "page_document_ids";
+
+    /// <summary>
+    /// Name of the PostgreSQL transaction-local setting that carries a query keyset's selected ids.
+    /// </summary>
+    public const string PgsqlCarrierSettingName = "dms.page_keyset";
+
+    /// <summary>
+    /// Bare name of the SQL Server batch variable that carries the candidate-metadata page as JSON.
+    /// </summary>
+    public const string MssqlCarrierVariableName = "page_keyset";
+
     private static readonly DbColumnName DocumentIdColumnName = new("DocumentId");
 
     private static readonly KeysetTableContract PgsqlKeysetTableContract = new(
