@@ -58,6 +58,11 @@ public sealed record RelationalParameter
 
     public object? Value { get; }
 
+    /// <summary>
+    /// Provider-specific configuration. A binding site invokes it after it assigns the parameter's name and
+    /// <see cref="DbParameter.Value"/>: the SQL Server declarations read the value to refuse one wider than its
+    /// column and to round a decimal to the column's scale, so configuring first would skip both.
+    /// </summary>
     public Action<DbParameter>? ConfigureParameter { get; }
 }
 
