@@ -181,9 +181,10 @@ internal static class RejectedProfileScenario
     }
 
     /// <summary>
-    /// As in the ODS/API, a GET names the first profile its Accept header lists, so standard JSON
+    /// DMS checks the first profile a GET's Accept header lists, searching repeated Accept fields
+    /// and the comma-separated entries within each in order. This verifies that standard JSON
     /// listed first does not bypass a rejected profile listed after it, whether the two share one
-    /// comma-separated Accept field or arrive as repeated Accept values. Ordinary GETs and Change
+    /// comma-separated Accept field or arrive as repeated Accept values: ordinary GETs and Change
     /// Queries answer 406 configured but invalid.
     /// </summary>
     public static async Task It_checks_a_profile_listed_after_standard_json_in_accept(

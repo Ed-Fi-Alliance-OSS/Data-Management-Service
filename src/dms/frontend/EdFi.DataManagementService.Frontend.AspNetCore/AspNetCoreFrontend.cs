@@ -264,7 +264,7 @@ public static class AspNetCoreFrontend
                 h.Key,
                 Value = h.Value.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v)),
             })
-            .Where(h => h.Value != null)
+            .Where(h => h.Value is not null)
             .ToDictionary(x => x.Key, x => x.Value!, StringComparer.OrdinalIgnoreCase);
 
         // The filtering above discards blank values and reduces a repeated header to its first
@@ -291,11 +291,12 @@ public static class AspNetCoreFrontend
 
     /// <summary>
     /// The first media type in the request's Accept header that names an Ed-Fi profile, or null
-    /// when none does. As in the ODS/API, a profile is selected by the first Accept value with the
-    /// profile prefix, wherever it appears among repeated Accept fields or comma-separated values,
-    /// so a standard type listed first cannot bypass a profile listed after it. The list is split
-    /// by ASP.NET, which keeps a quoted parameter containing a comma in one value. A malformed first
-    /// candidate is returned as is, so core rejects it rather than falling back to a later one.
+    /// when none does. DMS searches the repeated Accept fields in order, and the comma-separated
+    /// entries within each field in order, so a standard type listed first cannot bypass a profile
+    /// listed after it. This differs from ODS/API 7.3.2, which checks only the prefix of each raw
+    /// Accept field and so skips a field that begins with application/json even when an Ed-Fi
+    /// profile appears later in that field. The list is split by ASP.NET, which keeps a quoted
+    /// parameter containing a comma in one value. Core rejects a malformed first profile candidate.
     /// </summary>
     private static string? FirstProfileMediaType(HttpRequest request) =>
         Array.Find(
@@ -626,9 +627,8 @@ public static class AspNetCoreFrontend
     {
         string suppliedName = queryParam.Key;
 
-        string? canonicalName = Array.Find(
-            QueryParameterNamesCanonicalizedEverywhere,
-            name => string.Equals(name, suppliedName, StringComparison.OrdinalIgnoreCase)
+        string? canonicalName = Array.Find(QueryParameterNamesCanonicalizedEverywhere, name =>
+            string.Equals(name, suppliedName, StringComparison.OrdinalIgnoreCase)
         );
 
         if (canonicalName is not null)

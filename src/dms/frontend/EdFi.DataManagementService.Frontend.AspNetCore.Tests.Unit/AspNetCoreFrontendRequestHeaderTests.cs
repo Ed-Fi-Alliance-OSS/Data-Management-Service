@@ -19,11 +19,10 @@ namespace EdFi.DataManagementService.Frontend.AspNetCore.Tests.Unit;
 [Parallelizable]
 public class Given_AspNetCoreFrontend_Request_Header_Extraction
 {
-    private static readonly MethodInfo _extractHeadersFrom =
-        typeof(AspNetCoreFrontend).GetMethod(
-            "ExtractHeadersFrom",
-            BindingFlags.NonPublic | BindingFlags.Static
-        ) ?? throw new InvalidOperationException("Could not locate AspNetCoreFrontend.ExtractHeadersFrom.");
+    private static readonly MethodInfo _extractHeadersFrom = typeof(AspNetCoreFrontend).GetMethod(
+        "ExtractHeadersFrom",
+        BindingFlags.NonPublic | BindingFlags.Static
+    ) ?? throw new InvalidOperationException("Could not locate AspNetCoreFrontend.ExtractHeadersFrom.");
 
     private static Dictionary<string, string> ExtractHeaders(Action<HttpRequest> configureRequest)
     {
@@ -242,9 +241,10 @@ public class Given_AspNetCoreFrontend_Request_Header_Extraction
     private const string LoadedReadable = "application/vnd.ed-fi.school.loaded.readable+json";
 
     /// <summary>
-    /// As in the ODS/API, the profile is the first Accept value with the Ed-Fi profile prefix, so a
-    /// standard type listed first, in a repeated Accept field or in one comma-separated field, does
-    /// not hide a profile listed after it.
+    /// DMS forwards the first Accept value with the Ed-Fi profile prefix, searching repeated Accept
+    /// fields in order and the comma-separated entries within each field in order. These tests
+    /// verify that a standard type listed first, in a repeated Accept field or in one
+    /// comma-separated field, does not hide a profile listed after it.
     /// </summary>
     [Test]
     public void It_forwards_the_profile_named_in_a_repeated_accept_header_after_a_standard_type()
