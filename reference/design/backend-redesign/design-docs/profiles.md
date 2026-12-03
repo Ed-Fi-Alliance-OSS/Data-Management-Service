@@ -670,19 +670,19 @@ flowchart TD
     B -->|No| G{Collection row?}
     G -->|Yes| H{Visible request item exists at this semantic identity?}
     H -->|Yes| I{Visible stored row match exists?}
-    I -->|Yes| J[Update matched row in place]
+    I -->|Yes| J[Update matched row in place. An omitted object that hidden data keeps retains its required members and collections]
     I -->|No| K{VisibleRequestCollectionItem.Creatable?}
     K -->|Yes| L[Insert new visible row]
     K -->|No| X
     H -->|No| M{Stored row is visible under the profile?}
-    M -->|Yes| N[Delete omitted visible row with everything under it, hidden descendants included, unless a kept parent row's schema requires the collection]
+    M -->|Yes| N[Delete omitted visible row with everything under it, hidden descendants included, unless the collection is required by a kept separate-table row or by an omitted inlined object that hidden data keeps]
     M -->|No| O[Preserve hidden row]
 
     G -->|No| P{RequestScopeState.Visibility}
     P -->|Hidden| Q[Preserve scope/bindings]
     P -->|VisibleAbsent| R{Separate-table scope?}
     R -->|Yes| S[Delete scoped row, or keep it and clear its visible bindings, except schema-required ones, when hidden data is stored under it]
-    R -->|No| T[Clear visible bindings and preserve hidden ones]
+    R -->|No| T[Clear visible bindings and preserve hidden ones. An object that hidden data keeps retains its required members and collections]
     P -->|VisiblePresent| U{Visible stored scope exists at the same address?}
     U -->|Yes| V[Update existing scope in place]
     U -->|No| W{RequestScopeState.Creatable?}
@@ -777,7 +777,7 @@ Normative rules:
 
 - **Matched collection rows**
   - backend starts from the current stored row identified by the matched `CollectionItemId`,
-  - overlays visible request/resolved values onto that row using compiled bindings, and
+  - overlays visible request/resolved values onto that row using compiled bindings,
   - preserves any binding governed by `HiddenMemberPaths`, including FK columns, presence columns, and key-unification canonical/presence bindings derived from hidden members, and
   - when the request item omits an object that hidden data keeps in the stored item, preserves the members and the rows of child collections the schema requires of that object.
 
