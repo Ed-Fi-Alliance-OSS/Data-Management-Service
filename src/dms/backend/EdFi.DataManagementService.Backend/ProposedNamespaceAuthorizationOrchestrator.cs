@@ -79,7 +79,8 @@ internal sealed class ProposedNamespaceAuthorizationOrchestrator(
                     DocumentId: 0L,
                     ready.ProposedNamespace,
                     namespaceAuthorization.Checks,
-                    namespaceAuthorization.NamespacePrefixParameterization
+                    namespaceAuthorization.NamespacePrefixParameterization,
+                    IsWrite: true
                 ),
                 cancellationToken
             )

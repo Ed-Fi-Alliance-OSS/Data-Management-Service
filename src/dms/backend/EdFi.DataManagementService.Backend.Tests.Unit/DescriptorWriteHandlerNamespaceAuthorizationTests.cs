@@ -390,6 +390,51 @@ public partial class Given_Descriptor_Write_Handler_Namespace_Authorization
             .And.Contain("INTO @insertedDocument ([DocumentId], [ContentVersion])");
     }
 
+    /// <summary>
+    /// A descriptor write builds its namespace check as a write, so on SQL Server the proposed namespace and the
+    /// prefix patterns declare <c>nvarchar(max)</c> whatever their lengths, and the check keeps one cached plan.
+    /// </summary>
+    [Test]
+    public async Task It_declares_the_namespace_check_strings_as_nvarchar_max_on_sql_server()
+    {
+        var sessionFactory = await InsertDescriptorWithOwnershipContextAsync(
+            SqlDialect.Mssql,
+            new RelationalAuthorizationContext(
+                [],
+                ["uri://ed-fi.org/"],
+                creatorOwnershipTokenId: null,
+                ownershipTokenIds: []
+            )
+        );
+
+        var namespaceCheck = sessionFactory
+            .Session.Executor.Commands.Should()
+            .ContainSingle(command =>
+                command.Parameters.Any(parameter => parameter.Name == "@proposedNamespace")
+            )
+            .Subject;
+        var namespaceDeclarations = MssqlParameterDeclarationTestSupport
+            .Declarations(namespaceCheck)
+            .Where(declaration =>
+                declaration.Key.Contains("proposedNamespace", StringComparison.OrdinalIgnoreCase)
+                || declaration.Key.Contains("namespacePrefixes", StringComparison.OrdinalIgnoreCase)
+            )
+            .ToArray();
+
+        namespaceDeclarations
+            .Should()
+            .Contain(declaration =>
+                declaration.Key.Contains("proposedNamespace", StringComparison.OrdinalIgnoreCase)
+            )
+            .And.Contain(declaration =>
+                declaration.Key.Contains("namespacePrefixes", StringComparison.OrdinalIgnoreCase)
+            );
+        namespaceDeclarations
+            .Select(declaration => declaration.Value)
+            .Should()
+            .AllBeEquivalentTo((SqlDbType.NVarChar, -1, (byte)0, (byte)0));
+    }
+
     private static async Task<RecordingNamespaceWriteSessionFactory> InsertDescriptorWithOwnershipContextAsync(
         SqlDialect dialect,
         RelationalAuthorizationContext authorizationContext
