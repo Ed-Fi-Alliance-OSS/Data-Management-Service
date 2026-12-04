@@ -5,88 +5,69 @@ The Ed-Fi API applies a set of strictness and laxity rules when it validates
 [Data Strictness](https://docs.ed-fi.org/reference/data-exchange/api-guidelines/design-and-implementation-guidelines/api-design-guidelines/rest-api-conventions/data-strictness/)
 API guideline.
 
-This document describes the behavior that API clients can rely on. The headline
-change for integrators moving from the Ed-Fi ODS/API is that **property names in
-request bodies are now case-sensitive**.
+## Property names on resource and descriptor writes
 
-## Case-sensitive property names (breaking change)
+On every deployment, resource and descriptor `POST` and `PUT` requests accept
+schema property names in any letter case. This applies to required and optional
+properties, including members of references and collection items. A subsequent
+`GET` uses the spelling from the schema. Each property's value follows its own
+validation and storage rules.
 
-> [!IMPORTANT]
-> The Ed-Fi API enforces case-sensitive property names in `POST` and `PUT`
-> request bodies. Property names must match the exact casing defined in the
-> resource's OpenAPI specification (Ed-Fi resource properties are `camelCase`).
-> This is a breaking change from the Ed-Fi ODS/API, which did not enforce
-> property-name casing.
+Extension names follow the same rule at the root and in collection items. For
+example, with the Sample extension installed, the API recognizes
+`ADDRESSES[0]._EXT.SAMPLE.ONBUSROUTE` in a contact request as
+`addresses[0]._ext.sample.onBusRoute`.
 
-### How an incorrectly cased property is handled
+### Write and read examples
 
-A property whose name is not recognized — including a known property submitted
-with the wrong casing, such as `GRADELEVELS` instead of `gradeLevels` — is
-treated as an **unexpected property**. The API does not reject the request simply
-because an unexpected property is present; instead, the unexpected property is
-**dropped from the request** and not stored. The outcome then depends on whether
-the correctly cased property was **required**:
-
-- **Required property, wrong casing.** Because the wrongly cased property is
-  dropped, the required property is now missing. The request fails validation
-  with **HTTP 400** (a missing-required-property error).
-- **Optional property, wrong casing.** The wrongly cased property is dropped and,
-  if the rest of the body is valid, the request **can succeed** with the method's
-  normal success status (`201`/`200` for `POST`, `204` for `PUT`). However, the
-  submitted value is **silently discarded** — it is not stored and will not appear
-  in later `GET` responses.
-
-> [!WARNING]
-> An incorrectly cased **optional** property does not produce an error. The value
-> is silently dropped, which can look like data loss. Always send property names
-> exactly as defined in the resource's OpenAPI specification.
-
-### Example
-
-Sending `GRADELEVELS` (uppercase) instead of the required `gradeLevels` on a
-`POST /ed-fi/schools`:
+To create a school, send this body to `POST /ed-fi/schools`.
 
 ```json
 {
-  "schoolId": 255901001,
-  "nameOfInstitution": "Example School",
+  "schoolId": 1732016,
+  "nameOfInstitution": "North High School",
+  "SHORTNAMEOFINSTITUTION": "North High",
   "educationOrganizationCategories": [
     {
       "educationOrganizationCategoryDescriptor": "uri://ed-fi.org/EducationOrganizationCategoryDescriptor#School"
     }
   ],
   "GRADELEVELS": [
+    { "GradeLevelDescriptor": "uri://ed-fi.org/GradeLevelDescriptor#Ninth grade" }
+  ]
+}
+```
+
+For a new school, the API returns **201 Created**. A `GET` at the returned
+`Location` includes both the optional short name and the required grade levels
+with their schema spelling.
+
+```json
+{
+  "shortNameOfInstitution": "North High",
+  "gradeLevels": [
     { "gradeLevelDescriptor": "uri://ed-fi.org/GradeLevelDescriptor#Ninth grade" }
   ]
 }
 ```
 
-The uppercase `GRADELEVELS` is dropped, leaving the required `gradeLevels`
-missing, so the API responds with **HTTP 400**. The response uses the standard
-data-validation problem shape (the `validationErrors` content below is
-representative):
+A `PUT` to an existing school's URL can likewise include
+`"SHORTNAMEOFINSTITUTION": "South High"` in the full school body. A successful
+update returns **204 No Content**. The next `GET` includes
+`"shortNameOfInstitution": "South High"`.
 
-```json
-{
-  "detail": "Data validation failed. See 'validationErrors' for details.",
-  "type": "urn:ed-fi:api:bad-request:data-validation-failed",
-  "title": "Data Validation Failed",
-  "status": 400,
-  "correlationId": null,
-  "validationErrors": {
-    "$.gradeLevels": ["gradeLevels is required."]
-  },
-  "errors": []
-}
-```
+A descriptor write follows the same pattern. For example, a school type
+descriptor accepts `SHORTDESCRIPTION` on creation and update. After either
+write, `GET` returns the value under `shortDescription`.
 
-### Migrating from the Ed-Fi ODS/API
+### Duplicate properties
 
-Review request bodies for property names that differ in casing from the resource
-definition. The exact, correctly cased property names for every resource are
-published in the API's OpenAPI specification (available from the API's
-Discovery/metadata endpoints). Sending those names verbatim is sufficient to
-satisfy this rule.
+Use each property name only once per JSON object. Repeating it exactly or with
+different casing returns **400 Bad Request**, even for an unknown property.
+For example, `{"schoolId":1,"SchoolId":2}` produces a `validationErrors` entry
+at `$.SchoolId`. The path identifies the first repeat, using the submitted
+spelling of the second occurrence and its parents, including any array index.
+Separate objects, including separate collection items, can each use the same key.
 
 ## Related request-body behaviors
 
@@ -96,22 +77,21 @@ completeness.
 
 ### Unexpected properties are dropped
 
-Any property that is not part of a resource's definition is removed from the
-request before it is stored, and is not returned by later `GET` requests. The
-request is not rejected solely because it contains unexpected properties. (As
-described above, this is also why an incorrectly cased property is dropped.)
+The API drops a property if its name has no match at that position in the
+schema. An otherwise valid write succeeds, and subsequent `GET` responses
+omit the unknown property.
 
 > [!NOTE]
-> The `id` property is an exception to this rule. On `POST`, a request body that
-> contains an `id` property — in **any** casing (`id`, `ID`, `Id`) — is
-> **rejected with HTTP 400** rather than dropped, because resource identifiers
-> cannot be assigned by the client. On `PUT`, `id` may be omitted, `null`, or any
-> GUID string accepted by `Guid.TryParse` (including a different ID or the empty GUID).
-> The URL ID always determines the target resource and replaces the body `id`.
-> A malformed GUID, empty string, or non-string/non-null `id` returns **HTTP 400**
-> before coercion or normalization. PUT property names remain case-sensitive;
-> incorrectly cased names such as `Id` are dropped as unexpected properties.
-> All other validation, authorization, and resource-existence rules still apply.
+> The API reserves the root `id` in every casing. On `POST`, including it
+> returns **HTTP 400**, even if its value is `null`.
+> On `PUT`, the URL ID selects the record. The body may omit `id`, set it to
+> `null`, or supply any GUID string accepted by `Guid.TryParse`, including the
+> empty GUID. Even if `Id` contains another record's valid GUID, a successful
+> `PUT` returns **204 No Content** and updates only the URL target.
+> Sending `"Id": "bad"` returns **HTTP 400** with a validation error at `$.id`.
+> The same error applies to an empty string, any other malformed GUID string,
+> or a JSON number, boolean, object, or array. The API checks the ID before
+> type coercion.
 
 ### Null values are dropped
 
@@ -197,14 +177,12 @@ bare `2021-09-28` is stored as `2021-09-28T00:00:00Z`.
 > such as `5/6/2009` is read as May 6. To avoid ambiguity, submit dates in
 > ISO-8601 (`yyyy-MM-dd`) form.
 
-## What is not case-sensitive
-
-Case sensitivity applies to **property names in request bodies**. The following
-are matched case-insensitively:
+## Case sensitivity by API element
 
 | Element | Case-sensitive? |
 | --- | --- |
-| Request-body property names | Yes |
+| Resource and descriptor `POST` and `PUT` body property names, including nested and extension names | No |
+| Identity JSON body property names when checking for duplicates | Yes |
 | Resource endpoint names in the URL path | No |
 | Query parameter names | No |
 | Reserved query parameters (`limit`, `offset`, `totalCount`, `pageToken`, `pageSize`, `minChangeVersion`, `maxChangeVersion`, and `number` on `/partitions`) | No |

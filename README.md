@@ -38,9 +38,9 @@ for detailed information on how to contribute source code.
 
 ## API Behavior
 
-- [Data Strictness](./docs/DATA-STRICTNESS.md) — case-sensitive request-body
-  property names (a breaking change from the ODS/API) and related request-body
-  validation rules
+- [Data Strictness](./docs/DATA-STRICTNESS.md) — resource and descriptor
+  `POST` and `PUT` accept property names in any letter case. `GET` returns
+  schema spelling.
 - [Cursor Paging](./docs/CURSOR-PAGING.md) — walking a collection with an opaque
   `pageToken` instead of `limit`/`offset`, and splitting one for parallel reads
   with `/partitions`
