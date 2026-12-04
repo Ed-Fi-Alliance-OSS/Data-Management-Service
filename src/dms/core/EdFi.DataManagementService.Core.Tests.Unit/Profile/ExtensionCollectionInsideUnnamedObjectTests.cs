@@ -5,6 +5,7 @@
 
 using System.Text.Json.Nodes;
 using EdFi.DataManagementService.Backend;
+using EdFi.DataManagementService.Backend.Etag;
 using EdFi.DataManagementService.Backend.External;
 using EdFi.DataManagementService.Backend.External.Plans;
 using EdFi.DataManagementService.Backend.External.Profile;
@@ -14,7 +15,9 @@ using EdFi.DataManagementService.Backend.Tests.Common;
 using EdFi.DataManagementService.Core.ApiSchema;
 using EdFi.DataManagementService.Core.External.Model;
 using EdFi.DataManagementService.Core.Profile;
+using FakeItEasy;
 using FluentAssertions;
+using Microsoft.Extensions.Options;
 using NUnit.Framework;
 
 namespace EdFi.DataManagementService.Core.Tests.Unit.Profile;
@@ -128,8 +131,9 @@ internal static class ExtensionCollectionInsideUnnamedObjectFixture
 /// A PUT that resubmits the Widget's one stored row of <c>$.box._ext.sample.detail.rows[*]</c>
 /// with a changed note. No profile rule names <c>box</c>. The scope catalog, request shaping and
 /// stored projection are built from the compiled write plan the way the profile write middleware
-/// and its stored-state projection build them, then the backend flattens the shaped request and
-/// merges it with the stored rows.
+/// and its stored-state projection build them. The stored document is materialized from the
+/// stored rows with the compiled read plan, as the backend materializes it before projecting
+/// stored state. The backend then flattens the shaped request and merges it with the same rows.
 /// </summary>
 public abstract class ExtensionCollectionInsideUnnamedObjectTests
 {
@@ -147,23 +151,23 @@ public abstract class ExtensionCollectionInsideUnnamedObjectTests
         }
         """;
 
-    private const string StoredBody = """
-        {
-          "widgetId": 1,
-          "box": { "label": "Box", "_ext": { "sample": { "detail": { "rows": [{ "rowCode": "R1", "note": "Stored" }] } } } }
-        }
-        """;
-
     private ResourceWritePlan _plan = null!;
+    private RelationalWriteCurrentState _storedState = null!;
 
     protected IReadOnlyList<CompiledScopeDescriptor> Catalog { get; private set; } = null!;
     protected ProfileAppliedWriteContext Context { get; private set; } = null!;
+    protected JsonNode StoredDocument { get; private set; } = null!;
 
-    protected async Task ShapeThrough(ContentTypeDefinition writeContentType)
+    protected async Task ShapeThrough(ContentTypeDefinition writeContentType, string? storedBoxLabel = "Box")
     {
         var compiler = ExtensionCollectionInsideUnnamedObjectFixture.Schema.CreateRuntimeCompiler();
         MappingSet mappingSet = await compiler.CompileAsync(compiler.GetCurrentKey(), CancellationToken.None);
         _plan = mappingSet.GetWritePlanOrThrow(ExtensionCollectionInsideUnnamedObjectFixture.Widget);
+        ResourceReadPlan readPlan = mappingSet.GetReadPlanOrThrow(
+            ExtensionCollectionInsideUnnamedObjectFixture.Widget
+        );
+        _storedState = StoredState(readPlan, storedBoxLabel);
+        StoredDocument = MaterializeStoredDocument(readPlan);
         JsonNode insertSchema = ExtensionCollectionInsideUnnamedObjectFixture
             .Schema.CreateEffectiveApiSchemaProvider()
             .Documents.GetCoreProjectSchema()
@@ -192,7 +196,7 @@ public abstract class ExtensionCollectionInsideUnnamedObjectTests
         Context = ExecutePipeline(
             writeContentType,
             request.WritableRequestBody,
-            JsonNode.Parse(StoredBody),
+            StoredDocument.DeepClone(),
             requiredMembersByScope
         ).Context!;
         ProfileWriteContractValidator
@@ -249,7 +253,7 @@ public abstract class ExtensionCollectionInsideUnnamedObjectTests
                 _plan,
                 flattened,
                 Context.Request.WritableRequestBody,
-                StoredState(),
+                _storedState,
                 Context.Request,
                 Context,
                 resolvedReferences
@@ -315,10 +319,29 @@ public abstract class ExtensionCollectionInsideUnnamedObjectTests
         );
 
     /// <summary>
-    /// The stored rows of <see cref="StoredBody"/>: the Widget, its Sample extension row, and row
-    /// R1 with the stored note.
+    /// Materializes the stored document from <see cref="_storedState"/> with the compiled read
+    /// plan, the way the backend materializes it before projecting stored state for an update.
     /// </summary>
-    private RelationalWriteCurrentState StoredState() =>
+    private JsonNode MaterializeStoredDocument(ResourceReadPlan readPlan) =>
+        new RelationalReadMaterializer(
+            A.Fake<IDocumentLinkSlugResolver>(),
+            Options.Create(new ResourceLinksOptions()),
+            new ServedEtagComposer()
+        ).Materialize(
+            new RelationalReadMaterializationRequest(
+                readPlan,
+                _storedState.DocumentMetadata,
+                _storedState.TableRowsInDependencyOrder,
+                _storedState.DescriptorRowsInPlanOrder,
+                RelationalReadMaterializationMode.StoredDocument
+            )
+        );
+
+    /// <summary>
+    /// The stored rows of the Widget, hydrated with the compiled read plan: its root row with
+    /// <paramref name="boxLabel"/>, its Sample extension row, and row R1 with the stored note.
+    /// </summary>
+    private static RelationalWriteCurrentState StoredState(ResourceReadPlan readPlan, string? boxLabel) =>
         new(
             new DocumentMetadataRow(
                 DocumentId: DocumentId,
@@ -328,9 +351,16 @@ public abstract class ExtensionCollectionInsideUnnamedObjectTests
                 ResourceKeyId: 1
             ),
             [
-                StoredTableRow("$", ("DocumentId", DocumentId), ("BoxLabel", "Box"), ("WidgetId", 1L)),
-                StoredTableRow("$.box._ext.sample", ("DocumentId", DocumentId)),
                 StoredTableRow(
+                    readPlan,
+                    "$",
+                    ("DocumentId", DocumentId),
+                    ("BoxLabel", boxLabel),
+                    ("WidgetId", 1L)
+                ),
+                StoredTableRow(readPlan, "$.box._ext.sample", ("DocumentId", DocumentId)),
+                StoredTableRow(
+                    readPlan,
                     RowsScope,
                     ("CollectionItemId", StoredRowItemId),
                     ("Ordinal", 1),
@@ -343,12 +373,17 @@ public abstract class ExtensionCollectionInsideUnnamedObjectTests
         );
 
     /// <summary>
-    /// One stored row of the table at <paramref name="jsonScope"/>, with each named value at its
-    /// column and null in every other column.
+    /// One stored row of the table at <paramref name="jsonScope"/>, laid out in the read plan's
+    /// column order as hydration returns it, with each named value at its column and null in every
+    /// other column.
     /// </summary>
-    private HydratedTableRows StoredTableRow(string jsonScope, params (string Column, object? Value)[] values)
+    private static HydratedTableRows StoredTableRow(
+        ResourceReadPlan readPlan,
+        string jsonScope,
+        params (string Column, object? Value)[] values
+    )
     {
-        DbTableModel table = _plan
+        DbTableModel table = readPlan
             .TablePlansInDependencyOrder.Single(tablePlan =>
                 tablePlan.TableModel.JsonScope.Canonical == jsonScope
             )
@@ -365,7 +400,8 @@ public abstract class ExtensionCollectionInsideUnnamedObjectTests
 
     /// <summary>
     /// The IncludeAll profile of the reproduction, and the ExcludeOnly profile that lists no
-    /// member, leave box and its extension visible. Both walkers then reach the row through box,
+    /// member, leave box and its extension visible. The stored document materializes the extension
+    /// inside box, beside its label. Both walkers then reach the row through box,
     /// so the request item and the stored row share an address under detail, and the merge
     /// updates the matched row with the submitted note.
     /// </summary>
@@ -377,6 +413,25 @@ public abstract class ExtensionCollectionInsideUnnamedObjectTests
     {
         [SetUp]
         public Task Setup() => ShapeThrough(new ContentTypeDefinition(rootMemberSelection, [], [], [], []));
+
+        [Test]
+        public void It_materializes_the_stored_extension_inside_the_object_beside_its_label()
+        {
+            JsonNode
+                .DeepEquals(
+                    StoredDocument,
+                    JsonNode.Parse(
+                        """
+                        {
+                          "widgetId": 1,
+                          "box": { "label": "Box", "_ext": { "sample": { "detail": { "rows": [{ "rowCode": "R1", "note": "Stored" }] } } } }
+                        }
+                        """
+                    )
+                )
+                .Should()
+                .BeTrue(StoredDocument.ToJsonString());
+        }
 
         [Test]
         public void It_catalogs_the_object_and_parents_the_extension_on_it()
@@ -396,6 +451,48 @@ public abstract class ExtensionCollectionInsideUnnamedObjectTests
             StoredRows().Should().ContainSingle();
             RequestRows()[0].ParentAddress.JsonScope.Should().Be("$.box._ext.sample.detail");
             CollectionRowAddressComparer.Instance.Equals(RequestRows()[0], StoredRows()[0]).Should().BeTrue();
+        }
+
+        [Test]
+        public void It_updates_the_matched_row_with_the_submitted_note()
+        {
+            MergedRows().Should().Equal((StoredRowItemId, "R1", "Changed"));
+        }
+    }
+
+    /// <summary>
+    /// A stored Widget whose box has no label, so the root row emits no member of box and only
+    /// the extension holds data there. The stored document still materializes the extension
+    /// inside box, and the IncludeAll profile updates the matched row with the submitted note.
+    /// </summary>
+    [TestFixture]
+    public class Given_A_Stored_Object_That_Holds_Only_The_Extension
+        : ExtensionCollectionInsideUnnamedObjectTests
+    {
+        [SetUp]
+        public Task Setup() =>
+            ShapeThrough(
+                new ContentTypeDefinition(MemberSelection.IncludeAll, [], [], [], []),
+                storedBoxLabel: null
+            );
+
+        [Test]
+        public void It_materializes_the_stored_extension_inside_the_object()
+        {
+            JsonNode
+                .DeepEquals(
+                    StoredDocument,
+                    JsonNode.Parse(
+                        """
+                        {
+                          "widgetId": 1,
+                          "box": { "_ext": { "sample": { "detail": { "rows": [{ "rowCode": "R1", "note": "Stored" }] } } } }
+                        }
+                        """
+                    )
+                )
+                .Should()
+                .BeTrue(StoredDocument.ToJsonString());
         }
 
         [Test]
