@@ -485,6 +485,33 @@ GROUP BY i.name;
 The root-leading index should list the root locator (`School_DocumentId`) first, and the
 superseded parent-first index should be absent once step 4 is complete.
 
+#### Template release handoff
+
+The [DMS-1722](https://edfi.atlassian.net/browse/DMS-1722) assignee owns completion of the
+template rebuild and consumer-pin update before story/release closure. A successful PR template
+build does not complete this step: those builds do not publish packages. If
+[DMS-1723](https://edfi.atlassian.net/browse/DMS-1723) ships in the same release, the stories
+allow a shared rebuild, but that allocation must be recorded explicitly in both delivery
+handoffs. Until then, this remains a DMS-1722 release dependency.
+
+Complete the following against the final release revision:
+
+1. Build, restore-verify and publish Minimal and Populated packages for PostgreSQL and SQL
+   Server for every supported Data Standard. For a shared rebuild, the revision must include
+   both stories' DDL changes. Record the revision, package IDs, published versions and SHA-256
+   values from the actual packages.
+2. In both PostgreSQL provisioning jobs in
+   [on-config-pullrequest.yml](../.github/workflows/on-config-pullrequest.yml), update
+   `POSTGRESQL_TEMPLATE_PACKAGE_VERSION` together with the shared download step's checksum map
+   for `EdFi.Api.Minimal.Template.PostgreSql.5.2.0` and
+   `EdFi.Api.Populated.Template.PostgreSql.5.2.0`. These consumers currently select 8.1.0;
+   retain those valid pins until the replacement packages are published. Update other release
+   consumers to the corresponding rebuilt packages as well.
+3. Restore the selected packages and verify the root-leading key order and index validity
+   with the catalog checks above, using each package's generated schema. Require the affected
+   PostgreSQL-only and cross-engine provisioning CI lanes to pass with the new version/checksum
+   selections. A matching schema hash alone does not verify this physical layout.
+
 ### Descriptor catalog checks and template handoff
 
 Use the reusable [compact descriptor catalog assertions](../eng/DatabaseTemplates/Compact-Descriptor.md)
