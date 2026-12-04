@@ -39,6 +39,8 @@ Run the following command from the repository root on Linux to measure the check
 eng/performance/dms-1732/run.sh > /tmp/dms-1732-comparison.csv
 ```
 
+For a clone containing the baseline `cc179e722`, the corrected replay archive supplies `dms-1732.bundle`. Extract the archive and follow the fetch command in its top-level `README.md` to obtain the measured implementation commit `9912209d2`. [Download the corrected DMS-1732 replay archive](https://edfi.atlassian.net/rest/api/3/attachment/content/41530)
+
 To reproduce the two reported measurements, run this in Bash from the checkout containing the corrected fixture. It overlays the same inputs, runner and fixture on each archived production revision.
 
 ```bash
