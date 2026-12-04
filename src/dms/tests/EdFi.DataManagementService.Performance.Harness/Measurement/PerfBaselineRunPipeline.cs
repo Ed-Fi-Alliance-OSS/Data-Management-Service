@@ -180,7 +180,8 @@ public static class PerfBaselineRunPipeline
             PgsqlPlanCaptureResult capture = await PgsqlPlanCapture.CaptureAsync(
                 replayConnection,
                 cell.HydrationBatchSql,
-                cell.PageSelection.ParameterValues
+                cell.PageSelection.ParameterValues,
+                PgsqlReplayMode.ForReplaySource(PerfFinalGateReplaySources.HydrationKeyset)
             );
             string planFile = $"{baseName}.explain.json";
             return new PerfCellEvidence(

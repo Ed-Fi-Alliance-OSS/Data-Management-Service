@@ -7,13 +7,17 @@ using System.Data.Common;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using EdFi.DataManagementService.Backend.External;
+using EdFi.DataManagementService.Backend.External.Plans;
+using EdFi.DataManagementService.Backend.Plans;
+using EdFi.DataManagementService.Core.External.Model;
 
 namespace EdFi.DataManagementService.Performance.Harness.Measurement;
 
 /// <summary>
-/// How one hydration-batch statement is replayed: setup statements (temp-table DDL) execute
-/// as-is so later statements can run, and explained statements (the DML and SELECTs that do
-/// the batch's work) run under EXPLAIN and contribute to the metrics.
+/// How one hydration-batch statement is replayed: setup statements (DDL) execute as-is so later
+/// statements can run, and explained statements (the DML and SELECTs that do the batch's work)
+/// run under EXPLAIN and contribute to the metrics.
 /// </summary>
 public enum PgsqlStatementKind
 {
@@ -33,6 +37,25 @@ public sealed record PgsqlBatchStatement(int StatementNumber, PgsqlStatementKind
 public sealed record PgsqlExplainedStatement(PgsqlBatchStatement Statement, string ExplainJson);
 
 /// <summary>
+/// One parameter a replayed statement binds: its name, its value, and, for the page keyset array
+/// only, the production configuration that types it. Captured values carry no configuration, so
+/// the provider infers their type exactly as it did before replay modes existed.
+/// </summary>
+public sealed record PgsqlReplayParameter(
+    string Name,
+    object? Value,
+    Action<DbParameter>? ConfigureParameter
+);
+
+/// <summary>
+/// One statement of a replay plan, with the parameters it binds in binding order.
+/// </summary>
+public sealed record PgsqlReplayStatement(
+    PgsqlBatchStatement Statement,
+    IReadOnlyList<PgsqlReplayParameter> Parameters
+);
+
+/// <summary>
 /// The captured PostgreSQL plan evidence for one cell: the plan artifact retaining every
 /// statement of the replayed hydration batch (with the raw EXPLAIN JSON of each explained
 /// statement), and the batch-aggregated metrics for the results row.
@@ -40,19 +63,45 @@ public sealed record PgsqlExplainedStatement(PgsqlBatchStatement Statement, stri
 public sealed record PgsqlPlanCaptureResult(string PlanArtifactJson, Results.PerfDatabaseMetrics Metrics);
 
 /// <summary>
-/// Replays the full recorded hydration batch — the one DbCommand the measured request
-/// executed — on an out-of-band connection to the same warm database, with the same bound
-/// parameter values. The batch is multi-statement, so it is split and classified: temp-table
-/// setup statements execute as-is, and each DML/SELECT statement runs under
-/// EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON). The replay shares one explicit transaction because
-/// the production batch executes under one implicit transaction (a single protocol sync), and
-/// the ON COMMIT DROP temp table would otherwise vanish after each statement's auto-commit.
+/// Replays the full recorded batch — the one DbCommand the measured request executed — on an
+/// out-of-band connection to the same warm database, with the same captured parameter values
+/// plus the page keyset binding its <see cref="PgsqlReplayMode" /> calls for. The batch is
+/// multi-statement, so it is split and classified: setup statements execute as-is, and each
+/// DML/SELECT statement runs under EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON). The replay shares one
+/// explicit transaction because the production batch executes under one implicit transaction (a
+/// single protocol sync): EXPLAIN ANALYZE executes the selecting statement's transaction-local
+/// <c>set_config</c>, so later statements read the carrier it set, exactly as in production.
 /// Root-node shared buffer counters are cumulative over children, so summing them across the
 /// explained statements yields the batch totals.
 /// </summary>
 public static class PgsqlPlanCapture
 {
     private const int CommandTimeoutSeconds = 600;
+
+    private const string SelectingStatementPrefix = "WITH page_ids AS (";
+
+    private const string KeysetParameterName = KeysetTableConventions.PgsqlDocumentIdsParameterName;
+
+    private const string SetCarrier = $"set_config('{KeysetTableConventions.PgsqlCarrierSettingName}'";
+
+    private const string SetCarrierCall = SetCarrier + ", ";
+
+    /// <summary>
+    /// The query keyset the replay hands to the production binder.
+    /// <see cref="HydrationBatchBuilder.CreatePgsqlKeysetBinding" /> binds every query keyset alike, as
+    /// a typed <c>NULL</c>, whatever its plan; the replay holds only the captured SQL and values, so it
+    /// asks with this placeholder and takes the name, value and typing from production.
+    /// </summary>
+    private static readonly PageKeysetSpec.Query _bindingQueryKeyset = new(
+        new PageDocumentIdSqlPlan(
+            string.Empty,
+            TotalCountSql: null,
+            PageParametersInOrder: [],
+            TotalCountParametersInOrder: null
+        ),
+        new Dictionary<string, object?>(),
+        PageOrderingMode.DocumentId
+    );
 
     public static string ExplainSql(string statementSql) =>
         "EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)\n" + statementSql;
@@ -159,23 +208,25 @@ public static class PgsqlPlanCapture
     public static async Task<PgsqlPlanCaptureResult> CaptureAsync(
         DbConnection connection,
         string hydrationBatchSql,
-        IReadOnlyDictionary<string, object?> parameterValues
+        IReadOnlyDictionary<string, object?> parameterValues,
+        PgsqlReplayMode mode
     )
     {
-        IReadOnlyList<PgsqlBatchStatement> statements = SplitHydrationBatch(hydrationBatchSql);
+        IReadOnlyList<PgsqlReplayStatement> plan = PlanReplay(hydrationBatchSql, parameterValues, mode);
         List<PgsqlExplainedStatement> explained = [];
 
         await using (DbTransaction transaction = await connection.BeginTransactionAsync())
         {
-            foreach (PgsqlBatchStatement statement in statements)
+            foreach (PgsqlReplayStatement replay in plan)
             {
+                PgsqlBatchStatement statement = replay.Statement;
                 if (statement.Kind == PgsqlStatementKind.Setup)
                 {
                     await using DbCommand setup = CreateStatementCommand(
                         connection,
                         transaction,
                         statement.Sql,
-                        parameterValues
+                        replay.Parameters
                     );
                     await setup.ExecuteNonQueryAsync();
                     continue;
@@ -185,7 +236,7 @@ public static class PgsqlPlanCapture
                     connection,
                     transaction,
                     ExplainSql(statement.Sql),
-                    parameterValues
+                    replay.Parameters
                 );
                 object? scalar = await command.ExecuteScalarAsync();
                 string explainJson =
@@ -200,7 +251,281 @@ public static class PgsqlPlanCapture
             await transaction.CommitAsync();
         }
 
-        return AssembleResult(statements, explained);
+        return AssembleResult([.. plan.Select(replay => replay.Statement)], explained);
+    }
+
+    /// <summary>
+    /// Splits the batch and decides, before anything executes, what every statement binds. The
+    /// replay mode comes from the capture source; this method checks that the batch agrees with
+    /// it and never infers the mode from the SQL.
+    /// <list type="bullet">
+    /// <item>The hydration modes refuse a captured <c>page_document_ids</c> value (PostgreSQL paging
+    /// plans reserve the name for the keyset), require the batch shape of their keyset kind, and bind
+    /// the production keyset parameter on exactly the statements that reference it.</item>
+    /// <item><see cref="PgsqlReplayMode.NoKeyset" /> binds every reference, <c>page_document_ids</c>
+    /// included, from the captured values and injects nothing.</item>
+    /// <item>In every mode, a reference with no source fails before execution, naming the statement
+    /// and the parameter.</item>
+    /// </list>
+    /// References are found by a literal-aware scan (string literals and quoted identifiers are
+    /// skipped; the longest <c>@identifier</c> is taken) and compared case-insensitively, so a
+    /// renamed <c>@page_document_ids_2</c> query field binds from the captured values, never as the
+    /// keyset.
+    /// </summary>
+    public static IReadOnlyList<PgsqlReplayStatement> PlanReplay(
+        string hydrationBatchSql,
+        IReadOnlyDictionary<string, object?> parameterValues,
+        PgsqlReplayMode mode
+    )
+    {
+        ArgumentNullException.ThrowIfNull(parameterValues);
+        ArgumentNullException.ThrowIfNull(mode);
+
+        IReadOnlyList<PgsqlBatchStatement> statements = SplitHydrationBatch(hydrationBatchSql);
+        IReadOnlyList<IReadOnlyList<string>> references =
+        [
+            .. statements.Select(statement => ParameterReferences(statement.Sql)),
+        ];
+
+        PgsqlKeysetParameterBinding? keysetBinding = mode switch
+        {
+            PgsqlReplayMode.ResourceQuery => HydrationBatchBuilder.CreatePgsqlKeysetBinding(
+                _bindingQueryKeyset
+            ),
+            PgsqlReplayMode.SelectedPage selectedPage => HydrationBatchBuilder.CreatePgsqlKeysetBinding(
+                new PageKeysetSpec.SelectedPage(selectedPage.DocumentIds)
+            ),
+            PgsqlReplayMode.NoKeyset => null,
+            _ => throw new ArgumentOutOfRangeException(nameof(mode), mode, "Unexpected replay mode."),
+        };
+
+        if (keysetBinding is not null)
+        {
+            EnsureHydrationBatchMatchesMode(statements, references, parameterValues, mode);
+        }
+
+        return
+        [
+            .. statements.Select(
+                (statement, index) =>
+                    PlanStatement(statement, references[index], parameterValues, keysetBinding)
+            ),
+        ];
+    }
+
+    private static void EnsureHydrationBatchMatchesMode(
+        IReadOnlyList<PgsqlBatchStatement> statements,
+        IReadOnlyList<IReadOnlyList<string>> references,
+        IReadOnlyDictionary<string, object?> parameterValues,
+        PgsqlReplayMode mode
+    )
+    {
+        string modeName = mode.GetType().Name;
+
+        foreach (string capturedName in parameterValues.Keys)
+        {
+            if (IsKeysetName(capturedName))
+            {
+                throw new PerfObservationException(
+                    $"The {modeName} replay received a captured value for '{capturedName}', "
+                        + $"{DescribeReferencingStatements(statements, references, capturedName)}. "
+                        + "PostgreSQL paging plans reserve that name for the page keyset array, so the "
+                        + "capture source is mislabeled."
+                );
+            }
+        }
+
+        if (mode is PgsqlReplayMode.ResourceQuery)
+        {
+            PgsqlBatchStatement first = statements[0];
+            if (
+                !first.Sql.StartsWith(SelectingStatementPrefix, StringComparison.Ordinal)
+                || !first.Sql.Contains(SetCarrierCall, StringComparison.Ordinal)
+            )
+            {
+                throw new PerfObservationException(
+                    "The ResourceQuery replay requires statement 1 to select the page and set the "
+                        + $"'{KeysetTableConventions.PgsqlCarrierSettingName}' carrier; statement 1 is "
+                        + $"'{Preview(first.Sql)}'."
+                );
+            }
+        }
+        else
+        {
+            PgsqlBatchStatement? setting = statements.FirstOrDefault(statement =>
+                statement.Sql.Contains(SetCarrier, StringComparison.Ordinal)
+            );
+            if (setting is not null)
+            {
+                throw new PerfObservationException(
+                    $"The {modeName} replay requires a batch that sets no "
+                        + $"'{KeysetTableConventions.PgsqlCarrierSettingName}' carrier; statement "
+                        + $"{setting.StatementNumber} sets it."
+                );
+            }
+        }
+
+        if (!references.Any(names => names.Any(IsKeysetName)))
+        {
+            throw new PerfObservationException(
+                $"The {modeName} replay requires a batch that reads @{KeysetParameterName}; no statement "
+                    + "references it."
+            );
+        }
+    }
+
+    private static PgsqlReplayStatement PlanStatement(
+        PgsqlBatchStatement statement,
+        IReadOnlyList<string> references,
+        IReadOnlyDictionary<string, object?> parameterValues,
+        PgsqlKeysetParameterBinding? keysetBinding
+    )
+    {
+        bool bindsKeyset = false;
+        HashSet<string> capturedReferences = new(StringComparer.OrdinalIgnoreCase);
+        foreach (string reference in references)
+        {
+            if (keysetBinding is not null && IsKeysetName(reference))
+            {
+                bindsKeyset = true;
+                continue;
+            }
+
+            int sources = parameterValues.Keys.Count(name =>
+                string.Equals(name, reference, StringComparison.OrdinalIgnoreCase)
+            );
+            if (sources == 0)
+            {
+                throw new PerfObservationException(
+                    $"Hydration batch statement {statement.StatementNumber} references @{reference}, "
+                        + "which has no captured value"
+                        + (keysetBinding is null ? "" : " and is not the page keyset")
+                        + "; replaying it would fail or run different SQL."
+                );
+            }
+
+            if (sources > 1)
+            {
+                throw new PerfObservationException(
+                    $"Hydration batch statement {statement.StatementNumber} references @{reference}, "
+                        + "which matches more than one captured value when names compare "
+                        + "case-insensitively."
+                );
+            }
+
+            capturedReferences.Add(reference);
+        }
+
+        // Captured values bind in capture order, as before replay modes existed; the keyset follows.
+        List<PgsqlReplayParameter> parameters =
+        [
+            .. parameterValues
+                .Where(pair => capturedReferences.Contains(pair.Key))
+                .Select(pair => new PgsqlReplayParameter(pair.Key, pair.Value, ConfigureParameter: null)),
+        ];
+        if (bindsKeyset)
+        {
+            parameters.Add(
+                new PgsqlReplayParameter(
+                    keysetBinding!.ParameterName,
+                    keysetBinding.Value,
+                    keysetBinding.ConfigureParameter
+                )
+            );
+        }
+
+        return new PgsqlReplayStatement(statement, parameters);
+    }
+
+    /// <summary>
+    /// The distinct <c>@name</c> references of one split statement, in first-occurrence order.
+    /// Uses the splitter's state machine: string literals (with <c>''</c>) and quoted identifiers
+    /// (with <c>""</c>) are skipped, and the identifier taken is the longest
+    /// <c>[A-Za-z_][A-Za-z0-9_]*</c> after the <c>@</c>. The splitter has already refused comments,
+    /// dollar quoting and prefixed literals.
+    /// </summary>
+    private static IReadOnlyList<string> ParameterReferences(string statementSql)
+    {
+        List<string> names = [];
+        HashSet<string> seen = new(StringComparer.OrdinalIgnoreCase);
+        bool inQuotedIdentifier = false;
+        bool inStringLiteral = false;
+        int index = 0;
+
+        while (index < statementSql.Length)
+        {
+            char character = statementSql[index];
+            index++;
+            if (inQuotedIdentifier)
+            {
+                inQuotedIdentifier = character != '"';
+                continue;
+            }
+
+            if (inStringLiteral)
+            {
+                inStringLiteral = character != '\'';
+                continue;
+            }
+
+            switch (character)
+            {
+                case '"':
+                    inQuotedIdentifier = true;
+                    break;
+                case '\'':
+                    inStringLiteral = true;
+                    break;
+                case '@' when IsIdentifierStart(Peek(statementSql, index)):
+                    int start = index;
+                    while (index < statementSql.Length && IsIdentifierPart(statementSql[index]))
+                    {
+                        index++;
+                    }
+
+                    string name = statementSql[start..index];
+                    if (seen.Add(name))
+                    {
+                        names.Add(name);
+                    }
+
+                    break;
+            }
+        }
+
+        return names;
+    }
+
+    private static bool IsKeysetName(string name) =>
+        string.Equals(name, KeysetParameterName, StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsIdentifierStart(char? character) =>
+        character is { } value && (char.IsAsciiLetter(value) || value == '_');
+
+    private static bool IsIdentifierPart(char character) =>
+        char.IsAsciiLetterOrDigit(character) || character == '_';
+
+    private static string DescribeReferencingStatements(
+        IReadOnlyList<PgsqlBatchStatement> statements,
+        IReadOnlyList<IReadOnlyList<string>> references,
+        string name
+    )
+    {
+        List<int> numbers =
+        [
+            .. statements
+                .Where((_, index) => references[index].Contains(name, StringComparer.OrdinalIgnoreCase))
+                .Select(statement => statement.StatementNumber),
+        ];
+        return numbers.Count == 0
+            ? "which no statement references"
+            : $"referenced by statement {string.Join(", ", numbers)}";
+    }
+
+    private static string Preview(string sql)
+    {
+        string singleLine = sql.ReplaceLineEndings(" ");
+        return singleLine.Length <= 60 ? singleLine : singleLine[..60] + "…";
     }
 
     /// <summary>
@@ -245,7 +570,8 @@ public static class PgsqlPlanCapture
                 buffersHit += metrics.BuffersHit!.Value;
                 buffersRead += metrics.BuffersRead!.Value;
                 executionMs += metrics.DbExecutionMs!.Value;
-                entry["explain"] = JsonNode.Parse(explainJson)
+                entry["explain"] =
+                    JsonNode.Parse(explainJson)
                     ?? throw new PerfObservationException("EXPLAIN JSON parsed to null.");
             }
 
@@ -279,8 +605,8 @@ public static class PgsqlPlanCapture
 
     public static Results.PerfDatabaseMetrics ParseMetrics(string explainJson)
     {
-        JsonNode root = JsonNode.Parse(explainJson)
-            ?? throw new PerfObservationException("EXPLAIN JSON parsed to null.");
+        JsonNode root =
+            JsonNode.Parse(explainJson) ?? throw new PerfObservationException("EXPLAIN JSON parsed to null.");
 
         if (root is not JsonArray array || array.Count == 0)
         {
@@ -288,8 +614,8 @@ public static class PgsqlPlanCapture
         }
 
         JsonNode entry = array[0] ?? throw new PerfObservationException("EXPLAIN JSON entry is missing.");
-        JsonNode plan = entry["Plan"]
-            ?? throw new PerfObservationException("EXPLAIN JSON entry carries no Plan node.");
+        JsonNode plan =
+            entry["Plan"] ?? throw new PerfObservationException("EXPLAIN JSON entry carries no Plan node.");
 
         double executionMs = RequiredDouble(entry, "Execution Time");
         long buffersHit = RequiredLong(plan, "Shared Hit Blocks");
@@ -307,11 +633,12 @@ public static class PgsqlPlanCapture
     }
 
     /// <summary>
-    /// Setup classification is deliberately narrow: only the exact DDL forms the batch
-    /// generator emits (DROP TABLE and a column-defined CREATE TEMP TABLE) execute
-    /// unexplained. Any other DROP/CREATE form — above all CREATE TEMP TABLE ... AS
-    /// SELECT, which does query work — fails loudly rather than being silently excluded
-    /// from the EXPLAIN totals.
+    /// Setup classification is deliberately narrow: only DROP TABLE and a column-defined
+    /// CREATE TEMP TABLE execute unexplained. PostgreSQL hydration batches no longer emit either
+    /// (the page keyset is a relation over a transaction-local carrier or a bound bigint[]), so
+    /// no current batch has a setup statement. Any other DROP/CREATE form — above all
+    /// CREATE TEMP TABLE ... AS SELECT, which does query work — fails loudly rather than being
+    /// silently excluded from the EXPLAIN totals.
     /// </summary>
     private static PgsqlStatementKind ClassifyStatement(string sql)
     {
@@ -352,25 +679,19 @@ public static class PgsqlPlanCapture
         DbConnection connection,
         DbTransaction transaction,
         string commandText,
-        IReadOnlyDictionary<string, object?> parameterValues
+        IReadOnlyList<PgsqlReplayParameter> parameters
     )
     {
         DbCommand command = connection.CreateCommand();
         command.Transaction = transaction;
         command.CommandText = commandText;
         command.CommandTimeout = CommandTimeoutSeconds;
-        foreach ((string name, object? value) in parameterValues)
+        foreach (PgsqlReplayParameter replayParameter in parameters)
         {
-            // Only the parameters a statement actually references are bound: the batch's
-            // statements each use a subset of the request's captured values.
-            if (!Regex.IsMatch(commandText, "@" + Regex.Escape(name) + "(?![A-Za-z0-9_])"))
-            {
-                continue;
-            }
-
             DbParameter parameter = command.CreateParameter();
-            parameter.ParameterName = name;
-            parameter.Value = value ?? DBNull.Value;
+            parameter.ParameterName = replayParameter.Name;
+            parameter.Value = replayParameter.Value ?? DBNull.Value;
+            replayParameter.ConfigureParameter?.Invoke(parameter);
             command.Parameters.Add(parameter);
         }
 
