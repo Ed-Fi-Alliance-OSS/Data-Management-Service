@@ -122,6 +122,7 @@ internal static class MssqlCascadePlanParser
 /// Parser-negative checks: each must fail even when the delete succeeded and returned correct rows.
 /// </summary>
 [TestFixture]
+[Category(MssqlCiShards.Shard4)]
 public class Given_A_Mssql_Cascade_Plan_Parser
 {
     private static readonly DbTableName _child = new(new DbSchemaName("edfi"), "ChildTable");
@@ -476,7 +477,9 @@ public class Given_A_Mssql_Nested_Collection_Index_Cascade(string fixtureName)
             [.. scenario.OriginalForeignKeyColumns.Select(column => column.Value)]
         );
 
-        result.IsValid.Should().BeTrue($"{context}: {result.Reason}; index: {result.IndexName ?? "<unknown>"}");
+        result
+            .IsValid.Should()
+            .BeTrue($"{context}: {result.Reason}; index: {result.IndexName ?? "<unknown>"}");
     }
 
     private static async Task AssertRestoredAsync(
