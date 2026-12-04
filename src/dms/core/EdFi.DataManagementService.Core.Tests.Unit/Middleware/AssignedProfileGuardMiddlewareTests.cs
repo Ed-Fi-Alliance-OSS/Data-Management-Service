@@ -59,7 +59,6 @@ public class Given_AssignedProfileGuardMiddleware
         return new RequestInfo(
             new FrontendRequest(
                 Path: "/ed-fi/students/03655d05-8dc5-40cc-8b81-eb60d3b46626",
-                Body: null,
                 Form: null,
                 Headers: headers,
                 QueryParameters: [],
