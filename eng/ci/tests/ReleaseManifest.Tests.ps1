@@ -412,12 +412,9 @@ Describe 'Get-ReleaseManifest' {
 
         It 'holds exactly the SQL Server templates, and so exactly their assets, behind the two variables' {
             $held = @($script:manifest.Packages | Where-Object { @($_.PublicationHold).Count -gt 0 })
-            @($held.Name | Sort-Object) | Should -Be @(
-                'EdFi.Api.Minimal.Template.MsSql.5.2.0'
-                'EdFi.Api.Minimal.Template.MsSql.6.1.0'
-                'EdFi.Api.Populated.Template.MsSql.5.2.0'
-                'EdFi.Api.Populated.Template.MsSql.6.1.0'
-            )
+            $sqlServerTemplates = @($script:manifest.Packages | Where-Object Name -like '*.Template.MsSql.*' | ForEach-Object Name)
+            $sqlServerTemplates | Should -Not -BeNullOrEmpty
+            @($held.Name | Sort-Object) | Should -Be @($sqlServerTemplates | Sort-Object)
             foreach ($entry in $held) {
                 @($entry.PublicationHold) | Should -Be @('MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED', 'TEMPLATE_ATTESTATION_SIGNING_ENABLED')
             }

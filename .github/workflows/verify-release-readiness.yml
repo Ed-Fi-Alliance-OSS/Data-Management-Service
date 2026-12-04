@@ -29,9 +29,9 @@ jobs:
     # A normal run takes minutes; a stalled registry or feed fails it here rather than in six hours.
     timeout-minutes: 15
     steps:
-      # The tooling comes from the ref this run was dispatched on. A run from main, or from the tag
-      # being checked, announces readiness; a run from another branch or tag checks with that ref's
-      # tooling and stays quiet.
+      # This checkout only supplies the validation below, and the workflow file itself comes from
+      # the ref this run was dispatched on. A run from main, or from the tag being checked,
+      # announces readiness; a run from another branch or tag stays quiet.
       - name: Checkout the repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -47,26 +47,38 @@ jobs:
           Import-Module ./eng/ci/release-classification.psm1
           Assert-ReleaseRef -ReleaseRef $env:RELEASE_TAG -Prefix v
 
-      # The release facts, such as the version each contract declares, are read from the tag's own
-      # tree, which is kept apart from the tooling above.
+      # The tag's own tree replaces the one above, so the readiness script and every module it
+      # loads, as well as the release facts it reads, are the tag's: the check cannot judge a
+      # release by rules the tag does not carry.
       - name: Checkout the release tag
-        id: release-source
+        id: release-tag
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: refs/tags/${{ inputs.tag }}
-          path: release-source
           persist-credentials: false
 
       # A tag that is a version but does not exist fails the checkout, before any check could
       # write the summary, so the summary says why.
       - name: Explain a release tag that cannot be checked out
-        if: failure() && steps.release-source.outcome == 'failure'
+        if: failure() && steps.release-tag.outcome == 'failure'
         shell: pwsh
         env:
           RELEASE_TAG: ${{ inputs.tag }}
         run: |
           "## Release readiness for $env:RELEASE_TAG`n`nThe release tag $env:RELEASE_TAG could not be checked out, so nothing was checked. Check that the tag exists." |
             Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding utf8
+
+      # A tag from before the readiness check has nothing to run, so nothing can be checked.
+      - name: Stop at a tag that predates the readiness check
+        shell: pwsh
+        env:
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          if (-not (Test-Path -LiteralPath ./eng/ci/Test-ReleaseReadiness.ps1 -PathType Leaf)) {
+            "## Release readiness for $env:RELEASE_TAG`n`nThe release tag $env:RELEASE_TAG predates the readiness check, so nothing was checked. Check this release by hand." |
+              Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Encoding utf8
+            exit 1
+          }
 
       # The feed check compares versions through NuGet's own parsers, which package-helpers.psm1
       # loads from the installed .NET SDK. This pins the same SDK every release job uses.
@@ -80,7 +92,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RELEASE_TAG: ${{ inputs.tag }}
-          RELEASE_COMMIT: ${{ steps.release-source.outputs.commit }}
+          RELEASE_COMMIT: ${{ steps.release-tag.outputs.commit }}
           REPOSITORY: ${{ github.repository }}
           DMS_IMAGE: ${{ vars.IMAGE_NAME }}
           ARTIFACTS_FEED_URL: ${{ vars.AZURE_ARTIFACTS_FEED_URL }}
@@ -91,7 +103,7 @@ jobs:
           $parameters = @{
             Tag                 = $env:RELEASE_TAG
             Commit              = $env:RELEASE_COMMIT
-            SourceRoot          = 'release-source'
+            SourceRoot          = '.'
             Repository          = $env:REPOSITORY
             RepositoryVariables = @{
               MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED = $env:MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED

@@ -16,13 +16,14 @@
 # and never throws for a failed external call: a call that throws becomes a failed row carrying
 # the message, so one unreachable system does not hide the other results.
 #
-# Row categories are Manifest, Release, Builder, Image, Asset and Feed. A package whose publication
-# is held is checked like any other, because the flip promotes it whether or not the hold is still
-# on: it is ready only if it was published. A failed row of a held package names the hold.
+# Row categories are Release, Builder, Image, Asset and Feed. A package whose publication is held
+# is checked like any other, because the flip promotes it whether or not the hold is still on: it
+# is ready only if it was published. A failed row of a held package names the hold.
 #
-# The release facts, such as the version each contract package declares, come from the source
-# tree of the tag being checked, never from the checkout this code runs in. The manifest is this
-# checkout's, so a tag that carries a different one fails the Manifest row.
+# The release facts, such as the version each contract package declares, come from SourceRoot. In
+# the Verify Release Readiness workflow SourceRoot is the tree this code runs from, the tag's, so
+# the tag's own rules judge the tag. A local run from a branch with -SourceRoot pointing at a tag's
+# tree judges that tree by the branch's rules.
 
 $ErrorActionPreference = 'Stop'
 
@@ -40,7 +41,8 @@ $script:DefaultServiceIndexUrl = 'https://pkgs.dev.azure.com/ed-fi-alliance/Ed-F
 $script:RunsPerPage = 100
 $script:MaxRunPages = 10
 
-# A GitHub request that has not answered by then fails its row instead of holding the run.
+# A GitHub, feed or registry request that has not answered by then fails its row instead of holding
+# the run.
 $script:RequestTimeoutSeconds = 60
 
 function ConvertTo-PlainText {
@@ -122,15 +124,48 @@ function Get-ImageIndexDigest {
     param(
         [Parameter(Mandatory)]
         [string]
-        $Reference
+        $Reference,
+
+        # docker is run as a process this function can kill, because GNU timeout is not on every
+        # machine the checks run on. A registry that has not answered by then throws, so it is a
+        # failed row and never a missing image.
+        [int]
+        $TimeoutSeconds = $script:RequestTimeoutSeconds
     )
 
-    $output = (& docker buildx imagetools inspect $Reference --format '{{json .Manifest}}' 2>&1 | Out-String)
-    if ($LASTEXITCODE -ne 0) {
+    $startInfo = [System.Diagnostics.ProcessStartInfo]::new('docker')
+    foreach ($argument in 'buildx', 'imagetools', 'inspect', $Reference, '--format', '{{json .Manifest}}') {
+        $startInfo.ArgumentList.Add($argument)
+    }
+    $startInfo.RedirectStandardOutput = $true
+    $startInfo.RedirectStandardError = $true
+    $startInfo.UseShellExecute = $false
+
+    $process = [System.Diagnostics.Process]::Start($startInfo)
+    try {
+        # Both streams are read while the process runs, so a full pipe cannot stall it.
+        $standardOutput = $process.StandardOutput.ReadToEndAsync()
+        $standardError = $process.StandardError.ReadToEndAsync()
+
+        if (-not $process.WaitForExit([TimeSpan]::FromSeconds($TimeoutSeconds))) {
+            $process.Kill($true)
+            throw "docker buildx imagetools inspect $Reference did not answer within $TimeoutSeconds seconds."
+        }
+        # The parameterless wait returns once the streams have reached their end.
+        $process.WaitForExit()
+
+        $exitCode = $process.ExitCode
+        $output = $standardOutput.GetAwaiter().GetResult() + $standardError.GetAwaiter().GetResult()
+    }
+    finally {
+        $process.Dispose()
+    }
+
+    if ($exitCode -ne 0) {
         if ($output -match 'not found') {
             return $null
         }
-        throw "docker buildx imagetools inspect $Reference exited with code ${LASTEXITCODE}: $(ConvertTo-PlainText $output)"
+        throw "docker buildx imagetools inspect $Reference exited with code ${exitCode}: $(ConvertTo-PlainText $output)"
     }
 
     $digest = [string] (ConvertFrom-Json -InputObject $output).digest
@@ -378,10 +413,6 @@ function Invoke-ReleaseReadiness {
         A package whose publication is held under RepositoryVariables is expected like any other,
         because the flip promotes it whether or not the hold is still on. Its failed feed and asset
         rows name the variables that hold it, which is why it was likely never published.
-
-        When the tag's source tree carries eng/ci/release-manifest.psm1, a Manifest row compares it
-        with the one this module reads: a tag with a different manifest builds and promotes a
-        different release than the one checked here. A tag with none gets no Manifest row.
     .PARAMETER Tag
         The release tag, for example v8.1.0.
     .PARAMETER Commit
@@ -438,7 +469,11 @@ function Invoke-ReleaseReadiness {
         $script:ActiveServiceIndexUrl = $ServiceIndexUrl
         $TestPackageInView = {
             param($PackageName, $Version)
-            Test-PackageInView -ServiceIndexUrl $script:ActiveServiceIndexUrl -ViewName $script:FeedViewName -PackageName $PackageName -Version $Version -ApiKey ''
+            $bounded = {
+                param($ViewIndexUrl, $Name, $ApiKey)
+                Get-FeedViewVersion -ViewIndexUrl $ViewIndexUrl -PackageName $Name -ApiKey $ApiKey -TimeoutSec $script:RequestTimeoutSeconds
+            }
+            Test-PackageInView -ServiceIndexUrl $script:ActiveServiceIndexUrl -ViewName $script:FeedViewName -PackageName $PackageName -Version $Version -ApiKey '' -GetViewVersions $bounded
         }
     }
     if ($null -eq $GetPackageVersion) {
@@ -453,7 +488,6 @@ function Invoke-ReleaseReadiness {
     $manifestArguments = @{}
     if ($PSBoundParameters.ContainsKey('DmsImage')) { $manifestArguments.DmsImageRepository = $DmsImage }
     $manifest = Get-ReleaseManifest @manifestArguments
-    Test-ReleaseManifestSource -SourceRoot $SourceRoot
 
     Test-ReleaseBuilder -Builder $manifest.Builders -ReleaseVersion $releaseVersion -Commit $Commit -Repository $Repository -InvokeGitHubApi $InvokeGitHubApi
     Test-ReleaseImage -Image $manifest.Images -ReleaseVersion $releaseVersion -InspectImage $InspectImage
@@ -468,7 +502,20 @@ function Invoke-ReleaseReadiness {
     }
 
     $expectedAssets = @(@($manifest.Packages | ForEach-Object { $_.Sbom; $_.Provenance } | Where-Object { $_ }) + @($manifest.ExtraAssets))
-    $assetRows = @(Test-ReleaseAsset -Tag $Tag -Repository $Repository -ExpectedAsset $expectedAssets -InvokeGitHubApi $InvokeGitHubApi)
+
+    # Rows leave this function as each check produces them, so a caller that prints them as they
+    # come keeps the checked rows visible when a later check stalls.
+    $addHoldNote = {
+        param($row)
+        if (-not $row.Passed -and $row.Category -cin 'Asset', 'Feed' -and $holdNote.ContainsKey($row.Item)) {
+            $row.Actual = "$($row.Actual); $($holdNote[$row.Item])"
+        }
+        $row
+    }
+
+    foreach ($row in @(Test-ReleaseAsset -Tag $Tag -Repository $Repository -ExpectedAsset $expectedAssets -InvokeGitHubApi $InvokeGitHubApi)) {
+        & $addHoldNote $row
+    }
 
     $versioned = foreach ($package in $manifest.Packages) {
         try {
@@ -482,61 +529,11 @@ function Invoke-ReleaseReadiness {
             [pscustomobject]@{ Name = $package.Name; Version = $null; Error = $_.Exception.Message }
         }
     }
-    $feedRows = @(
-        Test-ReleaseFeed -Package @($versioned | Where-Object { $null -eq $_.Error }) -TestPackageInView $TestPackageInView
-        foreach ($failure in @($versioned | Where-Object { $null -ne $_.Error })) {
-            New-ReadinessRow -Category Feed -Item $failure.Name -Expected 'expected version can be derived' -Actual "could not be derived: $($failure.Error)" -Passed $false
-        }
-    )
-
-    foreach ($row in @($assetRows) + @($feedRows)) {
-        if (-not $row.Passed -and $row.Category -cin 'Asset', 'Feed' -and $holdNote.ContainsKey($row.Item)) {
-            $row.Actual = "$($row.Actual); $($holdNote[$row.Item])"
-        }
-        $row
-    }
-}
-
-function Test-ReleaseManifestSource {
-    <#
-    .SYNOPSIS
-        Returns a Manifest row for each readiness file that decides the result, when the tag's
-        source tree carries a release manifest: whether it is the one this checkout reads.
-    .DESCRIPTION
-        The builders ran, and the flip runs, the tag's own workflows, while this module reads the
-        files of the checkout it runs from. Three of them decide the result: release-manifest.psm1
-        lists what is released, package-helpers.psm1 supplies the expected versions, and
-        release-readiness.psm1 holds the check rules. When the tag's copy of any of them differs,
-        this check can judge a different release than the one the flip promotes, so that file's row
-        fails and says to run the check from the tag. The files are compared as text, with line
-        endings ignored. A tag whose tree has no manifest, from before it existed, gets no rows.
-    #>
-    [CmdletBinding()]
-    [OutputType([pscustomobject])]
-    param(
-        [Parameter(Mandatory)] [string] $SourceRoot
-    )
-
-    if (-not (Test-Path -LiteralPath (Join-Path $SourceRoot 'eng/ci/release-manifest.psm1') -PathType Leaf)) {
-        return
-    }
-
-    $files = @(
-        @{ Item = 'eng/ci/release-manifest.psm1'; Local = (Join-Path $PSScriptRoot 'release-manifest.psm1') }
-        @{ Item = 'eng/ci/release-readiness.psm1'; Local = (Join-Path $PSScriptRoot 'release-readiness.psm1') }
-        @{ Item = 'package-helpers.psm1'; Local = (Join-Path $PSScriptRoot '../../package-helpers.psm1') }
-    )
-    $expected = "the tag's, so the release checked is the one the flip promotes"
-    $read = { param($Path) (Get-Content -LiteralPath $Path -Raw) -replace "`r`n", "`n" }
-    foreach ($file in $files) {
-        try {
-            $same = (& $read (Join-Path $SourceRoot $file.Item)) -ceq (& $read $file.Local)
-            $actual = if ($same) { "the tag's" } else { "differs from the tag's: run this check from the tag" }
-            New-ReadinessRow -Category Manifest -Item $file.Item -Expected $expected -Actual $actual -Passed $same
-        }
-        catch {
-            New-ReadinessRow -Category Manifest -Item $file.Item -Expected $expected -Actual "could not be read: $($_.Exception.Message)" -Passed $false
-        }
+    # Piped, not looped over, because a foreach statement waits for every lookup before its first row.
+    Test-ReleaseFeed -Package @($versioned | Where-Object { $null -eq $_.Error }) -TestPackageInView $TestPackageInView |
+        ForEach-Object { & $addHoldNote $_ }
+    foreach ($failure in @($versioned | Where-Object { $null -ne $_.Error })) {
+        & $addHoldNote (New-ReadinessRow -Category Feed -Item $failure.Name -Expected 'expected version can be derived' -Actual "could not be derived: $($failure.Error)" -Passed $false)
     }
 }
 
@@ -570,4 +567,4 @@ function ConvertTo-ReadinessChecklist {
     return ($lines -join "`n") + "`n"
 }
 
-Export-ModuleMember -Function Invoke-ReleaseReadiness, Test-ReleaseManifestSource, Test-ReleaseBuilder, Test-ReleaseImage, Test-ReleaseAsset, Test-ReleaseFeed, Get-HeldPackage, ConvertTo-ReadinessChecklist, Invoke-GitHubApiGet, Get-ImageIndexDigest
+Export-ModuleMember -Function Invoke-ReleaseReadiness, Test-ReleaseBuilder, Test-ReleaseImage, Test-ReleaseAsset, Test-ReleaseFeed, Get-HeldPackage, ConvertTo-ReadinessChecklist, Invoke-GitHubApiGet, Get-ImageIndexDigest

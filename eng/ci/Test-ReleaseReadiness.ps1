@@ -13,7 +13,6 @@
         runs. Before a human flips it to a full release, which promotes the packages and images,
         this script checks, from the release manifest:
 
-        Manifest: when the tag's tree carries a release manifest, it is the one checked with.
         Release:  the GitHub Release is still a pre-release.
         Builder:  the latest run of each builder workflow for the tag's commit concluded success.
         Image:    the pre-release images dms-pre-X.Y.Z, dms-pre-X.Y, cs-pre-X.Y.Z and cs-pre-X.Y
@@ -28,9 +27,10 @@
 
         The script prints one line per check, opening with PASS or FAIL, appends a markdown
         checklist to GITHUB_STEP_SUMMARY when that is set, and exits 1 when any check failed. It
-        reads release facts, such as the version each contract declares, from SourceRoot, the
-        tag's own source tree. The checks run from the checkout the script is in, which is
-        normally main.
+        reads release facts, such as the version each contract declares, from SourceRoot. In the
+        Verify Release Readiness workflow the script and SourceRoot are the same tree, the tag's.
+        A run from another checkout with a SourceRoot of a tag's tree judges it by this checkout's
+        rules.
     .PARAMETER Tag
         The release tag, for example v8.1.0.
     .PARAMETER Commit
@@ -112,11 +112,13 @@ foreach ($name in 'Repository', 'ServiceIndexUrl', 'DmsImage', 'InvokeGitHubApi'
     if ($PSBoundParameters.ContainsKey($name)) { $optional[$name] = $PSBoundParameters[$name] }
 }
 
-$rows = @(Invoke-ReleaseReadiness -Tag $Tag -Commit $Commit -SourceRoot $SourceRoot -RepositoryVariables $RepositoryVariables @optional)
-
 # One line per row, opening with its verdict, so no value from an API ever starts a line of the log.
-foreach ($row in $rows) {
-    Write-Output ('{0} {1} {2}: expected {3}; actual {4}' -f $(if ($row.Passed) { 'PASS' } else { 'FAIL' }), $row.Category, $row.Item, $row.Expected, $row.Actual)
+# Each is printed as the check emits it, so a later check that stalls leaves the earlier results in
+# the log; every row is kept for the summary and the exit code.
+$rows = [System.Collections.Generic.List[object]]::new()
+Invoke-ReleaseReadiness -Tag $Tag -Commit $Commit -SourceRoot $SourceRoot -RepositoryVariables $RepositoryVariables @optional | ForEach-Object {
+    $rows.Add($_)
+    Write-Output ('{0} {1} {2}: expected {3}; actual {4}' -f $(if ($_.Passed) { 'PASS' } else { 'FAIL' }), $_.Category, $_.Item, $_.Expected, $_.Actual)
 }
 
 if (-not [string]::IsNullOrWhiteSpace($env:GITHUB_STEP_SUMMARY)) {

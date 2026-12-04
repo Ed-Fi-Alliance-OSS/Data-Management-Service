@@ -165,8 +165,10 @@ Describe 'Invoke-ReleaseReadiness with everything present' {
         $manifest = Get-ReleaseManifest
         @($script:rows | Where-Object Category -eq 'Release').Count | Should -Be 1
         @($script:rows | Where-Object Category -eq 'Builder').Count | Should -Be $manifest.Builders.Count
-        @($script:rows | Where-Object Category -eq 'Image').Count | Should -Be 4
-        @($script:rows | Where-Object Category -eq 'Feed').Count | Should -Be ($manifest.Packages.Count + 4)
+        # Two rows per image: the X.Y.Z tag and the X.Y floating tag.
+        @($script:rows | Where-Object Category -eq 'Image').Count | Should -Be (2 * $manifest.Images.Count)
+        $companionCount = @($manifest.Packages | Where-Object { $_.AttestationCompanion -ceq 'Required' }).Count
+        @($script:rows | Where-Object Category -eq 'Feed').Count | Should -Be ($manifest.Packages.Count + $companionCount)
         $assetCount = @($manifest.Packages | ForEach-Object { $_.Sbom; $_.Provenance } | Where-Object { $_ }).Count + $manifest.ExtraAssets.Count
         @($script:rows | Where-Object Category -eq 'Asset').Count | Should -Be $assetCount
         @($script:rows.Category | Select-Object -Unique | Sort-Object) | Should -Be @('Asset', 'Builder', 'Feed', 'Image', 'Release')
@@ -174,12 +176,9 @@ Describe 'Invoke-ReleaseReadiness with everything present' {
 
     It 'checks the attestation companion of each SQL Server template, and of no other package' {
         $companions = @($script:rows | Where-Object { $_.Category -eq 'Feed' -and $_.Item -like '*.Attestation' } | ForEach-Object Item)
-        @($companions | Sort-Object) | Should -Be @(
-            'EdFi.Api.Minimal.Template.MsSql.5.2.0.Attestation'
-            'EdFi.Api.Minimal.Template.MsSql.6.1.0.Attestation'
-            'EdFi.Api.Populated.Template.MsSql.5.2.0.Attestation'
-            'EdFi.Api.Populated.Template.MsSql.6.1.0.Attestation'
-        )
+        $required = @((Get-ReleaseManifest).Packages | Where-Object { $_.AttestationCompanion -ceq 'Required' } | ForEach-Object { "$($_.Name).Attestation" })
+        $required | Should -Not -BeNullOrEmpty
+        @($companions | Sort-Object) | Should -Be @($required | Sort-Object)
         ($script:rows | Where-Object Item -eq 'EdFi.Api.Minimal.Template.MsSql.5.2.0.Attestation').Expected | Should -Match '^8\.1\.0 '
     }
 
@@ -443,9 +442,11 @@ Describe 'Feed rows' {
         $rows = @(Invoke-ReleaseReadiness -Tag $script:tag -Commit $script:commit -SourceRoot $TestDrive -Repository $script:repository `
                 -ServiceIndexUrl 'https://feed.example/index.json' -RepositoryVariables $script:bothVariables @seams)
         Get-Failed $rows | Should -BeNullOrEmpty
+        $packages = (Get-ReleaseManifest).Packages
+        $lookups = $packages.Count + @($packages | Where-Object { $_.AttestationCompanion -ceq 'Required' }).Count
         Should -Invoke -ModuleName release-readiness Test-PackageInView -ParameterFilter {
             $ViewName -eq 'Local' -and $ApiKey -eq '' -and $ServiceIndexUrl -eq 'https://feed.example/index.json'
-        } -Times ((Get-ReleaseManifest).Packages.Count + 4) -Exactly
+        } -Times $lookups -Exactly
     }
 }
 
@@ -462,11 +463,11 @@ Describe 'Held packages' {
         @{ Name = 'only one true'; Variables = @{ MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED = 'true' } }
     ) {
         $failed = Get-Failed (Invoke-Readiness -State (Get-FakeReleaseState) -Variables $Variables)
-        $script:heldNames.Count | Should -Be 4
+        $script:heldNames | Should -Not -BeNullOrEmpty
         @($failed.Category | Select-Object -Unique | Sort-Object) | Should -Be @('Asset', 'Feed')
         @($failed | Where-Object Category -eq 'Feed' | ForEach-Object Item | Sort-Object) |
             Should -Be @($script:heldNames | ForEach-Object { $_; "$_.Attestation" } | Sort-Object)
-        @($failed | Where-Object Category -eq 'Asset').Count | Should -Be (4 * 2)
+        @($failed | Where-Object Category -eq 'Asset').Count | Should -Be (2 * $script:heldNames.Count)
         foreach ($row in $failed) {
             $row.Actual | Should -Match "held until MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED and TEMPLATE_ATTESTATION_SIGNING_ENABLED are 'true'"
         }
@@ -500,75 +501,6 @@ Describe 'Held packages' {
         $state = Get-FakeReleaseState -IncludeHeld
         $state.Assets.Remove('minimal.template.mssql.intoto.jsonl') | Out-Null
         (Get-Failed (Invoke-Readiness -State $state -Variables $script:bothVariables)).Item | Should -Be 'minimal.template.mssql.intoto.jsonl'
-    }
-}
-
-# The manifest this run checks with is main's, while the builders ran, and the flip runs, the tag's
-# workflows. A tag that carries a different manifest describes a different release.
-Describe 'Manifest row' {
-    BeforeAll {
-        $script:manifestSource = Join-Path $script:repoRoot 'eng/ci/release-manifest.psm1'
-        $script:comparedFiles = @('eng/ci/release-manifest.psm1', 'eng/ci/release-readiness.psm1', 'package-helpers.psm1')
-        function New-TagSource {
-            [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Writes only the disposable Pester TestDrive fixture.')]
-            param([string] $Name, [hashtable] $Override = @{})
-            $root = Join-Path $TestDrive $Name
-            foreach ($file in $script:comparedFiles) {
-                $path = Join-Path $root $file
-                New-Item -ItemType Directory -Force -Path (Split-Path $path) | Out-Null
-                $text = if ($Override.ContainsKey($file)) { $Override[$file] } else { Get-Content -LiteralPath (Join-Path $script:repoRoot $file) -Raw }
-                Set-Content -LiteralPath $path -Value $text -NoNewline
-            }
-            $root
-        }
-    }
-
-    It 'adds no manifest row for a tag that carries no manifest' {
-        @(Invoke-Readiness -State (Get-FakeReleaseState -IncludeHeld) -Variables $script:bothVariables |
-                Where-Object Category -eq 'Manifest') | Should -BeNullOrEmpty
-    }
-
-    It 'passes a tag that carries the same files, whatever their line endings' {
-        $crlf = @{}
-        foreach ($file in $script:comparedFiles) {
-            $crlf[$file] = (Get-Content -LiteralPath (Join-Path $script:repoRoot $file) -Raw) -replace "`r?`n", "`r`n"
-        }
-        $rows = @(Invoke-Readiness -State (Get-FakeReleaseState -IncludeHeld) -Variables $script:bothVariables -SourceRoot (New-TagSource 'same' $crlf))
-        Get-Failed $rows | Should -BeNullOrEmpty
-        $manifestRows = @($rows | Where-Object Category -eq 'Manifest')
-        $manifestRows | Should -HaveCount 3
-        @($manifestRows | ForEach-Object Item) | Should -Be $script:comparedFiles
-    }
-
-    It 'fails a tag that carries a different manifest, and says to run the check from the tag' {
-        $text = (Get-Content -LiteralPath $script:manifestSource -Raw).Replace("'EdFi.Api.Plugins', 'EdFi.Api.CustomValidation'", "'EdFi.Api.CustomValidation'")
-        $text | Should -Not -BeExactly (Get-Content -LiteralPath $script:manifestSource -Raw)
-        $failed = Get-Failed (Invoke-Readiness -State (Get-FakeReleaseState -IncludeHeld) -Variables $script:bothVariables -SourceRoot (New-TagSource 'different' @{ 'eng/ci/release-manifest.psm1' = $text }))
-        $failed.Count | Should -Be 1
-        $failed[0].Category | Should -Be 'Manifest'
-        $failed[0].Item | Should -Be 'eng/ci/release-manifest.psm1'
-        $failed[0].Actual | Should -Match 'from the tag'
-    }
-
-    It 'fails only the row of <file> when the tag carries a different copy, and says to run the check from the tag' -ForEach @(
-        @{ file = 'package-helpers.psm1' }
-        @{ file = 'eng/ci/release-readiness.psm1' }
-    ) {
-        $text = (Get-Content -LiteralPath (Join-Path $script:repoRoot $file) -Raw) + "`n# changed on the tag`n"
-        $failed = Get-Failed (Invoke-Readiness -State (Get-FakeReleaseState -IncludeHeld) -Variables $script:bothVariables -SourceRoot (New-TagSource "different-$($file -replace '\W', '-')" @{ $file = $text }))
-        $failed.Count | Should -Be 1
-        $failed[0].Category | Should -Be 'Manifest'
-        $failed[0].Item | Should -Be $file
-        $failed[0].Actual | Should -Match 'from the tag'
-    }
-
-    It 'fails the row of a file the tag lacks while it carries the manifest, without throwing' {
-        $root = New-TagSource 'lacks'
-        Remove-Item -LiteralPath (Join-Path $root 'package-helpers.psm1')
-        $failed = Get-Failed (Invoke-Readiness -State (Get-FakeReleaseState -IncludeHeld) -Variables $script:bothVariables -SourceRoot $root)
-        $failed.Count | Should -Be 1
-        $failed[0].Item | Should -Be 'package-helpers.psm1'
-        $failed[0].Actual | Should -Match 'could not be read'
     }
 }
 
@@ -636,6 +568,58 @@ Describe 'The default seams' {
         }
     }
 
+    Context 'the feed lookup' {
+        BeforeAll {
+            # Already loaded by release-readiness; importing it again, with no -Force, only makes its
+            # functions visible here.
+            Import-Module (Join-Path $PSScriptRoot '../../../package-helpers.psm1')
+        }
+
+        BeforeEach {
+            Mock -ModuleName package-helpers Invoke-RestMethod {
+                if ($Uri -like '*/nuget/v3/index.json') {
+                    return @{ resources = @(@{ '@type' = 'PackageBaseAddress/3.0.0'; '@id' = 'https://feed.example/base/' }) }
+                }
+                return @{ versions = @('8.1.0') }
+            }
+        }
+
+        It 'reaches both feed requests with the minute limit when the default lookup is used, so a stalled feed becomes a failed row' {
+            $state = Get-FakeReleaseState -IncludeHeld
+            $seams = New-FakeSeams -State $state
+            $seams.Remove('TestPackageInView')
+            $rows = @(Invoke-ReleaseReadiness -Tag $script:tag -Commit $script:commit -SourceRoot $TestDrive -Repository $script:repository `
+                    -ServiceIndexUrl 'https://feed.example/_packaging/EdFi/nuget/v3/index.json' -RepositoryVariables $script:bothVariables @seams)
+            @($rows | Where-Object Category -eq 'Feed').Count | Should -BeGreaterThan 0
+            Should -Invoke -ModuleName package-helpers Invoke-RestMethod -Scope It -ParameterFilter { $TimeoutSec -ne 60 } -Times 0 -Exactly
+            Should -Invoke -ModuleName package-helpers Invoke-RestMethod -Scope It -ParameterFilter { $Uri -like '*/nuget/v3/index.json' -and $TimeoutSec -eq 60 }
+            Should -Invoke -ModuleName package-helpers Invoke-RestMethod -Scope It -ParameterFilter { $Uri -ceq 'https://feed.example/base/edfi.api/index.json' -and $TimeoutSec -eq 60 }
+        }
+
+        It 'passes the limit to both requests' {
+            $result = Get-FeedViewVersion -ViewIndexUrl 'https://feed.example/_packaging/EdFi/nuget/v3/index.json' -PackageName 'EdFi.Api' -ApiKey '' -TimeoutSec 7
+            $result.Found | Should -BeTrue
+            Should -Invoke -ModuleName package-helpers Invoke-RestMethod -Times 2 -Exactly -ParameterFilter { $TimeoutSec -eq 7 }
+        }
+
+        It 'sets no limit when none is given, as release promotion calls it' {
+            $result = Get-FeedViewVersion -ViewIndexUrl 'https://feed.example/_packaging/EdFi/nuget/v3/index.json' -PackageName 'EdFi.Api' -ApiKey ''
+            $result.Found | Should -BeTrue
+            Should -Invoke -ModuleName package-helpers Invoke-RestMethod -Times 2 -Exactly -ParameterFilter { $TimeoutSec -eq 0 }
+        }
+
+        It 'throws, and does not report an absent package, when the package request times out' {
+            Mock -ModuleName package-helpers Invoke-RestMethod {
+                if ($Uri -like '*/nuget/v3/index.json') {
+                    return @{ resources = @(@{ '@type' = 'PackageBaseAddress/3.0.0'; '@id' = 'https://feed.example/base/' }) }
+                }
+                throw [System.TimeoutException]::new('The request was canceled due to the configured HttpClient.Timeout of 60 seconds elapsing.')
+            }
+            { Get-FeedViewVersion -ViewIndexUrl 'https://feed.example/_packaging/EdFi/nuget/v3/index.json' -PackageName 'EdFi.Api' -ApiKey '' -TimeoutSec 60 } |
+                Should -Throw '*HttpClient.Timeout*not an absent package*'
+        }
+    }
+
     Context 'the expected package versions' {
         # A release source whose contracts each declare a version the real repository does not,
         # so versions read from anywhere but SourceRoot give themselves away.
@@ -669,43 +653,57 @@ Describe 'The default seams' {
     Context 'Get-ImageIndexDigest' {
         BeforeAll {
             $script:digest = 'sha256:' + ('ab' * 32)
+
+            # The call runs docker as a process it can kill, so a fake docker executable goes first
+            # on PATH. It records its arguments, one per line, then runs the body given.
+            function script:Use-FakeDocker([string] $Body) {
+                $directory = Join-Path $TestDrive "fake-docker-$([guid]::NewGuid())"
+                New-Item -ItemType Directory -Path $directory | Out-Null
+                $script:dockerArgumentsFile = Join-Path $directory 'arguments.txt'
+                $docker = Join-Path $directory 'docker'
+                Set-Content -LiteralPath $docker -Value ("#!/usr/bin/env bash`nprintf '%s\n' `"`$@`" > '$($script:dockerArgumentsFile)'`n$Body`n")
+                & chmod +x $docker
+                $env:PATH = "$directory$([IO.Path]::PathSeparator)$script:savedPath"
+            }
+        }
+
+        BeforeEach {
+            $script:savedPath = $env:PATH
+        }
+
+        AfterEach {
+            $env:PATH = $script:savedPath
         }
 
         It 'returns the top-level digest from the JSON form of the descriptor' {
-            Mock -ModuleName release-readiness docker {
-                $global:LASTEXITCODE = 0
-                '{"mediaType": "application/vnd.oci.image.index.v1+json", "digest": "' + $script:digest + '", "size": 1609}'
-            }
+            Use-FakeDocker ("echo '{`"mediaType`": `"application/vnd.oci.image.index.v1+json`", `"digest`": `"$($script:digest)`", `"size`": 1609}'")
             Get-ImageIndexDigest -Reference 'example/api:dms-pre-8.1.0' | Should -BeExactly $script:digest
-            Should -Invoke -ModuleName release-readiness docker -Times 1 -Exactly -ParameterFilter {
-                ($args -join ' ') -ceq 'buildx imagetools inspect example/api:dms-pre-8.1.0 --format {{json .Manifest}}'
-            }
+            @(Get-Content -LiteralPath $script:dockerArgumentsFile) | Should -Be @('buildx', 'imagetools', 'inspect', 'example/api:dms-pre-8.1.0', '--format', '{{json .Manifest}}')
         }
 
         It 'returns nothing for an image the registry does not have' {
-            Mock -ModuleName release-readiness docker {
-                $global:LASTEXITCODE = 1
-                'ERROR: example/api:dms-pre-9.9.9: not found'
-            }
+            Use-FakeDocker "echo 'ERROR: example/api:dms-pre-9.9.9: not found' >&2`nexit 1"
             Get-ImageIndexDigest -Reference 'example/api:dms-pre-9.9.9' | Should -BeNullOrEmpty
         }
 
         It 'throws, without control characters, when the registry cannot be read' {
-            Mock -ModuleName release-readiness docker {
-                $global:LASTEXITCODE = 1
-                "ERROR: connection`nrefused`e[31m"
-            }
+            Use-FakeDocker "printf 'ERROR: connection\nrefused\033[31m' >&2`nexit 1"
             $failure = { Get-ImageIndexDigest -Reference 'example/api:dms-pre-8.1.0' } | Should -Throw -PassThru
             $failure.Exception.Message | Should -Match 'exited with code 1: ERROR: connection refused'
             $failure.Exception.Message | Should -Not -Match '[\x00-\x1F\x7F]'
         }
 
         It 'throws when the output carries no top-level digest' {
-            Mock -ModuleName release-readiness docker {
-                $global:LASTEXITCODE = 0
-                '{"mediaType": "application/vnd.oci.image.index.v1+json", "size": 1609}'
-            }
+            Use-FakeDocker "echo '{`"mediaType`": `"application/vnd.oci.image.index.v1+json`", `"size`": 1609}'"
             { Get-ImageIndexDigest -Reference 'example/api:dms-pre-8.1.0' } | Should -Throw '*no top-level digest*'
+        }
+
+        It 'gives up on a registry that does not answer, naming the limit, and never reads that as not found' {
+            Use-FakeDocker 'sleep 30'
+            $watch = [Diagnostics.Stopwatch]::StartNew()
+            $failure = { Get-ImageIndexDigest -Reference 'example/api:dms-pre-8.1.0' -TimeoutSeconds 1 } | Should -Throw -PassThru
+            $watch.Elapsed.TotalSeconds | Should -BeLessThan 10
+            $failure.Exception.Message | Should -Match 'did not answer within 1 seconds'
         }
     }
 }
@@ -876,6 +874,36 @@ exit `$LASTEXITCODE
         (Get-Content -LiteralPath $summary -Raw) | Should -Match '- \[ \] .*EdFi\.Api'
     }
 
+    It 'prints each row as it is checked, so a feed lookup that ends the process leaves every earlier row in the output' {
+        $state = Get-FakeReleaseState -IncludeHeld
+        $driver = Join-Path $TestDrive "$([guid]::NewGuid()).ps1"
+        $stateFile = Join-Path $TestDrive "$([guid]::NewGuid()).json"
+        ($state | ConvertTo-Json -Depth 10) | Set-Content -LiteralPath $stateFile
+        Set-Content -LiteralPath $driver -Value @"
+`$ErrorActionPreference = 'Stop'
+. '$($script:fakesPath)'
+`$state = Get-Content -LiteralPath '$stateFile' -Raw | ConvertFrom-Json -AsHashtable
+`$state.GitHubCalls = [System.Collections.Generic.List[string]]::new()
+`$state.Feed = [System.Collections.Generic.List[string]]@(`$state.Feed)
+`$seams = New-FakeSeams -State `$state
+`$global:feedLookups = 0
+`$seams.TestPackageInView = { param(`$PackageName, `$Version) if (++`$global:feedLookups -gt 1) { [Environment]::Exit(3) }; `$true }
+& '$($script:scriptPath)' -Tag '$($script:tag)' -Commit '$($script:commit)' -SourceRoot '$TestDrive' -RepositoryVariables @{} @seams
+exit `$LASTEXITCODE
+"@
+        $savedSummary = $env:GITHUB_STEP_SUMMARY
+        $env:GITHUB_STEP_SUMMARY = $null
+        try {
+            $output = & pwsh -NoProfile -File $driver 2>&1 | Out-String
+            $exitCode = $LASTEXITCODE
+        }
+        finally { $env:GITHUB_STEP_SUMMARY = $savedSummary }
+        $exitCode | Should -Be 3 -Because $output
+        foreach ($category in 'Release', 'Builder', 'Image', 'Asset', 'Feed') {
+            $output | Should -Match "(?m)^PASS $category " -Because $output
+        }
+    }
+
     It 'refuses a tag that is not a release tag before checking anything' {
         $result = Invoke-ScriptInChild -State (Get-FakeReleaseState -IncludeHeld) -Tag 'dms-pre-8.1.0'
         $result.ExitCode | Should -Not -Be 0
@@ -884,9 +912,8 @@ exit `$LASTEXITCODE
 }
 
 Describe 'the Verify Release Readiness workflow' {
-    # The release manager's button between the two release stages. It runs from main, reads the
-    # release facts from the tag's own tree in a separate path, and announces only a release that
-    # is ready. It must carry no publishing credential, so pressing it can never publish.
+    # The release manager's button between the two release stages. It runs the tag's own readiness
+    # tooling over the tag's own tree, and announces only a release that is ready. It must carry no publishing credential, so pressing it can never publish.
     BeforeAll {
         Import-Module (Join-Path $PSScriptRoot 'WorkflowText.psm1')
         Import-Module (Join-Path $PSScriptRoot 'WorkflowExpression.psm1')
@@ -984,37 +1011,41 @@ jobs:
         }
     }
 
-    It 'checks out the tag after validating it, into a separate path, without credentials' {
+    It 'checks out the tag after validating it, into the workspace itself, without credentials' {
         $validate = Get-StepIndex 'Assert-ReleaseRef'
-        $tree = Get-StepIndex 'path: release-source'
-        $tree | Should -BeGreaterThan $validate
+        $tree = Get-StepIndex 'ref: refs/tags/'
         $validate | Should -BeGreaterOrEqual 0
+        $tree | Should -BeGreaterThan $validate
         $step = $script:steps[$tree]
         $step | Should -Match 'uses: actions/checkout@[0-9a-f]{40}'
         $step | Should -Match 'ref: refs/tags/\$\{\{ inputs\.tag \}\}'
         $step | Should -Match 'persist-credentials: false'
+        # With no path, the tag's tree replaces the dispatch ref's, so everything after it, the
+        # readiness script and its modules included, is the tag's.
+        $step | Should -Not -Match '(?m)^\s+path:'
+        @(Find-Step 'ref: refs/tags/') | Should -HaveCount 1
     }
 
     It 'sets up dotnet before the readiness check, which loads NuGet parsers from the SDK' {
         (Get-StepIndex 'actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6\.0\.0') |
-            Should -BeLessThan (Get-StepIndex 'Test-ReleaseReadiness\.ps1')
+            Should -BeLessThan (Get-StepIndex 'Test-ReleaseReadiness\.ps1 @parameters')
         $script:code | Should -Match "dotnet-version: '10\.0\.x'"
     }
 
-    It 'runs the readiness script from main against the tag tree with the hold variables' {
-        $steps = @(Find-Step 'Test-ReleaseReadiness\.ps1')
+    It 'runs the tag''s own readiness script over the tree it runs from, with the hold variables' {
+        $steps = @(Find-Step 'Test-ReleaseReadiness\.ps1 @parameters')
         $steps.Count | Should -Be 1
         $step = $steps[0]
         $step | Should -Match '(?m)^          GITHUB_TOKEN: \$\{\{ secrets\.GITHUB_TOKEN \}\}$'
         $step | Should -Match '(?m)^          MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED: \$\{\{ vars\.MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED \}\}$'
         $step | Should -Match '(?m)^          TEMPLATE_ATTESTATION_SIGNING_ENABLED: \$\{\{ vars\.TEMPLATE_ATTESTATION_SIGNING_ENABLED \}\}$'
         $step | Should -Match '(?m)^          REPOSITORY: \$\{\{ github\.repository \}\}$'
-        $step | Should -Match '(?m)^          RELEASE_COMMIT: \$\{\{ steps\.release-source\.outputs\.commit \}\}$'
+        $step | Should -Match '(?m)^          RELEASE_COMMIT: \$\{\{ steps\.release-tag\.outputs\.commit \}\}$'
         $run = Get-WorkflowStepRun -Step $step
         $run | Should -Match '(?m)^\./eng/ci/Test-ReleaseReadiness\.ps1 @parameters$'
         $run | Should -Match '(?m)^\s+Tag\s+= \$env:RELEASE_TAG$'
         $run | Should -Match '(?m)^\s+Commit\s+= \$env:RELEASE_COMMIT$'
-        $run | Should -Match "(?m)^\s+SourceRoot\s+= 'release-source'$"
+        $run | Should -Match "(?m)^\s+SourceRoot\s+= '\.'$"
         $run | Should -Match '(?m)^\s+Repository\s+= \$env:REPOSITORY$'
         $run | Should -Match '(?m)^\s+MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED\s+= \$env:MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED$'
         $run | Should -Match '(?m)^\s+TEMPLATE_ATTESTATION_SIGNING_ENABLED\s+= \$env:TEMPLATE_ATTESTATION_SIGNING_ENABLED$'
@@ -1024,19 +1055,19 @@ jobs:
         @{ Parameter = 'DmsImage'; Env = 'DMS_IMAGE'; Variable = 'IMAGE_NAME' }
         @{ Parameter = 'ServiceIndexUrl'; Env = 'ARTIFACTS_FEED_URL'; Variable = 'AZURE_ARTIFACTS_FEED_URL' }
     ) {
-        $step = @(Find-Step 'Test-ReleaseReadiness\.ps1')[0]
+        $step = @(Find-Step 'Test-ReleaseReadiness\.ps1 @parameters')[0]
         $step | Should -Match "(?m)^          ${Env}: \`$\{\{ vars\.$Variable \}\}$"
         $run = Get-WorkflowStepRun -Step $step
         $run | Should -Match "(?s)IsNullOrWhiteSpace\(\`$env:$Env\)\)\s*\{\s*\`$parameters\.$Parameter = \`$env:$Env\s*\}"
     }
 
     It 'explains in the summary a release tag that cannot be checked out' {
-        $checkout = Get-StepIndex 'path: release-source'
-        $script:steps[$checkout] | Should -Match '(?m)^        id: release-source$'
-        $explain = @(Find-Step 'steps\.release-source\.outcome')
+        $checkout = Get-StepIndex 'ref: refs/tags/'
+        $script:steps[$checkout] | Should -Match '(?m)^        id: release-tag$'
+        $explain = @(Find-Step 'steps\.release-tag\.outcome')
         $explain | Should -HaveCount 1
-        (Get-StepIndex 'steps\.release-source\.outcome') | Should -Be ($checkout + 1)
-        $explain[0] | Should -Match "(?m)^        if: failure\(\) && steps\.release-source\.outcome == 'failure'$"
+        (Get-StepIndex 'steps\.release-tag\.outcome') | Should -Be ($checkout + 1)
+        $explain[0] | Should -Match "(?m)^        if: failure\(\) && steps\.release-tag\.outcome == 'failure'$"
         $explain[0] | Should -Match '(?m)^          RELEASE_TAG: \$\{\{ inputs\.tag \}\}$'
 
         $summary = Join-Path $TestDrive 'missing-tag-summary.md'
@@ -1056,6 +1087,52 @@ jobs:
         $text | Should -Match 'could not be checked out'
     }
 
+    It 'fails with a summary, before any check runs, when the tag predates the readiness script' {
+        $guard = @(Find-Step 'predates the readiness check')
+        $guard | Should -HaveCount 1
+        $checkout = Get-StepIndex 'ref: refs/tags/'
+        (Get-StepIndex 'predates the readiness check') | Should -BeGreaterThan $checkout
+        (Get-StepIndex 'predates the readiness check') | Should -BeLessThan (Get-StepIndex 'Test-ReleaseReadiness\.ps1 @parameters')
+        $guard[0] | Should -Match '(?m)^          RELEASE_TAG: \$\{\{ inputs\.tag \}\}$'
+        $body = Get-WorkflowStepRun -Step $guard[0]
+        $body | Should -Not -Match '\$\{\{'
+
+        # The step body runs in a child process, from the tag's tree as the workspace.
+        $savedSummary = $env:GITHUB_STEP_SUMMARY
+        $savedTag = $env:RELEASE_TAG
+        try {
+            $env:RELEASE_TAG = 'v8.1.99'
+            foreach ($case in @(@{ Name = 'without'; HasScript = $false; ExitIsZero = $false }, @{ Name = 'with'; HasScript = $true; ExitIsZero = $true })) {
+                $tree = Join-Path $TestDrive "tag-tree-$($case.Name)"
+                New-Item -ItemType Directory -Path (Join-Path $tree 'eng/ci') -Force | Out-Null
+                if ($case.HasScript) { Set-Content -LiteralPath (Join-Path $tree 'eng/ci/Test-ReleaseReadiness.ps1') -Value '' }
+                $summary = Join-Path $TestDrive "guard-summary-$($case.Name).md"
+                $env:GITHUB_STEP_SUMMARY = $summary
+                Push-Location $tree
+                try {
+                    $output = & (Get-Process -Id $PID).Path -NoProfile -Command $body 2>&1
+                    $exitCode = $LASTEXITCODE
+                }
+                finally { Pop-Location }
+                ($exitCode -eq 0) | Should -Be $case.ExitIsZero -Because "a tag $($case.Name) the script: $output"
+                if ($case.HasScript) {
+                    Test-Path -LiteralPath $summary | Should -BeFalse
+                }
+                else {
+                    $text = Get-Content -LiteralPath $summary -Raw
+                    $text | Should -Match '## Release readiness for v8\.1\.99'
+                    $text | Should -Match 'predates the readiness check'
+                    $text | Should -Match 'nothing was checked'
+                    $text | Should -Match 'by hand'
+                }
+            }
+        }
+        finally {
+            $env:GITHUB_STEP_SUMMARY = $savedSummary
+            $env:RELEASE_TAG = $savedTag
+        }
+    }
+
     It 'announces readiness through Slack only after a successful run from main or the checked tag in Ed-Fi-Alliance-OSS' {
         $steps = @(Find-Step 'slackapi/slack-github-action')
         $steps.Count | Should -Be 1
@@ -1069,9 +1146,10 @@ jobs:
         $expression | Should -Not -BeNullOrEmpty
         $expression = $expression -replace '^\$\{\{ (.+) \}\}$', '$1'
         # success() and failure() are the step status functions; the evaluator knows neither.
-        # A run dispatched from another branch runs that branch's unreviewed tooling, so it may check
-        # but never announce. A run from the tag being checked runs that tag's own reviewed tooling,
-        # so it may announce; a run from any other tag may not.
+        # The workflow file still comes from the dispatch ref, so the announcement rests on it. A run
+        # dispatched from another branch runs that branch's unreviewed workflow, so it may check but
+        # never announce. A run from main or from the tag being checked runs a reviewed workflow, so
+        # it may announce; a run from any other tag may not.
         foreach ($case in @(
                 @{ Status = 'success'; Owner = 'Ed-Fi-Alliance-OSS'; Ref = 'refs/heads/main'; Type = 'branch'; Name = 'main'; Tag = 'v8.1.0'; Posts = $true },
                 @{ Status = 'failure'; Owner = 'Ed-Fi-Alliance-OSS'; Ref = 'refs/heads/main'; Type = 'branch'; Name = 'main'; Tag = 'v8.1.0'; Posts = $false },
