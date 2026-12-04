@@ -86,7 +86,7 @@ Stored in payload (authoritative):
 - deterministic batching metadata
 
 Derived at pack load/reconstruction time:
-- `KeysetTableContract` values from `SqlDialect`, per dialect: PGSQL uses the page keyset relation over the `bigint[]` parameter `page_document_ids` and the transaction-local carrier setting `dms.page_keyset`; MSSQL uses the temp table `#page`; both use the `DocumentId` column. The contract is derived, not stored, so the payload is unchanged; no pack was built with the earlier PGSQL `page` temp-table contract.
+- `KeysetTableContract` values from `SqlDialect`, per dialect: PGSQL uses the page keyset relation over the `bigint[]` parameter `page_document_ids` and the transaction-local carrier setting `dms.page_keyset`; MSSQL uses the temp table `#page`; both use the `DocumentId` column. The contract is derived, not stored, so the payload schema is unchanged, although stored SQL text changes; no pack was built with the earlier PGSQL `page` temp-table contract.
 - `JsonPathExpression` runtime objects (`Segments`) by compiling canonical JsonPath strings
 - table/column object references by lookup (`(schema, name)` for tables, `DbColumnName.value` within table for columns)
 
