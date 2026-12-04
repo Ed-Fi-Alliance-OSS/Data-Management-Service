@@ -53,7 +53,6 @@ public class DocumentValidatorTests
 
         var frontendRequest = new FrontendRequest(
             Path: "ed-fi/schools",
-            Body: null,
             Form: null,
             Headers: [],
             QueryParameters: [],
@@ -179,7 +178,6 @@ public class DocumentValidatorTests
         var requestInfo = new RequestInfo(
             new FrontendRequest(
                 Path: "ed-fi/schools",
-                Body: null,
                 Form: null,
                 Headers: [],
                 QueryParameters: [],
@@ -424,17 +422,16 @@ public class DocumentValidatorTests
     {
         // The sample extension stays visible and its rule excludes petPreference, so the
         // validator looks for petPreference under _ext.sample before schema validation.
-        private static string Body(string extensionWrapper) =>
-            $$"""
-                {
-                    "schoolId": 1,
-                    "nameOfInstitution": "School",
-                    "gradeLevels": [{ "gradeLevelDescriptor": "First grade" }],
-                    "contentStandard": { "title": "Standard" },
-                    "localEducationAgencyReference": { "localEducationAgencyId": 2 },
-                    "_ext": {{extensionWrapper}}
-                }
-                """;
+        private static string Body(string extensionWrapper) => $$"""
+            {
+                "schoolId": 1,
+                "nameOfInstitution": "School",
+                "gradeLevels": [{ "gradeLevelDescriptor": "First grade" }],
+                "contentStandard": { "title": "Standard" },
+                "localEducationAgencyReference": { "localEducationAgencyId": 2 },
+                "_ext": {{extensionWrapper}}
+            }
+            """;
 
         private static Dictionary<string, string[]> Validate(
             string extensionWrapper,
@@ -739,17 +736,11 @@ public class DocumentValidatorTests
             Func<JsonSchema> schemaFactory
         )
         {
-            return _inner.GetOrAdd(
-                projectName,
-                resourceName,
-                method,
-                variantKey,
-                () =>
-                {
-                    Interlocked.Increment(ref _factoryInvocationCount);
-                    return schemaFactory();
-                }
-            );
+            return _inner.GetOrAdd(projectName, resourceName, method, variantKey, () =>
+            {
+                Interlocked.Increment(ref _factoryInvocationCount);
+                return schemaFactory();
+            });
         }
 
         public void Prime(ApiSchemaDocuments documents) => _inner.Prime(documents);

@@ -60,7 +60,6 @@ public class ValidatePartitionQueryMiddlewareTests
     {
         FrontendRequest frontendRequest = new(
             Path: "/ed-fi/academicWeeks/partitions",
-            Body: null,
             Form: null,
             Headers: [],
             QueryParameters: queryParameters.ToDictionary(
@@ -271,18 +270,15 @@ public class ValidatePartitionQueryMiddlewareTests
                 DefaultPartitionCount,
                 NoOpCollectionPagingTelemetry.Instance,
                 _useLegacyDocumentIdOrderingForChangeQueries: false
-            ).Execute(
-                requestInfo,
-                () =>
-                {
-                    requestInfo.FrontendResponse = new FrontendResponse(
-                        StatusCode: 200,
-                        Body: new JsonArray(),
-                        Headers: new() { ["Downstream"] = "kept" }
-                    );
-                    return Task.CompletedTask;
-                }
-            );
+            ).Execute(requestInfo, () =>
+            {
+                requestInfo.FrontendResponse = new FrontendResponse(
+                    StatusCode: 200,
+                    Body: new JsonArray(),
+                    Headers: new() { ["Downstream"] = "kept" }
+                );
+                return Task.CompletedTask;
+            });
 
             return requestInfo;
         }
@@ -642,14 +638,11 @@ public class ValidatePartitionQueryMiddlewareTests
                 DefaultPartitionCount,
                 NoOpCollectionPagingTelemetry.Instance,
                 _useLegacyDocumentIdOrderingForChangeQueries: false
-            ).Execute(
-                requestInfo,
-                () =>
-                {
-                    reachedNext = true;
-                    return Task.CompletedTask;
-                }
-            );
+            ).Execute(requestInfo, () =>
+            {
+                reachedNext = true;
+                return Task.CompletedTask;
+            });
 
             reachedNext.Should().BeTrue();
             requestInfo.FrontendResponse.Should().Be(No.FrontendResponse);

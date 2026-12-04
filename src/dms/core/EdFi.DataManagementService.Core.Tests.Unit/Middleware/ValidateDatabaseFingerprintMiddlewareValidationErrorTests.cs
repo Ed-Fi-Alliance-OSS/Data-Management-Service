@@ -36,7 +36,6 @@ public class ValidateDatabaseFingerprintMiddlewareValidationErrorTests
     {
         var frontendRequest = new FrontendRequest(
             Path: "/ed-fi/students",
-            Body: null,
             Form: null,
             Headers: [],
             QueryParameters: [],
@@ -195,17 +194,12 @@ public class ValidateDatabaseFingerprintMiddlewareValidationErrorTests
 
             var exceptionLoggingMiddleware = new CoreExceptionLoggingMiddleware(_exceptionLogger, null);
 
-            await exceptionLoggingMiddleware.Execute(
-                _requestInfo,
-                () =>
-                    middleware.Execute(
-                        _requestInfo,
-                        () =>
-                        {
-                            _nextCalled = true;
-                            return Task.CompletedTask;
-                        }
-                    )
+            await exceptionLoggingMiddleware.Execute(_requestInfo, () =>
+                middleware.Execute(_requestInfo, () =>
+                {
+                    _nextCalled = true;
+                    return Task.CompletedTask;
+                })
             );
 
             _body = ((FrontendResponse)_requestInfo.FrontendResponse).Body!;
@@ -351,14 +345,11 @@ public class ValidateDatabaseFingerprintMiddlewareValidationErrorTests
                     )
                 );
 
-            await middleware.Execute(
-                _requestInfo,
-                () =>
-                {
-                    _nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(_requestInfo, () =>
+            {
+                _nextCalled = true;
+                return Task.CompletedTask;
+            });
 
             _body = ((FrontendResponse)_requestInfo.FrontendResponse).Body!;
         }
@@ -458,23 +449,17 @@ public class ValidateDatabaseFingerprintMiddlewareValidationErrorTests
                     )
                 );
 
-            await middleware.Execute(
-                _firstRequestInfo,
-                () =>
-                {
-                    _nextCallCount++;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(_firstRequestInfo, () =>
+            {
+                _nextCallCount++;
+                return Task.CompletedTask;
+            });
 
-            await middleware.Execute(
-                _secondRequestInfo,
-                () =>
-                {
-                    _nextCallCount++;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(_secondRequestInfo, () =>
+            {
+                _nextCallCount++;
+                return Task.CompletedTask;
+            });
 
             _firstBody = ((FrontendResponse)_firstRequestInfo.FrontendResponse).Body!;
             _secondBody = ((FrontendResponse)_secondRequestInfo.FrontendResponse).Body!;
@@ -577,17 +562,12 @@ public class ValidateDatabaseFingerprintMiddlewareValidationErrorTests
 
             var exceptionLoggingMiddleware = new CoreExceptionLoggingMiddleware(_exceptionLogger, null);
 
-            await exceptionLoggingMiddleware.Execute(
-                _requestInfo,
-                () =>
-                    middleware.Execute(
-                        _requestInfo,
-                        () =>
-                        {
-                            _nextCalled = true;
-                            return Task.CompletedTask;
-                        }
-                    )
+            await exceptionLoggingMiddleware.Execute(_requestInfo, () =>
+                middleware.Execute(_requestInfo, () =>
+                {
+                    _nextCalled = true;
+                    return Task.CompletedTask;
+                })
             );
 
             _body = ((FrontendResponse)_requestInfo.FrontendResponse).Body!;
@@ -671,9 +651,8 @@ public class ValidateDatabaseFingerprintMiddlewareValidationErrorTests
 
             var exceptionLoggingMiddleware = new CoreExceptionLoggingMiddleware(_exceptionLogger, null);
 
-            await exceptionLoggingMiddleware.Execute(
-                _requestInfo,
-                () => middleware.Execute(_requestInfo, () => Task.CompletedTask)
+            await exceptionLoggingMiddleware.Execute(_requestInfo, () =>
+                middleware.Execute(_requestInfo, () => Task.CompletedTask)
             );
 
             _body = ((FrontendResponse)_requestInfo.FrontendResponse).Body!;

@@ -40,7 +40,6 @@ public class JwtAuthenticationMiddlewareTests
         using var cancellationSource = new CancellationTokenSource();
         var frontendRequest = new FrontendRequest(
             Path: "/ed-fi/students",
-            Body: null,
             Form: null,
             Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             {
@@ -100,7 +99,6 @@ public class JwtAuthenticationMiddlewareTests
         {
             var frontendRequest = new FrontendRequest(
                 Path: "/ed-fi/students",
-                Body: null,
                 Form: null,
                 Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 {
@@ -136,14 +134,11 @@ public class JwtAuthenticationMiddlewareTests
                     )
                 );
 
-            await middleware.Execute(
-                _requestInfo,
-                () =>
-                {
-                    _nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(_requestInfo, () =>
+            {
+                _nextCalled = true;
+                return Task.CompletedTask;
+            });
         }
 
         [Test]
@@ -177,7 +172,6 @@ public class JwtAuthenticationMiddlewareTests
         {
             var frontendRequest = new FrontendRequest(
                 Path: "/ed-fi/students",
-                Body: null,
                 Form: null,
                 Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 {
@@ -199,14 +193,11 @@ public class JwtAuthenticationMiddlewareTests
                 )
                 .Returns(Task.FromResult<(ClaimsPrincipal?, ClientAuthorizations?)>((null, null)));
 
-            await middleware.Execute(
-                _requestInfo,
-                () =>
-                {
-                    _nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(_requestInfo, () =>
+            {
+                _nextCalled = true;
+                return Task.CompletedTask;
+            });
         }
 
         [Test]
@@ -263,7 +254,6 @@ public class JwtAuthenticationMiddlewareTests
         {
             var frontendRequest = new FrontendRequest(
                 Path: "/ed-fi/students",
-                Body: null,
                 Form: null,
                 Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
                 QueryParameters: [],
@@ -274,14 +264,11 @@ public class JwtAuthenticationMiddlewareTests
 
             var (middleware, _) = CreateMiddleware();
 
-            await middleware.Execute(
-                _requestInfo,
-                () =>
-                {
-                    _nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(_requestInfo, () =>
+            {
+                _nextCalled = true;
+                return Task.CompletedTask;
+            });
         }
 
         [Test]
@@ -318,7 +305,6 @@ public class JwtAuthenticationMiddlewareTests
         {
             var frontendRequest = new FrontendRequest(
                 Path: "/ed-fi/students",
-                Body: null,
                 Form: null,
                 Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 {
@@ -332,14 +318,11 @@ public class JwtAuthenticationMiddlewareTests
 
             var (middleware, _) = CreateMiddleware();
 
-            await middleware.Execute(
-                _requestInfo,
-                () =>
-                {
-                    _nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(_requestInfo, () =>
+            {
+                _nextCalled = true;
+                return Task.CompletedTask;
+            });
         }
 
         [Test]
@@ -383,7 +366,6 @@ public class JwtAuthenticationMiddlewareTests
         {
             var frontendRequest = new FrontendRequest(
                 Path: "/ed-fi/students",
-                Body: null,
                 Form: null,
                 Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 {
@@ -397,14 +379,11 @@ public class JwtAuthenticationMiddlewareTests
 
             var (middleware, _) = CreateMiddleware();
 
-            await middleware.Execute(
-                _requestInfo,
-                () =>
-                {
-                    _nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(_requestInfo, () =>
+            {
+                _nextCalled = true;
+                return Task.CompletedTask;
+            });
         }
 
         [Test]
@@ -439,7 +418,6 @@ public class JwtAuthenticationMiddlewareTests
         {
             var frontendRequest = new FrontendRequest(
                 Path: "/ed-fi/students",
-                Body: null,
                 Form: null,
                 Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 {
@@ -475,14 +453,11 @@ public class JwtAuthenticationMiddlewareTests
                     )
                 );
 
-            await middleware.Execute(
-                _requestInfo,
-                () =>
-                {
-                    _nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(_requestInfo, () =>
+            {
+                _nextCalled = true;
+                return Task.CompletedTask;
+            });
         }
 
         [Test]

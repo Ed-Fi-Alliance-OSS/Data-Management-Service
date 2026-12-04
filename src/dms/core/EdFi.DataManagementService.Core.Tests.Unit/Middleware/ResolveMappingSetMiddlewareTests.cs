@@ -63,7 +63,6 @@ public class ResolveMappingSetMiddlewareTests
     {
         var frontendRequest = new FrontendRequest(
             Path: "/ed-fi/students",
-            Body: null,
             Form: null,
             Headers: [],
             QueryParameters: [],
@@ -143,14 +142,11 @@ public class ResolveMappingSetMiddlewareTests
             _mappingSetProvider = mappingSetProvider;
             _requestInfo = CreateRequestInfo(fingerprint: null);
 
-            await middleware.Execute(
-                _requestInfo,
-                () =>
-                {
-                    _nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(_requestInfo, () =>
+            {
+                _nextCalled = true;
+                return Task.CompletedTask;
+            });
         }
 
         [Test]
@@ -212,14 +208,11 @@ public class ResolveMappingSetMiddlewareTests
                 )
                 .Returns(_expectedMappingSet);
 
-            await middleware.Execute(
-                _requestInfo,
-                () =>
-                {
-                    _nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(_requestInfo, () =>
+            {
+                _nextCalled = true;
+                return Task.CompletedTask;
+            });
         }
 
         [Test]
@@ -284,15 +277,11 @@ public class ResolveMappingSetMiddlewareTests
                 )
                 .Returns(Task.FromCanceled<MappingSet>(_cancellationSource.Token));
 
-            _act = () =>
-                middleware.Execute(
-                    _requestInfo,
-                    () =>
-                    {
-                        _nextCalled = true;
-                        return Task.CompletedTask;
-                    }
-                );
+            _act = () => middleware.Execute(_requestInfo, () =>
+                {
+                    _nextCalled = true;
+                    return Task.CompletedTask;
+                });
         }
 
         [TearDown]
@@ -458,14 +447,11 @@ public class ResolveMappingSetMiddlewareTests
                 )
                 .Throws(new MappingSetUnavailableException("Pack required but not found"));
 
-            await middleware.Execute(
-                _requestInfo,
-                () =>
-                {
-                    _nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(_requestInfo, () =>
+            {
+                _nextCalled = true;
+                return Task.CompletedTask;
+            });
         }
 
         [Test]
@@ -516,14 +502,11 @@ public class ResolveMappingSetMiddlewareTests
                 )
                 .Throws(new InvalidOperationException("Unexpected internal error"));
 
-            await middleware.Execute(
-                _requestInfo,
-                () =>
-                {
-                    _nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(_requestInfo, () =>
+            {
+                _nextCalled = true;
+                return Task.CompletedTask;
+            });
         }
 
         [Test]
@@ -560,14 +543,11 @@ public class ResolveMappingSetMiddlewareTests
             var (middleware, _) = CreateMiddleware(compiler: null);
             _requestInfo = CreateRequestInfo(fingerprint: CreateFingerprint());
 
-            await middleware.Execute(
-                _requestInfo,
-                () =>
-                {
-                    _nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(_requestInfo, () =>
+            {
+                _nextCalled = true;
+                return Task.CompletedTask;
+            });
         }
 
         [Test]

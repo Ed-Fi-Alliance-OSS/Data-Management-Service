@@ -96,9 +96,7 @@ internal static class EducationOrganizationProjectionWalkMeasurement
         );
 
         // Warm-up: the first walk pays JIT and pool start-up.
-        (await walker.WalkAsync(limit, betweenPages: null))
-            .Outcome.Should()
-            .Be("Completed");
+        (await walker.WalkAsync(limit, betweenPages: null)).Outcome.Should().Be("Completed");
 
         List<WalkResult> stable = [];
         int[] collectionsBefore = [.. Enumerable.Range(0, 3).Select(GC.CollectionCount)];
@@ -126,16 +124,13 @@ internal static class EducationOrganizationProjectionWalkMeasurement
         // Exactly one committed change between two pages: the next page is refused and a restarted walk
         // completes on the changed set.
         int change = 0;
-        WalkResult changed = await walker.WalkAsync(
-            limit,
-            betweenPages: async page =>
+        WalkResult changed = await walker.WalkAsync(limit, betweenPages: async page =>
+        {
+            if (page == ChangeAfterPage)
             {
-                if (page == ChangeAfterPage)
-                {
-                    (await writes.ChangeOnceAsync(change++)).Should().BeNull();
-                }
+                (await writes.ChangeOnceAsync(change++)).Should().BeNull();
             }
-        );
+        });
         changed.Outcome.Should().Be("Changed");
         changed.Pages.Should().Be(ChangeAfterPage);
         WalkResult restarted = await walker.WalkAsync(limit, betweenPages: null);
@@ -157,10 +152,8 @@ internal static class EducationOrganizationProjectionWalkMeasurement
             int seconds = Setting("PROJECTION_MEASURE_PACED_SECONDS", 60);
             await output.WriteLineAsync(
                 (
-                    await RunWithWritesAsync(
-                        walker,
-                        limit,
-                        () => PacedWritesAsync(writes, intervalMilliseconds, TimeSpan.FromSeconds(seconds))
+                    await RunWithWritesAsync(walker, limit, () =>
+                        PacedWritesAsync(writes, intervalMilliseconds, TimeSpan.FromSeconds(seconds))
                     )
                 ).Describe($"paced_writes interval_ms={intervalMilliseconds} seconds={seconds}")
             );
@@ -459,7 +452,6 @@ internal static class EducationOrganizationProjectionWalkMeasurement
             var requestInfo = new RequestInfo(
                 new FrontendRequest(
                     Path: "/management/education-organizations",
-                    Body: null,
                     Form: null,
                     Headers: [],
                     QueryParameters: query,

@@ -127,7 +127,6 @@ public abstract class EducationOrganizationProjectionHandlerTests
     {
         FrontendRequest frontendRequest = new(
             Path: "/Tenant_255901/255901/2025/management/education-organizations",
-            Body: null,
             Form: null,
             Headers: [],
             QueryParameters: [],
@@ -155,14 +154,11 @@ public abstract class EducationOrganizationProjectionHandlerTests
 
         EducationOrganizationProjectionHandler handler = new(Settings, Clock, Observer, Logger);
 
-        await handler.Execute(
-            RequestInfo,
-            () =>
-            {
-                NextCalled = true;
-                return Task.CompletedTask;
-            }
-        );
+        await handler.Execute(RequestInfo, () =>
+        {
+            NextCalled = true;
+            return Task.CompletedTask;
+        });
     }
 
     protected IFrontendResponse Response => RequestInfo.FrontendResponse;

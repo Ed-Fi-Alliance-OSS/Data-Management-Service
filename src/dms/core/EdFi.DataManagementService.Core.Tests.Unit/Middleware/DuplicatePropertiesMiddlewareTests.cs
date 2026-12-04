@@ -332,7 +332,6 @@ public class DuplicatePropertiesMiddlewareTest
         {
             var frontEndRequest = new FrontendRequest(
                 Path: "ed-fi/schools",
-                Body: null,
                 Form: null,
                 Headers: [],
                 QueryParameters: [],

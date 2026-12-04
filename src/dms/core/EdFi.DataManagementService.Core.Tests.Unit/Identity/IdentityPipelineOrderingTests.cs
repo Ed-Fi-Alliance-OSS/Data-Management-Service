@@ -133,7 +133,6 @@ public class IdentityPipelineOrderingTests
     private static FrontendRequest BuildFrontendRequest(string? tenant = null, Stream? bodyStream = null) =>
         new(
             Path: "/identity/v2/identities",
-            Body: null,
             Form: null,
             Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             {

@@ -757,7 +757,6 @@ public class PipelineOrderingTests
 
             FrontendRequest frontendRequest = new(
                 Path: "/ed-fi/academicWeeks",
-                Body: null,
                 Form: null,
                 Headers: [],
                 QueryParameters: new Dictionary<string, string>(StringComparer.Ordinal) { ["limit"] = "-1" },
@@ -1994,11 +1993,7 @@ public class PipelineOrderingTests
                 .AsStream();
             stream.CanSeek.Should().BeFalse();
             RequestInfo requestInfo = No.RequestInfo();
-            requestInfo.FrontendRequest = requestInfo.FrontendRequest with
-            {
-                Body = null,
-                BodyStream = stream,
-            };
+            requestInfo.FrontendRequest = requestInfo.FrontendRequest with { BodyStream = stream };
             var steps = GetSteps(BuildRoutedResourceApiService(), factoryMethodName);
             var parser = steps.OfType<ParseBodyMiddleware>().Single();
             var duplicates = steps.OfType<DuplicatePropertiesMiddleware>().Single();
@@ -2041,7 +2036,7 @@ public class PipelineOrderingTests
         {
             using var stream = new MemoryStream(body);
             RequestInfo request = No.RequestInfo();
-            request.FrontendRequest = request.FrontendRequest with { Body = null, BodyStream = stream };
+            request.FrontendRequest = request.FrontendRequest with { BodyStream = stream };
             var pipeline = new PipelineProvider(
                 GetSteps(BuildRoutedResourceApiService(), factoryMethodName)
                     .Where(step => step is ParseBodyMiddleware or DuplicatePropertiesMiddleware)
@@ -2506,7 +2501,6 @@ public class PipelineOrderingTests
                 method == RequestMethod.PUT
                     ? collectionPath + "/" + NormalizePutIdMiddlewareTests.UrlId
                     : collectionPath,
-                Body: null,
                 Form: null,
                 Headers: [],
                 QueryParameters: [],

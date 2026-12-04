@@ -48,7 +48,6 @@ public class ParsePathMiddlewareTests
     private static FrontendRequest CreateFrontendRequest(string path)
     {
         return new FrontendRequest(
-            Body: null,
             Form: null,
             Headers: AuthorizationHeaders,
             Path: path,

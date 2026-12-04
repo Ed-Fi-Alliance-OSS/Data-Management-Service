@@ -68,7 +68,6 @@ public class ValidateDatabaseFingerprintMiddlewareTests
     {
         var frontendRequest = new FrontendRequest(
             Path: "/ed-fi/students",
-            Body: null,
             Form: null,
             Headers: [],
             QueryParameters: [],
@@ -127,14 +126,11 @@ public class ValidateDatabaseFingerprintMiddlewareTests
                 )
                 .Returns(new DatabaseFingerprint("1.0", "abc123", 42, new byte[32].ToImmutableArray()));
 
-            await middleware.Execute(
-                _requestInfo,
-                () =>
-                {
-                    _nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(_requestInfo, () =>
+            {
+                _nextCalled = true;
+                return Task.CompletedTask;
+            });
         }
 
         [Test]
@@ -191,14 +187,11 @@ public class ValidateDatabaseFingerprintMiddlewareTests
                 )
                 .Returns((DatabaseFingerprint?)null);
 
-            await middleware.Execute(
-                _requestInfo,
-                () =>
-                {
-                    _nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(_requestInfo, () =>
+            {
+                _nextCalled = true;
+                return Task.CompletedTask;
+            });
         }
 
         [Test]
@@ -494,18 +487,14 @@ public class ValidateDatabaseFingerprintMiddlewareTests
             RequestInfo requestInfo = CreateRequestInfoWithAuthorizations(serviceProvider);
             bool nextCalled = false;
 
-            await middleware.Execute(
-                requestInfo,
-                () =>
-                {
-                    nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(requestInfo, () =>
+            {
+                nextCalled = true;
+                return Task.CompletedTask;
+            });
 
-            await middleware.Execute(
-                CreateRequestInfoWithAuthorizations(serviceProvider),
-                () => Task.CompletedTask
+            await middleware.Execute(CreateRequestInfoWithAuthorizations(serviceProvider), () =>
+                Task.CompletedTask
             );
 
             return new Outcome(requestInfo, nextCalled, fingerprintReader.Reads, logger);

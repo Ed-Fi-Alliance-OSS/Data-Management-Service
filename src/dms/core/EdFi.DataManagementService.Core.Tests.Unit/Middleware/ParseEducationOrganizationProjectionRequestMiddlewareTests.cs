@@ -66,7 +66,6 @@ public abstract class ParseEducationOrganizationProjectionRequestMiddlewareTests
     {
         FrontendRequest frontendRequest = new(
             Path: "/management/education-organizations",
-            Body: null,
             Form: null,
             Headers: [],
             QueryParameters: query,
@@ -87,14 +86,11 @@ public abstract class ParseEducationOrganizationProjectionRequestMiddlewareTests
             Logger
         );
 
-        await middleware.Execute(
-            RequestInfo,
-            () =>
-            {
-                NextCalled = true;
-                return Task.CompletedTask;
-            }
-        );
+        await middleware.Execute(RequestInfo, () =>
+        {
+            NextCalled = true;
+            return Task.CompletedTask;
+        });
     }
 
     protected JsonNode Body => RequestInfo.FrontendResponse.Body!;
@@ -725,7 +721,6 @@ public class Given_A_FrontendRequest_Built_Without_Repeated_Parameter_Names
     {
         FrontendRequest request = new(
             Path: "/ed-fi/schools",
-            Body: null,
             Form: null,
             Headers: [],
             QueryParameters: [],
@@ -742,7 +737,6 @@ public class Given_A_FrontendRequest_Built_Without_Repeated_Parameter_Names
     {
         FrontendRequest request = new(
             Path: "/management/education-organizations",
-            Body: null,
             Form: null,
             Headers: [],
             QueryParameters: [],

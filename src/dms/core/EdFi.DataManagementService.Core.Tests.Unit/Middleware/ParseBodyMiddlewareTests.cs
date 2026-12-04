@@ -102,7 +102,7 @@ public class ParseBodyMiddlewareTests
         public async Task It_requires_a_stream_even_if_token_introspection_text_is_present()
         {
             var requestInfo = RequestFor(null);
-            requestInfo.FrontendRequest = requestInfo.FrontendRequest with { Body = "{}" };
+            requestInfo.FrontendRequest = requestInfo.FrontendRequest with { TokenIntrospectionBody = "{}" };
 
             await Middleware().Execute(requestInfo, NullNext);
 

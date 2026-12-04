@@ -126,7 +126,6 @@ public class ApiServiceDeleteAndTokenInfoCancellationTests
     private static FrontendRequest BuildFrontendRequest() =>
         new(
             Path: "/ed-fi/students/03655d05-8dc5-40cc-8b81-eb60d3b46626",
-            Body: null,
             Form: null,
             Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             {
