@@ -7,6 +7,7 @@ using System.Buffers;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Unicode;
 
 namespace EdFi.DataManagementService.Core.Utilities;
 
@@ -117,6 +118,12 @@ internal static class JsonBodyReader
                 )
             )
             {
+                // JsonNode defers string decoding. A write that skips materialization on a
+                // duplicate must still reject malformed UTF-8 anywhere in the original body.
+                if (nameComparer.Equals(StringComparer.OrdinalIgnoreCase) && !Utf8.IsValid(body))
+                {
+                    return new(null, ParseErrorMessage: "The request body contains invalid UTF-8.");
+                }
                 return new(parsedBody, DuplicatePropertyPath: path);
             }
 
