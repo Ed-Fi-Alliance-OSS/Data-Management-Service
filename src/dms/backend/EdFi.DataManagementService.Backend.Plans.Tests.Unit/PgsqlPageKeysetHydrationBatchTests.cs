@@ -590,3 +590,253 @@ public class Given_Postgresql_Hydration_Batches_Without_A_Keyset_Temp_Table
             orderingMode
         );
 }
+
+/// <summary>
+/// The single-document batch without the fast path counts each PostgreSQL descriptor projection's keyset
+/// joins from its sources. Here backend stamp columns sit ahead of the descriptor columns in the resource
+/// model, so the sources' hydration ordinals name different columns in the model than in the hydration
+/// projection, and two sources share one canonical storage column, so the compiler emits one branch for
+/// both. The batch must still build, replace every keyset relation, and read only the target document.
+/// </summary>
+[TestFixture]
+public class Given_A_Postgresql_Single_Document_Batch_Over_Stamp_Shifted_Unified_Descriptor_Columns
+    : WritePlanCompilerTestBase
+{
+    private const string SecondaryDescriptorColumn = "SchoolYearTypeDescriptorSecondary";
+    private const string PrimaryDescriptorColumn = "SchoolYearTypeDescriptorPrimary";
+    private const string CanonicalDescriptorColumn = "SchoolYearTypeDescriptorIdCanonical";
+    private const string ProgramTypeDescriptorColumn = "ProgramTypeDescriptorId";
+
+    private static readonly string _guard = PgsqlCompositeTargetCarrier
+        .Instance
+        .CapturedTargetPresentPredicate;
+
+    private ResourceReadPlan _plan = null!;
+    private string _pageRelation = null!;
+
+    [OneTimeSetUp]
+    public void OneTimeSetUp()
+    {
+        _plan = new ReadPlanCompiler(SqlDialect.Pgsql).Compile(CreateModel());
+        _pageRelation = Render(_plan.KeysetTable.Table);
+    }
+
+    [Test]
+    public void It_compiles_descriptor_sources_whose_model_ordinals_name_stamp_columns()
+    {
+        var descriptorPlan = _plan.DescriptorProjectionPlansInOrder.Should().ContainSingle().Subject;
+        var hydrationColumns = _plan
+            .TablePlansInDependencyOrder.Should()
+            .ContainSingle()
+            .Subject.TableModel.Columns;
+        var modelColumns = _plan.Model.Root.Columns;
+
+        descriptorPlan
+            .SourcesInOrder.Select(source =>
+                hydrationColumns[source.DescriptorIdColumnOrdinal].ColumnName.Value
+            )
+            .Should()
+            .Equal(SecondaryDescriptorColumn, PrimaryDescriptorColumn, ProgramTypeDescriptorColumn);
+        descriptorPlan
+            .SourcesInOrder.Select(source => modelColumns[source.DescriptorIdColumnOrdinal].Kind)
+            .Should()
+            .BeSubsetOf([
+                ColumnKind.MirroredContentVersion,
+                ColumnKind.AuthoritativeContentLastModifiedAt,
+                ColumnKind.AuthoritativeContentCreatedAt,
+            ]);
+        descriptorPlan
+            .SourcesInOrder.Take(2)
+            .Select(source => hydrationColumns[source.DescriptorIdColumnOrdinal].Storage)
+            .Should()
+            .AllSatisfy(storage =>
+                storage
+                    .Should()
+                    .BeOfType<ColumnStorage.UnifiedAlias>()
+                    .Which.CanonicalColumn.Value.Should()
+                    .Be(CanonicalDescriptorColumn)
+            );
+        CountOf(descriptorPlan.SelectByKeysetSql, _pageRelation)
+            .Should()
+            .Be(2, "the two unified sources share one branch beside the stored source's branch");
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public void It_builds_the_batch_and_replaces_every_keyset_relation(bool guarded)
+    {
+        var batch = Build(guarded);
+        var singleRelation = Render(
+            new SqlRelationRef.PgsqlSingleDocumentKeyset("DocumentId", guarded ? _guard : null)
+        );
+        var descriptorReader = _plan.DescriptorProjectionPlansInOrder.Single().SelectByKeysetSql;
+
+        batch
+            .Should()
+            .Contain(
+                descriptorReader.Replace(_pageRelation, singleRelation, StringComparison.Ordinal).TrimEnd()
+            );
+        CountOf(batch, singleRelation)
+            .Should()
+            .Be(1 + Readers().Sum(reader => CountOf(reader, _pageRelation)));
+        batch.Should().NotContain(_pageRelation);
+        batch.Should().NotContain("page_document_ids");
+        batch.Should().NotContain("dms.page_keyset");
+    }
+
+    [Test]
+    public void It_scopes_every_reader_of_the_rewritten_guarded_batch_to_the_captured_target()
+    {
+        var carrier = PgsqlCompositeTargetCarrier.Instance;
+        var rewritten = RelationalCompositeStatementRewriter.Rewrite(
+            new RelationalCommand(Build(guarded: true)),
+            new RelationalCompositeCommandBuilder(
+                IRelationalCompositeCommandDialect.Create(SqlDialect.Pgsql)
+            ).Allocator,
+            0,
+            RelationalCompositeStoredAuthorization.BuildCarrierSubstitutions(
+                carrier,
+                "DocumentId",
+                carrier.CapturedTargetIdExpression
+            )
+        );
+        var targetRelation =
+            $"(SELECT CAST({carrier.CapturedTargetIdExpression} AS bigint) AS \"DocumentId\", "
+            + $"CAST(NULL AS int) AS \"Ordinal\" WHERE {carrier.CapturedTargetPresentPredicate})";
+        var descriptorStatement = rewritten
+            .Sql.Split(";\n", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Should()
+            .ContainSingle(statement => statement.Contains("\"dms\".\"Descriptor\""))
+            .Subject;
+
+        rewritten.Parameters.Should().BeEmpty();
+        rewritten.Sql.Should().NotContain("@");
+        CountOf(rewritten.Sql, targetRelation)
+            .Should()
+            .Be(1 + Readers().Sum(reader => CountOf(reader, _pageRelation)));
+        CountOf(descriptorStatement, targetRelation).Should().Be(2);
+    }
+
+    private string Build(bool guarded)
+    {
+        var options = new HydrationExecutionOptions(
+            IncludeDescriptorProjection: true,
+            IncludeDocumentReferenceLookup: true,
+            UseSingleDocumentFastPath: false
+        );
+
+        return guarded
+            ? HydrationBatchBuilder.BuildGuardedSingleDocumentBatch(_plan, SqlDialect.Pgsql, options, _guard)
+            : HydrationBatchBuilder.Build(_plan, new PageKeysetSpec.Single(42L), SqlDialect.Pgsql, options);
+    }
+
+    private string[] Readers() =>
+        [
+            .. _plan.TablePlansInDependencyOrder.Select(static tablePlan => tablePlan.SelectByKeysetSql),
+            .. _plan.DescriptorProjectionPlansInOrder.Select(static descriptorPlan =>
+                descriptorPlan.SelectByKeysetSql
+            ),
+        ];
+
+    private static int CountOf(string text, string value) =>
+        (text.Length - text.Replace(value, string.Empty, StringComparison.Ordinal).Length) / value.Length;
+
+    private static string Render(SqlRelationRef relation) =>
+        new SqlWriter(SqlDialectFactory.Create(SqlDialect.Pgsql)).AppendRelation(relation).ToString();
+
+    /// <summary>
+    /// The key-unified root with its two unified descriptor members and one stored descriptor column, and
+    /// the three backend stamp columns inserted ahead of the descriptor members.
+    /// </summary>
+    private static RelationalResourceModel CreateModel()
+    {
+        var model = CreateRootOnlyModelWithReferenceSitePresence();
+        var schoolYearTypeDescriptor = new QualifiedResourceName("Ed-Fi", "SchoolYearTypeDescriptor");
+        var programTypeDescriptor = new QualifiedResourceName("Ed-Fi", "ProgramTypeDescriptor");
+        var programTypePath = CreatePath(
+            "$.programTypeDescriptor",
+            new JsonPathSegment.Property("programTypeDescriptor")
+        );
+        var columns = model.Root.Columns;
+
+        var rootTable = model.Root with
+        {
+            Columns =
+            [
+                .. columns.TakeWhile(IsBeforeDescriptorMembers),
+                StampColumn("ContentVersion", ColumnKind.MirroredContentVersion, ScalarKind.Int64),
+                StampColumn(
+                    "ContentLastModifiedAt",
+                    ColumnKind.AuthoritativeContentLastModifiedAt,
+                    ScalarKind.DateTime
+                ),
+                StampColumn(
+                    "ContentCreatedAt",
+                    ColumnKind.AuthoritativeContentCreatedAt,
+                    ScalarKind.DateTime
+                ),
+                .. columns.SkipWhile(IsBeforeDescriptorMembers),
+                new DbColumnModel(
+                    ColumnName: new DbColumnName(ProgramTypeDescriptorColumn),
+                    Kind: ColumnKind.DescriptorFk,
+                    ScalarType: new RelationalScalarType(ScalarKind.Int32),
+                    IsNullable: true,
+                    SourceJsonPath: programTypePath,
+                    TargetResource: programTypeDescriptor
+                ),
+            ],
+        };
+
+        return model with
+        {
+            Root = rootTable,
+            TablesInDependencyOrder = [rootTable],
+            DescriptorEdgeSources =
+            [
+                new DescriptorEdgeSource(
+                    IsIdentityComponent: false,
+                    DescriptorValuePath: CreatePath(
+                        "$.localSchoolYearTypeDescriptor",
+                        new JsonPathSegment.Property("localSchoolYearTypeDescriptor")
+                    ),
+                    Table: rootTable.Table,
+                    FkColumn: new DbColumnName(SecondaryDescriptorColumn),
+                    DescriptorResource: schoolYearTypeDescriptor
+                ),
+                new DescriptorEdgeSource(
+                    IsIdentityComponent: false,
+                    DescriptorValuePath: CreatePath(
+                        "$.schoolYearTypeDescriptor",
+                        new JsonPathSegment.Property("schoolYearTypeDescriptor")
+                    ),
+                    Table: rootTable.Table,
+                    FkColumn: new DbColumnName(PrimaryDescriptorColumn),
+                    DescriptorResource: schoolYearTypeDescriptor
+                ),
+                new DescriptorEdgeSource(
+                    IsIdentityComponent: false,
+                    DescriptorValuePath: programTypePath,
+                    Table: rootTable.Table,
+                    FkColumn: new DbColumnName(ProgramTypeDescriptorColumn),
+                    DescriptorResource: programTypeDescriptor
+                ),
+            ],
+        };
+    }
+
+    private static bool IsBeforeDescriptorMembers(DbColumnModel column) =>
+        column.ColumnName.Value != PrimaryDescriptorColumn;
+
+    private static DbColumnModel StampColumn(string name, ColumnKind kind, ScalarKind scalarKind) =>
+        new(
+            ColumnName: new DbColumnName(name),
+            Kind: kind,
+            ScalarType: new RelationalScalarType(scalarKind),
+            IsNullable: false,
+            SourceJsonPath: null,
+            TargetResource: null
+        )
+        {
+            IsWritable = false,
+        };
+}

@@ -493,7 +493,7 @@ public static class HydrationBatchBuilder
                     ? descriptorPlan.SelectByKeysetSql
                     : singleDocumentSubstitution.Apply(
                         descriptorPlan.SelectByKeysetSql,
-                        CountPgsqlDescriptorProjectionBranches(plan.Model, planDescription, descriptorPlan),
+                        CountPgsqlDescriptorProjectionBranches(plan, planDescription, descriptorPlan),
                         planDescription
                     );
                 writer.AppendLine(PlanSqlStatementText.AsTerminatedStatement(selectSql));
@@ -548,8 +548,13 @@ public static class HydrationBatchBuilder
     /// column rather than one per source table, and a unified-alias FK column shares its canonical
     /// column's branch.
     /// </summary>
+    /// <remarks>
+    /// A source's descriptor id ordinal indexes the hydration projection, which excludes the backend stamp
+    /// columns, so it resolves against the hydration table plan's table model. The plan's
+    /// <see cref="ResourceReadPlan.Model"/> keeps those columns and would shift the ordinal.
+    /// </remarks>
     private static int CountPgsqlDescriptorProjectionBranches(
-        RelationalResourceModel model,
+        ResourceReadPlan plan,
         string planDescription,
         DescriptorProjectionPlan descriptorPlan
     )
@@ -559,10 +564,12 @@ public static class HydrationBatchBuilder
         foreach (var source in descriptorPlan.SourcesInOrder)
         {
             var tableModel =
-                model.TablesInDependencyOrder.FirstOrDefault(table => table.Table == source.Table)
+                plan.TablePlansInDependencyOrder.FirstOrDefault(tablePlan =>
+                    tablePlan.TableModel.Table == source.Table
+                )?.TableModel
                 ?? throw new InvalidOperationException(
                     $"PostgreSQL single-document hydration could not find {planDescription} source table "
-                        + $"'{source.Table}' in the resource model."
+                        + $"'{source.Table}' among the hydration table plans."
                 );
 
             if (
