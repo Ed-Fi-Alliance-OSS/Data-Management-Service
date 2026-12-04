@@ -77,6 +77,55 @@ public class Given_SeparateTableDecider_for_visible_present_stored_matched_retur
 }
 
 [TestFixture]
+public class Given_SeparateTableDecider_for_visible_present_stored_absent_with_row_creatable_true_returns_Update
+{
+    private ProfileSeparateTableMergeOutcome _outcome;
+
+    [SetUp]
+    public void Setup()
+    {
+        // The stored document omits an extension row that holds no data, but the row still
+        // holds its key, so a creatable request reuses it rather than inserting the key again.
+        var request = RequestVisiblePresentScope("$._ext.sample", creatable: true);
+        var stored = StoredVisibleAbsentScope("$._ext.sample");
+        _outcome = new ProfileSeparateTableMergeDecider().Decide(
+            scopeJsonScope: "$._ext.sample",
+            requestScopeState: request,
+            storedScopeState: stored,
+            storedRowExists: true
+        );
+    }
+
+    [Test]
+    public void It_returns_Update() => _outcome.Should().Be(ProfileSeparateTableMergeOutcome.Update);
+}
+
+[TestFixture]
+public class Given_SeparateTableDecider_for_visible_present_stored_absent_with_row_creatable_false_returns_RejectCreateDenied
+{
+    private ProfileSeparateTableMergeOutcome _outcome;
+
+    [SetUp]
+    public void Setup()
+    {
+        // The request creates the scope as far as the profile can see, so reusing the stored
+        // row still requires the scope to be creatable.
+        var request = RequestVisiblePresentScope("$._ext.sample", creatable: false);
+        var stored = StoredVisibleAbsentScope("$._ext.sample");
+        _outcome = new ProfileSeparateTableMergeDecider().Decide(
+            scopeJsonScope: "$._ext.sample",
+            requestScopeState: request,
+            storedScopeState: stored,
+            storedRowExists: true
+        );
+    }
+
+    [Test]
+    public void It_returns_RejectCreateDenied() =>
+        _outcome.Should().Be(ProfileSeparateTableMergeOutcome.RejectCreateDenied);
+}
+
+[TestFixture]
 public class Given_SeparateTableDecider_for_visible_absent_stored_matched_returns_Delete
 {
     private ProfileSeparateTableMergeOutcome _outcome;

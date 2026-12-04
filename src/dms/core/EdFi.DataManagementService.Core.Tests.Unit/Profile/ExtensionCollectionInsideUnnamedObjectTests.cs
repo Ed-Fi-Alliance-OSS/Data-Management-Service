@@ -151,23 +151,30 @@ public abstract class ExtensionCollectionInsideUnnamedObjectTests
         }
         """;
 
+    private SqlDialect _dialect;
     private ResourceWritePlan _plan = null!;
+    private ResourceReadPlan _readPlan = null!;
+    private ContentTypeDefinition _writeContentType = null!;
+    private IReadOnlyDictionary<string, IReadOnlyList<string>> _requiredMembersByScope = null!;
     private RelationalWriteCurrentState _storedState = null!;
 
     protected IReadOnlyList<CompiledScopeDescriptor> Catalog { get; private set; } = null!;
     protected ProfileAppliedWriteContext Context { get; private set; } = null!;
     protected JsonNode StoredDocument { get; private set; } = null!;
 
-    protected async Task ShapeThrough(ContentTypeDefinition writeContentType, string? storedBoxLabel = "Box")
+    protected async Task ShapeThrough(
+        ContentTypeDefinition writeContentType,
+        string? storedBoxLabel = "Box",
+        string requestBody = RequestBody
+    )
     {
         var compiler = ExtensionCollectionInsideUnnamedObjectFixture.Schema.CreateRuntimeCompiler();
         MappingSet mappingSet = await compiler.CompileAsync(compiler.GetCurrentKey(), CancellationToken.None);
+        _dialect = mappingSet.Key.Dialect;
         _plan = mappingSet.GetWritePlanOrThrow(ExtensionCollectionInsideUnnamedObjectFixture.Widget);
-        ResourceReadPlan readPlan = mappingSet.GetReadPlanOrThrow(
-            ExtensionCollectionInsideUnnamedObjectFixture.Widget
-        );
-        _storedState = StoredState(readPlan, storedBoxLabel);
-        StoredDocument = MaterializeStoredDocument(readPlan);
+        _readPlan = mappingSet.GetReadPlanOrThrow(ExtensionCollectionInsideUnnamedObjectFixture.Widget);
+        _writeContentType = writeContentType;
+        _storedState = StoredState(_readPlan, storedBoxLabel);
         JsonNode insertSchema = ExtensionCollectionInsideUnnamedObjectFixture
             .Schema.CreateEffectiveApiSchemaProvider()
             .Documents.GetCoreProjectSchema()
@@ -184,20 +191,82 @@ public abstract class ExtensionCollectionInsideUnnamedObjectTests
                 _identityJsonPaths
             )
         );
-        IReadOnlyDictionary<string, IReadOnlyList<string>> requiredMembersByScope =
-            EffectiveSchemaRequiredMembersBuilder.Build(insertSchema, Catalog);
+        _requiredMembersByScope = EffectiveSchemaRequiredMembersBuilder.Build(insertSchema, Catalog);
+        Shape(requestBody);
+    }
 
+    /// <summary>
+    /// Stores the rows <paramref name="previousPut"/> leaves, as the write persists them and the
+    /// next PUT hydrates them, then shapes <paramref name="requestBody"/> against them. A table the
+    /// merge leaves out keeps its stored rows.
+    /// </summary>
+    private protected void ShapeNextPut(RelationalWriteMergeResult previousPut, string requestBody)
+    {
+        _storedState = _storedState with
+        {
+            TableRowsInDependencyOrder =
+            [
+                .. _storedState.TableRowsInDependencyOrder.Select(stored => RowsAfter(stored, previousPut)),
+            ],
+        };
+        Shape(requestBody);
+    }
+
+    /// <summary>
+    /// The rows of <paramref name="stored"/>'s table after <paramref name="merge"/>, laid out in the
+    /// table's column order as hydration returns them: the merged rows when the merge includes the
+    /// table, with null in each column the write plan does not bind, or else the stored rows.
+    /// </summary>
+    private static HydratedTableRows RowsAfter(HydratedTableRows stored, RelationalWriteMergeResult merge)
+    {
+        RelationalWriteMergedTableState? merged = merge.TablesInDependencyOrder.SingleOrDefault(table =>
+            table.TableWritePlan.TableModel.JsonScope.Canonical == stored.TableModel.JsonScope.Canonical
+        );
+        if (merged is null)
+        {
+            return stored;
+        }
+
+        object?[] HydratedRow(RelationalWriteMergedTableRow row)
+        {
+            Dictionary<string, object?> valueByColumn = [];
+            for (var binding = 0; binding < row.Values.Length; binding++)
+            {
+                var literal = (FlattenedWriteValue.Literal)row.Values[binding];
+                valueByColumn[merged.TableWritePlan.ColumnBindings[binding].Column.ColumnName.Value] =
+                    literal.Value;
+            }
+
+            return
+            [
+                .. stored.TableModel.Columns.Select(column =>
+                    valueByColumn.GetValueOrDefault(column.ColumnName.Value)
+                ),
+            ];
+        }
+
+        return new HydratedTableRows(stored.TableModel, [.. merged.MergedRows.Select(HydratedRow)]);
+    }
+
+    /// <summary>
+    /// Materializes the stored document from <see cref="_storedState"/>, then shapes
+    /// <paramref name="requestBody"/> and projects the stored document the way the profile write
+    /// middleware and its stored-state projection do.
+    /// </summary>
+    private void Shape(string requestBody)
+    {
+        StoredDocument = MaterializeStoredDocument(_readPlan);
         ProfileAppliedWriteRequest request = ExecutePipeline(
-            writeContentType,
-            JsonNode.Parse(RequestBody)!,
+            _writeContentType,
+            JsonNode.Parse(requestBody)!,
             storedDocument: null,
-            requiredMembersByScope
+            _requiredMembersByScope
         ).Request!;
         Context = ExecutePipeline(
-            writeContentType,
+            _writeContentType,
             request.WritableRequestBody,
             StoredDocument.DeepClone(),
-            requiredMembersByScope
+            _requiredMembersByScope
         ).Context!;
         ProfileWriteContractValidator
             .ValidateWriteContext(Context, Catalog, ProfileName, ResourceName, "PUT", "write")
@@ -226,6 +295,32 @@ public abstract class ExtensionCollectionInsideUnnamedObjectTests
     /// and its stored rows stay as they are.
     /// </summary>
     protected (long CollectionItemId, string RowCode, string? Note)[]? MergedRows()
+    {
+        RelationalWriteMergedTableState? rowsTable = Merge()
+            .TablesInDependencyOrder.SingleOrDefault(table =>
+                table.TableWritePlan.TableModel.JsonScope.Canonical == RowsScope
+            );
+        if (rowsTable is null)
+        {
+            return null;
+        }
+
+        return
+        [
+            .. rowsTable.MergedRows.Select(row =>
+                (
+                    (long)LiteralOf(rowsTable.TableWritePlan, row, "CollectionItemId")!,
+                    (string)LiteralOf(rowsTable.TableWritePlan, row, "RowCode")!,
+                    (string?)LiteralOf(rowsTable.TableWritePlan, row, "Note")
+                )
+            ),
+        ];
+    }
+
+    /// <summary>
+    /// Flattens the shaped request and merges it with the stored rows.
+    /// </summary>
+    private protected RelationalWriteMergeResult Merge()
     {
         ResolvedReferenceSet resolvedReferences = ResolvedReferenceSets.Create();
         FlattenedWriteSet flattened = new RelationalWriteFlattener().Flatten(
@@ -262,26 +357,24 @@ public abstract class ExtensionCollectionInsideUnnamedObjectTests
 
         outcome.IsRejection.Should().BeFalse();
         outcome.MergeResult.Should().NotBeNull();
-        RelationalWriteMergedTableState? rowsTable =
-            outcome.MergeResult!.TablesInDependencyOrder.SingleOrDefault(table =>
-                table.TableWritePlan.TableModel.JsonScope.Canonical == RowsScope
-            );
-        if (rowsTable is null)
-        {
-            return null;
-        }
-
-        return
-        [
-            .. rowsTable.MergedRows.Select(row =>
-                (
-                    (long)LiteralOf(rowsTable.TableWritePlan, row, "CollectionItemId")!,
-                    (string)LiteralOf(rowsTable.TableWritePlan, row, "RowCode")!,
-                    (string?)LiteralOf(rowsTable.TableWritePlan, row, "Note")
-                )
-            ),
-        ];
+        return outcome.MergeResult!;
     }
+
+    /// <summary>
+    /// The statements the write owes for <paramref name="merge"/>, in order, each as its kind, such
+    /// as <c>insert-scope</c> or <c>delete-collection</c>, and the scope of its table.
+    /// </summary>
+    private protected (string Kind, string JsonScope)[] Statements(RelationalWriteMergeResult merge) =>
+        [
+            .. RelationalWriteDmlStatementPlanner
+                .Plan(_dialect, merge, RelationalWriteCollectionItemIdBindings.Create(_dialect, merge))
+                .StatementsInOrder.Select(statement =>
+                    (
+                        statement.Label[..statement.Label.IndexOf(':')],
+                        statement.TableWritePlan.TableModel.JsonScope.Canonical
+                    )
+                ),
+        ];
 
     private static object? LiteralOf(
         TableWritePlan tablePlan,
@@ -356,7 +449,7 @@ public abstract class ExtensionCollectionInsideUnnamedObjectTests
                     "$",
                     ("DocumentId", DocumentId),
                     ("BoxLabel", boxLabel),
-                    ("WidgetId", 1L)
+                    ("WidgetId", 1)
                 ),
                 StoredTableRow(readPlan, "$.box._ext.sample", ("DocumentId", DocumentId)),
                 StoredTableRow(
@@ -499,6 +592,111 @@ public abstract class ExtensionCollectionInsideUnnamedObjectTests
         public void It_updates_the_matched_row_with_the_submitted_note()
         {
             MergedRows().Should().Equal((StoredRowItemId, "R1", "Changed"));
+        }
+    }
+
+    /// <summary>
+    /// Two IncludeAll PUTs. The first sends the collection empty, which deletes R1 and keeps the
+    /// extension row, now without data. The stored document then omits the extension, so the
+    /// stored side reports it absent, though its row still holds the Widget's key. The second PUT
+    /// adds R2 and reuses that row rather than inserting the key again.
+    /// </summary>
+    [TestFixture]
+    public class Given_A_Put_That_Empties_The_Collection_Then_A_Put_That_Adds_A_Row
+        : ExtensionCollectionInsideUnnamedObjectTests
+    {
+        private const string ExtensionScope = "$.box._ext.sample";
+
+        private RelationalWriteMergeResult _emptyingPut = null!;
+        private RelationalWriteMergeResult _addingPut = null!;
+
+        [SetUp]
+        public async Task Setup()
+        {
+            await ShapeThrough(
+                new ContentTypeDefinition(MemberSelection.IncludeAll, [], [], [], []),
+                requestBody: """
+                {
+                  "widgetId": 1,
+                  "box": { "label": "Box", "_ext": { "sample": { "detail": { "rows": [] } } } }
+                }
+                """
+            );
+            _emptyingPut = Merge();
+            ShapeNextPut(
+                _emptyingPut,
+                """
+                {
+                  "widgetId": 1,
+                  "box": { "label": "Box", "_ext": { "sample": { "detail": { "rows": [{ "rowCode": "R2", "note": "Added" }] } } } }
+                }
+                """
+            );
+            _addingPut = Merge();
+        }
+
+        [Test]
+        public void It_deletes_the_row_and_keeps_the_extension_row_on_the_first_put()
+        {
+            Statements(_emptyingPut).Should().Equal(("delete-collection", RowsScope));
+            ExtensionDocumentIds(_emptyingPut, table => table.CurrentRows).Should().Equal(DocumentId);
+            ExtensionDocumentIds(_emptyingPut, table => table.MergedRows).Should().Equal(DocumentId);
+        }
+
+        [Test]
+        public void It_materializes_the_stored_document_without_the_extension_and_reports_it_absent()
+        {
+            JsonNode
+                .DeepEquals(
+                    StoredDocument,
+                    JsonNode.Parse("""{ "widgetId": 1, "box": { "label": "Box" } }""")
+                )
+                .Should()
+                .BeTrue(StoredDocument.ToJsonString());
+            Context
+                .StoredScopeStates.Single(state => state.Address.JsonScope == ExtensionScope)
+                .Visibility.Should()
+                .Be(ProfileVisibilityKind.VisibleAbsent);
+        }
+
+        [Test]
+        public void It_reuses_the_stored_extension_row_and_inserts_the_added_row_on_the_second_put()
+        {
+            Statements(_addingPut).Should().Equal(("insert-collection", RowsScope));
+            ExtensionDocumentIds(_addingPut, table => table.CurrentRows).Should().Equal(DocumentId);
+            ExtensionDocumentIds(_addingPut, table => table.MergedRows).Should().Equal(DocumentId);
+            RelationalWriteMergedTableState rowsTable = _addingPut.TablesInDependencyOrder.Single(table =>
+                table.TableWritePlan.TableModel.JsonScope.Canonical == RowsScope
+            );
+            rowsTable.CurrentRows.Should().BeEmpty();
+            rowsTable
+                .MergedRows.Select(row =>
+                    (
+                        LiteralOf(rowsTable.TableWritePlan, row, "RowCode"),
+                        LiteralOf(rowsTable.TableWritePlan, row, "Note")
+                    )
+                )
+                .Should()
+                .Equal(("R2", "Added"));
+        }
+
+        /// <summary>
+        /// The DocumentId of each of the extension table's <paramref name="rows"/>, current or
+        /// merged, in <paramref name="merge"/>.
+        /// </summary>
+        private static long[] ExtensionDocumentIds(
+            RelationalWriteMergeResult merge,
+            Func<RelationalWriteMergedTableState, IEnumerable<RelationalWriteMergedTableRow>> rows
+        )
+        {
+            RelationalWriteMergedTableState extensionTable = merge.TablesInDependencyOrder.Single(table =>
+                table.TableWritePlan.TableModel.JsonScope.Canonical == ExtensionScope
+            );
+            return
+            [
+                .. rows(extensionTable)
+                    .Select(row => (long)LiteralOf(extensionTable.TableWritePlan, row, "DocumentId")!),
+            ];
         }
     }
 
