@@ -28,7 +28,6 @@ public class ValidateDatabaseFingerprintMiddlewareMissingTableTests
     {
         var frontendRequest = new FrontendRequest(
             Path: "/ed-fi/students",
-            Body: null,
             Form: null,
             Headers: [],
             QueryParameters: [],

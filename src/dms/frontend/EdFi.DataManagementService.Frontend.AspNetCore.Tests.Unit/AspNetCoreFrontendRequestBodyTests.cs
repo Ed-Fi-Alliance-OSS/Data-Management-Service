@@ -79,7 +79,7 @@ public class Given_AspNetCoreFrontend_Request_Body
             async (FrontendRequest request, CancellationToken token) =>
             {
                 token.Should().Be(aborted.Token);
-                request.Body.Should().BeNull();
+                request.TokenIntrospectionBody.Should().BeNull();
                 request.BodyStream.Should().BeSameAs(context.Request.Body);
                 using var received = new MemoryStream();
                 await request.BodyStream!.CopyToAsync(received, token);
@@ -112,7 +112,7 @@ public class Given_AspNetCoreFrontend_Request_Body
         await AspNetCoreFrontend.GetTokenInfo(httpContext, apiService, AppSettings());
 
         capturedRequest.Should().NotBeNull();
-        capturedRequest!.Body.Should().BeNull();
+        capturedRequest!.TokenIntrospectionBody.Should().BeNull();
         capturedRequest.BodyStream.Should().BeNull();
         capturedRequest.Form.Should().Contain("token", "a+b");
     }
@@ -128,7 +128,7 @@ public class Given_AspNetCoreFrontend_Request_Body
         await AspNetCoreFrontend.GetTokenInfo(httpContext, apiService, AppSettings());
 
         capturedRequest.Should().NotBeNull();
-        capturedRequest!.Body.Should().Be(body);
+        capturedRequest!.TokenIntrospectionBody.Should().Be(body);
         capturedRequest.BodyStream.Should().BeNull();
         capturedRequest.Form.Should().BeNull();
     }

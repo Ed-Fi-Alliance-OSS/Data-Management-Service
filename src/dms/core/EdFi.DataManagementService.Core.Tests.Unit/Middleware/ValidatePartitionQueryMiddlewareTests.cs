@@ -60,7 +60,6 @@ public class ValidatePartitionQueryMiddlewareTests
     {
         FrontendRequest frontendRequest = new(
             Path: "/ed-fi/academicWeeks/partitions",
-            Body: null,
             Form: null,
             Headers: [],
             QueryParameters: queryParameters.ToDictionary(

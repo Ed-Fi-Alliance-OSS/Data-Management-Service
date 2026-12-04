@@ -61,9 +61,9 @@ public record FrontendRequest(
     /// </summary>
     Stream? BodyStream = null,
     /// <summary>
-    /// Raw JSON text for token introspection. Resource writes and Identity JSON operations use BodyStream.
+    /// Raw JSON text for /oauth/token_info. Form submissions use Form.
     /// </summary>
-    string? Body = null
+    string? TokenIntrospectionBody = null
 )
 {
     /// <summary>

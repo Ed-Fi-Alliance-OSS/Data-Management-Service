@@ -106,7 +106,6 @@ public abstract class ValidateEducationOrganizationProjectionTargetSchemaMiddlew
     {
         FrontendRequest frontendRequest = new(
             Path: "/management/education-organizations",
-            Body: null,
             Form: null,
             Headers: [],
             QueryParameters: [],

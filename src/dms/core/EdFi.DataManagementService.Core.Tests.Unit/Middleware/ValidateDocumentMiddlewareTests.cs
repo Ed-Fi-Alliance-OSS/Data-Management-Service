@@ -765,7 +765,6 @@ public class ValidateDocumentMiddlewareTests
             var getContext = Context(
                 new FrontendRequest(
                     "ed-fi/schools/7687",
-                    Body: null,
                     Form: null,
                     Headers: [],
                     QueryParameters: [],

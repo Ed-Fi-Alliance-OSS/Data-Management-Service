@@ -559,7 +559,6 @@ public static class AspNetCoreFrontend
         bool canonicalizePartitionNumber = IsPartitionsPath(dmsPath);
 
         return new(
-            Body: null,
             Form: null,
             Headers: ExtractHeadersFrom(httpRequest),
             Path: $"/{dmsPath}",
@@ -822,7 +821,7 @@ public static class AspNetCoreFrontend
         var request = FromRequest(httpContext.Request, string.Empty, appSettings) with
         {
             Form = isUrlEncodedForm ? await ExtractFormFrom(httpContext.Request) : null,
-            Body = isUrlEncodedForm ? null : await ExtractRawBodyFrom(httpContext.Request),
+            TokenIntrospectionBody = isUrlEncodedForm ? null : await ExtractRawBodyFrom(httpContext.Request),
         };
 
         return ToResult(
@@ -1077,7 +1076,6 @@ public static class AspNetCoreFrontend
     )
     {
         return new(
-            Body: null,
             Form: null,
             Headers: ExtractHeadersFrom(httpRequest),
             Path: path,

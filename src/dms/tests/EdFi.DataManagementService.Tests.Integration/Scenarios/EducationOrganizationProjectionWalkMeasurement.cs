@@ -452,7 +452,6 @@ internal static class EducationOrganizationProjectionWalkMeasurement
             var requestInfo = new RequestInfo(
                 new FrontendRequest(
                     Path: "/management/education-organizations",
-                    Body: null,
                     Form: null,
                     Headers: [],
                     QueryParameters: query,

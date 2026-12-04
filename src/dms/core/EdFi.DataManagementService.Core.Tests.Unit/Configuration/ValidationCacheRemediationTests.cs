@@ -72,7 +72,6 @@ public class ValidationCacheRemediationTests
 
         FrontendRequest frontendRequest = new(
             Path: "/ed-fi/students",
-            Body: null,
             Form: null,
             Headers: [],
             QueryParameters: [],

@@ -52,7 +52,6 @@ internal static class BodyValidationScenario
     public static FrontendRequest CreateRequest(HttpClient client, string path) =>
         new(
             Path: path,
-            Body: null,
             Form: null,
             Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             {
