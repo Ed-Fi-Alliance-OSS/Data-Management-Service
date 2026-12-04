@@ -24,6 +24,11 @@ BeforeAll {
     Copy-Item -LiteralPath (Join-Path $script:sourceRoot 'eng/Invoke-PowerShellReviewEvidence.ps1') -Destination (New-Item -ItemType Directory -Path (Join-Path $script:repo 'eng') -Force)
     Copy-Item -LiteralPath (Join-Path $script:sourceRoot 'eng/RequiredResources.psd1') -Destination (Join-Path $script:repo 'eng')
     $script:entry = Join-Path $script:repo 'eng/Invoke-PowerShellReviewEvidence.ps1'
+    # The pin comes from the copied fixture, so a pin change needs no test change; the mismatch
+    # version is derived from it and always differs.
+    $script:pinnedVersion = [string](Import-PowerShellDataFile -LiteralPath (Join-Path $script:repo 'eng/RequiredResources.psd1')).PSScriptAnalyzer.version
+    $pinned = [version]$script:pinnedVersion
+    $script:mismatchedVersion = [string][version]::new($pinned.Major + 1, 0, 0)
 
     Write-RepoFile 'caller.ps1' @'
 param(
@@ -100,6 +105,19 @@ Describe 'Invoke-PowerShellReviewEvidence parser evidence' {
         $result.Lines | Should -Contain 'broken.ps1:1:21: MissingEndCurlyBrace'
         $result.Text | Should -Not -Match 'literal-broken'
     }
+
+    It 'counts a callee once in the parser summary, given <Name>' -ForEach @(
+        @{ Name = 'only through -CalleeFile'; Arguments = @('-Variable', 'x', '-CalleeFile', 'broken.ps1', 'caller.ps1'); Suffix = ' (callee)' }
+        @{ Name = 'also as an affected file'; Arguments = @('-Variable', 'x', '-CalleeFile', 'broken.ps1', 'caller.ps1', 'broken.ps1'); Suffix = '' }
+    ) {
+        $result = Invoke-Evidence $Arguments
+
+        $result.ExitCode | Should -Be 0
+        $result.Lines | Should -Contain 'parser: ran (2 files, 2 errors)'
+        $result.Lines | Should -Contain "broken.ps1:3:13: MissingEndCurlyBrace$Suffix"
+        $result.Lines | Should -Contain "broken.ps1:1:21: MissingEndCurlyBrace$Suffix"
+        @($result.Lines | Where-Object { $_ -match '^broken\.ps1:\d+:\d+: ' }).Count | Should -Be 2
+    }
 }
 
 Describe 'Invoke-PowerShellReviewEvidence AST evidence' {
@@ -175,6 +193,18 @@ Describe 'Invoke-PowerShellReviewEvidence file selection' {
         Test-Path -LiteralPath (Join-Path $script:repo 'executed-module.txt') | Should -BeFalse
     }
 
+    It 'accepts an absolute path whose drive letter differs only in case' -Skip:(-not $IsWindows) {
+        $path = Join-Path $script:repo 'caller.ps1'
+        $drive = $path.Substring(0, 1)
+        $swapped = if ($drive -ceq $drive.ToUpperInvariant()) { $drive.ToLowerInvariant() } else { $drive.ToUpperInvariant() }
+
+        $result = Invoke-Evidence @('-Variable', 'x', ($swapped + $path.Substring(1)))
+
+        $result.ExitCode | Should -Be 0
+        $result.Lines[0] | Should -Be 'EVIDENCE COMPLETE'
+        $result.Lines | Should -Contain 'parser: ran (1 files, 0 errors)'
+    }
+
     It 'rejects <Name> before any check runs' -ForEach @(
         @{ Name = 'an absolute path outside the repository'; Arguments = @('-Variable', 'x', 'caller.ps1', '<outside>'); Reason = 'is outside the repository' }
         @{ Name = 'a relative path that leaves the repository'; Arguments = @('-Variable', 'x', 'caller.ps1', '../outside/x.ps1'); Reason = 'is outside the repository' }
@@ -203,7 +233,7 @@ Describe 'Invoke-PowerShellReviewEvidence analyzer evidence' {
 
         $result.ExitCode | Should -Be 0
         $result.Lines | Should -Contain 'aliased.ps1:1:1 Warning PSAvoidUsingCmdletAliases'
-        $result.Lines | Should -Contain 'analyzer: ran (PSScriptAnalyzer 1.25.0 asserted, 1 findings)'
+        $result.Lines | Should -Contain "analyzer: ran (PSScriptAnalyzer $script:pinnedVersion asserted, 1 findings)"
         $result.Text | Should -Not -Match 'is an alias|literal-alias'
     }
 
@@ -213,14 +243,17 @@ Describe 'Invoke-PowerShellReviewEvidence analyzer evidence' {
 
         It 'reports a loaded-version mismatch after a successful import and runs no analysis' {
             Mock Import-Module {} -ParameterFilter { $Name -eq 'PSScriptAnalyzer' }
-            Mock Get-Module { [pscustomobject]@{ Name = 'PSScriptAnalyzer'; Version = [version]'1.24.0' } } -ParameterFilter { $Name -eq 'PSScriptAnalyzer' }
+            # The body runs inside the entry point, where this file's script scope is not visible,
+            # so the version is written into it.
+            $loadedModule = [scriptblock]::Create("[pscustomobject]@{ Name = 'PSScriptAnalyzer'; Version = [version]'$script:mismatchedVersion' }")
+            Mock Get-Module $loadedModule -ParameterFilter { $Name -eq 'PSScriptAnalyzer' }
             Mock Invoke-ScriptAnalyzer {}
 
             $result = Invoke-EvidenceInProcess @{ Variable = 'x' } @('aliased.ps1')
 
             $result.ExitCode | Should -Be 3
             $result.Lines[0] | Should -Be 'EVIDENCE INCOMPLETE: analyzer'
-            $result.Lines | Should -Contain 'analyzer: failed (version mismatch: loaded 1.24.0, pinned 1.25.0)'
+            $result.Lines | Should -Contain "analyzer: failed (version mismatch: loaded $script:mismatchedVersion, pinned $script:pinnedVersion)"
             $result.Text | Should -Not -Match 'PSAvoidUsingCmdletAliases'
             Should -Invoke Invoke-ScriptAnalyzer -Times 0 -Exactly
         }
@@ -295,7 +328,8 @@ Describe 'Invoke-PowerShellReviewEvidence status contract and command binding' {
         $result = Invoke-Evidence @('-Variable', 'params', '-Command', '*callee*', '-CalleeFile', 'callee.ps1', 'caller.ps1', 'dir with space/b.ps1')
 
         $result.ExitCode | Should -Be 0
-        $result.Lines | Should -Contain 'parser: ran (2 files, 0 errors)'
+        # Two affected files and the callee, which is parsed but not analyzed.
+        $result.Lines | Should -Contain 'parser: ran (3 files, 0 errors)'
         $result.Lines | Should -Contain 'ast: ran (trace: -Variable params, -Command *callee*, -CalleeFile callee.ps1)'
         $result.Lines | Should -Contain 'param dir with space/b.ps1:1: $Value = (none)'
     }

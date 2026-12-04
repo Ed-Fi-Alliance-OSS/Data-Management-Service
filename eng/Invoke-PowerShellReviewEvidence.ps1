@@ -9,8 +9,8 @@ Collects the parser, AST, and PSScriptAnalyzer evidence of a PowerShell configur
 
 .DESCRIPTION
 Runs the mechanical checks of .agents/reviews/powershell-configuration-flow.md section 2 on the
-given Git-tracked PowerShell files: the stock parser with its errors captured, the guide's AST
-queries for one trace, and the pinned PSScriptAnalyzer with the loaded version asserted. Output
+given Git-tracked PowerShell files: the stock parser with its errors captured, AST queries for
+one trace, and the pinned PSScriptAnalyzer with the loaded version asserted. Output
 carries IDs, locations, and symbolic source text only, under the guide's output rules; parser and
 analyzer messages are never printed. Reviewed files are parsed and analyzed, never run.
 
@@ -83,7 +83,14 @@ function Resolve-RepositoryFile {
     $prefix = $repositoryRoot + [System.IO.Path]::DirectorySeparatorChar
     # Exact case: on a case-sensitive file system a differently cased folder is a different folder,
     # so an absolute path whose root differs only in case is rejected rather than guessed.
-    if (-not $full.StartsWith($prefix, [System.StringComparison]::Ordinal)) {
+    $insideRepository = $full.StartsWith($prefix, [System.StringComparison]::Ordinal)
+    # A Windows drive letter is case-insensitive even where a folder is case-sensitive, so only the
+    # drive letter may differ in case; every folder after it still matches exactly.
+    if (-not $insideRepository -and $IsWindows -and $prefix.Length -gt 2 -and $prefix[1] -eq ':' -and $full.Length -gt 2) {
+        $insideRepository = [string]::Equals($full.Substring(0, 2), $prefix.Substring(0, 2), [System.StringComparison]::OrdinalIgnoreCase) -and
+            $full.Substring(2).StartsWith($prefix.Substring(2), [System.StringComparison]::Ordinal)
+    }
+    if (-not $insideRepository) {
         $result.Problem = "'$Value' is outside the repository"
         return $result
     }
@@ -188,25 +195,34 @@ foreach ($file in $kept) {
         $parseErrorCount++
     }
 }
+$parsedFileCount = $kept.Count
 $calleeParameters = @()
 if ($callee) {
-    $calleeTokens = $null
-    $calleeErrors = $null
-    $calleeAst = [System.Management.Automation.Language.Parser]::ParseFile($callee.Full, [ref]$calleeTokens, [ref]$calleeErrors)
-    if (-not $asts.Contains($callee.Relative)) {
+    # A callee that is also an affected file is parsed and counted once, above. A callee given only
+    # through -CalleeFile is parsed here and counted in the parser summary, but not analyzed.
+    if ($asts.Contains($callee.Relative)) {
+        $calleeAst = $asts[$callee.Relative]
+    }
+    else {
+        $calleeTokens = $null
+        $calleeErrors = $null
+        $calleeAst = [System.Management.Automation.Language.Parser]::ParseFile($callee.Full, [ref]$calleeTokens, [ref]$calleeErrors)
+        $parsedFileCount++
         foreach ($parseError in @($calleeErrors)) {
             $parserLines.Add(('{0}:{1}:{2}: {3} (callee)' -f $callee.Relative, $parseError.Extent.StartLineNumber, $parseError.Extent.StartColumnNumber, $parseError.ErrorId))
+            $parseErrorCount++
         }
     }
     if ($calleeAst.ParamBlock) {
         $calleeParameters = @($calleeAst.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath })
     }
 }
-$parserStatus = 'ran ({0} files, {1} errors)' -f $kept.Count, $parseErrorCount
+$parserStatus = 'ran ({0} files, {1} errors)' -f $parsedFileCount, $parseErrorCount
 
-# AST: the guide's queries and renderer. A value prints only when it is a variable reference or an
-# ENV:NAME sentinel; a key, member, or call-site parameter prints by name only when the callee
-# declares it; everything else, command targets included, prints as its node type and location.
+# AST: the queries and renderer under the guide's output rules. A value prints only when it is a
+# variable reference or an ENV:NAME sentinel; a key, member, or call-site parameter prints by name
+# only when the callee declares it; everything else, command targets included, prints as its node
+# type and location.
 $show = {
     param($e)
     if ($null -eq $e) { return '(none)' }

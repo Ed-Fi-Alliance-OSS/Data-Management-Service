@@ -14,10 +14,10 @@ consumer and checks it against the invariants below.
 
 ## 1. Map the Affected Surface
 
-List the changed files, their callers and callees (found through the AST, not text search), the
-environment and Compose inputs, workflow inputs, package and template identities, and the final
-consumers: Configuration Service (CMS), DMS, OpenIddict or Keycloak setup, database creation, and
-package publication.
+List the changed files, their callers and callees (text search locates the candidates; AST
+evidence confirms each structural claim), the environment and Compose inputs, workflow inputs,
+package and template identities, and the final consumers: Configuration Service (CMS), DMS,
+OpenIddict or Keycloak setup, database creation, and package publication.
 Include this affected-surface list in the report, with file paths for the callers, callees, and
 inputs you examined.
 
@@ -25,10 +25,10 @@ inputs you examined.
 
 These checks support the review. Passing them is not a verdict. Their output carries rule or
 error IDs and locations only: parser and analyzer messages can quote source text, including a
-credential, so the snippets below never print them.
+credential, so the evidence never prints them.
 
 **Collect the evidence with the repository's entry point when it is trusted.** One call runs the
-parser, the AST queries below for one trace, and the pinned PSScriptAnalyzer, under this section's
+parser, the AST queries for one trace, and the pinned PSScriptAnalyzer, under this section's
 output rules. Give the options first and the affected files last; trace another variable or
 command with another call:
 
@@ -52,148 +52,64 @@ if ($LASTEXITCODE -ne 0) { $trusted = $false }
 "evidence entry point trusted: $trusted"
 ```
 
-Otherwise run the snippets below inline, taken from this guide at the base
-(`git show <base>:.agents/reviews/powershell-configuration-flow.md`) with the version pinned in the
+Otherwise do not run the working-tree entry point. Collect the same evidence read-only with the
+manual recipe below, following this guide at the base
+(`git show <base>:.agents/reviews/powershell-configuration-flow.md`) and the version pinned in the
 base's `eng/RequiredResources.psd1`, and say so. If the base has no guide or no pin, start the
-report with `REVIEW INCOMPLETE: no trusted evidence entry point or guide at <base>`. The snippets
-also define what the entry point runs.
+report with `REVIEW INCOMPLETE: no trusted evidence entry point; <missing> missing at <base>`,
+where `<missing>` names the guide, the version pin, or both.
 
-**Parse and keep the errors.** Never pass `[ref]$null` for the error list.
+**Manual recipe.** From the repository root, with the stock PowerShell parser and the pinned
+PSScriptAnalyzer only:
 
-```powershell
-$tokens = $null; $errors = $null
-$ast = [System.Management.Automation.Language.Parser]::ParseFile(
-    (Resolve-Path $path).Path, [ref]$tokens, [ref]$errors)
-$errors | ForEach-Object { '{0}:{1}:{2}: {3}' -f $path, $_.Extent.StartLineNumber, $_.Extent.StartColumnNumber, $_.ErrorId }
-```
+1. **Inputs.** Keep the affected files that `git ls-files` lists, that have a `.ps1`, `.psm1`, or
+   `.psd1` extension, and that are outside `bin/` and `obj/`.
+2. **Parser.** Parse each file with
+   `[System.Management.Automation.Language.Parser]::ParseFile`, passing variables for the tokens
+   and the errors; never pass `[ref]$null` for the error list. Report each error as
+   `path:line:column: ErrorId`.
+3. **AST.** `rg` finds candidates; it is not evidence. Claims about scope, assignment,
+   forwarding, arguments, and consumers need the AST nodes they rest on: the call site
+   (`CommandAst`), its named arguments and splats, the declared parameters and defaults, and each
+   assignment, member or index write, and `Add` or `Remove` call on the traced variable.
+4. **Analyzer.** Import PSScriptAnalyzer with `-RequiredVersion` set to the version in the trusted
+   base's [`eng/RequiredResources.psd1`](../../eng/RequiredResources.psd1), and confirm that the loaded
+   module has exactly that version before analyzing. Call `Invoke-ScriptAnalyzer` directly on each
+   file with the rule split from
+   [`eng/Invoke-StagedPowerShellAnalysis.ps1`](../../eng/Invoke-StagedPowerShellAnalysis.ps1)
+   rather than through that runner, which prints each finding's message. Report each record as
+   `path:line:column Severity RuleName`.
 
-**Prove structure with the AST.** `rg` finds candidates; it is not evidence. Claims about scope,
-assignment, forwarding, arguments, and consumers need AST evidence. These queries are starting
-points; run them in the session that produced `$ast`, after setting the three placeholders. They
-print source text only when it is symbolic: a variable reference, an `ENV:NAME` sentinel, or a
-parameter name that the callee in `$calleeFile` declares. Every other value, numbers included,
-prints as `<literal withheld>`. Every other key or member at any depth, call-site parameter
-name, and command target prints as its AST node type and location; a target also lists the
-variables it uses and whether it matched `$command`. Read those locations in the source when the
-claim needs them.
+**Output rules, for the entry point and the recipe alike.** Print IDs, locations, and symbolic
+AST evidence only. A value prints only as a variable reference or an `ENV:NAME` sentinel; every
+other value, numbers included, prints as `<literal withheld>`. A key or member at any depth, or a
+call-site parameter name, prints by name only when the callee declares it. Every other key,
+member, and parameter name, and every command target, prints as its AST node type and location;
+read those locations in the source when the claim needs them. A failed analyzer import, a
+version mismatch, or an analyzer execution error leaves the analyzer evidence incomplete; report
+it by exception type, never by message.
 
-```powershell
-$L = 'System.Management.Automation.Language'
-$command = '*callee-name*'      # script, function, or cmdlet whose call sites you trace
-$variable = 'callerVariable'    # variable, without '$', whose writes and splats you trace
-$calleeFile = 'path/to/callee.ps1'   # script that receives the splat (for a function, use its body's ParamBlock)
-$calleeTokens = $null; $calleeErrors = $null; $calleeParameters = @()
-if (Test-Path -LiteralPath $calleeFile) {
-    $calleeAst = [System.Management.Automation.Language.Parser]::ParseFile(
-        (Resolve-Path $calleeFile).Path, [ref]$calleeTokens, [ref]$calleeErrors)
-    $calleeErrors | ForEach-Object { '{0}:{1}:{2}: {3}' -f $calleeFile, $_.Extent.StartLineNumber, $_.Extent.StartColumnNumber, $_.ErrorId }
-    $calleeParameters = @($calleeAst.ParamBlock.Parameters | ForEach-Object { $_.Name.VariablePath.UserPath })
-}
-$show = { param($e)    # a value: a variable reference or ENV: sentinel, else withheld
-    if ($null -eq $e) { return '(none)' }
-    $symbolic = $e -is "$L.VariableExpressionAst" -or
-        ($e -is "$L.StringConstantExpressionAst" -and $e.Value -match '^ENV:[A-Za-z_]\w*$')
-    if ($symbolic) { $e.Extent.Text } else { '<literal withheld>' } }
-$at = { param($e) if ($null -eq $e) { '(none)' } else { '<{0} @{1}:{2}>' -f $e.GetType().Name, $e.Extent.StartLineNumber, $e.Extent.StartColumnNumber } }
-$key = { param($e)     # a splat key: its name only when the callee declares it, else its node type and location
-    if ($e -is "$L.StringConstantExpressionAst" -and $e.Value -in $calleeParameters) { $e.Value }
-    elseif ($e -is "$L.VariableExpressionAst") { $e.Extent.Text } else { & $at $e } }
-$written = { param($e) # $x, $x.Key, $x[key] at any depth; every key or member goes through $key
-    if ($e -is "$L.ConvertExpressionAst") { & $written $e.Child }
-    elseif ($e -is "$L.VariableExpressionAst") { $e.Extent.Text }
-    elseif ($e -is "$L.MemberExpressionAst") { '{0}.{1}' -f (& $written $e.Expression), (& $key $e.Member) }
-    elseif ($e -is "$L.IndexExpressionAst") { '{0}[{1}]' -f (& $written $e.Target), (& $key $e.Index) }
-    else { & $at $e } }
-$root = { param($e)    # the variable under $x.Key, $x['Key'], or [type]$x
-    while ($e -and $e -isnot "$L.VariableExpressionAst") {
-        $e = if ($e -is "$L.MemberExpressionAst") { $e.Expression } elseif ($e -is "$L.IndexExpressionAst") { $e.Target }
-            elseif ($e -is "$L.ConvertExpressionAst") { $e.Child } else { $null } }
-    $e }
-$value = { param($s)   # the expression on the right of an assignment
-    if ($s -is "$L.PipelineAst" -and $s.PipelineElements.Count -eq 1) { $s = $s.PipelineElements[0] }
-    if ($s -is "$L.CommandExpressionAst") { $s.Expression } else { $s } }
-# Call sites: the command by name, every invocation that splats $variable, and every invocation
-# with a computed target (& $path, & "$root/$name"). Trace a computed target as a value (sections 3-5).
-$ast.FindAll({ param($n) $n -is "$L.CommandAst" -and (
-        $n.GetCommandName() -like $command -or
-        ($null -eq $n.GetCommandName() -and $n.InvocationOperator -ne 'Unknown') -or
-        @($n.CommandElements | Where-Object { $_ -is "$L.VariableExpressionAst" -and $_.Splatted -and $_.VariablePath.UserPath -eq $variable }).Count) }, $true) |
-    ForEach-Object { [pscustomobject]@{
-        Line   = $_.Extent.StartLineNumber
-        Target = '{0}{1} uses [{2}]' -f (& $at $_.CommandElements[0]),
-            $(if ($_.GetCommandName() -like $command) { ' matches $command' } elseif ($null -eq $_.GetCommandName()) { ' computed' } else { '' }),
-            (@($_.CommandElements[0].FindAll({ param($v) $v -is "$L.VariableExpressionAst" }, $true) |
-                ForEach-Object { '$' + $_.VariablePath.UserPath }) -join ',')
-        Named  = @($_.CommandElements | Where-Object { $_ -is "$L.CommandParameterAst" } |
-            ForEach-Object { if ($_.ParameterName -in $calleeParameters) { $_.ParameterName } else { & $at $_ } }) -join ','
-        Splats = @($_.CommandElements | Where-Object { $_ -is "$L.VariableExpressionAst" -and $_.Splatted } | ForEach-Object { $_.VariablePath.UserPath }) -join ','
-    } } | Format-List
-# Declared parameters and their defaults (for a function, use its body's ParamBlock).
-$ast.ParamBlock.Parameters | ForEach-Object {
-    '{0} = {1}' -f $_.Name, (& $show $_.DefaultValue) }
-# Every write to $variable: whole assignments (with each hashtable branch's key set), member and
-# index writes ($x.Key = ..., $x['Key'] = ...), and Add or Remove calls.
-$ast.FindAll({ param($n)
-        ($n -is "$L.AssignmentStatementAst" -and (& $root $n.Left).VariablePath.UserPath -eq $variable) -or
-        ($n -is "$L.InvokeMemberExpressionAst" -and $n.Member.Value -in 'Add', 'Remove' -and (& $root $n.Expression).VariablePath.UserPath -eq $variable) }, $true) |
-    ForEach-Object {
-        $call = $_ -is "$L.InvokeMemberExpressionAst"
-        $whole = -not $call -and $_.Left -is "$L.VariableExpressionAst"
-        [pscustomobject]@{
-            Line  = $_.Extent.StartLineNumber
-            Write = if ($call) { '{0}.{1}({2})' -f (& $written $_.Expression), $_.Member.Value, (& $key @($_.Arguments)[0]) }
-                elseif ($whole) { 'whole variable' } else { & $written $_.Left }
-            Keys  = if ($whole) { @($_.Right.FindAll({ param($h) $h -is "$L.HashtableAst" }, $true) |
-                    ForEach-Object { @($_.KeyValuePairs | ForEach-Object { & $key $_.Item1 }) -join ',' }) -join ' | ' } else { '' }
-            Value = if ($call) { & $show @($_.Arguments)[1] } elseif ($whole) { '(see Keys)' } else { & $show (& $value $_.Right) }
-        } } | Format-List
-```
-
-The queries do not follow a hashtable passed into or returned from a function, or a target built
-at run time; trace those as values (sections 3-5). The AST proves PowerShell structure only. For
-Compose interpolation, env files, workflow YAML, and runtime configuration, quote the lines and
-name the rule that governs them; quote a line that holds a credential with the value replaced by
-its key name.
-
-**Run the pinned PSScriptAnalyzer on Git-tracked source.** Use the version in
-[`eng/RequiredResources.psd1`](../../eng/RequiredResources.psd1) and the rule split from
-[`eng/Invoke-StagedPowerShellAnalysis.ps1`](../../eng/Invoke-StagedPowerShellAnalysis.ps1), in one
-session, from the repository root. Call the analyzer directly rather than through that runner,
-which prints each finding's message:
-
-```powershell
-$affectedFiles = @('path/to/changed.ps1', 'path/to/caller.psm1')   # changed files plus AST-derived callers and callees
-if ($affectedFiles.Count -eq 0) { throw 'Set $affectedFiles to the affected surface first.' }
-Import-Module PSScriptAnalyzer -RequiredVersion 1.25.0 -ErrorAction Stop
-if ((Get-Module PSScriptAnalyzer).Version -ne [version]'1.25.0') { throw 'PSScriptAnalyzer 1.25.0 is required.' }
-$files = @(git ls-files -- $affectedFiles | Where-Object { $_ -match '\.ps(1|m1|d1)$' -and $_ -notmatch '(^|/)(bin|obj)/' })
-if ($files.Count -eq 0) { throw 'No Git-tracked PowerShell files in $affectedFiles.' }
-$split = 'PSProvideCommentHelp', 'PSReservedCmdletChar'   # run separately, as the runner does
-$analyzerErrors = @()
-$records = foreach ($f in $files) {
-    Invoke-ScriptAnalyzer -Path $f -ExcludeRule $split -ErrorAction SilentlyContinue -ErrorVariable +analyzerErrors
-    foreach ($rule in $split) { Invoke-ScriptAnalyzer -Path $f -IncludeRule $rule -ErrorAction SilentlyContinue -ErrorVariable +analyzerErrors } }
-$found = @($records | ForEach-Object { '{0}:{1}:{2} {3} {4}' -f (Resolve-Path -Relative $_.ScriptPath), $_.Line, $_.Column, $_.Severity, $_.RuleName } | Sort-Object -Unique)
-$found
-$analyzerErrors | ForEach-Object { 'analyzer error: {0}' -f $_.FullyQualifiedErrorId }
-'{0} finding(s), {1} analyzer error(s), {2} file(s)' -f $found.Count, @($analyzerErrors).Count, $files.Count
-```
+The AST queries do not follow a hashtable passed into or returned from a function, or a target
+built at run time; trace those as values (sections 3-5). The AST proves PowerShell structure
+only. For Compose interpolation, env files, workflow YAML, and runtime configuration, quote the
+lines and name the rule that governs them; quote a line that holds a credential with the value
+replaced by its key name.
 
 `git ls-files` keeps ignored output out (`.derived/`, `.bootstrap*/`, `artifacts/`, `.packages/`,
-test results), and the filter skips `bin/` and `obj/`. Do not cite or analyze generated or
+test results), and the input filter skips `bin/` and `obj/`. Do not cite or analyze generated or
 ignored files unless the change produces them and their content is the subject of the claim; say
 so when it is. CI's analyzer settings live in an external workflow and may differ.
 
-**Attempt every applicable check and report the outcome.** Set the snippet placeholders. Before
-the findings, give one line each for parsing with captured errors, AST evidence for structural
-claims, pinned PSScriptAnalyzer with the loaded-version check, and keys-only listing when `.env`
-files are on the traced path. Preserve the guide's output rules when adapting AST queries. Mark
-each check `ran`, `refused` (brief redacted reason), or `failed` (error ID if available). If a
-required check was skipped, refused, or failed to complete, start the report with
-`REVIEW INCOMPLETE: <check>`. Structural claims still require AST evidence. Use `GetCommandName()`
-for matching. When reporting a command target, use the guide's renderer to print its AST node type
-and source location. When the entry point ran, cite its status lines for the first three checks;
-a check it reports as skipped or failed is `failed` here unless another call supplied it.
+**Attempt every applicable check and report the outcome.** Before the findings, give one line
+each for parsing with captured errors, AST evidence for structural claims, pinned
+PSScriptAnalyzer with the loaded-version check, and keys-only listing when `.env` files are on the
+traced path. Keep to the output rules above. Mark each check `ran`, `refused` (brief redacted
+reason), or `failed` (error ID if available). If a required check was skipped, refused, or failed
+to complete, start the report with `REVIEW INCOMPLETE: <check>`. Structural claims still require
+AST evidence. Use `GetCommandName()` for matching. When reporting a command target, print its AST
+node type and source location. When the entry point ran, cite its status lines for the first
+three checks; a check it reports as skipped or failed is `failed` here unless another call
+supplied it.
 
 ## 3. Definition and Value Pass
 
