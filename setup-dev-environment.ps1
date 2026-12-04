@@ -33,10 +33,6 @@ Install-PSResource `
     -TrustRepository `
     -AcceptLicense
 
-# Install CSharpier
-Write-Information "Installing CSharpier..." -InformationAction Continue
-dotnet tool install --local csharpier
-
 # Install Husky
 Write-Information "Installing Husky..." -InformationAction Continue
 dotnet husky install

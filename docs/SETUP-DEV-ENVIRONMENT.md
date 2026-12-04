@@ -19,9 +19,8 @@ You should run the `setup-dev-environment.ps1` script:
    ```
 
 ### What the Script Does?
-- Restores .NET tools specified in the `.config/dotnet-tools.json` file.
+- Restores .NET tools from the root `.config/dotnet-tools.json`, including the CSharpier version used across the repository. Update CSharpier in this manifest for both DMS and the Configuration Service.
 - Restores PowerShell resources specified in `eng/RequiredResources.psd1`.
-- Installs CSharpier.
 - Installs Husky to manage Git hooks (e.g., pre-commit hooks).
 
 >[!Note]
