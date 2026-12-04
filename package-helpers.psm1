@@ -92,7 +92,7 @@ function Invoke-Promote {
         $Version
     )
 
-    $version = if ([string]::IsNullOrWhiteSpace($Version)) { $ReleaseRef -replace "v", "" } else { $Version }
+    $version = if ([string]::IsNullOrWhiteSpace($Version)) { $ReleaseRef -replace "^v", "" } else { $Version }
 
     $body = @{
         data      = @{
@@ -619,7 +619,8 @@ function Test-PackageInView {
 <#
 .DESCRIPTION
 The default view lookup: resolve the view's package base address, then ask for the package's
-versions.
+versions. A request that has not answered within TimeoutSec seconds fails with a thrown message,
+never with an absent package; the default of 0 sets no limit.
 #>
 function Get-FeedViewVersion {
     [CmdletBinding()]
@@ -636,7 +637,10 @@ function Get-FeedViewVersion {
         [Parameter(Mandatory)]
         [AllowEmptyString()]
         [string]
-        $ApiKey
+        $ApiKey,
+
+        [int]
+        $TimeoutSec = 0
     )
 
     $headers = @{}
@@ -649,7 +653,7 @@ function Get-FeedViewVersion {
     }
 
     try {
-        $index = Invoke-RestMethod -Uri $ViewIndexUrl -Headers $headers -Method Get
+        $index = Invoke-RestMethod -Uri $ViewIndexUrl -Headers $headers -Method Get -TimeoutSec $TimeoutSec
     }
     catch {
         throw "The view's service index at $ViewIndexUrl could not be read: $($_.Exception.Message). A view that cannot be read is not a view without the package."
@@ -675,7 +679,7 @@ function Get-FeedViewVersion {
     $url = "$($baseAddress.TrimEnd('/'))/$normalizedId/index.json"
 
     try {
-        $response = Invoke-RestMethod -Uri $url -Headers $headers -Method Get
+        $response = Invoke-RestMethod -Uri $url -Headers $headers -Method Get -TimeoutSec $TimeoutSec
     }
     catch {
         $status = $_.Exception.Response.StatusCode.value__

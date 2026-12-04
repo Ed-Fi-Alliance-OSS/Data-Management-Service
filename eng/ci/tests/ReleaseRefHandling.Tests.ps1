@@ -446,13 +446,17 @@ Describe 'Reusable package workflows and merge-or-tag workflows' {
         }
     }
 
-    It 'promotes <file> with the version derived from the tag as before' -ForEach @(
+    It 'promotes <file> at the tag''s version, removing only its leading v' -ForEach @(
         @{ File = 'build-minimal-template.yml'; Step = 'Promote Minimal Template Azure Package' }
         @{ File = 'build-populated-template.yml'; Step = 'Promote Populated Template Azure Package' }
     ) {
         $script = script:Get-StepScript -Workflow (script:Read-Workflow $File) -Job 'promote-azure-package' -StepName $Step
+        $line = @($script -split "`n" | Where-Object { $_ -cmatch '^\$releaseVersion = ' })
+        $line | Should -HaveCount 1
 
-        $script | Should -Match '(?m)^\$releaseVersion = \$env:RELEASE_REF -replace "v", ""$'
+        # A label with a v in it must survive, as the companion is published at the full version.
+        & ([scriptblock]::Create($line[0].Replace('$env:RELEASE_REF', "'v8.2.0-preview.1'") + "`n`$releaseVersion")) |
+            Should -BeExactly '8.2.0-preview.1'
         $script | Should -Match '(?m)^  ReleaseRef  = \$env:RELEASE_REF$'
     }
 
@@ -470,6 +474,26 @@ Describe 'Reusable package workflows and merge-or-tag workflows' {
             Join-Path $workDir 'pwned' | Should -Not -Exist
         }
         (script:Invoke-Pwsh -Script $script -Environment @{ RELEASE_REF = 'v8.0.0' } -WorkDir (script:New-WorkDir)).ExitCode | Should -Be 0
+    }
+}
+
+Describe 'Invoke-Promote' {
+    BeforeAll {
+        # No -Force, for the reason package-helpers.psm1 gives.
+        Import-Module (Join-Path $script:repoRoot 'package-helpers.psm1')
+    }
+
+    It 'promotes <ref> at <expected>, removing only the leading v' -ForEach @(
+        @{ Ref = 'v8.2.0'; Expected = '8.2.0' }
+        @{ Ref = 'v8.2.0-preview.1'; Expected = '8.2.0-preview.1' }
+    ) {
+        Mock Invoke-WebRequest -ModuleName package-helpers { }
+
+        Invoke-Promote -PackagesURL 'https://packages.invalid' -Username 'user' -Password ([securestring]::new()) -ViewId 'release' -ReleaseRef $Ref -PackageName 'EdFi.Api' | Out-Null
+
+        Should -Invoke Invoke-WebRequest -ModuleName package-helpers -Times 1 -Exactly -ParameterFilter {
+            ($Body | ConvertFrom-Json).packages[0].version -ceq $Expected
+        }
     }
 }
 
