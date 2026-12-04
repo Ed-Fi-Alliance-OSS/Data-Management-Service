@@ -20,6 +20,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
 {
     private const string StandardJsonContentType = "application/json";
     private const string DataPolicyEnforcedType = "urn:ed-fi:api:data-policy-enforced";
+    private const string InvalidProfileUsageType = "urn:ed-fi:api:profile:invalid-profile-usage";
 
     private const string SchoolsEndpoint = "/data/ed-fi/schools";
     private const string LearningStandardsEndpoint = "/data/ed-fi/learningStandards";
@@ -50,8 +51,6 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         "application/vnd.ed-fi.school.excludeonly-mismatched-kinds.writable+json";
     private const string IncludeOnlyMismatchedKindsWritable =
         "application/vnd.ed-fi.school.includeonly-mismatched-kinds.writable+json";
-    private const string UnknownCollectionWritable =
-        "application/vnd.ed-fi.school.excludeonly-unknown-collection.writable+json";
     private const string AssessmentReferenceWritable =
         "application/vnd.ed-fi.graduationplan.requiredassessment-excludes-assessmentreference.writable+json";
     private const string AssessmentReferencePropertyWritable =
@@ -74,6 +73,10 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         "application/vnd.ed-fi.survey.survey-excludes-schoolyeartypereference.writable+json";
     private const string SurveySchoolYearPropertyExcludedWritable =
         "application/vnd.ed-fi.survey.survey-excludes-schoolyeartypereference-property.writable+json";
+    private const string BellSchedulesEndpoint = "/data/ed-fi/bellSchedules";
+    private const string ClassPeriodsEndpoint = "/data/ed-fi/classPeriods";
+    private const string ClassPeriodReferenceWritable =
+        "application/vnd.ed-fi.bellschedule.classperiods-excludes-classperiodreference.writable+json";
     private const string IdentityReferenceWritable =
         "application/vnd.ed-fi.studentschoolassociation.excludeonly-identity-reference.writable+json";
 
@@ -291,15 +294,29 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         (await GetManyAsync(harness, $"{SchoolsEndpoint}?schoolId=593114")).Should().BeEmpty();
     }
 
-    public static async Task It_still_requires_a_member_listed_as_another_kind(ApiIntegrationHarness harness)
+    /// <summary>
+    /// As in the ODS/API, an element excludes the member it names whatever its kind: Object elements
+    /// name the gradeLevels collection and the webSite scalar, and a Collection element names the
+    /// nameOfInstitution scalar. A PUT keeps all three as stored when it changes them, and keeps the
+    /// gradeLevels collection and the optional webSite when it omits them. Request validation still
+    /// requires an excluded required scalar, as it does for one a Property element lists.
+    /// </summary>
+    public static async Task It_keeps_every_member_listed_as_another_kind_as_stored(
+        ApiIntegrationHarness harness
+    )
     {
         await SeedDescriptorsAsync(harness);
         string location = await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(593118));
 
-        foreach (string omitted in new[] { "nameOfInstitution", "gradeLevels" })
+        JsonObject omitting = SchoolWithCollections(593118);
+        omitting.Remove("gradeLevels");
+        omitting.Remove("webSite");
+        JsonObject changing = SchoolWithCollections(593118, gradeCount: 2);
+        changing["nameOfInstitution"] = "Changed Name";
+        changing["webSite"] = "https://changed.example.org";
+
+        foreach (JsonObject put in new[] { omitting, changing })
         {
-            JsonObject put = SchoolWithCollections(593118);
-            put.Remove(omitted);
             put["id"] = location.Split('/')[^1];
             using HttpResponseMessage response = await SendAsync(
                 harness,
@@ -308,69 +325,46 @@ internal static class ExcludeOnlyListedMembersProfileScenario
                 put,
                 MismatchedKindsWritable
             );
-            string body = await response.Content.ReadAsStringAsync();
-
-            response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
-            JsonNode problem = JsonNode.Parse(body)!;
-            problem["type"]!.GetValue<string>().Should().Be(DataValidationFailedType);
-            problem["validationErrors"]!.AsObject().ContainsKey($"$.{omitted}").Should().BeTrue(body);
+            response
+                .StatusCode.Should()
+                .Be(HttpStatusCode.NoContent, await response.Content.ReadAsStringAsync());
         }
 
         JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
-        stored["nameOfInstitution"]!.GetValue<string>().Should().Be("Original Name");
-        GradeDescriptors(stored).Should().HaveCount(4);
+        stored["nameOfInstitution"]!.GetValue<string>().Should().Be("Original Name", stored.ToString());
+        stored["webSite"]!.GetValue<string>().Should().Be("https://original.example.org", stored.ToString());
+        GradeDescriptors(stored).Should().HaveCount(4, stored.ToString());
     }
 
-    public static async Task It_stores_every_member_listed_as_another_kind(ApiIntegrationHarness harness)
+    /// <summary>
+    /// The rule lists the required gradeLevels collection and nameOfInstitution scalar under elements of
+    /// another kind, which still excludes them, so a POST that creates a School is refused.
+    /// </summary>
+    public static async Task It_refuses_a_create_whose_rule_lists_required_members_as_another_kind(
+        ApiIntegrationHarness harness
+    )
     {
         await SeedDescriptorsAsync(harness);
 
-        // A creating POST with every member is not refused: no element excludes its member.
-        string location;
-        using (
-            HttpResponseMessage createResponse = await SendAsync(
-                harness,
-                HttpMethod.Post,
-                SchoolsEndpoint,
-                SchoolWithCollections(593121),
-                MismatchedKindsWritable
-            )
-        )
-        {
-            createResponse
-                .StatusCode.Should()
-                .Be(HttpStatusCode.Created, await createResponse.Content.ReadAsStringAsync());
-            location = LocationPath(createResponse);
-        }
+        using HttpResponseMessage response = await SendAsync(
+            harness,
+            HttpMethod.Post,
+            SchoolsEndpoint,
+            SchoolWithCollections(593121),
+            MismatchedKindsWritable
+        );
+        string body = await response.Content.ReadAsStringAsync();
 
-        JsonObject put = SchoolWithCollections(593121, gradeCount: 2);
-        put["id"] = location.Split('/')[^1];
-        put["nameOfInstitution"] = "Changed Name";
-        put["webSite"] = "https://changed.example.org";
-        using (
-            HttpResponseMessage putResponse = await SendAsync(
-                harness,
-                HttpMethod.Put,
-                location,
-                put,
-                MismatchedKindsWritable
-            )
-        )
-        {
-            putResponse
-                .StatusCode.Should()
-                .Be(HttpStatusCode.NoContent, await putResponse.Content.ReadAsStringAsync());
-        }
-
-        JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
-        stored["nameOfInstitution"]!.GetValue<string>().Should().Be("Changed Name");
-        stored["webSite"]!.GetValue<string>().Should().Be("https://changed.example.org", stored.ToString());
-        GradeDescriptors(stored)
-            .Should()
-            .BeEquivalentTo(GradeDescriptors(put), "an <Object> element does not exclude gradeLevels");
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
+        JsonNode.Parse(body)!["type"]!.GetValue<string>().Should().Be(DataPolicyEnforcedType, body);
+        (await GetManyAsync(harness, $"{SchoolsEndpoint}?schoolId=593121")).Should().BeEmpty();
     }
 
-    public static async Task It_refuses_a_create_whose_IncludeOnly_rule_lists_a_required_collection_as_an_object(
+    /// <summary>
+    /// As in the ODS/API, an IncludeOnly rule includes the required gradeLevels collection that it
+    /// lists as an Object, so the profile can create a School and stores its grade levels.
+    /// </summary>
+    public static async Task It_creates_a_school_whose_IncludeOnly_rule_lists_a_required_collection_as_an_object(
         ApiIntegrationHarness harness
     )
     {
@@ -383,36 +377,16 @@ internal static class ExcludeOnlyListedMembersProfileScenario
             SchoolWithCollections(593126),
             IncludeOnlyMismatchedKindsWritable
         );
-        string body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
 
-        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
-        JsonNode.Parse(body)!["type"]!.GetValue<string>().Should().Be(DataPolicyEnforcedType, body);
-        (await GetManyAsync(harness, $"{SchoolsEndpoint}?schoolId=593126")).Should().BeEmpty();
-    }
-
-    public static async Task It_refuses_a_put_whose_profile_lists_an_unknown_collection(
-        ApiIntegrationHarness harness
-    )
-    {
-        await SeedDescriptorsAsync(harness);
-        string location = await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(593127));
-
-        JsonObject put = SchoolWithCollections(593127, internationalAddresses: false);
-        put["id"] = location.Split('/')[^1];
-        using HttpResponseMessage response = await SendAsync(
-            harness,
-            HttpMethod.Put,
-            location,
-            put,
-            UnknownCollectionWritable
-        );
-        string body = await response.Content.ReadAsStringAsync();
-
-        // The profile is refused rather than applied as if the element were absent, so the
-        // collection the element meant to exclude is not replaced.
-        response.StatusCode.Should().Be(HttpStatusCode.InternalServerError, body);
-        JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
-        stored["internationalAddresses"]!.AsArray().Should().HaveCount(1, stored.ToString());
+        JsonObject stored = await GetAsync(harness, LocationPath(response), StandardJsonContentType);
+        GradeDescriptors(stored)
+            .Should()
+            .BeEquivalentTo(GradeDescriptors(SchoolWithCollections(593126)), stored.ToString());
+        stored
+            .ContainsKey("webSite")
+            .Should()
+            .BeFalse("the IncludeOnly rule does not list webSite: " + stored);
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -649,7 +623,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         }
     }
 
-    public static async Task It_creates_a_resource_whose_listed_object_carries_its_identity(
+    public static async Task It_rejects_a_profile_whose_listed_object_carries_the_identity(
         ApiIntegrationHarness harness
     )
     {
@@ -680,13 +654,20 @@ internal static class ExcludeOnlyListedMembersProfileScenario
             },
             IdentityReferenceWritable
         );
-        response.StatusCode.Should().Be(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
+        string body = await response.Content.ReadAsStringAsync();
 
-        JsonObject stored = await GetAsync(harness, LocationPath(response), StandardJsonContentType);
-        stored["schoolReference"]!["schoolId"]!
-            .GetValue<long>()
+        // Listing schoolReference excludes the association's identity, so the profile is rejected
+        // when the catalog loads and a request that names it is refused.
+        response.StatusCode.Should().Be(HttpStatusCode.NotAcceptable, body);
+        JsonNode.Parse(body)!["type"]!.GetValue<string>().Should().Be(InvalidProfileUsageType, body);
+        (
+            await GetManyAsync(
+                harness,
+                $"{StudentSchoolAssociationsEndpoint}?studentUniqueId=LISTED-MEMBERS-S-1"
+            )
+        )
             .Should()
-            .Be(593112, "the listed reference carries the association's identity: " + stored);
+            .BeEmpty("a refused POST must not store the association");
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -1645,14 +1626,85 @@ internal static class ExcludeOnlyListedMembersProfileScenario
             );
             string body = await response.Content.ReadAsStringAsync();
 
-            // The write is refused before it changes anything. The refusal is reported as a server
-            // error until the response to such a profile is decided.
-            response.StatusCode.Should().Be(HttpStatusCode.InternalServerError, writable + ": " + body);
+            // As in the ODS/API, a rule inside the collection item cannot exclude the item's key
+            // members, so the profile is rejected when it loads and the write is refused.
+            response.StatusCode.Should().Be(HttpStatusCode.NotAcceptable, writable + ": " + body);
+            JsonNode.Parse(body)!["type"]!.GetValue<string>().Should().Be(InvalidProfileUsageType, body);
         }
 
         JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
         stored["totalRequiredCredits"]!.GetValue<decimal>().Should().Be(24);
         stored["requiredAssessments"]!.AsArray().Should().ContainSingle();
+    }
+
+    public static async Task It_refuses_a_write_whose_profile_excludes_the_reference_keying_the_collection_items(
+        ApiIntegrationHarness harness
+    )
+    {
+        await SeedDescriptorsAsync(harness);
+        await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(593125));
+        await CreateAsync(
+            harness,
+            ClassPeriodsEndpoint,
+            new JsonObject
+            {
+                ["classPeriodName"] = "LISTED-MEMBERS-PERIOD",
+                ["schoolReference"] = new JsonObject { ["schoolId"] = 593125 },
+            }
+        );
+
+        JsonObject BellSchedule(string name) =>
+            new()
+            {
+                ["bellScheduleName"] = name,
+                ["schoolReference"] = new JsonObject { ["schoolId"] = 593125 },
+                ["classPeriods"] = new JsonArray(
+                    new JsonObject
+                    {
+                        ["classPeriodReference"] = new JsonObject
+                        {
+                            ["classPeriodName"] = "LISTED-MEMBERS-PERIOD",
+                            ["schoolId"] = 593125,
+                        },
+                    }
+                ),
+            };
+
+        // The document is valid without the profile.
+        string location = await CreateAsync(
+            harness,
+            BellSchedulesEndpoint,
+            BellSchedule("LISTED-MEMBERS-STORED")
+        );
+        JsonObject put = BellSchedule("LISTED-MEMBERS-STORED");
+        put["id"] = location.Split('/')[^1];
+
+        // classPeriods has no uniqueness constraint, so its items are keyed by their one reference.
+        // As in the ODS/API, a rule inside the item cannot exclude that key, so the profile is
+        // rejected when it loads and both writes are refused.
+        foreach (
+            (HttpMethod method, string path, JsonObject payload) in new[]
+            {
+                (HttpMethod.Put, location, put),
+                (HttpMethod.Post, BellSchedulesEndpoint, BellSchedule("LISTED-MEMBERS-REFUSED")),
+            }
+        )
+        {
+            using HttpResponseMessage response = await SendAsync(
+                harness,
+                method,
+                path,
+                payload,
+                ClassPeriodReferenceWritable
+            );
+            string body = await response.Content.ReadAsStringAsync();
+            response.StatusCode.Should().Be(HttpStatusCode.NotAcceptable, method + ": " + body);
+            JsonNode.Parse(body)!["type"]!.GetValue<string>().Should().Be(InvalidProfileUsageType, body);
+        }
+
+        (await GetManyAsync(harness, $"{BellSchedulesEndpoint}?bellScheduleName=LISTED-MEMBERS-REFUSED"))
+            .Should()
+            .BeEmpty();
     }
 
     public static async Task It_writes_a_collection_whose_IncludeOnly_rule_lists_its_key_reference_as_an_object(

@@ -126,7 +126,7 @@ public class Given_The_Parity_Scenario_Catalog
         "Api/ExcludeOnlyListedMembersProfile/ListedObject",
         "Api/ExcludeOnlyListedMembersProfile/RequiredListedObjectCreateRefused",
         "Api/ExcludeOnlyListedMembersProfile/OmittedRequiredObject",
-        "Api/ExcludeOnlyListedMembersProfile/ListedIdentityObjectCreate",
+        "Api/ExcludeOnlyListedMembersProfile/ListedIdentityObjectRejected",
         "Api/ExcludeOnlyListedMembersProfile/ListedExtension",
         "Api/ExcludeOnlyListedMembersProfile/ListedExtensionUpdateByPost",
         "Api/ExcludeOnlyListedMembersProfile/VisibleExtensionListingItsOnlyReference",
@@ -139,10 +139,9 @@ public class Given_The_Parity_Scenario_Catalog
         "Api/ExcludeOnlyListedMembersProfile/IncludeOnlyHiddenObjectCollectionKeptOnPost",
         "Api/ExcludeOnlyListedMembersProfile/ListedExtensionCreate",
         "Api/ExcludeOnlyListedMembersProfile/ListedObjectInCollectionItem",
-        "Api/ExcludeOnlyListedMembersProfile/AnotherKindStillRequired",
-        "Api/ExcludeOnlyListedMembersProfile/AnotherKindStored",
+        "Api/ExcludeOnlyListedMembersProfile/AnotherKindKeptAsStored",
+        "Api/ExcludeOnlyListedMembersProfile/AnotherKindCreateRefused",
         "Api/ExcludeOnlyListedMembersProfile/IncludeOnlyCollectionAsObjectCreate",
-        "Api/ExcludeOnlyListedMembersProfile/UnknownCollectionPut",
         "Api/ExcludeOnlyListedMembersProfile/InvalidSubmittedListedObject",
         "Api/ExcludeOnlyListedMembersProfile/ExcludedCollectionItemKey",
         "Api/ExcludeOnlyListedMembersProfile/IncludeOnlyKeyReferenceAsObject",
@@ -152,6 +151,7 @@ public class Given_The_Parity_Scenario_Catalog
         "Api/AlignedExtensionUnderDescriptorKeyedItemProfile/OmittedWithHiddenCollection",
         "Api/AlignedExtensionUnderDescriptorKeyedItemProfile/AddedItem",
         "Api/AlignedExtensionUnderDescriptorKeyedItemProfile/OmittedSiblingItem",
+        "Api/RejectedProfile/NamedRejectedProfileRefused",
     ];
 
     private static readonly string[] ExpectedProfileIds =

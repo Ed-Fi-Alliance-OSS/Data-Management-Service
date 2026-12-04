@@ -349,7 +349,7 @@ public class ProfileDefinitionParserTests
         }
 
         [Test]
-        public void It_ignores_properties_without_names()
+        public void It_ignores_properties_without_a_name_and_keeps_whitespace_names()
         {
             string xml = """
                 <Profile name="TestProfile">
@@ -358,6 +358,7 @@ public class ProfileDefinitionParserTests
                             <Property name="firstName"/>
                             <Property/>
                             <Property name=""/>
+                            <Property name=" "/>
                         </ReadContentType>
                     </Resource>
                 </Profile>
@@ -365,7 +366,11 @@ public class ProfileDefinitionParserTests
 
             var result = ProfileDefinitionParser.Parse(xml);
 
-            result.Definition!.Resources[0].ReadContentType!.Properties.Should().HaveCount(1);
+            result
+                .Definition!.Resources[0]
+                .ReadContentType!.Properties.Select(p => p.Name)
+                .Should()
+                .Equal("firstName", " ");
         }
     }
 
@@ -653,6 +658,70 @@ public class ProfileDefinitionParserTests
             var result = ProfileDefinitionParser.Parse(xml);
 
             result.Definition!.Resources[0].ReadContentType!.Extensions.Should().HaveCount(1);
+        }
+    }
+
+    /// <summary>
+    /// The ODS/API skips a Property, Object or Collection rule whose name is empty, and validates a
+    /// whitespace name like any other. The parser skips a missing or empty name and keeps a
+    /// whitespace name as written, at the content type and inside a nested rule, without disturbing
+    /// the source order of the rules it keeps.
+    /// </summary>
+    [TestFixture]
+    public class Given_Member_Rules_With_Empty_Or_Whitespace_Names : ProfileDefinitionParserTests
+    {
+        private const string Rules = """
+            <Property name=""/>
+            <Object name="" memberSelection="IncludeAll"/>
+            <Collection name="" memberSelection="IncludeAll"/>
+            <Property/>
+            <Object memberSelection="IncludeAll"/>
+            <Collection memberSelection="IncludeAll"/>
+            <Property name=" "/>
+            <Object name=" " memberSelection="IncludeAll"/>
+            <Collection name=" " memberSelection="IncludeAll"/>
+            """;
+
+        private ContentTypeDefinition _contentType = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            string xml = $"""
+                <Profile name="TestProfile">
+                    <Resource name="School">
+                        <WriteContentType memberSelection="ExcludeOnly">
+                            {Rules}
+                            <Collection name="addresses" memberSelection="ExcludeOnly">
+                                {Rules}
+                            </Collection>
+                        </WriteContentType>
+                    </Resource>
+                </Profile>
+                """;
+
+            _contentType = ProfileDefinitionParser.Parse(xml).Definition!.Resources[0].WriteContentType!;
+        }
+
+        [Test]
+        public void It_keeps_only_whitespace_named_rules_at_the_content_type()
+        {
+            _contentType.Properties.Select(p => p.Name).Should().Equal(" ");
+            _contentType.Objects.Select(o => (o.Name, o.SourceOrder)).Should().Equal((" ", 7));
+            _contentType
+                .Collections.Select(c => (c.Name, c.SourceOrder))
+                .Should()
+                .Equal((" ", 8), ("addresses", 9));
+        }
+
+        [Test]
+        public void It_keeps_only_whitespace_named_rules_inside_a_nested_rule()
+        {
+            CollectionRule addresses = _contentType.Collections.Single(c => c.Name == "addresses");
+
+            addresses.Properties!.Select(p => p.Name).Should().Equal(" ");
+            addresses.NestedObjects!.Select(o => (o.Name, o.SourceOrder)).Should().Equal((" ", 7));
+            addresses.NestedCollections!.Select(c => (c.Name, c.SourceOrder)).Should().Equal((" ", 8));
         }
     }
 }

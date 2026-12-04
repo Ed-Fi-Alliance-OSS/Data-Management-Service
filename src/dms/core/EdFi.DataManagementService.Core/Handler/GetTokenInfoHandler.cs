@@ -476,7 +476,12 @@ internal partial class GetTokenInfoHandler(
     private async Task<IEnumerable<string>> GetAssignedProfiles(long ApplicationId, string? tenantId)
     {
         var profiles = await profileService.GetOrFetchApplicationProfilesAsync(ApplicationId, tenantId);
-        return profiles.AssignedProfileNames.OrderBy(profile => profile);
+
+        // As in the ODS/API, every assigned profile is reported, including one the catalog
+        // rejected. An assigned id the catalog does not list has no name to report.
+        return profiles
+            .AssignedProfileNames.Concat(profiles.RejectedProfileNames ?? [])
+            .OrderBy(profile => profile);
     }
 
     /// <summary>

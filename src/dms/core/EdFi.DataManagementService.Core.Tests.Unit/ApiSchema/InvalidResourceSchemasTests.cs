@@ -153,6 +153,10 @@ public class InvalidResourceSchemasTests
 
             // Register Profile Resolution services
             services.AddTransient<ProfileResolutionMiddleware>();
+            services.AddTransient<AssignedProfileGuardMiddleware>();
+            services.AddTransient<ILogger<AssignedProfileGuardMiddleware>>(_ =>
+                NullLogger<AssignedProfileGuardMiddleware>.Instance
+            );
             var fakeProfileService = A.Fake<IProfileService>();
             A.CallTo(() =>
                     fakeProfileService.ResolveProfileAsync(

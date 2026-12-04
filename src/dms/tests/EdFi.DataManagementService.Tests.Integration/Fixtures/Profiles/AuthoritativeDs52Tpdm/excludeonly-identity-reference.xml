@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
     An ExcludeOnly rule that lists an identity reference as an object whose own rule includes all
-    its members. A write cannot omit the resource's identity, so schoolReference stays
-    visible and a StudentSchoolAssociation can still be created.
+    its members. Listing schoolReference excludes the association's identity, so the profile is
+    rejected when it loads, as in the ODS/API, and a request that names it is refused with 406.
 -->
 <Profile name="ExcludeOnly-Identity-Reference">
     <Resource name="StudentSchoolAssociation">

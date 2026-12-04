@@ -194,23 +194,23 @@ Feature: Profile Embedded Object Filtering
                   """
 
         @e2e-ci-shard-2
-        Scenario: 05 Read exclude-profile variant is currently unsupported by host
+        Scenario: 05 Read exclude-profile variant is refused because an assigned profile failed to load
             Given the claimSet "E2E-NoFurtherAuthRequiredClaimSet" is authorized with profile "Assessment-Readable-Excludes-Embedded-Object-Unsupported" and namespacePrefixes "uri://ed-fi.org"
             When a GET request is made to "/ed-fi/assessments/{id}" with profile "Assessment-Readable-Excludes-Embedded-Object-Unsupported" for resource "Assessment"
             Then the profile response status is 406
              And the response body should have error type "urn:ed-fi:api:profile:invalid-profile-usage"
-             And the response body should have error message "is not supported by this host"
+             And the response body should have error message "A profile assigned to the API client is configured but invalid"
 
         @e2e-ci-shard-2
-        Scenario: 06 Read profile including embedded object is currently unsupported by host
+        Scenario: 06 Read profile including embedded object is refused because an assigned profile failed to load
             Given the claimSet "E2E-NoFurtherAuthRequiredClaimSet" is authorized with profile "Assessment-Readable-Includes-Embedded-Object" and namespacePrefixes "uri://ed-fi.org"
             When a GET request is made to "/ed-fi/assessments/{id}" with profile "Assessment-Readable-Includes-Embedded-Object" for resource "Assessment"
             Then the profile response status is 406
              And the response body should have error type "urn:ed-fi:api:profile:invalid-profile-usage"
-             And the response body should have error message "is not supported by this host"
+             And the response body should have error message "A profile assigned to the API client is configured but invalid"
 
         @e2e-ci-shard-2
-        Scenario: 07 Write exclude-profile variant is currently unsupported by host
+        Scenario: 07 Write exclude-profile variant is refused because an assigned profile failed to load
             Given the claimSet "E2E-NoFurtherAuthRequiredClaimSet" is authorized with profile "Assessment-Writable-Excludes-Embedded-Object-Unsupported" and namespacePrefixes "uri://ed-fi.org"
             When a PUT request is made to "/ed-fi/assessments/{id}" with profile "Assessment-Writable-Excludes-Embedded-Object-Unsupported" for resource "Assessment" with body
                   """
@@ -230,12 +230,12 @@ Feature: Profile Embedded Object Filtering
                       ]
                   }
                   """
-            Then the profile response status is 415
+            Then the profile response status is 406
              And the response body should have error type "urn:ed-fi:api:profile:invalid-profile-usage"
-             And the response body should have error message "is not supported by this host"
+             And the response body should have error message "A profile assigned to the API client is configured but invalid"
 
         @e2e-ci-shard-2
-        Scenario: 08 Write profile including embedded object is currently unsupported by host
+        Scenario: 08 Write profile including embedded object is refused because an assigned profile failed to load
             Given the claimSet "E2E-NoFurtherAuthRequiredClaimSet" is authorized with profile "Assessment-Writable-Includes-Embedded-Object" and namespacePrefixes "uri://ed-fi.org"
             When a PUT request is made to "/ed-fi/assessments/{id}" with profile "Assessment-Writable-Includes-Embedded-Object" for resource "Assessment" with body
                   """
@@ -255,9 +255,9 @@ Feature: Profile Embedded Object Filtering
                       ]
                   }
                   """
-            Then the profile response status is 415
+            Then the profile response status is 406
              And the response body should have error type "urn:ed-fi:api:profile:invalid-profile-usage"
-             And the response body should have error message "is not supported by this host"
+             And the response body should have error message "A profile assigned to the API client is configured but invalid"
 
         @e2e-ci-shard-2
         Scenario: 09 Data validation with invalid embedded object is rejected without profile
@@ -283,7 +283,7 @@ Feature: Profile Embedded Object Filtering
             Then the profile response status is 400
 
         @e2e-ci-shard-2
-        Scenario: 10 Data validation with invalid embedded object profile is currently unsupported by host
+        Scenario: 10 Data validation with invalid embedded object profile is refused because an assigned profile failed to load
             Given the claimSet "E2E-NoFurtherAuthRequiredClaimSet" is authorized with profile "Assessment-Writable-Includes-Embedded-Object" and namespacePrefixes "uri://ed-fi.org"
             When a PUT request is made to "/ed-fi/assessments/{id}" with profile "Assessment-Writable-Includes-Embedded-Object" for resource "Assessment" with body
                   """
@@ -303,12 +303,12 @@ Feature: Profile Embedded Object Filtering
                       ]
                   }
                   """
-            Then the profile response status is 415
+            Then the profile response status is 406
              And the response body should have error type "urn:ed-fi:api:profile:invalid-profile-usage"
-             And the response body should have error message "is not supported by this host"
+             And the response body should have error message "A profile assigned to the API client is configured but invalid"
 
         @e2e-ci-shard-2
-        Scenario: 11 Data validation with invalid embedded object exclude-profile variant is currently unsupported by host
+        Scenario: 11 Data validation with invalid embedded object exclude-profile variant is refused because an assigned profile failed to load
             Given the claimSet "E2E-NoFurtherAuthRequiredClaimSet" is authorized with profile "Assessment-Writable-Excludes-Embedded-Object-Unsupported" and namespacePrefixes "uri://ed-fi.org"
             When a PUT request is made to "/ed-fi/assessments/{id}" with profile "Assessment-Writable-Excludes-Embedded-Object-Unsupported" for resource "Assessment" with body
                   """
@@ -328,6 +328,6 @@ Feature: Profile Embedded Object Filtering
                       ]
                   }
                   """
-            Then the profile response status is 415
+            Then the profile response status is 406
              And the response body should have error type "urn:ed-fi:api:profile:invalid-profile-usage"
-             And the response body should have error message "is not supported by this host"
+             And the response body should have error message "A profile assigned to the API client is configured but invalid"

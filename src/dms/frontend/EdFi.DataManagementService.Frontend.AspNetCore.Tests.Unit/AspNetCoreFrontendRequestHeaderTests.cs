@@ -19,11 +19,10 @@ namespace EdFi.DataManagementService.Frontend.AspNetCore.Tests.Unit;
 [Parallelizable]
 public class Given_AspNetCoreFrontend_Request_Header_Extraction
 {
-    private static readonly MethodInfo _extractHeadersFrom =
-        typeof(AspNetCoreFrontend).GetMethod(
-            "ExtractHeadersFrom",
-            BindingFlags.NonPublic | BindingFlags.Static
-        ) ?? throw new InvalidOperationException("Could not locate AspNetCoreFrontend.ExtractHeadersFrom.");
+    private static readonly MethodInfo _extractHeadersFrom = typeof(AspNetCoreFrontend).GetMethod(
+        "ExtractHeadersFrom",
+        BindingFlags.NonPublic | BindingFlags.Static
+    ) ?? throw new InvalidOperationException("Could not locate AspNetCoreFrontend.ExtractHeadersFrom.");
 
     private static Dictionary<string, string> ExtractHeaders(Action<HttpRequest> configureRequest)
     {
@@ -236,6 +235,137 @@ public class Given_AspNetCoreFrontend_Request_Header_Extraction
         );
 
         headers["Use-Snapshot"].Should().Be("true");
+    }
+
+    private const string RejectedReadable = "application/vnd.ed-fi.school.rejected.readable+json";
+    private const string LoadedReadable = "application/vnd.ed-fi.school.loaded.readable+json";
+
+    /// <summary>
+    /// DMS forwards the first Accept value with the Ed-Fi profile prefix, searching repeated Accept
+    /// fields in order and the comma-separated entries within each field in order. These tests
+    /// verify that a standard type listed first, in a repeated Accept field or in one
+    /// comma-separated field, does not hide a profile listed after it.
+    /// </summary>
+    [Test]
+    public void It_forwards_the_profile_named_in_a_repeated_accept_header_after_a_standard_type()
+    {
+        var headers = ExtractHeaders(request =>
+            request.Headers["Accept"] = new StringValues(["application/json", RejectedReadable])
+        );
+
+        headers["Accept"].Should().Be(RejectedReadable);
+    }
+
+    [Test]
+    public void It_forwards_the_profile_named_in_a_comma_separated_accept_header_after_a_standard_type()
+    {
+        var headers = ExtractHeaders(request =>
+            request.Headers["Accept"] = $"application/json, {RejectedReadable}"
+        );
+
+        headers["Accept"].Should().Be(RejectedReadable);
+    }
+
+    [Test]
+    public void It_forwards_the_first_of_several_profiles_named_in_accept()
+    {
+        var headers = ExtractHeaders(request =>
+            request.Headers["Accept"] = new StringValues([$"text/plain, {RejectedReadable}", LoadedReadable])
+        );
+
+        headers["Accept"].Should().Be(RejectedReadable);
+    }
+
+    [Test]
+    public void It_keeps_a_quoted_parameter_containing_a_comma_in_one_accept_value()
+    {
+        // The quoted parameter holds a comma and a profile-looking string; neither is a value of
+        // its own, so the profile after it is the first one named.
+        var headers = ExtractHeaders(request =>
+            request.Headers["Accept"] = $"application/json; note=\"x, {LoadedReadable}\", {RejectedReadable}"
+        );
+
+        headers["Accept"].Should().Be(RejectedReadable);
+    }
+
+    [Test]
+    public void It_forwards_a_malformed_first_profile_candidate_instead_of_a_later_profile()
+    {
+        // Core rejects the malformed candidate with 400; a later valid profile must not replace it.
+        var headers = ExtractHeaders(request =>
+            request.Headers["Accept"] =
+                $"application/json, application/vnd.ed-fi.school.readable+json, {LoadedReadable}"
+        );
+
+        headers["Accept"].Should().Be("application/vnd.ed-fi.school.readable+json");
+    }
+
+    /// <summary>
+    /// A profile with quality zero is not acceptable (RFC 9110 §12.4.2): the search skips it, and
+    /// no Accept value core would read as naming it is forwarded.
+    /// </summary>
+    [Test]
+    public void It_keeps_standard_json_when_the_only_profile_after_it_has_quality_zero()
+    {
+        string accept = $"application/json, {RejectedReadable};q=0";
+        var headers = ExtractHeaders(request => request.Headers["Accept"] = accept);
+
+        headers["Accept"].Should().Be(accept);
+    }
+
+    [TestCase("q=0")]
+    [TestCase("Q=0.000")]
+    [TestCase(" q = 0.0 ")]
+    public void It_drops_an_accept_header_whose_sole_profile_has_quality_zero(string quality)
+    {
+        var headers = ExtractHeaders(request => request.Headers["Accept"] = $"{RejectedReadable};{quality}");
+
+        headers.Should().NotContainKey("Accept");
+    }
+
+    [Test]
+    public void It_drops_an_accept_header_that_begins_with_a_profile_with_quality_zero()
+    {
+        var headers = ExtractHeaders(request =>
+            request.Headers["Accept"] = new StringValues([$"{RejectedReadable};q=0", "application/json"])
+        );
+
+        headers.Should().NotContainKey("Accept");
+    }
+
+    [Test]
+    public void It_forwards_a_later_profile_after_one_with_quality_zero()
+    {
+        var headers = ExtractHeaders(request =>
+            request.Headers["Accept"] = new StringValues([
+                $"application/json, {RejectedReadable};Q=0.000",
+                LoadedReadable,
+            ])
+        );
+
+        headers["Accept"].Should().Be(LoadedReadable);
+    }
+
+    [TestCase("")]
+    [TestCase(";q=1")]
+    [TestCase(";q=0.001")]
+    public void It_forwards_the_first_profile_with_positive_or_omitted_quality(string quality)
+    {
+        var headers = ExtractHeaders(request =>
+            request.Headers["Accept"] = $"application/json, {RejectedReadable}{quality}, {LoadedReadable};q=1"
+        );
+
+        headers["Accept"].Should().Be($"{RejectedReadable}{quality}");
+    }
+
+    [Test]
+    public void It_reduces_an_accept_header_naming_no_profile_to_its_first_value()
+    {
+        var headers = ExtractHeaders(request =>
+            request.Headers["Accept"] = new StringValues(["", "application/json, text/plain", "*/*"])
+        );
+
+        headers["Accept"].Should().Be("application/json, text/plain");
     }
 
     [TestCase("gzip", ResponseContentCoding.Gzip)]

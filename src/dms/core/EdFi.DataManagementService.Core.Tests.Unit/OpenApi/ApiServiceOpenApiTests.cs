@@ -110,6 +110,16 @@ public class ApiServiceOpenApiTests
             throw new NotSupportedException();
         }
 
+        public Task<ProfileResolutionResult> CheckProfileUsageAsync(
+            ParsedProfileHeader? parsedHeader,
+            RequestMethod method,
+            long applicationId,
+            string? tenantId
+        )
+        {
+            throw new NotSupportedException();
+        }
+
         public Task<CachedApplicationProfiles> GetOrFetchApplicationProfilesAsync(
             long applicationId,
             string? tenantId

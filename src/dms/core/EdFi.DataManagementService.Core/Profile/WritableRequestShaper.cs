@@ -318,7 +318,7 @@ public sealed class WritableRequestShaper(
         // (collections are tracked via emittedScopes but not emitted as RequestScopeState)
         emittedScopes.Add(jsonScope);
 
-        if (visibility != ProfileVisibilityKind.VisiblePresent || scopeData == null)
+        if (visibility != ProfileVisibilityKind.VisiblePresent || scopeData is null)
         {
             if (visibility == ProfileVisibilityKind.VisibleAbsent)
             {
@@ -376,6 +376,14 @@ public sealed class WritableRequestShaper(
                 new VisibleRequestCollectionItem(rowAddress, Creatable: false, itemRequestJsonPath)
             );
 
+            // A scalar item, such as a descriptor URI, has no members for the profile to filter
+            // and is its own key: pass it through, and leave its shape to backend validation.
+            if (item is JsonValue)
+            {
+                outputArray.Add(item.DeepClone());
+                continue;
+            }
+
             // Build filtered item
             var filteredItem = new JsonObject();
             JsonObject itemObj = item.AsObject();
@@ -405,7 +413,7 @@ public sealed class WritableRequestShaper(
                         emittedScopes,
                         itemHandledChildScopes
                     );
-                    if (shapedExt != null && shapedExt.Count > 0)
+                    if (shapedExt is not null && shapedExt.Count > 0)
                     {
                         filteredItem["_ext"] = shapedExt;
                     }

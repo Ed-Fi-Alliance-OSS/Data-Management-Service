@@ -533,9 +533,9 @@ public static partial class ParityScenarioCatalog
             "It_accepts_a_write_that_omits_the_listed_required_object"
         ),
         ListedMembers(
-            "ListedIdentityObjectCreate",
-            "A resource is created when its listed object carries the resource identity.",
-            "It_creates_a_resource_whose_listed_object_carries_its_identity"
+            "ListedIdentityObjectRejected",
+            "A profile whose ExcludeOnly rule lists an object carrying the resource identity is rejected, and a request naming it is refused.",
+            "It_rejects_a_profile_whose_listed_object_carries_the_identity"
         ),
         ListedMembers(
             "ListedExtension",
@@ -598,24 +598,19 @@ public static partial class ParityScenarioCatalog
             "It_leaves_out_and_keeps_a_listed_object_inside_a_collection_item"
         ),
         ListedMembers(
-            "AnotherKindStillRequired",
-            "A member listed as another kind is still required.",
-            "It_still_requires_a_member_listed_as_another_kind"
+            "AnotherKindKeptAsStored",
+            "A PUT keeps every member that an element of another kind lists as stored, whether it omits or changes it.",
+            "It_keeps_every_member_listed_as_another_kind_as_stored"
         ),
         ListedMembers(
-            "AnotherKindStored",
-            "Every member listed as another kind is stored.",
-            "It_stores_every_member_listed_as_another_kind"
+            "AnotherKindCreateRefused",
+            "A create is refused when the rule lists required members under elements of another kind.",
+            "It_refuses_a_create_whose_rule_lists_required_members_as_another_kind"
         ),
         ListedMembers(
             "IncludeOnlyCollectionAsObjectCreate",
-            "A create is refused when an IncludeOnly rule lists a required collection as an object.",
-            "It_refuses_a_create_whose_IncludeOnly_rule_lists_a_required_collection_as_an_object"
-        ),
-        ListedMembers(
-            "UnknownCollectionPut",
-            "A PUT through a profile that lists an unknown collection is refused and changes nothing.",
-            "It_refuses_a_put_whose_profile_lists_an_unknown_collection"
+            "A create succeeds and stores the collection when an IncludeOnly rule lists a required collection as an object.",
+            "It_creates_a_school_whose_IncludeOnly_rule_lists_a_required_collection_as_an_object"
         ),
         ListedMembers(
             "InvalidSubmittedListedObject",
@@ -661,6 +656,13 @@ public static partial class ParityScenarioCatalog
             "OmittedSiblingItem",
             "PUT and a POST that updates, omitting one of two descriptor-keyed addresses that differ only by descriptor, delete it with its Sample extension and keep the other's.",
             "It_deletes_an_omitted_address_and_its_extension_beside_a_kept_address"
+        ),
+        Api(
+            "Api/RejectedProfile/NamedRejectedProfileRefused",
+            "GET, PUT and POST requests naming a rejected profile return 406 invalid-profile-usage. The stored school keeps its name after the refused PUT, and the refused POST stores nothing.",
+            "RejectedProfileScenario.It_refuses_requests_naming_the_rejected_profile_and_changes_nothing",
+            "It_refuses_requests_naming_the_rejected_profile_and_changes_nothing",
+            fixtureSuffix: "RejectedProfile"
         ),
     ];
 

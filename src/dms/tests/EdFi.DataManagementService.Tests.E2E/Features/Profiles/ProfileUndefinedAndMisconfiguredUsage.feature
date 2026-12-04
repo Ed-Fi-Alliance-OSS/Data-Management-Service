@@ -115,15 +115,14 @@ Feature: Profile Undefined and Misconfigured Usage
 
         @e2e-ci-shard-3
         Scenario: 04 GET with misconfigured resource profile returns 406
-            Given the claimSet "E2E-NoFurtherAuthRequiredClaimSet" is authorized with profile "Test-Profile-With-Unexisting-Resource" and namespacePrefixes "uri://ed-fi.org"
             When a GET request is made to "/ed-fi/schools/{id}" with Accept header "application/vnd.ed-fi.school.test-profile-with-unexisting-resource.readable+json"
             Then the profile response status is 406
              And the response body should have error type "urn:ed-fi:api:profile:invalid-profile-usage"
+             And the response body should have error message "The profile specified by the content type in the 'Accept' header is configured but invalid"
              And the response body status should equal the response status code
 
         @e2e-ci-shard-3
         Scenario: 05 POST with misconfigured property profile returns 406
-            Given the claimSet "E2E-NoFurtherAuthRequiredClaimSet" is authorized with profile "Test-Profile-With-Unexisting-Property" and namespacePrefixes "uri://ed-fi.org"
             When a POST request is made to "/ed-fi/schools" with profile "Test-Profile-With-Unexisting-Property" for resource "School" with body
                   """
                   {
@@ -141,6 +140,7 @@ Feature: Profile Undefined and Misconfigured Usage
                       ]
                   }
                   """
-            Then the profile response status is 415
+            Then the profile response status is 406
              And the response body should have error type "urn:ed-fi:api:profile:invalid-profile-usage"
+             And the response body should have error message "The profile specified by the content type in the 'Content-Type' header is configured but invalid"
              And the response body status should equal the response status code

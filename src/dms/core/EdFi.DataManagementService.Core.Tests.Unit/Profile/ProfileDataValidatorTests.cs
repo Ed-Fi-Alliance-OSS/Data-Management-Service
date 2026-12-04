@@ -4,6 +4,7 @@
 // See the LICENSE and NOTICES files in the project root for more information.
 
 using System.Text.Json.Nodes;
+using EdFi.DataManagementService.Backend.External;
 using EdFi.DataManagementService.Core.ApiSchema;
 using EdFi.DataManagementService.Core.Profile;
 using FakeItEasy;
@@ -429,12 +430,15 @@ public class ProfileDataValidatorTests
             );
             var profile = new ProfileDefinition("TestProfile", [resourceProfile]);
 
-            var result = new ProfileDataValidator(_logger).Validate(profile, _effectiveApiSchemaProvider);
+            var result = new ProfileDataValidator(_logger).Validate(
+                profile,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
-            var severity =
-                serverGenerated || memberSelection == MemberSelection.IncludeOnly
-                    ? ValidationSeverity.Error
-                    : ValidationSeverity.Warning;
+            // Only an unknown IncludeAll extension under an ExcludeOnly parent is tolerated.
+            bool tolerated = unknownExtension && memberSelection == MemberSelection.ExcludeOnly;
+            var severity = tolerated ? ValidationSeverity.Warning : ValidationSeverity.Error;
             string contentType = writable ? "write" : "read";
             string? sharedMessage = invalidKind switch
             {
@@ -467,7 +471,7 @@ public class ProfileDataValidatorTests
                         ),
                     }
                 );
-            result.HasErrors.Should().Be(serverGenerated || memberSelection == MemberSelection.IncludeOnly);
+            result.HasErrors.Should().Be(!tolerated);
         }
 
         [Test]
@@ -488,7 +492,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", []);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.Should().NotBeNull();
@@ -507,7 +515,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.IsValid.Should().BeTrue();
@@ -524,7 +536,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.IsValid.Should().BeFalse();
@@ -560,7 +576,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.HasErrors.Should().BeFalse();
@@ -583,7 +603,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.IsValid.Should().BeTrue();
@@ -613,7 +637,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.IsValid.Should().BeTrue();
@@ -643,7 +671,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.IsValid.Should().BeFalse();
@@ -679,7 +711,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.IsValid.Should().BeFalse();
@@ -722,7 +758,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.IsValid.Should().BeFalse();
@@ -754,7 +794,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.IsValid.Should().BeTrue();
@@ -763,7 +807,7 @@ public class ProfileDataValidatorTests
         }
 
         [Test]
-        public void Validate_should_return_warning_for_ExcludeOnly_excluding_identity_member()
+        public void It_rejects_an_ExcludeOnly_rule_that_excludes_an_identity_property()
         {
             // Arrange
             var validator = new ProfileDataValidator(_logger);
@@ -784,13 +828,17 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
-            result.IsValid.Should().BeTrue(); // Warnings don't block
-            result.HasErrors.Should().BeFalse();
+            result.IsValid.Should().BeFalse();
+            result.HasErrors.Should().BeTrue();
             result.Failures.Should().HaveCount(1);
-            result.Failures[0].Severity.Should().Be(ValidationSeverity.Warning);
+            result.Failures[0].Severity.Should().Be(ValidationSeverity.Error);
             result.Failures[0].ProfileName.Should().Be("TestProfile");
             result.Failures[0].ResourceName.Should().Be("Student");
             result.Failures[0].MemberName.Should().Be("firstName");
@@ -800,7 +848,7 @@ public class ProfileDataValidatorTests
         }
 
         [Test]
-        public void Validate_should_return_warning_for_ExcludeOnly_with_non_existent_member()
+        public void It_rejects_an_ExcludeOnly_rule_naming_a_property_the_resource_lacks()
         {
             // Arrange
             var validator = new ProfileDataValidator(_logger);
@@ -821,13 +869,17 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
-            result.IsValid.Should().BeTrue(); // Warnings don't block
-            result.HasErrors.Should().BeFalse();
+            result.IsValid.Should().BeFalse();
+            result.HasErrors.Should().BeTrue();
             result.Failures.Should().HaveCount(1);
-            result.Failures[0].Severity.Should().Be(ValidationSeverity.Warning);
+            result.Failures[0].Severity.Should().Be(ValidationSeverity.Error);
             result.Failures[0].ProfileName.Should().Be("TestProfile");
             result.Failures[0].ResourceName.Should().Be("Student");
             result.Failures[0].MemberName.Should().Be("nonExistentProperty");
@@ -888,7 +940,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.IsValid.Should().BeFalse();
@@ -903,7 +959,7 @@ public class ProfileDataValidatorTests
         }
 
         [Test]
-        public void Validate_should_return_warning_for_ExcludeOnly_nested_object_with_nonexistent_property()
+        public void It_rejects_an_ExcludeOnly_object_rule_naming_a_property_the_object_lacks()
         {
             // Arrange
             var validator = new ProfileDataValidator(_logger);
@@ -955,13 +1011,17 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
-            result.IsValid.Should().BeTrue(); // Warnings don't block
-            result.HasErrors.Should().BeFalse();
+            result.IsValid.Should().BeFalse();
+            result.HasErrors.Should().BeTrue();
             result.Failures.Should().HaveCount(1);
-            result.Failures[0].Severity.Should().Be(ValidationSeverity.Warning);
+            result.Failures[0].Severity.Should().Be(ValidationSeverity.Error);
             result.Failures[0].ProfileName.Should().Be("TestProfile");
             result.Failures[0].ResourceName.Should().Be("Student");
             result.Failures[0].MemberName.Should().Be("address.nonExistentStreet");
@@ -970,7 +1030,7 @@ public class ProfileDataValidatorTests
         }
 
         [Test]
-        public void Validate_should_return_warning_for_ExcludeOnly_nested_object_excluding_identity_member()
+        public void It_rejects_an_ExcludeOnly_object_rule_that_excludes_an_identity_property()
         {
             // Arrange
             var validator = new ProfileDataValidator(_logger);
@@ -1023,13 +1083,17 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
-            result.IsValid.Should().BeTrue(); // Warnings don't block
-            result.HasErrors.Should().BeFalse();
+            result.IsValid.Should().BeFalse();
+            result.HasErrors.Should().BeTrue();
             result.Failures.Should().HaveCount(1);
-            result.Failures[0].Severity.Should().Be(ValidationSeverity.Warning);
+            result.Failures[0].Severity.Should().Be(ValidationSeverity.Error);
             result.Failures[0].ProfileName.Should().Be("TestProfile");
             result.Failures[0].ResourceName.Should().Be("Student");
             result.Failures[0].MemberName.Should().Be("address.street");
@@ -1096,7 +1160,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.IsValid.Should().BeFalse();
@@ -1111,7 +1179,7 @@ public class ProfileDataValidatorTests
         }
 
         [Test]
-        public void Validate_should_return_warning_for_ExcludeOnly_nested_collection_with_nonexistent_property()
+        public void It_rejects_an_ExcludeOnly_collection_rule_naming_a_property_its_items_lack()
         {
             // Arrange
             var validator = new ProfileDataValidator(_logger);
@@ -1168,13 +1236,17 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
-            result.IsValid.Should().BeTrue(); // Warnings don't block
-            result.HasErrors.Should().BeFalse();
+            result.IsValid.Should().BeFalse();
+            result.HasErrors.Should().BeTrue();
             result.Failures.Should().HaveCount(1);
-            result.Failures[0].Severity.Should().Be(ValidationSeverity.Warning);
+            result.Failures[0].Severity.Should().Be(ValidationSeverity.Error);
             result.Failures[0].ProfileName.Should().Be("TestProfile");
             result.Failures[0].ResourceName.Should().Be("Student");
             result.Failures[0].MemberName.Should().Be("addresses[].nonExistentZipCode");
@@ -1183,7 +1255,7 @@ public class ProfileDataValidatorTests
         }
 
         [Test]
-        public void Validate_should_return_warning_for_ExcludeOnly_nested_collection_excluding_identity_member()
+        public void It_rejects_an_ExcludeOnly_collection_rule_that_excludes_an_identity_property()
         {
             // Arrange
             var validator = new ProfileDataValidator(_logger);
@@ -1241,13 +1313,17 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
-            result.IsValid.Should().BeTrue(); // Warnings don't block
-            result.HasErrors.Should().BeFalse();
+            result.IsValid.Should().BeFalse();
+            result.HasErrors.Should().BeTrue();
             result.Failures.Should().HaveCount(1);
-            result.Failures[0].Severity.Should().Be(ValidationSeverity.Warning);
+            result.Failures[0].Severity.Should().Be(ValidationSeverity.Error);
             result.Failures[0].ProfileName.Should().Be("TestProfile");
             result.Failures[0].ResourceName.Should().Be("Student");
             result.Failures[0].MemberName.Should().Be("addresses[].street");
@@ -1308,7 +1384,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.IsValid.Should().BeTrue();
@@ -1368,7 +1448,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.IsValid.Should().BeFalse();
@@ -1380,8 +1464,11 @@ public class ProfileDataValidatorTests
             result.Failures[0].Message.Should().Contain("does not exist");
         }
 
-        [Test]
-        public void Validate_should_return_warning_for_ExcludeOnly_extension_excluding_identity_member()
+        [TestCase("Sample")]
+        [TestCase("sample")]
+        public void It_rejects_an_ExcludeOnly_extension_rule_that_excludes_an_identity_property(
+            string authoredExtensionName
+        )
         {
             // Arrange
             var validator = new ProfileDataValidator(_logger);
@@ -1427,7 +1514,7 @@ public class ProfileDataValidatorTests
                 [],
                 [
                     new ExtensionRule(
-                        "Sample",
+                        authoredExtensionName,
                         MemberSelection.ExcludeOnly,
                         null,
                         [new PropertyRule("identityField")],
@@ -1440,13 +1527,17 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
-            result.IsValid.Should().BeTrue(); // Warnings don't block
-            result.HasErrors.Should().BeFalse();
+            result.IsValid.Should().BeFalse();
+            result.HasErrors.Should().BeTrue();
             result.Failures.Should().HaveCount(1);
-            result.Failures[0].Severity.Should().Be(ValidationSeverity.Warning);
+            result.Failures[0].Severity.Should().Be(ValidationSeverity.Error);
             result.Failures[0].MemberName.Should().Be("_ext.Sample.identityField");
             result.Failures[0].Message.Should().Contain("identityField");
             result.Failures[0].Message.Should().Contain("identity member");
@@ -1481,7 +1572,11 @@ public class ProfileDataValidatorTests
             );
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.IsValid.Should().BeFalse();
@@ -1521,7 +1616,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.IsValid.Should().BeFalse();
@@ -1563,7 +1662,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert — the unknown extension is reported once, as an error, by the
             // mode-independent unknown-extension pre-pass.
@@ -1595,7 +1698,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.IsValid.Should().BeFalse();
@@ -1631,7 +1738,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.HasErrors.Should().BeTrue();
@@ -1669,7 +1780,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.IsValid.Should().BeFalse();
@@ -1703,7 +1818,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.HasErrors.Should().BeTrue();
@@ -1735,7 +1854,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.HasErrors.Should().BeTrue();
@@ -1767,7 +1890,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.HasErrors.Should().BeTrue();
@@ -1835,7 +1962,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.IsValid.Should().BeTrue();
@@ -1872,7 +2003,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.HasErrors.Should().BeTrue();
@@ -1914,7 +2049,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.HasErrors.Should().BeTrue();
@@ -1954,7 +2093,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.HasErrors.Should().BeTrue();
@@ -1995,7 +2138,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert — Sample resolves to schema key sample, so there is no missing-extension failure.
             result.IsValid.Should().BeTrue();
@@ -2029,7 +2176,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert — unknown extension under IncludeOnly is an error (profile is dropped at load).
             result.HasErrors.Should().BeTrue();
@@ -2069,7 +2220,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert — ExcludeOnly tolerates a missing reference: a warning is emitted (so the
             // profile still loads), and canonicalization drops the rule so no unresolved runtime
@@ -2168,7 +2323,11 @@ public class ProfileDataValidatorTests
                 ]
             );
 
-            var result = new ProfileDataValidator(_logger).Validate(profile, _effectiveApiSchemaProvider);
+            var result = new ProfileDataValidator(_logger).Validate(
+                profile,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             result.IsValid.Should().BeFalse();
             result.HasWarnings.Should().BeFalse();
@@ -2270,7 +2429,11 @@ public class ProfileDataValidatorTests
                 ]
             );
 
-            var result = new ProfileDataValidator(_logger).Validate(profile, _effectiveApiSchemaProvider);
+            var result = new ProfileDataValidator(_logger).Validate(
+                profile,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             string prefix = container switch
             {
@@ -2329,7 +2492,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert — IncludeAll tolerates a missing reference: a warning (clear feedback)
             // rather than a silent drop, and the rule is dropped by canonicalization.
@@ -2374,7 +2541,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert — error (profile rejected), not a warning that loads the profile with the
             // explicit IncludeOnly restriction silently dropped.
@@ -2422,7 +2593,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert — feedback is emitted (not silently dropped) with the nested rule's full
             // path; severity follows the enclosing IncludeAll object, so it is a warning.
@@ -2469,7 +2644,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert — reported with the collection-item path; severity follows the IncludeOnly
             // collection, so it is an error.
@@ -2523,7 +2702,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert — reported with the full extension-child object path; severity follows the
             // IncludeOnly object, so it is an error.
@@ -2578,7 +2761,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert — reported with the full extension-child collection path; severity follows
             // the IncludeOnly collection, so it is an error.
@@ -2614,7 +2801,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert — both resolve to schema key "sample", so the collision is rejected with an
             // error rather than throwing during navigation.
@@ -2650,7 +2841,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert — two missing-reference warnings (one per unresolved name), no error, and no
             // duplicate-collision failure.
@@ -2664,13 +2859,12 @@ public class ProfileDataValidatorTests
         }
 
         [Test]
-        public void Validate_should_not_escalate_extension_under_missing_object_in_exclude_only()
+        public void It_reports_a_missing_ExcludeOnly_object_but_not_its_extensions()
         {
             // Arrange — an ExcludeOnly profile references an object absent from the schema, and
             // that object contains an IncludeOnly extension. The missing object is reported by
-            // member-selection validation (warning under ExcludeOnly); the extension pre-pass must
-            // not descend into the missing object and escalate its nested extension to an error,
-            // which would reject a profile that previously loaded (a loadability regression).
+            // member-selection validation as an error; the extension pre-pass must not descend
+            // into the missing object and report its nested extension as well.
             var validator = new ProfileDataValidator(_logger);
             _apiSchemaDocuments = CreateSchemaWithProperties("Student", "firstName");
             A.CallTo(() => _effectiveApiSchemaProvider.Documents).Returns(_apiSchemaDocuments);
@@ -2705,17 +2899,25 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
-            // Assert — profile still loads with feedback: the missing object is a warning and the
-            // nested extension is not escalated to an error.
-            result.HasErrors.Should().BeFalse();
-            result.HasWarnings.Should().BeTrue();
-            result.Failures.Should().NotContain(f => f.MemberName == "nonexistentObject._ext.X");
+            // Assert — the profile is rejected for the missing object alone.
+            result.IsValid.Should().BeFalse();
+            result
+                .Failures.Should()
+                .ContainSingle()
+                .Which.Should()
+                .Match<ValidationFailure>(f =>
+                    f.Severity == ValidationSeverity.Error && f.MemberName == "nonexistentObject"
+                );
         }
 
         [Test]
-        public void Validate_should_not_escalate_extension_under_missing_collection_in_exclude_only()
+        public void It_reports_a_missing_ExcludeOnly_collection_but_not_its_extensions()
         {
             // Arrange — same as the missing-object case, for a collection absent from the schema.
             var validator = new ProfileDataValidator(_logger);
@@ -2753,13 +2955,21 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
-            // Assert — profile still loads with feedback: the missing collection is a warning and
-            // the nested extension is not escalated to an error.
-            result.HasErrors.Should().BeFalse();
-            result.HasWarnings.Should().BeTrue();
-            result.Failures.Should().NotContain(f => f.MemberName == "nonexistentCollection[]._ext.X");
+            // Assert — the profile is rejected for the missing collection alone.
+            result.IsValid.Should().BeFalse();
+            result
+                .Failures.Should()
+                .ContainSingle()
+                .Which.Should()
+                .Match<ValidationFailure>(f =>
+                    f.Severity == ValidationSeverity.Error && f.MemberName == "nonexistentCollection"
+                );
         }
 
         [Test]
@@ -2790,7 +3000,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert — samplestaff resolves to schema key sampleStaff; no missing-extension failure.
             result.IsValid.Should().BeTrue();
@@ -2834,7 +3048,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.HasErrors.Should().BeTrue();
@@ -2885,7 +3103,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.HasErrors.Should().BeTrue();
@@ -2918,7 +3140,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert — exactly one failure, the server-gen message
             result.Failures.Should().HaveCount(1);
@@ -2954,7 +3180,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.IsValid.Should().BeTrue();
@@ -2982,7 +3212,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.HasErrors.Should().BeTrue();
@@ -3014,7 +3248,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.HasErrors.Should().BeTrue();
@@ -3046,7 +3284,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.HasErrors.Should().BeTrue();
@@ -3098,7 +3340,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.HasErrors.Should().BeTrue();
@@ -3154,7 +3400,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.HasErrors.Should().BeTrue();
@@ -3207,7 +3457,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.HasErrors.Should().BeTrue();
@@ -3246,7 +3500,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.HasErrors.Should().BeTrue();
@@ -3287,7 +3545,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.HasErrors.Should().BeTrue();
@@ -3331,7 +3593,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.HasErrors.Should().BeTrue();
@@ -3384,7 +3650,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.HasErrors.Should().BeTrue();
@@ -3425,7 +3695,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.HasErrors.Should().BeTrue();
@@ -3467,7 +3741,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.HasErrors.Should().BeTrue();
@@ -3507,7 +3785,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.HasErrors.Should().BeTrue();
@@ -3560,7 +3842,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert — server-gen failure carries the full path.
             result
@@ -3612,7 +3898,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert
             result.HasErrors.Should().BeTrue();
@@ -3708,7 +3998,11 @@ public class ProfileDataValidatorTests
             var profileDefinition = new ProfileDefinition("TestProfile", [resourceProfile]);
 
             // Act
-            var result = validator.Validate(profileDefinition, _effectiveApiSchemaProvider);
+            var result = validator.Validate(
+                profileDefinition,
+                _effectiveApiSchemaProvider,
+                TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            );
 
             // Assert — exactly one failure: the server-generated item filter.
             result.HasErrors.Should().BeTrue();
@@ -3720,6 +4014,885 @@ public class ProfileDataValidatorTests
                     && f.MemberName == "schoolReference.addresses[].link"
                     && f.Message.Contains("server-generated field")
                 );
+        }
+    }
+
+    /// <summary>
+    /// ExcludeOnly rules the ODS/API rejects at load time: a rule that names a member
+    /// the resource does not have, or that excludes an identity member, is an error at any level.
+    /// </summary>
+    public class Given_ExcludeOnly_rules_the_ODS_API_rejects
+    {
+        // School: schoolId is an identity member; localEducationAgencyReference holds one too.
+        // addresses is a collection, webSite a scalar, and parent an object holding both kinds.
+        private const string SchoolSchema = """
+            { "type": "object", "properties": {
+                "schoolId": { "type": "integer" },
+                "webSite": { "type": "string" },
+                "localEducationAgencyReference": { "type": "object", "properties": {
+                    "localEducationAgencyId": { "type": "integer" } } },
+                "addresses": { "type": "array", "items": { "type": "object", "properties": {
+                    "city": { "type": "string" },
+                    "zoneReference": { "type": "object", "properties": {
+                        "zoneId": { "type": "integer" } } },
+                    "periods": { "type": "array", "items": { "type": "object",
+                        "properties": { "beginDate": { "type": "string" } } } } } } },
+                "keys": { "type": "array", "items": { "type": "object", "properties": {
+                    "keyCode": { "type": "string" } } } },
+                "assessments": { "type": "array", "items": { "type": "object", "properties": {
+                    "note": { "type": "string" },
+                    "assessmentReference": { "type": "object", "properties": {
+                        "assessmentIdentifier": { "type": "string" } } } } } },
+                "classPeriods": { "type": "array", "items": { "type": "object", "properties": {
+                    "note": { "type": "string" },
+                    "classPeriodReference": { "type": "object", "properties": {
+                        "classPeriodName": { "type": "string" },
+                        "schoolId": { "type": "integer" } } } } } },
+                "programs": { "type": "array", "items": { "type": "object", "properties": {
+                    "programReference": { "type": "object", "properties": {
+                        "programName": { "type": "string" } } },
+                    "staffReference": { "type": "object", "properties": {
+                        "staffUniqueId": { "type": "string" } } } } } },
+                "parent": { "type": "object", "properties": {
+                    "note": { "type": "string" },
+                    "rows": { "type": "array", "items": { "type": "object",
+                        "properties": { "known": { "type": "string" } } } },
+                    "parentReference": { "type": "object", "properties": {
+                        "parentId": { "type": "integer" } } } } }
+            } }
+            """;
+
+        private static readonly string[] _identityPaths =
+        [
+            "$.schoolId",
+            "$.localEducationAgencyReference.localEducationAgencyId",
+            "$.keys[*].keyCode",
+            "$.parent.parentReference.parentId",
+        ];
+
+        private IEffectiveApiSchemaProvider _effectiveApiSchemaProvider = null!;
+        private ProfileCollectionItemKeys _collectionItemKeys = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            var apiSchemaDocuments = new ApiSchemaBuilder()
+                .WithStartProject()
+                .WithStartResource("School")
+                .WithEndResource()
+                .WithEndProject()
+                .ToApiSchemaDocuments();
+            var resourceNode = (JsonObject)
+                apiSchemaDocuments
+                    .GetCoreProjectSchema()
+                    .FindResourceSchemaNodeByResourceName(new("School"))!;
+            resourceNode["jsonSchemaForInsert"] = JsonNode.Parse(SchoolSchema);
+            resourceNode["identityJsonPaths"] = new JsonArray([
+                .. _identityPaths.Select(path => (JsonNode)JsonValue.Create(path)),
+            ]);
+            _effectiveApiSchemaProvider = A.Fake<IEffectiveApiSchemaProvider>();
+            A.CallTo(() => _effectiveApiSchemaProvider.Documents).Returns(apiSchemaDocuments);
+
+            // The collection item keys as the compiled relational model resolves them: addresses
+            // items are keyed by city and each address's periods by beginDate; assessments items by
+            // the identifier in their assessmentReference; classPeriods items, which have no
+            // uniqueness constraint, by the identity of their one reference. programs and keys have
+            // none here, and addresses is not keyed by its zoneReference.
+            _collectionItemKeys = TestProfileCollectionItemKeys.For(
+                apiSchemaDocuments,
+                ("School", "$.addresses[].city"),
+                ("School", "$.addresses[].periods[].beginDate"),
+                ("School", "$.assessments[].assessmentReference.assessmentIdentifier"),
+                ("School", "$.classPeriods[].classPeriodReference.classPeriodName"),
+                ("School", "$.classPeriods[].classPeriodReference.schoolId")
+            );
+        }
+
+        private ProfileValidationResult Validate(ContentTypeDefinition content, bool writable = false) =>
+            new ProfileDataValidator(A.Fake<ILogger<ProfileDataValidator>>()).Validate(
+                new ProfileDefinition(
+                    "Repro",
+                    [
+                        new ResourceProfile(
+                            "School",
+                            null,
+                            writable ? null : content,
+                            writable ? content : null
+                        ),
+                    ]
+                ),
+                _effectiveApiSchemaProvider,
+                _collectionItemKeys
+            );
+
+        private static ContentTypeDefinition ExcludeOnly(
+            IReadOnlyList<PropertyRule>? properties = null,
+            IReadOnlyList<ObjectRule>? objects = null,
+            IReadOnlyList<CollectionRule>? collections = null
+        ) => new(MemberSelection.ExcludeOnly, properties ?? [], objects ?? [], collections ?? [], []);
+
+        private static ContentTypeDefinition IncludeAll(
+            IReadOnlyList<ObjectRule>? objects = null,
+            IReadOnlyList<CollectionRule>? collections = null
+        ) => new(MemberSelection.IncludeAll, [], objects ?? [], collections ?? [], []);
+
+        private static ObjectRule Object(
+            string name,
+            MemberSelection memberSelection = MemberSelection.IncludeAll,
+            IReadOnlyList<PropertyRule>? properties = null,
+            IReadOnlyList<ObjectRule>? objects = null,
+            IReadOnlyList<CollectionRule>? collections = null
+        ) => new(name, memberSelection, null, properties, objects, collections, null);
+
+        private static CollectionRule Collection(
+            string name,
+            MemberSelection memberSelection = MemberSelection.IncludeAll,
+            IReadOnlyList<PropertyRule>? properties = null,
+            IReadOnlyList<CollectionRule>? collections = null,
+            IReadOnlyList<ObjectRule>? objects = null
+        ) => new(name, memberSelection, null, properties, objects, collections, null, null);
+
+        private static void ShouldRejectFor(ProfileValidationResult result, string memberName, string message)
+        {
+            result.IsValid.Should().BeFalse();
+            result
+                .Failures.Should()
+                .ContainSingle()
+                .Which.Should()
+                .BeEquivalentTo(
+                    new ValidationFailure(ValidationSeverity.Error, "Repro", "School", memberName, message)
+                );
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void It_rejects_an_unknown_collection_with_its_own_IncludeAll_rule(bool writable)
+        {
+            string contentType = writable ? "write" : "read";
+
+            var result = Validate(ExcludeOnly(collections: [Collection("NoSuchCollection")]), writable);
+
+            ShouldRejectFor(
+                result,
+                "NoSuchCollection",
+                $"Collection 'NoSuchCollection' in {contentType} content type does not exist in resource 'School'."
+            );
+        }
+
+        [Test]
+        public void It_rejects_an_unknown_object()
+        {
+            var result = Validate(ExcludeOnly(objects: [Object("NoSuchObject")]));
+
+            ShouldRejectFor(
+                result,
+                "NoSuchObject",
+                "Object 'NoSuchObject' in read content type does not exist in resource 'School'."
+            );
+        }
+
+        [Test]
+        public void It_rejects_an_unknown_collection_inside_an_ExcludeOnly_collection()
+        {
+            var result = Validate(
+                IncludeAll(
+                    collections:
+                    [
+                        Collection(
+                            "addresses",
+                            MemberSelection.ExcludeOnly,
+                            collections: [Collection("NoSuchCollection")]
+                        ),
+                    ]
+                )
+            );
+
+            ShouldRejectFor(
+                result,
+                "addresses[].NoSuchCollection",
+                "Collection 'NoSuchCollection' in collection 'addresses' (read content type) does not exist."
+            );
+        }
+
+        [Test]
+        public void It_rejects_a_property_rule_naming_a_reference_that_holds_an_identity_member()
+        {
+            var result = Validate(
+                ExcludeOnly(properties: [new PropertyRule("localEducationAgencyReference")])
+            );
+
+            ShouldRejectFor(
+                result,
+                "localEducationAgencyReference",
+                "Property 'localEducationAgencyReference' in read content type ExcludeOnly is an identity member and cannot be excluded."
+            );
+        }
+
+        [Test]
+        public void It_rejects_a_listed_object_that_holds_an_identity_member()
+        {
+            var result = Validate(ExcludeOnly(objects: [Object("localEducationAgencyReference")]));
+
+            ShouldRejectFor(
+                result,
+                "localEducationAgencyReference",
+                "Object 'localEducationAgencyReference' in read content type ExcludeOnly contains an identity member and cannot be excluded."
+            );
+        }
+
+        [Test]
+        public void It_rejects_a_listed_collection_that_holds_an_identity_member()
+        {
+            var result = Validate(ExcludeOnly(collections: [Collection("keys")]));
+
+            ShouldRejectFor(
+                result,
+                "keys",
+                "Collection 'keys' in read content type ExcludeOnly contains an identity member and cannot be excluded."
+            );
+        }
+
+        [Test]
+        public void It_rejects_a_nested_listed_object_that_holds_an_identity_member()
+        {
+            var result = Validate(
+                IncludeAll(
+                    objects:
+                    [
+                        Object("parent", MemberSelection.ExcludeOnly, objects: [Object("parentReference")]),
+                    ]
+                )
+            );
+
+            ShouldRejectFor(
+                result,
+                "parent.parentReference",
+                "Nested object 'parentReference' in object 'parent' (read content type) ExcludeOnly contains an identity member and cannot be excluded."
+            );
+        }
+
+        [Test]
+        public void It_rejects_an_identity_property_inside_an_ExcludeOnly_collection()
+        {
+            var result = Validate(
+                IncludeAll(
+                    collections:
+                    [
+                        Collection(
+                            "keys",
+                            MemberSelection.ExcludeOnly,
+                            properties: [new PropertyRule("keyCode")]
+                        ),
+                    ]
+                )
+            );
+
+            ShouldRejectFor(
+                result,
+                "keys[].keyCode",
+                "Property 'keyCode' in collection 'keys' (read content type) is an identity member and cannot be excluded."
+            );
+        }
+
+        [Test]
+        public void It_accepts_members_that_exist_and_hold_no_identity_member()
+        {
+            var result = Validate(
+                ExcludeOnly(
+                    properties: [new PropertyRule("webSite")],
+                    collections:
+                    [
+                        Collection(
+                            "addresses",
+                            MemberSelection.ExcludeOnly,
+                            collections: [Collection("periods")]
+                        ),
+                    ]
+                )
+            );
+
+            result.Failures.Should().BeEmpty();
+            result.IsValid.Should().BeTrue();
+        }
+
+        [Test]
+        public void It_accepts_an_ExcludeOnly_object_listing_members_that_hold_no_identity_member()
+        {
+            // parent itself holds an identity member, so only its own ExcludeOnly rule may list
+            // members; listing parent under an ExcludeOnly parent would exclude it in full.
+            var result = Validate(
+                IncludeAll(
+                    objects:
+                    [
+                        Object(
+                            "parent",
+                            MemberSelection.ExcludeOnly,
+                            properties: [new PropertyRule("note")],
+                            collections: [Collection("rows")]
+                        ),
+                    ]
+                )
+            );
+
+            result.Failures.Should().BeEmpty();
+            result.IsValid.Should().BeTrue();
+        }
+
+        [TestCase("NoSuchCollection", "does not exist in resource 'School'")]
+        [TestCase("webSite", "is not a collection in resource 'School'")]
+        public void It_rejects_a_collection_rule_that_does_not_resolve_under_an_IncludeAll_root(
+            string name,
+            string reason
+        )
+        {
+            var result = Validate(IncludeAll(collections: [Collection(name)]), writable: true);
+
+            ShouldRejectFor(result, name, $"Collection '{name}' in write content type {reason}.");
+        }
+
+        [Test]
+        public void It_rejects_an_ExcludeOnly_rule_beneath_a_nested_IncludeAll_collection()
+        {
+            var result = Validate(
+                IncludeAll(
+                    collections:
+                    [
+                        Collection(
+                            "addresses",
+                            collections:
+                            [
+                                Collection(
+                                    "periods",
+                                    MemberSelection.ExcludeOnly,
+                                    properties: [new PropertyRule("NoSuchProperty")]
+                                ),
+                            ]
+                        ),
+                    ]
+                )
+            );
+
+            ShouldRejectFor(
+                result,
+                "addresses[].periods[].NoSuchProperty",
+                "Property 'NoSuchProperty' in collection 'periods' (read content type) does not exist."
+            );
+        }
+
+        [Test]
+        public void It_still_ignores_Property_rules_of_an_IncludeAll_rule()
+        {
+            var result = Validate(
+                IncludeAll(
+                    objects: [Object("parent", properties: [new PropertyRule("NoSuchProperty")])],
+                    collections: [Collection("addresses", properties: [new PropertyRule("NoSuchProperty")])]
+                )
+            );
+
+            result.Failures.Should().BeEmpty();
+            result.IsValid.Should().BeTrue();
+        }
+
+        [TestCase(MemberSelection.ExcludeOnly)]
+        [TestCase(MemberSelection.IncludeOnly)]
+        public void It_rejects_a_collection_rule_naming_a_member_that_is_not_a_collection(
+            MemberSelection memberSelection
+        )
+        {
+            var content = new ContentTypeDefinition(memberSelection, [], [], [Collection("webSite")], []);
+
+            var result = Validate(content);
+
+            ShouldRejectFor(
+                result,
+                "webSite",
+                "Collection 'webSite' in read content type is not a collection in resource 'School'."
+            );
+        }
+
+        [TestCase(MemberSelection.ExcludeOnly)]
+        [TestCase(MemberSelection.IncludeOnly)]
+        public void It_rejects_an_object_rule_naming_a_member_that_is_not_an_object(
+            MemberSelection memberSelection
+        )
+        {
+            var content = new ContentTypeDefinition(memberSelection, [], [Object("addresses")], [], []);
+
+            var result = Validate(content);
+
+            ShouldRejectFor(
+                result,
+                "addresses",
+                "Object 'addresses' in read content type is not an object in resource 'School'."
+            );
+        }
+
+        [Test]
+        public void It_rejects_a_nested_collection_rule_naming_a_member_that_is_not_a_collection()
+        {
+            var result = Validate(
+                IncludeAll(
+                    objects:
+                    [
+                        Object("parent", MemberSelection.ExcludeOnly, collections: [Collection("note")]),
+                    ]
+                )
+            );
+
+            ShouldRejectFor(
+                result,
+                "parent.note",
+                "Collection 'note' in object 'parent' (read content type) is not a collection."
+            );
+        }
+
+        private static void ShouldRejectExcludedItemKey(ProfileValidationResult result, string memberName)
+        {
+            result.IsValid.Should().BeFalse();
+            result
+                .Failures.Should()
+                .ContainSingle()
+                .Which.Should()
+                .Match<ValidationFailure>(failure =>
+                    failure.Severity == ValidationSeverity.Error
+                    && failure.MemberName == memberName
+                    && failure.Message.Contains("identity member")
+                );
+        }
+
+        [Test]
+        public void It_rejects_a_collection_rule_that_excludes_its_item_key()
+        {
+            var result = Validate(
+                IncludeAll(
+                    collections:
+                    [
+                        Collection(
+                            "addresses",
+                            MemberSelection.ExcludeOnly,
+                            properties: [new PropertyRule("city")]
+                        ),
+                    ]
+                ),
+                writable: true
+            );
+
+            ShouldRejectExcludedItemKey(result, "addresses[].city");
+        }
+
+        [Test]
+        public void It_rejects_a_collection_rule_that_excludes_the_object_holding_its_item_key()
+        {
+            var result = Validate(
+                IncludeAll(
+                    collections:
+                    [
+                        Collection(
+                            "assessments",
+                            MemberSelection.ExcludeOnly,
+                            objects: [Object("assessmentReference")]
+                        ),
+                    ]
+                ),
+                writable: true
+            );
+
+            ShouldRejectExcludedItemKey(result, "assessments[].assessmentReference");
+        }
+
+        [Test]
+        public void It_rejects_an_object_rule_that_excludes_an_item_key_inside_it()
+        {
+            var result = Validate(
+                IncludeAll(
+                    collections:
+                    [
+                        Collection(
+                            "assessments",
+                            objects:
+                            [
+                                Object(
+                                    "assessmentReference",
+                                    MemberSelection.ExcludeOnly,
+                                    properties: [new PropertyRule("assessmentIdentifier")]
+                                ),
+                            ]
+                        ),
+                    ]
+                ),
+                writable: true
+            );
+
+            ShouldRejectExcludedItemKey(result, "assessments[].assessmentReference.assessmentIdentifier");
+        }
+
+        [Test]
+        public void It_rejects_a_nested_collection_rule_that_excludes_its_item_key()
+        {
+            var result = Validate(
+                IncludeAll(
+                    collections:
+                    [
+                        Collection(
+                            "addresses",
+                            collections:
+                            [
+                                Collection(
+                                    "periods",
+                                    MemberSelection.ExcludeOnly,
+                                    properties: [new PropertyRule("beginDate")]
+                                ),
+                            ]
+                        ),
+                    ]
+                )
+            );
+
+            ShouldRejectExcludedItemKey(result, "addresses[].periods[].beginDate");
+        }
+
+        [Test]
+        public void It_accepts_excluding_a_whole_collection_whose_items_have_keys()
+        {
+            Validate(
+                IncludeAll(
+                    collections:
+                    [
+                        Collection(
+                            "addresses",
+                            MemberSelection.ExcludeOnly,
+                            collections: [Collection("periods")]
+                        ),
+                    ]
+                )
+            )
+                .Failures.Should()
+                .BeEmpty();
+
+            Validate(ExcludeOnly(collections: [Collection("addresses"), Collection("assessments")]))
+                .Failures.Should()
+                .BeEmpty();
+        }
+
+        [Test]
+        public void It_accepts_an_IncludeOnly_collection_rule_that_leaves_out_its_item_key()
+        {
+            var result = Validate(
+                IncludeAll(
+                    collections:
+                    [
+                        Collection(
+                            "assessments",
+                            MemberSelection.IncludeOnly,
+                            properties: [new PropertyRule("note")]
+                        ),
+                    ]
+                ),
+                writable: true
+            );
+
+            result.Failures.Should().BeEmpty();
+        }
+
+        [Test]
+        public void It_rejects_a_collection_rule_that_excludes_the_reference_keying_its_items()
+        {
+            var asObject = Validate(
+                IncludeAll(
+                    collections:
+                    [
+                        Collection(
+                            "classPeriods",
+                            MemberSelection.ExcludeOnly,
+                            objects: [Object("classPeriodReference")]
+                        ),
+                    ]
+                ),
+                writable: true
+            );
+            var asProperty = Validate(
+                IncludeAll(
+                    collections:
+                    [
+                        Collection(
+                            "classPeriods",
+                            MemberSelection.ExcludeOnly,
+                            properties: [new PropertyRule("classPeriodReference")]
+                        ),
+                    ]
+                )
+            );
+
+            ShouldRejectExcludedItemKey(asObject, "classPeriods[].classPeriodReference");
+            ShouldRejectExcludedItemKey(asProperty, "classPeriods[].classPeriodReference");
+        }
+
+        [Test]
+        public void It_rejects_an_object_rule_that_excludes_a_reference_derived_item_key()
+        {
+            var result = Validate(
+                IncludeAll(
+                    collections:
+                    [
+                        Collection(
+                            "classPeriods",
+                            objects:
+                            [
+                                Object(
+                                    "classPeriodReference",
+                                    MemberSelection.ExcludeOnly,
+                                    properties: [new PropertyRule("schoolId")]
+                                ),
+                            ]
+                        ),
+                    ]
+                ),
+                writable: true
+            );
+
+            ShouldRejectExcludedItemKey(result, "classPeriods[].classPeriodReference.schoolId");
+        }
+
+        [Test]
+        public void It_accepts_excluding_a_reference_that_does_not_key_its_items()
+        {
+            // programs items hold two references, so neither keys them; addresses items are
+            // keyed by city, not by their zoneReference.
+            Validate(
+                IncludeAll(
+                    collections:
+                    [
+                        Collection(
+                            "programs",
+                            MemberSelection.ExcludeOnly,
+                            objects: [Object("programReference")]
+                        ),
+                        Collection(
+                            "addresses",
+                            MemberSelection.ExcludeOnly,
+                            objects: [Object("zoneReference")]
+                        ),
+                    ]
+                ),
+                writable: true
+            )
+                .Failures.Should()
+                .BeEmpty();
+        }
+
+        [Test]
+        public void It_accepts_excluding_a_whole_collection_keyed_by_its_reference()
+        {
+            Validate(ExcludeOnly(collections: [Collection("classPeriods")]), writable: true)
+                .Failures.Should()
+                .BeEmpty();
+            Validate(
+                IncludeAll(
+                    collections:
+                    [
+                        Collection(
+                            "classPeriods",
+                            MemberSelection.ExcludeOnly,
+                            properties: [new PropertyRule("note")]
+                        ),
+                    ]
+                ),
+                writable: true
+            )
+                .Failures.Should()
+                .BeEmpty();
+        }
+    }
+
+    /// <summary>
+    /// Every resource in the API schema is part of the compiled relational model. A resource the
+    /// model lacks has no known collection keys, so its profile is rejected rather than loaded
+    /// without key validation.
+    /// </summary>
+    [TestFixture]
+    public class Given_A_Resource_Missing_From_The_Compiled_Model : ProfileDataValidatorTests
+    {
+        [Test]
+        public void It_rejects_the_profile()
+        {
+            var apiSchemaDocuments = new ApiSchemaBuilder()
+                .WithStartProject()
+                .WithStartResource("School")
+                .WithEndResource()
+                .WithEndProject()
+                .ToApiSchemaDocuments();
+            var effectiveApiSchemaProvider = A.Fake<IEffectiveApiSchemaProvider>();
+            A.CallTo(() => effectiveApiSchemaProvider.Documents).Returns(apiSchemaDocuments);
+            var definition = new ProfileDefinition(
+                "Repro",
+                [
+                    new ResourceProfile(
+                        "School",
+                        null,
+                        new ContentTypeDefinition(MemberSelection.IncludeAll, [], [], [], []),
+                        null
+                    ),
+                ]
+            );
+
+            var result = new ProfileDataValidator(A.Fake<ILogger<ProfileDataValidator>>()).Validate(
+                definition,
+                effectiveApiSchemaProvider,
+                ProfileCollectionItemKeys.From(
+                    new Dictionary<QualifiedResourceName, IReadOnlyList<CollectionItemKeyPath>>()
+                )
+            );
+
+            result
+                .Failures.Should()
+                .ContainSingle()
+                .Which.Should()
+                .BeEquivalentTo(
+                    new ValidationFailure(
+                        ValidationSeverity.Error,
+                        "Repro",
+                        "School",
+                        null,
+                        "Resource 'School' does not exist in the compiled relational model."
+                    )
+                );
+        }
+    }
+
+    /// <summary>
+    /// A collection of descriptor URIs has scalar items keyed by their own value. A rule naming the
+    /// collection validates against the compiled model's keys, with no named members inside its
+    /// items, and a rule of the wrong kind or for an absent item member is still an error.
+    /// Definitions here are parsed but not canonicalized, so wrong-kind rules reach validation.
+    /// </summary>
+    [TestFixture]
+    public class Given_A_Scalar_Descriptor_Array_In_The_Compiled_Model : ProfileDataValidatorTests
+    {
+        private ProfileCollectionItemKeys _keys = null!;
+
+        [SetUp]
+        public async Task Setup()
+        {
+            var compiler = ScalarDescriptorArrayKeyFixture.CreateRuntimeCompiler();
+            _keys = ProfileCollectionItemKeys.FromModel(
+                (await compiler.CompileAsync(compiler.GetCurrentKey(), CancellationToken.None)).Model
+            );
+        }
+
+        [TestCase("ExcludeOnly", "IncludeAll")]
+        [TestCase("ExcludeOnly", "ExcludeOnly")]
+        [TestCase("IncludeOnly", "IncludeAll")]
+        [TestCase("IncludeOnly", "IncludeOnly")]
+        public void It_accepts_a_rule_for_the_collection(string parentSelection, string collectionSelection)
+        {
+            Validate(
+                $"""
+                <ReadContentType memberSelection="{parentSelection}">
+                    <Collection name="gradeLevelDescriptors" memberSelection="{collectionSelection}"/>
+                </ReadContentType>
+                <WriteContentType memberSelection="{parentSelection}">
+                    <Collection name="gradeLevelDescriptors" memberSelection="{collectionSelection}"/>
+                </WriteContentType>
+                """
+            )
+                .Failures.Should()
+                .BeEmpty();
+        }
+
+        [Test]
+        public void It_rejects_a_member_rule_inside_the_scalar_items()
+        {
+            Validate(
+                """
+                <WriteContentType memberSelection="IncludeAll">
+                    <Collection name="gradeLevelDescriptors" memberSelection="ExcludeOnly">
+                        <Property name="codeValue"/>
+                    </Collection>
+                </WriteContentType>
+                """
+            )
+                .Failures.Should()
+                .ContainSingle()
+                .Which.Should()
+                .Match<ValidationFailure>(failure =>
+                    failure.Severity == ValidationSeverity.Error
+                    && failure.Message.Contains("'codeValue'")
+                    && failure.Message.Contains("does not exist")
+                );
+        }
+
+        [Test]
+        public void It_warns_of_an_extension_rule_inside_the_scalar_items()
+        {
+            Validate(
+                """
+                <ReadContentType memberSelection="IncludeAll">
+                    <Collection name="gradeLevelDescriptors" memberSelection="IncludeAll">
+                        <Extension name="sample" memberSelection="IncludeAll"/>
+                    </Collection>
+                </ReadContentType>
+                """
+            )
+                .Failures.Select(failure => $"{failure.Severity}: {failure.Message}")
+                .Should()
+                .Equal(
+                    "Warning: Extension 'sample' in read content type does not exist in resource 'School'."
+                );
+        }
+
+        [Test]
+        public void It_rejects_an_object_rule_naming_the_collection()
+        {
+            Validate(
+                """
+                <ReadContentType memberSelection="ExcludeOnly">
+                    <Object name="gradeLevelDescriptors" memberSelection="IncludeAll"/>
+                </ReadContentType>
+                """
+            )
+                .Failures.Should()
+                .ContainSingle()
+                .Which.Message.Should()
+                .Be(
+                    "Object 'gradeLevelDescriptors' in read content type is not an object in resource 'School'."
+                );
+        }
+
+        [Test]
+        public void It_rejects_a_collection_rule_naming_a_scalar_property()
+        {
+            Validate(
+                """
+                <ReadContentType memberSelection="ExcludeOnly">
+                    <Collection name="nameOfInstitution" memberSelection="IncludeAll"/>
+                </ReadContentType>
+                """
+            )
+                .Failures.Should()
+                .ContainSingle()
+                .Which.Message.Should()
+                .Be(
+                    "Collection 'nameOfInstitution' in read content type is not a collection in resource 'School'."
+                );
+        }
+
+        private ProfileValidationResult Validate(string contentTypes)
+        {
+            ProfileDefinition definition = ProfileDefinitionParser
+                .Parse(
+                    $"""
+                    <Profile name="ScalarArray">
+                        <Resource name="School">{contentTypes}</Resource>
+                    </Profile>
+                    """
+                )
+                .Definition!;
+
+            return new ProfileDataValidator(A.Fake<ILogger<ProfileDataValidator>>()).Validate(
+                definition,
+                ScalarDescriptorArrayKeyFixture.CreateEffectiveApiSchemaProvider(),
+                _keys
+            );
         }
     }
 }

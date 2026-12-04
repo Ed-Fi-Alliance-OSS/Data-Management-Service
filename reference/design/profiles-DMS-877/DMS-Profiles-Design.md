@@ -65,6 +65,30 @@ POST/PUT: Content-Type: application/vnd.ed-fi.student.exclude-birthdate.writable
 
 Note: Profiles do not apply to DELETE operations.
 
+A GET's `Accept` header can list several media types, in one comma-separated
+field or in repeated `Accept` fields. DMS searches the fields in order, and the
+entries of each field in order, and selects the first entry that names an Ed-Fi
+profile (a media type that starts with `application/vnd.ed-fi.`), skipping an
+entry whose quality is zero (`q=0`). Other quality values do not change the
+order. For example, the following header selects `exclude-birthdate`, because
+standard JSON listed first does not bypass a profile listed after it.
+
+```text
+Accept: application/json, application/vnd.ed-fi.student.exclude-birthdate.readable+json
+```
+
+Only the selected entry is checked, so a selected entry that does not match the
+profile format `application/vnd.ed-fi.{resource}.{profile}.{readable|writable}+json`
+answers 400 (section 8.4), and a profile listed after it, or only with `q=0`, is
+ignored. Only the media type is checked against that format. In an `Accept`
+header DMS ignores the parameters after a `;`, so a valid profile media type
+with malformed parameters is accepted.
+When no entry is selected, the GET proceeds as if it named no profile, and the
+client's assignments decide which profile applies (section 2.3). ODS/API 7.3.2
+instead checks only the start of each raw `Accept` field, so it skips a field
+that begins with `application/json`. A POST or PUT names its profile in its
+`Content-Type` header instead.
+
 ### 2.3 Implicit Profile Application
 
 When a client's application has exactly **one** profile assigned that covers
@@ -513,23 +537,40 @@ profile's WriteContentType excludes:
 - Any required embedded objects (or required members within embedded objects)
 
 A collection or embedded object listed in an `ExcludeOnly` rule counts as
-excluded, whatever the `memberSelection` of its own element (7.2, 7.4), when the
-schema declares the member as that kind. A listed element whose kind does not
-match the schema, such as an `<Object>` that names a scalar or an array, is
-ignored: it excludes nothing and defines no scope, so the write stores the
-member as sent. A listed extension does not make the resource non-creatable
-(7.5).
+excluded, whatever the `memberSelection` of its own element (7.2, 7.4). A listed
+extension does not make the resource non-creatable (7.5).
+
+As in the ODS/API, an `<Object>` or `<Collection>` element matches the member it
+names whatever the member's kind. When the profile loads, DMS moves each such
+rule to the kind the schema declares: an element that names a collection becomes
+a collection rule and one that names an object an object rule, each keeping its
+`memberSelection` and child elements, and one that names a scalar becomes a
+`<Property>` rule. So `<Object name="gradeLevels">` under `ExcludeOnly` excludes
+the `gradeLevels` collection, and under `IncludeOnly` includes it with the
+element's own rule. One exception keeps the write behavior DMS had before rules
+were moved by kind: under a write `IncludeOnly` rule, an `<Object>` element that
+names an array of scalar items, such as descriptor URIs, is dropped, so the
+write leaves the array out. The relational backend stores only object items.
+Validation still checks the element as a collection rule, and reads and the
+other write rules move it as usual. A collection item filter on an element that
+names an object or scalar is dropped. When an `<Object>` and a `<Collection>`
+element name the same member, the element that comes first in the XML applies,
+whichever kind it is, as the ODS/API takes the first element that names a
+member. The other is still validated against the member as if it applied, so an
+unknown member or an excluded identity member in it rejects the profile. Inside
+a moved element, at any depth, the same holds for several `<Object>` or
+`<Collection>` elements that name one member. The child elements of an element
+that names a scalar select nothing, but a server-generated name among them still
+rejects the profile.
 
 Request validation neither requires nor validates a collection, object or
-extension that an `ExcludeOnly` rule lists and the schema declares as that kind
-(an array for `<Collection>`, an object for `<Object>`). A request may omit such
-a member even when the resource requires it, or send a value that would fail
-validation; the write ignores it either way. A POST that creates the resource
-therefore reaches this check and returns `data-policy-enforced`, not
+extension that an `ExcludeOnly` rule lists. A request may omit such a member
+even when the resource requires it, or send a value that would fail validation;
+the write ignores it either way. A POST that creates the resource therefore
+reaches this check and returns `data-policy-enforced`, not
 `data-validation-failed`. Every other required member is still required by
 schema validation, including one that an `IncludeOnly` rule leaves out or a
-`<Property>` rule excludes, and a listed element whose kind does not match the
-schema.
+`<Property>` rule excludes.
 
 **Note:** Update (PUT) behavior is different, and so is a POST that updates an
 existing resource. The creatability check on the resource itself does not
@@ -644,23 +685,31 @@ non-key properties, leaving existing values in place.
 
 Excluding a **key field** (part of the collection item's natural key) is
 **not supported** for PUT merge. Key fields determine which existing item
-the incoming item should be matched against. In ODS/API, attempting to
-exclude a key field results in a `DataPolicyException` because the signature
-(identity) of the item cannot be determined without all key fields.
+the incoming item should be matched against.
 
-DMS refuses every write under a profile that keeps a collection visible but
-hides one of its key fields, a PUT as well as a POST, before it shapes the
-request. A collection that the profile excludes in full is not checked, because
-a write keeps its items as stored and never matches them. The refusal is currently reported as a server error;
-DMS-1703 decides how DMS answers a profile the ODS/API rejects. Request schema
-validation runs before this check, so a request that also fails schema
-validation returns `data-validation-failed` instead. A key field counts as
-excluded when a `<Property>` rule hides it, when it lies under an `<Object>`
-that the collection's `ExcludeOnly` rule lists (such as `assessmentReference`
-on `requiredAssessments`), or when the rule of an `<Object>` it lies under
-leaves it out. As in the ODS/API, an `IncludeOnly` collection rule includes a
-key reference it lists as an `<Object>`, so listing `assessmentReference` that
-way keeps its key fields visible unless the object's own rule leaves one out.
+As in the ODS/API, a key field is an identity member of its collection item,
+so an `ExcludeOnly` rule inside the item cannot exclude it: a `<Property>` rule
+that lists it, or an `<Object>` rule that lists an object holding it (such as
+`assessmentReference` on `requiredAssessments`), makes the profile invalid. DMS
+rejects such a profile when it loads, from the key paths the compiled relational
+mapping set binds to each collection table, the same keys a PUT merge matches
+on: the collection's `arrayUniquenessConstraints` or, for an item with none, the
+identity of its one document reference (such as `classPeriodReference` on
+BellSchedule `classPeriods`). A request that names such a profile answers 406 (8.1,
+[Profile-Validation-Rules.md](./Profile-Validation-Rules.md)). A rule that
+excludes the whole collection is valid, because a write keeps its items as
+stored and never matches them.
+
+DMS also refuses, before it shapes the request, every write under a profile
+that keeps a collection visible but hides one of its key fields another way,
+such as an `IncludeOnly` rule that leaves one out. That refusal is still
+reported as a server error. The ODS/API instead always includes an item's key
+fields under `IncludeOnly`; DMS does not yet. Request schema validation runs
+before this check, so a request that also fails schema validation returns
+`data-validation-failed` instead. As in the ODS/API, an `IncludeOnly`
+collection rule includes a key reference it lists as an `<Object>`, so listing
+`assessmentReference` that way keeps its key fields visible unless the object's
+own rule leaves one out.
 
 **Key fields for collections** are defined by the `ArrayUniquenessConstraint`
 in the ApiSchema. For example, for addresses, the key fields are:
@@ -948,15 +997,11 @@ listed object is excluded in full, whatever its own `memberSelection` and child
 elements: a GET leaves it out, a PUT or a POST that updates keeps it as stored,
 including any reference inside it, even when the request omits it, and a POST
 that creates a resource is refused with `data-policy-enforced` when the object
-is required. One exception applies: an object that carries the resource's
-identity, such as `schoolReference` on a StudentSchoolAssociation, is not
-excluded, because a write cannot omit the resource's identity. Reads and writes
-treat it differently:
-
-- A write applies the object's own rule to its members, and still keeps every
-  identity member the rule leaves out (5.4).
-- A GET returns the whole object, as it returns every root identity member,
-  before any rule is evaluated; the object's own rule does not filter it.
+is required. An object that carries the resource's identity, such as
+`schoolReference` on a StudentSchoolAssociation, cannot be listed: as in the
+ODS/API, listing it excludes an identity member, so the profile is rejected when
+it loads and a request that names it answers 406 (8.1,
+[Profile-Validation-Rules.md](./Profile-Validation-Rules.md)).
 
 Under an `IncludeOnly` or `IncludeAll` parent, the object is visible and its
 own mode filters its members:
@@ -1060,6 +1105,18 @@ the extension:
   under an `IncludeAll` parent every extension is included. A listed
   extension's own `memberSelection` filters its members.
 
+Select an extension with an `<Extension>` element that names its namespace.
+The `_ext` member is the structural wrapper that holds the namespaces. A
+`Property`, `Object` or `Collection` rule that names `_ext` at any depth makes
+the profile invalid at load with an Error. For example,
+`<Collection name="_ext" memberSelection="IncludeAll"/>` rejects the profile,
+and `<Extension name="Sample" memberSelection="IncludeAll"/>` selects the
+Sample extension.
+
+This rule keeps reads and writes consistent. A write would treat a rule naming
+`_ext` as an ordinary member and could remove the submitted wrapper. A read
+projects `_ext` only through `<Extension>` elements and would still return it.
+
 #### Extension XML Structure
 
 ```xml
@@ -1136,13 +1193,63 @@ invalid or misconfigured profiles gracefully at runtime. This could occur due to
 When DMS encounters an invalid profile, it should return an appropriate error
 response (see 8.2) rather than throwing an unhandled exception.
 
+A profile whose definition fails to parse, or fails validation against the API
+schema (see Profile-Validation-Rules.md), is rejected when DMS loads the
+profile catalog. DMS logs XML parse failures at Warning and schema validation
+failures at Error. As in the ODS/API, it keeps a rejected profile out of
+discovery, OpenAPI and profile selection, but remembers that it exists.
+Rejected and unknown profiles are then answered differently:
+
+- A GET whose `Accept` header selects a rejected profile (section 2.2), or a PUT
+  or POST whose `Content-Type` header names one, answers 406, saying the profile
+  is configured but invalid. Only the entry a GET selects can produce this 406.
+  A rejected profile listed after the selected one, or only with `q=0`, does not
+  cause it. Profile names in headers match case-insensitively, and a rejected
+  name is checked first, as in the ODS/API: when CMS holds a loaded profile and
+  a rejected one whose names differ only in case, a header naming either
+  spelling answers the rejected 406. A selected or named profile the catalog
+  does not list answers 406 for GET and 415 for POST/PUT, saying the profile is
+  not supported by this host.
+- Every resource request from a client that has a rejected profile assigned
+  answers 406, whatever the resource, method or profile header, saying the
+  assigned profile is configured but invalid. DMS checks the assignments
+  separately from the header, so this holds when the `Accept` header selects a
+  valid profile, mentions a profile only with `q=0`, or selects none. It takes
+  precedence over profile selection. A malformed profile header is still
+  answered 400 first. The ODS/API also refuses these requests, but through an
+  unhandled exception that answers 500; DMS answers 406 instead.
+- DELETE and Change Query requests apply no profile. Both refuse a client that
+  has a rejected profile assigned. The check runs on resource DELETE requests
+  and on the resource Change Query GETs for `/deletes` and `/keyChanges`. The
+  fixed `availableChangeVersions` endpoint uses a separate pipeline. Each
+  request that reaches the check resolves the client's application context and
+  then its cached profile assignments, including for a client with no profiles
+  assigned. A missing application context answers 401. An unavailable
+  application context answers 503, as does a failed Configuration Service lookup
+  of the assignments on a cache miss. The check fails closed. Earlier releases
+  resolved the application context in these pipelines only when the resource
+  used ownership-based authorization. A Change Query GET also checks the profile
+  its `Accept` header selects (section 2.2), as the ODS/API checks a profile
+  header before it dispatches the request. A malformed header answers 400, a
+  rejected name 406 configured but invalid, and an unknown name 406 not
+  supported by this host. A writable header naming a loaded profile answers 400,
+  as on other GETs. A readable header that names a loaded profile, or standard
+  JSON, gets the usual Change Query response without the profile. DELETE ignores
+  profile headers.
+- A profile CMS lists but answers 404 for is absent, not rejected, and an
+  assigned profile id the catalog does not list is still dropped.
+
 ### 8.2 Error Response Matrix
 
-The following error responses match the ODS/API implementation:
+The following error responses match the ODS/API implementation, except that a
+client with an invalid profile assigned is answered 406 where the ODS/API
+fails with an unhandled 500, and the check order differs as noted below the
+table:
 
 | Scenario | HTTP | Error Type |
 |----------|------|------------|
-| Invalid/malformed profile header format | 400 | `profile:invalid-profile-usage` |
+| `Content-Type` (POST/PUT) that is not a valid media type, including malformed parameters on a profile media type | 415 | `unsupported-media-type` |
+| Profile media type doesn't match the Ed-Fi profile format (parameters after `;` are not checked) | 400 | `profile:invalid-profile-usage` |
 | Invalid usage type in header (not "readable"/"writable") | 400 | `profile:invalid-profile-usage` |
 | Wrong usage type for HTTP method (writable with GET) | 400 | `profile:invalid-profile-usage` |
 | Wrong usage type for HTTP method (readable with POST/PUT) | 400 | `profile:invalid-profile-usage` |
@@ -1150,19 +1257,46 @@ The following error responses match the ODS/API implementation:
 | Profile doesn't cover the requested resource | 400 | `profile:invalid-profile-usage` |
 | Profile doesn't exist (GET) | 406 | `profile:invalid-profile-usage` |
 | Profile doesn't exist (POST/PUT) | 415 | `profile:invalid-profile-usage` |
-| Profile is misconfigured/invalid | 406 | `profile:invalid-profile-usage` |
+| Profile selected by `Accept` (GET) or named in `Content-Type` (PUT, POST) is misconfigured/invalid | 406 | `profile:invalid-profile-usage` |
+| Client has a misconfigured/invalid profile assigned (any resource request) | 406 | `profile:invalid-profile-usage` |
 | Resource not available for usage type in profile | 405 | `profile:method-usage` |
 | Multiple profiles assigned, none specified | 403 | `security:data-policy:incorrect-usage` |
 | Client not authorized for specified profile | 403 | `security:data-policy:incorrect-usage` |
 | Profile excludes required members (non-creatable) | 400 | `data-policy-enforced` |
 | Profile excludes required child item members | 400 | `data-policy-enforced` |
 | Profile data unavailable from the Configuration Service (any failure other than a 404 for a single profile, including timeout, transport, malformed response, or a 404 for the application) | 503 | `service-unavailable` |
+| Relational mapping set unavailable while DMS builds the profile catalog | 503 | `service-unavailable` |
 
 **Note:** All error types use the `urn:ed-fi:api:` prefix.
 
-**Note:** The 503 row applies to resource requests, token info, and the profile
-metadata endpoints. Existing missing/invalid-profile 406/415 behavior remains
-unchanged; dependency-fetch failures return 503.
+**Note:** The checks run in this order on a resource request. On POST and PUT,
+the whole `Content-Type` value, parameters included, must first parse as a
+supported media type, or the request answers 415 before any profile lookup. A
+client with a rejected profile assigned is then answered 406, whatever the
+method or header, so on a write it gets 406 even when the header names an
+unknown profile. After those checks, a header that matches the profile format
+is resolved in this order, answering the first failure: a profile name the
+catalog rejected (406), an unknown profile name (406 for GET, 415 for POST and
+PUT), a profile not assigned to the client when an assigned profile covers the
+resource and method (403), a resource that doesn't match the requested resource
+(400), a usage type that doesn't suit the method (400), and a profile that
+doesn't cover the resource (400, or 403 under the same assignment condition).
+So a GET whose `Accept` header names a rejected profile with writable usage
+answers 406 in DMS. The ODS/API checks the usage type first and answers 400.
+Change Query GETs use the narrower checks described in section 8.1 instead of
+this sequence.
+
+**Note:** The 503 rows apply to resource requests, token info, and the profile
+metadata endpoints. A failed fetch of profile data from the Configuration
+Service answers 503 rather than any of the profile answers above. Building a
+non-empty catalog also resolves the deployment's relational mapping set, whose
+compiled collection keys validate each profile. See
+[Profile-Validation-Rules.md](./Profile-Validation-Rules.md). When that mapping
+set is unavailable, DMS logs the cause and answers 503. The profile cache stores
+only completed catalogs. A request that needs the catalog after a failed build
+starts another build. A mapping set provider with a nonzero
+`MappingPacks:FailureCooldownSeconds` returns its cached mapping failure until
+the cooldown expires.
 
 ### 8.3 Error Response Format
 
@@ -1242,6 +1376,40 @@ For readable content-type with POST/PUT:
     "correlationId": "abc-123-def",
     "errors": [
         "The profile specified by the content type in the 'Accept' header is not supported by this host."
+    ]
+}
+```
+
+#### Profile Configured but Invalid (406)
+
+A GET whose `Accept` header selects a rejected profile (section 2.2), or a PUT
+or POST whose `Content-Type` header names one (the message then names
+`Content-Type`):
+
+```json
+{
+    "detail": "The request construction was invalid with respect to usage of a data policy.",
+    "type": "urn:ed-fi:api:profile:invalid-profile-usage",
+    "title": "Invalid Profile Usage",
+    "status": 406,
+    "correlationId": "abc-123-def",
+    "errors": [
+        "The profile specified by the content type in the 'Accept' header is configured but invalid."
+    ]
+}
+```
+
+A request from a client that has a rejected profile assigned:
+
+```json
+{
+    "detail": "The request construction was invalid with respect to usage of a data policy.",
+    "type": "urn:ed-fi:api:profile:invalid-profile-usage",
+    "title": "Invalid Profile Usage",
+    "status": 406,
+    "correlationId": "abc-123-def",
+    "errors": [
+        "A profile assigned to the API client is configured but invalid."
     ]
 }
 ```
@@ -1446,6 +1614,13 @@ profile still means that profile is absent. A 404 for the application is a
 failure, not "no profiles assigned": the application id comes from the
 client's resolved application context, so the 404 means DMS and the
 Configuration Service disagree.
+
+**Assignments and the catalog:** An application's assigned profile ids and the
+profile catalog are cached separately and expire independently. The ids are
+correlated with the current catalog on each request, so an assigned profile
+that a refreshed catalog rejects refuses the client at once, and one the
+catalog repairs is applied again, without waiting for the assignments to
+expire.
 
 ---
 

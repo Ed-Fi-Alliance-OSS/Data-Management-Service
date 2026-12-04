@@ -68,6 +68,10 @@ public class Given_Scope_Validation_Is_Enabled_For_Profile_Resolution_Middleware
 
         services.AddSingleton<IProfileService>(A.Fake<IProfileService>());
         services.AddTransient<ProfileResolutionMiddleware>();
+        services.AddTransient<AssignedProfileGuardMiddleware>();
+        services.AddTransient<ILogger<AssignedProfileGuardMiddleware>>(_ =>
+            NullLogger<AssignedProfileGuardMiddleware>.Instance
+        );
         services.AddTransient<ILogger<ProfileResolutionMiddleware>>(_ =>
             NullLogger<ProfileResolutionMiddleware>.Instance
         );

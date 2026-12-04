@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-    An IncludeOnly rule whose Object element names the required gradeLevels collection. The element
-    does not include gradeLevels, so the profile hides a required member and cannot create a School.
+    An IncludeOnly rule whose Object element names the required gradeLevels collection. As in the
+    ODS/API, the element includes gradeLevels whatever its kind, so the profile can create a School.
 -->
 <Profile name="IncludeOnly-Mismatched-Kinds">
     <Resource name="School">

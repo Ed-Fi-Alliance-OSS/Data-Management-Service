@@ -131,25 +131,50 @@ public static class ProfileDefinitionParser
         };
     }
 
+    /// <remarks>
+    /// A member rule (Property, Object or Collection) whose <c>name</c> attribute is missing or empty
+    /// is skipped, as the ODS/API skips it. Any other name is kept as written, even when it is only
+    /// whitespace, which the profile XSD allows. A scope that validates the rule, such as ExcludeOnly,
+    /// then rejects it as a member the resource does not have; a read IncludeAll scope ignores it, as
+    /// it ignores any absent member.
+    /// </remarks>
     private static IReadOnlyList<PropertyRule> ParseProperties(XElement parentElement)
     {
         return parentElement
             .Elements("Property")
             .Select(e => e.Attribute("name")?.Value)
-            .Where(name => !string.IsNullOrWhiteSpace(name))
+            .Where(name => !string.IsNullOrEmpty(name))
             .Select(name => new PropertyRule(name!))
             .ToList();
     }
 
+    /// <summary>
+    /// Returns the child elements of <paramref name="parentElement"/> with the given name, each with
+    /// its position among all of the parent's child elements, so a rule keeps its place in the XML
+    /// relative to rules of other kinds.
+    /// </summary>
+    private static IEnumerable<(XElement Element, int SourceOrder)> ChildElements(
+        XElement parentElement,
+        string name
+    ) =>
+        parentElement
+            .Elements()
+            .Select((element, position) => (element, position))
+            .Where(child => child.element.Name == name);
+
     private static IReadOnlyList<ObjectRule> ParseObjects(XElement parentElement)
     {
-        return parentElement.Elements("Object").Select(ParseObject).Where(o => o != null).ToList()!;
+        return ChildElements(parentElement, "Object")
+            .Select(child => ParseObject(child.Element, child.SourceOrder))
+            .OfType<ObjectRule>()
+            .ToList();
     }
 
-    private static ObjectRule? ParseObject(XElement objectElement)
+    private static ObjectRule? ParseObject(XElement objectElement, int sourceOrder)
     {
+        // A missing or empty name is skipped and any other name kept as written; see ParseProperties.
         string? name = objectElement.Attribute("name")?.Value;
-        if (string.IsNullOrWhiteSpace(name))
+        if (string.IsNullOrEmpty(name))
         {
             return null;
         }
@@ -172,18 +197,25 @@ public static class ProfileDefinitionParser
             nestedObjects.Count > 0 ? nestedObjects : null,
             collections.Count > 0 ? collections : null,
             extensions.Count > 0 ? extensions : null
-        );
+        )
+        {
+            SourceOrder = sourceOrder,
+        };
     }
 
     private static IReadOnlyList<CollectionRule> ParseCollections(XElement parentElement)
     {
-        return parentElement.Elements("Collection").Select(ParseCollection).Where(c => c != null).ToList()!;
+        return ChildElements(parentElement, "Collection")
+            .Select(child => ParseCollection(child.Element, child.SourceOrder))
+            .OfType<CollectionRule>()
+            .ToList();
     }
 
-    private static CollectionRule? ParseCollection(XElement collectionElement)
+    private static CollectionRule? ParseCollection(XElement collectionElement, int sourceOrder)
     {
+        // A missing or empty name is skipped and any other name kept as written; see ParseProperties.
         string? name = collectionElement.Attribute("name")?.Value;
-        if (string.IsNullOrWhiteSpace(name))
+        if (string.IsNullOrEmpty(name))
         {
             return null;
         }
@@ -209,7 +241,10 @@ public static class ProfileDefinitionParser
             nestedCollections.Count > 0 ? nestedCollections : null,
             extensions.Count > 0 ? extensions : null,
             itemFilter
-        );
+        )
+        {
+            SourceOrder = sourceOrder,
+        };
     }
 
     private static IReadOnlyList<ExtensionRule> ParseExtensions(XElement parentElement)

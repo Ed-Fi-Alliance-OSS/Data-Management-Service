@@ -149,6 +149,13 @@ internal static class SemanticIdentityCompatibilityValidator
 
         foreach (string path in semanticIdentityPaths)
         {
+            // A scalar item, such as a descriptor URI, is its own key, bound at the item's scope
+            // root. No rule inside the item can hide it, so it is visible with the collection.
+            if (path == "$")
+            {
+                continue;
+            }
+
             bool isHidden =
                 !(MemberPathVisibility.IsVisible(filter, path) || IsIncludedObjectPath(node, path))
                 || IsHiddenByObjectRule(node, path);

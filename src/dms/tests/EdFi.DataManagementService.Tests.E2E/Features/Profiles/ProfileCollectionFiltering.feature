@@ -311,23 +311,23 @@ Feature: Profile Collection Item Filtering
                   """
 
         @e2e-ci-shard-1
-        Scenario: 08 IncludeOnly nested filter profile is currently unsupported on read
+        Scenario: 08 IncludeOnly nested filter profile is refused on read because an assigned profile failed to load
             Given the claimSet "E2E-NoFurtherAuthRequiredClaimSet" is authorized with profile "Test-Profile-Resource-Nested-Child-Collection-Filtered-To-IncludeOnly-Specific-Types-and-Descriptors" and namespacePrefixes "uri://ed-fi.org"
             When a GET request is made to "/ed-fi/studentAssessments/{id}" with profile "Test-Profile-Resource-Nested-Child-Collection-Filtered-To-IncludeOnly-Specific-Types-and-Descriptors" for resource "StudentAssessment"
             Then the profile response status is 406
              And the response body should have error type "urn:ed-fi:api:profile:invalid-profile-usage"
-             And the response body should have error message "is not supported by this host"
+             And the response body should have error message "A profile assigned to the API client is configured but invalid"
 
         @e2e-ci-shard-1
-        Scenario: 09 ExcludeOnly nested filter profile is currently unsupported on read
+        Scenario: 09 ExcludeOnly nested filter profile is refused on read because an assigned profile failed to load
             Given the claimSet "E2E-NoFurtherAuthRequiredClaimSet" is authorized with profile "Test-Profile-Resource-Nested-Child-Collection-Filtered-To-ExcludeOnly-Specific-Types-and-Descriptors" and namespacePrefixes "uri://ed-fi.org"
             When a GET request is made to "/ed-fi/studentAssessments/{id}" with profile "Test-Profile-Resource-Nested-Child-Collection-Filtered-To-ExcludeOnly-Specific-Types-and-Descriptors" for resource "StudentAssessment"
             Then the profile response status is 406
              And the response body should have error type "urn:ed-fi:api:profile:invalid-profile-usage"
-             And the response body should have error message "is not supported by this host"
+             And the response body should have error message "A profile assigned to the API client is configured but invalid"
 
         @e2e-ci-shard-1
-        Scenario: 10 IncludeOnly nested filter profile is currently unsupported on write
+        Scenario: 10 IncludeOnly nested filter profile is refused on write because an assigned profile failed to load
             Given the claimSet "E2E-NoFurtherAuthRequiredClaimSet" is authorized with profile "Test-Profile-Resource-Nested-Child-Collection-Filtered-To-IncludeOnly-Specific-Types-and-Descriptors" and namespacePrefixes "uri://ed-fi.org"
             When a PUT request is made to "/ed-fi/studentAssessments/{id}" with profile "Test-Profile-Resource-Nested-Child-Collection-Filtered-To-IncludeOnly-Specific-Types-and-Descriptors" for resource "StudentAssessment" with body
                   """
@@ -369,12 +369,12 @@ Feature: Profile Collection Item Filtering
                       }
                   }
                   """
-            Then the profile response status is 415
+            Then the profile response status is 406
              And the response body should have error type "urn:ed-fi:api:profile:invalid-profile-usage"
-             And the response body should have error message "is not supported by this host"
+             And the response body should have error message "A profile assigned to the API client is configured but invalid"
 
         @e2e-ci-shard-1
-        Scenario: 11 ExcludeOnly nested filter profile is currently unsupported on write
+        Scenario: 11 ExcludeOnly nested filter profile is refused on write because an assigned profile failed to load
             Given the claimSet "E2E-NoFurtherAuthRequiredClaimSet" is authorized with profile "Test-Profile-Resource-Nested-Child-Collection-Filtered-To-ExcludeOnly-Specific-Types-and-Descriptors" and namespacePrefixes "uri://ed-fi.org"
             When a PUT request is made to "/ed-fi/studentAssessments/{id}" with profile "Test-Profile-Resource-Nested-Child-Collection-Filtered-To-ExcludeOnly-Specific-Types-and-Descriptors" for resource "StudentAssessment" with body
                   """
@@ -416,6 +416,6 @@ Feature: Profile Collection Item Filtering
                       }
                   }
                   """
-            Then the profile response status is 415
+            Then the profile response status is 406
              And the response body should have error type "urn:ed-fi:api:profile:invalid-profile-usage"
-             And the response body should have error message "is not supported by this host"
+             And the response body should have error message "A profile assigned to the API client is configured but invalid"

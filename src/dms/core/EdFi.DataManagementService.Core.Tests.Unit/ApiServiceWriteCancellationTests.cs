@@ -84,6 +84,10 @@ public class ApiServiceWriteCancellationTests
 
         services.AddSingleton<IProfileService>(A.Fake<IProfileService>());
         services.AddTransient<ProfileResolutionMiddleware>();
+        services.AddTransient<AssignedProfileGuardMiddleware>();
+        services.AddTransient<ILogger<AssignedProfileGuardMiddleware>>(_ =>
+            NullLogger<AssignedProfileGuardMiddleware>.Instance
+        );
         services.AddTransient<ILogger<ProfileResolutionMiddleware>>(_ =>
             NullLogger<ProfileResolutionMiddleware>.Instance
         );
