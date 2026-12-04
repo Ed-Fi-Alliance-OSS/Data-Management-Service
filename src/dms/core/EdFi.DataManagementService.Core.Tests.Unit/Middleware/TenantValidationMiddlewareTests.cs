@@ -30,7 +30,6 @@ public class TenantValidationMiddlewareTests
     {
         return new RequestInfo(
             new FrontendRequest(
-                Body: null,
                 Form: null,
                 Headers: [],
                 Path: "/ed-fi/schools",
@@ -56,14 +55,11 @@ public class TenantValidationMiddlewareTests
             var nextCalled = false;
 
             // Act
-            await middleware.Execute(
-                requestInfo,
-                () =>
-                {
-                    nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(requestInfo, () =>
+            {
+                nextCalled = true;
+                return Task.CompletedTask;
+            });
 
             // Assert
             nextCalled.Should().BeTrue();
@@ -79,14 +75,11 @@ public class TenantValidationMiddlewareTests
             var nextCalled = false;
 
             // Act
-            await middleware.Execute(
-                requestInfo,
-                () =>
-                {
-                    nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(requestInfo, () =>
+            {
+                nextCalled = true;
+                return Task.CompletedTask;
+            });
 
             // Assert
             nextCalled.Should().BeTrue();
@@ -111,14 +104,11 @@ public class TenantValidationMiddlewareTests
             var nextCalled = false;
 
             // Act
-            await middleware.Execute(
-                requestInfo,
-                () =>
-                {
-                    nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(requestInfo, () =>
+            {
+                nextCalled = true;
+                return Task.CompletedTask;
+            });
 
             // Assert
             nextCalled.Should().BeFalse();
@@ -137,14 +127,11 @@ public class TenantValidationMiddlewareTests
             var nextCalled = false;
 
             // Act
-            await middleware.Execute(
-                requestInfo,
-                () =>
-                {
-                    nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(requestInfo, () =>
+            {
+                nextCalled = true;
+                return Task.CompletedTask;
+            });
 
             // Assert
             nextCalled.Should().BeFalse();
@@ -163,14 +150,11 @@ public class TenantValidationMiddlewareTests
             var nextCalled = false;
 
             // Act
-            await middleware.Execute(
-                requestInfo,
-                () =>
-                {
-                    nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(requestInfo, () =>
+            {
+                nextCalled = true;
+                return Task.CompletedTask;
+            });
 
             // Assert
             nextCalled.Should().BeTrue();
@@ -186,14 +170,11 @@ public class TenantValidationMiddlewareTests
             var nextCalled = false;
 
             // Act
-            await middleware.Execute(
-                requestInfo,
-                () =>
-                {
-                    nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(requestInfo, () =>
+            {
+                nextCalled = true;
+                return Task.CompletedTask;
+            });
 
             // Assert
             nextCalled.Should().BeTrue();
@@ -209,14 +190,11 @@ public class TenantValidationMiddlewareTests
             var nextCalled = false;
 
             // Act
-            await middleware.Execute(
-                requestInfo,
-                () =>
-                {
-                    nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(requestInfo, () =>
+            {
+                nextCalled = true;
+                return Task.CompletedTask;
+            });
 
             // Assert
             nextCalled.Should().BeTrue();
@@ -232,14 +210,11 @@ public class TenantValidationMiddlewareTests
             var nextCalled = false;
 
             // Act
-            await middleware.Execute(
-                requestInfo,
-                () =>
-                {
-                    nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(requestInfo, () =>
+            {
+                nextCalled = true;
+                return Task.CompletedTask;
+            });
 
             // Assert
             nextCalled.Should().BeTrue();
@@ -255,14 +230,11 @@ public class TenantValidationMiddlewareTests
             var nextCalled = false;
 
             // Act
-            await middleware.Execute(
-                requestInfo,
-                () =>
-                {
-                    nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(requestInfo, () =>
+            {
+                nextCalled = true;
+                return Task.CompletedTask;
+            });
 
             // Assert
             nextCalled.Should().BeFalse();
@@ -281,14 +253,11 @@ public class TenantValidationMiddlewareTests
             var nextCalled = false;
 
             // Act
-            await middleware.Execute(
-                requestInfo,
-                () =>
-                {
-                    nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(requestInfo, () =>
+            {
+                nextCalled = true;
+                return Task.CompletedTask;
+            });
 
             // Assert
             nextCalled.Should().BeFalse();
@@ -307,14 +276,11 @@ public class TenantValidationMiddlewareTests
             var nextCalled = false;
 
             // Act
-            await middleware.Execute(
-                requestInfo,
-                () =>
-                {
-                    nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(requestInfo, () =>
+            {
+                nextCalled = true;
+                return Task.CompletedTask;
+            });
 
             // Assert
             nextCalled.Should().BeFalse();
@@ -334,14 +300,11 @@ public class TenantValidationMiddlewareTests
             var nextCalled = false;
 
             // Act
-            await middleware.Execute(
-                requestInfo,
-                () =>
-                {
-                    nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(requestInfo, () =>
+            {
+                nextCalled = true;
+                return Task.CompletedTask;
+            });
 
             // Assert
             nextCalled.Should().BeFalse();
@@ -359,14 +322,11 @@ public class TenantValidationMiddlewareTests
             var nextCalled = false;
 
             // Act
-            await middleware.Execute(
-                requestInfo,
-                () =>
-                {
-                    nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(requestInfo, () =>
+            {
+                nextCalled = true;
+                return Task.CompletedTask;
+            });
 
             // Assert
             nextCalled.Should().BeTrue();
@@ -382,14 +342,11 @@ public class TenantValidationMiddlewareTests
             var nextCalled = false;
 
             // Act
-            await middleware.Execute(
-                requestInfo,
-                () =>
-                {
-                    nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(requestInfo, () =>
+            {
+                nextCalled = true;
+                return Task.CompletedTask;
+            });
 
             // Assert
             nextCalled.Should().BeFalse();
@@ -405,14 +362,11 @@ public class TenantValidationMiddlewareTests
             var nextCalled = false;
 
             // Act
-            await middleware.Execute(
-                requestInfo,
-                () =>
-                {
-                    nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(requestInfo, () =>
+            {
+                nextCalled = true;
+                return Task.CompletedTask;
+            });
 
             // Assert
             nextCalled.Should().BeFalse();

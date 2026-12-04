@@ -52,7 +52,6 @@ public class CustomResourceValidationMiddlewareTests
     {
         FrontendRequest frontendRequest = new(
             Path: "ed-fi/schools",
-            Body: "{}",
             Form: null,
             Headers: [],
             QueryParameters: [],
@@ -74,14 +73,11 @@ public class CustomResourceValidationMiddlewareTests
         var nextCalled = false;
 
         await Middleware()
-            .Execute(
-                requestInfo,
-                () =>
-                {
-                    nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            .Execute(requestInfo, () =>
+            {
+                nextCalled = true;
+                return Task.CompletedTask;
+            });
 
         return nextCalled;
     }

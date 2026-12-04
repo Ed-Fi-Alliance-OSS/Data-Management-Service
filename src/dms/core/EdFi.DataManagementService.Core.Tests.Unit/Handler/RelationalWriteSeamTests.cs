@@ -934,7 +934,7 @@ actual: {requestInfo.FrontendResponse.Body}
         )
         {
             var frontendRequest = new FrontendRequest(
-                Body: originalBody ?? parsedBody.ToJsonString(),
+                BodyStream: TestHelper.JsonBodyStream(originalBody),
                 Form: null,
                 Headers: [],
                 Path: method == RequestMethod.PUT

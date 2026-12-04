@@ -68,7 +68,6 @@ public class ValidateQueryMiddlewareCursorTests
     {
         FrontendRequest frontendRequest = new(
             Path: "/ed-fi/academicWeeks",
-            Body: null,
             Form: null,
             Headers: [],
             QueryParameters: queryParameters.ToDictionary(

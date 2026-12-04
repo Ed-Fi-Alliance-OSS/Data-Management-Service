@@ -48,7 +48,6 @@ public class ParsePathMiddlewareTests
     private static FrontendRequest CreateFrontendRequest(string path)
     {
         return new FrontendRequest(
-            Body: null,
             Form: null,
             Headers: AuthorizationHeaders,
             Path: path,
@@ -199,7 +198,6 @@ public class ParsePathMiddlewareTests
         public async Task Setup()
         {
             FrontendRequest frontendRequest = new(
-                Body: "{}",
                 Form: null,
                 Headers: [],
                 Path: "",
@@ -234,7 +232,6 @@ public class ParsePathMiddlewareTests
         public async Task Setup()
         {
             FrontendRequest frontendRequest = new(
-                Body: "{}",
                 Form: null,
                 Headers: [],
                 Path: "badpath",
@@ -269,7 +266,6 @@ public class ParsePathMiddlewareTests
         public async Task It_rejects_the_path_before_authorization_action_mapping(string path)
         {
             FrontendRequest frontendRequest = new(
-                Body: "{}",
                 Form: null,
                 Headers: [],
                 Path: path,
@@ -297,7 +293,6 @@ public class ParsePathMiddlewareTests
         public async Task Setup()
         {
             FrontendRequest frontendRequest = new(
-                Body: "{}",
                 Form: null,
                 Headers: [],
                 Path: "/ed-fi/endpointName",
@@ -337,7 +332,6 @@ public class ParsePathMiddlewareTests
         public async Task Setup()
         {
             FrontendRequest frontendRequest = new(
-                Body: "{}",
                 Form: null,
                 Headers: [],
                 Path: $"/ed-fi/endpointName/{documentUuid}",
@@ -377,7 +371,6 @@ public class ParsePathMiddlewareTests
         public async Task Setup()
         {
             FrontendRequest frontendRequest = new(
-                Body: "{}",
                 Form: null,
                 Headers: [],
                 Path: "/ed-fi/endpointName/invalidId",
@@ -422,7 +415,6 @@ public class ParsePathMiddlewareTests
         public async Task It_records_the_partitions_operation_and_continues(string segment)
         {
             FrontendRequest frontendRequest = new(
-                Body: "{}",
                 Form: null,
                 Headers: [],
                 Path: $"/ed-fi/endpointName/{segment}",
@@ -434,14 +426,11 @@ public class ParsePathMiddlewareTests
             var reachedNext = false;
 
             await Middleware()
-                .Execute(
-                    requestInfo,
-                    () =>
-                    {
-                        reachedNext = true;
-                        return Task.CompletedTask;
-                    }
-                );
+                .Execute(requestInfo, () =>
+                {
+                    reachedNext = true;
+                    return Task.CompletedTask;
+                });
 
             requestInfo.PathComponents.Operation.Should().BeOfType<ResourcePathOperation.Partitions>();
             requestInfo.PathComponents.EndpointName.Value.Should().Be("endpointName");
@@ -470,7 +459,6 @@ public class ParsePathMiddlewareTests
         public async Task Setup()
         {
             FrontendRequest frontendRequest = new(
-                Body: "{}",
                 Form: null,
                 Headers: [],
                 Path: $"/ed-fi/endpointName/{Guid.NewGuid()}",
@@ -505,7 +493,6 @@ public class ParsePathMiddlewareTests
         public async Task Setup()
         {
             FrontendRequest frontendRequest = new(
-                Body: "{}",
                 Form: null,
                 Headers: [],
                 Path: "/ed-fi/endpointName/",
@@ -540,7 +527,6 @@ public class ParsePathMiddlewareTests
         public async Task Setup()
         {
             FrontendRequest frontendRequest = new(
-                Body: "{}",
                 Form: null,
                 Headers: [],
                 Path: "/ed-fi/endpointName/",

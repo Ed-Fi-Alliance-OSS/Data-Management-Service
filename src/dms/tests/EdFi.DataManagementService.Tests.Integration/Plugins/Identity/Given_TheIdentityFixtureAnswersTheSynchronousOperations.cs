@@ -6,8 +6,12 @@
 using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
+using EdFi.DataManagementService.Core.External.Frontend;
+using EdFi.DataManagementService.Core.External.Interface;
 using EdFi.DataManagementService.Core.Response;
+using EdFi.DataManagementService.Tests.Integration.Scenarios;
 using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
 
 namespace EdFi.DataManagementService.Tests.Integration.Plugins.Identity;
 
@@ -134,6 +138,63 @@ public sealed class Given_TheIdentityFixtureAnswersTheSynchronousOperations
     private JsonNode Body(string key) => _answers[key].Body!;
 
     private JsonNode Group(string key, int index) => Body(key)["SearchResponses"]![index]!;
+
+    [TestCase("identities")]
+    [TestCase("identities/find")]
+    [TestCase("identities/search")]
+    public async Task It_returns_the_same_identity_body_errors_through_core_and_http(string operation)
+    {
+        var caller = IdentityTestClients.ClientA;
+        using var client = _host!.CreateClient(caller.Token);
+        var api = _host.Factory.Services.GetRequiredService<IApiService>();
+        string path = IdentityTestClients.RouteFor(caller, operation);
+        var request = BodyValidationScenario.CreateRequest(client, path) with
+        {
+            Tenant = caller.Tenant,
+            RouteQualifiers = new()
+            {
+                [new("districtId")] = new(IdentityTestClients.DistrictsOf(caller.Tenant)[0]),
+                [new("schoolYear")] = new(IdentityTestClients.SchoolYear),
+            },
+        };
+        Func<FrontendRequest, CancellationToken, Task<IFrontendResponse>> sendToCore = operation switch
+        {
+            "identities" => api.IdentityCreate,
+            "identities/find" => api.IdentityFind,
+            "identities/search" => api.IdentitySearch,
+            _ => throw new ArgumentOutOfRangeException(nameof(operation)),
+        };
+        await BodyValidationScenario.VerifyAsync(
+            client,
+            HttpMethod.Post,
+            path,
+            request,
+            sendToCore,
+            "application/problem+json"
+        );
+    }
+
+    [Test]
+    public async Task It_preserves_case_distinct_identity_members_over_http()
+    {
+        using var client = _host!.CreateClient(IdentityTestClients.ClientA.Token);
+        var (status, id) = await SendAsync(
+            client,
+            HttpMethod.Post,
+            "identities",
+            """{"FirstName":"Ana","firstName":"Lee"}"""
+        );
+        status.Should().Be(HttpStatusCode.OK);
+        var (getStatus, person) = await SendAsync(
+            client,
+            HttpMethod.Get,
+            $"identities/{id!.GetValue<string>()}",
+            null
+        );
+        getStatus.Should().Be(HttpStatusCode.OK);
+        person!["FirstName"]!.GetValue<string>().Should().Be("Ana");
+        person["firstName"]!.GetValue<string>().Should().Be("Lee");
+    }
 
     [Test]
     public void It_succeeds_for_create_get_by_id_find_and_search()

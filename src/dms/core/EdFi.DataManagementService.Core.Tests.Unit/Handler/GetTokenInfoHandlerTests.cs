@@ -925,7 +925,7 @@ public class Given_GetTokenInfoHandler
         return new RequestInfo(
             new FrontendRequest(
                 Path: "/oauth/token_info",
-                Body: $$"""{"Token":"{{TokenFromBody}}"}""",
+                TokenIntrospectionBody: $$"""{"Token":"{{TokenFromBody}}"}""",
                 Form: null,
                 Headers: [],
                 QueryParameters: [],
@@ -964,7 +964,7 @@ public class Given_GetTokenInfoHandler
         return new RequestInfo(
             new FrontendRequest(
                 Path: "/oauth/token_info",
-                Body: body,
+                TokenIntrospectionBody: body,
                 Form: form,
                 Headers: [],
                 QueryParameters: [],

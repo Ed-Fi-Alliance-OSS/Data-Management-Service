@@ -45,7 +45,6 @@ public class ValidateQueryMiddlewareIgnoredParameterTests
         RequestInfo requestInfo = new(
             new FrontendRequest(
                 Path: "/ed-fi/academicWeeks",
-                Body: null,
                 Form: null,
                 Headers: [],
                 QueryParameters: queryParameters.ToDictionary(

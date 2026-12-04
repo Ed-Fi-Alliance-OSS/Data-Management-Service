@@ -60,7 +60,6 @@ public abstract class ResolveEducationOrganizationProjectionMappingSetMiddleware
     {
         FrontendRequest frontendRequest = new(
             Path: "/management/education-organizations",
-            Body: null,
             Form: null,
             Headers: [],
             QueryParameters: [],
@@ -97,14 +96,11 @@ public abstract class ResolveEducationOrganizationProjectionMappingSetMiddleware
             Logger
         );
 
-        await middleware.Execute(
-            RequestInfo,
-            () =>
-            {
-                NextCalled = true;
-                return Task.CompletedTask;
-            }
-        );
+        await middleware.Execute(RequestInfo, () =>
+        {
+            NextCalled = true;
+            return Task.CompletedTask;
+        });
     }
 
     internal static MappingSet CreateMappingSet(SqlDialect dialect)

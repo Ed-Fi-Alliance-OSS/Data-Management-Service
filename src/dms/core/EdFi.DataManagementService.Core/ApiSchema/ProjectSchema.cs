@@ -17,11 +17,11 @@ namespace EdFi.DataManagementService.Core.ApiSchema;
 internal class ProjectSchema(JsonNode _projectSchemaNode, ILogger _logger)
 {
     private readonly Lazy<ProjectName> _projectName = new(() =>
-    {
-        return new ProjectName(
-            _projectSchemaNode.SelectRequiredNodeFromPathAs<string>("$.projectName", _logger)
-        );
-    });
+        new ProjectName(
+            _projectSchemaNode["projectName"]?.AsValue().GetValue<string>()
+                ?? throw new InvalidOperationException("Node at path '$.projectName' not found")
+        )
+    );
 
     /// <summary>
     /// The ProjectName for this ProjectSchema, taken from the projectName
@@ -76,8 +76,7 @@ internal class ProjectSchema(JsonNode _projectSchemaNode, ILogger _logger)
     )
     {
         ResourceName resourceName = new(abstractResourceNode.Key);
-        JsonNode abstractResourceNodeValue =
-            abstractResourceNode.Value
+        JsonNode abstractResourceNodeValue = abstractResourceNode.Value
             ?? throw new InvalidOperationException("The JSON for abstractResources is malformed");
         return new(
             resourceName,

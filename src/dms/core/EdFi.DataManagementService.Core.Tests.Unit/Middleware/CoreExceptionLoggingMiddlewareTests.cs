@@ -10,6 +10,7 @@ using EdFi.DataManagementService.Core.Middleware;
 using EdFi.DataManagementService.Core.Model;
 using EdFi.DataManagementService.Core.Pipeline;
 using EdFi.DataManagementService.Core.Profile;
+using FakeItEasy;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using NUnit.Framework;
@@ -31,14 +32,58 @@ public class CoreExceptionLoggingMiddlewareTests
         var middleware = new CoreExceptionLoggingMiddleware(NullLogger.Instance, null);
 
         Func<Task> act = async () =>
-            await middleware.Execute(
-                requestInfo,
-                () => throw new OperationCanceledException(cancellationSource.Token)
+            await middleware.Execute(requestInfo, () =>
+                throw new OperationCanceledException(cancellationSource.Token)
             );
 
         await act.Should().ThrowAsync<OperationCanceledException>();
         requestInfo.CaughtException.Should().BeNull();
         requestInfo.FrontendResponse.Should().BeSameAs(No.FrontendResponse);
+    }
+
+    [TestFixture]
+    public class Given_A_Streamed_Body
+    {
+        private static Task Run(RequestInfo request, Func<Task> next)
+        {
+            var logger = NullLogger.Instance;
+            return new RequestResponseLoggingMiddleware(logger).Execute(request, () =>
+                new CoreExceptionLoggingMiddleware(logger, null).Execute(request, () =>
+                    new ParseBodyMiddleware(logger, StringComparer.OrdinalIgnoreCase).Execute(request, next)
+                )
+            );
+        }
+
+        [Test]
+        public async Task It_returns_the_original_body_read_failure_to_the_host()
+        {
+            var error = new IOException("Request body limit exceeded");
+            using var body = A.Fake<Stream>();
+            A.CallTo(() => body.ReadAsync(A<Memory<byte>>._, A<CancellationToken>._))
+                .Returns(ValueTask.FromException<int>(error));
+            var request = No.RequestInfo();
+            request.FrontendRequest = request.FrontendRequest with { BodyStream = body };
+
+            Func<Task> act = () => Run(request, TestHelper.NullNext);
+
+            (await act.Should().ThrowAsync<IOException>()).Which.Should().BeSameAs(error);
+            request.FrontendResponse.Should().BeSameAs(No.FrontendResponse);
+            request.CaughtException.Should().BeNull();
+        }
+
+        [Test]
+        public async Task It_handles_a_downstream_io_failure_as_a_server_error()
+        {
+            using var body = new MemoryStream("{}"u8.ToArray());
+            var request = No.RequestInfo();
+            request.FrontendRequest = request.FrontendRequest with { BodyStream = body };
+            var error = new IOException("Storage unavailable");
+
+            await Run(request, () => throw error);
+
+            request.FrontendResponse.StatusCode.Should().Be(500);
+            request.CaughtException.Should().BeSameAs(error);
+        }
     }
 
     /// <summary>
@@ -55,9 +100,8 @@ public class CoreExceptionLoggingMiddlewareTests
             var requestInfo = No.RequestInfo("traceId");
             var middleware = new CoreExceptionLoggingMiddleware(NullLogger.Instance, breakDuration);
 
-            await middleware.Execute(
-                requestInfo,
-                () => throw new BrokenCircuitException("The circuit is now open and is not allowing calls.")
+            await middleware.Execute(requestInfo, () =>
+                throw new BrokenCircuitException("The circuit is now open and is not allowing calls.")
             );
 
             return requestInfo.FrontendResponse;
@@ -130,13 +174,11 @@ public class CoreExceptionLoggingMiddlewareTests
                 TimeSpan.FromSeconds(30)
             );
 
-            await middleware.Execute(
-                _requestInfo,
-                () =>
-                    throw new ProfileDataUnavailableException(
-                        "Profile catalog fetch failed",
-                        new HttpRequestException("Response status code does not indicate success: 500")
-                    )
+            await middleware.Execute(_requestInfo, () =>
+                throw new ProfileDataUnavailableException(
+                    "Profile catalog fetch failed",
+                    new HttpRequestException("Response status code does not indicate success: 500")
+                )
             );
         }
 
@@ -208,9 +250,8 @@ public class CoreExceptionLoggingMiddlewareTests
             var requestInfo = No.RequestInfo("traceId");
             var middleware = new CoreExceptionLoggingMiddleware(NullLogger.Instance, null);
 
-            await middleware.Execute(
-                requestInfo,
-                () => throw new InvalidOperationException("simulated failure")
+            await middleware.Execute(requestInfo, () =>
+                throw new InvalidOperationException("simulated failure")
             );
 
             _response = (FrontendResponse)requestInfo.FrontendResponse;
@@ -239,9 +280,8 @@ public class CoreExceptionLoggingMiddlewareTests
             var requestInfo = No.RequestInfo("custom-view-trace-id");
             var middleware = new CoreExceptionLoggingMiddleware(NullLogger.Instance, null);
 
-            await middleware.Execute(
-                requestInfo,
-                () => throw new CustomViewAuthorizationValidationException(new InvalidOperationException())
+            await middleware.Execute(requestInfo, () =>
+                throw new CustomViewAuthorizationValidationException(new InvalidOperationException())
             );
 
             _response = (FrontendResponse)requestInfo.FrontendResponse;

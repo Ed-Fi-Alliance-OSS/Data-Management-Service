@@ -188,8 +188,8 @@ internal class ApiService : IApiService
         IdentityTenantSnapshot identityTenantSnapshot
     )
     {
-        _circuitBreakerSettings =
-            circuitBreakerSettings ?? throw new ArgumentNullException(nameof(circuitBreakerSettings));
+        _circuitBreakerSettings = circuitBreakerSettings
+            ?? throw new ArgumentNullException(nameof(circuitBreakerSettings));
         _apiSchemaProvider = apiSchemaProvider;
         _effectiveApiSchemaProvider = effectiveApiSchemaProvider;
         _claimSetProvider = claimSetProvider;
@@ -351,11 +351,12 @@ internal class ApiService : IApiService
         steps.AddRange(GetDatabaseValidationSteps());
         steps.AddRange([
             new ValidateContentTypeMiddleware(_logger),
-            new ParseBodyMiddleware(_logger),
+            new ParseBodyMiddleware(_logger, StringComparer.OrdinalIgnoreCase),
             new RequestInfoBodyLoggingMiddleware(_logger, _appSettings.Value.MaskRequestBodyInLogs),
             new DuplicatePropertiesMiddleware(_logger),
             new ApplicationContextRequirementMiddleware(_applicationContextRequirementLogger),
             _serviceProvider.GetRequiredService<ProfileResolutionMiddleware>(),
+            new NormalizeWriteBodyMiddleware(_effectiveApiSchemaProvider),
             new RejectResourceIdentifierMiddleware(_logger),
             new CoerceDateFormatMiddleware(_logger),
             new CoerceDateTimesMiddleware(_logger),
@@ -524,11 +525,11 @@ internal class ApiService : IApiService
         steps.AddRange(GetDatabaseValidationSteps());
         steps.AddRange([
             new ValidateContentTypeMiddleware(_logger),
-            new ParseBodyMiddleware(_logger),
+            new ParseBodyMiddleware(_logger, StringComparer.OrdinalIgnoreCase),
             new RequestInfoBodyLoggingMiddleware(_logger, _appSettings.Value.MaskRequestBodyInLogs),
             new DuplicatePropertiesMiddleware(_logger),
             _serviceProvider.GetRequiredService<ProfileResolutionMiddleware>(),
-            // Preserve profile-error precedence; normalize after duplicate detection and before coercion and validation.
+            new NormalizeWriteBodyMiddleware(_effectiveApiSchemaProvider),
             new NormalizePutIdMiddleware(_logger),
             new CoerceDateFormatMiddleware(_logger),
             new CoerceDateTimesMiddleware(_logger),
@@ -773,7 +774,11 @@ internal class ApiService : IApiService
         var steps = GetIdentityCommonSteps();
         steps.AddRange([
             new ValidateContentTypeMiddleware(_logger, ContentTypePolicy.BaselineJsonOnly),
-            new ParseBodyMiddleware(_logger, _errorContentType: "application/problem+json"),
+            new ParseBodyMiddleware(
+                _logger,
+                StringComparer.Ordinal,
+                errorContentType: "application/problem+json"
+            ),
             new DuplicatePropertiesMiddleware(_logger, errorContentType: "application/problem+json"),
             new IdentityHandler(
                 _identityProviderBoundary,

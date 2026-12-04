@@ -79,7 +79,6 @@ public class ValidateTenantExistsMiddlewareTests
     {
         var frontendRequest = new FrontendRequest(
             Path: "/identity/v2/identities",
-            Body: null,
             Form: null,
             Headers: [],
             QueryParameters: [],
@@ -181,14 +180,11 @@ public class ValidateTenantExistsMiddlewareTests
             _requestInfo = CreateRequestInfo(Tenant);
 
             await CreateMiddleware(true, snapshot)
-                .Execute(
-                    _requestInfo,
-                    () =>
-                    {
-                        _nextCalled = true;
-                        return Task.CompletedTask;
-                    }
-                );
+                .Execute(_requestInfo, () =>
+                {
+                    _nextCalled = true;
+                    return Task.CompletedTask;
+                });
         }
 
         [Test]
@@ -229,14 +225,11 @@ public class ValidateTenantExistsMiddlewareTests
             _requestInfo = CreateRequestInfo(tenant: null);
 
             await CreateMiddleware(false, snapshot)
-                .Execute(
-                    _requestInfo,
-                    () =>
-                    {
-                        _nextCalled = true;
-                        return Task.CompletedTask;
-                    }
-                );
+                .Execute(_requestInfo, () =>
+                {
+                    _nextCalled = true;
+                    return Task.CompletedTask;
+                });
         }
 
         [Test]

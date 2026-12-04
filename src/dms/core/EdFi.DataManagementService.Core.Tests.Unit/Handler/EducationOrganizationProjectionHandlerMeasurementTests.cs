@@ -135,7 +135,6 @@ public class Given_A_Full_Walk_Of_The_Handler_At_The_Cap
                 var requestInfo = new RequestInfo(
                     new FrontendRequest(
                         Path: "/management/education-organizations",
-                        Body: null,
                         Form: null,
                         Headers: [],
                         QueryParameters: query,

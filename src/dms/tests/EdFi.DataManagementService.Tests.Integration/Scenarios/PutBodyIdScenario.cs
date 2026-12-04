@@ -37,7 +37,8 @@ internal static class PutBodyIdScenario
                 ["codeValue"] = "put-id-other",
                 ["shortDescription"] = "Untouched",
             },
-            "shortDescription"
+            "shortDescription",
+            mixedCaseField: "SHORTDESCRIPTION"
         );
 
     private static async Task VerifyAsync(
@@ -45,31 +46,42 @@ internal static class PutBodyIdScenario
         string endpoint,
         JsonObject target,
         JsonObject other,
-        string changedField
+        string changedField,
+        string? mixedCaseField = null
     )
     {
-        string targetPath = await CreateAsync(harness, endpoint, target);
+        JsonObject TargetBody(string fieldName, string value)
+        {
+            JsonObject body = (JsonObject)target.DeepClone();
+            body.Remove(changedField);
+            body[fieldName] = value;
+            return body;
+        }
+
+        string submittedField = mixedCaseField ?? changedField;
+        string originalValue = target[changedField]!.GetValue<string>();
+        string targetPath = await CreateAsync(harness, endpoint, TargetBody(submittedField, originalValue));
         string otherPath = await CreateAsync(harness, endpoint, other);
         string targetId = targetPath.Split('/')[^1];
         string otherId = otherPath.Split('/')[^1];
-        string[] accepted = ["omitted", "miscased", "null", "matching", "different", "empty-guid"];
-        foreach (string mode in accepted)
+        JsonObject created = await ReadAsync(harness, targetPath);
+        created[changedField]!.GetValue<string>().Should().Be(originalValue);
+
+        (string Value, string Field, string? IdName, string? IdValue)[] accepted =
+        [
+            ("omitted", changedField, null, null),
+            ("null", changedField, "id", null),
+            ("matching", changedField, "id", targetId),
+            ("different", changedField, "id", otherId),
+            ("different-mixed-case", submittedField, "Id", otherId),
+            ("empty-guid", changedField, "id", Guid.Empty.ToString()),
+        ];
+        foreach (var (value, field, idName, idValue) in accepted)
         {
-            JsonObject body = (JsonObject)target.DeepClone();
-            body[changedField] = mode;
-            if (mode == "miscased")
+            JsonObject body = TargetBody(field, value);
+            if (idName is not null)
             {
-                body["Id"] = "bad";
-            }
-            else if (mode != "omitted")
-            {
-                body["id"] = mode switch
-                {
-                    "null" => null,
-                    "matching" => JsonValue.Create(targetId),
-                    "different" => JsonValue.Create(otherId),
-                    _ => JsonValue.Create(Guid.Empty.ToString()),
-                };
+                body[idName] = idValue;
             }
             using var content = Content(body.ToJsonString());
             using var response = await harness.HttpClient.PutAsync(targetPath, content);
@@ -79,26 +91,26 @@ internal static class PutBodyIdScenario
             JsonObject updated = await ReadAsync(harness, targetPath);
             updated["id"]!.GetValue<string>().Should().Be(targetId);
             updated.ContainsKey("Id").Should().BeFalse();
-            updated[changedField]!.GetValue<string>().Should().Be(mode);
+            updated[changedField]!.GetValue<string>().Should().Be(value);
             JsonObject untouched = await ReadAsync(harness, otherPath);
             untouched["id"]!.GetValue<string>().Should().Be(otherId);
             untouched[changedField]!.GetValue<string>().Should().Be("Untouched");
         }
 
-        foreach (
-            string invalid in new[]
-            {
-                "\"bad-id\"",
-                "\"\"",
-                "12345678901234567890123456789012",
-                "true",
-                "[]",
-                "{}",
-            }
-        )
+        (string Name, string Json)[] invalidIds =
+        [
+            ("Id", "\"bad\""),
+            ("id", "\"bad-id\""),
+            ("id", "\"\""),
+            ("id", "12345678901234567890123456789012"),
+            ("id", "true"),
+            ("id", "[]"),
+            ("id", "{}"),
+        ];
+        foreach (var (name, json) in invalidIds)
         {
             JsonObject body = (JsonObject)target.DeepClone();
-            body["id"] = JsonNode.Parse(invalid);
+            body[name] = JsonNode.Parse(json);
             using var content = Content(body.ToJsonString());
             using var response = await harness.HttpClient.PutAsync(targetPath, content);
             response

@@ -67,7 +67,6 @@ public class SelectEffectiveDataStoreTargetMiddlewareTests
 
         var frontendRequest = new FrontendRequest(
             Path: "/ed-fi/students",
-            Body: null,
             Form: null,
             Headers: headers,
             QueryParameters: [],
@@ -99,14 +98,11 @@ public class SelectEffectiveDataStoreTargetMiddlewareTests
         bool nextCalled = false;
 
         await CreateMiddleware(policy)
-            .Execute(
-                requestInfo,
-                () =>
-                {
-                    nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            .Execute(requestInfo, () =>
+            {
+                nextCalled = true;
+                return Task.CompletedTask;
+            });
 
         return (requestInfo, selection, nextCalled);
     }

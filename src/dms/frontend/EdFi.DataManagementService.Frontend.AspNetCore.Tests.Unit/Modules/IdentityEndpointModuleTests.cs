@@ -26,7 +26,7 @@ using CoreAppSettings = EdFi.DataManagementService.Core.Configuration.AppSetting
 namespace EdFi.DataManagementService.Frontend.AspNetCore.Tests.Unit.Modules;
 
 /// <summary>
-/// IdentityEndpointModule route mapping, tenant/qualifier prefixing, body parsing, Content-Type
+/// IdentityEndpointModule route mapping, tenant/qualifier prefixing, body forwarding, Content-Type
 /// handling.
 /// </summary>
 [TestFixture]
@@ -289,83 +289,56 @@ public class IdentityEndpointModuleTests
     }
 
     [TestFixture]
-    public class Given_Post_Handlers_Parse_The_Body
+    public class Given_Post_Handlers_Forward_The_Body
     {
-        [Test]
-        public async Task It_parses_the_create_body_into_ParsedBody()
+        [TestCase("/identity/v2/identities", """{"firstName":"Jane","firstName":"Jo"}""")]
+        [TestCase("/identity/v2/identities/find", """["123",]""")]
+        [TestCase("/identity/v2/identities/search", """[{"FirstName":"Jane"}]""")]
+        public async Task It_delivers_the_unread_request_stream_and_request_aborted_token(
+            string path,
+            string json
+        )
         {
+            byte[] bytes = [.. Encoding.UTF8.Preamble, .. Encoding.UTF8.GetBytes(json)];
+            using var body = new MemoryStream(bytes);
+            using var aborted = new CancellationTokenSource();
             var apiService = A.Fake<IApiService>();
-            FrontendRequest? captured = null;
-            A.CallTo(() => apiService.IdentityCreate(A<FrontendRequest>._, A<CancellationToken>._))
-                .Invokes((FrontendRequest request, CancellationToken _) => captured = request)
-                .Returns(Task.FromResult(FakeResponse()));
+            var operation = path switch
+            {
+                "/identity/v2/identities" => A.CallTo(() =>
+                    apiService.IdentityCreate(A<FrontendRequest>._, A<CancellationToken>._)
+                ),
+                "/identity/v2/identities/find" => A.CallTo(() =>
+                    apiService.IdentityFind(A<FrontendRequest>._, A<CancellationToken>._)
+                ),
+                _ => A.CallTo(() => apiService.IdentitySearch(A<FrontendRequest>._, A<CancellationToken>._)),
+            };
+            operation.ReturnsLazily(
+                async (FrontendRequest request, CancellationToken token) =>
+                {
+                    request.Path.Should().Be(path);
+                    token.Should().Be(aborted.Token);
+                    request.BodyStream.Should().BeSameAs(body);
+                    using var received = new MemoryStream();
+                    await request.BodyStream!.CopyToAsync(received, token);
+                    received.ToArray().Should().Equal(bytes);
+                    return FakeResponse();
+                }
+            );
 
             await using var factory = CreateFactory(apiService, ToggleOnConfig());
-            using var client = factory.CreateClient();
-            using var request = new HttpRequestMessage(HttpMethod.Post, "/identity/v2/identities")
+            var context = await factory.Server.SendAsync(http =>
             {
-                Content = new StringContent("""{"firstName":"Jane"}""", Encoding.UTF8, "application/json"),
-            };
+                http.Request.Method = HttpMethods.Post;
+                http.Request.Path = path;
+                http.Request.ContentType = "application/json";
+                http.Request.ContentLength = bytes.Length;
+                http.Request.Body = body;
+                http.RequestAborted = aborted.Token;
+            });
 
-            var response = await client.SendAsync(request);
-
-            response.StatusCode.Should().Be(HttpStatusCode.OK);
-            A.CallTo(() => apiService.IdentityCreate(A<FrontendRequest>._, A<CancellationToken>._))
-                .MustHaveHappenedOnceExactly();
-            captured.Should().NotBeNull();
-            captured!.ParsedBody.Should().NotBeNull();
-            captured.ParsedBody!["firstName"]!.GetValue<string>().Should().Be("Jane");
-            captured.Path.Should().Be("/identity/v2/identities");
-        }
-
-        [Test]
-        public async Task It_parses_the_find_body_into_ParsedBody()
-        {
-            var apiService = A.Fake<IApiService>();
-            FrontendRequest? captured = null;
-            A.CallTo(() => apiService.IdentityFind(A<FrontendRequest>._, A<CancellationToken>._))
-                .Invokes((FrontendRequest request, CancellationToken _) => captured = request)
-                .Returns(Task.FromResult(FakeResponse()));
-
-            await using var factory = CreateFactory(apiService, ToggleOnConfig());
-            using var client = factory.CreateClient();
-            using var request = new HttpRequestMessage(HttpMethod.Post, "/identity/v2/identities/find")
-            {
-                Content = new StringContent("""["605943412"]""", Encoding.UTF8, "application/json"),
-            };
-
-            var response = await client.SendAsync(request);
-
-            response.StatusCode.Should().Be(HttpStatusCode.OK);
-            captured.Should().NotBeNull();
-            captured!.ParsedBody.Should().NotBeNull();
-            captured.ParsedBody!.AsArray().Count.Should().Be(1);
-            captured.Path.Should().Be("/identity/v2/identities/find");
-        }
-
-        [Test]
-        public async Task It_parses_the_search_body_into_ParsedBody()
-        {
-            var apiService = A.Fake<IApiService>();
-            FrontendRequest? captured = null;
-            A.CallTo(() => apiService.IdentitySearch(A<FrontendRequest>._, A<CancellationToken>._))
-                .Invokes((FrontendRequest request, CancellationToken _) => captured = request)
-                .Returns(Task.FromResult(FakeResponse()));
-
-            await using var factory = CreateFactory(apiService, ToggleOnConfig());
-            using var client = factory.CreateClient();
-            using var request = new HttpRequestMessage(HttpMethod.Post, "/identity/v2/identities/search")
-            {
-                Content = new StringContent("""[{"firstName":"Jane"}]""", Encoding.UTF8, "application/json"),
-            };
-
-            var response = await client.SendAsync(request);
-
-            response.StatusCode.Should().Be(HttpStatusCode.OK);
-            captured.Should().NotBeNull();
-            captured!.ParsedBody.Should().NotBeNull();
-            captured.ParsedBody!.AsArray().Count.Should().Be(1);
-            captured.Path.Should().Be("/identity/v2/identities/search");
+            context.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
+            operation.MustHaveHappenedOnceExactly();
         }
     }
 

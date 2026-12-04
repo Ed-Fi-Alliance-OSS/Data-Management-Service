@@ -3,7 +3,10 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
+using System.Buffers;
+using System.IO.Pipelines;
 using System.Reflection;
+using System.Text;
 using System.Text.Json.Nodes;
 using EdFi.DataManagementService.Core.ApiSchema;
 using EdFi.DataManagementService.Core.Configuration;
@@ -19,6 +22,7 @@ using EdFi.DataManagementService.Core.ResourceLoadOrder;
 using EdFi.DataManagementService.Core.Security;
 using EdFi.DataManagementService.Core.Telemetry;
 using EdFi.DataManagementService.Core.Tests.Unit.Middleware;
+using EdFi.DataManagementService.Core.Tests.Unit.Profile;
 using EdFi.DataManagementService.Core.Tests.Unit.TestSupport;
 using EdFi.DataManagementService.Core.Validation;
 using EdFi.DataManagementService.CustomValidation;
@@ -568,7 +572,9 @@ public class PipelineOrderingTests
     /// </summary>
     private static ApiService BuildRoutedResourceApiService(
         ICollectionPagingTelemetry? collectionPagingTelemetry = null,
-        IDocumentValidator? documentValidator = null
+        IDocumentValidator? documentValidator = null,
+        IEffectiveApiSchemaProvider? effectiveApiSchemaProvider = null,
+        bool bypassTypeCoercion = false
     )
     {
         var services = new ServiceCollection();
@@ -589,7 +595,12 @@ public class PipelineOrderingTests
         );
 
         var appSettingsOptions = Options.Create(
-            new AppSettings { AllowIdentityUpdateOverrides = "", MaskRequestBodyInLogs = false }
+            new AppSettings
+            {
+                AllowIdentityUpdateOverrides = "",
+                MaskRequestBodyInLogs = false,
+                BypassTypeCoercion = bypassTypeCoercion,
+            }
         );
         services.AddSingleton(appSettingsOptions);
         services.AddSingleton<IDatabaseFingerprintReader, NullDatabaseFingerprintReader>();
@@ -643,7 +654,7 @@ public class PipelineOrderingTests
 
         return new ApiService(
             A.Fake<IApiSchemaProvider>(),
-            A.Fake<IEffectiveApiSchemaProvider>(),
+            effectiveApiSchemaProvider ?? A.Fake<IEffectiveApiSchemaProvider>(),
             A.Fake<IClaimSetProvider>(),
             documentValidator ?? A.Fake<IDocumentValidator>(),
             A.Fake<IEqualityConstraintValidator>(),
@@ -746,7 +757,6 @@ public class PipelineOrderingTests
 
             FrontendRequest frontendRequest = new(
                 Path: "/ed-fi/academicWeeks",
-                Body: null,
                 Form: null,
                 Headers: [],
                 QueryParameters: new Dictionary<string, string>(StringComparer.Ordinal) { ["limit"] = "-1" },
@@ -1959,8 +1969,7 @@ public class PipelineOrderingTests
     /// 400 in a media type set by a constructor argument. Only the identity JSON-body pipeline opts in
     /// to application/problem+json, the media type its OpenAPI document declares; the resource write
     /// pipelines keep application/json. The difference lives entirely in a constructor argument, so
-    /// these tests execute the instance the real factory built. They run it directly, so the
-    /// assertion depends on nothing before it in the pipeline.
+    /// these tests run the parser and duplicate check from each factory in their production order.
     /// </summary>
     [TestFixture]
     [Parallelizable]
@@ -1970,80 +1979,168 @@ public class PipelineOrderingTests
         private const string ProblemJson = "application/problem+json";
         private const string Json = "application/json";
 
-        /// <summary>
-        /// The request the frontend hands Core for each rejection: a body it could not parse, an empty
-        /// body, or a parsed body in which it found a repeated property.
-        /// </summary>
-        private static RequestInfo RejectedRequest(string rejection)
-        {
-            RequestInfo requestInfo = No.RequestInfo("body-validation-wiring-trace-id");
-            requestInfo.FrontendRequest = rejection switch
-            {
-                "malformed" => requestInfo.FrontendRequest with
-                {
-                    Body = null,
-                    ParsedBody = null,
-                    BodyParseErrorMessage = "'n' is invalid after a value.",
-                },
-                "empty" => requestInfo.FrontendRequest with { Body = null, ParsedBody = null },
-                "duplicate" => requestInfo.FrontendRequest with
-                {
-                    Body = null,
-                    DuplicatePropertyPath = "$.FirstName",
-                },
-                _ => throw new ArgumentOutOfRangeException(nameof(rejection), rejection, null),
-            };
-            return requestInfo;
-        }
-
-        private static async Task<string?> MediaTypeOfRejection<TStep>(
+        [TestCase("CreateUpsertPipeline", "$.SchoolId")]
+        [TestCase("CreateUpdatePipeline", "$.SchoolId")]
+        [TestCase(IdentityJsonBodyPipeline, null)]
+        public async Task It_uses_the_duplicate_comparison_of_its_pipeline_on_the_original_stream(
             string factoryMethodName,
-            string rejection
+            string? expectedPath
         )
-            where TStep : IPipelineStep
         {
-            IPipelineStep step = GetSteps(BuildRoutedResourceApiService(), factoryMethodName)
-                .OfType<TStep>()
-                .Single();
-            RequestInfo requestInfo = RejectedRequest(rejection);
+            const string json = """{"schoolId":1,"SchoolId":2}""";
+            using Stream stream = PipeReader
+                .Create(new ReadOnlySequence<byte>(System.Text.Encoding.UTF8.GetBytes(json)))
+                .AsStream();
+            stream.CanSeek.Should().BeFalse();
+            RequestInfo requestInfo = No.RequestInfo();
+            requestInfo.FrontendRequest = requestInfo.FrontendRequest with { BodyStream = stream };
+            var steps = GetSteps(BuildRoutedResourceApiService(), factoryMethodName);
+            var parser = steps.OfType<ParseBodyMiddleware>().Single();
+            var duplicates = steps.OfType<DuplicatePropertiesMiddleware>().Single();
+            bool continued = false;
 
-            await step.Execute(requestInfo, TestHelper.NullNext);
+            await parser.Execute(requestInfo, async () =>
+            {
+                requestInfo.ParsedBody.ToJsonString().Should().Be(json);
+                requestInfo.DuplicatePropertyPath.Should().Be(expectedPath);
+                // Only the parser has access to the bytes.
+                await stream.DisposeAsync();
+                await duplicates.Execute(requestInfo, () =>
+                {
+                    continued = true;
+                    return Task.CompletedTask;
+                });
+            });
 
-            // Proves the step really rejected the request, so the media type read below is the
-            // rejection's own and not the placeholder of a request that was never answered.
-            requestInfo.FrontendResponse.StatusCode.Should().Be(400);
-
-            return requestInfo.FrontendResponse.ContentType;
+            if (expectedPath is null)
+            {
+                continued.Should().BeTrue();
+                requestInfo.FrontendResponse.Should().Be(No.FrontendResponse);
+            }
+            else
+            {
+                continued.Should().BeFalse();
+                requestInfo.FrontendResponse.StatusCode.Should().Be(400);
+                requestInfo.FrontendResponse.Body!["validationErrors"]![expectedPath]![0]!
+                    .GetValue<string>()
+                    .Should()
+                    .Be("An item with the same key has already been added.");
+            }
         }
 
-        [TestCase(IdentityJsonBodyPipeline, "malformed", ProblemJson)]
-        [TestCase(IdentityJsonBodyPipeline, "empty", ProblemJson)]
-        [TestCase("CreateUpsertPipeline", "malformed", Json)]
-        [TestCase("CreateUpsertPipeline", "empty", Json)]
-        [TestCase("CreateUpdatePipeline", "malformed", Json)]
-        [TestCase("CreateUpdatePipeline", "empty", Json)]
-        public async Task It_answers_a_body_parse_rejection_in_the_media_type_of_its_pipeline(
+        private static async Task<JsonNode> RejectBody(
             string factoryMethodName,
-            string rejection,
+            byte[] body,
             string expectedMediaType
         )
         {
-            (await MediaTypeOfRejection<ParseBodyMiddleware>(factoryMethodName, rejection))
-                .Should()
-                .Be(expectedMediaType);
+            using var stream = new MemoryStream(body);
+            RequestInfo request = No.RequestInfo();
+            request.FrontendRequest = request.FrontendRequest with { BodyStream = stream };
+            var pipeline = new PipelineProvider(
+                GetSteps(BuildRoutedResourceApiService(), factoryMethodName)
+                    .Where(step => step is ParseBodyMiddleware or DuplicatePropertiesMiddleware)
+                    .ToList()
+            );
+
+            await pipeline.Run(request);
+
+            request.FrontendResponse.StatusCode.Should().Be(400);
+            request.FrontendResponse.ContentType.Should().Be(expectedMediaType);
+            return request.FrontendResponse.Body!;
         }
 
         [TestCase(IdentityJsonBodyPipeline, ProblemJson)]
         [TestCase("CreateUpsertPipeline", Json)]
         [TestCase("CreateUpdatePipeline", Json)]
-        public async Task It_answers_a_duplicate_property_in_the_media_type_of_its_pipeline(
+        public async Task It_reports_an_empty_body_for_empty_input_and_literal_null(
             string factoryMethodName,
             string expectedMediaType
         )
         {
-            (await MediaTypeOfRejection<DuplicatePropertiesMiddleware>(factoryMethodName, "duplicate"))
+            foreach (string json in new[] { "", "null" })
+            {
+                var problem = await RejectBody(
+                    factoryMethodName,
+                    Encoding.UTF8.GetBytes(json),
+                    expectedMediaType
+                );
+                problem["errors"]!
+                    .AsArray()
+                    .Select(e => e!.GetValue<string>())
+                    .Should()
+                    .Equal("A non-empty request body is required.");
+                problem["validationErrors"]!.AsObject().Should().BeEmpty();
+            }
+        }
+
+        [TestCase(IdentityJsonBodyPipeline, ProblemJson)]
+        [TestCase("CreateUpsertPipeline", Json)]
+        [TestCase("CreateUpdatePipeline", Json)]
+        public async Task It_reports_an_exact_duplicate_at_its_submitted_path(
+            string factoryMethodName,
+            string expectedMediaType
+        )
+        {
+            var problem = await RejectBody(
+                factoryMethodName,
+                """{"FirstName":1,"FirstName":2}"""u8.ToArray(),
+                expectedMediaType
+            );
+            var errors = problem["validationErrors"]!.AsObject();
+            errors.Select(e => e.Key).Should().Equal("$.FirstName");
+            errors["$.FirstName"]!
+                .AsArray()
+                .Select(e => e!.GetValue<string>())
                 .Should()
-                .Be(expectedMediaType);
+                .Equal("An item with the same key has already been added.");
+        }
+
+        [TestCase(IdentityJsonBodyPipeline, ProblemJson)]
+        [TestCase("CreateUpsertPipeline", Json)]
+        [TestCase("CreateUpdatePipeline", Json)]
+        public async Task It_reports_malformed_json_before_a_duplicate(
+            string factoryMethodName,
+            string expectedMediaType
+        )
+        {
+            var problem = await RejectBody(
+                factoryMethodName,
+                """{"FirstName":1,"FirstName":2}!"""u8.ToArray(),
+                expectedMediaType
+            );
+            var errors = problem["validationErrors"]!.AsObject();
+            errors.Select(e => e.Key).Should().Equal("$.");
+            errors["$."]![0]!.GetValue<string>().Should().Contain("'!' is invalid after a single JSON value");
+        }
+
+        [TestCase("CreateUpsertPipeline")]
+        [TestCase("CreateUpdatePipeline")]
+        public async Task It_reports_invalid_utf8_after_a_case_only_duplicate_on_a_write(
+            string factoryMethodName
+        )
+        {
+            byte[] body = [.. "{\"schoolId\":1,\"SchoolId\":2,\"name\":\""u8, 0xFF, .. "\"}"u8];
+            var problem = await RejectBody(factoryMethodName, body, Json);
+
+            var errors = problem["validationErrors"]!.AsObject();
+            errors.Select(e => e.Key).Should().Equal("$.");
+            errors["$."]![0]!.GetValue<string>().Should().Contain("UTF-8");
+        }
+
+        [Test]
+        public async Task It_reports_an_exact_duplicate_before_a_later_invalid_utf8_value_on_identity()
+        {
+            byte[] body = [.. "{\"FirstName\":1,\"FirstName\":2,\"LastName\":\""u8, 0xFF, .. "\"}"u8];
+            var problem = await RejectBody(IdentityJsonBodyPipeline, body, ProblemJson);
+
+            var errors = problem["validationErrors"]!.AsObject();
+            errors.Select(e => e.Key).Should().Equal("$.FirstName");
+            errors["$.FirstName"]!
+                .AsArray()
+                .Select(e => e!.GetValue<string>())
+                .Should()
+                .Equal("An item with the same key has already been added.");
         }
 
         /// <summary>
@@ -2066,66 +2163,219 @@ public class PipelineOrderingTests
         }
     }
 
+    [TestFixture("addresses", "addressTypeDescriptor")]
+    [TestFixture("ADDRESSES", "AddressTypeDescriptor")]
+    public class Given_A_Writable_Profile_With_An_Address_Filter(
+        string addresses,
+        string addressTypeDescriptor
+    ) : PipelineOrderingTests
+    {
+        [Test]
+        public async Task It_keeps_the_physical_address_in_the_backend_writable_body(
+            [Values("POST", "PUT")] string method
+        )
+        {
+            var request = await ApplyProfile(method, "Physical");
+
+            request.FrontendResponse.Should().Be(No.FrontendResponse);
+            request.BackendProfileWriteContext.Should().NotBeNull();
+            var writableBody = request.BackendProfileWriteContext!.Request.WritableRequestBody;
+            JsonNode
+                .DeepEquals(
+                    writableBody,
+                    JsonNode.Parse(
+                        """{"addresses":[{"addressTypeDescriptor":"uri://ed-fi.org/AddressType#Physical","city":"Austin"}]}"""
+                    )
+                )
+                .Should()
+                .BeTrue(writableBody.ToJsonString());
+        }
+
+        [Test]
+        public async Task It_reports_the_mailing_address_at_the_canonical_item_path(
+            [Values("POST", "PUT")] string method
+        )
+        {
+            var request = await ApplyProfile(method, "Mailing");
+
+            request.BackendProfileWriteContext.Should().BeNull();
+            request.FrontendResponse.StatusCode.Should().Be(400);
+            var problem = request.FrontendResponse.Body!;
+            problem["type"]!
+                .GetValue<string>()
+                .Should()
+                .Be("urn:ed-fi:api:bad-request:data-validation-failed");
+            var errors = problem["validationErrors"]!.AsObject();
+            errors.Select(entry => entry.Key).Should().Equal("$.addresses[0]");
+            errors["$.addresses[0]"]!
+                .AsArray()
+                .Select(message => message!.GetValue<string>())
+                .Should()
+                .Equal("Submitted collection item failed the writable profile value filter.");
+        }
+
+        private async Task<RequestInfo> ApplyProfile(string method, string addressType)
+        {
+            var schema = new ApiSchemaBuilder()
+                .WithStartProject()
+                .WithStartResource("Contact")
+                .WithJsonSchemaForInsert(
+                    Json.Schema.JsonSchema.FromText(
+                        """
+                        {
+                            "properties": {
+                                "addresses": {
+                                    "type": "array",
+                                    "items": {
+                                        "type": "object",
+                                        "properties": {
+                                            "addressTypeDescriptor": { "type": "string" },
+                                            "city": { "type": "string" }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        """
+                    )
+                )
+                .WithEndResource()
+                .WithEndProject();
+            var provider = new EffectiveApiSchemaProvider(
+                NullLogger<EffectiveApiSchemaProvider>.Instance,
+                A.Fake<ICompiledSchemaCache>()
+            );
+            provider.Initialize(schema.AsApiSchemaNodes());
+            var request = ExtractDocumentInfoMiddlewareTests.CreateRequestInfo(
+                TestHelper.BuildResourceSchema(provider.Documents, "contacts"),
+                Enum.Parse<RequestMethod>(method),
+                $$"""
+                { "{{addresses}}": [{ "{{addressTypeDescriptor}}": "uri://ed-fi.org/AddressType#{{addressType}}", "city": "Austin" }] }
+                """,
+                "/ed-fi/contacts"
+            );
+            request.ProjectSchema = provider.Documents.GetCoreProjectSchema();
+            request.ProfileContext = new(
+                "PhysicalAddresses",
+                ProfileContentType.Write,
+                new ResourceProfile(
+                    "Contact",
+                    null,
+                    null,
+                    ProfileTestFixtures.BuildAddressesIncludeAllWithPhysicalFilter()
+                ),
+                WasExplicitlySpecified: true
+            );
+
+            var service = BuildRoutedResourceApiService(effectiveApiSchemaProvider: provider);
+            string factory =
+                request.Method == RequestMethod.POST ? "CreateUpsertPipeline" : "CreateUpdatePipeline";
+            var pipeline = new PipelineProvider(
+                GetSteps(service, factory)
+                    .Where(step => step is NormalizeWriteBodyMiddleware or ProfileWritePipelineMiddleware)
+                    .ToList()
+            );
+            await pipeline.Run(request);
+            return request;
+        }
+    }
+
     [TestFixture]
     public class Given_The_Put_Id_Normalization_Pipeline : PipelineOrderingTests
     {
-        [Test]
-        public void It_normalizes_after_duplicate_detection_and_before_coercion_and_validation()
+        [TestCase("CreateUpsertPipeline", typeof(RejectResourceIdentifierMiddleware))]
+        [TestCase("CreateUpdatePipeline", typeof(NormalizePutIdMiddleware))]
+        public void It_normalizes_after_profile_resolution_and_immediately_before_the_id_guard(
+            string factoryMethodName,
+            Type guard
+        )
         {
-            var types = GetRoutedResourcePipelineStepTypes("CreateUpdatePipeline");
-            int normalization = types.IndexOf(typeof(NormalizePutIdMiddleware));
-            normalization.Should().BeGreaterThan(types.IndexOf(typeof(DuplicatePropertiesMiddleware)));
+            var types = GetRoutedResourcePipelineStepTypes(factoryMethodName);
+            types
+                .Should()
+                .ContainInOrder(typeof(DuplicatePropertiesMiddleware), typeof(ProfileResolutionMiddleware));
+            int normalization = types.IndexOf(typeof(NormalizeWriteBodyMiddleware));
             normalization.Should().Be(types.IndexOf(typeof(ProfileResolutionMiddleware)) + 1);
-            normalization.Should().BeLessThan(types.IndexOf(typeof(CoerceDateFormatMiddleware)));
-            normalization.Should().BeLessThan(types.IndexOf(typeof(CoerceDateTimesMiddleware)));
-            normalization.Should().BeLessThan(types.IndexOf(typeof(CoerceRequestValuesMiddleware)));
-            normalization.Should().BeLessThan(types.IndexOf(typeof(ValidateDocumentMiddleware)));
+            int idGuard = types.IndexOf(guard);
+            idGuard.Should().Be(normalization + 1);
+            idGuard.Should().BeLessThan(types.IndexOf(typeof(CoerceDateFormatMiddleware)));
+            idGuard.Should().BeLessThan(types.IndexOf(typeof(CoerceDateTimesMiddleware)));
+            idGuard.Should().BeLessThan(types.IndexOf(typeof(CoerceRequestValuesMiddleware)));
+            idGuard.Should().BeLessThan(types.IndexOf(typeof(ValidateDocumentMiddleware)));
+        }
+
+        [Test]
+        public void It_uses_the_url_id_normalizer_only_for_put()
+        {
             GetRoutedResourcePipelineStepTypes("CreateUpsertPipeline")
                 .Should()
                 .NotContain(typeof(NormalizePutIdMiddleware));
         }
 
         [TestCase("")]
-        [TestCase("\"id\":null,")]
+        [TestCase("\"ID\":null,")]
+        [TestCase("\"Id\":\"abcdabcd-abcd-abcd-abcd-abcdabcdabcd\",")]
         public async Task It_populates_the_url_id_before_document_validation(string idProperty)
         {
-            RequestInfo request = Context(idProperty);
+            RequestInfo request = Context(SchoolBody(idProperty));
             var validator = A.Fake<IDocumentValidator>();
-            string observedId = string.Empty;
             A.CallTo(() => validator.Validate(A<RequestInfo>._))
                 .ReturnsLazily(
                     (RequestInfo context) =>
                     {
-                        observedId = context.ParsedBody["id"]!.GetValue<string>();
+                        context.ParsedBody["id"]!
+                            .GetValue<string>()
+                            .Should()
+                            .Be(NormalizePutIdMiddlewareTests.UrlId);
+                        context
+                            .ParsedBody.AsObject()
+                            .Select(p => p.Key)
+                            .Where(name => name.Equals("id", StringComparison.OrdinalIgnoreCase))
+                            .Should()
+                            .Equal("id");
                         return new DocumentValidator(new CompiledSchemaCache()).Validate(context);
                     }
                 );
-            await BodyPipeline(validator).Run(request);
-            observedId.Should().Be(NormalizePutIdMiddlewareTests.UrlId);
-            request.FrontendResponse.StatusCode.Should().NotBe(400);
+            await RunBodyPipeline(request, validator);
+            A.CallTo(() => validator.Validate(request)).MustHaveHappenedOnceExactly();
+            request.FrontendResponse.Should().Be(No.FrontendResponse);
         }
 
         [Test]
-        public async Task It_rejects_an_invalid_profile_before_a_malformed_body_id()
+        public async Task It_rejects_a_null_client_assigned_id_on_post()
         {
-            RequestInfo request = Context("\"id\":\"bad\",");
+            RequestInfo request = Context("""{"ID":null}""", RequestMethod.POST);
+            var validator = A.Fake<IDocumentValidator>();
+            await RunBodyPipeline(request, validator);
+
+            request.FrontendResponse.StatusCode.Should().Be(400);
+            request.FrontendResponse.Body!["errors"]!
+                .AsArray()
+                .Select(message => message!.GetValue<string>())
+                .Should()
+                .Equal(
+                    "Resource identifiers cannot be assigned by the client. The 'id' property should not be included in the request body."
+                );
+            request.ParsedBody.AsObject().Select(property => property.Key).Should().Equal("id");
+            A.CallTo(() => validator.Validate(A<RequestInfo>._)).MustNotHaveHappened();
+        }
+
+        [Test]
+        public async Task It_allows_an_unknown_post_property_with_a_soft_hyphen_in_its_name()
+        {
+            RequestInfo request = Context(SchoolBody("\"i\u00add\":null,"), RequestMethod.POST);
+            await RunBodyPipeline(request, new DocumentValidator(new CompiledSchemaCache()));
+            request.FrontendResponse.Should().Be(No.FrontendResponse);
+        }
+
+        [TestCase("POST")]
+        [TestCase("PUT")]
+        public async Task It_rejects_an_invalid_profile_before_a_body_id_error(string method)
+        {
+            RequestInfo request = Context("""{"Id":"bad"}""", Enum.Parse<RequestMethod>(method));
             request.FrontendRequest.Headers["Content-Type"] = "application/vnd.ed-fi.school.invalid+json";
             var validator = A.Fake<IDocumentValidator>();
-            var pipeline = new PipelineProvider(
-                GetSteps(BuildRoutedResourceApiService(documentValidator: validator), "CreateUpdatePipeline")
-                    .Where(step =>
-                        step
-                            is ValidateContentTypeMiddleware
-                                or ParseBodyMiddleware
-                                or DuplicatePropertiesMiddleware
-                                or ProfileResolutionMiddleware
-                                or NormalizePutIdMiddleware
-                                or ValidateDocumentMiddleware
-                    )
-                    .ToList()
-            );
-
-            await pipeline.Run(request);
+            await RunBodyPipeline(request, validator, includeProfileResolution: true);
 
             request.FrontendResponse.StatusCode.Should().Be(400);
             JsonNode response = request.FrontendResponse.Body!;
@@ -2145,26 +2395,32 @@ public class PipelineOrderingTests
             Guid.TryParse(numericGuid, out _)
                 .Should()
                 .BeTrue("this input would be a valid ID if converted to a string");
-            RequestInfo request = Context("\"id\":" + numericGuid + ",");
+            RequestInfo request = Context(SchoolBody("\"iD\":" + numericGuid + ","));
             var validator = A.Fake<IDocumentValidator>();
-            await BodyPipeline(validator).Run(request);
+            await RunBodyPipeline(request, validator);
             request.FrontendResponse.StatusCode.Should().Be(400);
+            request.FrontendResponse.Body!["validationErrors"]!["$.id"]![0]!
+                .GetValue<string>()
+                .Should()
+                .Be("id must be omitted, null, or a valid GUID string.");
             // schoolId would have been coerced to a number if coercion had executed.
             request.ParsedBody["schoolId"]!.GetValue<string>().Should().Be("123");
             A.CallTo(() => validator.Validate(A<RequestInfo>._)).MustNotHaveHappened();
         }
 
-        [TestCase("bad", NormalizePutIdMiddlewareTests.UrlId)]
-        [TestCase(NormalizePutIdMiddlewareTests.UrlId, "bad")]
+        [TestCase("PUT", """{"id":"bad","id":null}""", "$.id")]
+        [TestCase("PUT", """{"Id":null,"ID":"bad"}""", "$.ID")]
+        [TestCase("POST", """{"ID":"bad","Id":null}""", "$.Id")]
         public async Task It_rejects_duplicate_ids_before_normalization_or_document_validation(
-            string firstId,
-            string secondId
+            string method,
+            string body,
+            string expectedPath
         )
         {
-            RequestInfo request = Context($"\"id\":\"{firstId}\",\"id\":\"{secondId}\",");
+            RequestInfo request = Context(body, Enum.Parse<RequestMethod>(method));
             var validator = A.Fake<IDocumentValidator>();
 
-            await BodyPipeline(validator).Run(request);
+            await RunBodyPipeline(request, validator);
 
             request.FrontendResponse.StatusCode.Should().Be(400);
             JsonNode response = request.FrontendResponse.Body!;
@@ -2173,7 +2429,7 @@ public class PipelineOrderingTests
                 .Should()
                 .Be("urn:ed-fi:api:bad-request:data-validation-failed");
             response["validationErrors"]!.AsObject().Count.Should().Be(1);
-            response["validationErrors"]!["$.id"]!
+            response["validationErrors"]![expectedPath]!
                 .AsArray()
                 .Select(message => message!.GetValue<string>())
                 .Should()
@@ -2182,52 +2438,147 @@ public class PipelineOrderingTests
             A.CallTo(() => validator.Validate(A<RequestInfo>._)).MustNotHaveHappened();
         }
 
-        private static RequestInfo Context(string idProperty)
+        [TestCase("schoolId", "optionalProperty")]
+        [TestCase("SCHOOLID", "OPTIONALPROPERTY")]
+        public async Task It_coerces_the_school_id_and_prunes_only_the_unknown_property(
+            string schoolId,
+            string optionalProperty
+        )
         {
-            string body =
-                "{"
-                + idProperty
-                + "\"schoolId\":\"123\",\"nameOfInstitution\":\"School\",\"gradeLevels\":{\"gradeLevelDescriptor\":\"uri://example.org/GradeLevelDescriptor#1\"}}";
+            var body = SchoolBody(
+                $$"""
+                "{{optionalProperty}}": "West Campus",
+                "unknownProperty": true,
+                """,
+                schoolId
+            );
+            var request = Context(body, RequestMethod.POST);
+
+            await RunBodyPipeline(request, new DocumentValidator(new CompiledSchemaCache()));
+
+            request.FrontendResponse.Should().Be(No.FrontendResponse);
+            request.ParsedBody["schoolId"]!.GetValue<long>().Should().Be(123);
+            request.ParsedBody["optionalProperty"]!.GetValue<string>().Should().Be("West Campus");
+            request.ParsedBody.AsObject().ContainsKey("unknownProperty").Should().BeFalse();
+        }
+
+        [TestCase("schoolId")]
+        [TestCase("SCHOOLID")]
+        public async Task It_reports_the_school_id_type_error_when_coercion_is_bypassed(string schoolId)
+        {
+            var request = Context(SchoolBody("", schoolId), RequestMethod.POST);
+
+            await RunBodyPipeline(
+                request,
+                new DocumentValidator(new CompiledSchemaCache()),
+                bypassTypeCoercion: true
+            );
+
+            AssertTypeError(request, "schoolId", "integer");
+        }
+
+        [TestCase("educationOrganizationCategories")]
+        [TestCase("EDUCATIONORGANIZATIONCATEGORIES")]
+        public async Task It_reports_the_array_type_error_at_the_schema_path(string categories)
+        {
+            var request = Context(SchoolBody($"\"{categories}\":\"School\","));
+
+            await RunBodyPipeline(request, new DocumentValidator(new CompiledSchemaCache()));
+
+            AssertTypeError(request, "educationOrganizationCategories", "array");
+        }
+
+        private static void AssertTypeError(RequestInfo request, string property, string expectedType)
+        {
+            request.FrontendResponse.StatusCode.Should().Be(400);
+            var errors = request.FrontendResponse.Body!["validationErrors"]!.AsObject();
+            errors.Select(entry => entry.Key).Should().Equal("$." + property);
+            errors["$." + property]!
+                .AsArray()
+                .Select(message => message!.GetValue<string>())
+                .Should()
+                .Equal($"{property} Value is \"string\" but should be \"{expectedType}\"");
+        }
+
+        private static string SchoolBody(string extraProperty, string schoolId = "schoolId") => $$"""
+            {
+                {{extraProperty}}
+                "{{schoolId}}":"123",
+                "nameOfInstitution":"School",
+                "gradeLevels":{"gradeLevelDescriptor":"uri://example.org/GradeLevelDescriptor#1"}
+            }
+            """;
+
+        private static RequestInfo Context(string body, RequestMethod method = RequestMethod.PUT)
+        {
+            const string collectionPath = "ed-fi/schools";
             var frontend = new FrontendRequest(
-                "ed-fi/schools/" + NormalizePutIdMiddlewareTests.UrlId,
-                Body: body,
+                method == RequestMethod.PUT
+                    ? collectionPath + "/" + NormalizePutIdMiddlewareTests.UrlId
+                    : collectionPath,
                 Form: null,
                 Headers: [],
                 QueryParameters: [],
-                TraceId: new("put-id"),
-                RouteQualifiers: []
+                TraceId: new("write-id"),
+                RouteQualifiers: [],
+                BodyStream: new MemoryStream(Encoding.UTF8.GetBytes(body))
             );
-            RequestInfo request = new ValidateDocumentMiddlewareTests().Context(frontend, RequestMethod.PUT);
+            RequestInfo request = new ValidateDocumentMiddlewareTests().Context(frontend, method);
             request.ProjectSchema.FindResourceSchemaNodeByEndpointName(new("schools"))!["numericJsonPaths"] =
                 new JsonArray("$.schoolId");
             request.ProjectSchema.FindResourceSchemaNodeByEndpointName(new("schools"))![
                 "decimalPropertyValidationInfos"
             ] = new JsonArray();
-            request.PathComponents = request.PathComponents with
+            if (method == RequestMethod.PUT)
             {
-                Operation = new ResourcePathOperation.ById(
-                    new DocumentUuid(Guid.Parse(NormalizePutIdMiddlewareTests.UrlId))
-                ),
-            };
+                request.PathComponents = request.PathComponents with
+                {
+                    Operation = new ResourcePathOperation.ById(
+                        new DocumentUuid(Guid.Parse(NormalizePutIdMiddlewareTests.UrlId))
+                    ),
+                };
+            }
             return request;
         }
 
-        private static PipelineProvider BodyPipeline(IDocumentValidator validator)
+        private static Task RunBodyPipeline(
+            RequestInfo request,
+            IDocumentValidator validator,
+            bool includeProfileResolution = false,
+            bool bypassTypeCoercion = false
+        )
         {
-            // Exercise the relevant instances in the order built by ApiService, including real coercion
-            // and schema validation; routing, profiles, and persistence are covered by HTTP integration tests.
-            return new PipelineProvider(
-                GetSteps(BuildRoutedResourceApiService(documentValidator: validator), "CreateUpdatePipeline")
+            var provider = A.Fake<IEffectiveApiSchemaProvider>();
+            var project = request.ProjectSchema.ProjectName;
+            var resource = request.ResourceSchema.ResourceName;
+            A.CallTo(() => provider.GetSchemaNameLookup(project, resource))
+                .Returns(
+                    SchemaNameLookup.Build(project, resource, request.ResourceSchema.JsonSchemaForInsert)
+                );
+            var service = BuildRoutedResourceApiService(
+                documentValidator: validator,
+                effectiveApiSchemaProvider: provider,
+                bypassTypeCoercion: bypassTypeCoercion
+            );
+            string factory =
+                request.Method == RequestMethod.POST ? "CreateUpsertPipeline" : "CreateUpdatePipeline";
+            var pipeline = new PipelineProvider(
+                GetSteps(service, factory)
                     .Where(step =>
                         step
-                            is ParseBodyMiddleware
+                            is ValidateContentTypeMiddleware
+                                or ParseBodyMiddleware
                                 or DuplicatePropertiesMiddleware
+                                or NormalizeWriteBodyMiddleware
+                                or RejectResourceIdentifierMiddleware
                                 or NormalizePutIdMiddleware
                                 or CoerceRequestValuesMiddleware
                                 or ValidateDocumentMiddleware
+                        || (includeProfileResolution && step is ProfileResolutionMiddleware)
                     )
                     .ToList()
             );
+            return pipeline.Run(request);
         }
     }
 }

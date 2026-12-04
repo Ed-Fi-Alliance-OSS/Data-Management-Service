@@ -350,50 +350,91 @@ Feature: Data strictness
 
         @API-248
         @e2e-ci-shard-4
-        Scenario: 16 Enforce case sensitivity of property names in POST request bodies.
-             # Uppercase GRADELEVELS
+        Scenario: 16 Create a school with mixed-case property names and retrieve it with schema spelling
              When a POST request is made to "/ed-fi/schools" with
                   """
                   {
+                      "schoolId": 1732016,
+                      "nameOfInstitution": "North High School",
+                      "SHORTNAMEOFINSTITUTION": "North High",
                       "educationOrganizationCategories": [
-                          {
-                              "educationOrganizationCategoryDescriptor": "uri://ed-fi.org/EducationOrganizationCategoryDescriptor#School"
-                          }
+                          { "educationOrganizationCategoryDescriptor": "uri://ed-fi.org/EducationOrganizationCategoryDescriptor#School" }
                       ],
                       "GRADELEVELS": [
-                          {
-                              "gradeLevelDescriptor": "uri://ed-fi.org/GradeLevelDescriptor#Ninth grade"
-                          }
-                      ],
-                      "schoolId": 745672453832456000,
-                      "nameOfInstitution": "Middle School Test"
+                          { "GradeLevelDescriptor": "uri://ed-fi.org/GradeLevelDescriptor#Ninth grade" }
+                      ]
                   }
                   """
-             Then it should respond with 400
-
-        @API-249
-        @e2e-ci-shard-4
-        Scenario: 17 Enforce case sensitivity of property names in PUT request bodies.
-             # Uppercase GRADELEVELS
-             When a POST request is made to "/ed-fi/schools/{id}" with
+             Then it should respond with 201
+              And the record can be retrieved with a GET request
                   """
                   {
                       "id": "{id}",
+                      "schoolId": 1732016,
+                      "nameOfInstitution": "North High School",
+                      "shortNameOfInstitution": "North High",
                       "educationOrganizationCategories": [
-                          {
-                              "educationOrganizationCategoryDescriptor": "uri://ed-fi.org/EducationOrganizationCategoryDescriptor#School"
-                          }
+                          { "educationOrganizationCategoryDescriptor": "uri://ed-fi.org/EducationOrganizationCategoryDescriptor#School" }
                       ],
-                      "GRADELEVELS": [
-                          {
-                              "gradeLevelDescriptor": "uri://ed-fi.org/GradeLevelDescriptor#Ninth grade"
-                          }
-                      ],
-                      "schoolId": 745672453832456000,
-                      "nameOfInstitution": "Middle School Test"
+                      "gradeLevels": [
+                          { "gradeLevelDescriptor": "uri://ed-fi.org/GradeLevelDescriptor#Ninth grade" }
+                      ]
                   }
                   """
-             Then it should respond with 400
+              And the response body should not contain fields "GRADELEVELS, SHORTNAMEOFINSTITUTION"
+              And the response body should not contain path "gradeLevels.0.GradeLevelDescriptor"
+
+        @API-249
+        @e2e-ci-shard-4
+        Scenario: 17 Update a school with mixed-case property names and retrieve it with schema spelling
+            Given a POST request is made to "/ed-fi/schools" with
+                  """
+                  {
+                      "schoolId": 1732017,
+                      "nameOfInstitution": "South High School",
+                      "shortNameOfInstitution": "South HS",
+                      "educationOrganizationCategories": [
+                          { "educationOrganizationCategoryDescriptor": "uri://ed-fi.org/EducationOrganizationCategoryDescriptor#School" }
+                      ],
+                      "gradeLevels": [
+                          { "gradeLevelDescriptor": "uri://ed-fi.org/GradeLevelDescriptor#Ninth grade" }
+                      ]
+                  }
+                  """
+             Then it should respond with 201
+             When a PUT request is made to "/ed-fi/schools/{id}" with
+                  """
+                  {
+                      "id": "{id}",
+                      "schoolId": 1732017,
+                      "nameOfInstitution": "South High School",
+                      "SHORTNAMEOFINSTITUTION": "South High",
+                      "educationOrganizationCategories": [
+                          { "educationOrganizationCategoryDescriptor": "uri://ed-fi.org/EducationOrganizationCategoryDescriptor#School" }
+                      ],
+                      "GRADELEVELS": [
+                          { "GradeLevelDescriptor": "uri://ed-fi.org/GradeLevelDescriptor#Twelfth grade" }
+                      ]
+                  }
+                  """
+             Then it should respond with 204
+              And the record can be retrieved with a GET request
+                  """
+                  {
+                      "id": "{id}",
+                      "schoolId": 1732017,
+                      "nameOfInstitution": "South High School",
+                      "shortNameOfInstitution": "South High",
+                      "educationOrganizationCategories": [
+                          { "educationOrganizationCategoryDescriptor": "uri://ed-fi.org/EducationOrganizationCategoryDescriptor#School" }
+                      ],
+                      "gradeLevels": [
+                          { "gradeLevelDescriptor": "uri://ed-fi.org/GradeLevelDescriptor#Twelfth grade" }
+                      ]
+                  }
+                  """
+              And the response body should not contain fields "GRADELEVELS, SHORTNAMEOFINSTITUTION"
+              And the response body should not contain path "gradeLevels.0.GradeLevelDescriptor"
 
         @API-255
         @e2e-ci-shard-4

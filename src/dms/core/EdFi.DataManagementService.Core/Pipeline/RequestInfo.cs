@@ -106,9 +106,20 @@ internal class RequestInfo(
     public Exception? CaughtException { get; set; }
 
     /// <summary>
+    /// I/O failure raised by the caller's request stream. Let the frontend handle the original
+    /// exception so transport-specific responses, such as a request-size rejection, are preserved.
+    /// </summary>
+    public IOException? BodyReadException { get; set; }
+
+    /// <summary>
     /// Body in Json format
     /// </summary>
     public JsonNode ParsedBody { get; set; } = No.JsonNode;
+
+    /// <summary>
+    /// Submitted path of the first duplicate found during parsing, or null when none was found.
+    /// </summary>
+    public string? DuplicatePropertyPath { get; set; }
 
     /// <summary>
     /// Pagination parameters for GET by query

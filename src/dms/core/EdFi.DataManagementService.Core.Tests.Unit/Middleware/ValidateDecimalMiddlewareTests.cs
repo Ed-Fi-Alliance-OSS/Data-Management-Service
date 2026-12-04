@@ -76,14 +76,11 @@ namespace EdFi.DataManagementService.Core.Tests.Unit.Middleware
                 int nextCalls = 0;
 
                 await Middleware()
-                    .Execute(
-                        requestInfo,
-                        () =>
-                        {
-                            nextCalls++;
-                            return Task.CompletedTask;
-                        }
-                    );
+                    .Execute(requestInfo, () =>
+                    {
+                        nextCalls++;
+                        return Task.CompletedTask;
+                    });
 
                 nextCalls.Should().Be(1);
                 requestInfo.FrontendResponse.Should().Be(No.FrontendResponse);
@@ -97,14 +94,11 @@ namespace EdFi.DataManagementService.Core.Tests.Unit.Middleware
                 int nextCalls = 0;
 
                 await Middleware()
-                    .Execute(
-                        requestInfo,
-                        () =>
-                        {
-                            nextCalls++;
-                            return Task.CompletedTask;
-                        }
-                    );
+                    .Execute(requestInfo, () =>
+                    {
+                        nextCalls++;
+                        return Task.CompletedTask;
+                    });
 
                 nextCalls.Should().Be(0);
                 requestInfo.FrontendResponse.StatusCode.Should().Be(400);
@@ -140,7 +134,6 @@ namespace EdFi.DataManagementService.Core.Tests.Unit.Middleware
                 var requestInfo = Context(
                     new FrontendRequest(
                         "ed-fi/staffs",
-                        Body: body,
                         Form: null,
                         Headers: [],
                         QueryParameters: [],
@@ -177,7 +170,6 @@ namespace EdFi.DataManagementService.Core.Tests.Unit.Middleware
                     """;
                 var frontEndRequest = new FrontendRequest(
                     "ed-fi/staffs",
-                    Body: jsonData,
                     Form: null,
                     Headers: [],
                     QueryParameters: [],
@@ -217,7 +209,6 @@ namespace EdFi.DataManagementService.Core.Tests.Unit.Middleware
                     """;
                 var frontEndRequest = new FrontendRequest(
                     "ed-fi/staffs",
-                    Body: jsonData,
                     Form: null,
                     Headers: [],
                     QueryParameters: [],
@@ -264,7 +255,6 @@ namespace EdFi.DataManagementService.Core.Tests.Unit.Middleware
                     """;
                 var frontEndRequest = new FrontendRequest(
                     "ed-fi/staffs",
-                    Body: jsonData,
                     Form: null,
                     Headers: [],
                     QueryParameters: [],
@@ -310,7 +300,6 @@ namespace EdFi.DataManagementService.Core.Tests.Unit.Middleware
                     """;
                 var frontEndRequest = new FrontendRequest(
                     "ed-fi/staffs",
-                    Body: jsonData,
                     Form: null,
                     Headers: [],
                     QueryParameters: [],

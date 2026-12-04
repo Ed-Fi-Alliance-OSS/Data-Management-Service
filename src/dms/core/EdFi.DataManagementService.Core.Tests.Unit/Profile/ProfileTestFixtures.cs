@@ -260,6 +260,35 @@ internal static class ProfileTestFixtures
         );
 
     /// <summary>
+    /// Builds an IncludeAll profile for addresses with an IncludeOnly item filter
+    /// on addressTypeDescriptor for "Physical".
+    /// </summary>
+    public static ContentTypeDefinition BuildAddressesIncludeAllWithPhysicalFilter() =>
+        new(
+            MemberSelection: MemberSelection.IncludeAll,
+            Properties: [],
+            Objects: [],
+            Collections:
+            [
+                new CollectionRule(
+                    Name: "addresses",
+                    MemberSelection: MemberSelection.IncludeAll,
+                    LogicalSchema: null,
+                    Properties: null,
+                    NestedObjects: null,
+                    NestedCollections: null,
+                    Extensions: null,
+                    ItemFilter: new CollectionItemFilter(
+                        PropertyName: "addressTypeDescriptor",
+                        FilterMode: FilterMode.IncludeOnly,
+                        Values: ["uri://ed-fi.org/AddressType#Physical"]
+                    )
+                ),
+            ],
+            Extensions: []
+        );
+
+    /// <summary>
     /// IncludeOnly profile for deep-nested addresses that includes addresses and
     /// period (with beginDate) but hides period.detail by omitting it from the
     /// NestedObjects list. Used to verify descendant emission when a deeper scope

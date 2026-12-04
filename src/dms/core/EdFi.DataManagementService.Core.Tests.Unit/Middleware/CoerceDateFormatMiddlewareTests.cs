@@ -99,7 +99,6 @@ namespace EdFi.DataManagementService.Core.Tests.Unit.Middleware
 
                 var frontEndRequest = new FrontendRequest(
                     "ed-fi/academicWeeks",
-                    Body: requestBody,
                     Form: null,
                     Headers: [],
                     QueryParameters: [],
@@ -199,7 +198,6 @@ namespace EdFi.DataManagementService.Core.Tests.Unit.Middleware
 
                 var frontEndRequest = new FrontendRequest(
                     "ed-fi/academicWeeks",
-                    Body: requestBody,
                     Form: null,
                     Headers: [],
                     QueryParameters: [],
@@ -278,7 +276,6 @@ namespace EdFi.DataManagementService.Core.Tests.Unit.Middleware
 
                 var frontEndRequest = new FrontendRequest(
                     "ed-fi/academicWeeks",
-                    Body: requestBody,
                     Form: null,
                     Headers: [],
                     QueryParameters: [],
@@ -357,7 +354,6 @@ namespace EdFi.DataManagementService.Core.Tests.Unit.Middleware
 
                 var frontEndRequest = new FrontendRequest(
                     "ed-fi/academicWeeks",
-                    Body: requestBody,
                     Form: null,
                     Headers: [],
                     QueryParameters: [],
@@ -437,7 +433,6 @@ namespace EdFi.DataManagementService.Core.Tests.Unit.Middleware
 
                 var frontEndRequest = new FrontendRequest(
                     "ed-fi/academicWeeks",
-                    Body: requestBody,
                     Form: null,
                     Headers: [],
                     QueryParameters: [],
@@ -525,7 +520,6 @@ namespace EdFi.DataManagementService.Core.Tests.Unit.Middleware
 
                 var frontEndRequest = new FrontendRequest(
                     "ed-fi/academicWeeks",
-                    Body: requestBody,
                     Form: null,
                     Headers: [],
                     QueryParameters: [],

@@ -184,7 +184,6 @@ public class IgnoredQueryParameterWarningTests
             new(
                 new FrontendRequest(
                     Path: "/ed-fi/academicWeeks",
-                    Body: null,
                     Form: null,
                     Headers: [],
                     QueryParameters: [],
@@ -239,16 +238,11 @@ public class IgnoredQueryParameterWarningTests
             RequestInfo requestInfo = NewRequestInfo();
             Dictionary<string, string> downstreamHeaders = new() { ["Existing"] = "kept" };
 
-            await IgnoredQueryParameterWarning.ReportAround(
-                requestInfo,
-                ["x"],
-                new CapturingLogger(),
-                () =>
-                {
-                    requestInfo.FrontendResponse = new FrontendResponse(200, null, downstreamHeaders);
-                    return Task.CompletedTask;
-                }
-            );
+            await IgnoredQueryParameterWarning.ReportAround(requestInfo, ["x"], new CapturingLogger(), () =>
+            {
+                requestInfo.FrontendResponse = new FrontendResponse(200, null, downstreamHeaders);
+                return Task.CompletedTask;
+            });
 
             downstreamHeaders.Keys.Should().Equal("Existing");
         }
@@ -258,11 +252,8 @@ public class IgnoredQueryParameterWarningTests
         {
             RequestInfo requestInfo = NewRequestInfo();
 
-            await IgnoredQueryParameterWarning.ReportAround(
-                requestInfo,
-                ["x"],
-                new CapturingLogger(),
-                () => Task.CompletedTask
+            await IgnoredQueryParameterWarning.ReportAround(requestInfo, ["x"], new CapturingLogger(), () =>
+                Task.CompletedTask
             );
 
             requestInfo.FrontendResponse.Should().BeSameAs(No.FrontendResponse);
@@ -293,11 +284,8 @@ public class IgnoredQueryParameterWarningTests
         {
             CapturingLogger logger = new() { DebugEnabled = false };
 
-            await IgnoredQueryParameterWarning.ReportAround(
-                NewRequestInfo(),
-                ["x"],
-                logger,
-                () => Task.CompletedTask
+            await IgnoredQueryParameterWarning.ReportAround(NewRequestInfo(), ["x"], logger, () =>
+                Task.CompletedTask
             );
 
             logger.Entries.Should().BeEmpty();
@@ -314,7 +302,6 @@ public class IgnoredQueryParameterWarningTests
             RequestInfo requestInfo = new(
                 new FrontendRequest(
                     Path: "/ed-fi/academicWeeks",
-                    Body: null,
                     Form: null,
                     Headers: [],
                     QueryParameters: [],
@@ -327,16 +314,11 @@ public class IgnoredQueryParameterWarningTests
             FrontendResponse downstream = new(200, null, new() { ["Existing"] = "kept" });
             CapturingLogger logger = new();
 
-            await IgnoredQueryParameterWarning.ReportAround(
-                requestInfo,
-                [],
-                logger,
-                () =>
-                {
-                    requestInfo.FrontendResponse = downstream;
-                    return Task.CompletedTask;
-                }
-            );
+            await IgnoredQueryParameterWarning.ReportAround(requestInfo, [], logger, () =>
+            {
+                requestInfo.FrontendResponse = downstream;
+                return Task.CompletedTask;
+            });
 
             requestInfo.FrontendResponse.Should().BeSameAs(downstream);
             logger.Entries.Should().BeEmpty();

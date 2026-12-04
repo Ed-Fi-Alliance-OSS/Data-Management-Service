@@ -12,6 +12,7 @@ using EdFi.DataManagementService.Core.Security;
 using EdFi.DataManagementService.Tests.Integration.Doubles;
 using EdFi.DataManagementService.Tests.Integration.Fixtures;
 using FluentAssertions;
+using FluentAssertions.Execution;
 using Microsoft.Data.SqlClient;
 
 namespace EdFi.DataManagementService.Tests.Integration.Scenarios;
@@ -186,24 +187,28 @@ internal static class NamespaceAuthorizationProblemDetailsScenario
     {
         await SeedReferenceDataAsync(harness);
 
-        using var response = await PostJsonAsync(
-            harness,
-            NamespaceResourcesEndpoint,
-            CreateNamespaceResourceBody(104, UnauthorizedNamespace)
-        );
+        foreach (var namespacePropertyName in new[] { "namespace", "NAMESPACE" })
+        {
+            using var assertions = new AssertionScope(namespacePropertyName);
+            using var response = await PostJsonAsync(
+                harness,
+                NamespaceResourcesEndpoint,
+                CreateNamespaceResourceBody(104, UnauthorizedNamespace, namespacePropertyName)
+            );
 
-        // §2.12 against proposed data omits "existing", which is what distinguishes it from the stored-value
-        // mismatch above.
-        await AssertProblemDetailsAsync(
-            response,
-            HttpStatusCode.Forbidden,
-            MismatchType,
-            "Authorization Denied",
-            "Access to the requested data could not be authorized. The 'Namespace' value of the data does not "
-                + $"start with any of the caller's associated namespace prefixes ('{AuthorizedPrefix}', "
-                + $"'{SecondAuthorizedPrefix}').",
-            expectedErrors: []
-        );
+            // §2.12 against proposed data omits "existing", which is what distinguishes it from the stored-value
+            // mismatch above.
+            await AssertProblemDetailsAsync(
+                response,
+                HttpStatusCode.Forbidden,
+                MismatchType,
+                "Authorization Denied",
+                "Access to the requested data could not be authorized. The 'Namespace' value of the data does not "
+                    + $"start with any of the caller's associated namespace prefixes ('{AuthorizedPrefix}', "
+                    + $"'{SecondAuthorizedPrefix}').",
+                expectedErrors: []
+            );
+        }
     }
 
     public static async Task It_returns_403_rather_than_412_for_an_unauthorized_delete_with_a_stale_if_match(
@@ -279,8 +284,7 @@ internal static class NamespaceAuthorizationProblemDetailsScenario
         // The payload was rewritten only after SQL Server itself raised the conversion failure that the
         // production compiler's AUTH1 cast provokes, so the sanitized response is proved to come from a real
         // provider exception rather than a stubbed one.
-        var providerFailures =
-            harness.ProviderFailureRecorder?.ProviderFailures
+        var providerFailures = harness.ProviderFailureRecorder?.ProviderFailures
             ?? throw new InvalidOperationException(
                 "The provider failure recorder must be enabled for this scenario."
             );
@@ -325,8 +329,7 @@ internal static class NamespaceAuthorizationProblemDetailsScenario
         // The payload was rewritten only after SQL Server itself raised the conversion failure that the
         // production compiler's AUTH1 cast provokes, so the sanitized response is proved to come from a real
         // provider exception rather than a stubbed one.
-        var providerFailures =
-            harness.ProviderFailureRecorder?.ProviderFailures
+        var providerFailures = harness.ProviderFailureRecorder?.ProviderFailures
             ?? throw new InvalidOperationException(
                 "The provider failure recorder must be enabled for this scenario."
             );
@@ -346,23 +349,17 @@ internal static class NamespaceAuthorizationProblemDetailsScenario
         IReadOnlyList<string> update,
         IReadOnlyList<string> delete
     ) =>
-        new ConfigurableClaimSetProvider(
-            fixture,
-            (resource, action) =>
-                !string.Equals(
-                    resource.ResourceName,
-                    "AuthorizationNamespaceResource",
-                    StringComparison.Ordinal
-                )
-                    ? _noFurtherAuthorizationRequiredStrategy
-                    : action switch
-                    {
-                        "Create" => create,
-                        "Read" => read,
-                        "Update" => update,
-                        "Delete" => delete,
-                        _ => _noFurtherAuthorizationRequiredStrategy,
-                    }
+        new ConfigurableClaimSetProvider(fixture, (resource, action) =>
+            !string.Equals(resource.ResourceName, "AuthorizationNamespaceResource", StringComparison.Ordinal)
+                ? _noFurtherAuthorizationRequiredStrategy
+                : action switch
+                {
+                    "Create" => create,
+                    "Read" => read,
+                    "Update" => update,
+                    "Delete" => delete,
+                    _ => _noFurtherAuthorizationRequiredStrategy,
+                }
         );
 
     internal static async Task SeedReferenceDataAsync(ApiIntegrationHarness harness)
@@ -454,7 +451,8 @@ internal static class NamespaceAuthorizationProblemDetailsScenario
 
     private static JsonObject CreateNamespaceResourceBody(
         int authorizationNamespaceId,
-        string? storedNamespace
+        string? storedNamespace,
+        string namespacePropertyName = "namespace"
     )
     {
         JsonObject body = new()
@@ -467,7 +465,7 @@ internal static class NamespaceAuthorizationProblemDetailsScenario
 
         if (storedNamespace is not null)
         {
-            body["namespace"] = storedNamespace;
+            body[namespacePropertyName] = storedNamespace;
         }
 
         return body;

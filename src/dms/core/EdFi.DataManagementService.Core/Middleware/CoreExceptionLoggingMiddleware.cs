@@ -143,7 +143,7 @@ internal class CoreExceptionLoggingMiddleware(ILogger _logger, TimeSpan? _circui
                     // has always been answered by the unhandled path's.
                     : CreateUnexpectedConditionResponse(requestInfo.FrontendRequest.TraceId);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (!ReferenceEquals(ex, requestInfo.BodyReadException))
         {
             requestInfo.CaughtException = ex;
             // Replace the frontend response (if any) with a 500 error

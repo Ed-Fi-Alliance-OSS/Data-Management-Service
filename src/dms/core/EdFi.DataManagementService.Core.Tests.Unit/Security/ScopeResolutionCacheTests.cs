@@ -159,7 +159,6 @@ public class ScopeResolutionCacheTests
             RequestInfo requestInfo = new(
                 new FrontendRequest(
                     Path: "/identity/v2/identities",
-                    Body: null,
                     Form: null,
                     Headers: new Dictionary<string, string> { ["Authorization"] = $"Bearer {token}" },
                     QueryParameters: [],
@@ -185,21 +184,15 @@ public class ScopeResolutionCacheTests
             );
             int continuations = 0;
 
-            await authentication.Execute(
-                requestInfo,
-                async () =>
+            await authentication.Execute(requestInfo, async () =>
+            {
+                _authorizationsSeenByConsumer.Add(requestInfo.ClientAuthorizations);
+                await authorization.Execute(requestInfo, () =>
                 {
-                    _authorizationsSeenByConsumer.Add(requestInfo.ClientAuthorizations);
-                    await authorization.Execute(
-                        requestInfo,
-                        () =>
-                        {
-                            continuations++;
-                            return Task.CompletedTask;
-                        }
-                    );
-                }
-            );
+                    continuations++;
+                    return Task.CompletedTask;
+                });
+            });
 
             return (requestInfo, continuations);
         }

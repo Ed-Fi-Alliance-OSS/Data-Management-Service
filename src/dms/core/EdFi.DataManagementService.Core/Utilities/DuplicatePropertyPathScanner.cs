@@ -12,14 +12,19 @@ namespace EdFi.DataManagementService.Core.Utilities;
 /// Finds the first duplicate property in original JSON tokens, preserving the existing path format.
 /// Callers must validate the complete JSON first: scanning returns immediately on a duplicate.
 /// </summary>
-public static class DuplicatePropertyPathScanner
+internal static class DuplicatePropertyPathScanner
 {
     /// <summary>
-    /// Returns true with the first duplicate's path, or false with an empty path.
+    /// Compares sibling names using <paramref name="nameComparer"/> and returns true with the
+    /// first duplicate's path, or false with an empty path.
     /// Throws <see cref="InvalidOperationException"/> with the containing object's path when a
     /// property name is malformed.
     /// </summary>
-    public static bool TryFindFirstDuplicatePropertyPath(ReadOnlySpan<byte> json, out string path)
+    public static bool TryFindFirstDuplicatePropertyPath(
+        ReadOnlySpan<byte> json,
+        StringComparer nameComparer,
+        out string path
+    )
     {
         var reader = new Utf8JsonReader(
             json,
@@ -49,7 +54,11 @@ public static class DuplicatePropertyPathScanner
                     }
 
                     containers.Push(
-                        new ContainerFrame(reader.TokenType == JsonTokenType.StartArray, parentPathLength)
+                        new ContainerFrame(
+                            reader.TokenType == JsonTokenType.StartArray,
+                            parentPathLength,
+                            nameComparer
+                        )
                     );
                     break;
 
@@ -115,11 +124,11 @@ public static class DuplicatePropertyPathScanner
         }
     }
 
-    private sealed class ContainerFrame(bool isArray, int parentPathLength)
+    private sealed class ContainerFrame(bool isArray, int parentPathLength, StringComparer nameComparer)
     {
         public bool IsArray { get; } = isArray;
         public int ParentPathLength { get; } = parentPathLength;
-        public HashSet<string> PropertyNames { get; } = new(StringComparer.Ordinal);
+        public HashSet<string> PropertyNames { get; } = new(nameComparer);
         public string PendingProperty { get; set; } = string.Empty;
         public int ArrayIndex { get; set; }
     }

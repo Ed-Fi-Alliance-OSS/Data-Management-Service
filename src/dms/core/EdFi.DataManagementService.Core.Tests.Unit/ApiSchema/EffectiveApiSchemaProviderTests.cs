@@ -429,6 +429,18 @@ public class EffectiveApiSchemaProviderTests
             standaloneResource["jsonSchemaForInsert"]!["properties"]!["_ext"].Should().BeNull();
             JsonNode.DeepEquals(core, originalCore).Should().BeTrue();
             JsonNode.DeepEquals(standalone, originalStandalone).Should().BeTrue();
+
+            var coreLookup = provider.GetSchemaNameLookup(new("ed-fi"), new("School"));
+            var extensionNames = coreLookup.Properties["_EXT"].Value.Properties["AUTHZEXT"].Value;
+            extensionNames.Properties["EXTENSIONVALUE"].CanonicalName.Should().Be("extensionValue");
+            coreLookup.Properties.ContainsKey("standaloneValue").Should().BeFalse();
+
+            var standaloneLookup = provider.GetSchemaNameLookup(new("Authz"), new("School"));
+            standaloneLookup.Properties["STANDALONEVALUE"].CanonicalName.Should().Be("standaloneValue");
+            standaloneLookup.Properties.ContainsKey("_ext").Should().BeFalse();
+
+            provider.GetSchemaNameLookup(new("ed-fi"), new("School")).Should().BeSameAs(coreLookup);
+            provider.GetSchemaNameLookup(new("Authz"), new("School")).Should().BeSameAs(standaloneLookup);
         }
 
         private static JsonNode BuildStandaloneProject(string projectName)
@@ -546,6 +558,45 @@ public class EffectiveApiSchemaProviderTests
             values.Should().Contain("contactUniqueId");
             values.Should().Contain("firstName");
             values.Should().Contain("lastSurname");
+        }
+
+        [Test]
+        public void It_indexes_core_and_extension_names_at_the_root_and_in_address_items()
+        {
+            var contacts = _provider.GetSchemaNameLookup(new("ed-fi"), new("contacts"));
+            contacts.Properties["CONTACTUNIQUEID"].CanonicalName.Should().Be("contactUniqueId");
+            var sample = contacts.Properties["_EXT"].Value.Properties["SAMPLE"].Value;
+            sample.Properties["ISSPORTSFAN"].CanonicalName.Should().Be("isSportsFan");
+
+            var address = contacts.Properties["ADDRESSES"].Value.Items!;
+            address.Properties["STREETNUMBERNAME"].CanonicalName.Should().Be("streetNumberName");
+            var addressSample = address.Properties["_EXT"].Value.Properties["SAMPLE"].Value;
+            addressSample.Properties["ONBUSROUTE"].CanonicalName.Should().Be("onBusRoute");
+        }
+    }
+
+    [TestFixture]
+    public class Given_A_Descriptor_Schema : EffectiveApiSchemaProviderTests
+    {
+        [Test]
+        public void It_indexes_descriptor_property_names()
+        {
+            var core = BuildCoreSchema(
+                "GradeLevelDescriptor",
+                new JsonObject
+                {
+                    ["properties"] = new JsonObject
+                    {
+                        ["shortDescription"] = new JsonObject { ["type"] = "string" },
+                    },
+                }
+            );
+            core["projectSchema"]!["resourceSchemas"]!["GradeLevelDescriptor"]!["isDescriptor"] = true;
+            var provider = CreateProvider();
+            provider.Initialize(new ApiSchemaDocumentNodes(core, []));
+
+            var lookup = provider.GetSchemaNameLookup(new("ed-fi"), new("GradeLevelDescriptor"));
+            lookup.Properties["SHORTDESCRIPTION"].CanonicalName.Should().Be("shortDescription");
         }
     }
 
@@ -965,7 +1016,7 @@ public class EffectiveApiSchemaProviderTests
     public class Given_Extension_With_Non_Standard_Ext_Casing : EffectiveApiSchemaProviderTests
     {
         [Test]
-        public void It_treats_wrong_casing_as_separate_key_not_merged_into_ext()
+        public void It_rejects_the_ambiguous_root_names_after_merging()
         {
             // Core has "_ext" in its jsonSchemaForInsert
             var coreJsonSchema = JsonNode
@@ -985,8 +1036,6 @@ public class EffectiveApiSchemaProviderTests
 
             var coreSchema = BuildCoreSchema("contacts", coreJsonSchema);
 
-            // Extension uses "_Ext" (wrong casing) — should NOT be merged into "_ext",
-            // instead treated as a separate key
             var extensionSchema = BuildExtensionSchema(
                 "contacts",
                 new JsonObject
@@ -1003,17 +1052,39 @@ public class EffectiveApiSchemaProviderTests
             );
 
             var provider = CreateProvider();
-            provider.Initialize(new ApiSchemaDocumentNodes(coreSchema, [extensionSchema]));
+            Action initialize = () =>
+                provider.Initialize(new ApiSchemaDocumentNodes(coreSchema, [extensionSchema]));
 
-            var contacts = GetResourceSchema(provider, "contacts").AsObject();
-            var props = contacts["jsonSchemaForInsert"]?["properties"];
+            initialize
+                .Should()
+                .ThrowExactly<InvalidOperationException>()
+                .Which.Message.Should()
+                .Be("Ambiguous property names '_ext' and '_Ext' in ed-fi/contacts at '$'.");
+            provider.IsInitialized.Should().BeFalse();
+        }
+    }
 
-            // Both keys should exist independently
-            props?["_ext"].Should().NotBeNull();
-            props?["_Ext"].Should().NotBeNull();
+    [TestFixture]
+    public class Given_A_Resource_With_A_Reserved_Id_Conflict : EffectiveApiSchemaProviderTests
+    {
+        [Test]
+        public void It_rejects_the_schema_before_publishing_documents()
+        {
+            var core = BuildCoreSchema(
+                "Contact",
+                new JsonObject { ["properties"] = new JsonObject { ["ID"] = new JsonObject() } }
+            );
+            var provider = CreateProvider();
 
-            // "_ext" should NOT have "sample" merged into it
-            props?["_ext"]?["properties"]?.AsObject().Should().BeNull();
+            Action initialize = () => provider.Initialize(new ApiSchemaDocumentNodes(core, []));
+
+            initialize
+                .Should()
+                .ThrowExactly<InvalidOperationException>()
+                .Which.Message.Should()
+                .Be("Ambiguous property names 'id' and 'ID' in ed-fi/Contact at '$'.");
+            provider.IsInitialized.Should().BeFalse();
+            provider.Invoking(p => p.Documents).Should().Throw<InvalidOperationException>();
         }
     }
 
