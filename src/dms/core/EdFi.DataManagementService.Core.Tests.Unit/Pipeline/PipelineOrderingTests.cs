@@ -2035,11 +2035,11 @@ public class PipelineOrderingTests
 
         private static async Task<JsonNode> RejectBody(
             string factoryMethodName,
-            string json,
+            byte[] body,
             string expectedMediaType
         )
         {
-            using var stream = new MemoryStream(Encoding.UTF8.GetBytes(json));
+            using var stream = new MemoryStream(body);
             RequestInfo request = No.RequestInfo();
             request.FrontendRequest = request.FrontendRequest with { Body = null, BodyStream = stream };
             var pipeline = new PipelineProvider(
@@ -2065,7 +2065,11 @@ public class PipelineOrderingTests
         {
             foreach (string json in new[] { "", "null" })
             {
-                var problem = await RejectBody(factoryMethodName, json, expectedMediaType);
+                var problem = await RejectBody(
+                    factoryMethodName,
+                    Encoding.UTF8.GetBytes(json),
+                    expectedMediaType
+                );
                 problem["errors"]!
                     .AsArray()
                     .Select(e => e!.GetValue<string>())
@@ -2085,7 +2089,7 @@ public class PipelineOrderingTests
         {
             var problem = await RejectBody(
                 factoryMethodName,
-                """{"FirstName":1,"FirstName":2}""",
+                """{"FirstName":1,"FirstName":2}"""u8.ToArray(),
                 expectedMediaType
             );
             var errors = problem["validationErrors"]!.AsObject();
@@ -2107,12 +2111,26 @@ public class PipelineOrderingTests
         {
             var problem = await RejectBody(
                 factoryMethodName,
-                """{"FirstName":1,"FirstName":2}!""",
+                """{"FirstName":1,"FirstName":2}!"""u8.ToArray(),
                 expectedMediaType
             );
             var errors = problem["validationErrors"]!.AsObject();
             errors.Select(e => e.Key).Should().Equal("$.");
             errors["$."]![0]!.GetValue<string>().Should().Contain("'!' is invalid after a single JSON value");
+        }
+
+        [TestCase("CreateUpsertPipeline")]
+        [TestCase("CreateUpdatePipeline")]
+        public async Task It_reports_invalid_utf8_after_a_case_only_duplicate_on_a_write(
+            string factoryMethodName
+        )
+        {
+            byte[] body = [.. "{\"schoolId\":1,\"SchoolId\":2,\"name\":\""u8, 0xFF, .. "\"}"u8];
+            var problem = await RejectBody(factoryMethodName, body, Json);
+
+            var errors = problem["validationErrors"]!.AsObject();
+            errors.Select(e => e.Key).Should().Equal("$.");
+            errors["$."]![0]!.GetValue<string>().Should().Contain("UTF-8");
         }
 
         /// <summary>
