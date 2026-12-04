@@ -38,10 +38,13 @@ internal static class CoverageSamples
         UseSingleDocumentFastPath: false
     );
 
-    /// <summary>The resource query batch (P1) and its binding.</summary>
-    public static (string Batch, IReadOnlyList<SpikeParameterSpec> Parameters) ResourceQuery()
-    {
-        PageKeysetSpec.Query keyset = new(
+    public static ResourceReadPlan Plan => _plan.Value;
+
+    public static HydrationExecutionOptions Options => _options;
+
+    /// <summary>A traditional query page over the plan's root table, ordered by document id.</summary>
+    public static PageKeysetSpec.Query QueryKeyset() =>
+        new(
             new PageDocumentIdSqlCompiler(SqlDialect.Pgsql).Compile(
                 new PageDocumentIdQuerySpec(
                     RootTable: _plan.Value.Model.Root.Table,
@@ -60,15 +63,20 @@ internal static class CoverageSamples
             },
             PageOrderingMode.DocumentId
         );
-        return (BuildConsistent(keyset), Bind(keyset));
-    }
+
+    public static PageKeysetSpec.SelectedPage SelectedPageKeyset() => new([30L, 10L, 20L]);
+
+    /// <summary>The resource query batch (P1) and its binding.</summary>
+    public static (string Batch, IReadOnlyList<SpikeParameterSpec> Parameters) ResourceQuery() =>
+        For(QueryKeyset());
 
     /// <summary>The selected-page batch (P3) and its binding.</summary>
-    public static (string Batch, IReadOnlyList<SpikeParameterSpec> Parameters) SelectedPage()
-    {
-        PageKeysetSpec.SelectedPage keyset = new([30L, 10L, 20L]);
-        return (BuildConsistent(keyset), Bind(keyset));
-    }
+    public static (string Batch, IReadOnlyList<SpikeParameterSpec> Parameters) SelectedPage() =>
+        For(SelectedPageKeyset());
+
+    /// <summary>A batch and the binding production attaches to it, for any keyset.</summary>
+    public static (string Batch, IReadOnlyList<SpikeParameterSpec> Parameters) For(PageKeysetSpec keyset) =>
+        (BuildConsistent(keyset), Bind(keyset));
 
     /// <summary>
     /// The prepared-statement inventory a correct window would show: one entry per distinct
@@ -230,6 +238,13 @@ public class Given_Prepared_Statement_Coverage
 
         verdict.Reasons.Should().BeEmpty();
         verdict.ExpectedReaders.Should().NotBeEmpty();
+        verdict
+            .ExpectedReaders.Should()
+            .HaveCount(
+                SpikePgsqlPlanCapture.Split(batch).Count(statement => CoverageSamples.IsReader(statement.Sql))
+                    - 1,
+                "the selected-page batch also carries two identical version fences"
+            );
         batch.Should().NotContain("set_config('dms.page_keyset'");
     }
 

@@ -1,0 +1,141 @@
+// SPDX-License-Identifier: Apache-2.0
+// Licensed to the Ed-Fi Alliance under one or more agreements.
+// The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
+// See the LICENSE and NOTICES files in the project root for more information.
+
+using System.Data.Common;
+using EdFi.DataManagementService.Backend.External;
+using EdFi.DataManagementService.Backend.External.Plans;
+using EdFi.DataManagementService.Backend.Plans;
+using EdFi.DataManagementService.Performance.Harness.Configuration;
+using EdFi.DataManagementService.Performance.Harness.Fixtures;
+using EdFi.DataManagementService.Tests.Integration.Fixtures;
+using EdFi.DataManagementService.Tests.Integration.Postgresql;
+using FluentAssertions;
+using Npgsql;
+
+namespace KeysetSpike;
+
+/// <summary>
+/// DMS-1694 converter-fidelity probe (spec step 4.2). Prepares real carrier-based hydration batches
+/// through Npgsql with production's builder, executor, binding, and pool settings, then checks that
+/// <see cref="PreparedStatementCoverage.Convert" /> reproduces every <c>pg_prepared_statements</c>
+/// text exactly and that the expected keyset readers, shared fences included, are prepared once
+/// under the expected parameter types on the replay's own backend.
+/// </summary>
+/// <remarks>
+/// It needs a provisioned PostgreSQL database, so it is explicit: it runs only during the
+/// separately authorized campaign setup, before R1. It starts no container; the integration base
+/// leases a database on the server the environment already configures. Plan choice is not its
+/// subject: generic-plan counts are reported, not asserted.
+/// </remarks>
+[TestFixture]
+[Explicit("DMS-1694 converter-fidelity probe; run only during the authorized campaign setup, before R1")]
+[Category("DMS1694")]
+public class Given_Postgresql_Prepared_Statement_Converter_Fidelity : PostgresqlApiIntegrationTestBase
+{
+    /// <summary>Enough executions for AutoPrepareMinUsages (3) to prepare every statement.</summary>
+    private const int Executions = 5;
+
+    private string _leased = null!;
+
+    protected override FixtureKey Fixture => FixtureKey.AuthoritativeDs52;
+
+    protected override async Task<string> LeaseDatabaseAsync(FixtureContext fixture) =>
+        _leased = await base.LeaseDatabaseAsync(fixture);
+
+    [TestCase("resource-query")]
+    [TestCase("selected-page")]
+    public async Task It_reproduces_every_prepared_statement_of_a_production_batch(string kind)
+    {
+        PageKeysetSpec keyset =
+            kind == "resource-query" ? CoverageSamples.QueryKeyset() : CoverageSamples.SelectedPageKeyset();
+        (string batch, IReadOnlyList<SpikeParameterSpec> parameters) = CoverageSamples.For(keyset);
+
+        // The replay target is the runner's: Npgsql with NoResetOnClose, AutoPrepareMinUsages 3 and
+        // MaxAutoPrepare 256. One sequential client reuses one physical connection.
+        await using ReplayTarget target = new(PerfProvider.Postgresql, _leased);
+        HashSet<int> replayPids = [];
+        List<string> executed = [];
+        for (int execution = 0; execution < Executions; execution++)
+        {
+            await using DbConnection connection = await target.OpenAsync();
+            replayPids.Add(((NpgsqlConnection)connection).ProcessID);
+            await ConsistentHydrationExecutor.ExecuteAsync(
+                sql =>
+                {
+                    executed.Add(sql);
+                    DbCommand command = connection.CreateCommand();
+                    command.CommandText = sql;
+                    return command;
+                },
+                CoverageSamples.Plan,
+                keyset,
+                SqlDialect.Pgsql,
+                CoverageSamples.Options,
+                CancellationToken.None
+            );
+        }
+
+        (System.Text.Json.Nodes.JsonArray recorded, IReadOnlyList<PreparedEntry> entries, int inspectingPid) =
+            await KeysetSpikeRunner.PreparedStatementsAsync(target);
+        await TestContext.Out.WriteLineAsync($"{kind} prepared statements: {recorded.ToJsonString()}");
+
+        executed
+            .Should()
+            .OnlyContain(sql => sql == batch, "production prepared the batch the converter is given");
+        replayPids.Should().ContainSingle("the replay ran on one physical connection");
+        inspectingPid.Should().Be(replayPids.Single(), "the inspection reads the replay's own session");
+        entries.Should().NotBeEmpty();
+        entries.Should().OnlyContain(entry => entry.BackendPid == inspectingPid);
+
+        IReadOnlyList<SpikePgsqlStatement> statements = SpikePgsqlPlanCapture.Split(batch);
+        List<string> converted =
+        [
+            .. statements
+                .Select(statement => PreparedStatementCoverage.Convert(statement.Sql).Text)
+                .Distinct(StringComparer.Ordinal),
+        ];
+        List<string> observed =
+        [
+            .. entries.Select(entry => PreparedStatementCoverage.Normalize(entry.Statement)),
+        ];
+        observed.Should().OnlyHaveUniqueItems("each distinct statement text is prepared once");
+        observed
+            .Should()
+            .BeEquivalentTo(converted, "the converter reproduces every prepared statement exactly");
+
+        IReadOnlyList<ExpectedReader> readers = PreparedStatementCoverage.ExpectedReaders(batch, parameters);
+        int readerStatements = statements.Count(statement => CoverageSamples.IsReader(statement.Sql));
+        readers.Should().NotBeEmpty();
+        readers
+            .Should()
+            .HaveCount(readerStatements - 1, "the leading and trailing version fences share one identity");
+        foreach (ExpectedReader reader in readers)
+        {
+            entries
+                .Where(entry => PreparedStatementCoverage.Normalize(entry.Statement) == reader.Text)
+                .Should()
+                .ContainSingle($"reader statement {reader.Statement} is prepared once")
+                .Which.ParameterTypes.Should()
+                .Equal(
+                    reader.ParameterTypes,
+                    $"reader statement {reader.Statement} binds production's types"
+                );
+        }
+
+        PreparedCoverageVerdict verdict = PreparedStatementCoverage.Evaluate(
+            batch,
+            parameters,
+            entries,
+            inspectingPid
+        );
+        await TestContext.Out.WriteLineAsync($"{kind} coverage verdict: {verdict.ToJson().ToJsonString()}");
+        verdict
+            .Reasons.Where(reason => !reason.StartsWith("No generic plan", StringComparison.Ordinal))
+            .Should()
+            .BeEmpty(
+                "only plan choice, which this probe does not control, may keep the window from counting"
+            );
+    }
+}

@@ -862,7 +862,7 @@ public static class KeysetSpikeRunner
     /// The inspecting connection's prepared statements: full text and its SHA-256, parameter types,
     /// plan counts, and the backend pid, with a 220-character preview kept for reading.
     /// </summary>
-    private static async Task<(
+    internal static async Task<(
         JsonArray Json,
         IReadOnlyList<PreparedEntry> Entries,
         int InspectingBackendPid
