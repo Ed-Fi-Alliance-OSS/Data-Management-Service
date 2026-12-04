@@ -3,8 +3,10 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
+using System.Buffers;
 using System.Diagnostics;
 using System.Globalization;
+using System.IO.Pipelines;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -21,6 +23,7 @@ using FluentAssertions;
 using Json.Schema;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -38,6 +41,30 @@ public class Given_The_Attendance_Event_Post
     private const string DmsPath = "ed-fi/studentSectionAttendanceEvents";
     private const int Warmup = 2000;
     private const int Iterations = 5000;
+
+    [Test]
+    public async Task It_exposes_one_unread_body_through_the_request_pipe_and_stream()
+    {
+        var http = new DefaultHttpContext();
+        var reader = SetRequestBody(http.Request, [10, 20, 30]);
+        try
+        {
+            var installedReader = http.Features.Get<IRequestBodyPipeFeature>()?.Reader;
+            installedReader.Should().BeSameAs(reader);
+            http.Request.BodyReader.Should().BeSameAs(reader);
+            var read = await reader.ReadAsync();
+            read.Buffer.ToArray().Should().Equal(10, 20, 30);
+            reader.AdvanceTo(read.Buffer.GetPosition(1));
+
+            byte[] remaining = new byte[2];
+            await http.Request.Body.ReadExactlyAsync(remaining);
+            remaining.Should().Equal(20, 30);
+        }
+        finally
+        {
+            await reader.CompleteAsync();
+        }
+    }
 
     [Test]
     [Explicit("Run eng/performance/dms-1732/run.sh in Release.")]
@@ -80,7 +107,6 @@ public class Given_The_Attendance_Event_Post
             long totalBytes = 0;
             for (int i = 0; i < count; i++)
             {
-                using var stream = new MemoryStream(bytes, writable: false);
                 var http = new DefaultHttpContext
                 {
                     RequestServices = host.Services,
@@ -90,22 +116,28 @@ public class Given_The_Attendance_Event_Post
                 http.Request.Path = "/data/" + DmsPath;
                 http.Request.ContentType = "application/json";
                 http.Request.ContentLength = bytes.Length;
-                http.Request.Body = stream;
+                var reader = SetRequestBody(http.Request, bytes);
 
-                boundary.Reached = false;
-                long startBytes = GC.GetTotalAllocatedBytes(precise: true);
-                long startTicks = Stopwatch.GetTimestamp();
-                var response = await AspNetCoreFrontend.Upsert(http, api, DmsPath, options);
-                if (!boundary.Reached)
+                try
                 {
-                    throw new InvalidOperationException(
-                        $"Request stopped before the ID guard: {((IStatusCodeHttpResult)response).StatusCode}."
-                    );
-                }
+                    boundary.Reached = false;
+                    long startBytes = GC.GetTotalAllocatedBytes(precise: true);
+                    long startTicks = Stopwatch.GetTimestamp();
+                    var response = await AspNetCoreFrontend.Upsert(http, api, DmsPath, options);
+                    if (!boundary.Reached)
+                    {
+                        throw new InvalidOperationException(
+                            $"Request stopped before the ID guard: {((IStatusCodeHttpResult)response).StatusCode}."
+                        );
+                    }
 
-                totalTicks += boundary.EndTicks - startTicks;
-                totalBytes += boundary.EndBytes - startBytes;
-                await http.Request.BodyReader.CompleteAsync();
+                    totalTicks += boundary.EndTicks - startTicks;
+                    totalBytes += boundary.EndBytes - startBytes;
+                }
+                finally
+                {
+                    await reader.CompleteAsync();
+                }
             }
             if (run > 0)
             {
@@ -118,6 +150,16 @@ public class Given_The_Attendance_Event_Post
                 );
             }
         }
+    }
+
+    private sealed record RequestBodyPipeFeature(PipeReader Reader) : IRequestBodyPipeFeature;
+
+    private static PipeReader SetRequestBody(HttpRequest request, byte[] bytes)
+    {
+        var reader = PipeReader.Create(new ReadOnlySequence<byte>(bytes));
+        request.Body = reader.AsStream(leaveOpen: true);
+        request.HttpContext.Features.Set<IRequestBodyPipeFeature>(new RequestBodyPipeFeature(reader));
+        return reader;
     }
 
     private static void ValidateInputs(string schema, byte[] canonical, byte[] mixed)
