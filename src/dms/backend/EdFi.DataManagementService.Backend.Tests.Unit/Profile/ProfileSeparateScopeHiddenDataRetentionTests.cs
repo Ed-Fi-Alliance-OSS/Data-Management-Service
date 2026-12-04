@@ -18,7 +18,9 @@ namespace EdFi.DataManagementService.Backend.Tests.Unit.Profile;
 /// <summary>
 /// A profiled update keeps the data a profile hides under a visible extension, whether the
 /// request sends the extension empty or omits it. The extension row is deleted only when
-/// nothing hidden is stored under it.
+/// nothing hidden is stored under it. When the request supplies the extension but omits an
+/// object stored in its row, the object keeps the members its schema requires only when hidden
+/// data keeps it.
 /// </summary>
 public abstract class ProfileSeparateScopeHiddenDataRetentionTests
 {
@@ -1750,5 +1752,121 @@ public abstract class ProfileSeparateScopeHiddenDataRetentionTests
         [Test]
         public void It_deletes_the_extension_row() =>
             TableState(_extensionPlan).MergedRows.Should().BeEmpty("nothing hidden is stored under it");
+    }
+
+    /// <summary>
+    /// The extension holds a visible favoriteColor and an optional detail object whose only
+    /// member is an items collection in its own table, which detail requires. Two items are
+    /// stored. The request sends the extension's favoriteColor and omits detail.
+    /// </summary>
+    [TestFixture(true)]
+    [TestFixture(false)]
+    public class Given_A_Supplied_Extension_That_Omits_An_Object_Holding_Only_A_Collection(
+        bool profileHidesAnItem
+    ) : ProfileSeparateScopeHiddenDataRetentionTests
+    {
+        private const string DetailScope = "$._ext.sample.detail";
+        private const string ItemsScope = "$._ext.sample.detail.items[*]";
+
+        private TableWritePlan _extensionPlan = null!;
+        private TableWritePlan _itemsPlan = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            var (plan, extensionPlan, itemsPlan) = RootExtensionChildCollectionTopologyBuilders.BuildPlan(
+                childScope: ItemsScope
+            );
+            _extensionPlan = extensionPlan;
+            _itemsPlan = itemsPlan;
+
+            var body = new JsonObject
+            {
+                ["firstName"] = "Ada",
+                ["_ext"] = new JsonObject { ["sample"] = new JsonObject { ["favoriteColor"] = "Green" } },
+            };
+            var request = CreateRequest(
+                body,
+                true,
+                RequestVisiblePresentScope("$"),
+                RequestVisiblePresentScope(ExtensionScope),
+                RequestVisibleAbsentScope(DetailScope)
+            );
+            ImmutableArray<VisibleStoredCollectionRow> visibleStoredItems = profileHidesAnItem
+                ? [StoredItem("I1")]
+                : [StoredItem("I1"), StoredItem("I2")];
+            var context = new ProfileAppliedWriteContext(
+                request,
+                new JsonObject(),
+                [
+                    StoredVisiblePresentScope("$"),
+                    StoredVisiblePresentScope(ExtensionScope),
+                    StoredVisiblePresentScope(DetailScope),
+                ],
+                visibleStoredItems
+            );
+            var currentState = RootExtensionChildCollectionTopologyBuilders.BuildCurrentState(
+                plan,
+                rootRowValues: ["Ada"],
+                extensionRowValues: [DocumentId, "Blue"],
+                childRows:
+                [
+                    [901L, DocumentId, 0, "I1"],
+                    [902L, DocumentId, 1, "I2"],
+                ]
+            );
+
+            Synthesize(
+                plan,
+                body,
+                RootExtensionChildCollectionTopologyBuilders.BuildFlattenedWriteSet(
+                    plan,
+                    extensionPlan,
+                    ["Ada"],
+                    [DocumentId, "Green"],
+                    childCandidates: []
+                ),
+                currentState,
+                request,
+                context,
+                requiredExtensionMemberPaths: ["detail.items"]
+            );
+        }
+
+        private static VisibleStoredCollectionRow StoredItem(string identity) =>
+            new(
+                new CollectionRowAddress(
+                    ItemsScope,
+                    new ScopeInstanceAddress(DetailScope, []),
+                    RootExtensionChildCollectionTopologyBuilders.Identity(identity)
+                ),
+                ImmutableArray<string>.Empty
+            );
+
+        [Test]
+        public void It_takes_the_favorite_color_from_the_request()
+        {
+            var extension = TableState(_extensionPlan);
+            extension.MergedRows.Should().ContainSingle();
+            RowValues(extension.MergedRows[0]).Should().Equal(DocumentId, "Green");
+        }
+
+        [Test]
+        public void It_keeps_every_item_only_when_the_hidden_item_keeps_the_object()
+        {
+            var items = TableState(_itemsPlan);
+            items.CurrentRows.Should().HaveCount(2);
+            if (profileHidesAnItem)
+            {
+                items
+                    .MergedRows.Select(RowValues)
+                    .Should()
+                    .BeEquivalentTo(items.CurrentRows.Select(RowValues));
+            }
+            else
+            {
+                items.MergedRows.Should().BeEmpty();
+            }
+        }
     }
 }

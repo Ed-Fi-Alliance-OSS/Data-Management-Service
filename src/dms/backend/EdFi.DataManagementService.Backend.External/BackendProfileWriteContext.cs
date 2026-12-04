@@ -42,10 +42,13 @@ public interface IStoredStateProjectionInvoker
 /// </param>
 /// <param name="SchemaRequiredMemberPathsByTableScope">
 /// For each table scope, the paths relative to it of the members the schema requires of their
-/// own parent object. When the backend keeps a stored row whose scope the request omits, because
-/// the row holds data the profile hides, a listed member whose parent object survives in the kept
-/// row keeps its stored value, so the document stays valid. Null means no paths are known, so no
-/// omitted member is kept for that reason.
+/// own parent object, such as <c>period.beginDate</c>. The request can omit a stored row, or an
+/// object stored in the root row, in a matched collection item, or in a separate-table row the
+/// request supplies. When data the profile hides keeps that row or object in the stored
+/// document, the backend keeps each listed member whose parent object survives in it. A kept
+/// member keeps its stored value, and a kept key-unified member also keeps its presence. A kept
+/// collection keeps its stored rows. So the stored document stays valid. Null means no paths are
+/// known, so no omitted member is kept for that reason.
 /// </param>
 public sealed record BackendProfileWriteContext(
     ProfileAppliedWriteRequest Request,

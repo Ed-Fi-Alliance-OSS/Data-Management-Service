@@ -45,9 +45,10 @@ internal readonly record struct SeparateScopeSynthesisResult(
 )
 {
     /// <summary>
-    /// For a stored row kept although the request omits its scope, the JSON scopes of the child
-    /// collections the schema requires. The caller keeps their stored rows instead of merging
-    /// them as empty. Default or empty otherwise.
+    /// For a stored row kept although the request omits its scope, or an updated row with an
+    /// object the request omits that hidden data keeps, the JSON scopes of the child collections
+    /// the schema requires of what the request omits. The caller keeps their stored rows instead
+    /// of merging them as empty. Default or empty otherwise.
     /// </summary>
     public ImmutableArray<string> RequiredChildCollectionScopes { get; init; }
 

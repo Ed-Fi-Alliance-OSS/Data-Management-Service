@@ -262,6 +262,67 @@ internal static class ProfileKeyUnificationCore
     }
 
     /// <summary>
+    /// Returns the key-unification members of the root table that the profile hides,
+    /// classified exactly as the root resolver classifies them.
+    /// </summary>
+    internal static ImmutableArray<KeyUnificationMemberWritePlan> FindHiddenRootTableMembers(
+        TableWritePlan tableWritePlan,
+        ProfileAppliedWriteRequest profileRequest,
+        ProfileAppliedWriteContext? profileAppliedContext
+    )
+    {
+        ArgumentNullException.ThrowIfNull(tableWritePlan);
+        ArgumentNullException.ThrowIfNull(profileRequest);
+
+        if (tableWritePlan.KeyUnificationPlans.Length == 0)
+        {
+            return [];
+        }
+
+        var candidateScopes = ProfileBindingClassificationCore.BuildCandidateScopeSet(
+            profileRequest,
+            profileAppliedContext
+        );
+
+        return
+        [
+            .. tableWritePlan
+                .KeyUnificationPlans.SelectMany(plan => plan.MembersInOrder)
+                .Where(member =>
+                    ClassifyMemberVisibility(
+                        tableWritePlan,
+                        member,
+                        profileRequest,
+                        profileAppliedContext,
+                        candidateScopes
+                    ) == MemberVisibility.HiddenGoverned
+                ),
+        ];
+    }
+
+    /// <summary>
+    /// Returns the key-unification members of a collection table that a matched row's hidden
+    /// member paths hide, classified exactly as <see cref="ResolveForCollectionRow"/> classifies them.
+    /// </summary>
+    internal static ImmutableArray<KeyUnificationMemberWritePlan> FindHiddenCollectionRowMembers(
+        TableWritePlan tableWritePlan,
+        ImmutableArray<string> hiddenMemberPaths
+    )
+    {
+        ArgumentNullException.ThrowIfNull(tableWritePlan);
+
+        return
+        [
+            .. tableWritePlan
+                .KeyUnificationPlans.SelectMany(plan => plan.MembersInOrder)
+                .Where(member =>
+                    ClassifyMemberVisibilityFromHiddenSet(tableWritePlan, member, hiddenMemberPaths)
+                    == MemberVisibility.HiddenGoverned
+                ),
+        ];
+    }
+
+    /// <summary>
     /// Returns whether <paramref name="member"/> is present in the stored row, by the rule the
     /// resolver applies to a hidden member: a non-null presence column, or a non-null member
     /// value when the member has no presence column. Throws, as the resolver does, when the
@@ -636,7 +697,8 @@ internal static class ProfileKeyUnificationCore
     /// already normalized hidden paths to the table's JsonScope. Callers populate
     /// <c>HiddenMemberPaths</c> from
     /// <see cref="ProfileCollectionRowKeyUnificationContext.HiddenMemberPaths"/>, which Core
-    /// emits at the table's JsonScope. Nested-scope hidden paths require an explicit
+    /// emits at the table's JsonScope and the walker extends, at the same scope, with the kept
+    /// members of an object the item omits. Nested-scope hidden paths require an explicit
     /// strip-scope parameter before they can be accepted here.
     /// </para>
     /// </remarks>

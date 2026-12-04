@@ -106,6 +106,10 @@ internal sealed class ProfileCollectionWalker
         IReadOnlyList<RelationalWriteProfileMergeSynthesizer.DocumentReferenceIdentityPart>
     > _documentIdentityPartsByPlan = [];
     private readonly Dictionary<TableWritePlan, IReadOnlyList<int>> _descriptorIdentityIndicesByPlan = [];
+    private readonly Dictionary<
+        TableWritePlan,
+        RelationalWriteProfileMergeSynthesizer.RequiredObjectMembers?
+    > _requiredObjectMembersByPlan = [];
 
     public ProfileCollectionWalker(
         RelationalWriteProfileMergeRequest request,
@@ -476,13 +480,46 @@ internal sealed class ProfileCollectionWalker
                             candidateKeyToRequestItem
                         );
 
+                        var matchedRowContainingAddress = BuildContainingScopeAddress(
+                            parentContext,
+                            jsonScope,
+                            matchedEntry.StoredRow.SemanticIdentityInOrder
+                        );
+
+                        // An object this item omits, which the hidden data under it keeps in the
+                        // stored item, keeps the members and collections the schema requires.
+                        var keptOmittedObjectMembers = GetRequiredObjectMembers(tablePlan)
+                            is not { } requiredObjectMembers
+                            ? null
+                            : RelationalWriteProfileMergeSynthesizer.KeepRequiredMembersOfOmittedItemObjects(
+                                resourceWritePlan,
+                                tablePlan,
+                                requiredObjectMembers,
+                                profileRequest,
+                                matchedEntry.StoredRow,
+                                matchedEntry.HiddenMemberPaths,
+                                concreteRequestItemNode,
+                                () =>
+                                    FindChildCollectionScopesWithHiddenRows(
+                                        new ProfileCollectionWalkerContext(
+                                            ContainingScopeAddress: matchedRowContainingAddress,
+                                            ParentPhysicalIdentityValues: RelationalWriteMergeSupport.ExtractPhysicalRowIdentityValues(
+                                                tablePlan,
+                                                matchedEntry.StoredRow.ProjectedCurrentRow.Values
+                                            ),
+                                            RequestSubstructure: null,
+                                            ParentRequestNode: null
+                                        )
+                                    )
+                            );
+
                         var mergedRow = ProfileCollectionMatchedRowOverlay.BuildMatchedRowEmission(
                             resourceWritePlan,
                             tablePlan,
                             profileRequest,
                             matchedEntry.StoredRow,
                             matchedEntry.RequestCandidate,
-                            matchedEntry.HiddenMemberPaths,
+                            keptOmittedObjectMembers?.HiddenMemberPaths ?? matchedEntry.HiddenMemberPaths,
                             finalOrdinal,
                             parentContext.ParentPhysicalIdentityValues,
                             concreteRequestItemNode,
@@ -502,11 +539,6 @@ internal sealed class ProfileCollectionWalker
                                 tablePlan,
                                 mergedRow.Values
                             );
-                        var matchedRowContainingAddress = BuildContainingScopeAddress(
-                            parentContext,
-                            jsonScope,
-                            matchedEntry.StoredRow.SemanticIdentityInOrder
-                        );
                         var matchedRowContext = new ProfileCollectionWalkerContext(
                             ContainingScopeAddress: matchedRowContainingAddress,
                             ParentPhysicalIdentityValues: matchedRowPhysicalIdentity,
@@ -521,6 +553,8 @@ internal sealed class ProfileCollectionWalker
                                 coreStoredIdentityByPlannedKey,
                                 matchedEntry.StoredRow
                             ),
+                            PreservedChildCollectionScopes =
+                                keptOmittedObjectMembers?.RequiredCollectionScopes ?? [],
                         };
                         var matchedNestedOutcome = WalkChildren(matchedRowContext, WalkMode.Normal);
                         if (matchedNestedOutcome is not null)
@@ -1030,12 +1064,6 @@ internal sealed class ProfileCollectionWalker
     /// because an item filter leaves the row out. Deleting the separate-scope row would delete
     /// those rows with it.
     /// </summary>
-    /// <remarks>
-    /// Core lists every visible stored row, and each one is also a current row, so a parent
-    /// instance with more current rows than visible stored rows holds a hidden row. Rows
-    /// nested deeper need no check: their parent is a direct child row, which is either
-    /// hidden itself or visible and deleted along with its descendants.
-    /// </remarks>
     internal ImmutableHashSet<string> FindChildCollectionScopesWithHiddenRows(
         TableWritePlan separateScopeTablePlan,
         ScopeInstanceAddress separateScopeAddress,
@@ -1046,18 +1074,36 @@ internal sealed class ProfileCollectionWalker
         ArgumentNullException.ThrowIfNull(separateScopeAddress);
         ArgumentNullException.ThrowIfNull(currentRowProjection);
 
-        var separateScopeContext = new ProfileCollectionWalkerContext(
-            ContainingScopeAddress: separateScopeAddress,
-            ParentPhysicalIdentityValues: RelationalWriteMergeSupport.ExtractPhysicalRowIdentityValues(
-                separateScopeTablePlan,
-                currentRowProjection.ProjectedRow.Values
-            ),
-            RequestSubstructure: null,
-            ParentRequestNode: null
+        return FindChildCollectionScopesWithHiddenRows(
+            new ProfileCollectionWalkerContext(
+                ContainingScopeAddress: separateScopeAddress,
+                ParentPhysicalIdentityValues: RelationalWriteMergeSupport.ExtractPhysicalRowIdentityValues(
+                    separateScopeTablePlan,
+                    currentRowProjection.ProjectedRow.Values
+                ),
+                RequestSubstructure: null,
+                ParentRequestNode: null
+            )
         );
+    }
 
+    /// <summary>
+    /// Returns the JSON scopes of the collections directly under the stored parent row of
+    /// <paramref name="parentContext"/> that hold a row the profile does not show, either because
+    /// the collection is hidden or because an item filter leaves the row out.
+    /// </summary>
+    /// <remarks>
+    /// Core lists every visible stored row, and each one is also a current row, so a parent
+    /// instance with more current rows than visible stored rows holds a hidden row. Rows
+    /// nested deeper need no check: their parent is a direct child row, which is either
+    /// hidden itself or visible and deleted along with its descendants.
+    /// </remarks>
+    private ImmutableHashSet<string> FindChildCollectionScopesWithHiddenRows(
+        ProfileCollectionWalkerContext parentContext
+    )
+    {
         var scopesWithHiddenRows = ImmutableHashSet.CreateBuilder<string>(StringComparer.Ordinal);
-        foreach (var childTablePlan in EnumerateDirectChildCollectionScopes(separateScopeContext))
+        foreach (var childTablePlan in EnumerateDirectChildCollectionScopes(parentContext))
         {
             if (childTablePlan.TableModel.IdentityMetadata.TableKind is DbTableKind.CollectionExtensionScope)
             {
@@ -1066,7 +1112,7 @@ internal sealed class ProfileCollectionWalker
 
             var currentIndexKey = (
                 childTablePlan.TableModel.Table,
-                new ParentIdentityKey(ProjectParentValuesForChildLookup(childTablePlan, separateScopeContext))
+                new ParentIdentityKey(ProjectParentValuesForChildLookup(childTablePlan, parentContext))
             );
             if (
                 !_currentCollectionRowsByTableAndParentIdentity.TryGetValue(
@@ -1081,7 +1127,7 @@ internal sealed class ProfileCollectionWalker
             var childJsonScope = childTablePlan.TableModel.JsonScope.Canonical;
             var visibleIndexKey = (
                 childJsonScope,
-                ResolveEffectiveChildParentScopeAddress(separateScopeContext, childJsonScope)
+                ResolveEffectiveChildParentScopeAddress(parentContext, childJsonScope)
             );
             var visibleStoredRowCount = _visibleStoredRowsByChildScopeAndParent.TryGetValue(
                 visibleIndexKey,
@@ -1448,6 +1494,26 @@ internal sealed class ProfileCollectionWalker
         }
 
         return reAddressedStates.MoveToImmutable();
+    }
+
+    /// <summary>
+    /// Returns, from a per-merge cache, the members the schema requires of the rows of
+    /// <paramref name="tablePlan"/>, or null when no nested object holds one.
+    /// </summary>
+    internal RelationalWriteProfileMergeSynthesizer.RequiredObjectMembers? GetRequiredObjectMembers(
+        TableWritePlan tablePlan
+    )
+    {
+        if (!_requiredObjectMembersByPlan.TryGetValue(tablePlan, out var cached))
+        {
+            cached = RelationalWriteProfileMergeSynthesizer.RequiredObjectMembers.For(
+                _request.RequiredMemberPathsByTableScope?.GetValueOrDefault(
+                    tablePlan.TableModel.JsonScope.Canonical
+                )
+            );
+            _requiredObjectMembersByPlan[tablePlan] = cached;
+        }
+        return cached;
     }
 
     private static ScopeInstanceAddress BuildAlignedScopeAddress(
