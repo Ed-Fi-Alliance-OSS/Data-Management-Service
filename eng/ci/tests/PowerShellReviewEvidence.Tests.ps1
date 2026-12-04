@@ -69,7 +69,9 @@ function Get-Broken {
     $linkType = if ($IsWindows) { 'Junction' } else { 'SymbolicLink' }
     New-Item -ItemType $linkType -Path (Join-Path $script:repo 'linked') -Target $script:outside | Out-Null
 
-    # The exact command form agents use, as a child process started outside the repository.
+    # The exact command form agents use, as a child process started outside the repository. On Linux
+    # and macOS, PowerShell expands wildcards in unquoted native arguments, splatted values included,
+    # against the working directory, so a pattern that matches a file there arrives as file names.
     function script:Invoke-Evidence([string[]] $Arguments) {
         Push-Location $script:root
         try {
@@ -186,7 +188,7 @@ Describe 'Invoke-PowerShellReviewEvidence file selection' {
     }
 
     It 'never runs a reviewed file' {
-        $result = Invoke-Evidence @('-Variable', 'x', '-Command', '*', 'sentinel.ps1', 'sentinel.psm1')
+        $result = Invoke-Evidence @('-Variable', 'x', '-Command', 'Set-Content', 'sentinel.ps1', 'sentinel.psm1')
 
         $result.ExitCode | Should -Be 0
         Test-Path -LiteralPath (Join-Path $script:repo 'executed.txt') | Should -BeFalse
