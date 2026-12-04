@@ -18,6 +18,14 @@ example, with the Sample extension installed, the API recognizes
 `ADDRESSES[0]._EXT.SAMPLE.ONBUSROUTE` in a contact request as
 `addresses[0]._ext.sample.onBusRoute`.
 
+At startup, DMS rejects the effective schema if extension merging leaves two
+properties in the same object that differ only by case, such as `_Ext` and
+`_ext`, or if a custom root property such as `ID` conflicts with the reserved
+`id`. Use the project, resource, object path (`$` for the root), and both
+names in the startup diagnostic to locate the conflict in your custom schema.
+Before upgrading, correct the extension container spelling to `_ext` or give
+the conflicting custom property a name that is distinct regardless of case.
+
 ### Write and read examples
 
 To create a school, send this body to `POST /ed-fi/schools`.
