@@ -988,6 +988,37 @@ public class Given_The_Composite_Relational_Write_Proposed_Custom_View_Authoriza
     }
 
     [Test]
+    public async Task It_returns_the_proposed_custom_view_denial_before_binding_a_value_wider_than_its_column()
+    {
+        // Custom view only: a namespace or relationship check would send the checks ahead on its own.
+        var request = CreateRequest(CreateProposedOnlyPlan(("SchoolWithATag", 0)), dialect: SqlDialect.Mssql);
+        var session = new ScriptedWriteSession(CreateAuth1Failure()) { Dialect = SqlDialect.Mssql };
+        // SQL Server carries the payload in the message of the error the statement raises.
+        var payload = CustomViewAuthorizationAuth1FailurePayloadCodec.Encode(
+            new CustomViewAuthorizationAuth1FailurePayload(
+                0,
+                CustomViewAuthorizationAuth1FailureKind.NoMatchingCustomViewRow
+            )
+        );
+
+        var resolution = await CreateSut(new StubProviderFailureExtractor("50000", $"AUTH1 - {payload}"))
+            .ResolveAsync(
+                request,
+                CreateChangedMergeResult(request, WiderThanNameColumn),
+                RelationalWriteSecondCommandMode.Dml,
+                session
+            );
+
+        // Co-batched, SQL Server binding would refuse the name (a 500) before the check ran. On its own, the
+        // check denies and no DML is sent.
+        FailureOf(resolution).FailureKind.Should().Be(CustomViewAuthorizationFailureKind.NoMatchingRow);
+        resolution.PersistResult.Should().BeNull();
+        var commandText = session.Commands.Should().ContainSingle().Subject.CommandText;
+        commandText.Should().Contain("SchoolWithATag");
+        commandText.Should().NotContainEquivalentOf("update edfi.\"School\"");
+    }
+
+    [Test]
     public async Task It_issues_no_dml_when_a_custom_view_run_placed_in_an_earlier_command_denies()
     {
         // A budget of three fits the root row's own parameters but not the check alongside them, so the check
@@ -1474,7 +1505,8 @@ public class Given_The_Composite_Relational_Write_Proposed_Custom_View_Authoriza
         DbColumnName? basisColumn = null,
         DbColumnName? namespaceColumn = null,
         bool withRelationship = false,
-        bool schoolReferenceBasis = false
+        bool schoolReferenceBasis = false,
+        SqlDialect dialect = SqlDialect.Pgsql
     )
     {
         var rootPlan = Given_Default_Relational_Write_Executor.CreateRootPlan();
@@ -1491,7 +1523,7 @@ public class Given_The_Composite_Relational_Write_Proposed_Custom_View_Authoriza
         var mappingSet = Given_Default_Relational_Write_Executor.CreateMappingSet(
             resourceModel,
             [rootPlan],
-            SqlDialect.Pgsql
+            dialect
         );
         var input = new RelationalWriteExecutorInput(
             mappingSet,
@@ -1503,7 +1535,7 @@ public class Given_The_Composite_Relational_Write_Proposed_Custom_View_Authoriza
                 )
                 : new RelationalWriteTargetRequest.Put(ExistingDocumentUuid),
             writePlan,
-            Given_Default_Relational_Write_Executor.CreateReadPlan(resourceModel, SqlDialect.Pgsql),
+            Given_Default_Relational_Write_Executor.CreateReadPlan(resourceModel, dialect),
             JsonNode.Parse("""{"schoolId":255901,"name":"uri://ed-fi.org/Survey"}""")!,
             allowIdentityUpdates: false,
             new TraceId("composite-proposed-custom-view-test"),
@@ -1529,7 +1561,7 @@ public class Given_The_Composite_Relational_Write_Proposed_Custom_View_Authoriza
                         ),
                     ],
                     NamespacePrefixParameterizationFactory.Create(
-                        SqlDialect.Pgsql,
+                        dialect,
                         ["uri://ed-fi.org/"],
                         "namespacePrefixes"
                     )
@@ -1678,15 +1710,24 @@ public class Given_The_Composite_Relational_Write_Proposed_Custom_View_Authoriza
 
     /// <summary>A root row whose merged Name differs from the stored one, so DML mode has a row to write.</summary>
     private static RelationalWriteMergeResult CreateChangedMergeResult(
-        RelationalWriteExecutorRequest request
+        RelationalWriteExecutorRequest request,
+        string mergedName = "uri://ed-fi.org/Renamed"
     ) =>
         Given_Default_Relational_Write_Executor.CreateMergeResult(
             request.WritePlan.TablePlansInDependencyOrder[0],
             currentSchoolId: 255901,
             mergedSchoolId: 255901,
             currentName: "uri://ed-fi.org/Survey",
-            mergedName: "uri://ed-fi.org/Renamed"
+            mergedName: mergedName
         );
+
+    /// <summary>
+    /// 38 emoji: within the root Name column's maxLength of 75 in text elements, but 76 UTF-16 code units,
+    /// one wider than the column on SQL Server.
+    /// </summary>
+    private static readonly string WiderThanNameColumn = string.Concat(
+        Enumerable.Repeat(char.ConvertFromUtf32(0x1F600), 38)
+    );
 
     private static DbDataReader CreateDmlReader(params IReadOnlyList<object?[]>[] resultSets) =>
         new ScriptedDbDataReader(
