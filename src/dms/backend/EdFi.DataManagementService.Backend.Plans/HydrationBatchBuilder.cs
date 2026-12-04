@@ -13,6 +13,7 @@ using EdFi.DataManagementService.Backend.External;
 using EdFi.DataManagementService.Backend.External.Plans;
 using EdFi.DataManagementService.Core.External.Model;
 using Microsoft.Data.SqlClient;
+using Npgsql;
 
 namespace EdFi.DataManagementService.Backend.Plans;
 
@@ -974,6 +975,11 @@ public static class HydrationBatchBuilder
     /// <summary>
     /// Adds parameters to a <see cref="DbCommand"/> based on the keyset specification.
     /// </summary>
+    /// <remarks>
+    /// Provider-specific keyset bindings are chosen by the parameter type the command creates, not by
+    /// the command's own type, so a command that wraps a provider command binds exactly as the command
+    /// it wraps. A single-document keyset binds one untyped scalar on every provider.
+    /// </remarks>
     /// <param name="command">The database command to add parameters to.</param>
     /// <param name="keyset">The page keyset specification.</param>
     public static void AddParameters(DbCommand command, PageKeysetSpec keyset)
@@ -998,7 +1004,7 @@ public static class HydrationBatchBuilder
             case PageKeysetSpec.Query query:
                 AddQueryParameters(command, query);
 
-                if (command is not SqlCommand)
+                if (ResolveKeysetBindingDialect(command) is SqlDialect.Pgsql)
                 {
                     // The keyset readers read the carrier through a NULL array.
                     AddPgsqlKeysetParameter(command, query);
@@ -1278,7 +1284,7 @@ public static class HydrationBatchBuilder
 
     private static void AddSelectedPageParameters(DbCommand command, PageKeysetSpec.SelectedPage selectedPage)
     {
-        if (command is SqlCommand)
+        if (ResolveKeysetBindingDialect(command) is SqlDialect.Mssql)
         {
             if (selectedPage.DocumentIds.Count > 0)
             {
@@ -1291,6 +1297,23 @@ public static class HydrationBatchBuilder
         // Bound even when empty: the readers read an empty array as an empty page.
         AddPgsqlKeysetParameter(command, selectedPage);
     }
+
+    /// <summary>
+    /// The dialect whose keyset bindings <paramref name="command"/> takes, decided by the parameter type
+    /// it creates. A decorator, profiler or test double that wraps a provider command creates that
+    /// provider's parameters, so it is bound like the wrapped command; a command that creates neither
+    /// provider's parameters is rejected rather than bound as either. The probe parameter is not added.
+    /// </summary>
+    private static SqlDialect ResolveKeysetBindingDialect(DbCommand command) =>
+        command.CreateParameter() switch
+        {
+            SqlParameter => SqlDialect.Mssql,
+            NpgsqlParameter => SqlDialect.Pgsql,
+            var parameter => throw new InvalidOperationException(
+                "Hydration keyset binding requires a command that creates a SqlParameter or an "
+                    + $"NpgsqlParameter; the command created {parameter?.GetType().Name ?? "no parameter"}."
+            ),
+        };
 
     /// <summary>
     /// Creates the PostgreSQL page keyset array binding for a keyset batch: the typed <c>bigint[]</c>
