@@ -101,6 +101,46 @@ public class Given_A_Utf8_Json_Body_Reader
         result.ParsedBody.Should().BeNull();
     }
 
+    [TestCase(4096, 4096)]
+    [TestCase(8192, 8192)]
+    [TestCase(8193, 16384)]
+    public async Task It_only_rents_a_larger_buffer_when_another_byte_arrives(
+        int bodyLength,
+        int expectedLargestRental
+    )
+    {
+        string json = "{\"value\":1".PadRight(bodyLength - 1) + "}";
+        using var source = new MemoryStream(Encoding.UTF8.GetBytes(json));
+        using var stream = new AsyncReadStream(source.ReadAsync);
+        var pool = new TrackingPool();
+
+        var result = await JsonBodyReader.ReadAsync(
+            stream,
+            StringComparer.Ordinal,
+            CancellationToken.None,
+            pool
+        );
+
+        result.ParseErrorMessage.Should().BeNull();
+        result.ParsedBody!["value"]!.GetValue<int>().Should().Be(1);
+        pool.LargestRental.Should().Be(expectedLargestRental);
+        pool.Outstanding.Should().BeEmpty();
+    }
+
+    [Test]
+    public void It_caps_growth_at_the_maximum_array_length()
+    {
+        JsonBodyReader.GetNextBufferSize(1 << 30).Should().Be(Array.MaxLength);
+    }
+
+    [Test]
+    public void It_fails_when_the_buffer_cannot_grow()
+    {
+        Action grow = () => JsonBodyReader.GetNextBufferSize(Array.MaxLength);
+
+        grow.Should().Throw<OverflowException>();
+    }
+
     [Test]
     public async Task It_reads_a_split_bom_and_keeps_the_tree_after_buffer_growth_and_reuse()
     {
@@ -156,16 +196,26 @@ public class Given_A_Utf8_Json_Body_Reader
         stream.CanRead.Should().BeTrue();
     }
 
-    [Test]
-    public async Task It_honors_cancellation_during_a_read_and_returns_the_buffer()
+    [TestCase(false, 4096)]
+    [TestCase(true, 1)]
+    public async Task It_honors_cancellation_during_a_read_and_returns_the_buffer(
+        bool fillBufferFirst,
+        int expectedPendingReadSize
+    )
     {
         using var cancellation = new CancellationTokenSource();
-        var readStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var readStarted = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var stream = new AsyncReadStream(
             async (destination, token) =>
             {
+                if (fillBufferFirst)
+                {
+                    fillBufferFirst = false;
+                    destination.Span.Fill(42);
+                    return destination.Length;
+                }
                 destination.Span[0] = 42;
-                readStarted.SetResult();
+                readStarted.SetResult(destination.Length);
                 await Task.Delay(Timeout.InfiniteTimeSpan, token);
                 return 0;
             }
@@ -175,13 +225,14 @@ public class Given_A_Utf8_Json_Body_Reader
         var reading = JsonBodyReader
             .ReadAsync(stream, StringComparer.Ordinal, cancellation.Token, pool)
             .AsTask();
-        await readStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        int pendingReadSize = await readStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
         await cancellation.CancelAsync();
 
         Func<Task> finish = () => reading.WaitAsync(TimeSpan.FromSeconds(5));
         (await finish.Should().ThrowAsync<OperationCanceledException>())
             .Which.CancellationToken.Should()
             .Be(cancellation.Token);
+        pendingReadSize.Should().Be(expectedPendingReadSize);
         pool.ReturnCount.Should().Be(1);
         pool.Outstanding.Should().BeEmpty();
         stream.CanRead.Should().BeTrue();
@@ -191,10 +242,12 @@ public class Given_A_Utf8_Json_Body_Reader
     {
         public HashSet<byte[]> Outstanding { get; } = [];
         public int ReturnCount { get; private set; }
+        public int LargestRental { get; private set; }
 
         public override byte[] Rent(int minimumLength)
         {
             byte[] buffer = new byte[minimumLength];
+            LargestRental = Math.Max(LargestRental, buffer.Length);
             Outstanding.Add(buffer);
             return buffer;
         }

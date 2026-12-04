@@ -38,6 +38,7 @@ internal static class JsonBodyReader
 
         bufferPool ??= ArrayPool<byte>.Shared;
         byte[] buffer = bufferPool.Rent(4096);
+        byte[]? probe = null;
         int length = 0;
         try
         {
@@ -46,27 +47,46 @@ internal static class JsonBodyReader
                 cancellationToken.ThrowIfCancellationRequested();
                 if (length == buffer.Length)
                 {
-                    byte[] larger = bufferPool.Rent(checked(length * 2));
+                    probe ??= new byte[1];
+                    if (await stream.ReadAsync(probe, cancellationToken) == 0)
+                    {
+                        break;
+                    }
+
+                    byte[] larger = bufferPool.Rent(GetNextBufferSize(length));
                     buffer.CopyTo(larger.AsSpan());
                     buffer.AsSpan().Clear();
                     bufferPool.Return(buffer);
                     buffer = larger;
+                    buffer[length++] = probe[0];
+                    continue;
                 }
 
                 int read = await stream.ReadAsync(buffer.AsMemory(length), cancellationToken);
                 if (read == 0)
                 {
-                    return Parse(buffer.AsSpan(0, length), nameComparer);
+                    break;
                 }
                 length += read;
             }
+            return Parse(buffer.AsSpan(0, length), nameComparer);
         }
         finally
         {
             // A failed or canceled read can write bytes without reporting how many.
+            probe.AsSpan().Clear();
             buffer.AsSpan().Clear();
             bufferPool.Return(buffer);
         }
+    }
+
+    internal static int GetNextBufferSize(int currentSize)
+    {
+        if (currentSize == Array.MaxLength)
+        {
+            throw new OverflowException("The request body exceeds the maximum array length.");
+        }
+        return (int)Math.Min(2L * currentSize, Array.MaxLength);
     }
 
     private static JsonBodyReadResult Parse(ReadOnlySpan<byte> body, StringComparer nameComparer)
