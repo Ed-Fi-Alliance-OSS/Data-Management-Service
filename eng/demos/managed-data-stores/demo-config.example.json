@@ -1,0 +1,13 @@
+{
+  "cmsBaseUrl": "<Configuration Service base URL, for example http://localhost:8081/config>",
+  "dmsBaseUrl": "<Ed-Fi API base URL, for example http://localhost:8080/api>",
+  "tenantName": "default",
+  "cmsAdminClientId": "<Configuration Service client with the edfi_admin_api/full_access scope>",
+  "cmsAdminClientSecret": "<its secret, or leave this placeholder and set DEMO_CMS_ADMIN_CLIENT_SECRET>",
+  "dataClaimSetName": "BootstrapDescriptorsandEdOrgs",
+  "postgresContainerName": "dms-postgresql",
+  "projectionPageSize": 2,
+  "pollIntervalSeconds": 2,
+  "jobTimeoutSeconds": 300,
+  "readinessTimeoutSeconds": 120
+}

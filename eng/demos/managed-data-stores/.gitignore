@@ -1,0 +1,3 @@
+# Local, generated demo state: environment file, signing key, packages, state. Never commit.
+.work/
+demo-config.json

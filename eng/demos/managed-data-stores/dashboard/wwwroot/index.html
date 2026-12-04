@@ -1,0 +1,144 @@
+<!doctype html>
+<!--
+  SPDX-License-Identifier: Apache-2.0
+  Licensed to the Ed-Fi Alliance under one or more agreements.
+  The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
+  See the LICENSE and NOTICES files in the project root for more information.
+-->
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Managed data stores demo</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="dashboard.css">
+  <script src="dashboard.js" defer></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <h1>Managed data stores</h1>
+      <p>DMS-1437 to DMS-1441, live against the local demo stack</p>
+    </div>
+    <div class="topbar-tools">
+      <span id="cms-health" class="health" title="Not checked yet"><i></i>Configuration Service</span>
+      <span id="dms-health" class="health" title="Not checked yet"><i></i>Ed-Fi API</span>
+      <button id="presenter-toggle" class="toggle" type="button" aria-pressed="false">Presenter notes</button>
+      <button id="theme-toggle" class="toggle" type="button">Dark</button>
+    </div>
+  </header>
+
+  <div id="banner" class="banner" role="alert" hidden></div>
+
+  <main>
+    <section id="summary" class="card summary" aria-label="Environment summary"></section>
+
+    <section class="card diagram" aria-label="Process diagram">
+      <div class="diagram-head">
+        <h2>What talks to what</h2>
+        <ul class="legend">
+          <li><svg viewBox="0 0 34 8" aria-hidden="true"><line class="edge observed" x1="1" y1="4" x2="33" y2="4"/></svg>
+            <span><b>Observed</b>: a request this dashboard sent, with the answer it got. <span class="live-key">Green text</span> in a box is an observed value.</span></li>
+          <li><svg viewBox="0 0 34 8" aria-hidden="true"><line class="edge explained" x1="1" y1="4" x2="33" y2="4"/></svg>
+            <span><b>Explanation</b>: what happens inside the services; this page cannot see it</span></li>
+        </ul>
+      </div>
+      <svg id="diagram" viewBox="0 0 1400 236" role="img"
+           aria-label="The dashboard calls the Configuration Service and the Ed-Fi API. Inside the Configuration Service a background job works on the database and reads the Ed-Fi API.">
+        <defs>
+          <marker id="arrow-observed" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path class="arrow observed" d="M0 0 L10 5 L0 10 z"/>
+          </marker>
+          <marker id="arrow-explained" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path class="arrow explained" d="M0 0 L10 5 L0 10 z"/>
+          </marker>
+          <marker id="arrow-relevant" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+            <path class="arrow relevant" d="M0 0 L10 5 L0 10 z"/>
+          </marker>
+        </defs>
+
+        <path id="edge-dash-cms" class="edge observed" d="M212 104 C 310 104, 300 54, 396 54" marker-end="url(#arrow-observed)"/>
+        <text class="edge-label observed" x="226" y="60">management requests</text>
+
+        <path id="edge-dash-dms" class="edge observed" d="M212 134 C 390 134, 420 186, 596 186" marker-end="url(#arrow-observed)"/>
+        <text class="edge-label observed" x="262" y="200">Discovery, projection pages,</text>
+        <text class="edge-label observed" x="262" y="216">one school POST</text>
+
+        <path id="edge-cms-job" class="edge explained" d="M642 54 L 796 54" marker-end="url(#arrow-explained)"/>
+        <text class="edge-label explained" x="719" y="42" text-anchor="middle">enqueues a job row</text>
+
+        <path id="edge-job-db" class="edge explained" d="M1042 54 L 1240 54 Q 1285 54 1285 74" marker-end="url(#arrow-explained)"/>
+        <text class="edge-label explained" x="1062" y="26">restores a trusted template,</text>
+        <text class="edge-label explained" x="1062" y="42">or drops a database it owns</text>
+
+        <path id="edge-job-dms" class="edge explained" d="M900 96 L 812 142" marker-end="url(#arrow-explained)"/>
+        <text class="edge-label explained" x="884" y="124">refresh reads the</text>
+        <text class="edge-label explained" x="884" y="140">projection over HTTP</text>
+
+        <path id="edge-dms-db" class="edge explained" d="M842 186 C 1010 186, 1060 134, 1186 134" marker-end="url(#arrow-explained)"/>
+        <text class="edge-label explained" x="1010" y="206">reads and writes the store</text>
+
+        <g class="node" id="node-dash">
+          <rect x="20" y="78" width="192" height="80" rx="10"/>
+          <text class="node-title" x="116" y="108" text-anchor="middle">This dashboard</text>
+          <text class="node-sub" x="116" y="128" text-anchor="middle">page + local backend</text>
+          <text class="node-sub" x="116" y="144" text-anchor="middle">(holds the credentials)</text>
+        </g>
+        <g class="node" id="node-cms">
+          <rect x="400" y="14" width="242" height="80" rx="10"/>
+          <text class="node-title" x="521" y="44" text-anchor="middle">Configuration Service</text>
+          <text class="node-sub" x="521" y="63" text-anchor="middle">Management API (CMS)</text>
+          <text class="node-live" id="cms-observed" x="521" y="82" text-anchor="middle"></text>
+        </g>
+        <g class="node" id="node-job">
+          <rect x="800" y="14" width="242" height="80" rx="10"/>
+          <text class="node-title" x="921" y="44" text-anchor="middle">Background job</text>
+          <text class="node-sub" x="921" y="63" text-anchor="middle">durable queue + worker, in CMS</text>
+          <text class="node-live" id="job-observed" x="921" y="82" text-anchor="middle"></text>
+        </g>
+        <g class="node" id="node-db">
+          <rect x="1190" y="78" width="192" height="80" rx="10"/>
+          <text class="node-title" x="1286" y="108" text-anchor="middle">PostgreSQL</text>
+          <text class="node-sub" x="1286" y="127" text-anchor="middle">the managed database</text>
+          <text class="node-live" id="db-observed" x="1286" y="146" text-anchor="middle"></text>
+        </g>
+        <g class="node" id="node-dms">
+          <rect x="600" y="146" width="242" height="80" rx="10"/>
+          <text class="node-title" x="721" y="176" text-anchor="middle">Ed-Fi API (DMS)</text>
+          <text class="node-sub" x="721" y="195" text-anchor="middle">Discovery, projection, resources</text>
+          <text class="node-live" id="dms-observed" x="721" y="214" text-anchor="middle"></text>
+        </g>
+      </svg>
+    </section>
+
+    <div class="columns">
+      <section id="story" class="story" aria-label="Presentation steps"></section>
+      <section id="results" class="results" aria-label="Results" aria-live="polite"></section>
+      <aside class="card feed" aria-label="Activity feed">
+        <div class="feed-head">
+          <h2>Activity</h2>
+          <span class="tag observed">Observed</span>
+          <label class="feed-filter"><input type="checkbox" id="feed-support" checked> safeguards and housekeeping</label>
+        </div>
+        <p class="feed-note">Every line is a request this dashboard really sent, or a note about what it did. Expand a
+          request for its JSON; credentials, tokens, connection strings and cursors are withheld.</p>
+        <ol id="feed" class="feed-list"></ol>
+      </aside>
+    </div>
+  </main>
+
+  <dialog id="confirm">
+    <form method="dialog">
+      <h2>Delete this data store?</h2>
+      <p id="confirm-text"></p>
+      <p id="confirm-note" class="muted"></p>
+      <div class="dialog-actions">
+        <button value="cancel" class="button" autofocus>Cancel</button>
+        <button value="delete" class="button danger">Delete data store</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>

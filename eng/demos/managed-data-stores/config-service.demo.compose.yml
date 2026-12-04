@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+# Licensed to the Ed-Fi Alliance under one or more agreements.
+# The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
+# See the LICENSE and NOTICES files in the project root for more information.
+
+# Demo overlay for the Configuration Service, applied by Prepare-DemoEnvironment.ps1 after
+# eng/docker-compose/local-config.compose.yml. It adds only what the shipped file cannot express:
+#
+#   - the read-only mount holding the template packages, their attestations and the trust policy
+#     (the signing key is not under this directory and is never mounted);
+#   - the second Compatibility:Projects entry, because the shipped file maps only the first.
+#
+# It holds no value: both come from .work/operational.env, which the same script generates.
+services:
+  config:
+    environment:
+      DmsDataStoreProvisioning__Compatibility__Projects__1: ${DMS_DEMO_COMPATIBILITY_PROJECT_1:?set by Prepare-DemoEnvironment.ps1}
+    volumes:
+      - ${DMS_DEMO_PROVISIONING_DIRECTORY:?set by Prepare-DemoEnvironment.ps1}:/var/lib/dms-demo-provisioning:ro
