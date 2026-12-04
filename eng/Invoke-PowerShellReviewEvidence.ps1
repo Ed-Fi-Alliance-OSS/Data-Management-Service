@@ -30,7 +30,11 @@ Variable, without '$', whose writes and splats the AST queries trace.
 Command pattern, wildcards allowed, whose call sites the AST queries trace.
 
 .PARAMETER CalleeFile
-Repository-relative script that receives the splat. Its declared parameters may print by name.
+Repository-relative script that receives the splat. Only its top-level param() declarations let a
+parameter name print by name in call and splat output, and the param lines list script-level
+parameters and defaults only. Function parameters, in this file or an affected file, are neither
+listed nor matched: to verify a call to a function, inspect that function's declaration (its
+signature parameters or its body param()) with the stock AST, as the guide describes.
 
 .PARAMETER Path
 Repository-relative affected PowerShell files, given after the named options.
@@ -319,7 +323,7 @@ if ($traced) {
                 }
                 else { '' }
                 $shown = if ($isCall) { & $show $(if ($memberArguments.Count -gt 1) { $memberArguments[1] }) }
-                elseif ($isWhole) { '(see keys)' }
+                elseif ($isWhole) { '(not rendered)' }
                 else { & $show (& $assignedValue $write.Right) }
                 $astLines.Add(('write {0}:{1}: {2}; keys [{3}]; value {4}' -f $relative, $write.Extent.StartLineNumber, $target, $keys, $shown))
             }

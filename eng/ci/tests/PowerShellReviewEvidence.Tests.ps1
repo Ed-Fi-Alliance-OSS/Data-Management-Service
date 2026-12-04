@@ -146,7 +146,7 @@ Describe 'Invoke-PowerShellReviewEvidence AST evidence' {
     }
 
     It 'prints keys and members by name only when the callee declares them' {
-        $script:ast.Lines | Should -Contain 'write caller.ps1:7: whole variable; keys [DbName,Secret,<StringConstantExpressionAst @7:65>]; value (see keys)'
+        $script:ast.Lines | Should -Contain 'write caller.ps1:7: whole variable; keys [DbName,Secret,<StringConstantExpressionAst @7:65>]; value (not rendered)'
         $script:ast.Lines | Should -Contain 'write caller.ps1:8: $params.Other; keys []; value <literal withheld>'
         $script:ast.Lines | Should -Contain 'write caller.ps1:9: $params[<StringConstantExpressionAst @9:9>]; keys []; value $Plain'
         $script:ast.Lines | Should -Contain 'write caller.ps1:10: $params.Add(<StringConstantExpressionAst @10:13>); keys []; value <literal withheld>'

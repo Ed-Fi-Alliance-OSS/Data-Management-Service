@@ -89,6 +89,15 @@ read those locations in the source when the claim needs them. A failed analyzer 
 version mismatch, or an analyzer execution error leaves the analyzer evidence incomplete; report
 it by exception type, never by message.
 
+The entry point lists script-level parameters and defaults only, and prints a call or splat
+parameter name only when the `-CalleeFile`'s top-level `param()` declares it. To verify a call to a
+function in a script or module, inspect that function's declaration (its signature parameters or
+its body `param()`) with the stock AST. A whole-variable `write` line shows the hashtable keys
+only; to prove that a key receives a particular value, inspect that pair's value node with the
+stock AST. Do the same focused inspection whenever the entry point's output lacks the node a
+structural claim needs, under the output rules above. If the claim still cannot be shown, report
+it as unconfirmed (section 9).
+
 The AST queries do not follow a hashtable passed into or returned from a function, or a target
 built at run time; trace those as values (sections 3-5). The AST proves PowerShell structure
 only. For Compose interpolation, env files, workflow YAML, and runtime configuration, quote the
