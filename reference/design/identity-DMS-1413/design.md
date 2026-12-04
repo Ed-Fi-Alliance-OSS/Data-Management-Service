@@ -454,6 +454,8 @@ Parsing itself is not ordered by this pipeline: `AspNetCoreFrontend.ExtractJsonB
 Ordering the reporting is what prevents unsupported deployments from revealing whether a request would otherwise have failed as malformed or unsupported.
 Moving parsing itself after authorization would require changing frontend extraction, which this design does not do.
 
+> **DMS-1732 update.** For Identity create, find, and search, the frontend now forwards the unread request stream to Core. Core authorizes the request, checks whether the provider supports the operation, and validates the content type before parsing the body. If the provider does not support the operation, Core returns `404` without reading the stream.
+
 ### Authorization Strategies
 
 The shipped identity claim declares `NoFurtherAuthorizationRequired` on every action, and identity has no relational authorization context to evaluate any other strategy against.
