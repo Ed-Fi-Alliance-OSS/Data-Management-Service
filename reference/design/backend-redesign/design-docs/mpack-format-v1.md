@@ -86,7 +86,7 @@ Stored in payload (authoritative):
 - deterministic batching metadata
 
 Derived at pack load/reconstruction time:
-- `KeysetTableContract` values from `SqlDialect` (`page` for PGSQL, `#page` for MSSQL; `DocumentId` column)
+- `KeysetTableContract` values from `SqlDialect`, per dialect: PGSQL uses the page keyset relation over the `bigint[]` parameter `page_document_ids` and the transaction-local carrier setting `dms.page_keyset`; MSSQL uses the temp table `#page`; both use the `DocumentId` column. The contract is derived, not stored, so the payload is unchanged; no pack was built with the earlier PGSQL `page` temp-table contract.
 - `JsonPathExpression` runtime objects (`Segments`) by compiling canonical JsonPath strings
 - table/column object references by lookup (`(schema, name)` for tables, `DbColumnName.value` within table for columns)
 
@@ -273,7 +273,7 @@ Given `(expectedEffectiveSchemaHash, expectedDialect, expectedRelationalMappingV
 7. Reconstruct executor-facing contracts deterministically from normalized payload values:
    - resolve table identities by `(schema, name)` and columns by `DbColumnName.value` (within each resolved table)
    - compile canonical JsonPath strings into `JsonPathExpression` runtime objects
-   - derive keyset temp-table contract from dialect constants (`page`/`#page`, column `DocumentId`)
+   - derive the per-dialect page keyset contract from dialect constants (PGSQL `page_document_ids`/`dms.page_keyset`, MSSQL `#page`; column `DocumentId`)
    - preserve authoritative payload order for all ordering-sensitive collections (no runtime resorting)
    - bind parameters by explicit metadata (`column_bindings`, query parameter inventories), never by SQL-text parsing
 8. Validate `dms.ResourceKey` mapping in the target database (fast path if available; otherwise full diff) and cache:
@@ -292,7 +292,7 @@ During step 7, consumers MUST fail fast with deterministic errors when any recon
 - duplicate `reference_json_path` values in `read_plan.reference_identity_projection_table_plans[*].bindings_in_order[*].identity_field_ordinals_in_order`
 - duplicate `document_reference_bindings[*].identity_bindings[*].reference_json_path` values that are not confined to one same-site flattened reference group
 - duplicate/ambiguous parameter names where uniqueness is required
-- unsupported dialect values when deriving keyset table constants
+- unsupported dialect values when deriving page keyset constants
 
 ---
 
@@ -692,7 +692,7 @@ message ResourceReadPlan {
 
 message TableReadPlan {
   DbTableName table = 1;
-  string select_by_keyset_sql = 10;                      // expects a materialized keyset table with BIGINT DocumentId
+  string select_by_keyset_sql = 10;                      // joins the per-dialect page keyset relation (BIGINT DocumentId)
 }
 
 message ReferenceIdentityProjectionTablePlan {

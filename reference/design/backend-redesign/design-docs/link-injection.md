@@ -160,16 +160,17 @@ GUID is rendered in `"D"` format (with hyphens) rather than ODS's `"N"`. DMS doe
 ### Auxiliary Lookup
 
 The read plan issues one logical auxiliary lookup per page against `dms.Document`. The lookup is
-sourced SQL-side by joining each `DocumentReferenceBinding`'s source table to the already-
-materialized page keyset, UNION-ing FK values across reference sites, and joining `dms.Document`
-to that projection:
+sourced SQL-side by joining each `DocumentReferenceBinding`'s source table to the page keyset
+relation selected earlier in the same batch (per dialect; see
+[flattening-reconstitution.md](flattening-reconstitution.md) §6.1), UNION-ing FK values across
+reference sites, and joining `dms.Document` to that projection:
 
 ```sql
 SELECT d.DocumentId, d.DocumentUuid, d.ResourceKeyId
 FROM (
   SELECT t1.<FkColumn_1> AS DocumentId
   FROM <source_table_1> t1
-  INNER JOIN <keyset> ks ON t1.<RootDocumentIdColumn_1> = ks.DocumentId
+  INNER JOIN <page keyset> ks ON t1.<RootDocumentIdColumn_1> = ks.DocumentId
   WHERE t1.<FkColumn_1> IS NOT NULL
   UNION
   -- one branch per DocumentReferenceBinding FK column; each branch joins its

@@ -279,7 +279,7 @@ Combined view from `transactions-and-concurrency.md`, `flattening-reconstitution
   - Query compilation is constrained to root-table paths (`queryFieldMapping` does not cross array boundaries). The one exception is a resource's identification-code collection, whose derived query fields compile to a correlated `EXISTS` over the collection table; see `identification-code-queries.md`.
   - Page selection is done over the resource root table, ordered by `DocumentId` (ascending), and MUST apply authorization filters at the SQL layer so only authorized `DocumentId`s enter the page keyset; see `auth.md`.
   - Reconstitution is page-based (not “GET by id N times”):
-    - materialize a page keyset of `DocumentId`s,
+    - select a page keyset of `DocumentId`s,
     - hydrate root + child + extension tables by joining each table to the page keyset in one command (multiple result sets),
     - batch descriptor URI reconstruction keyed by compact `DescriptorId`,
     - compose `_etag` from `ContentVersion` plus the current representation `variantKey`, and serve `ChangeVersion` from `dms.Document` and `_lastModifiedDate` from the joined resource root/descriptor without dependency-token expansion.
