@@ -117,6 +117,12 @@ public sealed class Given_Mssql_NamespaceAuthorizationProblemDetails_For_Create 
         NamespaceAuthorizationProblemDetailsScenario.It_refuses_an_authorized_post_whose_name_is_wider_than_its_sql_server_column(
             Harness
         );
+
+    [Test]
+    public Task It_refuses_an_authorized_post_whose_name_exceeds_its_sql_server_column_only_by_trailing_spaces() =>
+        NamespaceAuthorizationProblemDetailsScenario.It_refuses_an_authorized_post_whose_name_exceeds_its_sql_server_column_only_by_trailing_spaces(
+            Harness
+        );
 }
 
 /// <summary>

@@ -91,7 +91,7 @@ public class Given_Mssql_Parameter_Declarations_For_Strings
 
         configure
             .Should()
-            .Throw<InvalidOperationException>()
+            .Throw<MssqlParameterRefusedException>()
             .WithMessage(
                 $"*'{MssqlParameterDeclarationsTestSupport.ParameterName}'*{width} UTF-16 code units*"
                     + $"declared length of {maxLength}*"
@@ -285,19 +285,33 @@ public class Given_Mssql_Parameter_Declarations_For_Decimals
         (bound == new SqlDecimal(1.25m)).IsTrue.Should().BeTrue();
     }
 
-    [Test]
-    public void It_refuses_a_value_with_more_integer_digits_than_the_column_before_execution()
+    /// <summary>
+    /// <c>decimal(18,4)</c> is the fallback for a decimal whose schema carries no precision, which Core does not
+    /// range-check, so 10^14 is a value a client can send.
+    /// </summary>
+    [TestCase(5, 2, "1000")]
+    [TestCase(18, 4, "100000000000000")]
+    [TestCase(18, 4, "-99999999999999.99995")]
+    public void It_refuses_a_value_with_more_integer_digits_than_the_column_before_execution(
+        int precision,
+        int scale,
+        string value
+    )
     {
         var configure = () =>
             MssqlParameterDeclarationsTestSupport.Configure(
-                MssqlParameterDeclarations.For(new RelationalScalarType(ScalarKind.Decimal, Decimal: (5, 2))),
-                1000m
+                MssqlParameterDeclarations.For(
+                    new RelationalScalarType(ScalarKind.Decimal, Decimal: (precision, scale))
+                ),
+                decimal.Parse(value, System.Globalization.CultureInfo.InvariantCulture)
             );
 
         configure
             .Should()
-            .Throw<InvalidOperationException>()
-            .WithMessage($"*'{MssqlParameterDeclarationsTestSupport.ParameterName}'*decimal(5,2)*");
+            .Throw<MssqlParameterRefusedException>()
+            .WithMessage(
+                $"*'{MssqlParameterDeclarationsTestSupport.ParameterName}'*decimal({precision},{scale})*"
+            );
     }
 }
 
@@ -416,7 +430,7 @@ public class Given_Generated_Mssql_Parameter_Values
         if (MssqlParameterDeclarations.Refuses(scalarType, value))
         {
             bind.Should()
-                .Throw<InvalidOperationException>()
+                .Throw<MssqlParameterRefusedException>()
                 .WithMessage($"*'{MssqlParameterDeclarationsTestSupport.ParameterName}'*");
         }
         else

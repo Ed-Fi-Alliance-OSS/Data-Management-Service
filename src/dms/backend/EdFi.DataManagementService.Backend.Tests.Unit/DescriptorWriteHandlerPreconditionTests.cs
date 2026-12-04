@@ -9,6 +9,7 @@ using System.Text.Json.Nodes;
 using EdFi.DataManagementService.Backend.Etag;
 using EdFi.DataManagementService.Backend.External;
 using EdFi.DataManagementService.Backend.External.Plans;
+using EdFi.DataManagementService.Backend.Plans;
 using EdFi.DataManagementService.Backend.Tests.Common;
 using EdFi.DataManagementService.Backend.Tests.Unit.TestSupport;
 using EdFi.DataManagementService.Core.External.Backend;
@@ -1030,6 +1031,90 @@ public partial class Given_Descriptor_Write_Preconditions
         sessionFactory.Session.Executor.Commands.Should().HaveCount(1);
         sessionFactory.Session.ScalarCommands.Should().BeEmpty();
     }
+
+    /// <summary>
+    /// A descriptor value too wide for its SQL Server column is refused while the insert is built. The POST
+    /// answers the unknown failure (the <c>urn:ed-fi:api:system</c> 500) SQL Server's own rejection produced,
+    /// and rolls back.
+    /// </summary>
+    [Test]
+    public async Task It_answers_a_refused_descriptor_post_value_as_an_unknown_failure()
+    {
+        var documentUuid = new DocumentUuid(Guid.Parse("aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb"));
+        var sessionFactory = new RecordingRelationalWriteSessionFactory(SqlDialect.Mssql);
+        sessionFactory.Session.Executor.CommandExceptionFactory = command =>
+            command.CommandText.Contains("INSERT INTO [dms].[Document]", StringComparison.Ordinal)
+                ? CreateCodeValueRefusal()
+                : null;
+        var targetLookupService = new StubRelationalWriteTargetLookupService
+        {
+            PostResult = new RelationalWriteTargetLookupResult.CreateNew(documentUuid),
+        };
+        var sut = CreateSut(targetLookupService, sessionFactory);
+
+        var result = await sut.HandlePostWithSamePolicyForCreateAndUpdateAsync(
+            CreatePostRequest(CreateMappingSet(SqlDialect.Mssql), documentUuid)
+        );
+
+        result
+            .Should()
+            .BeOfType<UpsertResult.UnknownFailure>()
+            .Which.FailureMessage.Should()
+            .Contain("'@codeValue'");
+        sessionFactory.Session.CommitCallCount.Should().Be(0);
+        sessionFactory.Session.RollbackCallCount.Should().Be(1);
+        sessionFactory.Session.DisposeCallCount.Should().Be(1);
+    }
+
+    /// <summary>
+    /// The PUT counterpart: a value refused while the descriptor update is built answers the unknown failure
+    /// and rolls back.
+    /// </summary>
+    [Test]
+    public async Task It_answers_a_refused_descriptor_put_value_as_an_unknown_failure()
+    {
+        var documentUuid = new DocumentUuid(Guid.Parse("aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb"));
+        var targetLookupService = new StubRelationalWriteTargetLookupService
+        {
+            PutResult = new RelationalWriteTargetLookupResult.ExistingDocument(345L, documentUuid, 44L),
+        };
+        var sessionFactory = new RecordingRelationalWriteSessionFactory(SqlDialect.Mssql);
+        sessionFactory.Session.ScalarResults.Enqueue(44L);
+        sessionFactory.Session.Executor.ResultSets.Enqueue([
+            CreatePersistedDescriptorRow(description: "Previous Description"),
+        ]);
+        sessionFactory.Session.Executor.CommandExceptionFactory = command =>
+            command.CommandText.Contains("UPDATE [dms].[Descriptor]", StringComparison.Ordinal)
+                ? CreateCodeValueRefusal()
+                : null;
+        var sut = CreateSut(targetLookupService, sessionFactory);
+
+        var result = await sut.HandlePutAsync(
+            CreatePutRequest(
+                CreateMappingSet(SqlDialect.Mssql),
+                documentUuid,
+                description: "Updated Description"
+            )
+        );
+
+        result
+            .Should()
+            .BeOfType<UpdateResult.UnknownFailure>()
+            .Which.FailureMessage.Should()
+            .Contain("'@codeValue'");
+        sessionFactory.Session.CommitCallCount.Should().Be(0);
+        sessionFactory.Session.RollbackCallCount.Should().Be(1);
+        sessionFactory.Session.DisposeCallCount.Should().Be(1);
+        sessionFactory
+            .Session.Executor.Commands.Should()
+            .Contain(command => command.CommandText.Contains("UPDATE [dms].[Descriptor]"));
+    }
+
+    private static MssqlParameterRefusedException CreateCodeValueRefusal() =>
+        new(
+            "SQL Server string parameter '@codeValue' carries a value of 52 UTF-16 code units, wider than its "
+                + "declared length of 50. It is not bound, because the parameter would truncate it."
+        );
 
     private static string ExpectedComposedDescriptorEtag(long contentVersion) =>
         EtagComposer.Compose(

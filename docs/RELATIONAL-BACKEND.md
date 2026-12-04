@@ -903,10 +903,11 @@ write batch keeps one cached plan:
 - Namespace prefix patterns and `@proposedNamespace` are declared `nvarchar(max)` only when
   `NamespaceAuthorizationExecutionRequest.IsWrite` is set; every write and delete caller sets it,
   and GET-by-ID keeps its inferred declarations.
-- A refused value stops its command before any statement runs. Lookups that run before the
-  request's verdict therefore treat such a value as a miss and never bind it, and a DML command
-  that carries proposed authorization runs those checks as commands of their own first when one
-  of its values would be refused, so the caller still sees the denial.
+- A refused value stops its command before any statement runs, and the write answers the
+  `urn:ed-fi:api:system` 500 that SQL Server's own rejection of the value produced. Lookups that
+  run before the request's verdict therefore treat such a value as a miss and never bind it, and
+  a DML command that carries proposed authorization runs those checks as commands of their own
+  first when one of its values would be refused, so the caller still sees the denial.
 - PostgreSQL command text, parameter types and binding are unchanged.
 
 ## 5. Mapping packs (optional)

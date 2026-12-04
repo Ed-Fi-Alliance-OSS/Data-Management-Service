@@ -39,6 +39,14 @@ internal static class NamespaceAuthorizationProblemDetailsScenario
         Enumerable.Repeat(char.ConvertFromUtf32(0x1F600), 38)
     );
 
+    /// <summary>
+    /// 37 emoji and two spaces: 39 text elements, within the <c>name</c> maxLength of 75, but 76 UTF-16 code units
+    /// whose only excess over <c>nvarchar(75)</c> is a trailing space. SQL Server would drop that space and store
+    /// the rest, so only the refusal before execution fails this write.
+    /// </summary>
+    private static readonly string WiderThanSqlServerNameColumnOnlyByTrailingSpaces =
+        string.Concat(Enumerable.Repeat(char.ConvertFromUtf32(0x1F600), 37)) + "  ";
+
     /// <summary>Configured prefixes as the failure formatter renders them: deduplicated and ordinal-sorted.</summary>
     public static IReadOnlyList<string> ConfiguredPrefixes { get; } =
     [AuthorizedPrefix, SecondAuthorizedPrefix];
@@ -272,11 +280,26 @@ internal static class NamespaceAuthorizationProblemDetailsScenario
     }
 
     /// <summary>
-    /// Once the proposed namespace authorizes, SQL Server refuses the name that is too wide for its column, and
-    /// nothing is stored.
+    /// Once the proposed namespace authorizes, SQL Server refuses the name that is too wide for its column. The
+    /// write answers the same System Error problem details SQL Server's own rejection produced, and nothing is
+    /// stored.
     /// </summary>
-    public static async Task It_refuses_an_authorized_post_whose_name_is_wider_than_its_sql_server_column(
+    public static Task It_refuses_an_authorized_post_whose_name_is_wider_than_its_sql_server_column(
         ApiIntegrationHarness harness
+    ) => AssertRefusedAuthorizedPostAsync(harness, 114, WiderThanSqlServerNameColumn);
+
+    /// <summary>
+    /// A name whose only excess over its column is a trailing space is refused too, rather than stored with the
+    /// space dropped as SQL Server would store it: a value is never truncated.
+    /// </summary>
+    public static Task It_refuses_an_authorized_post_whose_name_exceeds_its_sql_server_column_only_by_trailing_spaces(
+        ApiIntegrationHarness harness
+    ) => AssertRefusedAuthorizedPostAsync(harness, 115, WiderThanSqlServerNameColumnOnlyByTrailingSpaces);
+
+    private static async Task AssertRefusedAuthorizedPostAsync(
+        ApiIntegrationHarness harness,
+        int authorizationNamespaceId,
+        string name
     )
     {
         await SeedReferenceDataAsync(harness);
@@ -284,15 +307,20 @@ internal static class NamespaceAuthorizationProblemDetailsScenario
         using var response = await PostJsonAsync(
             harness,
             NamespaceResourcesEndpoint,
-            CreateNamespaceResourceBody(114, AuthorizedPrefix + "assessments", WiderThanSqlServerNameColumn)
+            CreateNamespaceResourceBody(authorizationNamespaceId, AuthorizedPrefix + "assessments", name)
         );
 
-        response
-            .StatusCode.Should()
-            .Be(HttpStatusCode.InternalServerError, await response.Content.ReadAsStringAsync());
+        await AssertProblemDetailsAsync(
+            response,
+            HttpStatusCode.InternalServerError,
+            "urn:ed-fi:api:system",
+            "System Error",
+            "An unexpected problem has occurred.",
+            expectedErrors: []
+        );
 
         using var queryResponse = await harness.HttpClient.GetAsync(
-            $"{NamespaceResourcesEndpoint}?authorizationNamespaceId=114"
+            $"{NamespaceResourcesEndpoint}?authorizationNamespaceId={authorizationNamespaceId}"
         );
         var queryBody = await queryResponse.Content.ReadAsStringAsync();
         queryResponse.StatusCode.Should().Be(HttpStatusCode.OK, queryBody);
