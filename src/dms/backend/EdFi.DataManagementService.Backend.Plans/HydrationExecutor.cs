@@ -181,22 +181,25 @@ public static class HydrationExecutor
 
         await using var reader = await command.ExecuteReaderAsync(ct);
 
-        // Keyset batches begin with temp-table reset/creation + INSERT materialization. Both Npgsql
-        // and SqlClient skip statements that produce no result set (DDL, and DML without an
-        // OUTPUT/RETURNING clause), so the reader is positioned at the batch's first row-returning
-        // statement automatically. An OUTPUT/RETURNING clause still produces a result set when the
-        // statement affects zero rows, so a query keyset's materialization insert always holds that
-        // first position, returning the ids it selected — an empty result set for a zero-size page.
-        // Without such a clause the first position is the first SELECT, where the single-document
-        // fast path also starts.
+        // SQL Server keyset batches begin with temp-table reset/creation + INSERT materialization.
+        // SqlClient skips statements that produce no result set (DDL, and DML without an OUTPUT
+        // clause), so the reader is positioned at the batch's first row-returning statement
+        // automatically. An OUTPUT clause still produces a result set when the statement affects zero
+        // rows, so a query keyset's materialization insert always holds that first position, returning
+        // the ids it selected — an empty result set for a zero-size page. PostgreSQL batches create no
+        // table: a query keyset's selecting statement holds that first position instead, returning the
+        // ids it stored in the carrier, also as an empty result set for a zero-size page. Without a
+        // query keyset the first position is the first SELECT, where the single-document fast path
+        // also starts.
         return await ReadPageAsync(reader, plan, keyset, executionOptions, ct);
     }
 
     /// <summary>
     /// How many result sets the hydration batch for <paramref name="keyset"/> emits, which is also the
     /// number of result-set positions the batch occupies when co-batched into a larger command. A query
-    /// keyset's materialization insert returns its selected ids and therefore occupies a position; the
-    /// batch's remaining DDL/DML statements produce no result set and occupy none.
+    /// keyset's materialization insert (SQL Server) or selecting statement (PostgreSQL) returns its
+    /// selected ids and therefore occupies a position; the batch's remaining DDL/DML statements produce
+    /// no result set and occupy none.
     /// </summary>
     public static int GetResultSetCount(
         ResourceReadPlan plan,

@@ -20,9 +20,8 @@ public static partial class PlanSqlWriterExtensions
     // A dotted custom setting name; it is embedded in a string literal, so it must not contain a quote.
     private const string CarrierSettingNamePattern = "^[a-z_][a-z0-9_]*(\\.[a-z_][a-z0-9_]*)+$";
 
-    // The keyset relations expose the same DocumentId column as the keyset temp table they replace
-    // (KeysetTableConventions names it for every dialect).
-    private const string KeysetDocumentIdColumnName = "DocumentId";
+    // The keyset relations expose the document-id column the keyset contract names for every dialect.
+    private const string KeysetDocumentIdColumnName = KeysetTableConventions.DocumentIdColumnNameValue;
 
     /// <summary>
     /// Appends a parameter placeholder (<c>@name</c>) from a bare parameter name.
@@ -81,14 +80,7 @@ public static partial class PlanSqlWriterExtensions
     {
         RequireRelationDialect(writer, relation, SqlDialect.Pgsql);
         ValidateBareParameterName(relation.DocumentIdsParameterName, nameof(relation));
-
-        if (!CarrierSettingNameRegex().IsMatch(relation.CarrierSettingName))
-        {
-            throw new ArgumentException(
-                $"Carrier setting name must match pattern '{CarrierSettingNamePattern}'.",
-                nameof(relation)
-            );
-        }
+        ValidateCarrierSettingName(relation.CarrierSettingName, nameof(relation));
 
         var documentId = writer.Dialect.QuoteIdentifier(KeysetDocumentIdColumnName);
         var ordinal = writer.Dialect.QuoteIdentifier(HydrationSqlConventions.SelectedPageOrdinalColumnName);
@@ -102,9 +94,9 @@ public static partial class PlanSqlWriterExtensions
     }
 
     /// <summary>
-    /// Renders a PostgreSQL single-document keyset as a one-line derived table with the keyset table's
-    /// columns. The document id parameter is read under the guard predicate when one is supplied, so a
-    /// false guard yields no row; no array parameter and no carrier are read.
+    /// Renders a PostgreSQL single-document keyset as a one-line, one-row derived table with the keyset
+    /// table's columns. The row is filtered by the guard predicate when one is supplied, so a false guard
+    /// yields no row; no array parameter and no carrier are read.
     /// </summary>
     private static SqlWriter AppendPgsqlSingleDocumentKeyset(
         SqlWriter writer,
@@ -127,14 +119,20 @@ public static partial class PlanSqlWriterExtensions
 
         var documentId = writer.Dialect.QuoteIdentifier(KeysetDocumentIdColumnName);
         var ordinal = writer.Dialect.QuoteIdentifier(HydrationSqlConventions.SelectedPageOrdinalColumnName);
-        var ids = $"ARRAY[CAST(@{relation.DocumentIdParameterName} AS bigint)]";
-        var source = relation.GuardPredicateSql is { } guardPredicate
-            ? $"CASE WHEN {guardPredicate} THEN {ids} END"
-            : ids;
 
-        return writer.Append(
-            $"(SELECT u.{documentId}, CAST(NULL AS int) AS {ordinal} FROM unnest({source}) AS u({documentId}))"
+        // A one-row derived table rather than an array: the composite statement rewriter's lexer reads a
+        // '[' as the start of a bracketed identifier, so a parameter inside ARRAY[...] would be hidden
+        // from the rewrite that substitutes it.
+        writer.Append(
+            $"(SELECT CAST(@{relation.DocumentIdParameterName} AS bigint) AS {documentId}, CAST(NULL AS int) AS {ordinal}"
         );
+
+        if (relation.GuardPredicateSql is { } guardPredicate)
+        {
+            writer.Append($" WHERE {guardPredicate}");
+        }
+
+        return writer.Append(")");
     }
 
     /// <summary>
@@ -156,6 +154,20 @@ public static partial class PlanSqlWriterExtensions
             $"(SELECT kj.{documentId}, CAST(NULL AS int) AS {ordinal} FROM OPENJSON(@{relation.CarrierVariableName}) "
                 + $"WITH ({documentId} bigint '$.{KeysetDocumentIdColumnName}') kj)"
         );
+    }
+
+    /// <summary>
+    /// Validates a dotted custom setting name before it is embedded in a string literal.
+    /// </summary>
+    internal static void ValidateCarrierSettingName(string carrierSettingName, string paramName)
+    {
+        if (!CarrierSettingNameRegex().IsMatch(carrierSettingName))
+        {
+            throw new ArgumentException(
+                $"Carrier setting name must match pattern '{CarrierSettingNamePattern}'.",
+                paramName
+            );
+        }
     }
 
     private static void RequireRelationDialect(SqlWriter writer, SqlRelationRef relation, SqlDialect dialect)

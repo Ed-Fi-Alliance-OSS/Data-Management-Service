@@ -757,6 +757,14 @@ public class Given_A_Postgresql_Identification_Code_Query_With_The_Authoritative
         await using var command = new NpgsqlCommand(batch, connection);
         command.Parameters.AddRange(BindParameters(keyset));
 
+        // The metadata select reads the carrier the selecting statement set, through a NULL array.
+        var keysetBinding = HydrationBatchBuilder.CreatePgsqlKeysetBinding(keyset);
+        var keysetParameter = command.CreateParameter();
+        keysetParameter.ParameterName = keysetBinding.ParameterName;
+        keysetParameter.Value = keysetBinding.Value;
+        keysetBinding.ConfigureParameter(keysetParameter);
+        command.Parameters.Add(keysetParameter);
+
         await using var reader = await command.ExecuteReaderAsync();
         List<List<Dictionary<string, object?>>> resultSets = [];
 

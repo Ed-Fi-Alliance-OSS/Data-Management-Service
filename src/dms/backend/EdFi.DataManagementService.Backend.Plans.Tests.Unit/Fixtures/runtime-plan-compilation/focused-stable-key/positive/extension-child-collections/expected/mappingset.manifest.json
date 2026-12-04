@@ -856,7 +856,9 @@
           },
           "read_plan": {
             "keyset_table": {
-              "temp_table_name": "page",
+              "relation_kind": "pgsql_page_keyset",
+              "document_ids_parameter_name": "page_document_ids",
+              "carrier_setting_name": "dms.page_keyset",
               "document_id_column_name": "DocumentId"
             },
             "table_plans_in_dependency_order": [
@@ -865,7 +867,7 @@
                   "schema": "edfi",
                   "name": "Program"
                 },
-                "select_by_keyset_sql_sha256": "1c58a338797442cf63ae8cff9884f7209de18c782a7629e9fe3ed13a5fc386c0",
+                "select_by_keyset_sql_sha256": "d083ffb04305f1927b4667fb1ac8ae3e25d9fea28c6ea18288ecb2a6d61db9d2",
                 "select_by_single_document_sql_sha256": "c3b8a536b02bb732ba4fabb7478f3e2055c7ca6d4503ce37c72b6495dd9c795a",
                 "select_list_columns_in_order": [
                   "DocumentId",
@@ -1414,7 +1416,9 @@
           },
           "read_plan": {
             "keyset_table": {
-              "temp_table_name": "page",
+              "relation_kind": "pgsql_page_keyset",
+              "document_ids_parameter_name": "page_document_ids",
+              "carrier_setting_name": "dms.page_keyset",
               "document_id_column_name": "DocumentId"
             },
             "table_plans_in_dependency_order": [
@@ -1423,7 +1427,7 @@
                   "schema": "edfi",
                   "name": "School"
                 },
-                "select_by_keyset_sql_sha256": "fffc1a79a363a4b97e20e086d0330ea9b4f29d7bd8288e65c70772a0daf93f9c",
+                "select_by_keyset_sql_sha256": "80448f0496b3eda41f65491d2236ff3d37b88a06c959ab79964478c23b8affc3",
                 "select_by_single_document_sql_sha256": "261c65922d6d8df5820ba78caaa1cd43e344a1e5097ef06dc668806447ffe974",
                 "select_list_columns_in_order": [
                   "DocumentId",
@@ -1438,7 +1442,7 @@
                   "schema": "sample",
                   "name": "SchoolExtension"
                 },
-                "select_by_keyset_sql_sha256": "052bc8ea6ce4a1bc660f28b46728dab281da03b5876e1fa738fad180eca973aa",
+                "select_by_keyset_sql_sha256": "c7cb39ddbc5640a4a292f3c4924bfebae89f69626b2a1e3d9aa33a1c9ac463d1",
                 "select_by_single_document_sql_sha256": "fdf80f2b0fdeb44d57a1af5203ada38de0ee37b2acff4bf30db881b5cb0228a2",
                 "select_list_columns_in_order": [
                   "DocumentId",
@@ -1453,7 +1457,7 @@
                   "schema": "sample",
                   "name": "SchoolExtensionAddress"
                 },
-                "select_by_keyset_sql_sha256": "27a3a8f4dde6fdf7363ce336ca2c7f770f51c6f1abaaf09971b17869f5ec86d0",
+                "select_by_keyset_sql_sha256": "2f5de8440656ee04a27c2a7b983d5160d490083182c5d12709a6a7f3ac102d44",
                 "select_by_single_document_sql_sha256": "4f07aa961eca6cf0489fa2c5f0f7b0fb2b9462310ec784e2f63c7a80065bc3e6",
                 "select_list_columns_in_order": [
                   "BaseCollectionItemId",
@@ -1470,7 +1474,7 @@
                   "schema": "sample",
                   "name": "SchoolExtensionIntervention"
                 },
-                "select_by_keyset_sql_sha256": "3eb4d10cddf900634686910f31582ad6529ed768d80c3bbb9e434fbf670e7a12",
+                "select_by_keyset_sql_sha256": "7934c5c9ab8d8501965fa502dfe175c9370b6bb344004dd2d5df20946c343c80",
                 "select_by_single_document_sql_sha256": "6bf14f800991274f89b9bf95ff218f586cff24e0b3f05e47c72680fd9f5281e5",
                 "select_list_columns_in_order": [
                   "CollectionItemId",
@@ -1488,7 +1492,7 @@
                   "schema": "edfi",
                   "name": "SchoolAddress"
                 },
-                "select_by_keyset_sql_sha256": "a2b834672562b9bcb68322a01e0fc732f4134febe1617fc42c9d56e8501d87ef",
+                "select_by_keyset_sql_sha256": "4c4740a5ad7f4960aa4c862976c5106fc96a4a6e7be6e17854c6c03d46801569",
                 "select_by_single_document_sql_sha256": "090c2cf7fddca3465221bd64abcfffcf91dc3f32f2f8742368ca8c972cf485da",
                 "select_list_columns_in_order": [
                   "CollectionItemId",
@@ -1506,7 +1510,7 @@
                   "schema": "sample",
                   "name": "SchoolExtensionAddressSponsorReference"
                 },
-                "select_by_keyset_sql_sha256": "7a3e9350bab37061dee057db432011678542e0785215050ba3ad42c4626d85a0",
+                "select_by_keyset_sql_sha256": "f2b722139986de7d698663504a39b393325f564f35d2e78c8b5e1dcf7b8cbc88",
                 "select_by_single_document_sql_sha256": "28fa85bfb1aa476f16aeb786455e9ecbc8a3019a2a4c8dcce01a67f69d6b9542",
                 "select_list_columns_in_order": [
                   "CollectionItemId",
@@ -1527,7 +1531,7 @@
                   "schema": "sample",
                   "name": "SchoolExtensionInterventionVisit"
                 },
-                "select_by_keyset_sql_sha256": "870dfbcf23c3c0fe9565b63de7f85e51b86d2e544b47146279376e54fc3a168c",
+                "select_by_keyset_sql_sha256": "cab16ba711488f6745c9b141a020dfee06a085b714ffdf45e587c434831ec317",
                 "select_by_single_document_sql_sha256": "749d782a1b15d8e838e5522a4349d9ab6a0f941f9438a50435e57f8798e84088",
                 "select_list_columns_in_order": [
                   "CollectionItemId",
@@ -1547,7 +1551,7 @@
                   "schema": "edfi",
                   "name": "SchoolAddressPeriod"
                 },
-                "select_by_keyset_sql_sha256": "926288cd46ec444c861aef1acae47566367414d170dce05d0b0915530d1283ec",
+                "select_by_keyset_sql_sha256": "0e141654e769d85a4b021829b7f37c6ab7618477080c34204872cbe2c49c52d4",
                 "select_by_single_document_sql_sha256": "1c4bad702a572094de4b060b50637e68033caa93ccb2ba03a7e1a72c5b5bbd9e",
                 "select_list_columns_in_order": [
                   "CollectionItemId",

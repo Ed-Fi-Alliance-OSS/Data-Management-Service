@@ -1,0 +1,592 @@
+// SPDX-License-Identifier: Apache-2.0
+// Licensed to the Ed-Fi Alliance under one or more agreements.
+// The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
+// See the LICENSE and NOTICES files in the project root for more information.
+
+using System.Text.RegularExpressions;
+using EdFi.DataManagementService.Backend.Composite;
+using EdFi.DataManagementService.Backend.Ddl;
+using EdFi.DataManagementService.Backend.External;
+using EdFi.DataManagementService.Backend.External.Plans;
+using EdFi.DataManagementService.Core.External.Model;
+using FluentAssertions;
+using Npgsql;
+using NUnit.Framework;
+
+namespace EdFi.DataManagementService.Backend.Plans.Tests.Unit;
+
+/// <summary>
+/// PostgreSQL hydration creates no keyset temp table. Over the compiled DS 5.2
+/// <c>StudentSchoolAssociation</c> plan (child tables, descriptor projections over several tables, and a
+/// document-reference lookup over several tables) these pin the properties the carrier design rests on:
+/// the selecting statement sets the transaction-local carrier before any keyset reader, a zero-size page
+/// keeps that statement, the page keyset array is bound exactly when a batch reads it, no batch issues DDL,
+/// and the single-document batch without the fast path replaces every compiled keyset relation.
+/// </summary>
+[TestFixture]
+public class Given_Postgresql_Hydration_Batches_Without_A_Keyset_Temp_Table
+{
+    private const string Ds52FixturePath =
+        "../Fixtures/authoritative/ds-5.2/inputs/ds-5.2-api-schema-authoritative.json";
+
+    private const string SetCarrier = "set_config('dms.page_keyset'";
+    private const string ReadCarrier = "current_setting('dms.page_keyset'";
+    private const string SelectedKeysFromAggregate =
+        "unnest(CAST(string_to_array(c.keyset, ',') AS bigint[])";
+
+    private static readonly QualifiedResourceName _resource = new("Ed-Fi", "StudentSchoolAssociation");
+
+    private static readonly Regex _arrayToken = new(
+        "@page_document_ids(?![A-Za-z0-9_])",
+        RegexOptions.CultureInvariant
+    );
+
+    private static readonly Regex _ddl = new(
+        @"\b(CREATE|DROP|ANALYZE|TRUNCATE)\b|\bINSERT\s+INTO\b",
+        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant
+    );
+
+    private static readonly string _guard = PgsqlCompositeTargetCarrier
+        .Instance
+        .CapturedTargetPresentPredicate;
+
+    private static ResourceReadPlan _plan = null!;
+    private static string _pageRelation = null!;
+
+    [OneTimeSetUp]
+    public void OneTimeSetUp()
+    {
+        _plan = new MappingSetCompiler()
+            .Compile(RuntimePlanFixtureModelSetBuilder.Build(Ds52FixturePath, SqlDialect.Pgsql))
+            .ReadPlansByResource[_resource];
+        _pageRelation = Render(_plan.KeysetTable.Table);
+    }
+
+    // ---------- set before read ----------
+
+    [TestCaseSource(nameof(QueryBatches))]
+    public void It_sets_the_carrier_in_the_first_statement_before_every_keyset_reader(QueryBatch queryBatch)
+    {
+        var batch = queryBatch.Build(_plan);
+        var statements = Statements(batch);
+
+        statements[0].Should().StartWith("WITH page_ids AS (");
+        statements[0].Should().Contain(SetCarrier);
+        statements[0].Should().Contain(SelectedKeysFromAggregate, "selected keys come from selection");
+        statements[0].Should().NotContain(ReadCarrier);
+        statements[0].Should().NotContain("SELECT d.");
+        statements[0].Should().NotContain(_pageRelation);
+        CountOf(batch, SetCarrier).Should().Be(1);
+        batch
+            .IndexOf(ReadCarrier, StringComparison.Ordinal)
+            .Should()
+            .BeGreaterThan(batch.IndexOf(SetCarrier, StringComparison.Ordinal));
+
+        statements
+            .Skip(1)
+            .Count(statement => statement.Contains(_pageRelation))
+            .Should()
+            .Be(queryBatch.ExpectedReaders(_plan));
+        statements.Skip(1).Should().OnlyContain(statement => !statement.Contains(SetCarrier));
+    }
+
+    [TestCaseSource(nameof(QueryBatches))]
+    public void It_returns_one_result_set_per_statement_at_unchanged_positions(QueryBatch queryBatch)
+    {
+        if (queryBatch.Kind is not BatchKind.Build)
+        {
+            Assert.Pass("GetResultSetCount describes the standalone hydration batch.");
+        }
+
+        Statements(queryBatch.Build(_plan))
+            .Should()
+            .HaveCount(HydrationExecutor.GetResultSetCount(_plan, queryBatch.Keyset(_plan), Options()));
+    }
+
+    // ---------- zero-size and empty pages ----------
+
+    [TestCaseSource(nameof(ZeroSizePairs))]
+    public void It_keeps_the_selecting_statement_for_a_zero_size_page(QueryBatch sized, QueryBatch zeroSized)
+    {
+        var sizedStatements = Statements(sized.Build(_plan));
+        var zeroStatements = Statements(zeroSized.Build(_plan));
+
+        zeroStatements.Should().HaveCount(sizedStatements.Count);
+        zeroStatements[0].Should().Contain(SetCarrier);
+        zeroStatements[0].Should().Contain(" WHERE 1 = 0\n)\nSELECT u.");
+        Tail(zeroStatements[0]).Should().Be(Tail(sizedStatements[0]));
+        zeroStatements.Skip(1).Should().Equal(sizedStatements.Skip(1));
+    }
+
+    // ---------- binding ----------
+
+    [TestCase(0)]
+    [TestCase(1)]
+    [TestCase(25)]
+    [TestCase(500)]
+    public void It_binds_a_selected_page_as_one_typed_array_in_caller_order(int size)
+    {
+        long[] documentIds = [.. Enumerable.Range(0, size).Select(static index => 10_000L - (3 * index))];
+        using var command = new NpgsqlCommand();
+
+        HydrationBatchBuilder.AddParameters(command, new PageKeysetSpec.SelectedPage(documentIds));
+
+        var parameter = command.Parameters.Should().ContainSingle().Subject;
+        parameter.ParameterName.Should().Be("@page_document_ids");
+        parameter.NpgsqlDbType.Should().Be(HydrationBatchBuilderTestHelper.PgsqlBigintArrayDbType);
+        parameter.Value.Should().BeOfType<long[]>().Which.Should().Equal(documentIds);
+    }
+
+    [TestCaseSource(nameof(QueryBatches))]
+    public void It_binds_a_query_keyset_with_its_planned_parameters_and_one_typed_null_array(
+        QueryBatch queryBatch
+    )
+    {
+        var keyset = queryBatch.Keyset(_plan);
+        using var command = new NpgsqlCommand();
+
+        HydrationBatchBuilder.AddParameters(command, keyset);
+
+        var planned = PlannedQueryParameterBinder
+            .BindParameters(keyset.Plan, keyset.ParameterValues, "test", "test", "test")
+            .Select(static binding => binding.Name);
+        string[] expectedNames = [.. planned, "@page_document_ids"];
+        command.Parameters.Select(static parameter => parameter.ParameterName).Should().Equal(expectedNames);
+        var array = command.Parameters[^1];
+        array.NpgsqlDbType.Should().Be(HydrationBatchBuilderTestHelper.PgsqlBigintArrayDbType);
+        array.Value.Should().Be(DBNull.Value);
+    }
+
+    [Test]
+    public void It_binds_only_the_document_id_for_a_single_document_keyset()
+    {
+        using var command = new NpgsqlCommand();
+
+        HydrationBatchBuilder.AddParameters(command, new PageKeysetSpec.Single(42L));
+
+        command.Parameters.Select(static parameter => parameter.ParameterName).Should().Equal("@DocumentId");
+        var act = () => HydrationBatchBuilder.CreatePgsqlKeysetBinding(new PageKeysetSpec.Single(42L));
+        act.Should().Throw<ArgumentException>();
+    }
+
+    [Test]
+    public void It_binds_the_array_exactly_when_the_batch_reads_it_and_never_issues_ddl()
+    {
+        var checkedBatches = 0;
+
+        foreach (var (description, keyset, batch) in AllBatchKinds())
+        {
+            using var command = new NpgsqlCommand();
+            HydrationBatchBuilder.AddParameters(command, keyset);
+
+            var bound = command.Parameters.Contains("@page_document_ids");
+            var read = _arrayToken.IsMatch(batch);
+
+            read.Should().Be(bound, description);
+            bound.Should().Be(keyset is PageKeysetSpec.Query or PageKeysetSpec.SelectedPage, description);
+            _ddl.IsMatch(batch).Should().BeFalse(description);
+            checkedBatches++;
+        }
+
+        checkedBatches.Should().BeGreaterThan(100);
+    }
+
+    // ---------- single document without the fast path ----------
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public void It_replaces_every_compiled_keyset_relation_in_a_single_document_batch(bool guarded)
+    {
+        var options = Options();
+        var batch = guarded
+            ? HydrationBatchBuilder.BuildGuardedSingleDocumentBatch(_plan, SqlDialect.Pgsql, options, _guard)
+            : HydrationBatchBuilder.Build(_plan, new PageKeysetSpec.Single(42L), SqlDialect.Pgsql, options);
+        var singleRelation = Render(
+            new SqlRelationRef.PgsqlSingleDocumentKeyset("DocumentId", guarded ? _guard : null)
+        );
+        var lookup = _plan.DocumentReferenceLookup!;
+        var lookupSourceTables = lookup
+            .SourcesInOrder.Select(static source => source.Table)
+            .Distinct()
+            .Count();
+        var descriptorSourceTables = _plan
+            .DescriptorProjectionPlansInOrder.SelectMany(static descriptorPlan =>
+                descriptorPlan.SourcesInOrder
+            )
+            .Select(static source => source.Table)
+            .Distinct()
+            .Count();
+
+        lookupSourceTables.Should().BeGreaterThan(1);
+        descriptorSourceTables.Should().BeGreaterThan(1);
+        CountOf(lookup.SelectByKeysetSql, _pageRelation).Should().Be(lookupSourceTables);
+        _plan
+            .DescriptorProjectionPlansInOrder.Sum(descriptorPlan =>
+                CountOf(descriptorPlan.SelectByKeysetSql, _pageRelation)
+            )
+            .Should()
+            .BeGreaterThanOrEqualTo(descriptorSourceTables);
+
+        string[] readers =
+        [
+            .. _plan.TablePlansInDependencyOrder.Select(static tablePlan => tablePlan.SelectByKeysetSql),
+            .. _plan.DescriptorProjectionPlansInOrder.Select(static descriptorPlan =>
+                descriptorPlan.SelectByKeysetSql
+            ),
+            lookup.SelectByKeysetSql,
+        ];
+
+        foreach (var reader in readers)
+        {
+            batch
+                .Should()
+                .Contain(reader.Replace(_pageRelation, singleRelation, StringComparison.Ordinal).TrimEnd());
+        }
+
+        CountOf(batch, singleRelation).Should().Be(1 + readers.Sum(reader => CountOf(reader, _pageRelation)));
+        batch.Should().NotContain(_pageRelation);
+        batch.Should().NotContain("page_document_ids");
+        batch.Should().NotContain("set_config");
+        batch.Should().NotContain("dms.page_keyset");
+        batch
+            .Replace(singleRelation, string.Empty, StringComparison.Ordinal)
+            .Should()
+            .NotContain("@DocumentId");
+        Statements(batch)
+            .Should()
+            .HaveCount(HydrationExecutor.GetResultSetCount(_plan, new PageKeysetSpec.Single(42L), options));
+    }
+
+    [Test]
+    public void It_keeps_the_guarded_batch_rewritable_with_the_postgresql_composite_carrier()
+    {
+        var carrier = PgsqlCompositeTargetCarrier.Instance;
+        var batch = HydrationBatchBuilder.BuildGuardedSingleDocumentBatch(
+            _plan,
+            SqlDialect.Pgsql,
+            Options(),
+            carrier.CapturedTargetPresentPredicate
+        );
+
+        var rewritten = RelationalCompositeStatementRewriter.Rewrite(
+            new RelationalCommand(batch),
+            new RelationalCompositeCommandBuilder(
+                IRelationalCompositeCommandDialect.Create(SqlDialect.Pgsql)
+            ).Allocator,
+            0,
+            RelationalCompositeStoredAuthorization.BuildCarrierSubstitutions(
+                carrier,
+                "DocumentId",
+                carrier.CapturedTargetIdExpression
+            )
+        );
+
+        rewritten.Parameters.Should().BeEmpty();
+        rewritten.Sql.Should().NotContain("@");
+        rewritten
+            .Sql.Should()
+            .Contain(
+                $"(SELECT CAST({carrier.CapturedTargetIdExpression} AS bigint) AS \"DocumentId\", CAST(NULL AS int) AS \"Ordinal\" WHERE {carrier.CapturedTargetPresentPredicate})"
+            );
+    }
+
+    [Test]
+    public void It_fails_loudly_when_a_compiled_reader_lost_a_keyset_relation()
+    {
+        var tamperedTable = _plan with
+        {
+            TablePlansInDependencyOrder =
+            [
+                _plan.TablePlansInDependencyOrder[0] with
+                {
+                    SelectByKeysetSql = _plan
+                        .TablePlansInDependencyOrder[0]
+                        .SelectByKeysetSql.Replace(_pageRelation, "\"page\"", StringComparison.Ordinal),
+                },
+                .. _plan.TablePlansInDependencyOrder.Skip(1),
+            ],
+        };
+        var lookupSql = _plan.DocumentReferenceLookup!.SelectByKeysetSql;
+        var firstJoin = lookupSql.IndexOf(_pageRelation, StringComparison.Ordinal);
+        var tamperedLookup = _plan with
+        {
+            DocumentReferenceLookup = _plan.DocumentReferenceLookup with
+            {
+                SelectByKeysetSql = string.Concat(
+                    lookupSql.AsSpan(0, firstJoin),
+                    "\"page\"",
+                    lookupSql.AsSpan(firstJoin + _pageRelation.Length)
+                ),
+            },
+        };
+
+        var tableAct = () =>
+            HydrationBatchBuilder.BuildGuardedSingleDocumentBatch(
+                tamperedTable,
+                SqlDialect.Pgsql,
+                Options(),
+                _guard
+            );
+        var lookupAct = () =>
+            HydrationBatchBuilder.BuildGuardedSingleDocumentBatch(
+                tamperedLookup,
+                SqlDialect.Pgsql,
+                Options(),
+                _guard
+            );
+
+        tableAct
+            .Should()
+            .Throw<InvalidOperationException>()
+            .WithMessage("*table read plan at index '0'*1 time(s), but found 0.");
+        lookupAct
+            .Should()
+            .Throw<InvalidOperationException>()
+            .WithMessage("*document-reference lookup plan*but found*");
+    }
+
+    // ---------- helpers ----------
+
+    public enum BatchKind
+    {
+        Build,
+        Consistent,
+        Candidate,
+    }
+
+    public sealed record QueryBatch(
+        string Name,
+        BatchKind Kind,
+        Func<ResourceReadPlan, PageKeysetSpec.Query> Keyset
+    )
+    {
+        public string Build(ResourceReadPlan plan) =>
+            Kind switch
+            {
+                BatchKind.Build => HydrationBatchBuilder.Build(
+                    plan,
+                    Keyset(plan),
+                    SqlDialect.Pgsql,
+                    Options()
+                ),
+                BatchKind.Consistent => HydrationBatchBuilder.BuildConsistent(
+                    plan,
+                    Keyset(plan),
+                    SqlDialect.Pgsql,
+                    Options()
+                ),
+                _ => HydrationBatchBuilder.BuildCandidateMetadataBatch(plan, Keyset(plan), SqlDialect.Pgsql),
+            };
+
+        public int ExpectedReaders(ResourceReadPlan plan) =>
+            Kind switch
+            {
+                BatchKind.Candidate => 1,
+                _ => 1
+                    + plan.TablePlansInDependencyOrder.Length
+                    + plan.DescriptorProjectionPlansInOrder.Length
+                    + (plan.DocumentReferenceLookup is null ? 0 : 1)
+                    + (Kind is BatchKind.Consistent ? 2 : 0),
+            };
+
+        public override string ToString() => $"{Name}.{Kind}";
+    }
+
+    private static readonly (
+        string Name,
+        Func<ResourceReadPlan, PageKeysetSpec.Query> Keyset
+    )[] _queryKeysets =
+    [
+        (
+            "traditional.documentid.count.limit25",
+            plan => Traditional(plan, PageOrderingMode.DocumentId, true, 25L)
+        ),
+        (
+            "traditional.documentid.nocount.limit25",
+            plan => Traditional(plan, PageOrderingMode.DocumentId, false, 25L)
+        ),
+        (
+            "traditional.contentversion.count.limit500",
+            plan => Traditional(plan, PageOrderingMode.ContentVersion, true, 500L)
+        ),
+        (
+            "traditional.documentid.count.limit0",
+            plan => Traditional(plan, PageOrderingMode.DocumentId, true, 0L)
+        ),
+        ("cursor.documentid.pagesize25", plan => Cursor(plan, PageOrderingMode.DocumentId, 25L)),
+        ("cursor.contentversion.pagesize25", plan => Cursor(plan, PageOrderingMode.ContentVersion, 25L)),
+        ("cursor.documentid.pagesize0", plan => Cursor(plan, PageOrderingMode.DocumentId, 0L)),
+        ("cursor.contentversion.pagesize0", plan => Cursor(plan, PageOrderingMode.ContentVersion, 0L)),
+    ];
+
+    private static IEnumerable<QueryBatch> QueryBatches() =>
+        from keyset in _queryKeysets
+        from kind in Enum.GetValues<BatchKind>()
+        select new QueryBatch(keyset.Name, kind, keyset.Keyset);
+
+    private static IEnumerable<TestCaseData> ZeroSizePairs()
+    {
+        (string Sized, string Zero)[] pairs =
+        [
+            ("traditional.documentid.count.limit25", "traditional.documentid.count.limit0"),
+            ("cursor.documentid.pagesize25", "cursor.documentid.pagesize0"),
+            ("cursor.contentversion.pagesize25", "cursor.contentversion.pagesize0"),
+        ];
+
+        foreach (var (sized, zero) in pairs)
+        {
+            foreach (var kind in Enum.GetValues<BatchKind>())
+            {
+                yield return new TestCaseData(
+                    new QueryBatch(sized, kind, _queryKeysets.Single(keyset => keyset.Name == sized).Keyset),
+                    new QueryBatch(zero, kind, _queryKeysets.Single(keyset => keyset.Name == zero).Keyset)
+                ).SetArgDisplayNames($"{zero}.{kind}");
+            }
+        }
+    }
+
+    private static IEnumerable<(string Description, PageKeysetSpec Keyset, string Batch)> AllBatchKinds()
+    {
+        PageKeysetSpec[] keysets =
+        [
+            new PageKeysetSpec.Single(42L),
+            new PageKeysetSpec.SelectedPage([]),
+            new PageKeysetSpec.SelectedPage([30L, 10L, 20L]),
+            Traditional(_plan, PageOrderingMode.DocumentId, true, 25L),
+            Cursor(_plan, PageOrderingMode.ContentVersion, 0L),
+        ];
+
+        foreach (var keyset in keysets)
+        {
+            foreach (var fastPath in new[] { false, true })
+            {
+                foreach (var descriptors in new[] { false, true })
+                {
+                    foreach (var references in new[] { false, true })
+                    {
+                        var options = new HydrationExecutionOptions(descriptors, references, fastPath);
+                        var description =
+                            $"{keyset.GetType().Name}.fastpath-{fastPath}.descriptors-{descriptors}.references-{references}";
+
+                        yield return (
+                            $"{description}.build",
+                            keyset,
+                            HydrationBatchBuilder.Build(_plan, keyset, SqlDialect.Pgsql, options)
+                        );
+                        yield return (
+                            $"{description}.consistent",
+                            keyset,
+                            HydrationBatchBuilder.BuildConsistent(_plan, keyset, SqlDialect.Pgsql, options)
+                        );
+
+                        if (keyset is PageKeysetSpec.Single)
+                        {
+                            yield return (
+                                $"{description}.guarded",
+                                keyset,
+                                HydrationBatchBuilder.BuildGuardedSingleDocumentBatch(
+                                    _plan,
+                                    SqlDialect.Pgsql,
+                                    options,
+                                    _guard
+                                )
+                            );
+                        }
+
+                        if (keyset is PageKeysetSpec.Query query)
+                        {
+                            yield return (
+                                $"{description}.candidate",
+                                keyset,
+                                HydrationBatchBuilder.BuildCandidateMetadataBatch(
+                                    _plan,
+                                    query,
+                                    SqlDialect.Pgsql
+                                )
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private static HydrationExecutionOptions Options() =>
+        new(
+            IncludeDescriptorProjection: true,
+            IncludeDocumentReferenceLookup: true,
+            UseSingleDocumentFastPath: false
+        );
+
+    private static List<string> Statements(string batch) =>
+        [
+            .. batch
+                .Split(";\n", StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .Where(static statement => statement.Length > 0),
+        ];
+
+    private static string Tail(string selectingStatement) =>
+        selectingStatement[selectingStatement.IndexOf(")\nSELECT u.", StringComparison.Ordinal)..];
+
+    private static int CountOf(string text, string value) =>
+        (text.Length - text.Replace(value, string.Empty, StringComparison.Ordinal).Length) / value.Length;
+
+    private static string Render(SqlRelationRef relation) =>
+        new SqlWriter(SqlDialectFactory.Create(SqlDialect.Pgsql)).AppendRelation(relation).ToString();
+
+    private static PageKeysetSpec.Query Traditional(
+        ResourceReadPlan plan,
+        PageOrderingMode orderingMode,
+        bool includeTotalCount,
+        long limit
+    ) =>
+        CompileQuery(
+            plan,
+            new PageCandidateMode.Traditional(
+                IncludeTotalCountSql: includeTotalCount,
+                OrderingMode: orderingMode
+            ),
+            orderingMode,
+            new Dictionary<string, object?>
+            {
+                [PageCandidateParameterNames.Offset] = 50L,
+                [PageCandidateParameterNames.Limit] = limit,
+            }
+        );
+
+    private static PageKeysetSpec.Query Cursor(
+        ResourceReadPlan plan,
+        PageOrderingMode orderingMode,
+        long pageSize
+    ) =>
+        CompileQuery(
+            plan,
+            new PageCandidateMode.Cursor(OrderingMode: orderingMode),
+            orderingMode,
+            new Dictionary<string, object?>
+            {
+                [PageCandidateParameterNames.CursorInclusiveMinimum] = 100L,
+                [PageCandidateParameterNames.CursorInclusiveMaximum] = 900L,
+                [PageCandidateParameterNames.PageSize] = pageSize,
+            }
+        );
+
+    private static PageKeysetSpec.Query CompileQuery(
+        ResourceReadPlan plan,
+        PageCandidateMode mode,
+        PageOrderingMode orderingMode,
+        IReadOnlyDictionary<string, object?> parameterValues
+    ) =>
+        new(
+            new PageDocumentIdSqlCompiler(SqlDialect.Pgsql).Compile(
+                new PageDocumentIdQuerySpec(
+                    RootTable: plan.Model.Root.Table,
+                    Predicates: [],
+                    UnifiedAliasMappingsByColumn: new Dictionary<DbColumnName, ColumnStorage.UnifiedAlias>(),
+                    Mode: mode
+                )
+            ),
+            parameterValues,
+            orderingMode
+        );
+}

@@ -16,6 +16,14 @@ internal sealed class PgsqlPlanDialect : IPlanSqlDialect
 {
     private static readonly DbTableName DocumentTable = new(new DbSchemaName("dms"), "Document");
 
+    private const string CreateKeysetTempTableNotSupportedMessage =
+        "PostgreSQL hydration creates no keyset temp table; the page keyset is a relation over the "
+        + "transaction-local carrier or a bound bigint[].";
+
+    private const string SelectedIdClauseNotSupportedMessage =
+        "PostgreSQL returns the selected page keys from the selecting statement, not from an insert's "
+        + "OUTPUT/RETURNING clause.";
+
     /// <inheritdoc />
     public SqlDialect Dialect => SqlDialect.Pgsql;
 
@@ -103,74 +111,52 @@ internal sealed class PgsqlPlanDialect : IPlanSqlDialect
             .Append(")");
     }
 
-    /// <inheritdoc />
+    /// <summary>
+    /// Not supported: PostgreSQL hydration creates no keyset temp table.
+    /// </summary>
+    /// <param name="writer">The SQL writer to append to.</param>
+    /// <param name="keyset">The keyset contract.</param>
+    /// <param name="includeAnchorColumn">Whether the keyset carries the continuation anchor.</param>
+    /// <exception cref="NotSupportedException">Always.</exception>
     public void AppendCreateKeysetTempTable(
         SqlWriter writer,
         KeysetTableContract keyset,
         bool includeAnchorColumn = false
     )
     {
-        ArgumentNullException.ThrowIfNull(writer);
-        ArgumentNullException.ThrowIfNull(keyset);
-
-        writer
-            .Append("DROP TABLE IF EXISTS ")
-            .AppendRelation(keyset.Table)
-            .AppendLine(";")
-            .Append("CREATE TEMP TABLE ")
-            .AppendRelation(keyset.Table)
-            .Append(" (")
-            .AppendQuoted(keyset.DocumentIdColumnName.Value)
-            .Append(" bigint PRIMARY KEY, ")
-            .AppendQuoted(HydrationSqlConventions.SelectedPageOrdinalColumnName)
-            .Append(" int NULL");
-
-        if (includeAnchorColumn)
-        {
-            writer
-                .Append(", ")
-                .AppendQuoted(HydrationSqlConventions.SelectedAnchorColumnName)
-                .Append(" bigint NULL");
-        }
-
-        writer.AppendLine(") ON COMMIT DROP;");
+        throw new NotSupportedException(CreateKeysetTempTableNotSupportedMessage);
     }
 
     /// <summary>
-    /// Emits nothing: PostgreSQL returns inserted keyset ids from a trailing <c>RETURNING</c> clause.
+    /// Not supported: PostgreSQL returns the selected page keys from the selecting statement.
     /// </summary>
     /// <param name="writer">The SQL writer to append to.</param>
-    /// <param name="keyset">The keyset table contract specifying table and column names.</param>
+    /// <param name="keyset">The keyset contract.</param>
+    /// <param name="includeAnchorColumn">Whether the keyset carries the continuation anchor.</param>
+    /// <exception cref="NotSupportedException">Always.</exception>
     public void AppendKeysetSelectedIdOutputClause(
         SqlWriter writer,
         KeysetTableContract keyset,
         bool includeAnchorColumn = false
     )
     {
-        ArgumentNullException.ThrowIfNull(writer);
-        ArgumentNullException.ThrowIfNull(keyset);
+        throw new NotSupportedException(SelectedIdClauseNotSupportedMessage);
     }
 
     /// <summary>
-    /// Appends a PostgreSQL <c>RETURNING</c> clause naming the keyset document-id column.
+    /// Not supported: PostgreSQL returns the selected page keys from the selecting statement.
     /// </summary>
     /// <param name="writer">The SQL writer to append to.</param>
-    /// <param name="keyset">The keyset table contract specifying table and column names.</param>
+    /// <param name="keyset">The keyset contract.</param>
+    /// <param name="includeAnchorColumn">Whether the keyset carries the continuation anchor.</param>
+    /// <exception cref="NotSupportedException">Always.</exception>
     public void AppendKeysetSelectedIdReturningClause(
         SqlWriter writer,
         KeysetTableContract keyset,
         bool includeAnchorColumn = false
     )
     {
-        ArgumentNullException.ThrowIfNull(writer);
-        ArgumentNullException.ThrowIfNull(keyset);
-
-        writer.Append(" RETURNING ").AppendQuoted(keyset.DocumentIdColumnName.Value);
-
-        if (includeAnchorColumn)
-        {
-            writer.Append(", ").AppendQuoted(HydrationSqlConventions.SelectedAnchorColumnName);
-        }
+        throw new NotSupportedException(SelectedIdClauseNotSupportedMessage);
     }
 
     /// <inheritdoc />

@@ -994,7 +994,7 @@ public class Given_ReadPlanCompiler : WritePlanCompilerTestBase
                     (
                         SELECT DISTINCT t0."School_DocumentId" AS "DocumentId"
                         FROM "edfi"."StudentProjection" t0
-                        INNER JOIN "page" k ON t0."DocumentId" = k."DocumentId"
+                        INNER JOIN (SELECT u."DocumentId", CASE WHEN CAST(@page_document_ids AS bigint[]) IS NULL THEN NULL ELSE CAST(u."Ordinal" - 1 AS int) END AS "Ordinal" FROM unnest(COALESCE(CAST(@page_document_ids AS bigint[]), CAST(string_to_array(current_setting('dms.page_keyset', true), ',') AS bigint[]))) WITH ORDINALITY AS u("DocumentId", "Ordinal")) k ON t0."DocumentId" = k."DocumentId"
                         WHERE t0."School_DocumentId" IS NOT NULL
                     ) p
                 INNER JOIN "dms"."Document" doc ON doc."DocumentId" = p."DocumentId"
@@ -1123,7 +1123,7 @@ public class Given_ReadPlanCompiler : WritePlanCompilerTestBase
                     (
                         SELECT DISTINCT v0."DocumentId"
                         FROM "edfi"."StudentReferenceProjection" t0
-                        INNER JOIN "page" k ON t0."DocumentId" = k."DocumentId"
+                        INNER JOIN (SELECT u."DocumentId", CASE WHEN CAST(@page_document_ids AS bigint[]) IS NULL THEN NULL ELSE CAST(u."Ordinal" - 1 AS int) END AS "Ordinal" FROM unnest(COALESCE(CAST(@page_document_ids AS bigint[]), CAST(string_to_array(current_setting('dms.page_keyset', true), ',') AS bigint[]))) WITH ORDINALITY AS u("DocumentId", "Ordinal")) k ON t0."DocumentId" = k."DocumentId"
                         CROSS JOIN LATERAL (VALUES (t0."School_DocumentId"), (t0."Calendar_DocumentId")) AS v0("DocumentId")
                         WHERE v0."DocumentId" IS NOT NULL
                     ) p
@@ -1646,7 +1646,7 @@ public class Given_ReadPlanCompiler : WritePlanCompilerTestBase
                 (
                     SELECT DISTINCT t0."AcademicSubjectDescriptorId" AS "DescriptorId"
                     FROM "edfi"."StudentProjection" t0
-                    INNER JOIN "page" k ON t0."DocumentId" = k."DocumentId"
+                    INNER JOIN (SELECT u."DocumentId", CASE WHEN CAST(@page_document_ids AS bigint[]) IS NULL THEN NULL ELSE CAST(u."Ordinal" - 1 AS int) END AS "Ordinal" FROM unnest(COALESCE(CAST(@page_document_ids AS bigint[]), CAST(string_to_array(current_setting('dms.page_keyset', true), ',') AS bigint[]))) WITH ORDINALITY AS u("DocumentId", "Ordinal")) k ON t0."DocumentId" = k."DocumentId"
                     WHERE t0."AcademicSubjectDescriptorId" IS NOT NULL
                 ) p
             INNER JOIN "dms"."Descriptor" d ON d."DescriptorId" = p."DescriptorId"
@@ -1756,7 +1756,7 @@ public class Given_ReadPlanCompiler : WritePlanCompilerTestBase
                 (
                     SELECT DISTINCT t0."SchoolYearTypeDescriptorIdCanonical" AS "DescriptorId"
                     FROM "edfi"."Student" t0
-                    INNER JOIN "page" k ON t0."DocumentId" = k."DocumentId"
+                    INNER JOIN (SELECT u."DocumentId", CASE WHEN CAST(@page_document_ids AS bigint[]) IS NULL THEN NULL ELSE CAST(u."Ordinal" - 1 AS int) END AS "Ordinal" FROM unnest(COALESCE(CAST(@page_document_ids AS bigint[]), CAST(string_to_array(current_setting('dms.page_keyset', true), ',') AS bigint[]))) WITH ORDINALITY AS u("DocumentId", "Ordinal")) k ON t0."DocumentId" = k."DocumentId"
                     WHERE t0."SchoolYearTypeDescriptorIdCanonical" IS NOT NULL
                 ) p
             INNER JOIN "dms"."Descriptor" d ON d."DescriptorId" = p."DescriptorId"
@@ -1831,7 +1831,7 @@ public class Given_ReadPlanCompiler : WritePlanCompilerTestBase
                 (
                     SELECT DISTINCT t0."SchoolYearTypeDescriptorIdCanonical" AS "DescriptorId"
                     FROM "edfi"."Student" t0
-                    INNER JOIN "page" k ON t0."DocumentId" = k."DocumentId"
+                    INNER JOIN (SELECT u."DocumentId", CASE WHEN CAST(@page_document_ids AS bigint[]) IS NULL THEN NULL ELSE CAST(u."Ordinal" - 1 AS int) END AS "Ordinal" FROM unnest(COALESCE(CAST(@page_document_ids AS bigint[]), CAST(string_to_array(current_setting('dms.page_keyset', true), ',') AS bigint[]))) WITH ORDINALITY AS u("DocumentId", "Ordinal")) k ON t0."DocumentId" = k."DocumentId"
                     WHERE t0."SchoolYearTypeDescriptorIdCanonical" IS NOT NULL
                 ) p
             INNER JOIN "dms"."Descriptor" d ON d."DescriptorId" = p."DescriptorId"
@@ -1868,12 +1868,12 @@ public class Given_ReadPlanCompiler : WritePlanCompilerTestBase
                     (
                         SELECT t0."SchoolYearTypeDescriptorIdCanonical" AS "DescriptorId"
                         FROM "edfi"."Student" t0
-                        INNER JOIN "page" k ON t0."DocumentId" = k."DocumentId"
+                        INNER JOIN (SELECT u."DocumentId", CASE WHEN CAST(@page_document_ids AS bigint[]) IS NULL THEN NULL ELSE CAST(u."Ordinal" - 1 AS int) END AS "Ordinal" FROM unnest(COALESCE(CAST(@page_document_ids AS bigint[]), CAST(string_to_array(current_setting('dms.page_keyset', true), ',') AS bigint[]))) WITH ORDINALITY AS u("DocumentId", "Ordinal")) k ON t0."DocumentId" = k."DocumentId"
                         WHERE t0."SchoolYearTypeDescriptorIdCanonical" IS NOT NULL
                         UNION
                         SELECT t1."ProgramTypeDescriptorId" AS "DescriptorId"
                         FROM "edfi"."Student" t1
-                        INNER JOIN "page" k ON t1."DocumentId" = k."DocumentId"
+                        INNER JOIN (SELECT u."DocumentId", CASE WHEN CAST(@page_document_ids AS bigint[]) IS NULL THEN NULL ELSE CAST(u."Ordinal" - 1 AS int) END AS "Ordinal" FROM unnest(COALESCE(CAST(@page_document_ids AS bigint[]), CAST(string_to_array(current_setting('dms.page_keyset', true), ',') AS bigint[]))) WITH ORDINALITY AS u("DocumentId", "Ordinal")) k ON t1."DocumentId" = k."DocumentId"
                         WHERE t1."ProgramTypeDescriptorId" IS NOT NULL
                     ) p
                 INNER JOIN "dms"."Descriptor" d ON d."DescriptorId" = p."DescriptorId"
@@ -2459,7 +2459,7 @@ public class Given_ReadPlanCompiler : WritePlanCompilerTestBase
                 r."LocalEducationAgencyId",
                 r."SchoolYearAlias"
             FROM "edfi"."Student" r
-            INNER JOIN "page" k ON r."DocumentId" = k."DocumentId"
+            INNER JOIN (SELECT u."DocumentId", CASE WHEN CAST(@page_document_ids AS bigint[]) IS NULL THEN NULL ELSE CAST(u."Ordinal" - 1 AS int) END AS "Ordinal" FROM unnest(COALESCE(CAST(@page_document_ids AS bigint[]), CAST(string_to_array(current_setting('dms.page_keyset', true), ',') AS bigint[]))) WITH ORDINALITY AS u("DocumentId", "Ordinal")) k ON r."DocumentId" = k."DocumentId"
             ORDER BY
                 r."DocumentId" ASC
             ;
@@ -2523,7 +2523,7 @@ public class Given_ReadPlanCompiler : WritePlanCompilerTestBase
                 r."DocumentId",
                 r."StudentUniqueId"
             FROM "edfi"."Student" r
-            INNER JOIN "page" k ON r."DocumentId" = k."DocumentId"
+            INNER JOIN (SELECT u."DocumentId", CASE WHEN CAST(@page_document_ids AS bigint[]) IS NULL THEN NULL ELSE CAST(u."Ordinal" - 1 AS int) END AS "Ordinal" FROM unnest(COALESCE(CAST(@page_document_ids AS bigint[]), CAST(string_to_array(current_setting('dms.page_keyset', true), ',') AS bigint[]))) WITH ORDINALITY AS u("DocumentId", "Ordinal")) k ON r."DocumentId" = k."DocumentId"
             ORDER BY
                 r."DocumentId" ASC
             ;
@@ -2540,7 +2540,7 @@ public class Given_ReadPlanCompiler : WritePlanCompilerTestBase
                 t."Ordinal",
                 t."City"
             FROM "edfi"."StudentAddress" t
-            INNER JOIN "page" k ON t."Student_DocumentId" = k."DocumentId"
+            INNER JOIN (SELECT u."DocumentId", CASE WHEN CAST(@page_document_ids AS bigint[]) IS NULL THEN NULL ELSE CAST(u."Ordinal" - 1 AS int) END AS "Ordinal" FROM unnest(COALESCE(CAST(@page_document_ids AS bigint[]), CAST(string_to_array(current_setting('dms.page_keyset', true), ',') AS bigint[]))) WITH ORDINALITY AS u("DocumentId", "Ordinal")) k ON t."Student_DocumentId" = k."DocumentId"
             ORDER BY
                 t."Student_DocumentId" ASC,
                 t."Ordinal" ASC
@@ -2559,7 +2559,7 @@ public class Given_ReadPlanCompiler : WritePlanCompilerTestBase
                 t."Ordinal",
                 t."BeginDate"
             FROM "edfi"."StudentAddressPeriod" t
-            INNER JOIN "page" k ON t."Student_DocumentId" = k."DocumentId"
+            INNER JOIN (SELECT u."DocumentId", CASE WHEN CAST(@page_document_ids AS bigint[]) IS NULL THEN NULL ELSE CAST(u."Ordinal" - 1 AS int) END AS "Ordinal" FROM unnest(COALESCE(CAST(@page_document_ids AS bigint[]), CAST(string_to_array(current_setting('dms.page_keyset', true), ',') AS bigint[]))) WITH ORDINALITY AS u("DocumentId", "Ordinal")) k ON t."Student_DocumentId" = k."DocumentId"
             ORDER BY
                 t."Student_DocumentId" ASC,
                 t."AddressOrdinal" ASC,
@@ -2577,7 +2577,7 @@ public class Given_ReadPlanCompiler : WritePlanCompilerTestBase
                 t."DocumentId",
                 t."FavoriteColor"
             FROM "sample"."StudentExtension" t
-            INNER JOIN "page" k ON t."DocumentId" = k."DocumentId"
+            INNER JOIN (SELECT u."DocumentId", CASE WHEN CAST(@page_document_ids AS bigint[]) IS NULL THEN NULL ELSE CAST(u."Ordinal" - 1 AS int) END AS "Ordinal" FROM unnest(COALESCE(CAST(@page_document_ids AS bigint[]), CAST(string_to_array(current_setting('dms.page_keyset', true), ',') AS bigint[]))) WITH ORDINALITY AS u("DocumentId", "Ordinal")) k ON t."DocumentId" = k."DocumentId"
             ORDER BY
                 t."DocumentId" ASC
             ;

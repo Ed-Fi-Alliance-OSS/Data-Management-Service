@@ -7,6 +7,7 @@ using System.Collections.Concurrent;
 using System.Data;
 using System.Data.Common;
 using System.Runtime.CompilerServices;
+using System.Text.RegularExpressions;
 using EdFi.DataManagementService.Backend.Ddl;
 using EdFi.DataManagementService.Backend.External;
 using EdFi.DataManagementService.Backend.External.Plans;
@@ -40,6 +41,11 @@ namespace EdFi.DataManagementService.Backend.Plans;
 /// When the dialect supports single-document hydration and that fast path is enabled for
 /// <see cref="PageKeysetSpec.Single"/>, the batch skips keyset materialization and starts with
 /// document metadata, followed by the same table, descriptor, and document-reference result-set sequence.
+/// <para>
+/// SQL Server materializes the keyset into a temp table. PostgreSQL creates no table: a query keyset's
+/// selecting statement stores the selected ids in the transaction-local carrier setting, and every keyset
+/// reader joins a relation over the bound <c>bigint[]</c> or, when that array is <c>NULL</c>, the carrier.
+/// </para>
 /// </remarks>
 public static class HydrationBatchBuilder
 {
@@ -159,13 +165,21 @@ public static class HydrationBatchBuilder
         var planDialect = PlanSqlDialectFactory.Create(dialect);
         var writer = new SqlWriter(sqlDialect);
 
-        planDialect.AppendCreateKeysetTempTable(writer, plan.KeysetTable, CarriesSelectedAnchor(keyset));
-        writer.AppendLine();
-
         // The selected keys are returned even though this batch's candidates come from the metadata
         // rows: the page's continuation boundary describes what selection chose, and a row deleted
-        // between materialization and the metadata select below would otherwise lower or erase it.
-        AppendKeysetMaterialization(writer, planDialect, plan.KeysetTable, keyset);
+        // between selection and the metadata select below would otherwise lower or erase it.
+        if (planDialect.Dialect is SqlDialect.Pgsql)
+        {
+            AppendPgsqlQueryKeysetSelection(writer, plan.KeysetTable, keyset);
+        }
+        else
+        {
+            planDialect.AppendCreateKeysetTempTable(writer, plan.KeysetTable, CarriesSelectedAnchor(keyset));
+            writer.AppendLine();
+
+            AppendKeysetMaterialization(writer, planDialect, plan.KeysetTable, keyset);
+        }
+
         writer.AppendLine();
 
         if (keyset.Plan.TotalCountSql is not null)
@@ -185,10 +199,11 @@ public static class HydrationBatchBuilder
     /// co-batching this batch substitute that token with their captured-target expression.
     /// </summary>
     /// <remarks>
-    /// <paramref name="keysetRowGuardPredicateSql"/> is consumed only by the keyset batch, where it
-    /// stops an absent id from inserting NULL into the keyset table instead of materializing no row.
-    /// The fast path discards it, because it is pure selects: an absent id compares as <c>= NULL</c>
-    /// and yields zero rows on its own.
+    /// <paramref name="keysetRowGuardPredicateSql"/> is consumed only by the keyset batch. On SQL Server
+    /// it stops an absent id from inserting NULL into the keyset table instead of materializing no row;
+    /// on PostgreSQL it guards the single-document keyset relation, so a false guard reads no row. The
+    /// fast path discards it, because it is pure selects: an absent id compares as <c>= NULL</c> and
+    /// yields zero rows on its own.
     /// </remarks>
     /// <param name="plan">The compiled resource read plan.</param>
     /// <param name="dialect">The SQL dialect.</param>
@@ -248,10 +263,10 @@ public static class HydrationBatchBuilder
     )
     {
         var cacheKey = SingleDocumentBatchCacheKey.From(planDialect, executionOptions, includeVersionFences);
-        var cacheForPlan = _singleDocumentBatchCache.GetValue(plan, static _ => new ConcurrentDictionary<
-            SingleDocumentBatchCacheKey,
-            Lazy<string>
-        >());
+        var cacheForPlan = _singleDocumentBatchCache.GetValue(
+            plan,
+            static _ => new ConcurrentDictionary<SingleDocumentBatchCacheKey, Lazy<string>>()
+        );
         var cachedBatch = cacheForPlan.GetOrAdd(
             cacheKey,
             static (key, state) =>
@@ -289,6 +304,19 @@ public static class HydrationBatchBuilder
         bool includeVersionFences = false
     )
     {
+        if (planDialect.Dialect is SqlDialect.Pgsql)
+        {
+            return BuildPgsqlKeysetBatch(
+                plan,
+                keyset,
+                planDialect,
+                writer,
+                executionOptions,
+                singleRowGuardPredicateSql,
+                includeVersionFences
+            );
+        }
+
         // 1. Create keyset temp table
         planDialect.AppendCreateKeysetTempTable(writer, plan.KeysetTable, CarriesSelectedAnchor(keyset));
         writer.AppendLine();
@@ -358,6 +386,379 @@ public static class HydrationBatchBuilder
         }
 
         return writer.ToString();
+    }
+
+    /// <summary>
+    /// Builds the PostgreSQL keyset batch, which creates no table. A query keyset's selecting statement
+    /// stores the selected ids in the transaction-local carrier, ahead of every keyset reader; a selected
+    /// page is read from its bound array; and a single document reads the single-document relation, which
+    /// replaces every compiled occurrence of the page keyset relation.
+    /// </summary>
+    private static string BuildPgsqlKeysetBatch(
+        ResourceReadPlan plan,
+        PageKeysetSpec keyset,
+        IPlanSqlDialect planDialect,
+        SqlWriter writer,
+        HydrationExecutionOptions executionOptions,
+        string? singleRowGuardPredicateSql,
+        bool includeVersionFences
+    )
+    {
+        var pageKeyset = RequirePgsqlPageKeyset(plan.KeysetTable);
+        var readerKeyset = plan.KeysetTable;
+        PgsqlSingleDocumentRelationSubstitution? singleDocumentSubstitution = null;
+
+        switch (keyset)
+        {
+            case PageKeysetSpec.Query query:
+                // 1. Select the page and set the carrier; the statement returns the selected keys.
+                AppendPgsqlQueryKeysetSelection(writer, plan.KeysetTable, query);
+                writer.AppendLine();
+
+                // 2. Optional total count
+                if (query.Plan.TotalCountSql is not null)
+                {
+                    writer.AppendLine(PlanSqlStatementText.AsTerminatedStatement(query.Plan.TotalCountSql));
+                    writer.AppendLine();
+                }
+                break;
+
+            // The readers read the bound array, so nothing is materialized.
+            case PageKeysetSpec.SelectedPage:
+                break;
+
+            case PageKeysetSpec.Single:
+                readerKeyset = plan.KeysetTable with
+                {
+                    Table = new SqlRelationRef.PgsqlSingleDocumentKeyset(
+                        HydrationSqlConventions.SingleDocumentIdParameterName,
+                        singleRowGuardPredicateSql
+                    ),
+                };
+                singleDocumentSubstitution = new PgsqlSingleDocumentRelationSubstitution(
+                    RenderRelation(writer.Dialect, plan.KeysetTable.Table),
+                    RenderRelation(writer.Dialect, readerKeyset.Table)
+                );
+                break;
+
+            default:
+                throw new ArgumentOutOfRangeException(
+                    nameof(keyset),
+                    keyset,
+                    "Unexpected PageKeysetSpec variant."
+                );
+        }
+
+        if (includeVersionFences)
+        {
+            AppendDocumentVersions(writer, readerKeyset, singleDocument: false);
+        }
+
+        // 3. Document metadata select
+        planDialect.AppendDocumentMetadataSelect(writer, readerKeyset, plan.Model.Root.Table);
+        writer.AppendLine();
+
+        // 4. Table hydration selects in dependency order
+        for (
+            var tablePlanIndex = 0;
+            tablePlanIndex < plan.TablePlansInDependencyOrder.Length;
+            tablePlanIndex++
+        )
+        {
+            var tablePlan = plan.TablePlansInDependencyOrder[tablePlanIndex];
+            writer.AppendLine(
+                singleDocumentSubstitution is null
+                    ? tablePlan.SelectByKeysetSql
+                    : singleDocumentSubstitution.Apply(
+                        tablePlan.SelectByKeysetSql,
+                        expectedOccurrences: 1,
+                        $"table read plan at index '{tablePlanIndex}' for table '{tablePlan.TableModel.Table}'"
+                    )
+            );
+            writer.AppendLine();
+        }
+
+        // 5. Descriptor projection selects in deterministic plan order
+        if (executionOptions.IncludeDescriptorProjection)
+        {
+            for (
+                var descriptorPlanIndex = 0;
+                descriptorPlanIndex < plan.DescriptorProjectionPlansInOrder.Length;
+                descriptorPlanIndex++
+            )
+            {
+                var descriptorPlan = plan.DescriptorProjectionPlansInOrder[descriptorPlanIndex];
+                var planDescription = $"descriptor projection plan at index '{descriptorPlanIndex}'";
+                var selectSql = singleDocumentSubstitution is null
+                    ? descriptorPlan.SelectByKeysetSql
+                    : singleDocumentSubstitution.Apply(
+                        descriptorPlan.SelectByKeysetSql,
+                        CountPgsqlDescriptorProjectionBranches(plan.Model, planDescription, descriptorPlan),
+                        planDescription
+                    );
+                writer.AppendLine(PlanSqlStatementText.AsTerminatedStatement(selectSql));
+                writer.AppendLine();
+            }
+        }
+
+        // 6. Document-reference auxiliary lookup (gated by plan property AND the caller-supplied
+        //    execution option — write-path callers that discard the lookup result opt out).
+        if (
+            executionOptions.IncludeDocumentReferenceLookup
+            && plan.DocumentReferenceLookup is { } documentReferenceLookup
+        )
+        {
+            // The lookup groups its branches by source table on every dialect.
+            var selectSql = singleDocumentSubstitution is null
+                ? documentReferenceLookup.SelectByKeysetSql
+                : singleDocumentSubstitution.Apply(
+                    documentReferenceLookup.SelectByKeysetSql,
+                    documentReferenceLookup
+                        .SourcesInOrder.Select(static source => source.Table)
+                        .Distinct()
+                        .Count(),
+                    "document-reference lookup plan"
+                );
+            writer.AppendLine(PlanSqlStatementText.AsTerminatedStatement(selectSql));
+            writer.AppendLine();
+        }
+
+        if (includeVersionFences)
+        {
+            AppendDocumentVersions(writer, readerKeyset, singleDocument: false);
+        }
+
+        var batch = writer.ToString();
+
+        if (singleDocumentSubstitution is not null && ReadsPgsqlKeysetArray(batch, pageKeyset))
+        {
+            throw new InvalidOperationException(
+                "PostgreSQL single-document hydration still reads the page keyset array parameter "
+                    + $"'@{pageKeyset.DocumentIdsParameterName}' after the single-document relation replaced "
+                    + "every compiled page keyset relation."
+            );
+        }
+
+        return batch;
+    }
+
+    /// <summary>
+    /// The number of keyset joins the compiler emitted for a PostgreSQL descriptor projection: one branch
+    /// per distinct source table and storage column. PostgreSQL keeps one branch per deduplicated source
+    /// column rather than one per source table, and a unified-alias FK column shares its canonical
+    /// column's branch.
+    /// </summary>
+    private static int CountPgsqlDescriptorProjectionBranches(
+        RelationalResourceModel model,
+        string planDescription,
+        DescriptorProjectionPlan descriptorPlan
+    )
+    {
+        HashSet<(DbTableName Table, DbColumnName StorageColumn)> branches = [];
+
+        foreach (var source in descriptorPlan.SourcesInOrder)
+        {
+            var tableModel =
+                model.TablesInDependencyOrder.FirstOrDefault(table => table.Table == source.Table)
+                ?? throw new InvalidOperationException(
+                    $"PostgreSQL single-document hydration could not find {planDescription} source table "
+                        + $"'{source.Table}' in the resource model."
+                );
+
+            if (
+                source.DescriptorIdColumnOrdinal < 0
+                || source.DescriptorIdColumnOrdinal >= tableModel.Columns.Count
+            )
+            {
+                throw new InvalidOperationException(
+                    $"PostgreSQL single-document hydration found {planDescription} source column ordinal "
+                        + $"'{source.DescriptorIdColumnOrdinal}' outside table '{source.Table}'."
+                );
+            }
+
+            var column = tableModel.Columns[source.DescriptorIdColumnOrdinal];
+            branches.Add(
+                (
+                    source.Table,
+                    column.Storage is ColumnStorage.UnifiedAlias unifiedAlias
+                        ? unifiedAlias.CanonicalColumn
+                        : column.ColumnName
+                )
+            );
+        }
+
+        return branches.Count;
+    }
+
+    /// <summary>
+    /// Whether <paramref name="sql"/> reads the page keyset array parameter, matched as a whole token.
+    /// </summary>
+    private static bool ReadsPgsqlKeysetArray(string sql, SqlRelationRef.PgsqlPageKeyset pageKeyset) =>
+        Regex.IsMatch(
+            sql,
+            $"@{Regex.Escape(pageKeyset.DocumentIdsParameterName)}(?![A-Za-z0-9_])",
+            RegexOptions.CultureInvariant
+        );
+
+    private static SqlRelationRef.PgsqlPageKeyset RequirePgsqlPageKeyset(KeysetTableContract keyset)
+    {
+        if (keyset.Table is not SqlRelationRef.PgsqlPageKeyset pageKeyset)
+        {
+            throw new InvalidOperationException(
+                "PostgreSQL hydration requires the plan's keyset relation to be a "
+                    + $"'{nameof(SqlRelationRef.PgsqlPageKeyset)}', not '{keyset.Table.GetType().Name}'."
+            );
+        }
+
+        if (
+            !string.Equals(
+                pageKeyset.DocumentIdsParameterName,
+                KeysetTableConventions.PgsqlDocumentIdsParameterName,
+                StringComparison.Ordinal
+            )
+        )
+        {
+            throw new InvalidOperationException(
+                "PostgreSQL hydration binds the page keyset array as "
+                    + $"'@{KeysetTableConventions.PgsqlDocumentIdsParameterName}', but the plan's keyset relation "
+                    + $"reads '@{pageKeyset.DocumentIdsParameterName}'."
+            );
+        }
+
+        return pageKeyset;
+    }
+
+    private static string RenderRelation(ISqlDialect sqlDialect, SqlRelationRef relation) =>
+        new SqlWriter(sqlDialect).AppendRelation(relation).ToString();
+
+    /// <summary>
+    /// Replaces the compiled page keyset relation text with the single-document relation text in one
+    /// compiled reader, requiring exactly the number of joins the plan says the reader has. The page
+    /// keyset text is rendered by the same relation renderer the compiler used, so it is byte-equal to
+    /// every compiled occurrence.
+    /// </summary>
+    private sealed record PgsqlSingleDocumentRelationSubstitution(
+        string PageKeysetRelationSql,
+        string SingleDocumentRelationSql
+    )
+    {
+        public string Apply(string compiledSql, int expectedOccurrences, string statementDescription)
+        {
+            var occurrences = CountOrdinalOccurrences(compiledSql, PageKeysetRelationSql);
+
+            if (occurrences != expectedOccurrences)
+            {
+                throw new InvalidOperationException(
+                    $"PostgreSQL single-document hydration expected {statementDescription} to join the page "
+                        + $"keyset relation {expectedOccurrences} time(s), but found {occurrences}."
+                );
+            }
+
+            return compiledSql.Replace(
+                PageKeysetRelationSql,
+                SingleDocumentRelationSql,
+                StringComparison.Ordinal
+            );
+        }
+
+        private static int CountOrdinalOccurrences(string text, string value)
+        {
+            var count = 0;
+
+            for (
+                var index = text.IndexOf(value, StringComparison.Ordinal);
+                index >= 0;
+                index = text.IndexOf(value, index + value.Length, StringComparison.Ordinal)
+            )
+            {
+                count++;
+            }
+
+            return count;
+        }
+    }
+
+    /// <summary>
+    /// Appends the PostgreSQL query keyset's selecting statement: it runs page selection once, stores
+    /// the selected ids in the transaction-local carrier, and returns the selected keys (and anchors) as
+    /// the batch's first result set. A zero-size page runs the same statement over an empty selection,
+    /// so the carrier is cleared rather than left holding an earlier page's ids.
+    /// </summary>
+    /// <remarks>
+    /// The aggregate has exactly one input row, so <c>set_config</c> runs once, before any later
+    /// statement reads the carrier. The selected keys are read from the aggregate's own value rather than
+    /// from the carrier, and the anchors are aggregated in the same <c>DocumentId</c> order, so the two
+    /// arrays line up.
+    /// </remarks>
+    private static void AppendPgsqlQueryKeysetSelection(
+        SqlWriter writer,
+        KeysetTableContract keyset,
+        PageKeysetSpec.Query query
+    )
+    {
+        var pageKeyset = RequirePgsqlPageKeyset(keyset);
+        PlanSqlWriterExtensions.ValidateCarrierSettingName(pageKeyset.CarrierSettingName, nameof(keyset));
+
+        var carriesAnchor = CarriesSelectedAnchor(query);
+        var id = writer.Dialect.QuoteIdentifier(keyset.DocumentIdColumnName.Value);
+        var anchor = writer.Dialect.QuoteIdentifier(HydrationSqlConventions.SelectedAnchorColumnName);
+
+        writer.AppendLine("WITH page_ids AS (");
+
+        if (HasZeroPageSelectionSize(query))
+        {
+            // Same columns as any other page, so the selected-key result set has the shape the reader
+            // expects, and the statement still runs to clear the carrier.
+            writer.Append($"SELECT CAST(NULL AS bigint) AS {id}");
+
+            if (carriesAnchor)
+            {
+                writer.Append($", CAST(NULL AS bigint) AS {anchor}");
+            }
+
+            writer.AppendLine(" WHERE 1 = 0");
+        }
+        else
+        {
+            writer.AppendLine(PlanSqlStatementText.AsEmbeddableBody(query.Plan.PageDocumentIdSql));
+        }
+
+        writer.AppendLine(")").Append($"SELECT u.{id}");
+
+        if (carriesAnchor)
+        {
+            writer.Append($", u.{anchor}");
+        }
+
+        writer
+            .AppendLine()
+            .Append(
+                $"FROM (SELECT set_config('{pageKeyset.CarrierSettingName}', "
+                    + $"COALESCE(string_agg(CAST(p.{id} AS text), ',' ORDER BY p.{id}), ''), true) AS keyset"
+            );
+
+        if (carriesAnchor)
+        {
+            writer.Append($", array_agg(p.{anchor} ORDER BY p.{id}) AS anchors");
+        }
+
+        writer
+            .AppendLine(" FROM page_ids p) c")
+            .Append("CROSS JOIN LATERAL unnest(CAST(string_to_array(c.keyset, ',') AS bigint[])");
+
+        if (carriesAnchor)
+        {
+            writer.Append(", c.anchors");
+        }
+
+        writer.Append($") AS u({id}");
+
+        if (carriesAnchor)
+        {
+            writer.Append($", {anchor}");
+        }
+
+        writer.AppendLine(");");
     }
 
     private static string BuildSingleDocumentBatch(
@@ -524,6 +925,13 @@ public static class HydrationBatchBuilder
 
             case PageKeysetSpec.Query query:
                 AddQueryParameters(command, query);
+
+                if (command is not SqlCommand)
+                {
+                    // The keyset readers read the carrier through a NULL array.
+                    AddPgsqlKeysetParameter(command, query);
+                }
+
                 break;
 
             default:
@@ -556,7 +964,7 @@ public static class HydrationBatchBuilder
         spec is PageKeysetSpec.Query { OrderingMode: PageOrderingMode.ContentVersion };
 
     /// <summary>
-    /// Materializes the page keyset. A query keyset also returns the keys it inserted as a result set,
+    /// Materializes the SQL Server page keyset. A query keyset also returns the keys it inserted as a result set,
     /// which is what carries the page's continuation boundary out of hydration; the other keysets are
     /// handed the ids to materialize, so they perform no page selection and have no boundary to report.
     /// </summary>
@@ -606,8 +1014,8 @@ public static class HydrationBatchBuilder
                 AppendEmptyKeysetMaterialization(writer, keyset, quotedDocIdCol, selectedIdDialect: null);
                 break;
 
-            case PageKeysetSpec.SelectedPage selectedPage:
-                AppendSelectedPageKeysetMaterialization(writer, keyset, selectedPage, quotedDocIdCol);
+            case PageKeysetSpec.SelectedPage:
+                AppendMssqlSelectedPageKeysetMaterialization(writer, keyset, quotedDocIdCol);
                 break;
 
             case PageKeysetSpec.Query query when HasZeroPageSelectionSize(query):
@@ -713,41 +1121,6 @@ public static class HydrationBatchBuilder
         writer.AppendLine(";");
     }
 
-    private static void AppendSelectedPageKeysetMaterialization(
-        SqlWriter writer,
-        KeysetTableContract keyset,
-        PageKeysetSpec.SelectedPage selectedPage,
-        string quotedDocIdCol
-    )
-    {
-        if (writer.Dialect.Rules.Dialect is SqlDialect.Mssql)
-        {
-            AppendMssqlSelectedPageKeysetMaterialization(writer, keyset, quotedDocIdCol);
-            return;
-        }
-
-        writer
-            .Append("INSERT INTO ")
-            .AppendRelation(keyset.Table)
-            .Append(" (")
-            .Append(quotedDocIdCol)
-            .Append(", ")
-            .AppendQuoted(HydrationSqlConventions.SelectedPageOrdinalColumnName)
-            .AppendLine(")")
-            .AppendLine("VALUES");
-
-        for (var index = 0; index < selectedPage.DocumentIds.Count; index++)
-        {
-            writer
-                .Append("    (")
-                .AppendParameter(SelectedPageDocumentIdParameterName(index))
-                .Append(", ")
-                .AppendParameter(SelectedPageOrdinalParameterName(index))
-                .Append(")");
-            writer.AppendLine(index + 1 < selectedPage.DocumentIds.Count ? "," : ";");
-        }
-    }
-
     private static void AppendMssqlSelectedPageKeysetMaterialization(
         SqlWriter writer,
         KeysetTableContract keyset,
@@ -833,26 +1206,39 @@ public static class HydrationBatchBuilder
 
     private static void AddSelectedPageParameters(DbCommand command, PageKeysetSpec.SelectedPage selectedPage)
     {
-        if (selectedPage.DocumentIds.Count == 0)
-        {
-            return;
-        }
-
         if (command is SqlCommand)
         {
-            AddMssqlSelectedPageJsonParameter(command, selectedPage.DocumentIds);
+            if (selectedPage.DocumentIds.Count > 0)
+            {
+                AddMssqlSelectedPageJsonParameter(command, selectedPage.DocumentIds);
+            }
+
             return;
         }
 
-        for (var index = 0; index < selectedPage.DocumentIds.Count; index++)
-        {
-            AddScalarParameter(
-                command,
-                SelectedPageDocumentIdParameterName(index),
-                selectedPage.DocumentIds[index]
-            );
-            AddScalarParameter(command, SelectedPageOrdinalParameterName(index), index);
-        }
+        // Bound even when empty: the readers read an empty array as an empty page.
+        AddPgsqlKeysetParameter(command, selectedPage);
+    }
+
+    /// <summary>
+    /// Creates the PostgreSQL page keyset array binding for a keyset batch: the typed <c>bigint[]</c>
+    /// parameter every PostgreSQL keyset reader reads. A query keyset binds it <c>NULL</c>, so the readers
+    /// read the carrier its selecting statement set; a selected page binds its ids in caller order, an
+    /// empty page as an empty array. A single-document keyset binds no array.
+    /// </summary>
+    /// <param name="keyset">The page keyset specification.</param>
+    /// <returns>The parameter name, value, and the configuration that types it.</returns>
+    public static PgsqlKeysetParameterBinding CreatePgsqlKeysetBinding(PageKeysetSpec keyset) =>
+        PgsqlKeysetParameterBinder.Create(keyset);
+
+    private static void AddPgsqlKeysetParameter(DbCommand command, PageKeysetSpec keyset)
+    {
+        var binding = CreatePgsqlKeysetBinding(keyset);
+        var parameter = command.CreateParameter();
+        parameter.ParameterName = binding.ParameterName;
+        parameter.Value = binding.Value;
+        binding.ConfigureParameter(parameter);
+        command.Parameters.Add(parameter);
     }
 
     private static void AddMssqlSelectedPageJsonParameter(DbCommand command, IReadOnlyList<long> documentIds)
@@ -873,10 +1259,6 @@ public static class HydrationBatchBuilder
 
         command.Parameters.Add(sqlParameter);
     }
-
-    private static string SelectedPageDocumentIdParameterName(int index) => $"selectedDocumentId_{index}";
-
-    private static string SelectedPageOrdinalParameterName(int index) => $"selectedOrdinal_{index}";
 
     private static void AddScalarParameter(DbCommand command, string bareName, object? value)
     {

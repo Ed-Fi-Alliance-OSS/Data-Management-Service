@@ -311,7 +311,16 @@ public class Given_RuntimePlanCompilation_Determinism
     {
         var readPlan = RequireObject(readPlanNode, "read_plan");
         var keysetTable = RequireObject(readPlan["keyset_table"], "keyset_table");
-        _ = RequireString(keysetTable, "temp_table_name");
+        if (ReadOptionalString(keysetTable, "relation_kind") is null)
+        {
+            _ = RequireString(keysetTable, "temp_table_name");
+        }
+        else
+        {
+            _ = RequireString(keysetTable, "document_ids_parameter_name");
+            _ = RequireString(keysetTable, "carrier_setting_name");
+        }
+
         _ = RequireString(keysetTable, "document_id_column_name");
 
         var tablePlans = RequireArray(

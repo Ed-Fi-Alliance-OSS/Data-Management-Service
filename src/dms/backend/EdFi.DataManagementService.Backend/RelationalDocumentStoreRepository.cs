@@ -50,33 +50,33 @@ public sealed class RelationalDocumentStoreRepository(
     internal const int PutRelationshipAuthorizationAuth1Index = 0;
     private const int GetByIdReadBoundaryAttemptCount = 2;
 
-    private readonly ILogger<RelationalDocumentStoreRepository> _logger = logger
-        ?? throw new ArgumentNullException(nameof(logger));
-    private readonly IRelationalWriteExecutor _writeExecutor = writeExecutor
-        ?? throw new ArgumentNullException(nameof(writeExecutor));
+    private readonly ILogger<RelationalDocumentStoreRepository> _logger =
+        logger ?? throw new ArgumentNullException(nameof(logger));
+    private readonly IRelationalWriteExecutor _writeExecutor =
+        writeExecutor ?? throw new ArgumentNullException(nameof(writeExecutor));
     private readonly IRelationalDeleteEtagPreconditionChecker _deleteEtagPreconditionChecker =
         deleteEtagPreconditionChecker
         ?? throw new ArgumentNullException(nameof(deleteEtagPreconditionChecker));
-    private readonly IDescriptorWriteHandler _descriptorWriteHandler = descriptorWriteHandler
-        ?? throw new ArgumentNullException(nameof(descriptorWriteHandler));
-    private readonly IDescriptorReadHandler _descriptorReadHandler = descriptorReadHandler
-        ?? throw new ArgumentNullException(nameof(descriptorReadHandler));
-    private readonly IReferenceResolver _referenceResolver = referenceResolver
-        ?? throw new ArgumentNullException(nameof(referenceResolver));
-    private readonly IDocumentHydrator _documentHydrator = documentHydrator
-        ?? throw new ArgumentNullException(nameof(documentHydrator));
-    private readonly IRelationalReadTargetLookupService _readTargetLookupService = readTargetLookupService
-        ?? throw new ArgumentNullException(nameof(readTargetLookupService));
-    private readonly IRelationalReadMaterializer _readMaterializer = readMaterializer
-        ?? throw new ArgumentNullException(nameof(readMaterializer));
-    private readonly IReadableProfileProjector _readableProfileProjector = readableProfileProjector
-        ?? throw new ArgumentNullException(nameof(readableProfileProjector));
-    private readonly IRelationalWriteExceptionClassifier _writeExceptionClassifier = writeExceptionClassifier
-        ?? throw new ArgumentNullException(nameof(writeExceptionClassifier));
-    private readonly IRelationalDeleteConstraintResolver _deleteConstraintResolver = deleteConstraintResolver
-        ?? throw new ArgumentNullException(nameof(deleteConstraintResolver));
-    private readonly IRelationalWriteSessionFactory _writeSessionFactory = writeSessionFactory
-        ?? throw new ArgumentNullException(nameof(writeSessionFactory));
+    private readonly IDescriptorWriteHandler _descriptorWriteHandler =
+        descriptorWriteHandler ?? throw new ArgumentNullException(nameof(descriptorWriteHandler));
+    private readonly IDescriptorReadHandler _descriptorReadHandler =
+        descriptorReadHandler ?? throw new ArgumentNullException(nameof(descriptorReadHandler));
+    private readonly IReferenceResolver _referenceResolver =
+        referenceResolver ?? throw new ArgumentNullException(nameof(referenceResolver));
+    private readonly IDocumentHydrator _documentHydrator =
+        documentHydrator ?? throw new ArgumentNullException(nameof(documentHydrator));
+    private readonly IRelationalReadTargetLookupService _readTargetLookupService =
+        readTargetLookupService ?? throw new ArgumentNullException(nameof(readTargetLookupService));
+    private readonly IRelationalReadMaterializer _readMaterializer =
+        readMaterializer ?? throw new ArgumentNullException(nameof(readMaterializer));
+    private readonly IReadableProfileProjector _readableProfileProjector =
+        readableProfileProjector ?? throw new ArgumentNullException(nameof(readableProfileProjector));
+    private readonly IRelationalWriteExceptionClassifier _writeExceptionClassifier =
+        writeExceptionClassifier ?? throw new ArgumentNullException(nameof(writeExceptionClassifier));
+    private readonly IRelationalDeleteConstraintResolver _deleteConstraintResolver =
+        deleteConstraintResolver ?? throw new ArgumentNullException(nameof(deleteConstraintResolver));
+    private readonly IRelationalWriteSessionFactory _writeSessionFactory =
+        writeSessionFactory ?? throw new ArgumentNullException(nameof(writeSessionFactory));
     private readonly ISingleRecordRelationshipAuthorizationExecutor _singleRecordRelationshipAuthorizationExecutor =
         singleRecordRelationshipAuthorizationExecutor
         ?? throw new ArgumentNullException(nameof(singleRecordRelationshipAuthorizationExecutor));
@@ -93,8 +93,8 @@ public sealed class RelationalDocumentStoreRepository(
     // The read executor. Custom view-based GET-many validation runs on it rather than on a write session:
     // each call takes a separate read connection and round trip, but a read never opens a write
     // transaction just to probe the configured auth views.
-    private readonly IRelationalCommandExecutor _commandExecutor = commandExecutor
-        ?? throw new ArgumentNullException(nameof(commandExecutor));
+    private readonly IRelationalCommandExecutor _commandExecutor =
+        commandExecutor ?? throw new ArgumentNullException(nameof(commandExecutor));
     private readonly IRelationalParameterConfigurator _relationalParameterConfigurator =
         relationalParameterConfigurator ?? DefaultRelationalParameterConfigurator.Instance;
     private readonly IRelationshipAuthorizationProviderFailureExtractor _relationshipAuthorizationProviderFailureExtractor =
@@ -2110,14 +2110,18 @@ public sealed class RelationalDocumentStoreRepository(
             mappingSet.Key.Dialect
         );
 
-        return new RelationalCommand(commandText, BuildQueryCandidateSelectionParameters(plannedQuery));
+        return new RelationalCommand(
+            commandText,
+            BuildQueryCandidateSelectionParameters(plannedQuery, mappingSet.Key.Dialect)
+        );
     }
 
-    private static IReadOnlyList<RelationalParameter> BuildQueryCandidateSelectionParameters(
-        PageKeysetSpec.Query plannedQuery
+    internal static IReadOnlyList<RelationalParameter> BuildQueryCandidateSelectionParameters(
+        PageKeysetSpec.Query plannedQuery,
+        SqlDialect dialect
     )
     {
-        return
+        List<RelationalParameter> parameters =
         [
             .. PlannedQueryParameterBinder
                 .BindParameters(
@@ -2133,6 +2137,21 @@ public sealed class RelationalDocumentStoreRepository(
                     binding.ConfigureParameter
                 )),
         ];
+
+        if (dialect is SqlDialect.Pgsql)
+        {
+            // The metadata select reads the carrier the selecting statement set, through a NULL array.
+            var keysetBinding = HydrationBatchBuilder.CreatePgsqlKeysetBinding(plannedQuery);
+            parameters.Add(
+                new RelationalParameter(
+                    keysetBinding.ParameterName,
+                    keysetBinding.Value,
+                    keysetBinding.ConfigureParameter
+                )
+            );
+        }
+
+        return parameters;
     }
 
     private static async Task<DocumentCacheReadAccelerationCandidatePage> ReadDocumentCandidatePageAsync(
@@ -6628,10 +6647,9 @@ public sealed class RelationalDocumentStoreRepository(
             "Skipped People securable elements",
             failure.SkippedContributors.Select(static contributor =>
             {
-                var elementDetail = FormatSecurableElementDetail(
-                    contributor.ReadableName,
-                    contributor.JsonPath
-                ) ?? $"'{contributor.Kind}'";
+                var elementDetail =
+                    FormatSecurableElementDetail(contributor.ReadableName, contributor.JsonPath)
+                    ?? $"'{contributor.Kind}'";
                 var columnDetail =
                     contributor.Table is not null && contributor.Column is not null
                         ? $"; column: '{contributor.Table}.{contributor.Column.Value}'"
@@ -6651,11 +6669,12 @@ public sealed class RelationalDocumentStoreRepository(
             "Ineligible People subjects",
             failure.IneligibleSubjects.Select(ineligibleSubject =>
             {
-                var contributorDetail = ineligibleSubject
-                    .Subject.Contributors.Select(static contributor =>
-                        FormatSecurableElementDetail(contributor.ReadableName, contributor.JsonPath)
-                    )
-                    .FirstOrDefault(static detail => detail is not null)
+                var contributorDetail =
+                    ineligibleSubject
+                        .Subject.Contributors.Select(static contributor =>
+                            FormatSecurableElementDetail(contributor.ReadableName, contributor.JsonPath)
+                        )
+                        .FirstOrDefault(static detail => detail is not null)
                     ?? $"'{ineligibleSubject.Subject.Table}.{ineligibleSubject.Subject.Column.Value}'";
                 var authViewDetail = ineligibleSubject.Subject.PersonMetadata is not null
                     ? $"; auth view: '{ineligibleSubject.Subject.AuthObject.Name}'"

@@ -319,7 +319,9 @@
           },
           "read_plan": {
             "keyset_table": {
-              "temp_table_name": "page",
+              "relation_kind": "pgsql_page_keyset",
+              "document_ids_parameter_name": "page_document_ids",
+              "carrier_setting_name": "dms.page_keyset",
               "document_id_column_name": "DocumentId"
             },
             "table_plans_in_dependency_order": [
@@ -328,7 +330,7 @@
                   "schema": "edfi",
                   "name": "PresenceGateExample"
                 },
-                "select_by_keyset_sql_sha256": "49eb0398d73417022717e648a7905cf2eb0444ba1c7d1adff6a044b0251b11a2",
+                "select_by_keyset_sql_sha256": "d29d887f99d6ee12024f71a88c974d41ab836b2157ff4417d7ad6c2d5c168ea5",
                 "select_by_single_document_sql_sha256": "3a7e000a60f91a3971550aa374c91edaac574fdd6f296ee77c660bddb41b3a03",
                 "select_list_columns_in_order": [
                   "DocumentId",
@@ -347,7 +349,7 @@
             "reference_identity_projection_plans_in_dependency_order": [],
             "descriptor_projection_plans_in_order": [
               {
-                "select_by_keyset_sql_sha256": "f5b3e834efdf2b550d193ee7447de0269e01a8b532736b17ff29daf375650408",
+                "select_by_keyset_sql_sha256": "f8464f0c64773adea4d51a4bd6124362a2cdb7916eb3beafc034588b8096d162",
                 "select_by_single_document_sql_sha256": "321abe4f4e84e2136d64b6601fea59da930da08c572ef649978c8744d4c36984",
                 "result_shape": {
                   "descriptor_id_ordinal": 0,

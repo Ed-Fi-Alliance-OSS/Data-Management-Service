@@ -447,7 +447,8 @@ internal static class AuthoritativeTimestampReadConsistencyScenario
                         // statements on the same real connection/transaction, buffering their actual result
                         // sets. This prevents provider/server read-ahead from crossing the arranged boundary.
                         // PostgreSQL's batch has an implicit READ COMMITTED transaction: keep its
-                        // ON COMMIT DROP keyset alive across the split without adding snapshot isolation.
+                        // transaction-local keyset carrier set across the split without adding snapshot
+                        // isolation.
                         await using DbTransaction transaction =
                             await command.Connection!.BeginTransactionAsync(IsolationLevel.ReadCommitted, ct);
                         command.Transaction = transaction;

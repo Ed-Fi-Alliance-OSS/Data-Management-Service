@@ -37,20 +37,34 @@ public class Given_PgsqlPlanDialect
     }
 
     [Test]
-    public void It_should_emit_canonical_keyset_temp_table_ddl()
+    public void It_should_refuse_to_emit_keyset_temp_table_ddl()
     {
-        _dialect.AppendCreateKeysetTempTable(_writer, _keyset);
+        var act = () => _dialect.AppendCreateKeysetTempTable(_writer, _keyset);
 
-        _writer
-            .ToString()
-            .Should()
-            .Be(
-                """
-                DROP TABLE IF EXISTS "page";
-                CREATE TEMP TABLE "page" ("DocumentId" bigint PRIMARY KEY, "Ordinal" int NULL) ON COMMIT DROP;
-
-                """
+        act.Should()
+            .Throw<NotSupportedException>()
+            .WithMessage(
+                "PostgreSQL hydration creates no keyset temp table; the page keyset is a relation over the "
+                    + "transaction-local carrier or a bound bigint[]."
             );
+        _writer.ToString().Should().BeEmpty();
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void It_should_refuse_to_emit_selected_id_output_or_returning_clauses(bool includeAnchorColumn)
+    {
+        const string ExpectedMessage =
+            "PostgreSQL returns the selected page keys from the selecting statement, not from an insert's "
+            + "OUTPUT/RETURNING clause.";
+
+        var output = () => _dialect.AppendKeysetSelectedIdOutputClause(_writer, _keyset, includeAnchorColumn);
+        var returning = () =>
+            _dialect.AppendKeysetSelectedIdReturningClause(_writer, _keyset, includeAnchorColumn);
+
+        output.Should().Throw<NotSupportedException>().WithMessage(ExpectedMessage);
+        returning.Should().Throw<NotSupportedException>().WithMessage(ExpectedMessage);
+        _writer.ToString().Should().BeEmpty();
     }
 
     [Test]
@@ -71,7 +85,7 @@ public class Given_PgsqlPlanDialect
                     d."ResourceKeyId"
                 FROM "dms"."Document" d
                 INNER JOIN "edfi"."School" r ON r."DocumentId" = d."DocumentId"
-                INNER JOIN "page" k ON d."DocumentId" = k."DocumentId"
+                INNER JOIN (SELECT u."DocumentId", CASE WHEN CAST(@page_document_ids AS bigint[]) IS NULL THEN NULL ELSE CAST(u."Ordinal" - 1 AS int) END AS "Ordinal" FROM unnest(COALESCE(CAST(@page_document_ids AS bigint[]), CAST(string_to_array(current_setting('dms.page_keyset', true), ',') AS bigint[]))) WITH ORDINALITY AS u("DocumentId", "Ordinal")) k ON d."DocumentId" = k."DocumentId"
                 ORDER BY COALESCE(k."Ordinal", d."DocumentId"), d."DocumentId";
 
                 """

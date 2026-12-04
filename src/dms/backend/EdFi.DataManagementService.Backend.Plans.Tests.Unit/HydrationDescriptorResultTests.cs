@@ -10,6 +10,7 @@ using System.Diagnostics.CodeAnalysis;
 using EdFi.DataManagementService.Backend.External;
 using EdFi.DataManagementService.Backend.External.Plans;
 using FluentAssertions;
+using Npgsql;
 using NUnit.Framework;
 using static EdFi.DataManagementService.Backend.Plans.Tests.Unit.HydrationBatchBuilderTestHelper;
 
@@ -168,9 +169,9 @@ public class Given_HydrationExecutor_With_Descriptor_Result_Sets
         command.ExecuteReaderCount.Should().Be(1);
 
         var commandText = command.CommandText;
-        var rootTableIndex = commandText.IndexOf("SELECT root columns FROM root;", StringComparison.Ordinal);
+        var rootTableIndex = commandText.IndexOf("SELECT root columns FROM root", StringComparison.Ordinal);
         var childTableIndex = commandText.IndexOf(
-            "SELECT child columns FROM child;",
+            "SELECT child columns FROM child",
             StringComparison.Ordinal
         );
         var rootDescriptorIndex = commandText.IndexOf(
@@ -351,6 +352,10 @@ internal sealed class RecordingDbConnection(RecordingDbCommand command) : DbConn
     }
 }
 
+/// <summary>
+/// A command that replays a canned reader. Hydration binds any command that is not a SqlClient command as
+/// PostgreSQL, so this stands in for an Npgsql command and creates Npgsql parameters.
+/// </summary>
 internal sealed class RecordingDbCommand(DbDataReader reader) : DbCommand
 {
     private readonly DbDataReader _reader = reader ?? throw new ArgumentNullException(nameof(reader));
@@ -389,7 +394,7 @@ internal sealed class RecordingDbCommand(DbDataReader reader) : DbCommand
 
     public override void Prepare() { }
 
-    protected override DbParameter CreateDbParameter() => new RecordingDbParameter();
+    protected override DbParameter CreateDbParameter() => new NpgsqlParameter();
 
     protected override DbDataReader ExecuteDbDataReader(CommandBehavior behavior)
     {
@@ -481,29 +486,6 @@ internal sealed class RecordingDbParameterCollection : DbParameterCollection
 
         Items.Add(value);
     }
-}
-
-internal sealed class RecordingDbParameter : DbParameter
-{
-    public override DbType DbType { get; set; }
-
-    public override ParameterDirection Direction { get; set; } = ParameterDirection.Input;
-
-    public override bool IsNullable { get; set; }
-
-    [AllowNull]
-    public override string ParameterName { get; set; } = string.Empty;
-
-    [AllowNull]
-    public override string SourceColumn { get; set; } = string.Empty;
-
-    public override object? Value { get; set; }
-
-    public override bool SourceColumnNullMapping { get; set; }
-
-    public override int Size { get; set; }
-
-    public override void ResetDbType() { }
 }
 
 internal static class HydrationDescriptorResultTestHelper

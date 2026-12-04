@@ -527,7 +527,9 @@
           },
           "read_plan": {
             "keyset_table": {
-              "temp_table_name": "page",
+              "relation_kind": "pgsql_page_keyset",
+              "document_ids_parameter_name": "page_document_ids",
+              "carrier_setting_name": "dms.page_keyset",
               "document_id_column_name": "DocumentId"
             },
             "table_plans_in_dependency_order": [
@@ -536,7 +538,7 @@
                   "schema": "edfi",
                   "name": "ProjectionExample"
                 },
-                "select_by_keyset_sql_sha256": "8d4f2623cc49abd50c4f1f7cf09ef2c77f0e4c356677c3ada3e077db7c1eb15a",
+                "select_by_keyset_sql_sha256": "34707ecfebeda2cc3f0d716183256717477bc5754c7ee3835ece362ada52edd3",
                 "select_by_single_document_sql_sha256": "251ae61ef4e41f545bed368333c1c4d66e244a5c795860646f2adbcc29492882",
                 "select_list_columns_in_order": [
                   "DocumentId",
@@ -592,7 +594,7 @@
             ],
             "descriptor_projection_plans_in_order": [
               {
-                "select_by_keyset_sql_sha256": "a0fde60c9a3fe0dc73b471277a7e3a28a249409f9950f70fa8a178dfe4b9c377",
+                "select_by_keyset_sql_sha256": "8e2acf3db7b6a069563ce57dd658bac46975f97e021550ab23339b7d3e696618",
                 "select_by_single_document_sql_sha256": "46c06af3c513ba8c42de9c56a281f5802ae8de3758e64e152035603866f2a1fe",
                 "result_shape": {
                   "descriptor_id_ordinal": 0,
@@ -730,7 +732,9 @@
           },
           "read_plan": {
             "keyset_table": {
-              "temp_table_name": "page",
+              "relation_kind": "pgsql_page_keyset",
+              "document_ids_parameter_name": "page_document_ids",
+              "carrier_setting_name": "dms.page_keyset",
               "document_id_column_name": "DocumentId"
             },
             "table_plans_in_dependency_order": [
@@ -739,7 +743,7 @@
                   "schema": "edfi",
                   "name": "SessionTerm"
                 },
-                "select_by_keyset_sql_sha256": "e43676d6266ea1f946dc8cf502eb9933002961e7526786cfec83f0eb0285b3a5",
+                "select_by_keyset_sql_sha256": "8ffb517d633cfda1ece2c4f3a93bc63b423029d007634aa51c87cfdc85ae15dd",
                 "select_by_single_document_sql_sha256": "ed42f1f1f0e1b4e9c5e4c7fee3278600d8514a5c76bfa8fcd12bb9e0c77b855c",
                 "select_list_columns_in_order": [
                   "DocumentId",

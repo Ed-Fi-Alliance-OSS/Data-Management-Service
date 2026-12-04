@@ -157,17 +157,15 @@ public class Given_PlanSqlWriterExtensions_Keyset_Relations
         + "WITH ORDINALITY AS u(\"DocumentId\", \"Ordinal\"))";
 
     private const string PgsqlSingleDocumentKeysetSql =
-        "(SELECT u.\"DocumentId\", CAST(NULL AS int) AS \"Ordinal\" "
-        + "FROM unnest(ARRAY[CAST(@DocumentId AS bigint)]) AS u(\"DocumentId\"))";
+        "(SELECT CAST(@DocumentId AS bigint) AS \"DocumentId\", CAST(NULL AS int) AS \"Ordinal\")";
 
     private const string CompositeGuardPredicateSql =
         "COALESCE(current_setting('dms.composite_target_documentid', true), '') <> ''";
 
     private const string PgsqlGuardedSingleDocumentKeysetSql =
-        "(SELECT u.\"DocumentId\", CAST(NULL AS int) AS \"Ordinal\" "
-        + "FROM unnest(CASE WHEN "
+        "(SELECT CAST(@DocumentId AS bigint) AS \"DocumentId\", CAST(NULL AS int) AS \"Ordinal\" WHERE "
         + CompositeGuardPredicateSql
-        + " THEN ARRAY[CAST(@DocumentId AS bigint)] END) AS u(\"DocumentId\"))";
+        + ")";
 
     private const string MssqlJsonPageKeysetSql =
         "(SELECT kj.[DocumentId], CAST(NULL AS int) AS [Ordinal] FROM OPENJSON(@page_keyset) "

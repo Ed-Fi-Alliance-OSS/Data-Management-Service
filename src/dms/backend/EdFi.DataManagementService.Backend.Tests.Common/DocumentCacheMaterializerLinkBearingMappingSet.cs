@@ -270,7 +270,7 @@ internal static class DocumentCacheMaterializerLinkBearingMappingSet
                     source."School_DocumentId",
                     source."SchoolReference_SchoolId"
                 FROM edfi."StudentSchoolAssociation" source
-                INNER JOIN "page" keyset
+                INNER JOIN (SELECT u."DocumentId", CASE WHEN CAST(@page_document_ids AS bigint[]) IS NULL THEN NULL ELSE CAST(u."Ordinal" - 1 AS int) END AS "Ordinal" FROM unnest(COALESCE(CAST(@page_document_ids AS bigint[]), CAST(string_to_array(current_setting('dms.page_keyset', true), ',') AS bigint[]))) WITH ORDINALITY AS u("DocumentId", "Ordinal")) keyset
                     ON source."DocumentId" = keyset."DocumentId"
                 ORDER BY source."DocumentId";
                 """,
@@ -320,7 +320,7 @@ internal static class DocumentCacheMaterializerLinkBearingMappingSet
                     referenced."DocumentUuid",
                     referenced."ResourceKeyId"
                 FROM edfi."StudentSchoolAssociation" source
-                INNER JOIN "page" keyset
+                INNER JOIN (SELECT u."DocumentId", CASE WHEN CAST(@page_document_ids AS bigint[]) IS NULL THEN NULL ELSE CAST(u."Ordinal" - 1 AS int) END AS "Ordinal" FROM unnest(COALESCE(CAST(@page_document_ids AS bigint[]), CAST(string_to_array(current_setting('dms.page_keyset', true), ',') AS bigint[]))) WITH ORDINALITY AS u("DocumentId", "Ordinal")) keyset
                     ON source."DocumentId" = keyset."DocumentId"
                 INNER JOIN dms."Document" referenced
                     ON referenced."DocumentId" = source."School_DocumentId"
