@@ -124,7 +124,7 @@ internal static class MssqlParameterDeclarations
 
         if (sqlParameter.Value is string stringValue && RefusesString(maxLength, stringValue))
         {
-            throw new InvalidOperationException(
+            throw new MssqlParameterRefusedException(
                 $"SQL Server string parameter '{parameterName}' carries a value of "
                     + $"{stringValue.Length} UTF-16 code units, wider than its declared length of "
                     + $"{maxLength}. It is not bound, because the parameter would truncate it."
@@ -139,7 +139,8 @@ internal static class MssqlParameterDeclarations
     /// Whether declaring a parameter as <paramref name="scalarType"/> refuses <paramref name="value"/> before
     /// execution: a string wider than its length in UTF-16 code units, the unit SQL Server string columns
     /// count, or a decimal with more integer digits than its precision and scale hold. The configurators
-    /// throw exactly when this is true, so a caller can decide what a refusal would pre-empt before binding.
+    /// throw <see cref="MssqlParameterRefusedException"/> exactly when this is true, so a caller can decide what
+    /// a refusal would pre-empt before binding.
     /// </summary>
     public static bool Refuses(RelationalScalarType scalarType, object? value)
     {
@@ -219,7 +220,7 @@ internal static class MssqlParameterDeclarations
         {
             if (!TryConvertDecimal(value, precision, scale, out var converted))
             {
-                throw new InvalidOperationException(
+                throw new MssqlParameterRefusedException(
                     $"SQL Server decimal parameter '{sqlParameter.ParameterName}' carries a value with more "
                         + $"integer digits than its declared decimal({precision},{scale}) holds. It is not bound."
                 );
@@ -229,3 +230,11 @@ internal static class MssqlParameterDeclarations
         }
     }
 }
+
+/// <summary>
+/// A client value that <see cref="MssqlParameterDeclarations"/> refuses to bind: a string wider than its
+/// column in UTF-16 code units, or a decimal with more integer digits than its column holds. Thrown while the
+/// command is built, so no statement runs. Write paths answer it as the unknown failure SQL Server's own
+/// rejection of the value produced, and its message names the parameter and sizes, never the value.
+/// </summary>
+internal sealed class MssqlParameterRefusedException(string message) : InvalidOperationException(message);

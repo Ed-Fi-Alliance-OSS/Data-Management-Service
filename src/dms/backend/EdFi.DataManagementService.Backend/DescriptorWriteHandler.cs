@@ -383,6 +383,18 @@ internal sealed class DescriptorWriteHandler(
                 "An unexpected error occurred while processing the descriptor request."
             );
         }
+        catch (MssqlParameterRefusedException ex)
+        {
+            // A value too wide for its SQL Server column is refused while the command is built, before any
+            // statement runs. It is answered as the unknown failure SQL Server's own rejection produced; the
+            // message names the parameter and sizes, never the value.
+            if (writeSession is not null)
+            {
+                await TryRollbackAsync(writeSession, cancellationToken).ConfigureAwait(false);
+            }
+
+            return new UpsertResult.UnknownFailure(ex.Message);
+        }
         finally
         {
             if (writeSession is not null)
@@ -671,6 +683,18 @@ internal sealed class DescriptorWriteHandler(
             return new UpdateResult.UnknownFailure(
                 "An unexpected error occurred while processing the descriptor request."
             );
+        }
+        catch (MssqlParameterRefusedException ex)
+        {
+            // A value too wide for its SQL Server column is refused while the command is built, before any
+            // statement runs. It is answered as the unknown failure SQL Server's own rejection produced; the
+            // message names the parameter and sizes, never the value.
+            if (writeSession is not null)
+            {
+                await TryRollbackAsync(writeSession, cancellationToken).ConfigureAwait(false);
+            }
+
+            return new UpdateResult.UnknownFailure(ex.Message);
         }
         finally
         {
