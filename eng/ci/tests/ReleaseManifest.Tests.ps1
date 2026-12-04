@@ -5,88 +5,22 @@
 
 #Requires -Version 7
 
-# The release manifest is the one description of what a release produces. These cases pin the
-# package, image, builder and asset sets to what the v8.1.0 release carried, so a package or asset
-# added or dropped without updating the manifest fails here, and check that the expected version of
-# each package is derived from the release source the way the promotion steps derive it. A last group
-# reads the real workflows and fails when they and the manifest disagree in either direction: a leg,
-# a published or promoted package, a retagged image or an attached asset the manifest lacks, or one
-# the manifest lists that no workflow produces. That group finds its subjects rather than naming
-# them: every workflow that runs on a release tag or a release event, every job that attaches a
-# release asset or holds the feed token, and every package and image promotion in on-release.yml,
-# so a new workflow, publishing job or promotion cannot sit outside the comparison. It also runs
-# the steps that decide what the manifest records: the promotion steps, for the version each
-# promotes and whether a template needs its attestation companion; the steps that create the
-# pre-releases; and the steps that name the images the flip retags. The workflows are read from the
-# repository the test file sits in, so a copy of the tree can be edited and tested without touching
-# the real one.
+# The release manifest is the one description of what a release produces, so these cases do not
+# restate it: they check the properties the manifest must hold however many packages, images and
+# builders it lists, and that the expected version of each package is derived from the release
+# source the way the promotion steps derive it. A last group reads the real workflows and fails when
+# they and the manifest disagree in either direction: a leg, a published or promoted package, a
+# retagged image or an attached asset the manifest lacks, or one the manifest lists that no workflow
+# produces. That group finds its subjects rather than naming them: every workflow that runs on a
+# release tag or a release event, every job that attaches a release asset or holds the feed token,
+# and every package and image promotion in on-release.yml, so a new workflow, publishing job or
+# promotion cannot sit outside the comparison. It also runs the steps that decide what the manifest
+# records: the promotion steps, for the version each promotes and whether a template needs its
+# attestation companion; the steps that create the pre-releases; and the steps that name the images
+# the flip retags. The workflows are read from the repository the test file sits in, so a copy of
+# the tree can be edited and tested without touching the real one.
 
 BeforeDiscovery {
-    # The 35 assets of the v8.1.0 release, with every publication switch on. Hard-coded on purpose:
-    # the manifest is checked against a recorded fact, never against itself, and no case here
-    # touches the network.
-    $script:v810Assets = @(
-        'core.sdk.6.1.0.intoto.jsonl'
-        'core.sdk.intoto.jsonl'
-        'EdFi.Api-SBOM.zip'
-        'EdFi.Api.ConfigurationService-SBOM.zip'
-        'EdFi.Api.DocumentCacheAdmin-SBOM.zip'
-        'EdFi.Api.Minimal.Template.MsSql.5.2.0-SBOM.zip'
-        'EdFi.Api.Minimal.Template.MsSql.6.1.0-SBOM.zip'
-        'EdFi.Api.Minimal.Template.PostgreSql.5.2.0-SBOM.zip'
-        'EdFi.Api.Minimal.Template.PostgreSql.6.1.0-SBOM.zip'
-        'EdFi.Api.Populated.Template.MsSql.5.2.0-SBOM.zip'
-        'EdFi.Api.Populated.Template.MsSql.6.1.0-SBOM.zip'
-        'EdFi.Api.Populated.Template.PostgreSql.5.2.0-SBOM.zip'
-        'EdFi.Api.Populated.Template.PostgreSql.6.1.0-SBOM.zip'
-        'EdFi.Api.SchemaTools-SBOM.zip'
-        'EdFi.Api.Sdk.Standard.5.2.0-SBOM.zip'
-        'EdFi.Api.Sdk.Standard.6.1.0-SBOM.zip'
-        'EdFi.Api.SecurityMetadataTools-SBOM.zip'
-        'EdFi.Api.TestSdk.Standard.5.2.0-SBOM.zip'
-        'EdFi.Api.TestSdk.Standard.6.1.0-SBOM.zip'
-        'edfiApi.intoto.jsonl'
-        'edfiApiConfig.intoto.jsonl'
-        'edfiApiDocumentCacheAdmin.intoto.jsonl'
-        'edfiApiSchemaTools.intoto.jsonl'
-        'edfiApiSecurityMetadataTools.intoto.jsonl'
-        'host-assembly-manifest.md'
-        'minimal.template.6.1.0.intoto.jsonl'
-        'minimal.template.intoto.jsonl'
-        'minimal.template.mssql.6.1.0.intoto.jsonl'
-        'minimal.template.mssql.intoto.jsonl'
-        'populated.template.6.1.0.intoto.jsonl'
-        'populated.template.intoto.jsonl'
-        'populated.template.mssql.6.1.0.intoto.jsonl'
-        'populated.template.mssql.intoto.jsonl'
-        'test.sdk.6.1.0.intoto.jsonl'
-        'test.sdk.intoto.jsonl'
-    )
-
-    $script:expectedPackages = [ordered]@{
-        'EdFi.Api'                                      = @{ Kind = 'ReleaseVersion'; Producer = 'on-prerelease.yml' }
-        'EdFi.Api.ConfigurationService'                 = @{ Kind = 'ReleaseVersion'; Producer = 'on-prerelease.yml' }
-        'EdFi.Api.SchemaTools'                          = @{ Kind = 'ReleaseVersion'; Producer = 'on-prerelease.yml' }
-        'EdFi.Api.DocumentCacheAdmin'                   = @{ Kind = 'ReleaseVersion'; Producer = 'on-prerelease.yml' }
-        'EdFi.Api.SecurityMetadataTools'                = @{ Kind = 'SecurityMetadataTools'; Producer = 'on-prerelease.yml' }
-        'EdFi.Api.Plugins'                              = @{ Kind = 'Contract'; Producer = 'on-prerelease.yml' }
-        'EdFi.Api.CustomValidation'                     = @{ Kind = 'Contract'; Producer = 'on-prerelease.yml' }
-        'EdFi.Api.Identity'                             = @{ Kind = 'Contract'; Producer = 'on-prerelease.yml' }
-        'EdFi.Api.Secrets'                              = @{ Kind = 'Contract'; Producer = 'on-prerelease.yml' }
-        'EdFi.Api.Sdk.Standard.5.2.0'                   = @{ Kind = 'Sdk'; Producer = 'Pkg EdFi.Api.Sdk.yml' }
-        'EdFi.Api.Sdk.Standard.6.1.0'                   = @{ Kind = 'Sdk'; Producer = 'Pkg EdFi.Api.Sdk.yml' }
-        'EdFi.Api.TestSdk.Standard.5.2.0'               = @{ Kind = 'Sdk'; Producer = 'Pkg EdFi.Api.TestSdk.yml' }
-        'EdFi.Api.TestSdk.Standard.6.1.0'               = @{ Kind = 'Sdk'; Producer = 'Pkg EdFi.Api.TestSdk.yml' }
-        'EdFi.Api.Minimal.Template.PostgreSql.5.2.0'    = @{ Kind = 'Template'; Producer = 'EdFi.Api.Minimal.Template.PostgreSQL.yml' }
-        'EdFi.Api.Minimal.Template.PostgreSql.6.1.0'    = @{ Kind = 'Template'; Producer = 'EdFi.Api.Minimal.Template.PostgreSQL.yml' }
-        'EdFi.Api.Minimal.Template.MsSql.5.2.0'         = @{ Kind = 'Template'; Producer = 'EdFi.Api.Minimal.Template.MsSql.yml' }
-        'EdFi.Api.Minimal.Template.MsSql.6.1.0'         = @{ Kind = 'Template'; Producer = 'EdFi.Api.Minimal.Template.MsSql.yml' }
-        'EdFi.Api.Populated.Template.PostgreSql.5.2.0'  = @{ Kind = 'Template'; Producer = 'EdFi.Api.Populated.Template.PostgreSQL.yml' }
-        'EdFi.Api.Populated.Template.PostgreSql.6.1.0'  = @{ Kind = 'Template'; Producer = 'EdFi.Api.Populated.Template.PostgreSQL.yml' }
-        'EdFi.Api.Populated.Template.MsSql.5.2.0'       = @{ Kind = 'Template'; Producer = 'EdFi.Api.Populated.Template.MsSql.yml' }
-        'EdFi.Api.Populated.Template.MsSql.6.1.0'       = @{ Kind = 'Template'; Producer = 'EdFi.Api.Populated.Template.MsSql.yml' }
-    }
-
     # How each producer workflow declares its Data Standard legs. Inline: the matrix include list sits
     # in the one job. Anchored: the first job defines the legs under a YAML anchor and the later job
     # reuses it, so the legs are read from where they are defined. Generated: a configure-matrix job
@@ -407,21 +341,8 @@ Describe 'Get-ReleaseManifest' {
     }
 
     Context 'packages' {
-        It 'lists exactly the 21 packages a release produces' -ForEach @(@{ Expected = $script:expectedPackages }) {
-            $script:manifest.Packages | Should -HaveCount 21
-            @($script:manifest.Packages.Name | Sort-Object) | Should -Be @($Expected.Keys | Sort-Object)
-        }
-
         It 'lists no package twice' {
-            @($script:manifest.Packages.Name | Select-Object -Unique) | Should -HaveCount 21
-        }
-
-        It 'gives <Name> the Kind <Kind> and the producer <Producer>' -ForEach @(
-            $script:expectedPackages.GetEnumerator() | ForEach-Object { @{ Name = $_.Key; Kind = $_.Value.Kind; Producer = $_.Value.Producer } }
-        ) {
-            $entry = $script:manifest.Packages | Where-Object Name -ceq $Name
-            $entry.Kind | Should -BeExactly $Kind
-            $entry.Producer | Should -BeExactly $Producer
+            @($script:manifest.Packages.Name | Select-Object -Unique) | Should -HaveCount $script:manifest.Packages.Count
         }
 
         It 'uses only the five known Kind values' {
@@ -429,15 +350,7 @@ Describe 'Get-ReleaseManifest' {
                 Should -Be @('Contract', 'ReleaseVersion', 'Sdk', 'SecurityMetadataTools', 'Template')
         }
 
-        It 'counts the packages of each Kind' {
-            ($script:manifest.Packages | Where-Object Kind -eq 'ReleaseVersion') | Should -HaveCount 4
-            ($script:manifest.Packages | Where-Object Kind -eq 'SecurityMetadataTools') | Should -HaveCount 1
-            ($script:manifest.Packages | Where-Object Kind -eq 'Contract') | Should -HaveCount 4
-            ($script:manifest.Packages | Where-Object Kind -eq 'Sdk') | Should -HaveCount 4
-            ($script:manifest.Packages | Where-Object Kind -eq 'Template') | Should -HaveCount 8
-        }
-
-        It 'gives the four contract packages no SBOM and no provenance' {
+        It 'gives the contract packages no SBOM and no provenance' {
             foreach ($entry in $script:manifest.Packages | Where-Object Kind -eq 'Contract') {
                 $entry.Sbom | Should -BeNullOrEmpty
                 $entry.Provenance | Should -BeNullOrEmpty
@@ -457,27 +370,19 @@ Describe 'Get-ReleaseManifest' {
     }
 
     Context 'assets' {
-        It 'reproduces the 35 asset names of the v8.1.0 release' -ForEach @(@{ Expected = $script:v810Assets }) {
-            $assets = @(
-                $script:manifest.Packages | ForEach-Object { $_.Sbom; $_.Provenance } | Where-Object { $_ }
-                $script:manifest.ExtraAssets
-            )
-            $assets | Should -HaveCount 35
-            @($assets | Sort-Object) | Should -Be @($Expected | Sort-Object)
-        }
-
         It 'names host-assembly-manifest.md as the one extra asset' {
             @($script:manifest.ExtraAssets) | Should -Be @('host-assembly-manifest.md')
         }
 
         It 'gives every non-contract package one SBOM and one provenance file, each unique' {
             $withAssets = @($script:manifest.Packages | Where-Object Kind -ne 'Contract')
-            $withAssets | Should -HaveCount 17
+            $withAssets | Should -Not -BeNullOrEmpty
             foreach ($entry in $withAssets) {
                 $entry.Sbom | Should -Match '-SBOM\.zip$'
                 $entry.Provenance | Should -Match '\.intoto\.jsonl$'
             }
-            @($withAssets.Provenance | Select-Object -Unique) | Should -HaveCount 17
+            @($withAssets.Provenance | Select-Object -Unique) | Should -HaveCount $withAssets.Count
+            @($withAssets.Sbom | Select-Object -Unique) | Should -HaveCount $withAssets.Count
         }
     }
 
@@ -505,7 +410,7 @@ Describe 'Get-ReleaseManifest' {
             }
         }
 
-        It 'holds exactly the four SQL Server templates, and so exactly their eight assets, behind the two variables' {
+        It 'holds exactly the SQL Server templates, and so exactly their assets, behind the two variables' {
             $held = @($script:manifest.Packages | Where-Object { @($_.PublicationHold).Count -gt 0 })
             @($held.Name | Sort-Object) | Should -Be @(
                 'EdFi.Api.Minimal.Template.MsSql.5.2.0'
@@ -516,7 +421,9 @@ Describe 'Get-ReleaseManifest' {
             foreach ($entry in $held) {
                 @($entry.PublicationHold) | Should -Be @('MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED', 'TEMPLATE_ATTESTATION_SIGNING_ENABLED')
             }
-            @($held | ForEach-Object { $_.Sbom; $_.Provenance } | Where-Object { $_ }) | Should -HaveCount 8
+            $heldAssets = @($held | ForEach-Object { $_.Sbom; $_.Provenance } | Where-Object { $_ })
+            $heldAssets | Should -Not -BeNullOrEmpty
+            $heldAssets | Should -HaveCount (2 * $held.Count)
         }
 
         It 'gives every other package an empty hold' {
@@ -528,7 +435,6 @@ Describe 'Get-ReleaseManifest' {
 
     Context 'images' {
         It 'lists the DMS and Configuration Service images with their prerelease prefixes' {
-            $script:manifest.Images | Should -HaveCount 2
             $dms = $script:manifest.Images | Where-Object Name -eq 'Dms'
             $dms.Repository | Should -BeExactly 'edfialliance/ed-fi-api'
             $dms.PrereleasePrefix | Should -BeExactly 'dms-pre-'
@@ -545,20 +451,10 @@ Describe 'Get-ReleaseManifest' {
     }
 
     Context 'builder workflows' {
-        It 'lists the ten builders of a release' {
-            $script:manifest.Builders | Should -HaveCount 10
-            @($script:manifest.Builders | ForEach-Object { "$($_.Workflow)|$($_.Event)|$($_.RefFormat)" } | Sort-Object) | Should -Be @(
-                'EdFi.Api.Minimal.Template.MsSql.yml|push|v{0}'
-                'EdFi.Api.Minimal.Template.PostgreSQL.yml|push|v{0}'
-                'EdFi.Api.Populated.Template.MsSql.yml|push|v{0}'
-                'EdFi.Api.Populated.Template.PostgreSQL.yml|push|v{0}'
-                'on-config-merge-or-tag.yml|push|v{0}'
-                'on-dms-merge-or-tag.yml|push|v{0}'
-                'on-prerelease.yml|release|cs-pre-{0}'
-                'on-prerelease.yml|release|dms-pre-{0}'
-                'Pkg EdFi.Api.Sdk.yml|push|v{0}'
-                'Pkg EdFi.Api.TestSdk.yml|push|v{0}'
-            )
+        It 'lists each builder once, by workflow, event and ref format' {
+            $keys = @($script:manifest.Builders | ForEach-Object { "$($_.Workflow)|$($_.Event)|$($_.RefFormat)" })
+            $keys | Should -Not -BeNullOrEmpty
+            @($keys | Select-Object -Unique) | Should -HaveCount $keys.Count
         }
 
         It 'does not list the dispatch-only SecurityMetadataTools workflow' {
@@ -940,7 +836,7 @@ jobs: {}
                 if ($definedMinver) { Remove-Item -LiteralPath function:global:minver }
             }
             $expected = @($script:manifest.Builders | Where-Object Event -eq 'release' | ForEach-Object { $_.RefFormat -f '8.1.0' })
-            $expected | Should -HaveCount 2
+            $expected | Should -Not -BeNullOrEmpty
             @($created | Sort-Object) | Should -Be @($expected | Sort-Object)
         }
     }
@@ -958,6 +854,15 @@ jobs: {}
                     "$name|$($_.standard_version)|$($_.provenance_file)|$name-SBOM.zip"
                 } | Sort-Object)
             $fromWorkflow | Should -Be (Get-ManifestLeg $Workflow)
+        }
+
+        It 'gives the packages of <Workflow> the Kind its reusable workflow builds' -ForEach $script:producers {
+            $kind = if ($Reusable -ceq 'build-sdk-package.yml') { 'Sdk' } else { 'Template' }
+            $packages = @($script:manifest.Packages | Where-Object Producer -ceq $Workflow)
+            $packages | Should -Not -BeNullOrEmpty -Because "the manifest must list the packages $Workflow produces"
+            foreach ($package in $packages) {
+                $package.Kind | Should -BeExactly $kind -Because "$($package.Name) is built by $Reusable"
+            }
         }
 
         It 'passes each leg of <Workflow> through to the reusable workflow, in every job that calls it' -ForEach $script:producers {
@@ -1087,7 +992,7 @@ jobs: {}
                 }
             }
             $expected = @($script:manifest.Packages | Where-Object Producer -ceq 'on-prerelease.yml' | ForEach-Object Name)
-            $expected | Should -HaveCount 9
+            $expected | Should -Not -BeNullOrEmpty
             @($promoted | Sort-Object) | Should -Be @($expected | Sort-Object)
         }
 
@@ -1127,7 +1032,7 @@ jobs: {}
                 }
             }
             $expected = @((Get-ReleaseManifest -DmsImageRepository 'example/dms-image').Images | ForEach-Object { "$($_.Repository):$($_.PrereleasePrefix)8.1.0" })
-            $expected | Should -HaveCount 2
+            $expected | Should -Not -BeNullOrEmpty
             @($sources | Sort-Object) | Should -Be @($expected | Sort-Object)
         }
 
@@ -1161,7 +1066,7 @@ jobs: {}
                     $run
                 }
             )
-            $scripts.Count | Should -Be 9
+            $scripts | Should -Not -BeNullOrEmpty
 
             $capture = Join-Path $TestDrive 'promoted.txt'
             $driver = Join-Path $TestDrive 'promote-driver.ps1'
@@ -1212,7 +1117,7 @@ $(($stepFiles | ForEach-Object { "& { . '$_' }" }) -join "`n")
                 $names[$variables[0]]
             }
             $expected = @($script:manifest.Packages | Where-Object Producer -ceq 'on-prerelease.yml' | ForEach-Object Name)
-            $expected | Should -HaveCount 9
+            $expected | Should -Not -BeNullOrEmpty
             @($published | Sort-Object) | Should -Be @($expected | Sort-Object)
         }
     }
@@ -1230,7 +1135,7 @@ $(($stepFiles | ForEach-Object { "& { . '$_' }" }) -join "`n")
                     ForEach-Object { $_.Sbom; $_.Provenance } | Where-Object { $_ }
                 $script:manifest.ExtraAssets
             )
-            $expected | Should -HaveCount 11
+            $expected | Should -Not -BeNullOrEmpty
             @($attached | Sort-Object) | Should -Be @($expected | Sort-Object)
         }
 

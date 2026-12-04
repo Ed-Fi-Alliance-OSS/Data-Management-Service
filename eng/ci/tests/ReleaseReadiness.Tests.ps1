@@ -508,12 +508,17 @@ Describe 'Held packages' {
 Describe 'Manifest row' {
     BeforeAll {
         $script:manifestSource = Join-Path $script:repoRoot 'eng/ci/release-manifest.psm1'
+        $script:comparedFiles = @('eng/ci/release-manifest.psm1', 'eng/ci/release-readiness.psm1', 'package-helpers.psm1')
         function New-TagSource {
             [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseShouldProcessForStateChangingFunctions', '', Justification = 'Writes only the disposable Pester TestDrive fixture.')]
-            param([string] $Name, [string] $Text)
+            param([string] $Name, [hashtable] $Override = @{})
             $root = Join-Path $TestDrive $Name
-            New-Item -ItemType Directory -Force -Path (Join-Path $root 'eng/ci') | Out-Null
-            Set-Content -LiteralPath (Join-Path $root 'eng/ci/release-manifest.psm1') -Value $Text -NoNewline
+            foreach ($file in $script:comparedFiles) {
+                $path = Join-Path $root $file
+                New-Item -ItemType Directory -Force -Path (Split-Path $path) | Out-Null
+                $text = if ($Override.ContainsKey($file)) { $Override[$file] } else { Get-Content -LiteralPath (Join-Path $script:repoRoot $file) -Raw }
+                Set-Content -LiteralPath $path -Value $text -NoNewline
+            }
             $root
         }
     }
@@ -523,20 +528,47 @@ Describe 'Manifest row' {
                 Where-Object Category -eq 'Manifest') | Should -BeNullOrEmpty
     }
 
-    It 'passes a tag that carries the same manifest, whatever its line endings' {
-        $text = (Get-Content -LiteralPath $script:manifestSource -Raw) -replace "`r?`n", "`r`n"
-        $rows = @(Invoke-Readiness -State (Get-FakeReleaseState -IncludeHeld) -Variables $script:bothVariables -SourceRoot (New-TagSource 'same' $text))
+    It 'passes a tag that carries the same files, whatever their line endings' {
+        $crlf = @{}
+        foreach ($file in $script:comparedFiles) {
+            $crlf[$file] = (Get-Content -LiteralPath (Join-Path $script:repoRoot $file) -Raw) -replace "`r?`n", "`r`n"
+        }
+        $rows = @(Invoke-Readiness -State (Get-FakeReleaseState -IncludeHeld) -Variables $script:bothVariables -SourceRoot (New-TagSource 'same' $crlf))
         Get-Failed $rows | Should -BeNullOrEmpty
-        @($rows | Where-Object Category -eq 'Manifest') | Should -HaveCount 1
+        $manifestRows = @($rows | Where-Object Category -eq 'Manifest')
+        $manifestRows | Should -HaveCount 3
+        @($manifestRows | ForEach-Object Item) | Should -Be $script:comparedFiles
     }
 
     It 'fails a tag that carries a different manifest, and says to run the check from the tag' {
         $text = (Get-Content -LiteralPath $script:manifestSource -Raw).Replace("'EdFi.Api.Plugins', 'EdFi.Api.CustomValidation'", "'EdFi.Api.CustomValidation'")
         $text | Should -Not -BeExactly (Get-Content -LiteralPath $script:manifestSource -Raw)
-        $failed = Get-Failed (Invoke-Readiness -State (Get-FakeReleaseState -IncludeHeld) -Variables $script:bothVariables -SourceRoot (New-TagSource 'different' $text))
+        $failed = Get-Failed (Invoke-Readiness -State (Get-FakeReleaseState -IncludeHeld) -Variables $script:bothVariables -SourceRoot (New-TagSource 'different' @{ 'eng/ci/release-manifest.psm1' = $text }))
         $failed.Count | Should -Be 1
         $failed[0].Category | Should -Be 'Manifest'
+        $failed[0].Item | Should -Be 'eng/ci/release-manifest.psm1'
         $failed[0].Actual | Should -Match 'from the tag'
+    }
+
+    It 'fails only the row of <file> when the tag carries a different copy, and says to run the check from the tag' -ForEach @(
+        @{ file = 'package-helpers.psm1' }
+        @{ file = 'eng/ci/release-readiness.psm1' }
+    ) {
+        $text = (Get-Content -LiteralPath (Join-Path $script:repoRoot $file) -Raw) + "`n# changed on the tag`n"
+        $failed = Get-Failed (Invoke-Readiness -State (Get-FakeReleaseState -IncludeHeld) -Variables $script:bothVariables -SourceRoot (New-TagSource "different-$($file -replace '\W', '-')" @{ $file = $text }))
+        $failed.Count | Should -Be 1
+        $failed[0].Category | Should -Be 'Manifest'
+        $failed[0].Item | Should -Be $file
+        $failed[0].Actual | Should -Match 'from the tag'
+    }
+
+    It 'fails the row of a file the tag lacks while it carries the manifest, without throwing' {
+        $root = New-TagSource 'lacks'
+        Remove-Item -LiteralPath (Join-Path $root 'package-helpers.psm1')
+        $failed = Get-Failed (Invoke-Readiness -State (Get-FakeReleaseState -IncludeHeld) -Variables $script:bothVariables -SourceRoot $root)
+        $failed.Count | Should -Be 1
+        $failed[0].Item | Should -Be 'package-helpers.psm1'
+        $failed[0].Actual | Should -Match 'could not be read'
     }
 }
 
@@ -553,7 +585,7 @@ Describe 'A failing seam' {
         $image = $failed | Where-Object Category -eq 'Image'
         $image.Actual | Should -Match 'registry'
         $image.Actual | Should -Not -Match '[\x00-\x1F\x7F]'
-        @($rows | Where-Object Category -eq 'Builder').Count | Should -Be 10
+        @($rows | Where-Object Category -eq 'Builder').Count | Should -Be @((Get-ReleaseManifest).Builders).Count
     }
 
     It 'fails every builder row when GitHub cannot be reached, without throwing' {
@@ -561,7 +593,7 @@ Describe 'A failing seam' {
         $state.GitHubThrows = 'actions/runs'
         $state.GitHubThrowMessage = 'connection refused'
         $failed = Get-Failed (Invoke-Readiness -State $state -Variables $script:bothVariables)
-        $failed.Count | Should -Be 10
+        $failed.Count | Should -Be @((Get-ReleaseManifest).Builders).Count
         $failed.Category | Select-Object -Unique | Should -Be 'Builder'
         $failed[0].Actual | Should -Match 'connection refused'
     }

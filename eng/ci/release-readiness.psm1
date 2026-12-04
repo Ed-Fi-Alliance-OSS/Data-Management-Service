@@ -500,14 +500,16 @@ function Invoke-ReleaseReadiness {
 function Test-ReleaseManifestSource {
     <#
     .SYNOPSIS
-        Returns a Manifest row when the tag's source tree carries a release manifest: whether it is
-        the one this module reads.
+        Returns a Manifest row for each readiness file that decides the result, when the tag's
+        source tree carries a release manifest: whether it is the one this checkout reads.
     .DESCRIPTION
         The builders ran, and the flip runs, the tag's own workflows, while this module reads the
-        manifest of the checkout it runs from. A tag whose manifest differs builds and promotes a
-        different release than the one checked here, so the row fails and says to run the check
-        from the tag. The files are compared as text, with line endings ignored. A tag whose tree
-        has no manifest, from before it existed, gets no row.
+        files of the checkout it runs from. Three of them decide the result: release-manifest.psm1
+        lists what is released, package-helpers.psm1 supplies the expected versions, and
+        release-readiness.psm1 holds the check rules. When the tag's copy of any of them differs,
+        this check can judge a different release than the one the flip promotes, so that file's row
+        fails and says to run the check from the tag. The files are compared as text, with line
+        endings ignored. A tag whose tree has no manifest, from before it existed, gets no rows.
     #>
     [CmdletBinding()]
     [OutputType([pscustomobject])]
@@ -515,21 +517,26 @@ function Test-ReleaseManifestSource {
         [Parameter(Mandatory)] [string] $SourceRoot
     )
 
-    $tagManifest = Join-Path $SourceRoot 'eng/ci/release-manifest.psm1'
-    if (-not (Test-Path -LiteralPath $tagManifest -PathType Leaf)) {
+    if (-not (Test-Path -LiteralPath (Join-Path $SourceRoot 'eng/ci/release-manifest.psm1') -PathType Leaf)) {
         return
     }
 
-    $item = 'eng/ci/release-manifest.psm1'
+    $files = @(
+        @{ Item = 'eng/ci/release-manifest.psm1'; Local = (Join-Path $PSScriptRoot 'release-manifest.psm1') }
+        @{ Item = 'eng/ci/release-readiness.psm1'; Local = (Join-Path $PSScriptRoot 'release-readiness.psm1') }
+        @{ Item = 'package-helpers.psm1'; Local = (Join-Path $PSScriptRoot '../../package-helpers.psm1') }
+    )
     $expected = "the tag's, so the release checked is the one the flip promotes"
-    try {
-        $read = { param($Path) (Get-Content -LiteralPath $Path -Raw) -replace "`r`n", "`n" }
-        $same = (& $read $tagManifest) -ceq (& $read (Join-Path $PSScriptRoot 'release-manifest.psm1'))
-        $actual = if ($same) { "the tag's" } else { "differs from the tag's: run this check from the tag" }
-        New-ReadinessRow -Category Manifest -Item $item -Expected $expected -Actual $actual -Passed $same
-    }
-    catch {
-        New-ReadinessRow -Category Manifest -Item $item -Expected $expected -Actual "could not be read: $($_.Exception.Message)" -Passed $false
+    $read = { param($Path) (Get-Content -LiteralPath $Path -Raw) -replace "`r`n", "`n" }
+    foreach ($file in $files) {
+        try {
+            $same = (& $read (Join-Path $SourceRoot $file.Item)) -ceq (& $read $file.Local)
+            $actual = if ($same) { "the tag's" } else { "differs from the tag's: run this check from the tag" }
+            New-ReadinessRow -Category Manifest -Item $file.Item -Expected $expected -Actual $actual -Passed $same
+        }
+        catch {
+            New-ReadinessRow -Category Manifest -Item $file.Item -Expected $expected -Actual "could not be read: $($_.Exception.Message)" -Passed $false
+        }
     }
 }
 
