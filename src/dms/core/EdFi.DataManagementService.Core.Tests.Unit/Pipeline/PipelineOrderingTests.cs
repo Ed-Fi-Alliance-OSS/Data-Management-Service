@@ -2128,6 +2128,21 @@ public class PipelineOrderingTests
             errors["$."]![0]!.GetValue<string>().Should().Contain("UTF-8");
         }
 
+        [Test]
+        public async Task It_reports_an_exact_duplicate_before_a_later_invalid_utf8_value_on_identity()
+        {
+            byte[] body = [.. "{\"FirstName\":1,\"FirstName\":2,\"LastName\":\""u8, 0xFF, .. "\"}"u8];
+            var problem = await RejectBody(IdentityJsonBodyPipeline, body, ProblemJson);
+
+            var errors = problem["validationErrors"]!.AsObject();
+            errors.Select(e => e.Key).Should().Equal("$.FirstName");
+            errors["$.FirstName"]!
+                .AsArray()
+                .Select(e => e!.GetValue<string>())
+                .Should()
+                .Equal("An item with the same key has already been added.");
+        }
+
         /// <summary>
         /// The cases above must name every pipeline that validates a body, so a pipeline composed
         /// later cannot take either step without its media type being decided here.
