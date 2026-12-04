@@ -545,6 +545,10 @@ Describe "on-dms-pullrequest.yml CI budget wiring" {
     }
 
     Context "The aggregate gate reports on every ready pull request" {
+        It "requires the repository-wide CSharpier check" {
+            Get-GateDependency | Should -Contain 'check-csharpier'
+        }
+
         It "runs whatever its dependencies did, except on a draft" {
             # dms-ci-gate is the merge queue's required check. It has to run and report even when
             # every dependency skipped, which is the docs-only case. A draft cannot be merged or
