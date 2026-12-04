@@ -416,8 +416,8 @@ Minimum adapter surface per compiled scope:
 | `ScopeKind` | Distinguishes `Root`, `NonCollection`, and `Collection` so Core knows whether to emit `ScopeInstanceAddress` or `CollectionRowAddress` |
 | `ImmediateParentJsonScope` | Compiled parent scope that directly owns this scope/item; collection-aligned `_ext` scopes point at the aligned base scope rather than an ordinal path |
 | `CollectionAncestorsInOrder` | Compiled collection scopes on the path from the root-most collection ancestor to the immediate parent collection ancestor |
-| `SemanticIdentityRelativePathsInOrder` | For persisted multi-item collection scopes, the non-empty compiled semantic identity member paths in `CollectionMergePlan.SemanticIdentityBindings` order |
-| `CanonicalScopeRelativeMemberPaths` | Canonical scope-relative member-path vocabulary Core uses when emitting `SemanticIdentityPart.RelativePath` and `HiddenMemberPaths` |
+| `SemanticIdentityRelativePathsInOrder` | For persisted multi-item collection scopes, the non-empty compiled semantic identity member paths in `CollectionMergePlan.SemanticIdentityBindings` order. This is the ordered row key Core uses when emitting `SemanticIdentityPart.RelativePath`. A path can name a member that a child scope owns: when a rule names `assessmentReference`, the collection still identifies the row by `assessmentReference.assessmentIdentifier` |
+| `CanonicalScopeRelativeMemberPaths` | Canonical scope-relative paths of the members this scope owns, the vocabulary Core uses when emitting the scope's `HiddenMemberPaths`. A member that a child scope owns is listed there, not here: when a rule names `assessmentReference`, that scope lists `assessmentIdentifier` |
 
 Lifecycle and validation rules:
 
