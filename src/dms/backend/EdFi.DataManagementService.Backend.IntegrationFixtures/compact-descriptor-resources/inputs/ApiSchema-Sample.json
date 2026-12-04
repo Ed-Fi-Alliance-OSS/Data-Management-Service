@@ -66,14 +66,12 @@
     "description": "Compact descriptor resource references, transitive identities, collections and extensions.",
     "abstractResources": {},
     "caseInsensitiveEndpointNameMapping": {
-      "schooltypedescriptors": "schoolTypeDescriptors",
-      "compactdescriptoritems": "compactDescriptorItems"
+      "schooltypedescriptors": "schoolTypeDescriptors"
     },
     "educationOrganizationHierarchy": {},
     "educationOrganizationTypes": [],
     "resourceNameMapping": {
-      "SchoolTypeDescriptor": "schoolTypeDescriptors",
-      "CompactDescriptorItem": "compactDescriptorItems"
+      "SchoolTypeDescriptor": "schoolTypeDescriptors"
     },
     "resourceSchemas": {
       "schoolTypeDescriptors": {
