@@ -84,9 +84,10 @@ internal interface IRelationalWriteSecondCommandPhase
 /// namespace before relationship is what makes a namespace denial win over a concurrent relationship
 /// denial — the same ordering the stored-value checks use in the first phase. Both authorization
 /// statements precede the <c>dms.Document</c> insert, so a create's artifacts exist only once the proposed
-/// values authorized; where a check cannot join the command — an unrenameable claim binding, or a
-/// parameter count the earlier statements left no room for — its ordered segment runs first, before the
-/// data-modifying statements are built. The deferred dispositions that need no statement of their own (a
+/// values authorized; where a check cannot join the command — an unrenameable claim binding, a parameter
+/// count the earlier statements left no room for, or a SQL Server value the command's binding will refuse
+/// before any statement runs — its ordered segment runs first, before the data-modifying statements are
+/// built. The deferred dispositions that need no statement of their own (a
 /// caller with no claims, a proposed plan that cannot be reconciled with the finalized root row) are held
 /// back until the command has run, so a namespace denial still outranks them.
 /// </para>
@@ -176,8 +177,8 @@ internal sealed class CompositeRelationalWriteSecondCommand(
         // Partitioning needs the namespace position even when planning failed and left no plan to read it
         // from; without it every view would count as preceding and the ones configured after NamespaceBased
         // would run before a failure that precedes them.
-        var namespaceConfiguredIndex =
-            namespacePlan?.Checks[0].RawConfiguredIndex ?? ProposedNamespaceConfiguredIndex(request);
+        var namespaceConfiguredIndex = namespacePlan?.Checks[0].RawConfiguredIndex
+            ?? ProposedNamespaceConfiguredIndex(request);
 
         if (
             TryPlanCustomView(
@@ -462,8 +463,7 @@ internal sealed class CompositeRelationalWriteSecondCommand(
         CancellationToken cancellationToken
     )
     {
-        var denyingCheck =
-            customViewPlan.SelfBasisDenial
+        var denyingCheck = customViewPlan.SelfBasisDenial
             ?? throw new InvalidOperationException(
                 "Self-basis denial resolution requires a denying self-basis check."
             );
@@ -634,12 +634,21 @@ internal sealed class CompositeRelationalWriteSecondCommand(
             .ConfigureAwait(false);
 
         if (
-            relationshipCommand is not null
-            && !CanCoBatchRelationshipIntoDml(runtimeCheck!, relationshipCommand, budget)
+            (
+                relationshipCommand is not null
+                && !CanCoBatchRelationshipIntoDml(runtimeCheck!, relationshipCommand, budget)
+            )
+            || (
+                (namespacePlan is not null || customViewPlan is not null || relationshipCommand is not null)
+                && BindsARefusedValue(request, preparation)
+            )
         )
         {
             // Create artifacts only after proposed authorization: a check that cannot join the command has
-            // to run, and pass, before the data-modifying statements are built at all.
+            // to run, and pass, before the data-modifying statements are built at all. So do the checks of
+            // a command whose binding will refuse a value: the refusal stops the command before any of its
+            // statements runs, and would otherwise preempt the denial the caller must see. A write with no
+            // proposed check has no denial to preempt, so its values are not scanned.
             if (
                 await RunProposedFiltersOnlyAsync(
                         request,
@@ -655,16 +664,18 @@ internal sealed class CompositeRelationalWriteSecondCommand(
                 return new SecondCommandExecution(null, precedingDenial);
             }
 
-            var standaloneDenial = await ExecuteStandaloneRelationshipAsync(
-                    request,
-                    runtimeCheck!,
-                    relationshipCommand,
-                    writeSession,
-                    cancellationToken
-                )
-                .ConfigureAwait(false);
-
-            if (standaloneDenial is not null)
+            if (
+                relationshipCommand is not null
+                && await ExecuteStandaloneRelationshipAsync(
+                        request,
+                        runtimeCheck!,
+                        relationshipCommand,
+                        writeSession,
+                        cancellationToken
+                    )
+                    .ConfigureAwait(false)
+                    is { } standaloneDenial
+            )
             {
                 return new SecondCommandExecution(null, standaloneDenial);
             }
@@ -1048,6 +1059,42 @@ internal sealed class CompositeRelationalWriteSecondCommand(
             .ConfigureAwait(false);
 
         return new DmlPreparation(collectionItemIdBindings, plan);
+    }
+
+    /// <summary>
+    /// Whether binding the DML statements will refuse a value, by the same rule the binding applies
+    /// (<see cref="MssqlParameterDeclarations.Refuses"/>): on SQL Server, a string wider than its column in
+    /// UTF-16 code units, which can be within the request's <c>maxLength</c> (counted in text elements), or a
+    /// decimal with more integer digits than its column holds. PostgreSQL declares nothing and refuses nothing.
+    /// </summary>
+    private static bool BindsARefusedValue(RelationalWriteExecutorRequest request, DmlPreparation preparation)
+    {
+        if (request.MappingSet.Key.Dialect is not SqlDialect.Mssql)
+        {
+            return false;
+        }
+
+        foreach (var statement in preparation.Plan.StatementsInOrder)
+        {
+            var bindings = statement.TableWritePlan.ColumnBindings;
+
+            foreach (var row in statement.Rows)
+            {
+                for (var bindingIndex = 0; bindingIndex < bindings.Length; bindingIndex++)
+                {
+                    if (
+                        bindings[bindingIndex].Column.ScalarType is { } scalarType
+                        && row.Values[bindingIndex] is FlattenedWriteValue.Literal(var value)
+                        && MssqlParameterDeclarations.Refuses(scalarType, value)
+                    )
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+
+        return false;
     }
 
     /// <summary>
@@ -2098,7 +2145,8 @@ internal sealed class CompositeRelationalWriteSecondCommand(
                 DocumentId: 0L,
                 statementPlan.ProposedNamespace,
                 statementPlan.Checks,
-                statementPlan.PrefixParameterization
+                statementPlan.PrefixParameterization,
+                IsWrite: true
             )
         );
     }

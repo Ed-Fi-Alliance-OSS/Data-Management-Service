@@ -5883,6 +5883,52 @@ public class Given_Default_Relational_Write_Executor
         failureMessage.Should().NotContain("not yet supported");
     }
 
+    /// <summary>
+    /// On SQL Server a value too wide for its column is refused while the DML is built. It is answered as the
+    /// unknown failure (the <c>urn:ed-fi:api:system</c> 500) that SQL Server's own rejection of the value
+    /// produced, rather than escaping to the generic 500, and the attempt rolls back.
+    /// </summary>
+    [TestCase(RelationalWriteOperationKind.Post)]
+    [TestCase(RelationalWriteOperationKind.Put)]
+    public async Task It_answers_a_refused_parameter_value_as_an_unknown_failure_and_rolls_back(
+        RelationalWriteOperationKind operationKind
+    )
+    {
+        var request = CreateRequest(operationKind);
+        _noProfileMergeSynthesizer.ResultToReturn = CreateMergeResult(
+            request.WritePlan.TablePlansInDependencyOrder[0],
+            currentSchoolId: 255901,
+            mergedSchoolId: 255901,
+            currentName: "Lincoln High",
+            mergedName: "Lincoln High Updated"
+        );
+        _noProfilePersister.ExceptionToThrow = new MssqlParameterRefusedException(
+            "SQL Server string parameter '@name' carries a value of 76 UTF-16 code units, wider than its "
+                + "declared length of 75. It is not bound, because the parameter would truncate it."
+        );
+
+        var result = await _sut.ExecuteAsync(request);
+
+        var failureMessage =
+            operationKind == RelationalWriteOperationKind.Post
+                ? result
+                    .Should()
+                    .BeOfType<RelationalWriteExecutorResult.Upsert>()
+                    .Which.Result.Should()
+                    .BeOfType<UpsertResult.UnknownFailure>()
+                    .Which.FailureMessage
+                : result
+                    .Should()
+                    .BeOfType<RelationalWriteExecutorResult.Update>()
+                    .Which.Result.Should()
+                    .BeOfType<UpdateResult.UnknownFailure>()
+                    .Which.FailureMessage;
+        failureMessage.Should().Contain("'@name'").And.Contain("declared length of 75");
+        _noProfilePersister.TryPersistCallCount.Should().Be(1);
+        _writeSessionFactory.Session.RollbackCallCount.Should().Be(1);
+        _writeSessionFactory.Session.CommitCallCount.Should().Be(0);
+    }
+
     [Test]
     public async Task It_shapes_planner_contract_mismatch_as_profile_contract_mismatch_result()
     {
@@ -9273,8 +9319,7 @@ public class Given_Default_Relational_Write_Executor
         var mappingSet = CreateMappingSet(resourceModel, [resolvedRootWritePlan], dialect);
         var createDocumentUuid = CreateDocumentUuid;
         var updateDocumentUuid = UpdateDocumentUuid;
-        var resolvedTargetContext =
-            targetContext
+        var resolvedTargetContext = targetContext
             ?? (
                 operationKind == RelationalWriteOperationKind.Put
                     ? new RelationalWriteTargetContext.ExistingDocument(345L, updateDocumentUuid, 44L)
@@ -10391,8 +10436,8 @@ public class Given_Default_Relational_Write_Executor
     private sealed class ThrowingRelationalCommandExecutor(SqlDialect dialect, DbException exceptionToThrow)
         : IRelationalCommandExecutor
     {
-        private readonly DbException _exceptionToThrow =
-            exceptionToThrow ?? throw new ArgumentNullException(nameof(exceptionToThrow));
+        private readonly DbException _exceptionToThrow = exceptionToThrow
+            ?? throw new ArgumentNullException(nameof(exceptionToThrow));
 
         public SqlDialect Dialect { get; } = dialect;
 

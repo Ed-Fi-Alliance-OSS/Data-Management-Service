@@ -7,6 +7,7 @@ using System.Data.Common;
 using System.Diagnostics;
 using EdFi.DataManagementService.Backend.Etag;
 using EdFi.DataManagementService.Backend.External;
+using EdFi.DataManagementService.Backend.Plans;
 using EdFi.DataManagementService.Backend.Profile;
 using EdFi.DataManagementService.Core.Configuration;
 using EdFi.DataManagementService.Core.DocumentCache;
@@ -44,14 +45,14 @@ internal sealed class DefaultRelationalWriteExecutor(
     IDocumentCacheProviderCommandTimeoutClassifier? documentCacheProviderCommandTimeoutClassifier = null
 ) : IRelationalWriteExecutor
 {
-    private readonly IRelationalWriteSessionFactory _writeSessionFactory =
-        writeSessionFactory ?? throw new ArgumentNullException(nameof(writeSessionFactory));
+    private readonly IRelationalWriteSessionFactory _writeSessionFactory = writeSessionFactory
+        ?? throw new ArgumentNullException(nameof(writeSessionFactory));
 
-    private readonly IServedEtagComposer _servedEtagComposer =
-        servedEtagComposer ?? throw new ArgumentNullException(nameof(servedEtagComposer));
+    private readonly IServedEtagComposer _servedEtagComposer = servedEtagComposer
+        ?? throw new ArgumentNullException(nameof(servedEtagComposer));
 
-    private readonly ResourceLinksOptions _linksOptions =
-        linksOptions?.Value ?? throw new ArgumentNullException(nameof(linksOptions));
+    private readonly ResourceLinksOptions _linksOptions = linksOptions?.Value
+        ?? throw new ArgumentNullException(nameof(linksOptions));
 
     private readonly IDocumentCacheWriterTelemetry _documentCacheWriterTelemetry =
         documentCacheWriterTelemetry ?? NoOpDocumentCacheWriterTelemetry.Instance;
@@ -67,15 +68,14 @@ internal sealed class DefaultRelationalWriteExecutor(
         documentCacheProviderCommandTimeoutClassifier
         ?? NoOpDocumentCacheProviderCommandTimeoutClassifier.Instance;
 
-    private readonly ILogger<DefaultRelationalWriteExecutor> _logger =
-        logger ?? NullLogger<DefaultRelationalWriteExecutor>.Instance;
+    private readonly ILogger<DefaultRelationalWriteExecutor> _logger = logger
+        ?? NullLogger<DefaultRelationalWriteExecutor>.Instance;
 
     /// <summary>
     /// The composite first phase: target capture and lock, stored authorization, reference
     /// resolution, and current-state hydration in one command. Test seams may substitute a fake.
     /// </summary>
-    private readonly IRelationalWriteFirstPhase _writeFirstPhase =
-        writeFirstPhase
+    private readonly IRelationalWriteFirstPhase _writeFirstPhase = writeFirstPhase
         ?? new CompositeRelationalWriteFirstPhase(
             naturalKeyLookupCommandBuilder
                 ?? throw new ArgumentNullException(nameof(naturalKeyLookupCommandBuilder)),
@@ -104,8 +104,7 @@ internal sealed class DefaultRelationalWriteExecutor(
     /// The second command: the proposed namespace and proposed relationship <c>AUTH1</c> statements, plus
     /// the data-modifying statements and the committed <c>ContentVersion</c> read in DML mode.
     /// </summary>
-    private readonly IRelationalWriteSecondCommandPhase _secondCommandPhase =
-        secondCommandPhase
+    private readonly IRelationalWriteSecondCommandPhase _secondCommandPhase = secondCommandPhase
         ?? new CompositeRelationalWriteSecondCommand(
             relationalParameterConfigurator,
             relationshipAuthorizationProviderFailureExtractor,
@@ -445,8 +444,7 @@ internal sealed class DefaultRelationalWriteExecutor(
             }
             else
             {
-                var persistedTarget =
-                    secondCommand.PersistResult
+                var persistedTarget = secondCommand.PersistResult
                     ?? throw new InvalidOperationException(
                         "The second command ran in DML mode but returned no persisted target."
                     );
@@ -516,6 +514,14 @@ internal sealed class DefaultRelationalWriteExecutor(
                 [ex.FailureMessage],
                 ex.Diagnostics
             );
+        }
+        catch (MssqlParameterRefusedException ex)
+        {
+            // A value too wide for its SQL Server column is refused while its command is built, so no
+            // statement runs. It is answered as the unknown failure SQL Server's own rejection of the value
+            // produced; the message names the parameter and sizes, never the value.
+            await writeSession.RollbackAsync(cancellationToken).ConfigureAwait(false);
+            return RelationalWriteExecutorResults.BuildUnknownFailureResult(input.OperationKind, ex.Message);
         }
         catch (DbException ex)
         {

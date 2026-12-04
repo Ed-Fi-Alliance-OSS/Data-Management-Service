@@ -39,16 +39,16 @@ internal sealed class DescriptorWriteHandler(
     IDocumentCacheProviderCommandTimeoutClassifier? documentCacheProviderCommandTimeoutClassifier = null
 ) : IDescriptorWriteHandler
 {
-    private readonly IRelationalWriteTargetLookupService _targetLookupService =
-        targetLookupService ?? throw new ArgumentNullException(nameof(targetLookupService));
-    private readonly IRelationalWriteExceptionClassifier _writeExceptionClassifier =
-        writeExceptionClassifier ?? throw new ArgumentNullException(nameof(writeExceptionClassifier));
-    private readonly IRelationalDeleteConstraintResolver _deleteConstraintResolver =
-        deleteConstraintResolver ?? throw new ArgumentNullException(nameof(deleteConstraintResolver));
-    private readonly IRelationalWriteSessionFactory _writeSessionFactory =
-        writeSessionFactory ?? throw new ArgumentNullException(nameof(writeSessionFactory));
-    private readonly ILogger<DescriptorWriteHandler> _logger =
-        logger ?? throw new ArgumentNullException(nameof(logger));
+    private readonly IRelationalWriteTargetLookupService _targetLookupService = targetLookupService
+        ?? throw new ArgumentNullException(nameof(targetLookupService));
+    private readonly IRelationalWriteExceptionClassifier _writeExceptionClassifier = writeExceptionClassifier
+        ?? throw new ArgumentNullException(nameof(writeExceptionClassifier));
+    private readonly IRelationalDeleteConstraintResolver _deleteConstraintResolver = deleteConstraintResolver
+        ?? throw new ArgumentNullException(nameof(deleteConstraintResolver));
+    private readonly IRelationalWriteSessionFactory _writeSessionFactory = writeSessionFactory
+        ?? throw new ArgumentNullException(nameof(writeSessionFactory));
+    private readonly ILogger<DescriptorWriteHandler> _logger = logger
+        ?? throw new ArgumentNullException(nameof(logger));
 
     /// <summary>
     /// Validates <c>auth.{StrategyName}</c> for views that execute ahead of a preflight terminal. Terminals
@@ -58,8 +58,8 @@ internal sealed class DescriptorWriteHandler(
     /// </summary>
     private readonly IRelationalCommandExecutor? _customViewValidationCommandExecutor =
         customViewValidationCommandExecutor;
-    private readonly IServedEtagComposer _servedEtagComposer =
-        servedEtagComposer ?? throw new ArgumentNullException(nameof(servedEtagComposer));
+    private readonly IServedEtagComposer _servedEtagComposer = servedEtagComposer
+        ?? throw new ArgumentNullException(nameof(servedEtagComposer));
     private readonly IRelationshipAuthorizationProviderFailureExtractor _relationshipAuthorizationProviderFailureExtractor =
         relationshipAuthorizationProviderFailureExtractor
         ?? DefaultRelationshipAuthorizationProviderFailureExtractor.Instance;
@@ -157,8 +157,7 @@ internal sealed class DescriptorWriteHandler(
                     )
                     .ConfigureAwait(false);
 
-                var targetContext =
-                    RelationalWriteSupport.TryTranslateTargetContext(targetLookupResult)
+                var targetContext = RelationalWriteSupport.TryTranslateTargetContext(targetLookupResult)
                     ?? throw new InvalidOperationException(
                         $"Unexpected target lookup result type '{targetLookupResult.GetType().Name}' for descriptor POST."
                     );
@@ -383,6 +382,18 @@ internal sealed class DescriptorWriteHandler(
             return new UpsertResult.UnknownFailure(
                 "An unexpected error occurred while processing the descriptor request."
             );
+        }
+        catch (MssqlParameterRefusedException ex)
+        {
+            // A value too wide for its SQL Server column is refused while the command is built, before any
+            // statement runs. It is answered as the unknown failure SQL Server's own rejection produced; the
+            // message names the parameter and sizes, never the value.
+            if (writeSession is not null)
+            {
+                await TryRollbackAsync(writeSession, cancellationToken).ConfigureAwait(false);
+            }
+
+            return new UpsertResult.UnknownFailure(ex.Message);
         }
         finally
         {
@@ -610,8 +621,7 @@ internal sealed class DescriptorWriteHandler(
                 return new UpdateResult.UpdateFailureNotExists();
             }
 
-            var targetContext =
-                RelationalWriteSupport.TryTranslateTargetContext(targetLookupResult)
+            var targetContext = RelationalWriteSupport.TryTranslateTargetContext(targetLookupResult)
                 ?? throw new InvalidOperationException(
                     $"Unexpected target lookup result type '{targetLookupResult.GetType().Name}' for descriptor PUT."
                 );
@@ -673,6 +683,18 @@ internal sealed class DescriptorWriteHandler(
             return new UpdateResult.UnknownFailure(
                 "An unexpected error occurred while processing the descriptor request."
             );
+        }
+        catch (MssqlParameterRefusedException ex)
+        {
+            // A value too wide for its SQL Server column is refused while the command is built, before any
+            // statement runs. It is answered as the unknown failure SQL Server's own rejection produced; the
+            // message names the parameter and sizes, never the value.
+            if (writeSession is not null)
+            {
+                await TryRollbackAsync(writeSession, cancellationToken).ConfigureAwait(false);
+            }
+
+            return new UpdateResult.UnknownFailure(ex.Message);
         }
         finally
         {
@@ -832,16 +854,15 @@ internal sealed class DescriptorWriteHandler(
                             // Configured order: the views configured at or before NamespaceBased, then the
                             // namespace check, then the rest, and ownership last among the AND filters whatever
                             // position CMS gave it. The first failure is the one reported.
-                            outcome =
-                                await AuthorizeLockedDescriptorDeleteCustomViewsAsync(
-                                        request,
-                                        resolvedDeleteTarget.DocumentId,
-                                        customViewsBeforeNamespace,
-                                        customViewAuthorization,
-                                        sessionCommandExecutor,
-                                        cancellationToken
-                                    )
-                                    .ConfigureAwait(false)
+                            outcome = await AuthorizeLockedDescriptorDeleteCustomViewsAsync(
+                                    request,
+                                    resolvedDeleteTarget.DocumentId,
+                                    customViewsBeforeNamespace,
+                                    customViewAuthorization,
+                                    sessionCommandExecutor,
+                                    cancellationToken
+                                )
+                                .ConfigureAwait(false)
                                 ?? (
                                     storedNamespaceAuthorization is null
                                         ? null
@@ -2084,7 +2105,8 @@ internal sealed class DescriptorWriteHandler(
                 documentId,
                 proposedNamespace,
                 namespaceAuthorization.Checks,
-                namespaceAuthorization.NamespacePrefixParameterization
+                namespaceAuthorization.NamespacePrefixParameterization,
+                IsWrite: true
             ),
             cancellationToken
         );
@@ -4215,7 +4237,13 @@ internal sealed class DescriptorWriteHandler(
 
         return new RelationalCommand(
             Sql,
-            BuildInsertParameters(body, documentUuid, resourceKeyId, createdByOwnershipTokenId)
+            BuildInsertParameters(
+                body,
+                documentUuid,
+                resourceKeyId,
+                createdByOwnershipTokenId,
+                SqlDialect.Pgsql
+            )
         );
     }
 
@@ -4267,7 +4295,13 @@ internal sealed class DescriptorWriteHandler(
 
         return new RelationalCommand(
             Sql,
-            BuildInsertParameters(body, documentUuid, resourceKeyId, createdByOwnershipTokenId)
+            BuildInsertParameters(
+                body,
+                documentUuid,
+                resourceKeyId,
+                createdByOwnershipTokenId,
+                SqlDialect.Mssql
+            )
         );
     }
 
@@ -4306,7 +4340,7 @@ internal sealed class DescriptorWriteHandler(
             WHERE document."DocumentId" = @documentId;
             """;
 
-        return new RelationalCommand(Sql, BuildUpdateParameters(body, documentId));
+        return new RelationalCommand(Sql, BuildUpdateParameters(body, documentId, SqlDialect.Pgsql));
     }
 
     private static RelationalCommand BuildMssqlUpdateCommand(ExtractedDescriptorBody body, long documentId)
@@ -4340,7 +4374,7 @@ internal sealed class DescriptorWriteHandler(
             WHERE document.[DocumentId] = @documentId;
             """;
 
-        return new RelationalCommand(Sql, BuildUpdateParameters(body, documentId));
+        return new RelationalCommand(Sql, BuildUpdateParameters(body, documentId, SqlDialect.Mssql));
     }
 
     // ── Persisted descriptor read ──────────────────────────────────────────
@@ -4680,10 +4714,11 @@ internal sealed class DescriptorWriteHandler(
         ExtractedDescriptorBody body,
         DocumentUuid documentUuid,
         short resourceKeyId,
-        short? createdByOwnershipTokenId
+        short? createdByOwnershipTokenId,
+        SqlDialect dialect
     )
     {
-        var parameters = BuildCommonFieldParameters(body);
+        var parameters = BuildCommonFieldParameters(body, dialect);
         parameters.Add(new RelationalParameter("@documentUuid", documentUuid.Value));
         parameters.Add(new RelationalParameter("@resourceKeyId", resourceKeyId));
         parameters.Add(
@@ -4699,10 +4734,11 @@ internal sealed class DescriptorWriteHandler(
 
     private static List<RelationalParameter> BuildUpdateParameters(
         ExtractedDescriptorBody body,
-        long documentId
+        long documentId,
+        SqlDialect dialect
     )
     {
-        var parameters = BuildCommonFieldParameters(body);
+        var parameters = BuildCommonFieldParameters(body, dialect);
         parameters.Add(new RelationalParameter("@documentId", documentId));
         AddEnqueueOutcomeParameters(parameters);
         return parameters;
@@ -4724,22 +4760,57 @@ internal sealed class DescriptorWriteHandler(
         );
     }
 
-    private static List<RelationalParameter> BuildCommonFieldParameters(ExtractedDescriptorBody body)
+    /// <summary>
+    /// Binds the <c>dms.Descriptor</c> field values. On SQL Server every field is declared from its column,
+    /// so a short value, a long value and a null declare the same type and the statement reuses one cached
+    /// plan; the declarations do nothing on PostgreSQL.
+    /// </summary>
+    /// <remarks>
+    /// The effective dates bind as SQL Server <c>date</c> values, the columns' type, also when null.
+    /// PostgreSQL keeps the <c>yyyy-MM-dd</c> text and its <c>::date</c> cast.
+    /// </remarks>
+    private static List<RelationalParameter> BuildCommonFieldParameters(
+        ExtractedDescriptorBody body,
+        SqlDialect dialect
+    )
     {
         return
         [
-            new RelationalParameter("@namespace", body.Namespace),
-            new RelationalParameter("@codeValue", body.CodeValue),
-            new RelationalParameter("@shortDescription", body.ShortDescription),
-            new RelationalParameter("@description", body.Description),
             new RelationalParameter(
-                "@effectiveBeginDate",
-                (object?)body.EffectiveBeginDate?.ToString("yyyy-MM-dd")
+                "@namespace",
+                body.Namespace,
+                MssqlParameterDeclarations.ForString(DescriptorStringColumnLengths.Namespace)
             ),
             new RelationalParameter(
-                "@effectiveEndDate",
-                (object?)body.EffectiveEndDate?.ToString("yyyy-MM-dd")
+                "@codeValue",
+                body.CodeValue,
+                MssqlParameterDeclarations.ForString(DescriptorStringColumnLengths.CodeValue)
             ),
+            new RelationalParameter(
+                "@shortDescription",
+                body.ShortDescription,
+                MssqlParameterDeclarations.ForString(DescriptorStringColumnLengths.ShortDescription)
+            ),
+            new RelationalParameter(
+                "@description",
+                body.Description,
+                MssqlParameterDeclarations.ForString(DescriptorStringColumnLengths.Description)
+            ),
+            BuildEffectiveDateParameter("@effectiveBeginDate", body.EffectiveBeginDate, dialect),
+            BuildEffectiveDateParameter("@effectiveEndDate", body.EffectiveEndDate, dialect),
         ];
     }
+
+    private static readonly Action<DbParameter> _declareMssqlDate = MssqlParameterDeclarations.For(
+        new RelationalScalarType(ScalarKind.Date)
+    );
+
+    private static RelationalParameter BuildEffectiveDateParameter(
+        string name,
+        DateOnly? value,
+        SqlDialect dialect
+    ) =>
+        dialect is SqlDialect.Mssql
+            ? new RelationalParameter(name, value, _declareMssqlDate)
+            : new RelationalParameter(name, (object?)value?.ToString("yyyy-MM-dd"));
 }

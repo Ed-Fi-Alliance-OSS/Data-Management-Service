@@ -28,6 +28,25 @@ internal static class NamespaceAuthorizationProblemDetailsScenario
     public const string SecondAuthorizedPrefix = "uri://ns2.org/";
     private const string UnauthorizedNamespace = "uri://other.example/assessments";
 
+    /// <summary>The synthetic resource's <c>namespace</c> maxLength.</summary>
+    private const int MaxNamespaceLength = 255;
+
+    /// <summary>
+    /// 38 emoji: within the synthetic resource's <c>name</c> maxLength of 75, counted in text elements, but 76
+    /// UTF-16 code units, one wider than its <c>nvarchar(75)</c> column on SQL Server.
+    /// </summary>
+    private static readonly string WiderThanSqlServerNameColumn = string.Concat(
+        Enumerable.Repeat(char.ConvertFromUtf32(0x1F600), 38)
+    );
+
+    /// <summary>
+    /// 37 emoji and two spaces: 39 text elements, within the <c>name</c> maxLength of 75, but 76 UTF-16 code units
+    /// whose only excess over <c>nvarchar(75)</c> is a trailing space. SQL Server would drop that space and store
+    /// the rest, so only the refusal before execution fails this write.
+    /// </summary>
+    private static readonly string WiderThanSqlServerNameColumnOnlyByTrailingSpaces =
+        string.Concat(Enumerable.Repeat(char.ConvertFromUtf32(0x1F600), 37)) + "  ";
+
     /// <summary>Configured prefixes as the failure formatter renders them: deduplicated and ordinal-sorted.</summary>
     public static IReadOnlyList<string> ConfiguredPrefixes { get; } =
     [AuthorizedPrefix, SecondAuthorizedPrefix];
@@ -169,15 +188,7 @@ internal static class NamespaceAuthorizationProblemDetailsScenario
             CreateNamespaceResourceBody(103, storedNamespace: null)
         );
 
-        await AssertProblemDetailsAsync(
-            response,
-            HttpStatusCode.Forbidden,
-            ProposedRequiredType,
-            "Authorization Denied",
-            "Access to the requested data could not be authorized. The 'Namespace' value has not been assigned "
-                + "but is required for authorization purposes.",
-            expectedErrors: []
-        );
+        await AssertProposedNamespaceRequiredAsync(response);
     }
 
     public static async Task It_returns_proposed_namespace_mismatch_problem_details_for_post_create(
@@ -192,18 +203,147 @@ internal static class NamespaceAuthorizationProblemDetailsScenario
             CreateNamespaceResourceBody(104, UnauthorizedNamespace)
         );
 
-        // §2.12 against proposed data omits "existing", which is what distinguishes it from the stored-value
-        // mismatch above.
+        await AssertProposedNamespaceMismatchAsync(response);
+    }
+
+    /// <summary>
+    /// An empty proposed namespace is denied as unassigned, like an omitted one. Recorded before the SQL Server
+    /// write path declared the proposed-namespace parameter, so a later change cannot move the decision.
+    /// </summary>
+    public static async Task It_returns_proposed_namespace_required_problem_details_for_an_empty_post_namespace(
+        ApiIntegrationHarness harness
+    )
+    {
+        await SeedReferenceDataAsync(harness);
+
+        using var response = await PostJsonAsync(
+            harness,
+            NamespaceResourcesEndpoint,
+            CreateNamespaceResourceBody(109, storedNamespace: "")
+        );
+
+        await AssertProposedNamespaceRequiredAsync(response);
+    }
+
+    /// <summary>
+    /// A proposed namespace at the field's maximum length that matches no prefix is denied as a mismatch, so a
+    /// long value is compared in full rather than cut to a prefix that could match.
+    /// </summary>
+    public static async Task It_returns_proposed_namespace_mismatch_problem_details_for_a_long_post_namespace(
+        ApiIntegrationHarness harness
+    )
+    {
+        await SeedReferenceDataAsync(harness);
+
+        using var response = await PostJsonAsync(
+            harness,
+            NamespaceResourcesEndpoint,
+            CreateNamespaceResourceBody(110, PadToMaxNamespaceLength(UnauthorizedNamespace + "/"))
+        );
+
+        await AssertProposedNamespaceMismatchAsync(response);
+    }
+
+    /// <summary>A proposed namespace at the field's maximum length that starts with a prefix is authorized.</summary>
+    public static async Task It_creates_a_resource_with_a_long_matching_post_namespace(
+        ApiIntegrationHarness harness
+    )
+    {
+        await SeedReferenceDataAsync(harness);
+
+        using var response = await PostJsonAsync(
+            harness,
+            NamespaceResourcesEndpoint,
+            CreateNamespaceResourceBody(111, PadToMaxNamespaceLength(AuthorizedPrefix))
+        );
+
+        response.StatusCode.Should().Be(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
+    }
+
+    /// <summary>
+    /// A denied proposed namespace is reported even when the request's name is too wide for its SQL Server
+    /// column: SQL Server refuses that value before its command runs, so the namespace check must run first.
+    /// </summary>
+    public static async Task It_returns_proposed_namespace_mismatch_problem_details_for_a_name_wider_than_its_sql_server_column(
+        ApiIntegrationHarness harness
+    )
+    {
+        await SeedReferenceDataAsync(harness);
+
+        using var response = await PostJsonAsync(
+            harness,
+            NamespaceResourcesEndpoint,
+            CreateNamespaceResourceBody(113, UnauthorizedNamespace, WiderThanSqlServerNameColumn)
+        );
+
+        await AssertProposedNamespaceMismatchAsync(response);
+    }
+
+    /// <summary>
+    /// Once the proposed namespace authorizes, SQL Server refuses the name that is too wide for its column. The
+    /// write answers the same System Error problem details SQL Server's own rejection produced, and nothing is
+    /// stored.
+    /// </summary>
+    public static Task It_refuses_an_authorized_post_whose_name_is_wider_than_its_sql_server_column(
+        ApiIntegrationHarness harness
+    ) => AssertRefusedAuthorizedPostAsync(harness, 114, WiderThanSqlServerNameColumn);
+
+    /// <summary>
+    /// A name whose only excess over its column is a trailing space is refused too, rather than stored with the
+    /// space dropped as SQL Server would store it: a value is never truncated.
+    /// </summary>
+    public static Task It_refuses_an_authorized_post_whose_name_exceeds_its_sql_server_column_only_by_trailing_spaces(
+        ApiIntegrationHarness harness
+    ) => AssertRefusedAuthorizedPostAsync(harness, 115, WiderThanSqlServerNameColumnOnlyByTrailingSpaces);
+
+    private static async Task AssertRefusedAuthorizedPostAsync(
+        ApiIntegrationHarness harness,
+        int authorizationNamespaceId,
+        string name
+    )
+    {
+        await SeedReferenceDataAsync(harness);
+
+        using var response = await PostJsonAsync(
+            harness,
+            NamespaceResourcesEndpoint,
+            CreateNamespaceResourceBody(authorizationNamespaceId, AuthorizedPrefix + "assessments", name)
+        );
+
         await AssertProblemDetailsAsync(
             response,
-            HttpStatusCode.Forbidden,
-            MismatchType,
-            "Authorization Denied",
-            "Access to the requested data could not be authorized. The 'Namespace' value of the data does not "
-                + $"start with any of the caller's associated namespace prefixes ('{AuthorizedPrefix}', "
-                + $"'{SecondAuthorizedPrefix}').",
+            HttpStatusCode.InternalServerError,
+            "urn:ed-fi:api:system",
+            "System Error",
+            "An unexpected problem has occurred.",
             expectedErrors: []
         );
+
+        using var queryResponse = await harness.HttpClient.GetAsync(
+            $"{NamespaceResourcesEndpoint}?authorizationNamespaceId={authorizationNamespaceId}"
+        );
+        var queryBody = await queryResponse.Content.ReadAsStringAsync();
+        queryResponse.StatusCode.Should().Be(HttpStatusCode.OK, queryBody);
+        JsonNode.Parse(queryBody)!.AsArray().Should().BeEmpty();
+    }
+
+    /// <summary>
+    /// GET-by-ID authorizes a stored namespace at the field's maximum length that starts with a prefix, and
+    /// returns it unchanged.
+    /// </summary>
+    public static async Task It_returns_the_resource_for_get_by_id_when_a_long_stored_namespace_matches(
+        ApiIntegrationHarness harness
+    )
+    {
+        await SeedReferenceDataAsync(harness);
+        var storedNamespace = PadToMaxNamespaceLength(SecondAuthorizedPrefix);
+        var locationPath = await CreateNamespaceResourceAsync(harness, 112, storedNamespace);
+
+        using var response = await harness.HttpClient.GetAsync(locationPath);
+
+        var body = await response.Content.ReadAsStringAsync();
+        response.StatusCode.Should().Be(HttpStatusCode.OK, body);
+        JsonNode.Parse(body)!["namespace"]!.GetValue<string>().Should().Be(storedNamespace);
     }
 
     public static async Task It_returns_403_rather_than_412_for_an_unauthorized_delete_with_a_stale_if_match(
@@ -279,8 +419,7 @@ internal static class NamespaceAuthorizationProblemDetailsScenario
         // The payload was rewritten only after SQL Server itself raised the conversion failure that the
         // production compiler's AUTH1 cast provokes, so the sanitized response is proved to come from a real
         // provider exception rather than a stubbed one.
-        var providerFailures =
-            harness.ProviderFailureRecorder?.ProviderFailures
+        var providerFailures = harness.ProviderFailureRecorder?.ProviderFailures
             ?? throw new InvalidOperationException(
                 "The provider failure recorder must be enabled for this scenario."
             );
@@ -325,8 +464,7 @@ internal static class NamespaceAuthorizationProblemDetailsScenario
         // The payload was rewritten only after SQL Server itself raised the conversion failure that the
         // production compiler's AUTH1 cast provokes, so the sanitized response is proved to come from a real
         // provider exception rather than a stubbed one.
-        var providerFailures =
-            harness.ProviderFailureRecorder?.ProviderFailures
+        var providerFailures = harness.ProviderFailureRecorder?.ProviderFailures
             ?? throw new InvalidOperationException(
                 "The provider failure recorder must be enabled for this scenario."
             );
@@ -346,23 +484,17 @@ internal static class NamespaceAuthorizationProblemDetailsScenario
         IReadOnlyList<string> update,
         IReadOnlyList<string> delete
     ) =>
-        new ConfigurableClaimSetProvider(
-            fixture,
-            (resource, action) =>
-                !string.Equals(
-                    resource.ResourceName,
-                    "AuthorizationNamespaceResource",
-                    StringComparison.Ordinal
-                )
-                    ? _noFurtherAuthorizationRequiredStrategy
-                    : action switch
-                    {
-                        "Create" => create,
-                        "Read" => read,
-                        "Update" => update,
-                        "Delete" => delete,
-                        _ => _noFurtherAuthorizationRequiredStrategy,
-                    }
+        new ConfigurableClaimSetProvider(fixture, (resource, action) =>
+            !string.Equals(resource.ResourceName, "AuthorizationNamespaceResource", StringComparison.Ordinal)
+                ? _noFurtherAuthorizationRequiredStrategy
+                : action switch
+                {
+                    "Create" => create,
+                    "Read" => read,
+                    "Update" => update,
+                    "Delete" => delete,
+                    _ => _noFurtherAuthorizationRequiredStrategy,
+                }
         );
 
     internal static async Task SeedReferenceDataAsync(ApiIntegrationHarness harness)
@@ -454,13 +586,14 @@ internal static class NamespaceAuthorizationProblemDetailsScenario
 
     private static JsonObject CreateNamespaceResourceBody(
         int authorizationNamespaceId,
-        string? storedNamespace
+        string? storedNamespace,
+        string? name = null
     )
     {
         JsonObject body = new()
         {
             ["authorizationNamespaceId"] = authorizationNamespaceId,
-            ["name"] = $"namespace-problem-details-{authorizationNamespaceId}",
+            ["name"] = name ?? $"namespace-problem-details-{authorizationNamespaceId}",
             ["schoolReference"] = new JsonObject { ["schoolId"] = SchoolId },
             ["classPeriods"] = new JsonArray(),
         };
@@ -486,6 +619,35 @@ internal static class NamespaceAuthorizationProblemDetailsScenario
 
         return await harness.HttpClient.SendAsync(request);
     }
+
+    /// <summary>Pads <paramref name="prefix"/> to the synthetic resource's 255-character namespace limit.</summary>
+    private static string PadToMaxNamespaceLength(string prefix) =>
+        prefix + new string('n', MaxNamespaceLength - prefix.Length);
+
+    private static Task AssertProposedNamespaceRequiredAsync(HttpResponseMessage response) =>
+        AssertProblemDetailsAsync(
+            response,
+            HttpStatusCode.Forbidden,
+            ProposedRequiredType,
+            "Authorization Denied",
+            "Access to the requested data could not be authorized. The 'Namespace' value has not been assigned "
+                + "but is required for authorization purposes.",
+            expectedErrors: []
+        );
+
+    // §2.12 against proposed data omits "existing", which is what distinguishes it from the stored-value
+    // mismatch.
+    private static Task AssertProposedNamespaceMismatchAsync(HttpResponseMessage response) =>
+        AssertProblemDetailsAsync(
+            response,
+            HttpStatusCode.Forbidden,
+            MismatchType,
+            "Authorization Denied",
+            "Access to the requested data could not be authorized. The 'Namespace' value of the data does not "
+                + $"start with any of the caller's associated namespace prefixes ('{AuthorizedPrefix}', "
+                + $"'{SecondAuthorizedPrefix}').",
+            expectedErrors: []
+        );
 
     private static async Task AssertProblemDetailsAsync(
         HttpResponseMessage response,

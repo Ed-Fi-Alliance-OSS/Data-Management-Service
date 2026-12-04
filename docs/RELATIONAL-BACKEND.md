@@ -879,6 +879,37 @@ never from its value:
 - PostgreSQL parameters, structured table-valued parameters and the selected-page JSON parameter
   are configured exactly as before.
 
+### SQL Server write parameters (DMS-1721)
+
+POST, PUT and DELETE commands follow the same rule, implemented once in `MssqlParameterDeclarations`
+and shared with the filter binder above. Every write parameter is declared from the column or
+contract it is bound to, so a short value, a long value and a null declare the same type and each
+write batch keeps one cached plan:
+
+- Row inserts and updates declare each parameter from its column's scalar type. The POST
+  target-capture `@nk` operands use the key column's type, the `dms.Descriptor` fields use
+  `DescriptorStringColumnLengths` and `date`, and proposed relationship subjects use the root
+  column they are read from.
+- A decimal is declared `decimal(p,s)` and bound as a `SqlDecimal` rounded to the column's scale,
+  half away from zero, which is how SQL Server's own assignment rounds. A value with more integer
+  digits than the column holds is refused before execution.
+- A date-time is declared `datetime2(7)`, the column's type, not the legacy `datetime` SqlClient
+  infers, so values before 1753 store.
+- The capture predicate compares rather than stores, so a decimal key value that is not exact at
+  its column's scale is a definite miss instead of rounding into a match.
+- The descriptor identity probe declares its URI `nvarchar(max)` and refuses no URI, so SQL Server
+  still decides a collation alias wider than 4,000 UTF-16 code units. Capture and reference
+  resolution keep their 4,000-unit limit and miss beyond it.
+- Namespace prefix patterns and `@proposedNamespace` are declared `nvarchar(max)` only when
+  `NamespaceAuthorizationExecutionRequest.IsWrite` is set; every write and delete caller sets it,
+  and GET-by-ID keeps its inferred declarations.
+- A refused value stops its command before any statement runs, and the write answers the
+  `urn:ed-fi:api:system` 500 that SQL Server's own rejection of the value produced. Lookups that
+  run before the request's verdict therefore treat such a value as a miss and never bind it, and
+  a DML command that carries proposed authorization runs those checks as commands of their own
+  first when one of its values would be refused, so the caller still sees the denial.
+- PostgreSQL command text, parameter types and binding are unchanged.
+
 ## 5. Mapping packs (optional)
 
 A "mapping pack" (`.mpack`) is a planned ahead-of-time-compiled artifact that would let DMS load
