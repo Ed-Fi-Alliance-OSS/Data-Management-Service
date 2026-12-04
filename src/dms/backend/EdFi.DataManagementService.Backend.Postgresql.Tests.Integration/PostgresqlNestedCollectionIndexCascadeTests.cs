@@ -47,11 +47,12 @@ internal static class PostgresqlCascadePlanParser
             return new(false, $"no internal child delete plan captured for {child}", null);
         }
 
-        var candidate = candidates[0];
-        List<JsonElement> scans = [];
-        Visit(
-            candidate.GetProperty("Plan"),
-            node =>
+        string? firstIndexName = null;
+
+        foreach (var candidate in candidates)
+        {
+            List<JsonElement> scans = [];
+            Visit(candidate.GetProperty("Plan"), node =>
             {
                 if (
                     node.TryGetProperty("Relation Name", out var relation)
@@ -63,15 +64,35 @@ internal static class PostgresqlCascadePlanParser
                 {
                     scans.Add(node);
                 }
-            }
-        );
+            });
 
-        if (scans.Count == 0)
-        {
-            return new(false, $"the child delete plan for {child} has no scan of the child table", null);
+            if (scans.Count == 0)
+            {
+                return new(false, $"the child delete plan for {child} has no scan of the child table", null);
+            }
+
+            foreach (var scan in scans)
+            {
+                var result = EvaluateScan(scan, child, foreignKeyColumns);
+
+                if (!result.IsValid)
+                {
+                    return result;
+                }
+
+                firstIndexName ??= result.IndexName;
+            }
         }
 
-        var scan = scans[0];
+        return new(true, "ok", firstIndexName);
+    }
+
+    private static PostgresqlCascadeAccessResult EvaluateScan(
+        JsonElement scan,
+        DbTableName child,
+        IReadOnlyList<string> foreignKeyColumns
+    )
+    {
         var nodeType = scan.GetProperty("Node Type").GetString();
         var indexNode = scan;
 
@@ -182,6 +203,66 @@ public class Given_A_Postgresql_Cascade_Plan_Parser
 
     private const string GoodScan =
         """{"Node Type":"Index Scan","Relation Name":"ChildTable","Schema":"edfi","Index Name":"IX_Child","Index Cond":"((\"Root\" = $1) AND (\"Parent\" = $2))"}""";
+
+    private const string SequentialScan =
+        """{"Node Type":"Seq Scan","Relation Name":"ChildTable","Schema":"edfi","Filter":"((\"Root\" = $1) AND (\"Parent\" = $2))"}""";
+
+    private const string UnboundScan =
+        """{"Node Type":"Index Scan","Relation Name":"ChildTable","Schema":"edfi","Index Name":"IX_Other","Index Cond":"(\"Other\" = $1)","Filter":"((\"Root\" = $2) AND (\"Parent\" = $3))"}""";
+
+    [TestCase(false, SequentialScan)]
+    [TestCase(true, SequentialScan)]
+    [TestCase(false, UnboundScan)]
+    [TestCase(true, UnboundScan)]
+    public void It_rejects_any_invalid_capture_regardless_of_order(bool invalidFirst, string invalidScan)
+    {
+        var valid = Plan("ChildTable", GoodScan);
+        var invalid = Plan("ChildTable", invalidScan);
+        JsonElement[] plans = invalidFirst ? [invalid, valid] : [valid, invalid];
+
+        PostgresqlCascadePlanParser.Evaluate(plans, _child, _columns).IsValid.Should().BeFalse();
+    }
+
+    [TestCase(false, SequentialScan)]
+    [TestCase(true, SequentialScan)]
+    [TestCase(false, UnboundScan)]
+    [TestCase(true, UnboundScan)]
+    public void It_rejects_any_invalid_access_within_a_capture_regardless_of_order(
+        bool invalidFirst,
+        string invalidScan
+    )
+    {
+        var scans = invalidFirst ? $"{invalidScan}, {GoodScan}" : $"{GoodScan}, {invalidScan}";
+
+        PostgresqlCascadePlanParser
+            .Evaluate([Plan("ChildTable", scans)], _child, _columns)
+            .IsValid.Should()
+            .BeFalse();
+    }
+
+    [Test]
+    public void It_accepts_multiple_valid_captures_and_accesses()
+    {
+        PostgresqlCascadePlanParser
+            .Evaluate(
+                [Plan("ChildTable", GoodScan), Plan("ChildTable", $"{GoodScan}, {GoodScan}")],
+                _child,
+                _columns
+            )
+            .IsValid.Should()
+            .BeTrue();
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void It_rejects_a_capture_without_child_access_even_when_another_capture_is_valid(bool emptyFirst)
+    {
+        var valid = Plan("ChildTable", GoodScan);
+        var empty = Plan("ChildTable", string.Empty);
+        JsonElement[] plans = emptyFirst ? [empty, valid] : [valid, empty];
+
+        PostgresqlCascadePlanParser.Evaluate(plans, _child, _columns).IsValid.Should().BeFalse();
+    }
 
     [Test]
     public void It_accepts_an_index_scan_bound_by_every_foreign_key_column()
@@ -441,15 +522,11 @@ public class Given_A_Postgresql_Nested_Collection_Index_Cascade(string fixtureNa
             )
         );
 
-        var plans = await CaptureCascadePlansAsync(
-            deleteSql,
-            parameters,
-            async connection =>
-            {
-                var deleted = await CountAsync(connection, scenario.Table, childPredicate, parameters);
-                deleted.Should().Be(0, $"{context}: the cascaded child rows are gone inside the transaction");
-            }
-        );
+        var plans = await CaptureCascadePlansAsync(deleteSql, parameters, async connection =>
+        {
+            var deleted = await CountAsync(connection, scenario.Table, childPredicate, parameters);
+            deleted.Should().Be(0, $"{context}: the cascaded child rows are gone inside the transaction");
+        });
 
         AssertChildAccess(plans, scenario, context);
         await AssertRestoredAsync(scenario, context);
@@ -466,24 +543,20 @@ public class Given_A_Postgresql_Nested_Collection_Index_Cascade(string fixtureNa
         var deleteSql = $"DELETE FROM {Quote(root.Table)} WHERE \"{rootKey}\" = @target";
         NpgsqlParameter[] parameters = [new("target", NpgsqlDbType.Bigint) { Value = seed.TargetDocumentId }];
 
-        var plans = await CaptureCascadePlansAsync(
-            deleteSql,
-            parameters,
-            async connection =>
+        var plans = await CaptureCascadePlansAsync(deleteSql, parameters, async connection =>
+        {
+            foreach (var scenario in cases)
             {
-                foreach (var scenario in cases)
-                {
-                    var locator = scenario.RootLocatorColumns[0].Value;
-                    var remaining = await CountAsync(
-                        connection,
-                        scenario.Table,
-                        $"\"{locator}\" = @target",
-                        parameters
-                    );
-                    remaining.Should().Be(0, $"{scenario.Table}: cascaded away with the root");
-                }
+                var locator = scenario.RootLocatorColumns[0].Value;
+                var remaining = await CountAsync(
+                    connection,
+                    scenario.Table,
+                    $"\"{locator}\" = @target",
+                    parameters
+                );
+                remaining.Should().Be(0, $"{scenario.Table}: cascaded away with the root");
             }
-        );
+        });
 
         foreach (var scenario in cases)
         {
@@ -505,7 +578,9 @@ public class Given_A_Postgresql_Nested_Collection_Index_Cascade(string fixtureNa
             [.. scenario.OriginalForeignKeyColumns.Select(column => column.Value)]
         );
 
-        result.IsValid.Should().BeTrue($"{context}: {result.Reason}; index: {result.IndexName ?? "<unknown>"}");
+        result
+            .IsValid.Should()
+            .BeTrue($"{context}: {result.Reason}; index: {result.IndexName ?? "<unknown>"}");
     }
 
     private async Task AssertRestoredAsync(NestedCollectionIndexCase scenario, string context)

@@ -100,21 +100,21 @@ internal static class MssqlCascadePlanParser
             // Seek keys must bind at least one FK column (another index with the parent key leading, such as the
             // collection's unique key, may serve the access); every FK column must be constrained at this operator.
             if (
-                foreignKeyColumns.Any(seekColumns.Contains)
-                && foreignKeyColumns.All(column =>
-                    seekColumns.Contains(column) || residualColumns.Contains(column)
+                !foreignKeyColumns.Any(seekColumns.Contains)
+                || foreignKeyColumns.Any(column =>
+                    !seekColumns.Contains(column) && !residualColumns.Contains(column)
                 )
             )
             {
-                return new(true, "ok", (string?)read.Object.Attribute("Index"));
+                return new(
+                    false,
+                    $"seek on {child} must bind an FK column and constrain all of [{string.Join(", ", foreignKeyColumns)}]",
+                    (string?)read.Object.Attribute("Index")
+                );
             }
         }
 
-        return new(
-            false,
-            $"no seek on {child} binds an FK column and constrains all of [{string.Join(", ", foreignKeyColumns)}]",
-            (string?)reads[0].Object.Attribute("Index")
-        );
+        return new(true, "ok", (string?)reads[0].Object.Attribute("Index"));
     }
 }
 
@@ -164,6 +164,35 @@ public class Given_A_Mssql_Cascade_Plan_Parser
     public void It_accepts_a_seek_binding_every_foreign_key_column()
     {
         MssqlCascadePlanParser.Evaluate([Plan("Index Seek")], _child, _columns).IsValid.Should().BeTrue();
+    }
+
+    [TestCase(false, "Other")]
+    [TestCase(true, "Other")]
+    [TestCase(false, "Root")]
+    [TestCase(true, "Root")]
+    public void It_rejects_any_unbound_or_incomplete_seek_regardless_of_capture_order(
+        bool invalidFirst,
+        string columns
+    )
+    {
+        var valid = Plan("Index Seek");
+        var invalid = Plan("Index Seek", columns: columns);
+        XDocument[] plans = invalidFirst ? [invalid, valid] : [valid, invalid];
+
+        MssqlCascadePlanParser.Evaluate(plans, _child, _columns).IsValid.Should().BeFalse();
+    }
+
+    [Test]
+    public void It_accepts_multiple_valid_seeks_including_a_residual_predicate()
+    {
+        MssqlCascadePlanParser
+            .Evaluate(
+                [Plan("Index Seek"), Plan("Index Seek", columns: "Parent", residual: "Root")],
+                _child,
+                _columns
+            )
+            .IsValid.Should()
+            .BeTrue();
     }
 
     [Test]
