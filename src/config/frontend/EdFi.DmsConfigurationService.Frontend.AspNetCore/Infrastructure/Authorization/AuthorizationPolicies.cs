@@ -18,34 +18,26 @@ public static class AuthorizationScopePolicies
     public static void Add(AuthorizationOptions options)
     {
         // Admin scope policy (Full Access)
-        options.AddPolicy(
-            AdminScopePolicy,
-            policy => policy.Requirements.Add(new ScopePolicy(AuthorizationScopes.AdminScope.Name))
+        options.AddPolicy(AdminScopePolicy, policy =>
+            policy.Requirements.Add(new ScopePolicy(AuthorizationScopes.AdminScope.Name))
         );
 
         // Combined policy (ReadOnly or Admin)
-        options.AddPolicy(
-            ReadOnlyOrAdminScopePolicy,
-            policy =>
-                policy.Requirements.Add(
-                    new ScopePolicy(
-                        AuthorizationScopes.ReadOnlyScope.Name,
-                        AuthorizationScopes.AdminScope.Name
-                    )
-                )
+        options.AddPolicy(ReadOnlyOrAdminScopePolicy, policy =>
+            policy.Requirements.Add(
+                new ScopePolicy(AuthorizationScopes.ReadOnlyScope.Name, AuthorizationScopes.AdminScope.Name)
+            )
         );
 
         // Combined policy (Limited to only authorization endpoints or Admin or ReadOnly)
-        options.AddPolicy(
-            AdminOrAuthMetadataReadOnlyAccessScopePolicyOrReadOnly,
-            policy =>
-                policy.Requirements.Add(
-                    new ScopePolicy(
-                        AuthorizationScopes.AdminScope.Name,
-                        AuthorizationScopes.AuthMetadataReadOnlyAccessScope.Name,
-                        AuthorizationScopes.ReadOnlyScope.Name
-                    )
+        options.AddPolicy(AdminOrAuthMetadataReadOnlyAccessScopePolicyOrReadOnly, policy =>
+            policy.Requirements.Add(
+                new ScopePolicy(
+                    AuthorizationScopes.AdminScope.Name,
+                    AuthorizationScopes.AuthMetadataReadOnlyAccessScope.Name,
+                    AuthorizationScopes.ReadOnlyScope.Name
                 )
+            )
         );
     }
 }

@@ -53,9 +53,8 @@ public class ConfigServiceClient
         if (response.StatusCode == System.Net.HttpStatusCode.BadRequest)
         {
             var existingTenants = await GetTenantsAsync();
-            var existing = Array.Find(
-                existingTenants,
-                t => t.Name.Equals(request.Name, StringComparison.OrdinalIgnoreCase)
+            var existing = Array.Find(existingTenants, t =>
+                t.Name.Equals(request.Name, StringComparison.OrdinalIgnoreCase)
             );
             if (existing != null)
             {
@@ -65,8 +64,7 @@ public class ConfigServiceClient
 
         response.EnsureSuccessStatusCode();
 
-        var tenant =
-            await response.Content.ReadFromJsonAsync<TenantResponse>()
+        var tenant = await response.Content.ReadFromJsonAsync<TenantResponse>()
             ?? throw new InvalidOperationException("Failed to deserialize tenant response");
 
         return tenant;
@@ -84,8 +82,7 @@ public class ConfigServiceClient
         var response = await client.GetAsync("/v3/tenants/");
         response.EnsureSuccessStatusCode();
 
-        var tenants =
-            await response.Content.ReadFromJsonAsync<TenantResponse[]>()
+        var tenants = await response.Content.ReadFromJsonAsync<TenantResponse[]>()
             ?? throw new InvalidOperationException("Failed to deserialize tenants response");
 
         return tenants;
@@ -97,9 +94,8 @@ public class ConfigServiceClient
     public async Task<TenantResponse> EnsureTenantExistsAsync(string tenantName)
     {
         var existingTenants = await GetTenantsAsync();
-        var existing = Array.Find(
-            existingTenants,
-            t => t.Name.Equals(tenantName, StringComparison.OrdinalIgnoreCase)
+        var existing = Array.Find(existingTenants, t =>
+            t.Name.Equals(tenantName, StringComparison.OrdinalIgnoreCase)
         );
         if (existing != null)
         {
@@ -134,8 +130,7 @@ public class ConfigServiceClient
         else
         {
             // If no location header, the response body should contain the vendor
-            vendor =
-                await response.Content.ReadFromJsonAsync<VendorResponse>()
+            vendor = await response.Content.ReadFromJsonAsync<VendorResponse>()
                 ?? throw new InvalidOperationException("Failed to deserialize vendor response");
 
             // Construct location from vendor ID
@@ -158,8 +153,7 @@ public class ConfigServiceClient
         var response = await _httpClient.GetAsync(location);
         response.EnsureSuccessStatusCode();
 
-        var vendor =
-            await response.Content.ReadFromJsonAsync<VendorResponse>()
+        var vendor = await response.Content.ReadFromJsonAsync<VendorResponse>()
             ?? throw new InvalidOperationException("Failed to deserialize vendor response");
 
         return vendor;
@@ -178,8 +172,7 @@ public class ConfigServiceClient
         var response = await _httpClient.PostAsJsonAsync("/v3/dataStores", request);
         response.EnsureSuccessStatusCode();
 
-        var instance =
-            await response.Content.ReadFromJsonAsync<InstanceResponse>()
+        var instance = await response.Content.ReadFromJsonAsync<InstanceResponse>()
             ?? throw new InvalidOperationException("Failed to deserialize instance response");
 
         return instance;
@@ -198,8 +191,7 @@ public class ConfigServiceClient
         var response = await _httpClient.PostAsJsonAsync("/v3/dataStoreContexts", request);
         response.EnsureSuccessStatusCode();
 
-        var routeContext =
-            await response.Content.ReadFromJsonAsync<RouteContextResponse>()
+        var routeContext = await response.Content.ReadFromJsonAsync<RouteContextResponse>()
             ?? throw new InvalidOperationException("Failed to deserialize route context response");
 
         return routeContext;
@@ -218,8 +210,7 @@ public class ConfigServiceClient
         var response = await _httpClient.PostAsJsonAsync("/v3/applications", request);
         response.EnsureSuccessStatusCode();
 
-        var application =
-            await response.Content.ReadFromJsonAsync<ApplicationResponse>()
+        var application = await response.Content.ReadFromJsonAsync<ApplicationResponse>()
             ?? throw new InvalidOperationException("Failed to deserialize application response");
 
         return application;
@@ -268,12 +259,10 @@ public class ConfigServiceClient
         var response = await _httpClient.PostAsJsonAsync("/v3/apiClients/", request);
         response.EnsureSuccessStatusCode();
 
-        var location =
-            response.Headers.Location?.ToString()
+        var location = response.Headers.Location?.ToString()
             ?? throw new InvalidOperationException("Failed to read the created API client's location.");
 
-        var credentials =
-            await response.Content.ReadFromJsonAsync<ApiClientCredentialsResponse>()
+        var credentials = await response.Content.ReadFromJsonAsync<ApiClientCredentialsResponse>()
             ?? throw new InvalidOperationException("Failed to deserialize API client credentials response");
 
         return (credentials, location);
@@ -426,8 +415,7 @@ public class ConfigServiceClient
         var response = await _httpClient.PostAsJsonAsync("/v3/claimSets/import", payload);
         response.EnsureSuccessStatusCode();
 
-        var location =
-            response.Headers.Location?.ToString()
+        var location = response.Headers.Location?.ToString()
             ?? throw new InvalidOperationException("Failed to read the imported claim set's location.");
 
         return int.Parse(location.Split('/')[^1], NumberStyles.Integer, CultureInfo.InvariantCulture);

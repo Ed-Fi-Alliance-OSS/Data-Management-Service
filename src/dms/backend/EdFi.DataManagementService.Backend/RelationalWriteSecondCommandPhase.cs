@@ -176,8 +176,8 @@ internal sealed class CompositeRelationalWriteSecondCommand(
         // Partitioning needs the namespace position even when planning failed and left no plan to read it
         // from; without it every view would count as preceding and the ones configured after NamespaceBased
         // would run before a failure that precedes them.
-        var namespaceConfiguredIndex =
-            namespacePlan?.Checks[0].RawConfiguredIndex ?? ProposedNamespaceConfiguredIndex(request);
+        var namespaceConfiguredIndex = namespacePlan?.Checks[0].RawConfiguredIndex
+            ?? ProposedNamespaceConfiguredIndex(request);
 
         if (
             TryPlanCustomView(
@@ -462,8 +462,7 @@ internal sealed class CompositeRelationalWriteSecondCommand(
         CancellationToken cancellationToken
     )
     {
-        var denyingCheck =
-            customViewPlan.SelfBasisDenial
+        var denyingCheck = customViewPlan.SelfBasisDenial
             ?? throw new InvalidOperationException(
                 "Self-basis denial resolution requires a denying self-basis check."
             );

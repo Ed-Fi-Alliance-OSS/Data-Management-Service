@@ -31,8 +31,8 @@ namespace EdFi.DataManagementService.Backend.Mssql.Tests.Integration;
 internal sealed class GuardedNoOpCompetingBumpCoordinator(IDataStoreSelection dataStoreSelection)
     : IAsyncDisposable
 {
-    private readonly IDataStoreSelection _dataStoreSelection =
-        dataStoreSelection ?? throw new ArgumentNullException(nameof(dataStoreSelection));
+    private readonly IDataStoreSelection _dataStoreSelection = dataStoreSelection
+        ?? throw new ArgumentNullException(nameof(dataStoreSelection));
 
     private SqlConnection? _connection;
     private SqlTransaction? _transaction;

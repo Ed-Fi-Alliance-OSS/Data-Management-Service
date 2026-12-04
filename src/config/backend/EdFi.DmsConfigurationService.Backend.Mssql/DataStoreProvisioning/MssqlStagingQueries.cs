@@ -47,21 +47,20 @@ internal static class MssqlStagingQueries
     /// database dropped; an error of the drop is caught and returned as a number, so the guard and the drop are one
     /// statement apart on the server. The name is quoted, never a parameter (<c>DROP DATABASE</c> takes none).
     /// </summary>
-    public static string GuardedDrop(DmsDatabaseName staging) =>
-        $"""
-            IF EXISTS (SELECT 1 FROM sys.databases d WHERE d.name = @name AND d.database_id = @id AND (SELECT f.physical_name FROM sys.master_files f WHERE f.database_id = d.database_id AND f.file_id = 1) = @file)
-            BEGIN
-                BEGIN TRY
-                    DROP DATABASE {MssqlIdentifiers.Quote(staging.Value)};
-                    SELECT CONVERT(int, 1), CONVERT(int, NULL), CONVERT(int, NULL);
-                END TRY
-                BEGIN CATCH
-                    SELECT CONVERT(int, 2), ERROR_NUMBER(), ERROR_SEVERITY();
-                END CATCH
-            END
-            ELSE
-                SELECT CONVERT(int, 0), CONVERT(int, NULL), CONVERT(int, NULL);
-            """;
+    public static string GuardedDrop(DmsDatabaseName staging) => $"""
+        IF EXISTS (SELECT 1 FROM sys.databases d WHERE d.name = @name AND d.database_id = @id AND (SELECT f.physical_name FROM sys.master_files f WHERE f.database_id = d.database_id AND f.file_id = 1) = @file)
+        BEGIN
+            BEGIN TRY
+                DROP DATABASE {MssqlIdentifiers.Quote(staging.Value)};
+                SELECT CONVERT(int, 1), CONVERT(int, NULL), CONVERT(int, NULL);
+            END TRY
+            BEGIN CATCH
+                SELECT CONVERT(int, 2), ERROR_NUMBER(), ERROR_SEVERITY();
+            END CATCH
+        END
+        ELSE
+            SELECT CONVERT(int, 0), CONVERT(int, NULL), CONVERT(int, NULL);
+        """;
 
     /// <summary>The database under <paramref name="name"/> with its state and primary file, or null when the name is free.</summary>
     public static async Task<MssqlStagingState?> ReadStateAsync(

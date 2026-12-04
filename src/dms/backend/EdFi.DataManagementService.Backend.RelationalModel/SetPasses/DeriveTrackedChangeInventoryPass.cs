@@ -534,8 +534,9 @@ public sealed class DeriveTrackedChangeInventoryPass : IRelationalModelSetPass
         var sourceTable = resourceModel.TablesInDependencyOrder.FirstOrDefault(table =>
             table.Table.Equals(descriptorEdge.Table)
         );
-        var isOldNullable =
-            (sourceTable is null ? null : FindColumnNullable(sourceTable, descriptorEdge.FkColumn)) ?? false;
+        var isOldNullable = (
+            sourceTable is null ? null : FindColumnNullable(sourceTable, descriptorEdge.FkColumn)
+        ) ?? false;
 
         var namespaceColumn = BuildValueColumn(
             baseName + NamespaceSuffix,

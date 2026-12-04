@@ -919,32 +919,29 @@ public sealed class Given_PinnedImageFixtureStartupFailureCleanup
         CdcControllerFixture controller = null!;
         CdcProviderAdmissionFixture suite = null!;
         Task<CdcControllerFixture> StartControllerAsync() =>
-            CdcControllerFixture.StartAsync(
-                CdcProvider.Postgresql,
-                settings,
-                initialize =>
-                    CdcConnectorTemplatePinnedImageFixture.StartAsync(
-                        CdcProvider.Postgresql,
-                        settings,
-                        docker,
-                        ResourcePrefix,
-                        caller.Token,
-                        applyPrerequisitePolicy: false,
-                        beforeWorker: (resources, _) =>
+            CdcControllerFixture.StartAsync(CdcProvider.Postgresql, settings, initialize =>
+                CdcConnectorTemplatePinnedImageFixture.StartAsync(
+                    CdcProvider.Postgresql,
+                    settings,
+                    docker,
+                    ResourcePrefix,
+                    caller.Token,
+                    applyPrerequisitePolicy: false,
+                    beforeWorker: (resources, _) =>
+                    {
+                        controller = initialize(resources);
+                        if (suite is not null)
                         {
-                            controller = initialize(resources);
-                            if (suite is not null)
-                            {
-                                suite.Infrastructure = controller;
-                            }
-                            if (scenario == "cancellation")
-                            {
-                                caller.Cancel();
-                            }
-                            return Task.FromException(original);
-                        },
-                        writeStartupFailureEvidence: (_, _) => Task.CompletedTask
-                    )
+                            suite.Infrastructure = controller;
+                        }
+                        if (scenario == "cancellation")
+                        {
+                            caller.Cancel();
+                        }
+                        return Task.FromException(original);
+                    },
+                    writeStartupFailureEvidence: (_, _) => Task.CompletedTask
+                )
             );
         Exception actual;
         using (new NUnit.Framework.Internal.TestExecutionContext.IsolatedContext())
@@ -953,14 +950,11 @@ public sealed class Given_PinnedImageFixtureStartupFailureCleanup
             {
                 if (admission)
                 {
-                    await CdcProviderAdmissionFixture.StartAsync(
-                        CdcProvider.Postgresql,
-                        async fixture =>
-                        {
-                            suite = fixture;
-                            await StartControllerAsync();
-                        }
-                    );
+                    await CdcProviderAdmissionFixture.StartAsync(CdcProvider.Postgresql, async fixture =>
+                    {
+                        suite = fixture;
+                        await StartControllerAsync();
+                    });
                 }
                 else
                 {

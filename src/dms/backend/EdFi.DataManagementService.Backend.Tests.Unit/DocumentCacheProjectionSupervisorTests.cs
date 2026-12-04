@@ -2051,8 +2051,8 @@ public class Given_DocumentCacheProjectionSupervisor
             cancellationToken.ThrowIfCancellationRequested();
             BuildCalls.Add(new RegistryBuildCall(targetKey, resolvedDataStore, generation));
 
-            RelationalProviderToken providerToken =
-                resolvedDataStore.RelationalProviderToken ?? RelationalProviderToken.Postgresql;
+            RelationalProviderToken providerToken = resolvedDataStore.RelationalProviderToken
+                ?? RelationalProviderToken.Postgresql;
             DocumentCacheTargetExecutionContext executionContext = new(
                 targetKey,
                 generation,

@@ -64,8 +64,9 @@ file static class MssqlStudentSchoolAssociationIntegrationTestSupport
         );
 
         var projectSchema = new ProjectSchema(effectiveProjectSchema.ProjectSchema, NullLogger.Instance);
-        var resourceSchemaNode =
-            projectSchema.FindResourceSchemaNodeByResourceName(new ResourceName(resourceName))
+        var resourceSchemaNode = projectSchema.FindResourceSchemaNodeByResourceName(
+            new ResourceName(resourceName)
+        )
             ?? projectSchema
                 .GetAllResourceSchemaNodes()
                 .SingleOrDefault(node =>
@@ -453,8 +454,7 @@ public class Given_A_Mssql_Relational_Write_Then_Read_Smoke_With_The_Authoritati
         _serviceProvider = MssqlStudentSchoolAssociationIntegrationTestSupport.CreateServiceProvider();
         await SeedReferenceDataAsync();
 
-        var requestBody =
-            JsonNode.Parse(CreateRequestBodyJson)
+        var requestBody = JsonNode.Parse(CreateRequestBodyJson)
             ?? throw new InvalidOperationException("Expected create request JSON to parse.");
         var documentInfo = MssqlStudentSchoolAssociationIntegrationTestSupport.CreateDocumentInfo(
             requestBody,
@@ -947,19 +947,11 @@ public class Given_A_Mssql_Relational_Write_Then_Read_Smoke_With_The_Authoritati
             Guid.Parse("99999999-0000-0000-0000-000000000001"),
             schoolResourceKeyId
         );
-        await ExecuteWithTriggersTemporarilyDisabledAsync(
-            "edfi",
-            "School",
-            async () =>
-            {
-                await InsertSchoolAsync(schoolDocumentId, (int)SchoolId, "Alpha Academy");
-                await InsertEducationOrganizationIdentityAsync(
-                    schoolDocumentId,
-                    (int)SchoolId,
-                    "Ed-Fi:School"
-                );
-            }
-        );
+        await ExecuteWithTriggersTemporarilyDisabledAsync("edfi", "School", async () =>
+        {
+            await InsertSchoolAsync(schoolDocumentId, (int)SchoolId, "Alpha Academy");
+            await InsertEducationOrganizationIdentityAsync(schoolDocumentId, (int)SchoolId, "Ed-Fi:School");
+        });
 
         var studentDocumentId = await InsertDocumentAsync(
             Guid.Parse("aaaaaaaa-0000-0000-0000-000000000001"),

@@ -48,10 +48,9 @@ public class DataStoreManageModuleTests
 
         private static JsonElement ReadFixtures()
         {
-            using Stream stream =
-                typeof(DataStoreManageModuleTests).Assembly.GetManifestResourceStream(
-                    "DMS1439.ConformanceFixtures.json"
-                ) ?? throw new InvalidOperationException("Missing DMS-1439 contract fixtures.");
+            using Stream stream = typeof(DataStoreManageModuleTests).Assembly.GetManifestResourceStream(
+                "DMS1439.ConformanceFixtures.json"
+            ) ?? throw new InvalidOperationException("Missing DMS-1439 contract fixtures.");
             using JsonDocument document = JsonDocument.Parse(stream);
             return document.RootElement.Clone();
         }

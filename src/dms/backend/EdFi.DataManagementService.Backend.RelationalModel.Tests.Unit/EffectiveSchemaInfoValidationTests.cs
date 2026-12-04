@@ -833,8 +833,7 @@ internal static class EffectiveSchemaFixture
         IReadOnlyList<SchemaComponentInfo>? schemaComponentsOverride = null
     )
     {
-        var schemaComponents =
-            schemaComponentsOverride
+        var schemaComponents = schemaComponentsOverride
             ?? new[]
             {
                 new SchemaComponentInfo(

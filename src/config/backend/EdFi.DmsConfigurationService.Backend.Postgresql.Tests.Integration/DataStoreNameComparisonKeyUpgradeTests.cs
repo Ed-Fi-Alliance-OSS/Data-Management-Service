@@ -88,9 +88,7 @@ public class Given_a_DataStore_name_comparison_key_migration(bool upgrade)
         _database.DeployThrough(39);
 
         // The recovered row is journaled again after the other 0039 script, so compare entries, not order.
-        (await _database.JournalAsync())
-            .Should()
-            .BeEquivalentTo(_after);
+        (await _database.JournalAsync()).Should().BeEquivalentTo(_after);
         (await _database.JournalAsync()).Count(name => name == script).Should().Be(1);
         var after = await connection.QuerySingleAsync<(int Id, string Name, string Key)>(
             """SELECT "Id", "Name", "NameComparisonKey" FROM dmscs."DataStore" WHERE "Id" = @Id;""",
@@ -265,7 +263,9 @@ public class Given_a_non_UTF8_database_before_the_name_key_migration
                 WHERE table_schema = 'dmscs' AND table_name = 'DataStore' AND column_name = 'NameComparisonKey';
                 """
             )
-        ).Should().Be(0);
+        )
+            .Should()
+            .Be(0);
         (await _database.ConstraintAndIndexNamesAsync("DataStore"))
             .Should()
             .Contain("UX_DataStore_TenantId_Name");

@@ -122,20 +122,14 @@ public partial class Given_data_store_namespace_reservations
         if (rollback)
         {
             int fences = 0;
-            var failed = execution with
-            {
-                Fence = new PublicationFenceDecorator(
-                    execution.Fence,
-                    (_, _) =>
+            var failed = execution with { Fence = new PublicationFenceDecorator(execution.Fence, (_, _) =>
+                {
+                    if (++fences == 3)
                     {
-                        if (++fences == 3)
-                        {
-                            throw new IOException("test finalization rollback");
-                        }
-                        return Task.CompletedTask;
+                        throw new IOException("test finalization rollback");
                     }
-                ),
-            };
+                    return Task.CompletedTask;
+                }) };
             var action = () => handler.ExecuteAsync(failed, new(seed.Command.Id), default);
             await action.Should().ThrowAsync<IOException>();
             (await DeleteRow(connection, seed.Command.Id))["Status"].Should().Be("DeleteInProgress");
@@ -192,9 +186,8 @@ public partial class Given_data_store_namespace_reservations
         string before = await DeleteAcceptanceSnapshot();
         var execution = seed.Execution with
         {
-            Fence = new PublicationFenceDecorator(
-                seed.Execution.Fence,
-                (_, _) => throw new JobLeaseLostException()
+            Fence = new PublicationFenceDecorator(seed.Execution.Fence, (_, _) =>
+                throw new JobLeaseLostException()
             ),
         };
         var action = () => PublicationRepository().StartDeleteAsync(seed.Command.Id, execution, default);

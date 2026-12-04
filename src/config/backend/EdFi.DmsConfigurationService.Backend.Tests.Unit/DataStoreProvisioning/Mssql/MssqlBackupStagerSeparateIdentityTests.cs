@@ -59,8 +59,8 @@ public class MssqlBackupStagerSeparateIdentityTests
             start.ArgumentList.Add(argument);
         }
 
-        using Process process =
-            Process.Start(start) ?? throw new InvalidOperationException("The process did not start.");
+        using Process process = Process.Start(start)
+            ?? throw new InvalidOperationException("The process did not start.");
         Task<string> output = process.StandardOutput.ReadToEndAsync();
         Task<string> error = process.StandardError.ReadToEndAsync();
         using CancellationTokenSource bound = new(TimeSpan.FromSeconds(30));

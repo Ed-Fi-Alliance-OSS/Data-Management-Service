@@ -124,20 +124,17 @@ public class MssqlCreateReconcileTests
 
             Lane lane = _lane;
             _withPin = await RetryAsync(lane.Engine, () => lane.Service.CreateAsync(lane.Request, default));
-            _otherIdentity = await RetryAsync(
-                lane.Engine,
-                () =>
-                    lane.Service.CreateAsync(
-                        lane.Request with
-                        {
-                            ExpectedSourceIdentity = Guid.NewGuid(),
-                        },
-                        default
-                    )
+            _otherIdentity = await RetryAsync(lane.Engine, () =>
+                lane.Service.CreateAsync(
+                    lane.Request with
+                    {
+                        ExpectedSourceIdentity = Guid.NewGuid(),
+                    },
+                    default
+                )
             );
-            _withoutPin = await RetryAsync(
-                lane.Engine,
-                () => lane.Service.CreateAsync(lane.Request with { PinnedArtifact = null! }, default)
+            _withoutPin = await RetryAsync(lane.Engine, () =>
+                lane.Service.CreateAsync(lane.Request with { PinnedArtifact = null! }, default)
             );
             _after = await EvidenceAsync(_lane.Target);
         }
@@ -229,22 +226,13 @@ public class MssqlCreateReconcileTests
             // backup records its own database, set and dates), under a different package version.
             _switched = await _lane.SwitchAllowlistAsync(await ShapedBackup.CreateAsync(), "1.0.124");
             Lane lane = _lane;
-            _oldPin = await RetryAsync(
-                _switched.Engine,
-                () => _switched.Service.CreateAsync(lane.Request, default)
+            _oldPin = await RetryAsync(_switched.Engine, () =>
+                _switched.Service.CreateAsync(lane.Request, default)
             );
 
             // The control: the content passes the full validation, so only the pin tells the packages apart.
-            _newPin = await RetryAsync(
-                _switched.Engine,
-                () =>
-                    _switched.Service.CreateAsync(
-                        lane.Request with
-                        {
-                            PinnedArtifact = _switched.Pin,
-                        },
-                        default
-                    )
+            _newPin = await RetryAsync(_switched.Engine, () =>
+                _switched.Service.CreateAsync(lane.Request with { PinnedArtifact = _switched.Pin }, default)
             );
             _after = await EvidenceAsync(_lane.Target);
         }
@@ -480,9 +468,8 @@ public class MssqlCreateReconcileTests
 
             await WaitForNoSessionsOnAsync(lane.Target.Value);
             (bool, int, string) before = await lane.TargetCatalogAsync();
-            (DmsDataStoreCreateResult result, string[] members) = await RetryAsync(
-                lane.Engine,
-                () => lane.Service.CreateAsync(lane.Request, default)
+            (DmsDataStoreCreateResult result, string[] members) = await RetryAsync(lane.Engine, () =>
+                lane.Service.CreateAsync(lane.Request, default)
             );
             return new Run(result, members, before, await lane.TargetCatalogAsync());
         }
@@ -655,32 +642,28 @@ public class MssqlCreateReconcileTests
             await ExecuteOnServerAsync($"GRANT VIEW ANY DEFINITION TO {login};");
             Lane.Deployment restricted = _lane.WithEngine(EngineAs(_login));
             DmsDataStoreCreateRequest request = _lane.Request;
-            _connectDenied = await RetryAsync(
-                restricted.Engine,
-                () => restricted.Service.CreateAsync(request, default)
+            _connectDenied = await RetryAsync(restricted.Engine, () =>
+                restricted.Service.CreateAsync(request, default)
             );
 
             // A user without any grant: the session opens and the identity read is refused (229).
             TestDatabase target = new(_lane.Target.Value);
             await target.ExecuteAsync($"CREATE USER {login} FOR LOGIN {login};");
-            _identityDenied = await RetryAsync(
-                restricted.Engine,
-                () => restricted.Service.CreateAsync(request, default)
+            _identityDenied = await RetryAsync(restricted.Engine, () =>
+                restricted.Service.CreateAsync(request, default)
             );
 
             // The matching identity becomes readable, dms.EffectiveSchema stays refused: the facts read is (229).
             await target.ExecuteAsync($"GRANT SELECT ON [dms].[DataStoreIdentity] TO {login};");
-            _factsDenied = await RetryAsync(
-                restricted.Engine,
-                () => restricted.Service.CreateAsync(request, default)
+            _factsDenied = await RetryAsync(restricted.Engine, () =>
+                restricted.Service.CreateAsync(request, default)
             );
 
             // Without VIEW ANY DEFINITION neither the login's inspection nor its session can see the primary file:
             // the session cannot be bound to the inspected instance and nothing is read on it.
             await ExecuteOnServerAsync($"REVOKE VIEW ANY DEFINITION FROM {login};");
-            _fileCatalogHidden = await RetryAsync(
-                restricted.Engine,
-                () => restricted.Service.CreateAsync(request, default)
+            _fileCatalogHidden = await RetryAsync(restricted.Engine, () =>
+                restricted.Service.CreateAsync(request, default)
             );
 
             string loginName = _login;

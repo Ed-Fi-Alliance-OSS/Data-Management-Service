@@ -24,8 +24,7 @@ public sealed class DiscoverExtensionSitesStep : IRelationalModelBuilderStep
     {
         ArgumentNullException.ThrowIfNull(context);
 
-        var jsonSchemaForInsert =
-            context.JsonSchemaForInsert
+        var jsonSchemaForInsert = context.JsonSchemaForInsert
             ?? throw new InvalidOperationException(
                 "JsonSchemaForInsert must be provided before discovering extensions."
             );

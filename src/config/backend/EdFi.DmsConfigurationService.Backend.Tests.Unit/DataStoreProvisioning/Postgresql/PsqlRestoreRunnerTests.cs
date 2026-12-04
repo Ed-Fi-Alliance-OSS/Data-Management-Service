@@ -508,14 +508,11 @@ public class PsqlRestoreRunnerTests
                 TimeSpan.FromMinutes(5),
                 PsqlProcess.DefaultTerminationBound,
                 TimeProvider.System,
-                new CancellingOnReplayStart(
-                    _workspace.Logger,
-                    () =>
-                    {
-                        _passwordFileExistedAtCancellation = File.Exists(_workspace.PasswordFilePath);
-                        cancellation.Cancel();
-                    }
-                ),
+                new CancellingOnReplayStart(_workspace.Logger, () =>
+                {
+                    _passwordFileExistedAtCancellation = File.Exists(_workspace.PasswordFilePath);
+                    cancellation.Cancel();
+                }),
                 process =>
                 {
                     Interlocked.Increment(ref _kills);
@@ -774,10 +771,8 @@ public class PsqlRestoreRunnerTests
             _fake = FakePsql.Blocking(signal);
             using CancellationTokenSource cancellation = new();
             Task<PsqlRunResult> run = _workspace.RunAsync(
-                _workspace.Runner(
-                    _fake.ExecutablePath,
-                    terminationBound: _terminationBound,
-                    kill: _ => throw new Win32Exception(5, "Access is denied.")
+                _workspace.Runner(_fake.ExecutablePath, terminationBound: _terminationBound, kill: _ =>
+                    throw new Win32Exception(5, "Access is denied.")
                 ),
                 cancellation.Token
             );

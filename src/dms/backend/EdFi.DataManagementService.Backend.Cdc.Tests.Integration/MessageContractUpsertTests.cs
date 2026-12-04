@@ -64,20 +64,19 @@ public sealed class Given_MessageContractUpsert(CdcProvider provider)
                 && f.SourceRecord.GetProperty("operation").GetString() == "c"
             )
             .ToDictionary(f => f.ScenarioId, StringComparer.Ordinal);
-        _artifacts =
-            CoreCdc
-                .CdcArtifactNameGenerator.Render(
-                    new(
-                        "contract",
-                        "edfi",
-                        "upserts",
-                        1,
-                        provider == CdcProvider.Postgresql
-                            ? CoreCdc.CdcProvider.Postgresql
-                            : CoreCdc.CdcProvider.SqlServer
-                    )
+        _artifacts = CoreCdc
+            .CdcArtifactNameGenerator.Render(
+                new(
+                    "contract",
+                    "edfi",
+                    "upserts",
+                    1,
+                    provider == CdcProvider.Postgresql
+                        ? CoreCdc.CdcProvider.Postgresql
+                        : CoreCdc.CdcProvider.SqlServer
                 )
-                .Inventory
+            )
+            .Inventory
             ?? throw new InvalidOperationException("Invalid message contract artifact input.");
         Dictionary<string, string> config = new()
         {

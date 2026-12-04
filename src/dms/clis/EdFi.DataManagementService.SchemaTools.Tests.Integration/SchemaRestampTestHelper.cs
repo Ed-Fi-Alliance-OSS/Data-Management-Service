@@ -176,9 +176,9 @@ internal static class SchemaRestampTestHelper
             "pgsql" =>
             [
                 """
-                    CREATE FUNCTION dms.reject_restamp_dml() RETURNS trigger LANGUAGE plpgsql AS $$
-                    BEGIN RAISE EXCEPTION 'DML rejected by re-stamp no-op test'; END; $$;
-                    """,
+                CREATE FUNCTION dms.reject_restamp_dml() RETURNS trigger LANGUAGE plpgsql AS $$
+                BEGIN RAISE EXCEPTION 'DML rejected by re-stamp no-op test'; END; $$;
+                """,
                 "CREATE TRIGGER reject_restamp_dml BEFORE INSERT OR UPDATE OR DELETE ON dms.\"EffectiveSchema\" FOR EACH ROW EXECUTE FUNCTION dms.reject_restamp_dml();",
                 "CREATE TRIGGER reject_restamp_dml BEFORE INSERT OR UPDATE OR DELETE ON dms.\"ResourceKey\" FOR EACH ROW EXECUTE FUNCTION dms.reject_restamp_dml();",
                 "CREATE TRIGGER reject_restamp_dml BEFORE INSERT OR UPDATE OR DELETE ON dms.\"SchemaComponent\" FOR EACH ROW EXECUTE FUNCTION dms.reject_restamp_dml();",

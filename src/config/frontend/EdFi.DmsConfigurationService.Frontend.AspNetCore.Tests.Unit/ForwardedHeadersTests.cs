@@ -94,8 +94,8 @@ public class Given_A_Reverse_Proxy_Configuration
         var response = await client.SendAsync(request);
         var document = JsonNode.Parse(await response.Content.ReadAsStringAsync());
         return document?["components"]?["securitySchemes"]?["oauth2_client_credentials"]?["flows"]?[
-                "clientCredentials"
-            ]?["tokenUrl"]?.GetValue<string>() ?? string.Empty;
+            "clientCredentials"
+        ]?["tokenUrl"]?.GetValue<string>() ?? string.Empty;
     }
 
     [Test]

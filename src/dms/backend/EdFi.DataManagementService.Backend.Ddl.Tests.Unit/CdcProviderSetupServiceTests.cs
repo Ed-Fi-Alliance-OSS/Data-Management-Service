@@ -768,34 +768,28 @@ internal sealed class RecordingStep
     public CdcProviderSetupStep ToSetupStep(
         CdcProviderArtifactKind artifactKind,
         bool canCreateInInitialSetup = true
-    ) =>
-        new(
-            artifactKind,
-            _safeName,
-            canCreateInInitialSetup,
-            (context, _) =>
-            {
-                _executedModes.Add(context.Mode);
-                return Task.FromResult(
-                    new CdcProviderSetupStepResult(
-                        observedSourceFingerprint: _observedSourceFingerprint,
-                        artifactInventory:
-                        [
-                            new CdcProviderArtifactObservation(
-                                artifactKind,
-                                _safeName,
-                                _artifactState,
-                                new Dictionary<string, string> { ["state"] = _artifactState.ToString() }
-                            ),
-                        ],
-                        grantInventory: _grantInventory,
-                        sourceTableInventory: _sourceTableInventory,
-                        expectedMessageKeyColumns: _expectedMessageKeyColumns,
-                        heartbeatActionQuery: _heartbeatActionQuery,
-                        providerHistoryObservations: _providerHistoryObservations,
-                        diagnostics: _diagnostics
-                    )
-                );
-            }
-        );
+    ) => new(artifactKind, _safeName, canCreateInInitialSetup, (context, _) =>
+        {
+            _executedModes.Add(context.Mode);
+            return Task.FromResult(
+                new CdcProviderSetupStepResult(
+                    observedSourceFingerprint: _observedSourceFingerprint,
+                    artifactInventory:
+                    [
+                        new CdcProviderArtifactObservation(
+                            artifactKind,
+                            _safeName,
+                            _artifactState,
+                            new Dictionary<string, string> { ["state"] = _artifactState.ToString() }
+                        ),
+                    ],
+                    grantInventory: _grantInventory,
+                    sourceTableInventory: _sourceTableInventory,
+                    expectedMessageKeyColumns: _expectedMessageKeyColumns,
+                    heartbeatActionQuery: _heartbeatActionQuery,
+                    providerHistoryObservations: _providerHistoryObservations,
+                    diagnostics: _diagnostics
+                )
+            );
+        });
 }

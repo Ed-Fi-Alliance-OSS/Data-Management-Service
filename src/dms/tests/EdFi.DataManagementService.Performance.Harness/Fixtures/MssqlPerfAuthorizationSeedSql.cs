@@ -17,57 +17,53 @@ namespace EdFi.DataManagementService.Performance.Harness.Fixtures;
 /// </summary>
 public static class MssqlPerfAuthorizationSeedSql
 {
-    public static string SchoolDocumentInsertSql(PerfAuthorizationSeedDefinition seed) =>
-        $"""
-            SET IDENTITY_INSERT [dms].[Document] ON;
+    public static string SchoolDocumentInsertSql(PerfAuthorizationSeedDefinition seed) => $"""
+        SET IDENTITY_INSERT [dms].[Document] ON;
 
-            INSERT INTO [dms].[Document] ([DocumentId], [DocumentUuid], [ResourceKeyId])
-            VALUES ({seed.SchoolDocumentId}, '{PerfAuthorizationSeedDefinition.SchoolDocumentUuid}', @{PerfFixtureLoaderParameters.ResourceKeyId});
+        INSERT INTO [dms].[Document] ([DocumentId], [DocumentUuid], [ResourceKeyId])
+        VALUES ({seed.SchoolDocumentId}, '{PerfAuthorizationSeedDefinition.SchoolDocumentUuid}', @{PerfFixtureLoaderParameters.ResourceKeyId});
 
-            SET IDENTITY_INSERT [dms].[Document] OFF;
-            """;
+        SET IDENTITY_INSERT [dms].[Document] OFF;
+        """;
 
     /// <summary>
     /// Only the payload-backed columns are written; the AuthHierarchy and AbstractIdentity
     /// triggers do the rest, exactly as they do for a production POST.
     /// </summary>
-    public static string SchoolInsertSql(PerfAuthorizationSeedDefinition seed) =>
-        $"""
-            INSERT INTO [edfi].[School] ([DocumentId], [NameOfInstitution], [SchoolId])
-            VALUES ({seed.SchoolDocumentId}, '{PerfAuthorizationSeedDefinition.NameOfInstitution}', {PerfAuthorizationSeedDefinition.SchoolId});
-            """;
+    public static string SchoolInsertSql(PerfAuthorizationSeedDefinition seed) => $"""
+        INSERT INTO [edfi].[School] ([DocumentId], [NameOfInstitution], [SchoolId])
+        VALUES ({seed.SchoolDocumentId}, '{PerfAuthorizationSeedDefinition.NameOfInstitution}', {PerfAuthorizationSeedDefinition.SchoolId});
+        """;
 
-    public static string SsaDocumentInsertSql(PerfAuthorizationSeedDefinition seed) =>
-        $"""
-            SET IDENTITY_INSERT [dms].[Document] ON;
+    public static string SsaDocumentInsertSql(PerfAuthorizationSeedDefinition seed) => $"""
+        SET IDENTITY_INSERT [dms].[Document] ON;
 
-            INSERT INTO [dms].[Document] ([DocumentId], [DocumentUuid], [ResourceKeyId])
-            SELECT
-                {seed.SsaDocumentIdBase} + s.value,
-                CONVERT(
-                    uniqueidentifier,
-                    '{PerfAuthorizationSeedDefinition.SsaDocumentUuidPrefix}'
-                        + RIGHT(REPLICATE('0', 12) + LOWER(FORMAT(s.value, 'x')), 12)
-                ),
-                @{PerfFixtureLoaderParameters.ResourceKeyId}
-            FROM GENERATE_SERIES(@{PerfFixtureLoaderParameters.FromOrdinal}, @{PerfFixtureLoaderParameters.ToOrdinal}) AS s;
+        INSERT INTO [dms].[Document] ([DocumentId], [DocumentUuid], [ResourceKeyId])
+        SELECT
+            {seed.SsaDocumentIdBase} + s.value,
+            CONVERT(
+                uniqueidentifier,
+                '{PerfAuthorizationSeedDefinition.SsaDocumentUuidPrefix}'
+                    + RIGHT(REPLICATE('0', 12) + LOWER(FORMAT(s.value, 'x')), 12)
+            ),
+            @{PerfFixtureLoaderParameters.ResourceKeyId}
+        FROM GENERATE_SERIES(@{PerfFixtureLoaderParameters.FromOrdinal}, @{PerfFixtureLoaderParameters.ToOrdinal}) AS s;
 
-            SET IDENTITY_INSERT [dms].[Document] OFF;
-            """;
+        SET IDENTITY_INSERT [dms].[Document] OFF;
+        """;
 
-    public static string SsaInsertSql(PerfAuthorizationSeedDefinition seed) =>
-        $"""
-            INSERT INTO [edfi].[StudentSchoolAssociation] ([DocumentId], [SchoolId_Unified], [School_DocumentId], [Student_DocumentId], [Student_StudentUniqueId], [EntryGradeLevelDescriptor_DescriptorId], [EntryDate])
-            SELECT
-                {seed.SsaDocumentIdBase} + s.value,
-                {PerfAuthorizationSeedDefinition.SchoolId},
-                {seed.SchoolDocumentId},
-                ((s.value * 2 - 1) / 9) * 10 + ((s.value * 2 - 1) % 9) + 2,
-                'perf-' + RIGHT(REPLICATE('0', 9) + CAST(s.value * 2 AS varchar(19)), 9),
-                @{PerfFixtureLoaderParameters.EntryGradeLevelDescriptorId},
-                '{PerfAuthorizationSeedDefinition.EntryDateIso}'
-            FROM GENERATE_SERIES(@{PerfFixtureLoaderParameters.FromOrdinal}, @{PerfFixtureLoaderParameters.ToOrdinal}) AS s;
-            """;
+    public static string SsaInsertSql(PerfAuthorizationSeedDefinition seed) => $"""
+        INSERT INTO [edfi].[StudentSchoolAssociation] ([DocumentId], [SchoolId_Unified], [School_DocumentId], [Student_DocumentId], [Student_StudentUniqueId], [EntryGradeLevelDescriptor_DescriptorId], [EntryDate])
+        SELECT
+            {seed.SsaDocumentIdBase} + s.value,
+            {PerfAuthorizationSeedDefinition.SchoolId},
+            {seed.SchoolDocumentId},
+            ((s.value * 2 - 1) / 9) * 10 + ((s.value * 2 - 1) % 9) + 2,
+            'perf-' + RIGHT(REPLICATE('0', 9) + CAST(s.value * 2 AS varchar(19)), 9),
+            @{PerfFixtureLoaderParameters.EntryGradeLevelDescriptorId},
+            '{PerfAuthorizationSeedDefinition.EntryDateIso}'
+        FROM GENERATE_SERIES(@{PerfFixtureLoaderParameters.FromOrdinal}, @{PerfFixtureLoaderParameters.ToOrdinal}) AS s;
+        """;
 
     public static string ReseedSql(PerfAuthorizationSeedDefinition seed) =>
         $"DBCC CHECKIDENT ('[dms].[Document]', RESEED, {seed.ReseedTargetDocumentId});";

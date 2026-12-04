@@ -19,14 +19,14 @@ internal sealed class PostgresqlCdcSourcePositionAdapter(
 {
     private const string CurrentWalLsnPath = "$.postgresqlBarrierLsn";
 
-    private readonly NpgsqlDataSourceCache _dataSourceCache =
-        dataSourceCache ?? throw new ArgumentNullException(nameof(dataSourceCache));
-    private readonly IDocumentCacheProviderCommandTimeoutClassifier _timeoutClassifier =
-        timeoutClassifier ?? throw new ArgumentNullException(nameof(timeoutClassifier));
-    private readonly TimeProvider _timeProvider =
-        timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
-    private readonly ILogger<PostgresqlCdcSourcePositionAdapter> _logger =
-        logger ?? throw new ArgumentNullException(nameof(logger));
+    private readonly NpgsqlDataSourceCache _dataSourceCache = dataSourceCache
+        ?? throw new ArgumentNullException(nameof(dataSourceCache));
+    private readonly IDocumentCacheProviderCommandTimeoutClassifier _timeoutClassifier = timeoutClassifier
+        ?? throw new ArgumentNullException(nameof(timeoutClassifier));
+    private readonly TimeProvider _timeProvider = timeProvider
+        ?? throw new ArgumentNullException(nameof(timeProvider));
+    private readonly ILogger<PostgresqlCdcSourcePositionAdapter> _logger = logger
+        ?? throw new ArgumentNullException(nameof(logger));
 
     CdcProvider ICdcProviderSourcePositionAdapter.Provider => CdcProvider.Postgresql;
 

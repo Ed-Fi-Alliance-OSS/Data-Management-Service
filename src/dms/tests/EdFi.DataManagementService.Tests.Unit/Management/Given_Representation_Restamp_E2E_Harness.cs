@@ -316,9 +316,8 @@ public sealed class Given_Representation_Restamp_E2E_Harness
         var expectedException = new TimeoutException("projection state context");
 
         Func<Task> act = async () =>
-            await RepresentationRestampE2EHarness.RunWithDirectoryCleanupAsync(
-                schemaCopyDirectory,
-                () => Task.FromException(expectedException)
+            await RepresentationRestampE2EHarness.RunWithDirectoryCleanupAsync(schemaCopyDirectory, () =>
+                Task.FromException(expectedException)
             );
 
         TimeoutException exception = (await act.Should().ThrowAsync<TimeoutException>()).Which;
@@ -1098,14 +1097,11 @@ public sealed class Given_Representation_Restamp_E2E_Harness_Lifecycle_Restore
     {
         var wrote = false;
 
-        await RepresentationRestampE2EHarness.RestoreDocumentCacheStateAsync(
-            null,
-            (_, _) =>
-            {
-                wrote = true;
-                return Task.CompletedTask;
-            }
-        );
+        await RepresentationRestampE2EHarness.RestoreDocumentCacheStateAsync(null, (_, _) =>
+        {
+            wrote = true;
+            return Task.CompletedTask;
+        });
 
         wrote.Should().BeFalse();
     }
@@ -1328,16 +1324,11 @@ public sealed class Given_Representation_Restamp_E2E_Harness_Drain_Loop
     {
         var ownDocumentChecks = 0;
 
-        Func<Task> act = () =>
-            Drain(
-                new RepresentationRestampDrainTally(),
-                Pages(result),
-                _ =>
-                {
-                    ownDocumentChecks++;
-                    return Task.FromResult(true);
-                }
-            );
+        Func<Task> act = () => Drain(new RepresentationRestampDrainTally(), Pages(result), _ =>
+            {
+                ownDocumentChecks++;
+                return Task.FromResult(true);
+            });
 
         InvalidOperationException exception = (
             await act.Should().ThrowAsync<InvalidOperationException>()

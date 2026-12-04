@@ -35,14 +35,11 @@ public abstract class SchemaRestamperCommandCleanupTests
             );
             _factoryCalls = 0;
             var target = new EffectiveSchemaInfo("1.0.0", "v3", new string('a', 64), 0, new byte[32], [], []);
-            var service = new SchemaRestamper(
-                NullLogger.Instance,
-                (_, _) =>
-                {
-                    _factoryCalls++;
-                    return _connection;
-                }
-            );
+            var service = new SchemaRestamper(NullLogger.Instance, (_, _) =>
+            {
+                _factoryCalls++;
+                return _connection;
+            });
 
             Func<Task> action = () =>
                 service.RestampAsync(

@@ -72,13 +72,10 @@ public static class Program
         // The parser reads "--switch=anything", even "=false", as the switch turned on, so a switch
         // that would migrate or check is accepted only bare.
         if (
-            Array.Find(
-                args,
-                argument =>
-                    Array.Exists(
-                        _connectionStringSwitches,
-                        name => argument.StartsWith(name + "=", StringComparison.OrdinalIgnoreCase)
-                    )
+            Array.Find(args, argument =>
+                Array.Exists(_connectionStringSwitches, name =>
+                    argument.StartsWith(name + "=", StringComparison.OrdinalIgnoreCase)
+                )
             ) is
             { } assigned
         )

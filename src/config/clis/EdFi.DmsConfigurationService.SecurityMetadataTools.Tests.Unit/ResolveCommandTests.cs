@@ -34,11 +34,8 @@ internal sealed class ResolveCommandFixture : IDisposable
     {
         using var output = new StringWriter();
         using var error = new StringWriter();
-        ExitCode = await CommandHost.InvokeAsync(
-            args,
-            output,
-            error,
-            () => throw new AssertionException("Offline commands must not create an HTTP client.")
+        ExitCode = await CommandHost.InvokeAsync(args, output, error, () =>
+            throw new AssertionException("Offline commands must not create an HTTP client.")
         );
         Output = output.ToString();
         Error = error.ToString();
@@ -141,9 +138,8 @@ internal class Given_ResolveCommand_reviewed_inheritance(bool existing)
                 actualSet
                     .Authorizations.Single(a => a.Id == id)
                     .Actions.Should()
-                    .BeEquivalentTo(
-                        expectedActions,
-                        options => options.ComparingByMembers<ClaimSetMetadata.Action>().WithStrictOrdering()
+                    .BeEquivalentTo(expectedActions, options =>
+                        options.ComparingByMembers<ClaimSetMetadata.Action>().WithStrictOrdering()
                     );
             }
         }

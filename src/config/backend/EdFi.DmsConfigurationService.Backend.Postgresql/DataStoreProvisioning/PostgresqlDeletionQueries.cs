@@ -382,8 +382,8 @@ internal static class PostgresqlDeletionQueries
         CancellationToken cancellationToken
     )
     {
-        DmsProvisioningDiagnostic diagnostic =
-            refused.Diagnostic ?? DmsProvisioningDiagnostic.ForOperation(FenceExclusivityStep);
+        DmsProvisioningDiagnostic diagnostic = refused.Diagnostic
+            ?? DmsProvisioningDiagnostic.ForOperation(FenceExclusivityStep);
         if (
             refused.Reason == DmsSessionTerminationFailure.PrivilegeMissing
             && diagnostic.Operation == PostgresqlSessionQueries.TerminateSessionStep

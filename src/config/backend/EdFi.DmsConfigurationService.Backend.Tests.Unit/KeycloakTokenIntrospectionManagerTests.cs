@@ -158,9 +158,8 @@ public class KeycloakTokenIntrospectionManagerTests
                 .Should()
                 .BeOfType<TokenIntrospectionResult.Active>()
                 .Which.Token.Should()
-                .BeEquivalentTo(
-                    active.Token,
-                    options => options.ComparingByMembers<IntrospectedToken>().WithStrictOrdering()
+                .BeEquivalentTo(active.Token, options =>
+                    options.ComparingByMembers<IntrospectedToken>().WithStrictOrdering()
                 );
         }
         else

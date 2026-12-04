@@ -29,8 +29,7 @@ internal static class DocumentCacheCompletedProjectionScenario
         ApiIntegrationHarness harness
     )
     {
-        DocumentCacheReadTelemetryRecorder recorder =
-            harness.DocumentCacheReadTelemetryRecorder
+        DocumentCacheReadTelemetryRecorder recorder = harness.DocumentCacheReadTelemetryRecorder
             ?? throw new InvalidOperationException(
                 "The completed-projection scenario requires DocumentCache read telemetry."
             );
@@ -195,8 +194,7 @@ internal static class DocumentCacheCompletedProjectionScenario
         ApiIntegrationHarness harness
     )
     {
-        DocumentCacheReadTelemetryRecorder recorder =
-            harness.DocumentCacheReadTelemetryRecorder
+        DocumentCacheReadTelemetryRecorder recorder = harness.DocumentCacheReadTelemetryRecorder
             ?? throw new InvalidOperationException(
                 "The completed-projection scenario requires DocumentCache read telemetry."
             );
@@ -895,8 +893,7 @@ internal static class DocumentCacheCompletedProjectionScenario
         await using DbDataReader reader = await command.ExecuteReaderAsync();
         (await reader.ReadAsync()).Should().BeTrue("the projected cache row must exist");
 
-        string documentJson =
-            Convert.ToString(reader.GetValue(5), CultureInfo.InvariantCulture)
+        string documentJson = Convert.ToString(reader.GetValue(5), CultureInfo.InvariantCulture)
             ?? throw new InvalidOperationException("DocumentCache.DocumentJson was null.");
         var row = new DocumentCacheRow(
             Convert.ToInt64(reader.GetValue(0), CultureInfo.InvariantCulture),

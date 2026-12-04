@@ -288,17 +288,14 @@ public class DmsDataStoreProvisioningServiceDeleteTests
             _unownedResult = await _unowned.DeleteAsync();
 
             _missing = new OwnedTarget();
-            _missing.IdentityOnRead(
-                1,
-                () => new DmsIdentityRead.Invalid(DmsIdentityReadProblem.TableMissing)
+            _missing.IdentityOnRead(1, () =>
+                new DmsIdentityRead.Invalid(DmsIdentityReadProblem.TableMissing)
             );
             _missingResult = await _missing.DeleteAsync();
 
             _denied = new OwnedTarget();
-            _denied.IdentityOnRead(
-                1,
-                () =>
-                    new DmsIdentityRead.Invalid(DmsIdentityReadProblem.AccessDenied) { Diagnostic = _refusal }
+            _denied.IdentityOnRead(1, () =>
+                new DmsIdentityRead.Invalid(DmsIdentityReadProblem.AccessDenied) { Diagnostic = _refusal }
             );
             _deniedResult = await _denied.DeleteAsync();
 

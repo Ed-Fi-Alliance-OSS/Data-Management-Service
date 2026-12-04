@@ -2073,8 +2073,7 @@ internal static class EducationOrganizationProjectionScenario
             {
                 lock (_locations)
                 {
-                    _locations[key] =
-                        location
+                    _locations[key] = location
                         ?? throw new InvalidOperationException($"Seeding {resource} returned no Location.");
                 }
             }

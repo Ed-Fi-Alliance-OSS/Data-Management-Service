@@ -258,15 +258,11 @@ public class Given_MssqlGeneratedDdlProvisioningDiagnosticReporting(bool throwin
         using StringWriter writer = throwingWriter
             ? new MssqlGeneratedDdlProvisioningProbe.CaptureThenThrowWriter()
             : new StringWriter();
-        MssqlGeneratedDdlProvisioningDiagnostics.TryReport(
-            _exception,
-            writer,
-            () =>
-            {
-                _formatCalls++;
-                return "provisioning diagnostic";
-            }
-        );
+        MssqlGeneratedDdlProvisioningDiagnostics.TryReport(_exception, writer, () =>
+        {
+            _formatCalls++;
+            return "provisioning diagnostic";
+        });
         _output = writer.ToString();
     }
 
@@ -297,10 +293,8 @@ public class Given_MssqlGeneratedDdlProvisioningDiagnosticFormattingFailure
     {
         _exception = new InvalidOperationException("original failure");
         using var writer = new StringWriter();
-        MssqlGeneratedDdlProvisioningDiagnostics.TryReport(
-            _exception,
-            writer,
-            () => throw new InvalidOperationException("formatting failed")
+        MssqlGeneratedDdlProvisioningDiagnostics.TryReport(_exception, writer, () =>
+            throw new InvalidOperationException("formatting failed")
         );
         _output = writer.ToString();
     }

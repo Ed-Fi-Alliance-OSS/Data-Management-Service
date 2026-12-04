@@ -96,50 +96,42 @@ public class SeamConnectionGuardTests
         );
 
     private static Seam PostgresqlFingerprintReader(Exception? buildFailure) =>
-        new(
-            "PostgreSQL fingerprint reader",
-            (targetKind, _) =>
-                new PostgresqlDatabaseFingerprintReader(
-                    PostgresqlCache(buildFailure),
-                    NullLogger<PostgresqlDatabaseFingerprintReader>.Instance
-                ).ReadFingerprintAsync(new EffectiveDataStoreTarget(targetKind, PostgresqlConnectionString))
+        new("PostgreSQL fingerprint reader", (targetKind, _) =>
+            new PostgresqlDatabaseFingerprintReader(
+                PostgresqlCache(buildFailure),
+                NullLogger<PostgresqlDatabaseFingerprintReader>.Instance
+            ).ReadFingerprintAsync(new EffectiveDataStoreTarget(targetKind, PostgresqlConnectionString))
         );
 
     private static Seam PostgresqlResourceKeyRowReader(Exception? buildFailure) =>
-        new(
-            "PostgreSQL resource-key row reader",
-            (targetKind, cancellationToken) =>
-                new PostgresqlResourceKeyRowReader(
-                    PostgresqlCache(buildFailure),
-                    NullLogger<PostgresqlResourceKeyRowReader>.Instance
-                ).ReadResourceKeyRowsAsync(
-                    new EffectiveDataStoreTarget(targetKind, PostgresqlConnectionString),
-                    cancellationToken
-                )
+        new("PostgreSQL resource-key row reader", (targetKind, cancellationToken) =>
+            new PostgresqlResourceKeyRowReader(
+                PostgresqlCache(buildFailure),
+                NullLogger<PostgresqlResourceKeyRowReader>.Instance
+            ).ReadResourceKeyRowsAsync(
+                new EffectiveDataStoreTarget(targetKind, PostgresqlConnectionString),
+                cancellationToken
+            )
         );
 
     private static Seam PostgresqlCommandExecutor(Exception? buildFailure) =>
-        new(
-            "PostgreSQL relational command executor",
-            (targetKind, cancellationToken) =>
-                new PostgresqlRelationalCommandExecutor(
-                    PostgresqlProvider(PostgresqlCache(buildFailure), targetKind),
-                    NullLogger<PostgresqlRelationalCommandExecutor>.Instance
-                ).ExecuteReaderAsync(
-                    new RelationalCommand("select 1", []),
-                    (_, _) => Task.FromResult(0),
-                    cancellationToken
-                )
+        new("PostgreSQL relational command executor", (targetKind, cancellationToken) =>
+            new PostgresqlRelationalCommandExecutor(
+                PostgresqlProvider(PostgresqlCache(buildFailure), targetKind),
+                NullLogger<PostgresqlRelationalCommandExecutor>.Instance
+            ).ExecuteReaderAsync(
+                new RelationalCommand("select 1", []),
+                (_, _) => Task.FromResult(0),
+                cancellationToken
+            )
         );
 
     private static Seam PostgresqlDocumentHydrator(Exception? buildFailure) =>
-        new(
-            "PostgreSQL document hydrator",
-            (targetKind, cancellationToken) =>
-                PostgresqlReferenceResolverTestAccess.HydrateAsync(
-                    PostgresqlProvider(PostgresqlCache(buildFailure), targetKind),
-                    cancellationToken
-                )
+        new("PostgreSQL document hydrator", (targetKind, cancellationToken) =>
+            PostgresqlReferenceResolverTestAccess.HydrateAsync(
+                PostgresqlProvider(PostgresqlCache(buildFailure), targetKind),
+                cancellationToken
+            )
         );
 
     // ---- SQL Server -------------------------------------------------------------------------
@@ -163,52 +155,44 @@ public class SeamConnectionGuardTests
     }
 
     private static Seam MssqlFingerprintReader() =>
-        new(
-            "SQL Server fingerprint reader",
-            (targetKind, _) =>
-                new MssqlDatabaseFingerprintReader(
-                    new RefusingMssqlAcquisition(),
-                    NullLogger<MssqlDatabaseFingerprintReader>.Instance
-                ).ReadFingerprintAsync(new EffectiveDataStoreTarget(targetKind, MssqlConnectionString))
+        new("SQL Server fingerprint reader", (targetKind, _) =>
+            new MssqlDatabaseFingerprintReader(
+                new RefusingMssqlAcquisition(),
+                NullLogger<MssqlDatabaseFingerprintReader>.Instance
+            ).ReadFingerprintAsync(new EffectiveDataStoreTarget(targetKind, MssqlConnectionString))
         );
 
     private static Seam MssqlResourceKeyRowReader() =>
-        new(
-            "SQL Server resource-key row reader",
-            (targetKind, cancellationToken) =>
-                new MssqlResourceKeyRowReader(
-                    new RefusingMssqlAcquisition(),
-                    NullLogger<MssqlResourceKeyRowReader>.Instance
-                ).ReadResourceKeyRowsAsync(
-                    new EffectiveDataStoreTarget(targetKind, MssqlConnectionString),
-                    cancellationToken
-                )
+        new("SQL Server resource-key row reader", (targetKind, cancellationToken) =>
+            new MssqlResourceKeyRowReader(
+                new RefusingMssqlAcquisition(),
+                NullLogger<MssqlResourceKeyRowReader>.Instance
+            ).ReadResourceKeyRowsAsync(
+                new EffectiveDataStoreTarget(targetKind, MssqlConnectionString),
+                cancellationToken
+            )
         );
 
     private static Seam MssqlCommandExecutor() =>
-        new(
-            "SQL Server relational command executor",
-            (targetKind, cancellationToken) =>
-                new MssqlRelationalCommandExecutor(
-                    SelectionOf(new EffectiveDataStoreTarget(targetKind, MssqlConnectionString)),
-                    new RefusingMssqlAcquisition(),
-                    NullLogger<MssqlRelationalCommandExecutor>.Instance
-                ).ExecuteReaderAsync(
-                    new RelationalCommand("select 1", []),
-                    (_, _) => Task.FromResult(0),
-                    cancellationToken
-                )
+        new("SQL Server relational command executor", (targetKind, cancellationToken) =>
+            new MssqlRelationalCommandExecutor(
+                SelectionOf(new EffectiveDataStoreTarget(targetKind, MssqlConnectionString)),
+                new RefusingMssqlAcquisition(),
+                NullLogger<MssqlRelationalCommandExecutor>.Instance
+            ).ExecuteReaderAsync(
+                new RelationalCommand("select 1", []),
+                (_, _) => Task.FromResult(0),
+                cancellationToken
+            )
         );
 
     private static Seam MssqlDocumentHydrator() =>
-        new(
-            "SQL Server document hydrator",
-            (targetKind, cancellationToken) =>
-                MssqlReferenceResolverTestAccess.HydrateAsync(
-                    SelectionOf(new EffectiveDataStoreTarget(targetKind, MssqlConnectionString)),
-                    new RefusingMssqlAcquisition(),
-                    cancellationToken
-                )
+        new("SQL Server document hydrator", (targetKind, cancellationToken) =>
+            MssqlReferenceResolverTestAccess.HydrateAsync(
+                SelectionOf(new EffectiveDataStoreTarget(targetKind, MssqlConnectionString)),
+                new RefusingMssqlAcquisition(),
+                cancellationToken
+            )
         );
 
     // ---- The seam sets ----------------------------------------------------------------------

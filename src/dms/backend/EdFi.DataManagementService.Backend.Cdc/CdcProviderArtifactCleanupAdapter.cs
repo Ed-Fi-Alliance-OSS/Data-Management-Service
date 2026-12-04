@@ -173,26 +173,26 @@ public sealed class CdcProviderArtifactCleanupAdapter : ICdcProviderArtifactClea
 
                 await VerifySourceAsync(scope, token);
                 const string inspect = """
-                /* cdc:cleanup:database-jobs */
-                IF EXISTS (SELECT 1 FROM sys.databases WHERE database_id = DB_ID() AND is_cdc_enabled = 1)
-                BEGIN
-                    IF EXISTS (SELECT 1 FROM cdc.change_tables)
-                        THROW 51000, 'CDC capture instances still require database jobs.', 1;
-                END;
-                IF OBJECT_ID(N'msdb.dbo.cdc_jobs') IS NOT NULL
-                    EXEC sys.sp_executesql N'
-                        IF EXISTS (SELECT 1 FROM msdb.dbo.sysjobs j
-                            WHERE j.name IN (N''cdc.'' + DB_NAME() + N''_capture'', N''cdc.'' + DB_NAME() + N''_cleanup'')
-                            AND NOT EXISTS (SELECT 1 FROM msdb.dbo.cdc_jobs c WHERE c.database_id = DB_ID() AND c.job_id = j.job_id))
-                            THROW 51000, ''CDC job metadata is missing for surviving jobs.'', 1;
-                        SELECT job_type, CONVERT(nvarchar(36), job_id) AS job_id FROM msdb.dbo.cdc_jobs WHERE database_id = DB_ID();';
-                ELSE
-                BEGIN
-                    IF EXISTS (SELECT 1 FROM msdb.dbo.sysjobs WHERE name IN (N'cdc.' + DB_NAME() + N'_capture', N'cdc.' + DB_NAME() + N'_cleanup'))
-                        THROW 51000, 'CDC job metadata is missing for surviving jobs.', 1;
-                    SELECT '' AS job_type, '' AS job_id WHERE 1 = 0;
-                END;
-                """;
+                    /* cdc:cleanup:database-jobs */
+                    IF EXISTS (SELECT 1 FROM sys.databases WHERE database_id = DB_ID() AND is_cdc_enabled = 1)
+                    BEGIN
+                        IF EXISTS (SELECT 1 FROM cdc.change_tables)
+                            THROW 51000, 'CDC capture instances still require database jobs.', 1;
+                    END;
+                    IF OBJECT_ID(N'msdb.dbo.cdc_jobs') IS NOT NULL
+                        EXEC sys.sp_executesql N'
+                            IF EXISTS (SELECT 1 FROM msdb.dbo.sysjobs j
+                                WHERE j.name IN (N''cdc.'' + DB_NAME() + N''_capture'', N''cdc.'' + DB_NAME() + N''_cleanup'')
+                                AND NOT EXISTS (SELECT 1 FROM msdb.dbo.cdc_jobs c WHERE c.database_id = DB_ID() AND c.job_id = j.job_id))
+                                THROW 51000, ''CDC job metadata is missing for surviving jobs.'', 1;
+                            SELECT job_type, CONVERT(nvarchar(36), job_id) AS job_id FROM msdb.dbo.cdc_jobs WHERE database_id = DB_ID();';
+                    ELSE
+                    BEGIN
+                        IF EXISTS (SELECT 1 FROM msdb.dbo.sysjobs WHERE name IN (N'cdc.' + DB_NAME() + N'_capture', N'cdc.' + DB_NAME() + N'_cleanup'))
+                            THROW 51000, 'CDC job metadata is missing for surviving jobs.', 1;
+                        SELECT '' AS job_type, '' AS job_id WHERE 1 = 0;
+                    END;
+                    """;
                 var jobs = await QueryAsync(scope, inspect, token);
                 if (
                     scope.RequireAbsence && jobs.Count > 0

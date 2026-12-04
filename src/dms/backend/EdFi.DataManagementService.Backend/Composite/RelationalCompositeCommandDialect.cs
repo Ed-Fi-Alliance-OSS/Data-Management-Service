@@ -161,13 +161,12 @@ internal sealed class MssqlCompositeCommandDialect : IRelationalCompositeCommand
     /// ambient ON that must survive.
     /// </para>
     /// </remarks>
-    public string? CommandPrologue =>
-        $"""
-            DECLARE @{PriorXactAbortVariable} BIT = IIF((@@OPTIONS & 16384) = 0, 0, 1);
-            DECLARE @{PriorNoCountVariable} BIT = IIF((@@OPTIONS & 512) = 0, 0, 1);
-            SET XACT_ABORT ON;
-            SET NOCOUNT ON;
-            """;
+    public string? CommandPrologue => $"""
+        DECLARE @{PriorXactAbortVariable} BIT = IIF((@@OPTIONS & 16384) = 0, 0, 1);
+        DECLARE @{PriorNoCountVariable} BIT = IIF((@@OPTIONS & 512) = 0, 0, 1);
+        SET XACT_ABORT ON;
+        SET NOCOUNT ON;
+        """;
 
     /// <summary>
     /// Restores each option to its captured prior value after the final logical statement. It deliberately
@@ -176,11 +175,10 @@ internal sealed class MssqlCompositeCommandDialect : IRelationalCompositeCommand
     /// client's reset of a pooled connection is the outer cleanup boundary. The path that needs restoring is
     /// the successful one, which is exactly the path this reaches.
     /// </summary>
-    public string? CommandEpilogue =>
-        $"""
-            IF @{PriorXactAbortVariable} = 0 SET XACT_ABORT OFF;
-            IF @{PriorNoCountVariable} = 0 SET NOCOUNT OFF;
-            """;
+    public string? CommandEpilogue => $"""
+        IF @{PriorXactAbortVariable} = 0 SET XACT_ABORT OFF;
+        IF @{PriorNoCountVariable} = 0 SET NOCOUNT OFF;
+        """;
 
     public IReadOnlyList<string> ReservedCommandNames => [PriorXactAbortVariable, PriorNoCountVariable];
 

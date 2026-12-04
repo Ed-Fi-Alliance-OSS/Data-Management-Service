@@ -121,9 +121,8 @@ public sealed class PostgresqlAdminConnection
     private static void RefuseLineBreaks(NpgsqlConnectionStringBuilder template)
     {
         if (
-            Array.Exists(
-                [template.Host, template.Username, template.Password],
-                value => value is not null && value.AsSpan().ContainsAny('\r', '\n')
+            Array.Exists([template.Host, template.Username, template.Password], value =>
+                value is not null && value.AsSpan().ContainsAny('\r', '\n')
             )
         )
         {

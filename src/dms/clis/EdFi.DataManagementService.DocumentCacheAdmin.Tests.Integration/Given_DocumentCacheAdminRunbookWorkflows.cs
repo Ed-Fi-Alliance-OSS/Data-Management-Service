@@ -153,71 +153,66 @@ public sealed class Given_DocumentCacheAdminMssqlRunbookWorkflows
         await using DocumentCacheAdminCliTarget target =
             await Given_DocumentCacheAdminMssqlRebuildOnline.CreateReadyMssqlTargetAsync();
 
-        await Given_DocumentCacheAdminMssqlStatus.WithNestedTriggersAsync(
-            target,
-            enabled: true,
-            async () =>
-            {
-                DocumentCacheAdminCliSeededDocument document =
-                    await target.State.InsertMssqlDescriptorDocumentAsync(
-                        "RunbookMssqlDirectMutation",
-                        contentVersion: 41
-                    );
-                await target.State.ClearMssqlProjectionWorkAsync();
-                await target.State.SetLifecycleAsync("Tracking", cacheAheadRecoveryRequired: false);
-
-                await using DocumentCacheAdminCliProcessHarness harness =
-                    await DocumentCacheAdminCliProcessHarness.CreateAsync(target);
-                JsonObject initialStatus = await RunbookWorkflowAssertions.RunStatusAndReadTargetAsync(
-                    harness,
-                    target
+        await Given_DocumentCacheAdminMssqlStatus.WithNestedTriggersAsync(target, enabled: true, async () =>
+        {
+            DocumentCacheAdminCliSeededDocument document =
+                await target.State.InsertMssqlDescriptorDocumentAsync(
+                    "RunbookMssqlDirectMutation",
+                    contentVersion: 41
                 );
-                RunbookWorkflowAssertions.AssertTrackingStatus(initialStatus);
-                RunbookWorkflowAssertions.AssertClearCacheAheadStatus(initialStatus);
-                RunbookWorkflowAssertions.AssertQueuePresence(initialStatus, "empty");
+            await target.State.ClearMssqlProjectionWorkAsync();
+            await target.State.SetLifecycleAsync("Tracking", cacheAheadRecoveryRequired: false);
 
-                DocumentCacheAdminCliProcessResult scrubResult =
-                    await RunbookWorkflowAssertions.RunScrubAsync(
-                        harness,
-                        target,
-                        initialStatus["physicalSourceFingerprint"]!.GetValue<string>()
-                    );
+            await using DocumentCacheAdminCliProcessHarness harness =
+                await DocumentCacheAdminCliProcessHarness.CreateAsync(target);
+            JsonObject initialStatus = await RunbookWorkflowAssertions.RunStatusAndReadTargetAsync(
+                harness,
+                target
+            );
+            RunbookWorkflowAssertions.AssertTrackingStatus(initialStatus);
+            RunbookWorkflowAssertions.AssertClearCacheAheadStatus(initialStatus);
+            RunbookWorkflowAssertions.AssertQueuePresence(initialStatus, "empty");
 
-                JsonObject scrub = DocumentCacheAdminCliCommandResultAssertions.AssertCommandResult(
-                    scrubResult,
-                    target,
-                    DocumentCacheAdminExitCodes.Success
-                );
-                RunbookWorkflowAssertions.AssertCommandContract(
-                    scrub,
-                    expectedCommand: "explicitIntegrityScrub",
-                    expectedStatus: "completed",
-                    expectedClassification: "succeeded",
-                    expectedMutated: true,
-                    expectedLifecycle: "tracking",
-                    expectedCacheAheadRecoveryRequired: false
-                );
+            DocumentCacheAdminCliProcessResult scrubResult = await RunbookWorkflowAssertions.RunScrubAsync(
+                harness,
+                target,
+                initialStatus["physicalSourceFingerprint"]!.GetValue<string>()
+            );
 
-                IReadOnlyDictionary<long, long> workVersions =
-                    await target.State.ReadMssqlWorkVersionsByDocumentIdAsync();
-                workVersions
-                    .Should()
-                    .ContainKey(document.DocumentId)
-                    .WhoseValue.Should()
-                    .Be(document.ContentVersion);
-                DocumentCacheAdminCliMutableCounts counts = await target.State.ReadMutableCountsAsync();
-                counts.DocumentCacheRows.Should().Be(0);
-                counts.WorkRows.Should().Be(1);
+            JsonObject scrub = DocumentCacheAdminCliCommandResultAssertions.AssertCommandResult(
+                scrubResult,
+                target,
+                DocumentCacheAdminExitCodes.Success
+            );
+            RunbookWorkflowAssertions.AssertCommandContract(
+                scrub,
+                expectedCommand: "explicitIntegrityScrub",
+                expectedStatus: "completed",
+                expectedClassification: "succeeded",
+                expectedMutated: true,
+                expectedLifecycle: "tracking",
+                expectedCacheAheadRecoveryRequired: false
+            );
 
-                JsonObject postScrubStatus = await RunbookWorkflowAssertions.RunStatusAndReadTargetAsync(
-                    harness,
-                    target
-                );
-                RunbookWorkflowAssertions.AssertTrackingStatus(postScrubStatus);
-                RunbookWorkflowAssertions.AssertQueuePresence(postScrubStatus, "notEmpty");
-                Given_DocumentCacheAdminPostgresqlStatus.AssertStandaloneRuntimeNotObserved(postScrubStatus);
-            }
-        );
+            IReadOnlyDictionary<long, long> workVersions =
+                await target.State.ReadMssqlWorkVersionsByDocumentIdAsync();
+            workVersions
+                .Should()
+                .ContainKey(document.DocumentId)
+                .WhoseValue.Should()
+                .Be(document.ContentVersion);
+            DocumentCacheAdminCliMutableCounts counts = await target.State.ReadMutableCountsAsync();
+            counts.DocumentCacheRows.Should().Be(0);
+            counts.WorkRows.Should().Be(1);
+
+            JsonObject postScrubStatus = await RunbookWorkflowAssertions.RunStatusAndReadTargetAsync(
+                harness,
+                target
+            );
+            RunbookWorkflowAssertions.AssertTrackingStatus(postScrubStatus);
+            RunbookWorkflowAssertions.AssertQueuePresence(postScrubStatus, "notEmpty");
+            Given_DocumentCacheAdminPostgresqlStatus.AssertStandaloneRuntimeNotObserved(postScrubStatus);
+        });
     }
 
     [Test]
@@ -226,76 +221,67 @@ public sealed class Given_DocumentCacheAdminMssqlRunbookWorkflows
         await using DocumentCacheAdminCliTarget target =
             await Given_DocumentCacheAdminMssqlRebuildOnline.CreateReadyMssqlTargetAsync();
 
-        await Given_DocumentCacheAdminMssqlStatus.WithNestedTriggersAsync(
-            target,
-            enabled: true,
-            async () =>
-            {
-                DocumentCacheAdminCliSeededDocument document =
-                    await target.State.InsertMssqlDescriptorDocumentAsync(
-                        "RunbookMssqlCacheAhead",
-                        contentVersion: 51
-                    );
-                await target.State.ClearMssqlProjectionWorkAsync();
-                await target.State.InsertMssqlProjectionWorkAsync(document);
-                await target.State.InsertMssqlDocumentCacheAsync(
-                    document,
-                    cacheContentVersion: document.ContentVersion + 1,
-                    documentJson: """{"value":"cache-ahead-evidence"}"""
+        await Given_DocumentCacheAdminMssqlStatus.WithNestedTriggersAsync(target, enabled: true, async () =>
+        {
+            DocumentCacheAdminCliSeededDocument document =
+                await target.State.InsertMssqlDescriptorDocumentAsync(
+                    "RunbookMssqlCacheAhead",
+                    contentVersion: 51
                 );
-                await target.State.SetLifecycleAsync("Tracking", cacheAheadRecoveryRequired: true);
+            await target.State.ClearMssqlProjectionWorkAsync();
+            await target.State.InsertMssqlProjectionWorkAsync(document);
+            await target.State.InsertMssqlDocumentCacheAsync(
+                document,
+                cacheContentVersion: document.ContentVersion + 1,
+                documentJson: """{"value":"cache-ahead-evidence"}"""
+            );
+            await target.State.SetLifecycleAsync("Tracking", cacheAheadRecoveryRequired: true);
 
-                DocumentCacheAdminCliLifecycleState originalLifecycle =
-                    await target.State.ReadLifecycleAsync();
-                DocumentCacheAdminCliMutableCounts originalCounts =
-                    await target.State.ReadMutableCountsAsync();
-                IReadOnlyDictionary<long, long> originalWorkRows =
-                    await target.State.ReadMssqlWorkVersionsByDocumentIdAsync();
-                IReadOnlyDictionary<long, string> originalCacheRows =
-                    await target.State.ReadMssqlCachedJsonByDocumentIdAsync();
+            DocumentCacheAdminCliLifecycleState originalLifecycle = await target.State.ReadLifecycleAsync();
+            DocumentCacheAdminCliMutableCounts originalCounts = await target.State.ReadMutableCountsAsync();
+            IReadOnlyDictionary<long, long> originalWorkRows =
+                await target.State.ReadMssqlWorkVersionsByDocumentIdAsync();
+            IReadOnlyDictionary<long, string> originalCacheRows =
+                await target.State.ReadMssqlCachedJsonByDocumentIdAsync();
 
-                await using DocumentCacheAdminCliProcessHarness harness =
-                    await DocumentCacheAdminCliProcessHarness.CreateAsync(target);
-                JsonObject status = await RunbookWorkflowAssertions.RunStatusAndReadTargetAsync(
+            await using DocumentCacheAdminCliProcessHarness harness =
+                await DocumentCacheAdminCliProcessHarness.CreateAsync(target);
+            JsonObject status = await RunbookWorkflowAssertions.RunStatusAndReadTargetAsync(harness, target);
+            RunbookWorkflowAssertions.AssertTrackingStatus(status);
+            RunbookWorkflowAssertions.AssertCacheAheadRecoveryRequiredStatus(status);
+            RunbookWorkflowAssertions.AssertQueuePresence(status, "notEmpty");
+
+            DocumentCacheAdminCliProcessResult recoveryResult =
+                await RunbookWorkflowAssertions.RunRecoverCacheAheadAsync(
                     harness,
-                    target
-                );
-                RunbookWorkflowAssertions.AssertTrackingStatus(status);
-                RunbookWorkflowAssertions.AssertCacheAheadRecoveryRequiredStatus(status);
-                RunbookWorkflowAssertions.AssertQueuePresence(status, "notEmpty");
-
-                DocumentCacheAdminCliProcessResult recoveryResult =
-                    await RunbookWorkflowAssertions.RunRecoverCacheAheadAsync(
-                        harness,
-                        target,
-                        status["physicalSourceFingerprint"]!.GetValue<string>()
-                    );
-
-                JsonObject recovery = DocumentCacheAdminCliCommandResultAssertions.AssertCommandResult(
-                    recoveryResult,
                     target,
-                    DocumentCacheAdminExitCodes.RejectedNoMutation
-                );
-                RunbookWorkflowAssertions.AssertCommandContract(
-                    recovery,
-                    expectedCommand: "internalOnlyCacheAheadRecovery",
-                    expectedStatus: "rejectedNoMutation",
-                    expectedClassification: "downstreamHistoryPresentOrUnknown",
-                    expectedMutated: false,
-                    expectedLifecycle: "tracking",
-                    expectedCacheAheadRecoveryRequired: true
+                    status["physicalSourceFingerprint"]!.GetValue<string>()
                 );
 
-                (await target.State.ReadLifecycleAsync()).Should().Be(originalLifecycle);
-                (await target.State.ReadMutableCountsAsync()).Should().Be(originalCounts);
-                (await target.State.ReadMssqlWorkVersionsByDocumentIdAsync())
-                    .Should()
-                    .BeEquivalentTo(originalWorkRows);
-                (await target.State.ReadMssqlCachedJsonByDocumentIdAsync())
-                    .Should()
-                    .BeEquivalentTo(originalCacheRows);
-            }
-        );
+            JsonObject recovery = DocumentCacheAdminCliCommandResultAssertions.AssertCommandResult(
+                recoveryResult,
+                target,
+                DocumentCacheAdminExitCodes.RejectedNoMutation
+            );
+            RunbookWorkflowAssertions.AssertCommandContract(
+                recovery,
+                expectedCommand: "internalOnlyCacheAheadRecovery",
+                expectedStatus: "rejectedNoMutation",
+                expectedClassification: "downstreamHistoryPresentOrUnknown",
+                expectedMutated: false,
+                expectedLifecycle: "tracking",
+                expectedCacheAheadRecoveryRequired: true
+            );
+
+            (await target.State.ReadLifecycleAsync()).Should().Be(originalLifecycle);
+            (await target.State.ReadMutableCountsAsync()).Should().Be(originalCounts);
+            (await target.State.ReadMssqlWorkVersionsByDocumentIdAsync())
+                .Should()
+                .BeEquivalentTo(originalWorkRows);
+            (await target.State.ReadMssqlCachedJsonByDocumentIdAsync())
+                .Should()
+                .BeEquivalentTo(originalCacheRows);
+        });
     }
 
     [Test]
@@ -303,92 +289,88 @@ public sealed class Given_DocumentCacheAdminMssqlRunbookWorkflows
     {
         await using DocumentCacheAdminCliTarget target = await DocumentCacheAdminCliTarget.CreateMssqlAsync();
 
-        await Given_DocumentCacheAdminMssqlStatus.WithNestedTriggersAsync(
-            target,
-            enabled: true,
-            async () =>
+        await Given_DocumentCacheAdminMssqlStatus.WithNestedTriggersAsync(target, enabled: true, async () =>
+        {
+            await target.State.SetMssqlReadCommittedSnapshotAsync(enabled: false);
+
+            try
             {
-                await target.State.SetMssqlReadCommittedSnapshotAsync(enabled: false);
+                await using DocumentCacheAdminCliProcessHarness harness =
+                    await DocumentCacheAdminCliProcessHarness.CreateAsync(target);
+                JsonObject failedStatus = await RunbookWorkflowAssertions.RunStatusAndReadTargetAsync(
+                    harness,
+                    target
+                );
+                Given_DocumentCacheAdminMssqlStatus.AssertSqlServerPrerequisiteFailure(failedStatus);
+                RunbookWorkflowAssertions.AssertProviderPrerequisite(
+                    failedStatus,
+                    expectedStatus: "unsatisfied",
+                    expectedReason: "disabled"
+                );
 
-                try
-                {
-                    await using DocumentCacheAdminCliProcessHarness harness =
-                        await DocumentCacheAdminCliProcessHarness.CreateAsync(target);
-                    JsonObject failedStatus = await RunbookWorkflowAssertions.RunStatusAndReadTargetAsync(
-                        harness,
-                        target
-                    );
-                    Given_DocumentCacheAdminMssqlStatus.AssertSqlServerPrerequisiteFailure(failedStatus);
-                    RunbookWorkflowAssertions.AssertProviderPrerequisite(
-                        failedStatus,
-                        expectedStatus: "unsatisfied",
-                        expectedReason: "disabled"
-                    );
+                DocumentCacheAdminCliProcessResult rejectedActivation =
+                    await RunbookWorkflowAssertions.RunActivateNewEmptyAsync(harness, target);
+                JsonObject rejected = DocumentCacheAdminCliCommandResultAssertions.AssertCommandResult(
+                    rejectedActivation,
+                    target,
+                    DocumentCacheAdminExitCodes.RejectedNoMutation
+                );
+                RunbookWorkflowAssertions.AssertCommandContract(
+                    rejected,
+                    expectedCommand: "guardedNewEmptyActivation",
+                    expectedStatus: "rejectedNoMutation",
+                    expectedClassification: "providerPrerequisiteFailed",
+                    expectedMutated: false
+                );
+                await AssertEmptyDisabledTargetAsync(target);
 
-                    DocumentCacheAdminCliProcessResult rejectedActivation =
-                        await RunbookWorkflowAssertions.RunActivateNewEmptyAsync(harness, target);
-                    JsonObject rejected = DocumentCacheAdminCliCommandResultAssertions.AssertCommandResult(
-                        rejectedActivation,
-                        target,
-                        DocumentCacheAdminExitCodes.RejectedNoMutation
-                    );
-                    RunbookWorkflowAssertions.AssertCommandContract(
-                        rejected,
-                        expectedCommand: "guardedNewEmptyActivation",
-                        expectedStatus: "rejectedNoMutation",
-                        expectedClassification: "providerPrerequisiteFailed",
-                        expectedMutated: false
-                    );
-                    await AssertEmptyDisabledTargetAsync(target);
+                await target.State.SetMssqlReadCommittedSnapshotAsync(enabled: true);
+                JsonObject correctedStatus = await RunbookWorkflowAssertions.RunStatusAndReadTargetAsync(
+                    harness,
+                    target
+                );
+                Given_DocumentCacheAdminMssqlStatus.AssertResolvedMssqlTarget(correctedStatus);
+                RunbookWorkflowAssertions.AssertProviderPrerequisite(
+                    correctedStatus,
+                    expectedStatus: "satisfied",
+                    expectedReason: "none"
+                );
+                Given_DocumentCacheAdminPostgresqlStatus.RequiredObject(correctedStatus, "lifecycle")[
+                    "state"
+                ]!
+                    .GetValue<string>()
+                    .Should()
+                    .Be("disabled");
 
-                    await target.State.SetMssqlReadCommittedSnapshotAsync(enabled: true);
-                    JsonObject correctedStatus = await RunbookWorkflowAssertions.RunStatusAndReadTargetAsync(
-                        harness,
-                        target
-                    );
-                    Given_DocumentCacheAdminMssqlStatus.AssertResolvedMssqlTarget(correctedStatus);
-                    RunbookWorkflowAssertions.AssertProviderPrerequisite(
-                        correctedStatus,
-                        expectedStatus: "satisfied",
-                        expectedReason: "none"
-                    );
-                    Given_DocumentCacheAdminPostgresqlStatus.RequiredObject(correctedStatus, "lifecycle")[
-                        "state"
-                    ]!
-                        .GetValue<string>()
-                        .Should()
-                        .Be("disabled");
+                DocumentCacheAdminCliProcessResult successfulActivation =
+                    await RunbookWorkflowAssertions.RunActivateNewEmptyAsync(harness, target);
+                JsonObject activated = DocumentCacheAdminCliCommandResultAssertions.AssertCommandResult(
+                    successfulActivation,
+                    target,
+                    DocumentCacheAdminExitCodes.Success
+                );
+                RunbookWorkflowAssertions.AssertCommandContract(
+                    activated,
+                    expectedCommand: "guardedNewEmptyActivation",
+                    expectedStatus: "completed",
+                    expectedClassification: "succeeded",
+                    expectedMutated: true,
+                    expectedLifecycle: "tracking",
+                    expectedCacheAheadRecoveryRequired: false
+                );
 
-                    DocumentCacheAdminCliProcessResult successfulActivation =
-                        await RunbookWorkflowAssertions.RunActivateNewEmptyAsync(harness, target);
-                    JsonObject activated = DocumentCacheAdminCliCommandResultAssertions.AssertCommandResult(
-                        successfulActivation,
-                        target,
-                        DocumentCacheAdminExitCodes.Success
-                    );
-                    RunbookWorkflowAssertions.AssertCommandContract(
-                        activated,
-                        expectedCommand: "guardedNewEmptyActivation",
-                        expectedStatus: "completed",
-                        expectedClassification: "succeeded",
-                        expectedMutated: true,
-                        expectedLifecycle: "tracking",
-                        expectedCacheAheadRecoveryRequired: false
-                    );
-
-                    DocumentCacheAdminCliLifecycleState lifecycle = await target.State.ReadLifecycleAsync();
-                    lifecycle.ProjectionLifecycleState.Should().Be("Tracking");
-                    lifecycle.CacheAheadRecoveryRequired.Should().BeFalse();
-                    DocumentCacheAdminCliMutableCounts counts = await target.State.ReadMutableCountsAsync();
-                    counts.DocumentCacheRows.Should().Be(0);
-                    counts.WorkRows.Should().Be(0);
-                }
-                finally
-                {
-                    await target.State.SetMssqlReadCommittedSnapshotAsync(enabled: true);
-                }
+                DocumentCacheAdminCliLifecycleState lifecycle = await target.State.ReadLifecycleAsync();
+                lifecycle.ProjectionLifecycleState.Should().Be("Tracking");
+                lifecycle.CacheAheadRecoveryRequired.Should().BeFalse();
+                DocumentCacheAdminCliMutableCounts counts = await target.State.ReadMutableCountsAsync();
+                counts.DocumentCacheRows.Should().Be(0);
+                counts.WorkRows.Should().Be(0);
             }
-        );
+            finally
+            {
+                await target.State.SetMssqlReadCommittedSnapshotAsync(enabled: true);
+            }
+        });
     }
 
     private static async Task AssertEmptyDisabledTargetAsync(DocumentCacheAdminCliTarget target)

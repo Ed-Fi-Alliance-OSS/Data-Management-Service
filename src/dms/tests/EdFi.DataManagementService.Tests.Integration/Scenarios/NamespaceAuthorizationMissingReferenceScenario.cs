@@ -65,12 +65,10 @@ internal static class NamespaceAuthorizationMissingReferenceScenario
     /// NamespaceBased is granted only on the two resources under test, so every seed request is unrestricted.
     /// </summary>
     public static IClaimSetProvider CreateClaimSetProvider(FixtureContext fixture) =>
-        new ConfigurableClaimSetProvider(
-            fixture,
-            static (resource, _) =>
-                resource.ResourceName is "StudentAssessment" or "SurveyQuestion"
-                    ? _namespaceBasedStrategy
-                    : _noFurtherAuthorizationRequiredStrategy
+        new ConfigurableClaimSetProvider(fixture, static (resource, _) =>
+            resource.ResourceName is "StudentAssessment" or "SurveyQuestion"
+                ? _namespaceBasedStrategy
+                : _noFurtherAuthorizationRequiredStrategy
         );
 
     public static async Task It_denies_an_existing_assessment_in_a_disallowed_namespace(

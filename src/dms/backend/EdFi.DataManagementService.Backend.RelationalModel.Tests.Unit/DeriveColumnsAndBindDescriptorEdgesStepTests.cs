@@ -65,8 +65,7 @@ public class Given_An_Inlined_Object_Property
         _column.Kind.Should().Be(ColumnKind.Scalar);
         _column.ScalarType.Should().Be(new RelationalScalarType(ScalarKind.String, 10));
         _column.IsNullable.Should().BeTrue();
-        var sourcePath =
-            _column.SourceJsonPath
+        var sourcePath = _column.SourceJsonPath
             ?? throw new InvalidOperationException("Expected SourceJsonPath to be set.");
         sourcePath.Canonical.Should().Be("$.a.b.c");
     }
@@ -184,8 +183,7 @@ public class Given_A_Descriptor_Path
         _column.Kind.Should().Be(ColumnKind.DescriptorFk);
         _column.ScalarType.Should().Be(new RelationalScalarType(ScalarKind.Int32));
         _column.IsNullable.Should().BeFalse();
-        var sourcePath =
-            _column.SourceJsonPath
+        var sourcePath = _column.SourceJsonPath
             ?? throw new InvalidOperationException("Expected SourceJsonPath to be set.");
         sourcePath.Canonical.Should().Be("$.schoolTypeDescriptor");
         _column.TargetResource.Should().Be(new QualifiedResourceName("Ed-Fi", "SchoolTypeDescriptor"));
@@ -672,13 +670,10 @@ public class Given_A_Nullable_Identity_Property
 
         try
         {
-            _ = DeriveColumnsAndBindDescriptorEdgesStepTestContext.BuildContext(
-                schema,
-                builderContext =>
-                {
-                    builderContext.IdentityJsonPaths = new[] { identityPath };
-                }
-            );
+            _ = DeriveColumnsAndBindDescriptorEdgesStepTestContext.BuildContext(schema, builderContext =>
+            {
+                builderContext.IdentityJsonPaths = new[] { identityPath };
+            });
         }
         catch (Exception exception)
         {

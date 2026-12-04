@@ -58,10 +58,10 @@ internal sealed class SingleRecordRelationshipAuthorizationExecutor(
     private const string AuthorizationResultColumn = "AuthorizationResult";
     private const string ContentVersionColumn = "ContentVersion";
 
-    private readonly IRelationalCommandExecutor _commandExecutor =
-        commandExecutor ?? throw new ArgumentNullException(nameof(commandExecutor));
-    private readonly IRelationalParameterConfigurator _parameterConfigurator =
-        parameterConfigurator ?? DefaultRelationalParameterConfigurator.Instance;
+    private readonly IRelationalCommandExecutor _commandExecutor = commandExecutor
+        ?? throw new ArgumentNullException(nameof(commandExecutor));
+    private readonly IRelationalParameterConfigurator _parameterConfigurator = parameterConfigurator
+        ?? DefaultRelationalParameterConfigurator.Instance;
     private readonly IRelationshipAuthorizationProviderFailureExtractor _providerFailureExtractor =
         providerFailureExtractor ?? DefaultRelationshipAuthorizationProviderFailureExtractor.Instance;
     private readonly ILogger _logger = logger ?? NullLogger.Instance;

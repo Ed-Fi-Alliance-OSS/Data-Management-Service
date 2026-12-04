@@ -49,9 +49,8 @@ public static class LogSanitizer
     /// characters that render as nothing.
     /// </remarks>
     public static string SanitizeCorrelationId(string? input) =>
-        SanitizeByCodePoint(
-            input,
-            static r => !Rune.IsControl(r) && Rune.GetUnicodeCategory(r) != UnicodeCategory.Format
+        SanitizeByCodePoint(input, static r =>
+            !Rune.IsControl(r) && Rune.GetUnicodeCategory(r) != UnicodeCategory.Format
         );
 
     /// <summary>
@@ -72,9 +71,8 @@ public static class LogSanitizer
     /// back the cut off a split surrogate pair.
     /// </remarks>
     public static string SanitizeFreeTextForLog(string? input) =>
-        SanitizeByCodePoint(
-            input,
-            static r => !Rune.IsControl(r) && Rune.GetUnicodeCategory(r) != UnicodeCategory.Format
+        SanitizeByCodePoint(input, static r =>
+            !Rune.IsControl(r) && Rune.GetUnicodeCategory(r) != UnicodeCategory.Format
         );
 
     /// <summary>
@@ -138,21 +136,17 @@ public static class LogSanitizer
         // with the source in a value tuple so the lambda stays static - no closure allocation,
         // and no boxing of the state.
 #pragma warning disable S3267 // Loop intentionally avoids LINQ for performance - no intermediate allocations
-        return string.Create(
-            safeCount,
-            (Input: input, IsAllowedChar: isAllowedChar),
-            static (span, state) =>
+        return string.Create(safeCount, (Input: input, IsAllowedChar: isAllowedChar), static (span, state) =>
+        {
+            int index = 0;
+            foreach (char c in state.Input)
             {
-                int index = 0;
-                foreach (char c in state.Input)
+                if (state.IsAllowedChar(c))
                 {
-                    if (state.IsAllowedChar(c))
-                    {
-                        span[index++] = c;
-                    }
+                    span[index++] = c;
                 }
             }
-        );
+        });
 #pragma warning restore S3267
     }
 

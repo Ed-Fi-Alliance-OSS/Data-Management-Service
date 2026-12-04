@@ -37,10 +37,10 @@ internal sealed record RelationalWriteCurrentState
     )
     {
         DocumentMetadata = documentMetadata ?? throw new ArgumentNullException(nameof(documentMetadata));
-        TableRowsInDependencyOrder =
-            tableRowsInDependencyOrder ?? throw new ArgumentNullException(nameof(tableRowsInDependencyOrder));
-        DescriptorRowsInPlanOrder =
-            descriptorRowsInPlanOrder ?? throw new ArgumentNullException(nameof(descriptorRowsInPlanOrder));
+        TableRowsInDependencyOrder = tableRowsInDependencyOrder
+            ?? throw new ArgumentNullException(nameof(tableRowsInDependencyOrder));
+        DescriptorRowsInPlanOrder = descriptorRowsInPlanOrder
+            ?? throw new ArgumentNullException(nameof(descriptorRowsInPlanOrder));
     }
 
     public DocumentMetadataRow DocumentMetadata { get; init; }
@@ -82,8 +82,8 @@ internal sealed class RelationalWriteCurrentStateLoader : IRelationalWriteCurren
 
     public RelationalWriteCurrentStateLoader(ISessionDocumentHydrator sessionDocumentHydrator)
     {
-        _sessionDocumentHydrator =
-            sessionDocumentHydrator ?? throw new ArgumentNullException(nameof(sessionDocumentHydrator));
+        _sessionDocumentHydrator = sessionDocumentHydrator
+            ?? throw new ArgumentNullException(nameof(sessionDocumentHydrator));
     }
 
     public async Task<RelationalWriteCurrentState?> LoadAsync(

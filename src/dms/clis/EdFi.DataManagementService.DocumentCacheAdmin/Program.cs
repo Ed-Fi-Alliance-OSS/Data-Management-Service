@@ -64,8 +64,7 @@ try
         return DocumentCacheAdminExitCodes.ArgumentError;
     }
 
-    DocumentCacheAdminInvocationTarget validInvocationTarget =
-        invocationTarget
+    DocumentCacheAdminInvocationTarget validInvocationTarget = invocationTarget
         ?? throw new InvalidOperationException("Invocation target parser succeeded without a target.");
 
     IConfigurationRoot configuration;
@@ -207,8 +206,6 @@ static Task WriteConfigurationFailureAsync(Exception exception) =>
     );
 
 static bool IsJsonOutputRequested(string[] arguments) =>
-    Array.Exists(
-        arguments,
-        argument =>
-            string.Equals(argument, DocumentCacheAdminCommandSurface.JsonOptionName, StringComparison.Ordinal)
+    Array.Exists(arguments, argument =>
+        string.Equals(argument, DocumentCacheAdminCommandSurface.JsonOptionName, StringComparison.Ordinal)
     );

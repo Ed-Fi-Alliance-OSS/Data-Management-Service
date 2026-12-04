@@ -92,39 +92,28 @@ public sealed class OwnershipAuthorizationSqlCompiler(SqlDialect dialect)
         {
             // Authorized: the row exists, carries a token, and that token is one of the caller's.
             writer.Append("WHEN EXISTS (");
-            AppendStoredRowSelect(
-                writer,
-                spec,
-                predicateWriter =>
-                {
-                    OwnershipTokenSqlHelper.AppendIsNotNull(
-                        predicateWriter,
-                        DocumentAlias,
-                        _ownershipTokenColumn
-                    );
-                    predicateWriter.Append(" AND ");
-                    OwnershipTokenSqlHelper.AppendMembershipPredicate(
-                        predicateWriter,
-                        DocumentAlias,
-                        _ownershipTokenColumn,
-                        spec.OwnershipTokenParameterization
-                    );
-                }
-            );
+            AppendStoredRowSelect(writer, spec, predicateWriter =>
+            {
+                OwnershipTokenSqlHelper.AppendIsNotNull(
+                    predicateWriter,
+                    DocumentAlias,
+                    _ownershipTokenColumn
+                );
+                predicateWriter.Append(" AND ");
+                OwnershipTokenSqlHelper.AppendMembershipPredicate(
+                    predicateWriter,
+                    DocumentAlias,
+                    _ownershipTokenColumn,
+                    spec.OwnershipTokenParameterization
+                );
+            });
             writer.AppendLine(") THEN 1");
 
             // Stored token is null → 'u' (§2.14). Checked before the no-row branch so a row that exists
             // with an unassigned token is never reported as a missing target.
             writer.Append("WHEN EXISTS (");
-            AppendStoredRowSelect(
-                writer,
-                spec,
-                predicateWriter =>
-                    OwnershipTokenSqlHelper.AppendIsNull(
-                        predicateWriter,
-                        DocumentAlias,
-                        _ownershipTokenColumn
-                    )
+            AppendStoredRowSelect(writer, spec, predicateWriter =>
+                OwnershipTokenSqlHelper.AppendIsNull(predicateWriter, DocumentAlias, _ownershipTokenColumn)
             );
             writer.Append(") THEN ");
             AppendAuth1Throw(

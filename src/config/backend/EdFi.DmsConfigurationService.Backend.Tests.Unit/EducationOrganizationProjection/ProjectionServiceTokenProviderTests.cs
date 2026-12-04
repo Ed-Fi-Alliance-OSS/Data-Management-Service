@@ -222,9 +222,8 @@ public class ProjectionServiceTokenProviderTests
         [SetUp]
         public async Task Setup()
         {
-            Harness harness = new(
-                Issuing(),
-                settings => settings.Credentials = new() { ClientId = ClientId, ClientSecret = ClientSecret }
+            Harness harness = new(Issuing(), settings =>
+                settings.Credentials = new() { ClientId = ClientId, ClientSecret = ClientSecret }
             );
             ShouldBeIssued(await harness.GetAsync(tenant: null));
             _request = harness.Handler.Requests.Single();
@@ -265,20 +264,17 @@ public class ProjectionServiceTokenProviderTests
         [SetUp]
         public async Task Setup()
         {
-            Harness harness = new(
-                Issuing(),
-                settings =>
+            Harness harness = new(Issuing(), settings =>
+            {
+                if (ordinalDictionary)
                 {
-                    if (ordinalDictionary)
-                    {
-                        // A dictionary the binder did not create keeps its own comparer.
-                        settings.TenantCredentials = new Dictionary<
-                            string,
-                            DmsEducationOrganizationProjectionCredentials
-                        >(settings.TenantCredentials, StringComparer.Ordinal);
-                    }
+                    // A dictionary the binder did not create keeps its own comparer.
+                    settings.TenantCredentials = new Dictionary<
+                        string,
+                        DmsEducationOrganizationProjectionCredentials
+                    >(settings.TenantCredentials, StringComparer.Ordinal);
                 }
-            );
+            });
             ShouldBeIssued(await harness.GetAsync(tenant));
             _request = harness.Handler.Requests.Single();
         }
@@ -300,28 +296,25 @@ public class ProjectionServiceTokenProviderTests
         [SetUp]
         public async Task Setup()
         {
-            _harness = new Harness(
-                Issuing(),
-                settings =>
+            _harness = new Harness(Issuing(), settings =>
+            {
+                switch (situation)
                 {
-                    switch (situation)
-                    {
-                        case "incomplete tenant entry":
-                            settings.TenantCredentials[Tenant] = new()
-                            {
-                                ClientId = TenantClient,
-                                ClientSecret = " ",
-                            };
-                            break;
-                        case "incomplete shared credential":
-                            settings.Credentials = new() { ClientId = SharedClient };
-                            break;
-                        default:
-                            settings.Credentials = null;
-                            break;
-                    }
+                    case "incomplete tenant entry":
+                        settings.TenantCredentials[Tenant] = new()
+                        {
+                            ClientId = TenantClient,
+                            ClientSecret = " ",
+                        };
+                        break;
+                    case "incomplete shared credential":
+                        settings.Credentials = new() { ClientId = SharedClient };
+                        break;
+                    default:
+                        settings.Credentials = null;
+                        break;
                 }
-            );
+            });
             string? tenant = situation switch
             {
                 "no shared credential, tenant without an entry" => "Other",
@@ -347,9 +340,8 @@ public class ProjectionServiceTokenProviderTests
         [SetUp]
         public async Task Setup()
         {
-            _harness = new Harness(
-                Issuing(expiresIn: 3600),
-                settings => settings.TokenExpirySafetyMarginSeconds = 60
+            _harness = new Harness(Issuing(expiresIn: 3600), settings =>
+                settings.TokenExpirySafetyMarginSeconds = 60
             );
             _first = ShouldBeIssued(await _harness.GetAsync());
         }
@@ -412,14 +404,12 @@ public class ProjectionServiceTokenProviderTests
         [SetUp]
         public async Task Setup()
         {
-            _harness = new Harness(
-                Issuing(),
-                settings =>
-                    settings.TenantCredentials["Tenant_2"] = new()
-                    {
-                        ClientId = TenantClient,
-                        ClientSecret = TenantSecret,
-                    }
+            _harness = new Harness(Issuing(), settings =>
+                settings.TenantCredentials["Tenant_2"] = new()
+                {
+                    ClientId = TenantClient,
+                    ClientSecret = TenantSecret,
+                }
             );
             await _harness.GetAsync(Tenant);
             await _harness.GetAsync("Tenant_2");
@@ -442,9 +432,8 @@ public class ProjectionServiceTokenProviderTests
         [SetUp]
         public async Task Setup()
         {
-            _harness = new Harness(
-                Issuing(expiresIn),
-                settings => settings.TokenExpirySafetyMarginSeconds = margin
+            _harness = new Harness(Issuing(expiresIn), settings =>
+                settings.TokenExpirySafetyMarginSeconds = margin
             );
             _first = ShouldBeIssued(await _harness.GetAsync());
             if (margin == 0)
@@ -470,9 +459,8 @@ public class ProjectionServiceTokenProviderTests
         [Test]
         public async Task It_reuses_the_token_until_it_expires()
         {
-            Harness harness = new(
-                Issuing(expiresIn: 100),
-                settings => settings.TokenExpirySafetyMarginSeconds = 0
+            Harness harness = new(Issuing(expiresIn: 100), settings =>
+                settings.TokenExpirySafetyMarginSeconds = 0
             );
             ProjectionServiceToken first = ShouldBeIssued(await harness.GetAsync());
 
@@ -1237,9 +1225,8 @@ public class ProjectionServiceTokenProviderTests
         [SetUp]
         public async Task Setup()
         {
-            Harness harness = new(
-                FakeDmsHandler.NeverAnswering(),
-                settings => settings.TokenRequestTimeoutSeconds = tokenTimeout
+            Harness harness = new(FakeDmsHandler.NeverAnswering(), settings =>
+                settings.TokenRequestTimeoutSeconds = tokenTimeout
             );
             Task<ProjectionServiceTokenResult> pending = harness.GetAsync(
                 deadline: readDeadlineSeconds is { } seconds
@@ -1384,20 +1371,14 @@ public class ProjectionServiceTokenProviderTests
             Harness? harness = null;
             harness = new Harness(
                 FakeDmsHandler.Answering(() =>
-                    DmsResponses.Stream(
-                        HttpStatusCode.OK,
-                        new StalledStream(
-                            new IOException("reset"),
-                            () =>
+                    DmsResponses.Stream(HttpStatusCode.OK, new StalledStream(new IOException("reset"), () =>
+                        {
+                            harness!.Time.Advance(TimeSpan.FromSeconds(30));
+                            if (callerCancelsToo)
                             {
-                                harness!.Time.Advance(TimeSpan.FromSeconds(30));
-                                if (callerCancelsToo)
-                                {
-                                    caller.Cancel();
-                                }
+                                caller.Cancel();
                             }
-                        )
-                    )
+                        }))
                 )
             );
 

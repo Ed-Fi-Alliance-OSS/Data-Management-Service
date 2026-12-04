@@ -70,8 +70,7 @@ public static class MssqlServiceExtensions
                 .GetRequiredService<IOptions<DmsDataStoreProvisioningOptions>>()
                 .Value;
             IDmsAdminConnectionSource source = provider.GetRequiredService<IDmsAdminConnectionSource>();
-            DmsDataStoreProvisioningOptions.MssqlOptions mssql =
-                options.Mssql
+            DmsDataStoreProvisioningOptions.MssqlOptions mssql = options.Mssql
                 ?? throw new InvalidOperationException(
                     "DmsDataStoreProvisioning:Mssql is missing; static validation should have refused it."
                 );

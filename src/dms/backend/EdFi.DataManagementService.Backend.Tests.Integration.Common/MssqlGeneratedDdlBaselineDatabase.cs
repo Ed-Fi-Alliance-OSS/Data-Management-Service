@@ -105,8 +105,8 @@ public sealed class MssqlGeneratedDdlBaselineDatabase : IAsyncDisposable
         int? commandTimeoutSeconds = null
     )
     {
-        var resolvedCommandTimeoutSeconds =
-            commandTimeoutSeconds ?? _sharedBaselineEntry.SlotCommandTimeoutSeconds;
+        var resolvedCommandTimeoutSeconds = commandTimeoutSeconds
+            ?? _sharedBaselineEntry.SlotCommandTimeoutSeconds;
         SharedBaselineSlot? leasedSlot = null;
 
         lock (_sync)
@@ -328,11 +328,11 @@ public sealed class MssqlGeneratedDdlBaselineDatabase : IAsyncDisposable
                     )
                 );
                 var sql = $"""
-                CREATE DATABASE {QuoteIdentifier(snapshotName)}
-                ON
-                {snapshotFileDefinitions}
-                AS SNAPSHOT OF {QuoteIdentifier(databaseName)};
-                """;
+                    CREATE DATABASE {QuoteIdentifier(snapshotName)}
+                    ON
+                    {snapshotFileDefinitions}
+                    AS SNAPSHOT OF {QuoteIdentifier(databaseName)};
+                    """;
 
                 await using SqlCommand command = connection.CreateCommand();
                 command.CommandText = sql;

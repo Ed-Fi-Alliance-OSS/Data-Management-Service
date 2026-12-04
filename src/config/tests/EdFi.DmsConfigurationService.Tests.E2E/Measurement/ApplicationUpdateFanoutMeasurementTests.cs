@@ -267,8 +267,9 @@ public sealed class OpenIddictFanoutProvider : FanoutProvider
             return new(false, null, [], null, null, null);
         }
 
-        var mappers =
-            JsonSerializer.Deserialize<List<Dictionary<string, string>>>(application.ProtocolMappers) ?? [];
+        var mappers = JsonSerializer.Deserialize<List<Dictionary<string, string>>>(
+            application.ProtocolMappers
+        ) ?? [];
         return new(
             true,
             // Approval is held by the Configuration Service's ApiClient row, not the provider record.

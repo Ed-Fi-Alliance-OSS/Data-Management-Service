@@ -67,76 +67,72 @@ internal static class MergeCommand
         command.SetAction(result =>
         {
             int exitCode = 0;
-            int executionCode = CommandDiagnostics.Execute(
-                error,
-                "Merge",
-                () =>
+            int executionCode = CommandDiagnostics.Execute(error, "Merge", () =>
+            {
+                var loaded = loadBase(result.GetValue<string>("--data-standard-version") ?? "");
+                if (ReportFailures(loaded, error))
                 {
-                    var loaded = loadBase(result.GetValue<string>("--data-standard-version") ?? "");
-                    if (ReportFailures(loaded, error))
-                    {
-                        exitCode = 1;
-                        return;
-                    }
+                    exitCode = 1;
+                    return;
+                }
 
-                    ClaimsCompositionResult composed;
-                    CultureInfo originalCulture = CultureInfo.CurrentCulture;
-                    try
-                    {
-                        // Match the default CMS container's culture-sensitive fragment ordering.
-                        CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
-                        composed = compose(loaded.Nodes!, result.GetRequiredValue<string>("--fragments"));
-                    }
-                    finally
-                    {
-                        CultureInfo.CurrentCulture = originalCulture;
-                    }
-                    foreach (var diagnostic in composed.Diagnostics.Where(d => d.IsIncomplete))
+                ClaimsCompositionResult composed;
+                CultureInfo originalCulture = CultureInfo.CurrentCulture;
+                try
+                {
+                    // Match the default CMS container's culture-sensitive fragment ordering.
+                    CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+                    composed = compose(loaded.Nodes!, result.GetRequiredValue<string>("--fragments"));
+                }
+                finally
+                {
+                    CultureInfo.CurrentCulture = originalCulture;
+                }
+                foreach (var diagnostic in composed.Diagnostics.Where(d => d.IsIncomplete))
+                {
+                    CommandDiagnostics.ExecutionFailure(
+                        error,
+                        "Merge",
+                        $"{diagnostic.Code}: source '{diagnostic.SourcePath}', claim '{diagnostic.ClaimName}', "
+                            + $"claim set '{diagnostic.ClaimSetName}', path '{diagnostic.JsonPath}'."
+                    );
+                }
+                bool loadFailed = ReportFailures(composed.LoadResult, error);
+                if (!composed.IsComplete || loadFailed)
+                {
+                    exitCode = 1;
+                    return;
+                }
+
+                ClaimsDocument document = composed.LoadResult.Nodes!;
+                string json = new JsonObject
+                {
+                    ["claimSets"] = document.ClaimSetsNode.DeepClone(),
+                    ["claimsHierarchy"] = document.ClaimsHierarchyNode.DeepClone(),
+                }.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
+                if (
+                    CompleteClaimsDocumentValidator.Validate(json)
+                    is CompleteClaimsDocumentValidationResult.Failure invalid
+                )
+                {
+                    foreach (var failure in invalid.Failures)
                     {
                         CommandDiagnostics.ExecutionFailure(
                             error,
                             "Merge",
-                            $"{diagnostic.Code}: source '{diagnostic.SourcePath}', claim '{diagnostic.ClaimName}', "
-                                + $"claim set '{diagnostic.ClaimSetName}', path '{diagnostic.JsonPath}'."
+                            $"{failure.Kind} at {string.Join(", ", failure.Paths)}: {failure.Message}"
                         );
                     }
-                    bool loadFailed = ReportFailures(composed.LoadResult, error);
-                    if (!composed.IsComplete || loadFailed)
-                    {
-                        exitCode = 1;
-                        return;
-                    }
-
-                    ClaimsDocument document = composed.LoadResult.Nodes!;
-                    string json = new JsonObject
-                    {
-                        ["claimSets"] = document.ClaimSetsNode.DeepClone(),
-                        ["claimsHierarchy"] = document.ClaimsHierarchyNode.DeepClone(),
-                    }.ToJsonString(new JsonSerializerOptions { WriteIndented = true });
-                    if (
-                        CompleteClaimsDocumentValidator.Validate(json)
-                        is CompleteClaimsDocumentValidationResult.Failure invalid
-                    )
-                    {
-                        foreach (var failure in invalid.Failures)
-                        {
-                            CommandDiagnostics.ExecutionFailure(
-                                error,
-                                "Merge",
-                                $"{failure.Kind} at {string.Join(", ", failure.Paths)}: {failure.Message}"
-                            );
-                        }
-                        exitCode = 1;
-                        return;
-                    }
-
-                    ProtectedFileOutput.Write(
-                        result.GetRequiredValue<string>("--output"),
-                        json,
-                        result.GetValue<bool>("--force")
-                    );
+                    exitCode = 1;
+                    return;
                 }
-            );
+
+                ProtectedFileOutput.Write(
+                    result.GetRequiredValue<string>("--output"),
+                    json,
+                    result.GetValue<bool>("--force")
+                );
+            });
             return executionCode == 0 ? exitCode : executionCode;
         });
         return command;

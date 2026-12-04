@@ -1229,9 +1229,11 @@ internal sealed class IdentifierShorteningFixturePass : IRelationalModelSetPass
     /// </summary>
     private void UpdateProjectSchema(RelationalModelSetBuilderContext context)
     {
-        context.UpdateProjectSchema(
-            ShorteningScenario.CoreProjectEndpointName,
-            schema => schema with { PhysicalSchema = new DbSchemaName(_identifiers.SchemaName) }
+        context.UpdateProjectSchema(ShorteningScenario.CoreProjectEndpointName, schema =>
+            schema with
+            {
+                PhysicalSchema = new DbSchemaName(_identifiers.SchemaName),
+            }
         );
     }
 }

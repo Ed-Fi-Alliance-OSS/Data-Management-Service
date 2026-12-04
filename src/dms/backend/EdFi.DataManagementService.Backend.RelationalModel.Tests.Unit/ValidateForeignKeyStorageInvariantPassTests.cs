@@ -75,23 +75,21 @@ public class Given_Foreign_Key_Storage_Validation_Of_External_Core_Tables
     public void It_rejects_noncompact_descriptor_storage_even_without_a_foreign_key()
     {
         var context = CreateContext();
-        RewriteRoot(
-            context,
-            root =>
-                root with
-                {
-                    Columns = root
-                        .Columns.Select(column =>
-                            column.ColumnName.Value == "DocumentId"
-                                ? column with
-                                {
-                                    Kind = ColumnKind.DescriptorFk,
-                                }
-                                : column
-                        )
-                        .ToArray(),
-                    Constraints = [],
-                }
+        RewriteRoot(context, root =>
+            root with
+            {
+                Columns = root
+                    .Columns.Select(column =>
+                        column.ColumnName.Value == "DocumentId"
+                            ? column with
+                            {
+                                Kind = ColumnKind.DescriptorFk,
+                            }
+                            : column
+                    )
+                    .ToArray(),
+                Constraints = [],
+            }
         );
 
         var validate = () => new ValidateForeignKeyStorageInvariantPass().Execute(context);
@@ -145,21 +143,19 @@ public class Given_Foreign_Key_Storage_Validation_Of_External_Core_Tables
         string targetColumn
     )
     {
-        RewriteRoot(
-            context,
-            root =>
-                root with
-                {
-                    Constraints =
-                    [
-                        new TableConstraint.ForeignKey(
-                            "FK_Enrollment_Core",
-                            [new DbColumnName(localColumn)],
-                            new DbTableName(new DbSchemaName(schema), table),
-                            [new DbColumnName(targetColumn)]
-                        ),
-                    ],
-                }
+        RewriteRoot(context, root =>
+            root with
+            {
+                Constraints =
+                [
+                    new TableConstraint.ForeignKey(
+                        "FK_Enrollment_Core",
+                        [new DbColumnName(localColumn)],
+                        new DbTableName(new DbSchemaName(schema), table),
+                        [new DbColumnName(targetColumn)]
+                    ),
+                ],
+            }
         );
     }
 

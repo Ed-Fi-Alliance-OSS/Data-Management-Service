@@ -1552,8 +1552,7 @@ public static class ContractSurfaceReader
 
                 case 1 when parameterTypes[0] == "System.String":
                     RequireArgumentBytes(ref blob, sizeof(byte), name, owner);
-                    value =
-                        blob.ReadSerializedString()
+                    value = blob.ReadSerializedString()
                         ?? throw new BadImageFormatException(
                             $"{name} on {owner} carries a null string argument."
                         );

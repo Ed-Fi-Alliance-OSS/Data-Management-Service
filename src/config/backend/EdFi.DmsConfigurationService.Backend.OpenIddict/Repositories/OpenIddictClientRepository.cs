@@ -41,10 +41,9 @@ namespace EdFi.DmsConfigurationService.Backend.OpenIddict.Repositories
             {
                 try
                 {
-                    protocolMappers =
-                        JsonSerializer.Deserialize<List<Dictionary<string, string>>>(
-                            existingProtocolMappersJson
-                        ) ?? new List<Dictionary<string, string>>();
+                    protocolMappers = JsonSerializer.Deserialize<List<Dictionary<string, string>>>(
+                        existingProtocolMappersJson
+                    ) ?? new List<Dictionary<string, string>>();
                 }
                 catch
                 {
@@ -76,10 +75,9 @@ namespace EdFi.DmsConfigurationService.Backend.OpenIddict.Repositories
             {
                 try
                 {
-                    protocolMappers =
-                        JsonSerializer.Deserialize<List<Dictionary<string, string>>>(
-                            existingProtocolMappersJson
-                        ) ?? new List<Dictionary<string, string>>();
+                    protocolMappers = JsonSerializer.Deserialize<List<Dictionary<string, string>>>(
+                        existingProtocolMappersJson
+                    ) ?? new List<Dictionary<string, string>>();
                 }
                 catch
                 {
@@ -108,10 +106,9 @@ namespace EdFi.DmsConfigurationService.Backend.OpenIddict.Repositories
             {
                 try
                 {
-                    protocolMappers =
-                        JsonSerializer.Deserialize<List<Dictionary<string, string>>>(
-                            existingProtocolMappersJson
-                        ) ?? new List<Dictionary<string, string>>();
+                    protocolMappers = JsonSerializer.Deserialize<List<Dictionary<string, string>>>(
+                        existingProtocolMappersJson
+                    ) ?? new List<Dictionary<string, string>>();
                 }
                 catch
                 {
@@ -182,8 +179,8 @@ namespace EdFi.DmsConfigurationService.Backend.OpenIddict.Repositories
                 // Hash the client secret for secure storage
                 var hashedClientSecret = await secretHasher.HashSecretAsync(clientSecret);
 
-                var permissions =
-                    scope?.Split(',', StringSplitOptions.RemoveEmptyEntries) ?? Array.Empty<string>();
+                var permissions = scope?.Split(',', StringSplitOptions.RemoveEmptyEntries)
+                    ?? Array.Empty<string>();
                 var requirementsArray = Array.Empty<string>();
                 var protocolMappersJson = JsonSerializer.Serialize(protocolMappers);
 
@@ -310,8 +307,8 @@ namespace EdFi.DmsConfigurationService.Backend.OpenIddict.Repositories
                     protocolMappersJson = MergeDataStoreIdsClaim(protocolMappersJson, dataStoreIds);
                 }
 
-                var permissions =
-                    scope?.Split(',', StringSplitOptions.RemoveEmptyEntries) ?? Array.Empty<string>();
+                var permissions = scope?.Split(',', StringSplitOptions.RemoveEmptyEntries)
+                    ?? Array.Empty<string>();
                 var rows = await dataRepository.UpdateApplicationAsync(
                     Guid.Parse(clientUuid),
                     displayName,

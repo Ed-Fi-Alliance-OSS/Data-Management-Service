@@ -278,9 +278,9 @@ public class Given_a_pre_DMS_1430_OpenIddictToken_PostgreSQL_upgrade
                 name.Contains("0032_Alter_OpenIddictToken_ExpirationDate_TimeZone", StringComparison.Ordinal)
             );
 
-        await using Stream stream =
-            typeof(Deploy.DatabaseDeploy).Assembly.GetManifestResourceStream(scriptName)
-            ?? throw new InvalidOperationException($"Embedded deploy script not found: {scriptName}");
+        await using Stream stream = typeof(Deploy.DatabaseDeploy).Assembly.GetManifestResourceStream(
+            scriptName
+        ) ?? throw new InvalidOperationException($"Embedded deploy script not found: {scriptName}");
         using StreamReader reader = new(stream);
         string script = await reader.ReadToEndAsync();
 

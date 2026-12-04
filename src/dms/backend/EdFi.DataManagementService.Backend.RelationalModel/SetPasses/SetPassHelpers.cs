@@ -144,9 +144,8 @@ internal static class SetPassHelpers
         var resourcesByKey = context
             .ConcreteResourcesInNameOrder.Select((model, index) => new ResourceEntry(index, model))
             .ToDictionary(entry => entry.Model.ResourceKey.Resource, entry => entry);
-        var baseResourcesByName = BuildExtensionBaseResourceLookup(
-            context,
-            static (index, model) => new ResourceEntry(index, model)
+        var baseResourcesByName = BuildExtensionBaseResourceLookup(context, static (index, model) =>
+            new ResourceEntry(index, model)
         );
         Dictionary<QualifiedResourceName, ResourceMutation> mutations = [];
 

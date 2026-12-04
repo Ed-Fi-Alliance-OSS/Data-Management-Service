@@ -1252,69 +1252,63 @@ public partial class StepDefinitions(
             {
                 // Handle arrays - replace placeholders in each array element
                 var arrayElementIndex = 0;
-                replacedBody = replacement.Value.Replace(
-                    replacedBody,
-                    match =>
+                replacedBody = replacement.Value.Replace(replacedBody, match =>
+                {
+                    var arrayItem = responseJson.AsArray()?[arrayElementIndex];
+                    var idValue = arrayItem?[replacement.Key]?.ToString();
+
+                    // Special handling for dataStoreId - it's stored in dataStoreIds array
+                    if (idValue == null && replacement.Key == "dataStoreId")
                     {
-                        var arrayItem = responseJson.AsArray()?[arrayElementIndex];
-                        var idValue = arrayItem?[replacement.Key]?.ToString();
-
-                        // Special handling for dataStoreId - it's stored in dataStoreIds array
-                        if (idValue == null && replacement.Key == "dataStoreId")
+                        var dataStoreIds = arrayItem?["dataStoreIds"]?.AsArray();
+                        if (dataStoreIds != null && dataStoreIds.Count > 0)
                         {
-                            var dataStoreIds = arrayItem?["dataStoreIds"]?.AsArray();
-                            if (dataStoreIds != null && dataStoreIds.Count > 0)
-                            {
-                                idValue = dataStoreIds[0]?.ToString();
-                            }
+                            idValue = dataStoreIds[0]?.ToString();
                         }
-
-                        // Special handling for profileId - it's stored in profileIds array
-                        if (idValue == null && replacement.Key == "profileId")
-                        {
-                            var profileIds = arrayItem?["profileIds"]?.AsArray();
-                            if (profileIds != null && profileIds.Count > 0)
-                            {
-                                idValue = profileIds[0]?.ToString();
-                            }
-                        }
-
-                        arrayElementIndex++;
-                        return idValue ?? match.ToString();
                     }
-                );
+
+                    // Special handling for profileId - it's stored in profileIds array
+                    if (idValue == null && replacement.Key == "profileId")
+                    {
+                        var profileIds = arrayItem?["profileIds"]?.AsArray();
+                        if (profileIds != null && profileIds.Count > 0)
+                        {
+                            idValue = profileIds[0]?.ToString();
+                        }
+                    }
+
+                    arrayElementIndex++;
+                    return idValue ?? match.ToString();
+                });
             }
             else
             {
-                replacedBody = replacement.Value.Replace(
-                    replacedBody,
-                    match =>
+                replacedBody = replacement.Value.Replace(replacedBody, match =>
+                {
+                    var idValue = responseJson[replacement.Key]?.ToString();
+
+                    // Special handling for dataStoreId - it's stored in dataStoreIds array
+                    if (idValue == null && replacement.Key == "dataStoreId")
                     {
-                        var idValue = responseJson[replacement.Key]?.ToString();
-
-                        // Special handling for dataStoreId - it's stored in dataStoreIds array
-                        if (idValue == null && replacement.Key == "dataStoreId")
+                        var dataStoreIds = responseJson["dataStoreIds"]?.AsArray();
+                        if (dataStoreIds != null && dataStoreIds.Count > 0)
                         {
-                            var dataStoreIds = responseJson["dataStoreIds"]?.AsArray();
-                            if (dataStoreIds != null && dataStoreIds.Count > 0)
-                            {
-                                idValue = dataStoreIds[0]?.ToString();
-                            }
+                            idValue = dataStoreIds[0]?.ToString();
                         }
-
-                        // Special handling for profileId - it's stored in profileIds array
-                        if (idValue == null && replacement.Key == "profileId")
-                        {
-                            var profileIds = responseJson["profileIds"]?.AsArray();
-                            if (profileIds != null && profileIds.Count > 0)
-                            {
-                                idValue = profileIds[0]?.ToString();
-                            }
-                        }
-
-                        return idValue ?? match.ToString();
                     }
-                );
+
+                    // Special handling for profileId - it's stored in profileIds array
+                    if (idValue == null && replacement.Key == "profileId")
+                    {
+                        var profileIds = responseJson["profileIds"]?.AsArray();
+                        if (profileIds != null && profileIds.Count > 0)
+                        {
+                            idValue = profileIds[0]?.ToString();
+                        }
+                    }
+
+                    return idValue ?? match.ToString();
+                });
             }
         }
 

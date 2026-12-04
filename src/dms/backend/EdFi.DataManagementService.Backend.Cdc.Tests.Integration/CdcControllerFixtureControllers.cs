@@ -80,16 +80,14 @@ internal sealed class CdcControllerFixtureControllers
     }
 
     public ICdcProjectionRuntime HookRuntime(ICdcProjectionRuntime runtime) =>
-        _fixture.Hooks.Decorate(
-            runtime,
-            name =>
-                name switch
-                {
-                    nameof(ICdcProjectionRuntime.ActivateAsync) => CdcControllerBoundary.Activation,
-                    nameof(ICdcProjectionRuntime.CaptureBarrierAsync) => CdcControllerBoundary.Barrier,
-                    nameof(ICdcProjectionRuntime.DisposeAsync) => CdcControllerBoundary.WriterHandoff,
-                    _ => CdcControllerBoundary.Observation,
-                }
+        _fixture.Hooks.Decorate(runtime, name =>
+            name switch
+            {
+                nameof(ICdcProjectionRuntime.ActivateAsync) => CdcControllerBoundary.Activation,
+                nameof(ICdcProjectionRuntime.CaptureBarrierAsync) => CdcControllerBoundary.Barrier,
+                nameof(ICdcProjectionRuntime.DisposeAsync) => CdcControllerBoundary.WriterHandoff,
+                _ => CdcControllerBoundary.Observation,
+            }
         );
 
     public CdcRecordSizeIncrease RecordSize(ICdcKafkaRecordSizeAdministration sizes) =>

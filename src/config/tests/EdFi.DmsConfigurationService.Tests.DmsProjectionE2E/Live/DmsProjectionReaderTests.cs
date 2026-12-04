@@ -34,13 +34,12 @@ public static class DmsProjectionReaderTests
         {
             ConnectionString = ProjectionE2EFixture.Current.Environment.RouteTwoConnectionString,
         };
-        string databaseKey =
-            connection
-                .Keys.Cast<string>()
-                .SingleOrDefault(key =>
-                    key.Equals("Database", StringComparison.OrdinalIgnoreCase)
-                    || key.Equals("Initial Catalog", StringComparison.OrdinalIgnoreCase)
-                )
+        string databaseKey = connection
+            .Keys.Cast<string>()
+            .SingleOrDefault(key =>
+                key.Equals("Database", StringComparison.OrdinalIgnoreCase)
+                || key.Equals("Initial Catalog", StringComparison.OrdinalIgnoreCase)
+            )
             ?? throw new InvalidOperationException(
                 "Setup failed: the route 2 connection string names no database."
             );

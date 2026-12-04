@@ -169,9 +169,8 @@ public abstract class NameUniquenessUpgradeFixture
     /// it to keep the assertions identical to the PostgreSQL fixtures.
     /// </summary>
     private static string ViolatedConstraint(SqlException exception) =>
-        Array.Find(
-            [DataStoreConstraint, ApiClientConstraint],
-            name => exception.Message.Contains($"'{name}'", StringComparison.Ordinal)
+        Array.Find([DataStoreConstraint, ApiClientConstraint], name =>
+            exception.Message.Contains($"'{name}'", StringComparison.Ordinal)
         ) ?? exception.Message;
 
     /// <summary>The violated constraint's name, or null when the insert succeeds.</summary>

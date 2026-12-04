@@ -20,17 +20,13 @@ namespace EdFi.DataManagementService.Tests.E2E.Extensions
         {
             string placeholderPattern = @"\{(.*?)\}";
 
-            string result = Regex.Replace(
-                text,
-                placeholderPattern,
-                match =>
-                {
-                    string variableName = match.Groups[1].Value;
-                    return dictionary.TryGetValue(variableName, out string? variableValue)
-                        ? variableValue
-                        : match.Value;
-                }
-            );
+            string result = Regex.Replace(text, placeholderPattern, match =>
+            {
+                string variableName = match.Groups[1].Value;
+                return dictionary.TryGetValue(variableName, out string? variableValue)
+                    ? variableValue
+                    : match.Value;
+            });
 
             return result;
         }

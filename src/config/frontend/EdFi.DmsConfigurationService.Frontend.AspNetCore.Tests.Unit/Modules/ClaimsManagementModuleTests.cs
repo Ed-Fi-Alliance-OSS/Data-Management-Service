@@ -172,23 +172,20 @@ public abstract class ClaimsManagementModuleTests
     /// validation entry per property, keyed by the property name the caller must supply.
     /// </summary>
     protected static async Task AssertMissingClaimsDocumentPropertiesContract(HttpResponseMessage response) =>
-        await AssertDataValidationContract(
-            response,
-            validationErrors =>
-            {
-                validationErrors.Count.Should().Be(2);
-                validationErrors["claimSets"]!
-                    .AsArray()
-                    .Select(node => node!.GetValue<string>())
-                    .Should()
-                    .Equal("Missing required 'claimSets' property");
-                validationErrors["claimsHierarchy"]!
-                    .AsArray()
-                    .Select(node => node!.GetValue<string>())
-                    .Should()
-                    .Equal("Missing required 'claimsHierarchy' property");
-            }
-        );
+        await AssertDataValidationContract(response, validationErrors =>
+        {
+            validationErrors.Count.Should().Be(2);
+            validationErrors["claimSets"]!
+                .AsArray()
+                .Select(node => node!.GetValue<string>())
+                .Should()
+                .Equal("Missing required 'claimSets' property");
+            validationErrors["claimsHierarchy"]!
+                .AsArray()
+                .Select(node => node!.GetValue<string>())
+                .Should()
+                .Equal("Missing required 'claimsHierarchy' property");
+        });
 
     /// <summary>
     /// Asserts the generic Ed-Fi bad-request contract (empty extension members, fixed safe detail) and
@@ -329,13 +326,11 @@ public abstract class ClaimsManagementModuleTests
                         {
                             // requiredServiceRole lets a test require a role the principal lacks,
                             // proving the route enforces ServicePolicy (patterned after ActionModuleTests).
-                            options.AddPolicy(
-                                SecurityConstants.ServicePolicy,
-                                policy =>
-                                    policy.RequireClaim(
-                                        identitySettings.RoleClaimType,
-                                        requiredServiceRole ?? identitySettings.ConfigServiceRole
-                                    )
+                            options.AddPolicy(SecurityConstants.ServicePolicy, policy =>
+                                policy.RequireClaim(
+                                    identitySettings.RoleClaimType,
+                                    requiredServiceRole ?? identitySettings.ConfigServiceRole
+                                )
                             );
                             AuthorizationScopePolicies.Add(options);
                         });
@@ -811,27 +806,24 @@ public abstract class ClaimsManagementModuleTests
         public async Task It_should_group_validation_errors_by_trimmed_path_with_exact_messages()
         {
             var response = await Client.PostAsync(UploadClaimsRoute, NonEmptyUploadBody());
-            await AssertDataValidationContract(
-                response,
-                validationErrors =>
-                {
-                    validationErrors.Count.Should().Be(2);
+            await AssertDataValidationContract(response, validationErrors =>
+            {
+                validationErrors.Count.Should().Be(2);
 
-                    validationErrors["$.claimSets[0].name"]!
-                        .AsArray()
-                        .Select(n => n!.GetValue<string>())
-                        .Should()
-                        .Equal("must not be empty", "must be unique");
+                validationErrors["$.claimSets[0].name"]!
+                    .AsArray()
+                    .Select(n => n!.GetValue<string>())
+                    .Should()
+                    .Equal("must not be empty", "must be unique");
 
-                    // Keyed by the trimmed path, not the whitespace-padded original.
-                    validationErrors.ContainsKey("  $.claimsHierarchy[0]  ").Should().BeFalse();
-                    validationErrors["$.claimsHierarchy[0]"]!
-                        .AsArray()
-                        .Select(n => n!.GetValue<string>())
-                        .Should()
-                        .Equal("unknown claim");
-                }
-            );
+                // Keyed by the trimmed path, not the whitespace-padded original.
+                validationErrors.ContainsKey("  $.claimsHierarchy[0]  ").Should().BeFalse();
+                validationErrors["$.claimsHierarchy[0]"]!
+                    .AsArray()
+                    .Select(n => n!.GetValue<string>())
+                    .Should()
+                    .Equal("unknown claim");
+            });
         }
     }
 
@@ -858,15 +850,12 @@ public abstract class ClaimsManagementModuleTests
         public async Task It_should_map_structure_literals_to_field_keys()
         {
             var response = await Client.PostAsync(UploadClaimsRoute, NonEmptyUploadBody());
-            await AssertDataValidationContract(
-                response,
-                validationErrors =>
-                {
-                    validationErrors.Count.Should().Be(2);
-                    validationErrors.ContainsKey("claimSets").Should().BeTrue();
-                    validationErrors.ContainsKey("claimsHierarchy").Should().BeTrue();
-                }
-            );
+            await AssertDataValidationContract(response, validationErrors =>
+            {
+                validationErrors.Count.Should().Be(2);
+                validationErrors.ContainsKey("claimSets").Should().BeTrue();
+                validationErrors.ContainsKey("claimsHierarchy").Should().BeTrue();
+            });
         }
     }
 
@@ -1093,18 +1082,15 @@ public abstract class ClaimsManagementModuleTests
 
             var response = await Client.PostAsync(UploadClaimsRoute, malformedBody);
 
-            await AssertDataValidationContract(
-                response,
-                validationErrors =>
-                {
-                    validationErrors.Count.Should().Be(1);
-                    validationErrors["$"]!
-                        .AsArray()
-                        .Select(node => node!.GetValue<string>())
-                        .Should()
-                        .Equal("The request body contains invalid JSON.");
-                }
-            );
+            await AssertDataValidationContract(response, validationErrors =>
+            {
+                validationErrors.Count.Should().Be(1);
+                validationErrors["$"]!
+                    .AsArray()
+                    .Select(node => node!.GetValue<string>())
+                    .Should()
+                    .Equal("The request body contains invalid JSON.");
+            });
 
             string content = await response.Content.ReadAsStringAsync();
             content.Should().NotContain("JsonException");
@@ -1139,18 +1125,15 @@ public abstract class ClaimsManagementModuleTests
             using var content = new StringContent(requestBody, Encoding.UTF8, "application/json");
             var response = await Client.PostAsync(UploadClaimsRoute, content);
 
-            await AssertDataValidationContract(
-                response,
-                validationErrors =>
-                {
-                    validationErrors.Count.Should().Be(1);
-                    validationErrors["$"]!
-                        .AsArray()
-                        .Select(node => node!.GetValue<string>())
-                        .Should()
-                        .Equal("Claims JSON must be an object");
-                }
-            );
+            await AssertDataValidationContract(response, validationErrors =>
+            {
+                validationErrors.Count.Should().Be(1);
+                validationErrors["$"]!
+                    .AsArray()
+                    .Select(node => node!.GetValue<string>())
+                    .Should()
+                    .Equal("Claims JSON must be an object");
+            });
         }
     }
 

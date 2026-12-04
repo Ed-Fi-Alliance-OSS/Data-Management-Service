@@ -128,10 +128,7 @@ public class ConfigurationTests
                 response.StatusCode.Should().Be(HttpStatusCode.InternalServerError);
                 // The short-circuit response carries the generic Ed-Fi 500 body rather than nothing
                 // at all; Given_A_Host_Short_Circuited_By_Invalid_Configuration asserts its shape.
-                JsonNode.Parse(content)!["status"]!
-                    .GetValue<int>()
-                    .Should()
-                    .Be(500);
+                JsonNode.Parse(content)!["status"]!.GetValue<int>().Should().Be(500);
             }
 
             [Test]
@@ -1079,10 +1076,7 @@ public class ConfigurationTests
 
             // Parsed first so this fails, rather than passing vacuously, if the body regresses to
             // being absent: an empty body names no setting either.
-            JsonNode.Parse(content)!["detail"]!
-                .GetValue<string>()
-                .Should()
-                .NotBeNullOrWhiteSpace();
+            JsonNode.Parse(content)!["detail"]!.GetValue<string>().Should().NotBeNullOrWhiteSpace();
             content.Should().NotContain(nameof(AppSettings.CorrelationIdMaxLength));
         }
 

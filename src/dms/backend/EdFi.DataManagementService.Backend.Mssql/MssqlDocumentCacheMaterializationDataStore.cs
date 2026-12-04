@@ -29,8 +29,8 @@ internal sealed class MssqlDocumentCacheMaterializationDataStore : IDocumentCach
         ILogger<MssqlDocumentCacheMaterializationDataStore> logger
     )
     {
-        _openConnectionAsync =
-            openConnectionAsync ?? throw new ArgumentNullException(nameof(openConnectionAsync));
+        _openConnectionAsync = openConnectionAsync
+            ?? throw new ArgumentNullException(nameof(openConnectionAsync));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 

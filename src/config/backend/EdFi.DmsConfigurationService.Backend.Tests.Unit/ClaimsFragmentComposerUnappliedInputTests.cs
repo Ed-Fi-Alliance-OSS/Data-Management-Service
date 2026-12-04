@@ -94,9 +94,8 @@ public class Given_ClaimsFragmentComposer_unapplied_input(string table, string s
         _result
             .IsComplete.Should()
             .Be(
-                Array.TrueForAll(
-                    _diagnostics,
-                    d => d.Code == ClaimsCompositionDiagnosticCode.ClaimSetRegistered
+                Array.TrueForAll(_diagnostics, d =>
+                    d.Code == ClaimsCompositionDiagnosticCode.ClaimSetRegistered
                 )
             );
     }

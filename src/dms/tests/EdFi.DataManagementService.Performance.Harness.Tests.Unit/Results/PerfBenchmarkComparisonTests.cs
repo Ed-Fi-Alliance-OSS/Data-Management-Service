@@ -266,14 +266,11 @@ public class Given_A_Wrong_Deep_Offset_Or_Fixture
     public void It_rejects_a_side_reporting_another_deep_offset()
     {
         new ComparisonBuilder()
-            .EditSide(
-                2,
-                "candidate",
-                side =>
-                    side with
-                    {
-                        Side = side.Side with { Workload = side.Side.Workload with { DeepOffset = 400_000 } },
-                    }
+            .EditSide(2, "candidate", side =>
+                side with
+                {
+                    Side = side.Side with { Workload = side.Side.Workload with { DeepOffset = 400_000 } },
+                }
             )
             .Compare()
             .ShouldBeInvalidBecause("pair 2 candidate: workload conformance");
@@ -283,10 +280,11 @@ public class Given_A_Wrong_Deep_Offset_Or_Fixture
     public void It_rejects_a_paging_run_on_another_fixture()
     {
         new ComparisonBuilder()
-            .EditSide(
-                3,
-                "baseline",
-                side => side with { Reads = side.Reads! with { FixtureId = "smoke-10k" } }
+            .EditSide(3, "baseline", side =>
+                side with
+                {
+                    Reads = side.Reads! with { FixtureId = "smoke-10k" },
+                }
             )
             .Compare()
             .ShouldBeInvalidBecause("pair 3 baseline: workload conformance");
@@ -364,10 +362,11 @@ public class Given_A_Subject_Or_Runner_Commit_Mismatch
     public void It_rejects_a_subject_commit_other_than_the_declared_one()
     {
         new ComparisonBuilder()
-            .EditSide(
-                2,
-                "candidate",
-                side => side with { Reads = side.Reads! with { SubjectCommit = new string('e', 40) } }
+            .EditSide(2, "candidate", side =>
+                side with
+                {
+                    Reads = side.Reads! with { SubjectCommit = new string('e', 40) },
+                }
             )
             .Compare()
             .ShouldBeInvalidBecause("pair 2 candidate: subject commit");
@@ -500,9 +499,8 @@ public class Given_A_Repeatability_Run_With_Two_Pairs_Under_A_Two_Pair_Profile
     public void It_is_not_eligible_because_of_the_hard_minimum()
     {
         ComparisonBuilder builder = new() { Purpose = PerfBenchmarkComparison.Repeatability, Pairs = 2 };
-        builder.Profile = ComparisonProfiles.FrozenFor(
-            builder,
-            profile => profile["comparison"]!["pairs"] = 2
+        builder.Profile = ComparisonProfiles.FrozenFor(builder, profile =>
+            profile["comparison"]!["pairs"] = 2
         );
 
         PerfBenchmarkComparisonResult result = builder.Compare();
@@ -641,10 +639,11 @@ public class Given_A_Side_With_A_Different_Run_Id
     public void It_rejects_a_stale_environment_file_too()
     {
         new ComparisonBuilder()
-            .EditSide(
-                4,
-                "baseline",
-                side => side with { Environment = side.Environment with { RunId = "run-0000" } }
+            .EditSide(4, "baseline", side =>
+                side with
+                {
+                    Environment = side.Environment with { RunId = "run-0000" },
+                }
             )
             .Compare()
             .ShouldBeInvalidBecause("environment run-0000");
@@ -746,8 +745,7 @@ public class Given_Detection_And_Repeatability_Eligibility
             Purpose = purpose,
             Pairs = pairs,
             Smoke = smoke,
-            Injection =
-                injection
+            Injection = injection
                 ?? (
                     purpose == PerfBenchmarkComparison.Detection
                         ? ComparisonProfiles.FrozenInjection
@@ -820,9 +818,8 @@ public class Given_Detection_And_Repeatability_Eligibility
     public void It_makes_a_detection_run_with_fewer_pairs_than_the_profile_ineligible()
     {
         ComparisonBuilder builder = Eligible(PerfBenchmarkComparison.Detection);
-        builder.Profile = ComparisonProfiles.FrozenFor(
-            builder,
-            profile => profile["comparison"]!["pairs"] = 7
+        builder.Profile = ComparisonProfiles.FrozenFor(builder, profile =>
+            profile["comparison"]!["pairs"] = 7
         );
 
         PerfBenchmarkComparisonResult result = builder.Compare();
@@ -878,21 +875,18 @@ public class Given_Invalid_Work
     public void It_is_invalid_for_a_failed_side()
     {
         new ComparisonBuilder()
-            .EditSide(
-                2,
-                "baseline",
-                side =>
-                    side with
+            .EditSide(2, "baseline", side =>
+                side with
+                {
+                    Side = side.Side with
                     {
-                        Side = side.Side with
-                        {
-                            Status = new PerfBenchmarkSideStatus(
-                                PerfBenchmarkSideStatus.Failed,
-                                PerfBenchmarkSideStatus.PostReadPhase,
-                                "plan replay failed"
-                            ),
-                        },
-                    }
+                        Status = new PerfBenchmarkSideStatus(
+                            PerfBenchmarkSideStatus.Failed,
+                            PerfBenchmarkSideStatus.PostReadPhase,
+                            "plan replay failed"
+                        ),
+                    },
+                }
             )
             .Compare()
             .ShouldBeInvalidBecause(
@@ -916,25 +910,22 @@ public class Given_Invalid_Work
     public void It_is_invalid_for_failed_read_operations()
     {
         new ComparisonBuilder()
-            .EditSide(
-                1,
-                "candidate",
-                side =>
-                    side with
+            .EditSide(1, "candidate", side =>
+                side with
+                {
+                    Side = side.Side with
                     {
-                        Side = side.Side with
-                        {
-                            ReadCells =
-                            [
-                                side.Side.ReadCells[0] with
-                                {
-                                    MeasuredCompleted = 59,
-                                    MeasuredFailed = 1,
-                                },
-                                .. side.Side.ReadCells.Skip(1),
-                            ],
-                        },
-                    }
+                        ReadCells =
+                        [
+                            side.Side.ReadCells[0] with
+                            {
+                                MeasuredCompleted = 59,
+                                MeasuredFailed = 1,
+                            },
+                            .. side.Side.ReadCells.Skip(1),
+                        ],
+                    },
+                }
             )
             .Compare()
             .ShouldBeInvalidBecause("failed read operations");
@@ -944,17 +935,14 @@ public class Given_Invalid_Work
     public void It_is_invalid_for_failed_write_operations()
     {
         new ComparisonBuilder()
-            .EditSide(
-                1,
-                "candidate",
-                side =>
-                    side with
+            .EditSide(1, "candidate", side =>
+                side with
+                {
+                    Side = side.Side with
                     {
-                        Side = side.Side with
-                        {
-                            Write = side.Side.Write with { MeasuredCompleted = 199, Failed = 1 },
-                        },
-                    }
+                        Write = side.Side.Write with { MeasuredCompleted = 199, Failed = 1 },
+                    },
+                }
             )
             .Compare()
             .ShouldBeInvalidBecause("failed write operations");
@@ -964,21 +952,18 @@ public class Given_Invalid_Work
     public void It_is_invalid_for_a_failed_write_verification()
     {
         new ComparisonBuilder()
-            .EditSide(
-                3,
-                "candidate",
-                side =>
-                    side with
+            .EditSide(3, "candidate", side =>
+                side with
+                {
+                    Side = side.Side with
                     {
-                        Side = side.Side with
-                        {
-                            Status = new PerfBenchmarkSideStatus(
-                                PerfBenchmarkSideStatus.Failed,
-                                PerfBenchmarkSideStatus.WritesPhase,
-                                "Write verification failed: updated-other-names-total: expected 220, got 219."
-                            ),
-                        },
-                    }
+                        Status = new PerfBenchmarkSideStatus(
+                            PerfBenchmarkSideStatus.Failed,
+                            PerfBenchmarkSideStatus.WritesPhase,
+                            "Write verification failed: updated-other-names-total: expected 220, got 219."
+                        ),
+                    },
+                }
             )
             .Compare()
             .ShouldBeInvalidBecause("Write verification failed");
@@ -1049,134 +1034,138 @@ public class Given_A_Mismatch
                 },
             "instrumentation"
         );
-        yield return Fingerprint(
-            "osFamily",
-            side => side with { Environment = side.Environment with { OsFamily = "Linux" } }
+        yield return Fingerprint("osFamily", side =>
+            side with
+            {
+                Environment = side.Environment with { OsFamily = "Linux" },
+            }
         );
-        yield return Fingerprint(
-            "architecture",
-            side => side with { Environment = side.Environment with { Architecture = "arm64" } }
+        yield return Fingerprint("architecture", side =>
+            side with
+            {
+                Environment = side.Environment with { Architecture = "arm64" },
+            }
         );
-        yield return Fingerprint(
-            "dotnetRuntime",
-            side =>
-                side with
-                {
-                    Reads = side.Reads! with { Host = side.Reads.Host with { DotnetVersion = "11.0.0" } },
-                }
+        yield return Fingerprint("dotnetRuntime", side =>
+            side with
+            {
+                Reads = side.Reads! with { Host = side.Reads.Host with { DotnetVersion = "11.0.0" } },
+            }
         );
-        yield return Fingerprint(
-            "machineFingerprint",
-            side =>
-                side with
-                {
-                    Reads = side.Reads! with { Host = side.Reads.Host with { MachineFingerprint = "other" } },
-                }
+        yield return Fingerprint("machineFingerprint", side =>
+            side with
+            {
+                Reads = side.Reads! with { Host = side.Reads.Host with { MachineFingerprint = "other" } },
+            }
         );
-        yield return Fingerprint(
-            "cpuModel",
-            side =>
-                side with
-                {
-                    Reads = side.Reads! with { Host = side.Reads.Host with { CpuModel = "Other CPU" } },
-                }
+        yield return Fingerprint("cpuModel", side =>
+            side with
+            {
+                Reads = side.Reads! with { Host = side.Reads.Host with { CpuModel = "Other CPU" } },
+            }
         );
-        yield return Fingerprint(
-            "logicalCores",
-            side =>
-                side with
-                {
-                    Reads = side.Reads! with { Host = side.Reads.Host with { LogicalCores = 8 } },
-                }
+        yield return Fingerprint("logicalCores", side =>
+            side with
+            {
+                Reads = side.Reads! with { Host = side.Reads.Host with { LogicalCores = 8 } },
+            }
         );
-        yield return Fingerprint(
-            "totalMemoryBytes",
-            side =>
-                side with
-                {
-                    Reads = side.Reads! with { Host = side.Reads.Host with { TotalMemoryBytes = 1 } },
-                }
+        yield return Fingerprint("totalMemoryBytes", side =>
+            side with
+            {
+                Reads = side.Reads! with { Host = side.Reads.Host with { TotalMemoryBytes = 1 } },
+            }
         );
-        yield return Fingerprint(
-            "serverGc",
-            side => side with { Reads = side.Reads! with { Host = side.Reads.Host with { ServerGc = true } } }
+        yield return Fingerprint("serverGc", side =>
+            side with
+            {
+                Reads = side.Reads! with { Host = side.Reads.Host with { ServerGc = true } },
+            }
         );
-        yield return Fingerprint(
-            "powerPlan",
-            side => side with { Environment = side.Environment with { PowerPlan = "Balanced" } }
+        yield return Fingerprint("powerPlan", side =>
+            side with
+            {
+                Environment = side.Environment with { PowerPlan = "Balanced" },
+            }
         );
-        yield return Fingerprint(
-            "acPowerOnline",
-            side => side with { Environment = side.Environment with { AcPowerOnline = false } }
+        yield return Fingerprint("acPowerOnline", side =>
+            side with
+            {
+                Environment = side.Environment with { AcPowerOnline = false },
+            }
         );
-        yield return Fingerprint(
-            "dockerVmCpus",
-            side => side with { Environment = side.Environment with { DockerVmCpus = 4 } }
+        yield return Fingerprint("dockerVmCpus", side =>
+            side with
+            {
+                Environment = side.Environment with { DockerVmCpus = 4 },
+            }
         );
-        yield return Fingerprint(
-            "dockerVmMemoryBytes",
-            side => side with { Environment = side.Environment with { DockerVmMemoryBytes = 1 } }
+        yield return Fingerprint("dockerVmMemoryBytes", side =>
+            side with
+            {
+                Environment = side.Environment with { DockerVmMemoryBytes = 1 },
+            }
         );
-        yield return Fingerprint(
-            "databaseCpuLimit",
-            side => side with { Environment = side.Environment with { DatabaseCpuLimit = 2 } }
+        yield return Fingerprint("databaseCpuLimit", side =>
+            side with
+            {
+                Environment = side.Environment with { DatabaseCpuLimit = 2 },
+            }
         );
         // The same number of CPUs, so the limit agrees, but other CPUs.
-        yield return Fingerprint(
-            "databaseCpuset",
-            side => side with { Environment = side.Environment with { DatabaseCpuset = "4,5,6,7" } }
+        yield return Fingerprint("databaseCpuset", side =>
+            side with
+            {
+                Environment = side.Environment with { DatabaseCpuset = "4,5,6,7" },
+            }
         );
-        yield return Fingerprint(
-            "databaseMemoryLimitBytes",
-            side => side with { Environment = side.Environment with { DatabaseMemoryLimitBytes = 1 } }
+        yield return Fingerprint("databaseMemoryLimitBytes", side =>
+            side with
+            {
+                Environment = side.Environment with { DatabaseMemoryLimitBytes = 1 },
+            }
         );
-        yield return Fingerprint(
-            "imageDigest",
-            side =>
-                side with
+        yield return Fingerprint("imageDigest", side =>
+            side with
+            {
+                Reads = side.Reads! with
                 {
-                    Reads = side.Reads! with
-                    {
-                        Server = side.Reads.Server with { ImageDigest = "sha256:" + new string('8', 64) },
-                    },
-                }
+                    Server = side.Reads.Server with { ImageDigest = "sha256:" + new string('8', 64) },
+                },
+            }
         );
-        yield return Fingerprint(
-            "serverVersion",
-            side =>
-                side with
+        yield return Fingerprint("serverVersion", side =>
+            side with
+            {
+                Reads = side.Reads! with
                 {
-                    Reads = side.Reads! with
-                    {
-                        Server = side.Reads.Server with { ServerVersion = "PostgreSQL 18.7" },
-                    },
-                }
+                    Server = side.Reads.Server with { ServerVersion = "PostgreSQL 18.7" },
+                },
+            }
         );
-        yield return Fingerprint(
-            "databaseSettings",
-            side =>
-                side with
+        yield return Fingerprint("databaseSettings", side =>
+            side with
+            {
+                Reads = side.Reads! with
                 {
-                    Reads = side.Reads! with
-                    {
-                        Server = side.Reads.Server with { Settings = [new PerfSetting("work_mem", "8192")] },
-                    },
-                }
+                    Server = side.Reads.Server with { Settings = [new PerfSetting("work_mem", "8192")] },
+                },
+            }
         );
-        yield return Fingerprint(
-            "storageMountType",
-            side => side with { Environment = side.Environment with { StorageMountType = "bind" } }
+        yield return Fingerprint("storageMountType", side =>
+            side with
+            {
+                Environment = side.Environment with { StorageMountType = "bind" },
+            }
         );
-        yield return Fingerprint(
-            "connection",
-            side =>
-                side with
+        yield return Fingerprint("connection", side =>
+            side with
+            {
+                Side = side.Side with
                 {
-                    Side = side.Side with
-                    {
-                        EffectiveConnection = side.Side.EffectiveConnection with { MaxPoolSize = 50 },
-                    },
-                }
+                    EffectiveConnection = side.Side.EffectiveConnection with { MaxPoolSize = 50 },
+                },
+            }
         );
     }
 
@@ -1208,23 +1197,13 @@ public class Given_Permitted_Differences
     public void It_is_valid_and_lists_them()
     {
         PerfBenchmarkComparisonResult result = new ComparisonBuilder()
-            .EditSide(
-                1,
-                "candidate",
-                side =>
-                    side with
-                    {
-                        Side = side.Side with { EffectiveSchemaHash = "other-hash" },
-                        Environment = side.Environment with
-                        {
-                            OsBuild = "10.0.26301",
-                            DockerVersion = "28.0.2",
-                        },
-                        Reads = side.Reads! with
-                        {
-                            Host = side.Reads.Host with { DotnetVersion = "10.0.16" },
-                        },
-                    }
+            .EditSide(1, "candidate", side =>
+                side with
+                {
+                    Side = side.Side with { EffectiveSchemaHash = "other-hash" },
+                    Environment = side.Environment with { OsBuild = "10.0.26301", DockerVersion = "28.0.2" },
+                    Reads = side.Reads! with { Host = side.Reads.Host with { DotnetVersion = "10.0.16" } },
+                }
             )
             .Compare();
 
@@ -1263,23 +1242,17 @@ public class Given_An_Injected_Candidate
     public void It_is_invalid_with_injection_on_a_baseline_side()
     {
         new ComparisonBuilder()
-            .EditSide(
-                2,
-                "baseline",
-                side =>
-                    side with
+            .EditSide(2, "baseline", side =>
+                side with
+                {
+                    Side = side.Side with
                     {
-                        Side = side.Side with
+                        Injection = side.Side.Injection with
                         {
-                            Injection = side.Side.Injection with
-                            {
-                                Factors = new Dictionary<string, decimal>
-                                {
-                                    [ComparisonBuilder.Write] = 1.0m,
-                                },
-                            },
+                            Factors = new Dictionary<string, decimal> { [ComparisonBuilder.Write] = 1.0m },
                         },
-                    }
+                    },
+                }
             )
             .Compare()
             .ShouldBeInvalidBecause("pair 2 baseline: injection");
@@ -1292,23 +1265,17 @@ public class Given_An_Injected_Candidate
         {
             Injection = new Dictionary<string, decimal> { [ComparisonBuilder.Write] = 1.0m },
         }
-            .EditSide(
-                4,
-                "candidate",
-                side =>
-                    side with
+            .EditSide(4, "candidate", side =>
+                side with
+                {
+                    Side = side.Side with
                     {
-                        Side = side.Side with
+                        Injection = side.Side.Injection with
                         {
-                            Injection = side.Side.Injection with
-                            {
-                                Factors = new Dictionary<string, decimal>
-                                {
-                                    [ComparisonBuilder.Write] = 0.5m,
-                                },
-                            },
+                            Factors = new Dictionary<string, decimal> { [ComparisonBuilder.Write] = 0.5m },
                         },
-                    }
+                    },
+                }
             )
             .Compare()
             .ShouldBeInvalidBecause("differs from the run plan's");
@@ -1321,23 +1288,20 @@ public class Given_An_Injected_Candidate
         {
             Injection = new Dictionary<string, decimal> { [ComparisonBuilder.Write] = 1.0m },
         }
-            .EditSide(
-                4,
-                "candidate",
-                side =>
-                    side with
+            .EditSide(4, "candidate", side =>
+                side with
+                {
+                    Side = side.Side with
                     {
-                        Side = side.Side with
+                        Injection = side.Side.Injection with
                         {
-                            Injection = side.Side.Injection with
-                            {
-                                AffectedRequests = PerfBenchmarkScenarios.AllIds.ToDictionary(
-                                    id => id,
-                                    id => id == ComparisonBuilder.Write ? 1199 : 0
-                                ),
-                            },
+                            AffectedRequests = PerfBenchmarkScenarios.AllIds.ToDictionary(
+                                id => id,
+                                id => id == ComparisonBuilder.Write ? 1199 : 0
+                            ),
                         },
-                    }
+                    },
+                }
             )
             .Compare()
             .ShouldBeInvalidBecause(
@@ -1409,9 +1373,8 @@ public class Given_A_Frozen_Profile_With_An_Unqualified_Provider
     private static PerfBenchmarkComparisonResult CompareOn(string provider, string purpose, decimal ratio)
     {
         ComparisonBuilder builder = new() { Provider = provider, Purpose = purpose };
-        builder.Profile = ComparisonProfiles.FrozenFor(
-            builder,
-            profile => profile["detection"]!["qualifiedProviders"] = new JsonArray("postgresql")
+        builder.Profile = ComparisonProfiles.FrozenFor(builder, profile =>
+            profile["detection"]!["qualifiedProviders"] = new JsonArray("postgresql")
         );
         builder.CandidateRatios[ComparisonBuilder.ZeroSmall] = [.. Enumerable.Repeat(ratio, builder.Pairs)];
         return builder.Compare();
@@ -1492,9 +1455,8 @@ public class Given_A_Different_Environment
     /// </summary>
     private static ComparisonBuilder OnNewConnectionSettings(ComparisonBuilder builder)
     {
-        builder.Profile = ComparisonProfiles.FrozenFor(
-            builder,
-            profile => profile["workload"]!["connection"]!["postgresql"]!["maxPoolSize"] = 80
+        builder.Profile = ComparisonProfiles.FrozenFor(builder, profile =>
+            profile["workload"]!["connection"]!["postgresql"]!["maxPoolSize"] = 80
         );
         return builder.EditSides(side =>
             side with
@@ -1598,10 +1560,11 @@ public class Given_A_Different_Environment
                 Environment = side.Environment with { DatabaseCpuLimit = 16.0m },
             }
         );
-        builder.EditSide(
-            1,
-            PerfBenchmarkSideResult.BaselineRole,
-            side => side with { Environment = side.Environment with { DatabaseCpuLimit = 16m } }
+        builder.EditSide(1, PerfBenchmarkSideResult.BaselineRole, side =>
+            side with
+            {
+                Environment = side.Environment with { DatabaseCpuLimit = 16m },
+            }
         );
 
         builder.Compare().ShouldBeValid();
@@ -1755,10 +1718,11 @@ public class Given_A_Completed_Side_Whose_Process_Failed
         {
             Purpose = PerfBenchmarkComparison.Calibration,
         }
-            .EditSide(
-                5,
-                "candidate",
-                side => side with { Environment = side.Environment with { SideExitCode = 1 } }
+            .EditSide(5, "candidate", side =>
+                side with
+                {
+                    Environment = side.Environment with { SideExitCode = 1 },
+                }
             )
             .Compare();
 
@@ -1770,10 +1734,11 @@ public class Given_A_Completed_Side_Whose_Process_Failed
     public void It_is_invalid_when_no_exit_code_was_recorded()
     {
         new ComparisonBuilder()
-            .EditSide(
-                5,
-                "candidate",
-                side => side with { Environment = side.Environment with { SideExitCode = null } }
+            .EditSide(5, "candidate", side =>
+                side with
+                {
+                    Environment = side.Environment with { SideExitCode = null },
+                }
             )
             .Compare()
             .ShouldBeInvalidBecause(
@@ -1791,19 +1756,15 @@ public class Given_A_Rule_Violated
     {
         yield return Case(
             "Idle_Host_Cpu",
-            ComparisonBuilder.SetSamples(
-                PerfBenchmarkMetrics.HostCpuPercent,
-                50,
-                second => second is >= 30 and < 40
+            ComparisonBuilder.SetSamples(PerfBenchmarkMetrics.HostCpuPercent, 50, second =>
+                second is >= 30 and < 40
             ),
             "idle host-cpu-percent"
         );
         yield return Case(
             "Idle_Database_Cpu",
-            ComparisonBuilder.SetSamples(
-                PerfBenchmarkMetrics.DatabaseCpuPercent,
-                20,
-                second => second is >= 30 and < 40
+            ComparisonBuilder.SetSamples(PerfBenchmarkMetrics.DatabaseCpuPercent, 20, second =>
+                second is >= 30 and < 40
             ),
             "idle db-cpu-percent"
         );
@@ -1814,10 +1775,8 @@ public class Given_A_Rule_Violated
         );
         yield return Case(
             "Database_Memory",
-            ComparisonBuilder.SetSamples(
-                PerfBenchmarkMetrics.DatabaseMemoryPercent,
-                95,
-                second => second == 70
+            ComparisonBuilder.SetSamples(PerfBenchmarkMetrics.DatabaseMemoryPercent, 95, second =>
+                second == 70
             ),
             "database memory"
         );
@@ -1864,30 +1823,26 @@ public class Given_A_Rule_Violated
             side =>
             {
                 PerfBenchmarkPhaseWindow idle = Window(side, PerfBenchmarkMetrics.IdlePhase);
-                return WithSamples(
-                    side,
-                    sample =>
+                return WithSamples(side, sample =>
+                {
+                    if (idle.Contains(sample.TimestampUtc))
                     {
-                        if (idle.Contains(sample.TimestampUtc))
+                        return sample with
                         {
-                            return sample with
-                            {
-                                Phase = PerfBenchmarkMetrics.SettlePhase,
-                                Value =
-                                    sample.Metric == PerfBenchmarkMetrics.HostCpuPercent ? 90 : sample.Value,
-                            };
-                        }
-
-                        return
-                            sample.TimestampUtc >= idle.StartUtc.AddSeconds(-10)
-                            && sample.TimestampUtc < idle.StartUtc
-                            ? sample with
-                            {
-                                Phase = PerfBenchmarkMetrics.IdlePhase,
-                            }
-                            : sample;
+                            Phase = PerfBenchmarkMetrics.SettlePhase,
+                            Value = sample.Metric == PerfBenchmarkMetrics.HostCpuPercent ? 90 : sample.Value,
+                        };
                     }
-                );
+
+                    return
+                        sample.TimestampUtc >= idle.StartUtc.AddSeconds(-10)
+                        && sample.TimestampUtc < idle.StartUtc
+                        ? sample with
+                        {
+                            Phase = PerfBenchmarkMetrics.IdlePhase,
+                        }
+                        : sample;
+                });
             },
             "idle host-cpu-percent averaged 90%"
         );
@@ -1896,15 +1851,13 @@ public class Given_A_Rule_Violated
             side =>
             {
                 PerfBenchmarkPhaseWindow idle = Window(side, PerfBenchmarkMetrics.IdlePhase);
-                return WithSamples(
-                    side,
-                    sample =>
-                        idle.Contains(sample.TimestampUtc)
-                            ? sample with
-                            {
-                                TimestampUtc = sample.TimestampUtc.AddSeconds(-20),
-                            }
-                            : sample
+                return WithSamples(side, sample =>
+                    idle.Contains(sample.TimestampUtc)
+                        ? sample with
+                        {
+                            TimestampUtc = sample.TimestampUtc.AddSeconds(-20),
+                        }
+                        : sample
                 );
             },
             "incomplete samples for host-cpu-percent in the idle phase: 0 of 10 expected"
@@ -1948,10 +1901,7 @@ public class Given_A_Rule_Violated
     public void It_accepts_an_idle_window_one_host_interval_short_of_idle_seconds()
     {
         // idleSeconds 10 less one 1 s host interval: clock and sleep granularity, not a defect.
-        new ComparisonBuilder()
-            .EditSide(3, "baseline", ResizeIdle(9))
-            .Compare()
-            .ShouldBeValid();
+        new ComparisonBuilder().EditSide(3, "baseline", ResizeIdle(9)).Compare().ShouldBeValid();
     }
 
     private static PerfBenchmarkPhaseWindow Window(PerfBenchmarkSideEvidence side, string phase) =>
@@ -2013,10 +1963,8 @@ public class Given_A_Rule_Violated
                 ComparisonBuilder.SetSamples(PerfBenchmarkMetrics.HostCpuPercent, 100, second => second >= 40)
             )
             .EditSides(
-                ComparisonBuilder.SetSamples(
-                    PerfBenchmarkMetrics.DatabaseCpuPercent,
-                    400,
-                    second => second >= 40
+                ComparisonBuilder.SetSamples(PerfBenchmarkMetrics.DatabaseCpuPercent, 400, second =>
+                    second >= 40
                 )
             )
             .Compare()
@@ -2059,9 +2007,7 @@ public class Given_Incomplete_Samples
     public void It_accepts_complete_docker_samples_at_their_2_second_interval()
     {
         // Judged at 1 s, five idle Docker samples would be 50% complete.
-        new ComparisonBuilder()
-            .Compare()
-            .ShouldBeValid();
+        new ComparisonBuilder().Compare().ShouldBeValid();
     }
 }
 

@@ -174,8 +174,7 @@ file static class WriteSessionCommandStreamTestSupport
             DocumentUuid: documentUuid
         )
         {
-            ActionAuthorization =
-                actionAuthorization
+            ActionAuthorization = actionAuthorization
                 ?? UpsertActionAuthorizationTestSupport.NoFurtherAuthorizationRequiredForCreateAndUpdate,
         };
 
@@ -323,9 +322,8 @@ file static class WriteSessionCommandStreamTestSupport
     /// its own, which says nothing about whether it persists anything.
     /// </summary>
     private static bool ModifiesResourceTables(string commandText) =>
-        Array.Exists(
-            ResourceTableDmlPrefixes,
-            prefix => commandText.Contains(prefix, StringComparison.OrdinalIgnoreCase)
+        Array.Exists(ResourceTableDmlPrefixes, prefix =>
+            commandText.Contains(prefix, StringComparison.OrdinalIgnoreCase)
         );
 
     private static readonly string[] ResourceTableDmlPrefixes =

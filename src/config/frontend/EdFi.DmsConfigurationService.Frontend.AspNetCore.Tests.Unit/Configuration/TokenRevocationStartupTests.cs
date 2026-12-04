@@ -183,13 +183,10 @@ public class TokenRevocationStartupTests
 
         [OneTimeSetUp]
         public void OneTimeSetUp() =>
-            _boot = RevocationBoot.Run(
-                provider,
-                datastore,
-                services =>
-                    _participantRegistrations = services
-                        .Where(descriptor => descriptor.ServiceType == typeof(IUnapprovalTokenRevocation))
-                        .ToList()
+            _boot = RevocationBoot.Run(provider, datastore, services =>
+                _participantRegistrations = services
+                    .Where(descriptor => descriptor.ServiceType == typeof(IUnapprovalTokenRevocation))
+                    .ToList()
             );
 
         [OneTimeTearDown]
@@ -257,10 +254,8 @@ public class TokenRevocationStartupTests
 
         [OneTimeSetUp]
         public void OneTimeSetUp() =>
-            _boot = RevocationBoot.Run(
-                provider,
-                datastore,
-                services => services.RemoveAll<IUnapprovalTokenRevocation>()
+            _boot = RevocationBoot.Run(provider, datastore, services =>
+                services.RemoveAll<IUnapprovalTokenRevocation>()
             );
 
         [OneTimeTearDown]
@@ -405,10 +400,8 @@ public class TokenRevocationStartupTests
 
         [OneTimeSetUp]
         public void OneTimeSetUp() =>
-            _boot = RevocationBoot.Run(
-                provider,
-                datastore,
-                services => services.RemoveAll<ITokenIntrospectionManager>()
+            _boot = RevocationBoot.Run(provider, datastore, services =>
+                services.RemoveAll<ITokenIntrospectionManager>()
             );
 
         [OneTimeTearDown]
@@ -447,16 +440,11 @@ public class TokenRevocationStartupTests
         private RevocationBoot _boot = null!;
 
         [OneTimeSetUp]
-        public void OneTimeSetUp() =>
-            _boot = RevocationBoot.Run(
-                provider,
-                datastore,
-                services =>
-                {
-                    services.RemoveAll<ITokenIntrospectionManager>();
-                    services.AddTransient<ITokenIntrospectionManager>(_ => throw ThrowingFactoryFailure());
-                }
-            );
+        public void OneTimeSetUp() => _boot = RevocationBoot.Run(provider, datastore, services =>
+            {
+                services.RemoveAll<ITokenIntrospectionManager>();
+                services.AddTransient<ITokenIntrospectionManager>(_ => throw ThrowingFactoryFailure());
+            });
 
         [OneTimeTearDown]
         public void OneTimeTearDown() => _boot.Dispose();
@@ -533,15 +521,11 @@ public class TokenRevocationStartupTests
             A.CallTo(() => repository.GetClientCredentialAsync(AbsentClientId))
                 .Returns((ClientCredential?)null);
 
-            _boot = RevocationBoot.Run(
-                "self-contained",
-                datastore,
-                services =>
-                {
-                    services.AddSingleton(_hasher);
-                    services.AddSingleton(repository);
-                }
-            );
+            _boot = RevocationBoot.Run("self-contained", datastore, services =>
+            {
+                services.AddSingleton(_hasher);
+                services.AddSingleton(repository);
+            });
             _hashesBeforeAnyRequest = Hashes();
 
             for (int request = 0; request < Requests; request++)
@@ -555,8 +539,7 @@ public class TokenRevocationStartupTests
                         new KeyValuePair<string, string>("scope", "edfi_admin_api/full_access"),
                     ])
                 );
-                JsonNode body =
-                    JsonNode.Parse(await response.Content.ReadAsStringAsync())
+                JsonNode body = JsonNode.Parse(await response.Content.ReadAsStringAsync())
                     ?? throw new InvalidOperationException("The token response body was JSON null.");
                 _answers.Add(
                     (
@@ -640,10 +623,8 @@ public class TokenRevocationStartupTests
                     }
                 );
 
-            _boot = RevocationBoot.Run(
-                "self-contained",
-                "postgresql",
-                services => services.AddSingleton(_hasher)
+            _boot = RevocationBoot.Run("self-contained", "postgresql", services =>
+                services.AddSingleton(_hasher)
             );
         }
 
@@ -688,10 +669,8 @@ public class TokenRevocationStartupTests
 
         [OneTimeSetUp]
         public void OneTimeSetUp() =>
-            _boot = RevocationBoot.Run(
-                provider,
-                datastore,
-                services => services.RemoveAll<ITokenRevocationManager>()
+            _boot = RevocationBoot.Run(provider, datastore, services =>
+                services.RemoveAll<ITokenRevocationManager>()
             );
 
         [OneTimeTearDown]
@@ -730,16 +709,11 @@ public class TokenRevocationStartupTests
         private RevocationBoot _boot = null!;
 
         [OneTimeSetUp]
-        public void OneTimeSetUp() =>
-            _boot = RevocationBoot.Run(
-                provider,
-                datastore,
-                services =>
-                {
-                    services.RemoveAll<ITokenRevocationManager>();
-                    services.AddTransient<ITokenRevocationManager>(_ => throw ThrowingFactoryFailure());
-                }
-            );
+        public void OneTimeSetUp() => _boot = RevocationBoot.Run(provider, datastore, services =>
+            {
+                services.RemoveAll<ITokenRevocationManager>();
+                services.AddTransient<ITokenRevocationManager>(_ => throw ThrowingFactoryFailure());
+            });
 
         [OneTimeTearDown]
         public void OneTimeTearDown() => _boot.Dispose();
@@ -799,15 +773,11 @@ public class TokenRevocationStartupTests
         [OneTimeSetUp]
         public async Task OneTimeSetUp()
         {
-            _boot = RevocationBoot.Run(
-                provider,
-                datastore,
-                services =>
-                {
-                    services.RemoveAll<ITokenRevocationManager>();
-                    services.AddSingleton<ITokenRevocationManager>(_manager);
-                }
-            );
+            _boot = RevocationBoot.Run(provider, datastore, services =>
+            {
+                services.RemoveAll<ITokenRevocationManager>();
+                services.AddSingleton<ITokenRevocationManager>(_manager);
+            });
             _first = await RevokeAsync(_boot.Client!);
             _second = await RevokeAsync(_boot.Client!);
         }
@@ -861,19 +831,15 @@ public class TokenRevocationStartupTests
         [OneTimeSetUp]
         public async Task OneTimeSetUp()
         {
-            _boot = RevocationBoot.Run(
-                "self-contained",
-                "postgresql",
-                services =>
-                {
-                    services.RemoveAll<ITokenRevocationManager>();
-                    services.AddTransient<ITokenRevocationManager>(_ =>
-                        Interlocked.Increment(ref _resolutions) == 2
-                            ? throw ThrowingFactoryFailure()
-                            : new ScriptedRevocationManager(new TokenRevocationResult.Completed())
-                    );
-                }
-            );
+            _boot = RevocationBoot.Run("self-contained", "postgresql", services =>
+            {
+                services.RemoveAll<ITokenRevocationManager>();
+                services.AddTransient<ITokenRevocationManager>(_ =>
+                    Interlocked.Increment(ref _resolutions) == 2
+                        ? throw ThrowingFactoryFailure()
+                        : new ScriptedRevocationManager(new TokenRevocationResult.Completed())
+                );
+            });
             _failed = await RevokeAsync(_boot.Client!);
             _failedContent = await _failed.Content.ReadAsStringAsync();
             _next = await RevokeAsync(_boot.Client!);
@@ -960,25 +926,21 @@ public class TokenRevocationStartupTests
         bool startResponseFirst
     )
     {
-        RevocationBoot boot = RevocationBoot.Run(
-            "self-contained",
-            "postgresql",
-            services =>
-            {
-                services.AddHttpContextAccessor();
-                services.AddTransient<IStartupFilter, FailingResponseWriteStartupFilter>();
-                services.RemoveAll<ITokenRevocationManager>();
-                services.AddTransient<ITokenRevocationManager>(provider =>
-                    FailRequestTime(provider, "/connect/revoke", startResponseFirst)
-                    ?? new ScriptedRevocationManager(new TokenRevocationResult.Completed())
-                );
-                services.RemoveAll<ITokenManager>();
-                services.AddTransient<ITokenManager>(provider =>
-                    FailRequestTime<ITokenManager>(provider, "/connect/token", startResponseFirst)
-                    ?? A.Fake<ITokenManager>()
-                );
-            }
-        );
+        RevocationBoot boot = RevocationBoot.Run("self-contained", "postgresql", services =>
+        {
+            services.AddHttpContextAccessor();
+            services.AddTransient<IStartupFilter, FailingResponseWriteStartupFilter>();
+            services.RemoveAll<ITokenRevocationManager>();
+            services.AddTransient<ITokenRevocationManager>(provider =>
+                FailRequestTime(provider, "/connect/revoke", startResponseFirst)
+                ?? new ScriptedRevocationManager(new TokenRevocationResult.Completed())
+            );
+            services.RemoveAll<ITokenManager>();
+            services.AddTransient<ITokenManager>(provider =>
+                FailRequestTime<ITokenManager>(provider, "/connect/token", startResponseFirst)
+                ?? A.Fake<ITokenManager>()
+            );
+        });
 
         using HttpRequestMessage request = new(HttpMethod.Post, route)
         {
@@ -1229,32 +1191,28 @@ public class TokenRevocationStartupTests
     )> RunIoFailureAsync(bool abortRequest)
     {
         RecordingExceptionHandler handler = new(new GlobalExceptionHandler());
-        RevocationBoot boot = RevocationBoot.Run(
-            "self-contained",
-            "postgresql",
-            services =>
+        RevocationBoot boot = RevocationBoot.Run("self-contained", "postgresql", services =>
+        {
+            services.AddHttpContextAccessor();
+            services.RemoveAll<IExceptionHandler>();
+            services.AddSingleton<IExceptionHandler>(handler);
+            services.RemoveAll<ITokenRevocationManager>();
+            services.AddTransient<ITokenRevocationManager>(provider =>
             {
-                services.AddHttpContextAccessor();
-                services.RemoveAll<IExceptionHandler>();
-                services.AddSingleton<IExceptionHandler>(handler);
-                services.RemoveAll<ITokenRevocationManager>();
-                services.AddTransient<ITokenRevocationManager>(provider =>
+                HttpContext? context = provider.GetRequiredService<IHttpContextAccessor>().HttpContext;
+                if (context is null)
                 {
-                    HttpContext? context = provider.GetRequiredService<IHttpContextAccessor>().HttpContext;
-                    if (context is null)
-                    {
-                        return new ScriptedRevocationManager(new TokenRevocationResult.Completed());
-                    }
-                    if (abortRequest)
-                    {
-                        context.Abort();
-                    }
-                    IOException failure = new($"io {Sentinel}", new TimeoutException($"inner {Sentinel}"));
-                    failure.Data["connection"] = Sentinel;
-                    throw failure;
-                });
-            }
-        );
+                    return new ScriptedRevocationManager(new TokenRevocationResult.Completed());
+                }
+                if (abortRequest)
+                {
+                    context.Abort();
+                }
+                IOException failure = new($"io {Sentinel}", new TimeoutException($"inner {Sentinel}"));
+                failure.Data["connection"] = Sentinel;
+                throw failure;
+            });
+        });
 
         try
         {
@@ -1474,23 +1432,19 @@ public class TokenRevocationStartupTests
                     ])
                 );
 
-            _boot = RevocationBoot.Run(
-                "keycloak",
-                "postgresql",
-                services =>
-                {
-                    services.RemoveAll<IKeycloakClientFacade>();
-                    services.AddScoped(_ => facade);
-                    services.RemoveAll<KeycloakContext>();
-                    services.AddScoped(_ => new KeycloakContext(
-                        _provider.BaseUrl,
-                        "edfi",
-                        "cms-service",
-                        "cms-secret",
-                        "role"
-                    ));
-                }
-            );
+            _boot = RevocationBoot.Run("keycloak", "postgresql", services =>
+            {
+                services.RemoveAll<IKeycloakClientFacade>();
+                services.AddScoped(_ => facade);
+                services.RemoveAll<KeycloakContext>();
+                services.AddScoped(_ => new KeycloakContext(
+                    _provider.BaseUrl,
+                    "edfi",
+                    "cms-service",
+                    "cms-secret",
+                    "role"
+                ));
+            });
             _response = await RevokeAsync(_boot.Client!);
         }
 
@@ -1536,21 +1490,17 @@ public class TokenRevocationStartupTests
         public async Task OneTimeSetUp()
         {
             _provider = await RedirectingProvider.StartAsync(redirect);
-            _boot = RevocationBoot.Run(
-                "keycloak",
-                "postgresql",
-                services =>
-                {
-                    services.RemoveAll<KeycloakContext>();
-                    services.AddScoped(_ => new KeycloakContext(
-                        _provider.BaseUrl,
-                        "edfi",
-                        "cms-service",
-                        "cms-secret",
-                        "role"
-                    ));
-                }
-            );
+            _boot = RevocationBoot.Run("keycloak", "postgresql", services =>
+            {
+                services.RemoveAll<KeycloakContext>();
+                services.AddScoped(_ => new KeycloakContext(
+                    _provider.BaseUrl,
+                    "edfi",
+                    "cms-service",
+                    "cms-secret",
+                    "role"
+                ));
+            });
 
             using HttpRequestMessage request = new(HttpMethod.Post, "/connect/introspect")
             {
@@ -1724,22 +1674,18 @@ public class TokenRevocationStartupTests
             A.CallTo(() => Repository.GetTokenStatusAsync(A<Guid>._)).Returns("valid");
             A.CallTo(() => Repository.RevokeTokenAsync(A<Guid>._, A<Guid>._)).Returns(true);
 
-            Boot = RevocationBoot.Run(
-                "self-contained",
-                "postgresql",
-                services =>
+            Boot = RevocationBoot.Run("self-contained", "postgresql", services =>
+            {
+                services.RemoveAll<IOpenIddictTokenRepository>();
+                services.AddSingleton(Repository);
+                services.PostConfigure<OpenIddictIdentityOptions>(options =>
                 {
-                    services.RemoveAll<IOpenIddictTokenRepository>();
-                    services.AddSingleton(Repository);
-                    services.PostConfigure<OpenIddictIdentityOptions>(options =>
-                    {
-                        options.UseCertificates = true;
-                        options.UseDevelopmentCertificates = true;
-                        options.DevCertificatePath = CertificatePath;
-                        options.DevCertificatePassword = CertificatePassword;
-                    });
-                }
-            );
+                    options.UseCertificates = true;
+                    options.UseDevelopmentCertificates = true;
+                    options.DevCertificatePath = CertificatePath;
+                    options.DevCertificatePassword = CertificatePassword;
+                });
+            });
         }
 
         internal Guid ApplicationId { get; } = Guid.NewGuid();

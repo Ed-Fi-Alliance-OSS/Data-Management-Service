@@ -756,9 +756,8 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
         out string basePath
     )
     {
-        string? suffix = Array.Find(
-            pathSuffixes,
-            suffix => pathKey.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)
+        string? suffix = Array.Find(pathSuffixes, suffix =>
+            pathKey.EndsWith(suffix, StringComparison.OrdinalIgnoreCase)
         );
 
         if (suffix is not null)
@@ -780,9 +779,8 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
 
     private static bool HasHttpOperation(JsonObject pathObject) =>
         pathObject.Any(pathProperty =>
-            Array.Exists(
-                _httpMethodNames,
-                methodName => pathProperty.Key.Equals(methodName, StringComparison.OrdinalIgnoreCase)
+            Array.Exists(_httpMethodNames, methodName =>
+                pathProperty.Key.Equals(methodName, StringComparison.OrdinalIgnoreCase)
             )
         );
 

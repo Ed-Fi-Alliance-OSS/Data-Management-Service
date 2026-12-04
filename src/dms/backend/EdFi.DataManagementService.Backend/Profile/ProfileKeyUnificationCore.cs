@@ -176,13 +176,11 @@ internal static class ProfileKeyUnificationCore
         // not perform a linear FirstOrDefault scan for each KeyUnificationMemberWritePlan.
         // Multiple states under the same JsonScope are uncommon but possible — preserve the
         // FirstOrDefault semantics by inserting only the first occurrence under each key.
-        var descendantStoredByScope = BuildDescendantScopeIndex(
-            descendantStates.StoredScopes,
-            s => s.Address.JsonScope
+        var descendantStoredByScope = BuildDescendantScopeIndex(descendantStates.StoredScopes, s =>
+            s.Address.JsonScope
         );
-        var descendantRequestByScope = BuildDescendantScopeIndex(
-            descendantStates.RequestScopes,
-            s => s.Address.JsonScope
+        var descendantRequestByScope = BuildDescendantScopeIndex(descendantStates.RequestScopes, s =>
+            s.Address.JsonScope
         );
 
         foreach (var keyUnificationPlan in tableWritePlan.KeyUnificationPlans)
@@ -234,13 +232,11 @@ internal static class ProfileKeyUnificationCore
             storedScope,
             descendantStates
         );
-        var descendantStoredByScope = BuildDescendantScopeIndex(
-            descendantStates.StoredScopes,
-            s => s.Address.JsonScope
+        var descendantStoredByScope = BuildDescendantScopeIndex(descendantStates.StoredScopes, s =>
+            s.Address.JsonScope
         );
-        var descendantRequestByScope = BuildDescendantScopeIndex(
-            descendantStates.RequestScopes,
-            s => s.Address.JsonScope
+        var descendantRequestByScope = BuildDescendantScopeIndex(descendantStates.RequestScopes, s =>
+            s.Address.JsonScope
         );
 
         return

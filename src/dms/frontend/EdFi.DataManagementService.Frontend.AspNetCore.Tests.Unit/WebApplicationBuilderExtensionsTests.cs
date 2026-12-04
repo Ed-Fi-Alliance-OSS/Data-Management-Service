@@ -142,10 +142,8 @@ public class WebApplicationBuilderExtensionsTests
             );
             File.WriteAllText(appSettingsPath, json, Encoding.UTF8);
 
-            return CreateServices(
-                "postgresql",
-                configureConfigurationBeforeAddServices: configuration =>
-                    configuration.AddJsonFile(appSettingsPath, optional: false, reloadOnChange: false)
+            return CreateServices("postgresql", configureConfigurationBeforeAddServices: configuration =>
+                configuration.AddJsonFile(appSettingsPath, optional: false, reloadOnChange: false)
             );
         }
 

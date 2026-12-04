@@ -92,8 +92,8 @@ public sealed class MssqlGeneratedDdlBackupBaselineDatabase : IAsyncDisposable
         int? commandTimeoutSeconds = null
     )
     {
-        var resolvedCommandTimeoutSeconds =
-            commandTimeoutSeconds ?? _sharedBackupEntry.LeaseCommandTimeoutSeconds;
+        var resolvedCommandTimeoutSeconds = commandTimeoutSeconds
+            ?? _sharedBackupEntry.LeaseCommandTimeoutSeconds;
 
         lock (_sync)
         {

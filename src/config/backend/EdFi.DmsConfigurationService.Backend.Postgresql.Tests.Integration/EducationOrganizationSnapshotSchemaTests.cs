@@ -367,10 +367,9 @@ public class Given_snapshot_organization_rows : EducationOrganizationSnapshotSch
             """,
             new { DataStoreId = dataStoreId, Id = BeyondDoublePrecision }
         );
-        _storedLongestName =
-            await Connection!.ExecuteScalarAsync<string>(
-                """SELECT "NameOfInstitution" FROM dmscs."EducationOrganizationSnapshot" WHERE "EducationOrganizationId" = 255901004;"""
-            ) ?? "";
+        _storedLongestName = await Connection!.ExecuteScalarAsync<string>(
+            """SELECT "NameOfInstitution" FROM dmscs."EducationOrganizationSnapshot" WHERE "EducationOrganizationId" = 255901004;"""
+        ) ?? "";
     }
 
     [Test]

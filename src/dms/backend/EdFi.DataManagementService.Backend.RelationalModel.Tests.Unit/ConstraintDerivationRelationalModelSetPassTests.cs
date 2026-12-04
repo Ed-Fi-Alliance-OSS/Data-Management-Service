@@ -897,14 +897,12 @@ public class Given_Foreign_Key_Storage_Invariant_Validation
             var concrete = context.ConcreteResourcesInNameOrder[resourceIndex];
             var root = concrete.RelationalModel.Root;
             var constraints = root.Constraints.ToArray();
-            var fkIndex = Array.FindIndex(
-                constraints,
-                constraint =>
-                    constraint is TableConstraint.ForeignKey foreignKey
-                    && string.Equals(foreignKey.TargetTable.Name, "School", StringComparison.Ordinal)
-                    && foreignKey.Columns.Any(column =>
-                        string.Equals(column.Value, "School_DocumentId", StringComparison.Ordinal)
-                    )
+            var fkIndex = Array.FindIndex(constraints, constraint =>
+                constraint is TableConstraint.ForeignKey foreignKey
+                && string.Equals(foreignKey.TargetTable.Name, "School", StringComparison.Ordinal)
+                && foreignKey.Columns.Any(column =>
+                    string.Equals(column.Value, "School_DocumentId", StringComparison.Ordinal)
+                )
             );
 
             if (fkIndex < 0)
@@ -1021,14 +1019,12 @@ public class Given_Foreign_Key_Storage_Invariant_Validation_With_Local_Alias
             var concrete = context.ConcreteResourcesInNameOrder[resourceIndex];
             var root = concrete.RelationalModel.Root;
             var constraints = root.Constraints.ToArray();
-            var fkIndex = Array.FindIndex(
-                constraints,
-                constraint =>
-                    constraint is TableConstraint.ForeignKey foreignKey
-                    && string.Equals(foreignKey.TargetTable.Name, "School", StringComparison.Ordinal)
-                    && foreignKey.Columns.Any(column =>
-                        string.Equals(column.Value, "School_DocumentId", StringComparison.Ordinal)
-                    )
+            var fkIndex = Array.FindIndex(constraints, constraint =>
+                constraint is TableConstraint.ForeignKey foreignKey
+                && string.Equals(foreignKey.TargetTable.Name, "School", StringComparison.Ordinal)
+                && foreignKey.Columns.Any(column =>
+                    string.Equals(column.Value, "School_DocumentId", StringComparison.Ordinal)
+                )
             );
 
             if (fkIndex < 0)
@@ -1173,14 +1169,12 @@ public class Given_Shuffled_Reference_Identity_Bindings
                 }
 
                 var bindings = resourceEntry.RelationalModel.DocumentReferenceBindings.ToArray();
-                var bindingIndex = Array.FindIndex(
-                    bindings,
-                    binding =>
-                        string.Equals(
-                            binding.ReferenceObjectPath.Canonical,
-                            _referenceObjectPath,
-                            StringComparison.Ordinal
-                        )
+                var bindingIndex = Array.FindIndex(bindings, binding =>
+                    string.Equals(
+                        binding.ReferenceObjectPath.Canonical,
+                        _referenceObjectPath,
+                        StringComparison.Ordinal
+                    )
                 );
 
                 if (bindingIndex < 0)

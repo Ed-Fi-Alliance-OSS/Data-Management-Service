@@ -341,8 +341,8 @@ public sealed class PrivateOperationDirectory : IDisposable
     internal static DirectorySecurity PrivateDirectorySecurity()
     {
         using WindowsIdentity identity = WindowsIdentity.GetCurrent();
-        SecurityIdentifier user =
-            identity.User ?? throw new InvalidOperationException("The current Windows user has no SID.");
+        SecurityIdentifier user = identity.User
+            ?? throw new InvalidOperationException("The current Windows user has no SID.");
         DirectorySecurity security = new();
         security.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
         security.AddAccessRule(

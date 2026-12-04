@@ -529,14 +529,11 @@ public class ExtractDocumentInfoMiddlewareTests
             _nextCalled = false;
 
             await BuildMiddleware()
-                .Execute(
-                    _requestInfo,
-                    () =>
-                    {
-                        _nextCalled = true;
-                        return Task.CompletedTask;
-                    }
-                );
+                .Execute(_requestInfo, () =>
+                {
+                    _nextCalled = true;
+                    return Task.CompletedTask;
+                });
         }
 
         [Test]
@@ -613,14 +610,11 @@ public class ExtractDocumentInfoMiddlewareTests
             _nextCalled = false;
 
             await BuildMiddleware()
-                .Execute(
-                    _requestInfo,
-                    () =>
-                    {
-                        _nextCalled = true;
-                        return Task.CompletedTask;
-                    }
-                );
+                .Execute(_requestInfo, () =>
+                {
+                    _nextCalled = true;
+                    return Task.CompletedTask;
+                });
         }
 
         [Test]
@@ -1014,14 +1008,11 @@ public class ExtractDocumentInfoMiddlewareTests
             );
 
             await BuildMiddleware()
-                .Execute(
-                    _requestInfo,
-                    () =>
-                    {
-                        _nextWasCalled = true;
-                        return Task.CompletedTask;
-                    }
-                );
+                .Execute(_requestInfo, () =>
+                {
+                    _nextWasCalled = true;
+                    return Task.CompletedTask;
+                });
         }
 
         [Test]
@@ -1093,14 +1084,11 @@ public class ExtractDocumentInfoMiddlewareTests
             _requestInfo.MappingSet = CreateReferenceDescriptorMappingSet();
 
             await BuildMiddleware()
-                .Execute(
-                    _requestInfo,
-                    () =>
-                    {
-                        _nextWasCalled = true;
-                        return Task.CompletedTask;
-                    }
-                );
+                .Execute(_requestInfo, () =>
+                {
+                    _nextWasCalled = true;
+                    return Task.CompletedTask;
+                });
         }
 
         [Test]

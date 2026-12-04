@@ -123,9 +123,8 @@ public sealed class CdcComposeKafkaAuthorizationInspection : ICdcKafkaAuthorizat
             );
             Require(!parsed.TryGetValue("super.users", out var superusers) || superusers.Length == 0);
             Require(
-                Array.TrueForAll(
-                    parsed["listener.security.protocol.map"].Split(','),
-                    x => x.EndsWith(":PLAINTEXT", StringComparison.Ordinal)
+                Array.TrueForAll(parsed["listener.security.protocol.map"].Split(','), x =>
+                    x.EndsWith(":PLAINTEXT", StringComparison.Ordinal)
                 )
             );
             using var after = JsonDocument.Parse(await _docker.RunAsync(["inspect", id], cancellationToken));

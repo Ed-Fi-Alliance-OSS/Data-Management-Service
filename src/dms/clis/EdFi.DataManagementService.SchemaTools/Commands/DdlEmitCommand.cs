@@ -109,101 +109,97 @@ public static class DdlEmitCommand
             return LoadResultErrorHandler.Handle(logger, loadResult);
         }
 
-        return CommandErrorHandler.Execute(
-            logger,
-            "DDL emission",
-            () =>
+        return CommandErrorHandler.Execute(logger, "DDL emission", () =>
+        {
+            // Create output directory (must be empty or new to avoid stale artifacts)
+            Directory.CreateDirectory(outputDir);
+
+            if (Directory.EnumerateFileSystemEntries(outputDir).Any())
             {
-                // Create output directory (must be empty or new to avoid stale artifacts)
-                Directory.CreateDirectory(outputDir);
-
-                if (Directory.EnumerateFileSystemEntries(outputDir).Any())
-                {
-                    logger.LogError(
-                        "Output directory is not empty: {OutputDir}",
-                        LoggingSanitizer.SanitizeInternalValueForLogging(outputDir)
-                    );
-                    Console.Error.WriteLine(
-                        $"Error: Output directory is not empty: {LoggingSanitizer.SanitizeForConsole(outputDir)}"
-                    );
-                    Console.Error.WriteLine(
-                        "Remove existing files or choose a different output directory to avoid stale artifacts."
-                    );
-                    return 1;
-                }
-
-                var emittedFiles = new List<string>();
-                var ddlManifestEntries = new List<DdlManifestEntry>();
-
-                // Build the dialect-independent EffectiveSchemaSet once
-                var effectiveSchemaSet = DdlCommandHelpers.BuildEffectiveSchemaSet(
-                    logger,
-                    schemaSetBuilder,
-                    success.NormalizedNodes
+                logger.LogError(
+                    "Output directory is not empty: {OutputDir}",
+                    LoggingSanitizer.SanitizeInternalValueForLogging(outputDir)
                 );
-                var effectiveSchemaInfo = effectiveSchemaSet.EffectiveSchema;
-
-                // Build DDL and write per-dialect outputs
-                foreach (var dialect in dialects)
-                {
-                    var result = DdlCommandHelpers.BuildDdlFromSchemaSet(logger, effectiveSchemaSet, dialect);
-                    ddlManifestEntries.Add(new DdlManifestEntry(dialect, result.CombinedSql));
-
-                    // Write SQL file (always dialect-prefixed, matching {dialect}.sql convention)
-                    var dialectLabel = DdlManifestEmitter.DialectLabel(dialect);
-                    var sqlFileName = $"{dialectLabel}.sql";
-                    WriteFileWithUnixLineEndings(Path.Combine(outputDir, sqlFileName), result.CombinedSql);
-                    emittedFiles.Add(sqlFileName);
-
-                    // Emit relational model manifest (always dialect-suffixed because the
-                    // derived model is dialect-dependent via ISqlDialectRules naming/type rules).
-                    // Pass all concrete resources as detailedResources to include the full
-                    // resource inventory with key-unification surface per the design spec.
-                    var allResources = new HashSet<QualifiedResourceName>(
-                        result.ModelSet.ConcreteResourcesInNameOrder.Select(r => r.ResourceKey.Resource)
-                    );
-                    var modelManifest = DerivedModelSetManifestEmitter.Emit(result.ModelSet, allResources);
-                    var manifestFileName = $"relational-model.{dialectLabel}.manifest.json";
-                    WriteFileWithUnixLineEndings(Path.Combine(outputDir, manifestFileName), modelManifest);
-                    emittedFiles.Add(manifestFileName);
-                }
-
-                // Emit DDL manifest (dialect-independent summary of emitted SQL per dialect).
-                // The manifest reflects only the dialect(s) selected via --dialect.
-                // Controlled by --ddl-manifest (default false).
-                if (emitDdlManifest)
-                {
-                    var ddlManifest = DdlManifestEmitter.Emit(effectiveSchemaInfo, ddlManifestEntries);
-                    WriteFileWithUnixLineEndings(Path.Combine(outputDir, "ddl.manifest.json"), ddlManifest);
-                    emittedFiles.Add("ddl.manifest.json");
-                }
-
-                // Emit effective schema manifest (dialect-independent, emitted once)
-                var schemaManifest = EffectiveSchemaManifestEmitter.Emit(
-                    effectiveSchemaInfo,
-                    includeResourceKeys: true
+                Console.Error.WriteLine(
+                    $"Error: Output directory is not empty: {LoggingSanitizer.SanitizeForConsole(outputDir)}"
                 );
-                WriteFileWithUnixLineEndings(
-                    Path.Combine(outputDir, "effective-schema.manifest.json"),
-                    schemaManifest
+                Console.Error.WriteLine(
+                    "Remove existing files or choose a different output directory to avoid stale artifacts."
                 );
-                emittedFiles.Add("effective-schema.manifest.json");
-
-                // Print summary
-                Console.WriteLine(
-                    $"DDL emission complete. Output directory: {LoggingSanitizer.SanitizeForConsole(outputDir)}"
-                );
-                Console.WriteLine($"Effective schema hash: {effectiveSchemaInfo.EffectiveSchemaHash}");
-                Console.WriteLine($"Resource key count: {effectiveSchemaInfo.ResourceKeyCount}");
-                Console.WriteLine("Files written:");
-                foreach (var file in emittedFiles)
-                {
-                    Console.WriteLine($"  {file}");
-                }
-
-                return 0;
+                return 1;
             }
-        );
+
+            var emittedFiles = new List<string>();
+            var ddlManifestEntries = new List<DdlManifestEntry>();
+
+            // Build the dialect-independent EffectiveSchemaSet once
+            var effectiveSchemaSet = DdlCommandHelpers.BuildEffectiveSchemaSet(
+                logger,
+                schemaSetBuilder,
+                success.NormalizedNodes
+            );
+            var effectiveSchemaInfo = effectiveSchemaSet.EffectiveSchema;
+
+            // Build DDL and write per-dialect outputs
+            foreach (var dialect in dialects)
+            {
+                var result = DdlCommandHelpers.BuildDdlFromSchemaSet(logger, effectiveSchemaSet, dialect);
+                ddlManifestEntries.Add(new DdlManifestEntry(dialect, result.CombinedSql));
+
+                // Write SQL file (always dialect-prefixed, matching {dialect}.sql convention)
+                var dialectLabel = DdlManifestEmitter.DialectLabel(dialect);
+                var sqlFileName = $"{dialectLabel}.sql";
+                WriteFileWithUnixLineEndings(Path.Combine(outputDir, sqlFileName), result.CombinedSql);
+                emittedFiles.Add(sqlFileName);
+
+                // Emit relational model manifest (always dialect-suffixed because the
+                // derived model is dialect-dependent via ISqlDialectRules naming/type rules).
+                // Pass all concrete resources as detailedResources to include the full
+                // resource inventory with key-unification surface per the design spec.
+                var allResources = new HashSet<QualifiedResourceName>(
+                    result.ModelSet.ConcreteResourcesInNameOrder.Select(r => r.ResourceKey.Resource)
+                );
+                var modelManifest = DerivedModelSetManifestEmitter.Emit(result.ModelSet, allResources);
+                var manifestFileName = $"relational-model.{dialectLabel}.manifest.json";
+                WriteFileWithUnixLineEndings(Path.Combine(outputDir, manifestFileName), modelManifest);
+                emittedFiles.Add(manifestFileName);
+            }
+
+            // Emit DDL manifest (dialect-independent summary of emitted SQL per dialect).
+            // The manifest reflects only the dialect(s) selected via --dialect.
+            // Controlled by --ddl-manifest (default false).
+            if (emitDdlManifest)
+            {
+                var ddlManifest = DdlManifestEmitter.Emit(effectiveSchemaInfo, ddlManifestEntries);
+                WriteFileWithUnixLineEndings(Path.Combine(outputDir, "ddl.manifest.json"), ddlManifest);
+                emittedFiles.Add("ddl.manifest.json");
+            }
+
+            // Emit effective schema manifest (dialect-independent, emitted once)
+            var schemaManifest = EffectiveSchemaManifestEmitter.Emit(
+                effectiveSchemaInfo,
+                includeResourceKeys: true
+            );
+            WriteFileWithUnixLineEndings(
+                Path.Combine(outputDir, "effective-schema.manifest.json"),
+                schemaManifest
+            );
+            emittedFiles.Add("effective-schema.manifest.json");
+
+            // Print summary
+            Console.WriteLine(
+                $"DDL emission complete. Output directory: {LoggingSanitizer.SanitizeForConsole(outputDir)}"
+            );
+            Console.WriteLine($"Effective schema hash: {effectiveSchemaInfo.EffectiveSchemaHash}");
+            Console.WriteLine($"Resource key count: {effectiveSchemaInfo.ResourceKeyCount}");
+            Console.WriteLine("Files written:");
+            foreach (var file in emittedFiles)
+            {
+                Console.WriteLine($"  {file}");
+            }
+
+            return 0;
+        });
     }
 
     private static List<SqlDialect> ParseDialect(string dialectName)

@@ -9273,8 +9273,7 @@ public class Given_Default_Relational_Write_Executor
         var mappingSet = CreateMappingSet(resourceModel, [resolvedRootWritePlan], dialect);
         var createDocumentUuid = CreateDocumentUuid;
         var updateDocumentUuid = UpdateDocumentUuid;
-        var resolvedTargetContext =
-            targetContext
+        var resolvedTargetContext = targetContext
             ?? (
                 operationKind == RelationalWriteOperationKind.Put
                     ? new RelationalWriteTargetContext.ExistingDocument(345L, updateDocumentUuid, 44L)
@@ -10391,8 +10390,8 @@ public class Given_Default_Relational_Write_Executor
     private sealed class ThrowingRelationalCommandExecutor(SqlDialect dialect, DbException exceptionToThrow)
         : IRelationalCommandExecutor
     {
-        private readonly DbException _exceptionToThrow =
-            exceptionToThrow ?? throw new ArgumentNullException(nameof(exceptionToThrow));
+        private readonly DbException _exceptionToThrow = exceptionToThrow
+            ?? throw new ArgumentNullException(nameof(exceptionToThrow));
 
         public SqlDialect Dialect { get; } = dialect;
 

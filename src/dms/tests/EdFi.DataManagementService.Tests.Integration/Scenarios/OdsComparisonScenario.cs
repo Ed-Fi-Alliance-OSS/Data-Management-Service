@@ -504,8 +504,7 @@ internal static class OdsComparisonScenario
                 return null;
             }
 
-            current =
-                next
+            current = next
                 ?? throw new AssertionException(
                     $"Pointer '{pointer}' reaches property '{segment}' with an explicit JSON null; "
                         + "a recorded null expects the property to be absent."

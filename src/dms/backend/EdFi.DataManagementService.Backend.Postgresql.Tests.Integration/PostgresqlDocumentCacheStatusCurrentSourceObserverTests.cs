@@ -570,20 +570,17 @@ public class Given_A_Postgresql_DocumentCacheStatusCurrentSourceObserver
     )
     {
         List<string> values = [];
-        VisitPlan(
-            plan,
-            node =>
+        VisitPlan(plan, node =>
+        {
+            if (node.TryGetProperty(propertyName, out JsonElement property))
             {
-                if (node.TryGetProperty(propertyName, out JsonElement property))
+                string? value = property.GetString();
+                if (!string.IsNullOrEmpty(value))
                 {
-                    string? value = property.GetString();
-                    if (!string.IsNullOrEmpty(value))
-                    {
-                        values.Add(value);
-                    }
+                    values.Add(value);
                 }
             }
-        );
+        });
 
         return values;
     }

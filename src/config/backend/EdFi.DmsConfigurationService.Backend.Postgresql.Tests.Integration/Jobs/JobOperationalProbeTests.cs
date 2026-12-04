@@ -1138,16 +1138,11 @@ public class Given_bounded_exhaust_sweeps_over_100000_jobs : JobOperationalProbe
         {
             try
             {
-                await ExhaustSweepAsync(
-                    connection,
-                    maxAttempts: 1,
-                    cancellation.Token,
-                    batch =>
-                    {
-                        _cancelledSweep.Add(batch);
-                        cancellation.Cancel();
-                    }
-                );
+                await ExhaustSweepAsync(connection, maxAttempts: 1, cancellation.Token, batch =>
+                {
+                    _cancelledSweep.Add(batch);
+                    cancellation.Cancel();
+                });
             }
             catch (OperationCanceledException)
             {
@@ -1414,9 +1409,8 @@ public class Given_three_sessions_running_1000_mixed_claim_renew_complete_operat
             {
                 if (++iteration % 10 == 0)
                 {
-                    int exhausted = await TimeAsync(
-                        "exhaust",
-                        async () => (await ExhaustSweepAsync(connection)).Sum(batch => batch.Rows)
+                    int exhausted = await TimeAsync("exhaust", async () =>
+                        (await ExhaustSweepAsync(connection)).Sum(batch => batch.Rows)
                     );
                     Interlocked.Add(ref _exhaustedRows, exhausted);
                 }
@@ -1438,9 +1432,8 @@ public class Given_three_sessions_running_1000_mixed_claim_renew_complete_operat
                     }
                 )
                 {
-                    ProbeWriteOutcome outcome = await TimeAsync(
-                        operation,
-                        () => OwnershipWriteAsync(connection, sql, claimed.Id, owner, claimed.FencingToken)
+                    ProbeWriteOutcome outcome = await TimeAsync(operation, () =>
+                        OwnershipWriteAsync(connection, sql, claimed.Id, owner, claimed.FencingToken)
                     );
                     Interlocked.Increment(ref _operations);
                     if (outcome == ProbeWriteOutcome.OwnershipLost)

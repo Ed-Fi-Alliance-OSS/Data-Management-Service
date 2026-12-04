@@ -624,8 +624,7 @@ public class ConfigurationServiceDataStoreProvider(
                 // above has already excluded, so normalizing to an empty string here changes no
                 // outcome: the blank check below treats null, empty, and whitespace alike as not
                 // configured, and this keeps the local non-nullable.
-                plainText =
-                    _connectionStringDecryptionService.DecryptFromBase64(derivative.ConnectionString)
+                plainText = _connectionStringDecryptionService.DecryptFromBase64(derivative.ConnectionString)
                     ?? string.Empty;
             }
             catch (LegacyConnectionStringRejectedException)

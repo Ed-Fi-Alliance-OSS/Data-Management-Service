@@ -45,23 +45,22 @@ public class ApiSchemaValidatorTests
     [Parallelizable]
     public class Given_A_ProjectSchema_With_Missing_Required_Properties : ApiSchemaValidatorTests
     {
-        private readonly JsonNode _apiSchemaRootNode =
-            JsonNode.Parse(
-                """
-                {
-                  "apiSchemaVersion": "1.0.0",
-                  "projectSchema": {
-                    "description": "The Ed-Fi Data Standard v5.0",
-                    "isExtensionProject": false,
-                    "projectName": "ed-fi",
-                    "projectEndpointName": "ed-fi",
-                    "projectVersion": "5.0.0",
-                    "resourceNameMapping": {},
-                    "resourceSchemas": {}
-                  }
-                }
-                """
-            ) ?? new JsonObject();
+        private readonly JsonNode _apiSchemaRootNode = JsonNode.Parse(
+            """
+            {
+              "apiSchemaVersion": "1.0.0",
+              "projectSchema": {
+                "description": "The Ed-Fi Data Standard v5.0",
+                "isExtensionProject": false,
+                "projectName": "ed-fi",
+                "projectEndpointName": "ed-fi",
+                "projectVersion": "5.0.0",
+                "resourceNameMapping": {},
+                "resourceSchemas": {}
+              }
+            }
+            """
+        ) ?? new JsonObject();
 
         [Test]
         public void It_has_validation_errors()
@@ -93,38 +92,37 @@ public class ApiSchemaValidatorTests
     [Parallelizable]
     public class Given_Invalid_Identity_Json_Path_On_AbstractResource : ApiSchemaValidatorTests
     {
-        private readonly JsonNode _apiSchemaRootNode =
-            JsonNode.Parse(
-                """
-                {
-                  "apiSchemaVersion": "1.0.0",
-                  "projectSchema": {
-                    "caseInsensitiveEndpointNameMapping": {},
-                    "abstractResources": {
-                      "educationOrg": {
-                        "identityJsonPaths": [
-                          "educationOrganizationId"
-                        ],
-                        "openApiFragment": {}
-                      }
-                    },
-                    "description": "The Ed-Fi Data Standard v5.0",
-                    "educationOrganizationHierarchy": {},
-                    "educationOrganizationTypes": [],
-                    "isExtensionProject": false,
-                    "openApiBaseDocuments": {
-                      "resources": { "components": { "schemas": {}, "parameters": { "limit": { "name": "limit", "in": "query", "schema": {} }, "pageToken": { "name": "pageToken", "in": "query", "schema": {} }, "pageSize": { "name": "pageSize", "in": "query", "schema": {} }, "numberOfPartitions": { "name": "number", "in": "query", "schema": {} } } }, "info": {}, "openapi": "3.0.0", "paths": {}, "servers": [], "tags": [] },
-                      "descriptors": { "components": { "schemas": {}, "parameters": { "limit": { "name": "limit", "in": "query", "schema": {} }, "pageToken": { "name": "pageToken", "in": "query", "schema": {} }, "pageSize": { "name": "pageSize", "in": "query", "schema": {} }, "numberOfPartitions": { "name": "number", "in": "query", "schema": {} } } }, "info": {}, "openapi": "3.0.0", "paths": {}, "servers": [], "tags": [] }
-                    },
-                    "projectName": "ed-fi",
-                    "projectEndpointName": "ed-fi",
-                    "projectVersion": "5.0.0",
-                    "resourceNameMapping": {},
-                    "resourceSchemas": {}
+        private readonly JsonNode _apiSchemaRootNode = JsonNode.Parse(
+            """
+            {
+              "apiSchemaVersion": "1.0.0",
+              "projectSchema": {
+                "caseInsensitiveEndpointNameMapping": {},
+                "abstractResources": {
+                  "educationOrg": {
+                    "identityJsonPaths": [
+                      "educationOrganizationId"
+                    ],
+                    "openApiFragment": {}
                   }
-                }
-                """
-            ) ?? new JsonObject();
+                },
+                "description": "The Ed-Fi Data Standard v5.0",
+                "educationOrganizationHierarchy": {},
+                "educationOrganizationTypes": [],
+                "isExtensionProject": false,
+                "openApiBaseDocuments": {
+                  "resources": { "components": { "schemas": {}, "parameters": { "limit": { "name": "limit", "in": "query", "schema": {} }, "pageToken": { "name": "pageToken", "in": "query", "schema": {} }, "pageSize": { "name": "pageSize", "in": "query", "schema": {} }, "numberOfPartitions": { "name": "number", "in": "query", "schema": {} } } }, "info": {}, "openapi": "3.0.0", "paths": {}, "servers": [], "tags": [] },
+                  "descriptors": { "components": { "schemas": {}, "parameters": { "limit": { "name": "limit", "in": "query", "schema": {} }, "pageToken": { "name": "pageToken", "in": "query", "schema": {} }, "pageSize": { "name": "pageSize", "in": "query", "schema": {} }, "numberOfPartitions": { "name": "number", "in": "query", "schema": {} } } }, "info": {}, "openapi": "3.0.0", "paths": {}, "servers": [], "tags": [] }
+                },
+                "projectName": "ed-fi",
+                "projectEndpointName": "ed-fi",
+                "projectVersion": "5.0.0",
+                "resourceNameMapping": {},
+                "resourceSchemas": {}
+              }
+            }
+            """
+        ) ?? new JsonObject();
 
         [Test]
         public void It_has_validation_errors()
@@ -147,32 +145,31 @@ public class ApiSchemaValidatorTests
     [Parallelizable]
     public class Given_A_ProjectSchema_With_ChangeQueries_OpenApi_Base_Document : ApiSchemaValidatorTests
     {
-        private readonly JsonNode _apiSchemaRootNode =
-            JsonNode.Parse(
-                """
-                {
-                  "apiSchemaVersion": "1.0.0",
-                  "projectSchema": {
-                    "caseInsensitiveEndpointNameMapping": {},
-                    "abstractResources": {},
-                    "description": "The Ed-Fi Data Standard v5.0",
-                    "educationOrganizationHierarchy": {},
-                    "educationOrganizationTypes": [],
-                    "isExtensionProject": false,
-                    "openApiBaseDocuments": {
-                      "resources": { "components": { "schemas": {}, "parameters": { "limit": { "name": "limit", "in": "query", "schema": {} }, "pageToken": { "name": "pageToken", "in": "query", "schema": {} }, "pageSize": { "name": "pageSize", "in": "query", "schema": {} }, "numberOfPartitions": { "name": "number", "in": "query", "schema": {} } } }, "info": {}, "openapi": "3.0.0", "paths": {}, "servers": [], "tags": [] },
-                      "descriptors": { "components": { "schemas": {}, "parameters": { "limit": { "name": "limit", "in": "query", "schema": {} }, "pageToken": { "name": "pageToken", "in": "query", "schema": {} }, "pageSize": { "name": "pageSize", "in": "query", "schema": {} }, "numberOfPartitions": { "name": "number", "in": "query", "schema": {} } } }, "info": {}, "openapi": "3.0.0", "paths": {}, "servers": [], "tags": [] },
-                      "changeQueries": { "components": {}, "info": {}, "openapi": "3.0.0", "paths": {}, "servers": [], "tags": [] }
-                    },
-                    "projectName": "ed-fi",
-                    "projectEndpointName": "ed-fi",
-                    "projectVersion": "5.0.0",
-                    "resourceNameMapping": {},
-                    "resourceSchemas": {}
-                  }
-                }
-                """
-            ) ?? new JsonObject();
+        private readonly JsonNode _apiSchemaRootNode = JsonNode.Parse(
+            """
+            {
+              "apiSchemaVersion": "1.0.0",
+              "projectSchema": {
+                "caseInsensitiveEndpointNameMapping": {},
+                "abstractResources": {},
+                "description": "The Ed-Fi Data Standard v5.0",
+                "educationOrganizationHierarchy": {},
+                "educationOrganizationTypes": [],
+                "isExtensionProject": false,
+                "openApiBaseDocuments": {
+                  "resources": { "components": { "schemas": {}, "parameters": { "limit": { "name": "limit", "in": "query", "schema": {} }, "pageToken": { "name": "pageToken", "in": "query", "schema": {} }, "pageSize": { "name": "pageSize", "in": "query", "schema": {} }, "numberOfPartitions": { "name": "number", "in": "query", "schema": {} } } }, "info": {}, "openapi": "3.0.0", "paths": {}, "servers": [], "tags": [] },
+                  "descriptors": { "components": { "schemas": {}, "parameters": { "limit": { "name": "limit", "in": "query", "schema": {} }, "pageToken": { "name": "pageToken", "in": "query", "schema": {} }, "pageSize": { "name": "pageSize", "in": "query", "schema": {} }, "numberOfPartitions": { "name": "number", "in": "query", "schema": {} } } }, "info": {}, "openapi": "3.0.0", "paths": {}, "servers": [], "tags": [] },
+                  "changeQueries": { "components": {}, "info": {}, "openapi": "3.0.0", "paths": {}, "servers": [], "tags": [] }
+                },
+                "projectName": "ed-fi",
+                "projectEndpointName": "ed-fi",
+                "projectVersion": "5.0.0",
+                "resourceNameMapping": {},
+                "resourceSchemas": {}
+              }
+            }
+            """
+        ) ?? new JsonObject();
 
         [Test]
         public void It_has_no_validation_errors()
@@ -187,40 +184,39 @@ public class ApiSchemaValidatorTests
     [Parallelizable]
     public class Given_A_ResourceSchema_With_Missing_Required_Properties : ApiSchemaValidatorTests
     {
-        private readonly JsonNode _apiSchemaRootNode =
-            JsonNode.Parse(
-                """
-                {
-                  "apiSchemaVersion": "1.0.0",
-                  "projectSchema": {
-                    "caseInsensitiveEndpointNameMapping": {},
-                    "abstractResources": {},
-                    "description": "The Ed-Fi Data Standard v5.0",
-                    "educationOrganizationHierarchy": {},
-                    "educationOrganizationTypes": [],
-                    "isExtensionProject": false,
-                    "openApiBaseDocuments": {
-                      "resources": { "components": { "schemas": {}, "parameters": { "limit": { "name": "limit", "in": "query", "schema": {} }, "pageToken": { "name": "pageToken", "in": "query", "schema": {} }, "pageSize": { "name": "pageSize", "in": "query", "schema": {} }, "numberOfPartitions": { "name": "number", "in": "query", "schema": {} } } }, "info": {}, "openapi": "3.0.0", "paths": {}, "servers": [], "tags": [] },
-                      "descriptors": { "components": { "schemas": {}, "parameters": { "limit": { "name": "limit", "in": "query", "schema": {} }, "pageToken": { "name": "pageToken", "in": "query", "schema": {} }, "pageSize": { "name": "pageSize", "in": "query", "schema": {} }, "numberOfPartitions": { "name": "number", "in": "query", "schema": {} } } }, "info": {}, "openapi": "3.0.0", "paths": {}, "servers": [], "tags": [] }
-                    },
-                    "projectName": "ed-fi",
-                    "projectEndpointName": "ed-fi",
-                    "projectVersion": "5.0.0",
-                    "resourceNameMapping": {},
-                    "resourceSchemas": {
-                      "Students": {
-                        "allowIdentityUpdates": false,
-                        "documentPathsMapping": {},
-                        "identityJsonPaths": [],
-                        "isDescriptor": false,
-                        "jsonSchemaForInsert": {},
-                        "resourceName": "Student"
-                      }
-                    }
+        private readonly JsonNode _apiSchemaRootNode = JsonNode.Parse(
+            """
+            {
+              "apiSchemaVersion": "1.0.0",
+              "projectSchema": {
+                "caseInsensitiveEndpointNameMapping": {},
+                "abstractResources": {},
+                "description": "The Ed-Fi Data Standard v5.0",
+                "educationOrganizationHierarchy": {},
+                "educationOrganizationTypes": [],
+                "isExtensionProject": false,
+                "openApiBaseDocuments": {
+                  "resources": { "components": { "schemas": {}, "parameters": { "limit": { "name": "limit", "in": "query", "schema": {} }, "pageToken": { "name": "pageToken", "in": "query", "schema": {} }, "pageSize": { "name": "pageSize", "in": "query", "schema": {} }, "numberOfPartitions": { "name": "number", "in": "query", "schema": {} } } }, "info": {}, "openapi": "3.0.0", "paths": {}, "servers": [], "tags": [] },
+                  "descriptors": { "components": { "schemas": {}, "parameters": { "limit": { "name": "limit", "in": "query", "schema": {} }, "pageToken": { "name": "pageToken", "in": "query", "schema": {} }, "pageSize": { "name": "pageSize", "in": "query", "schema": {} }, "numberOfPartitions": { "name": "number", "in": "query", "schema": {} } } }, "info": {}, "openapi": "3.0.0", "paths": {}, "servers": [], "tags": [] }
+                },
+                "projectName": "ed-fi",
+                "projectEndpointName": "ed-fi",
+                "projectVersion": "5.0.0",
+                "resourceNameMapping": {},
+                "resourceSchemas": {
+                  "Students": {
+                    "allowIdentityUpdates": false,
+                    "documentPathsMapping": {},
+                    "identityJsonPaths": [],
+                    "isDescriptor": false,
+                    "jsonSchemaForInsert": {},
+                    "resourceName": "Student"
                   }
                 }
-                """
-            ) ?? new JsonObject();
+              }
+            }
+            """
+        ) ?? new JsonObject();
 
         [Test]
         public void It_has_validation_errors()
@@ -243,45 +239,44 @@ public class ApiSchemaValidatorTests
     [Parallelizable]
     public class Given_A_ResourceSchema_With_Invalid_DocumentPathsMapping : ApiSchemaValidatorTests
     {
-        private readonly JsonNode _apiSchemaRootNode =
-            JsonNode.Parse(
-                """
-                {
-                  "apiSchemaVersion": "1.0.0",
-                  "projectSchema": {
-                    "caseInsensitiveEndpointNameMapping": {},
-                    "abstractResources": {},
-                    "description": "The Ed-Fi Data Standard v5.0",
-                    "educationOrganizationHierarchy": {},
-                    "educationOrganizationTypes": [],
-                    "isExtensionProject": false,
-                    "openApiBaseDocuments": {
-                      "resources": { "components": { "schemas": {}, "parameters": { "limit": { "name": "limit", "in": "query", "schema": {} }, "pageToken": { "name": "pageToken", "in": "query", "schema": {} }, "pageSize": { "name": "pageSize", "in": "query", "schema": {} }, "numberOfPartitions": { "name": "number", "in": "query", "schema": {} } } }, "info": {}, "openapi": "3.0.0", "paths": {}, "servers": [], "tags": [] },
-                      "descriptors": { "components": { "schemas": {}, "parameters": { "limit": { "name": "limit", "in": "query", "schema": {} }, "pageToken": { "name": "pageToken", "in": "query", "schema": {} }, "pageSize": { "name": "pageSize", "in": "query", "schema": {} }, "numberOfPartitions": { "name": "number", "in": "query", "schema": {} } } }, "info": {}, "openapi": "3.0.0", "paths": {}, "servers": [], "tags": [] }
+        private readonly JsonNode _apiSchemaRootNode = JsonNode.Parse(
+            """
+            {
+              "apiSchemaVersion": "1.0.0",
+              "projectSchema": {
+                "caseInsensitiveEndpointNameMapping": {},
+                "abstractResources": {},
+                "description": "The Ed-Fi Data Standard v5.0",
+                "educationOrganizationHierarchy": {},
+                "educationOrganizationTypes": [],
+                "isExtensionProject": false,
+                "openApiBaseDocuments": {
+                  "resources": { "components": { "schemas": {}, "parameters": { "limit": { "name": "limit", "in": "query", "schema": {} }, "pageToken": { "name": "pageToken", "in": "query", "schema": {} }, "pageSize": { "name": "pageSize", "in": "query", "schema": {} }, "numberOfPartitions": { "name": "number", "in": "query", "schema": {} } } }, "info": {}, "openapi": "3.0.0", "paths": {}, "servers": [], "tags": [] },
+                  "descriptors": { "components": { "schemas": {}, "parameters": { "limit": { "name": "limit", "in": "query", "schema": {} }, "pageToken": { "name": "pageToken", "in": "query", "schema": {} }, "pageSize": { "name": "pageSize", "in": "query", "schema": {} }, "numberOfPartitions": { "name": "number", "in": "query", "schema": {} } } }, "info": {}, "openapi": "3.0.0", "paths": {}, "servers": [], "tags": [] }
+                },
+                "projectName": "ed-fi",
+                "projectEndpointName": "ed-fi",
+                "projectVersion": "5.0.0",
+                "resourceNameMapping": {},
+                "resourceSchemas": {
+                  "Students": {
+                    "allowIdentityUpdates": false,
+                    "documentPathsMapping": {
+                      "begindate": {}
                     },
-                    "projectName": "ed-fi",
-                    "projectEndpointName": "ed-fi",
-                    "projectVersion": "5.0.0",
-                    "resourceNameMapping": {},
-                    "resourceSchemas": {
-                      "Students": {
-                        "allowIdentityUpdates": false,
-                        "documentPathsMapping": {
-                          "begindate": {}
-                        },
-                        "identityJsonPaths": [],
-                        "isSchoolYearEnumeration": false,
-                        "isSubclass": false,
-                        "equalityConstraints": [],
-                        "isDescriptor": false,
-                        "jsonSchemaForInsert": {},
-                        "resourceName": "Student"
-                      }
-                    }
+                    "identityJsonPaths": [],
+                    "isSchoolYearEnumeration": false,
+                    "isSubclass": false,
+                    "equalityConstraints": [],
+                    "isDescriptor": false,
+                    "jsonSchemaForInsert": {},
+                    "resourceName": "Student"
                   }
                 }
-                """
-            ) ?? new JsonObject();
+              }
+            }
+            """
+        ) ?? new JsonObject();
 
         [Test]
         public void It_has_validation_errors()
@@ -304,44 +299,43 @@ public class ApiSchemaValidatorTests
     [Parallelizable]
     public class Given_A_ResourceSchema_With_Missing_New_Properties : ApiSchemaValidatorTests
     {
-        private readonly JsonNode _apiSchemaRootNode =
-            JsonNode.Parse(
-                """
-                {
-                  "apiSchemaVersion": "1.0.0",
-                  "projectSchema": {
-                    "caseInsensitiveEndpointNameMapping": {},
-                    "abstractResources": {},
-                    "description": "The Ed-Fi Data Standard v5.0",
-                    "educationOrganizationHierarchy": {},
-                    "educationOrganizationTypes": [],
-                    "isExtensionProject": false,
-                    "openApiBaseDocuments": {
-                      "resources": { "components": { "schemas": {}, "parameters": { "limit": { "name": "limit", "in": "query", "schema": {} }, "pageToken": { "name": "pageToken", "in": "query", "schema": {} }, "pageSize": { "name": "pageSize", "in": "query", "schema": {} }, "numberOfPartitions": { "name": "number", "in": "query", "schema": {} } } }, "info": {}, "openapi": "3.0.0", "paths": {}, "servers": [], "tags": [] },
-                      "descriptors": { "components": { "schemas": {}, "parameters": { "limit": { "name": "limit", "in": "query", "schema": {} }, "pageToken": { "name": "pageToken", "in": "query", "schema": {} }, "pageSize": { "name": "pageSize", "in": "query", "schema": {} }, "numberOfPartitions": { "name": "number", "in": "query", "schema": {} } } }, "info": {}, "openapi": "3.0.0", "paths": {}, "servers": [], "tags": [] }
-                    },
-                    "projectName": "ed-fi",
-                    "projectEndpointName": "ed-fi",
-                    "projectVersion": "5.0.0",
-                    "resourceNameMapping": {},
-                    "resourceSchemas": {
-                      "Students": {
-                        "allowIdentityUpdates": false,
-                        "documentPathsMapping": {},
-                        "identityJsonPaths": [],
-                        "isDescriptor": false,
-                        "isSchoolYearEnumeration": false,
-                        "isSubclass": false,
-                        "equalityConstraints": [],
-                        "jsonSchemaForInsert": {},
-                        "resourceName": "Student",
-                        "invalidProperty": "should not be allowed"
-                      }
-                    }
+        private readonly JsonNode _apiSchemaRootNode = JsonNode.Parse(
+            """
+            {
+              "apiSchemaVersion": "1.0.0",
+              "projectSchema": {
+                "caseInsensitiveEndpointNameMapping": {},
+                "abstractResources": {},
+                "description": "The Ed-Fi Data Standard v5.0",
+                "educationOrganizationHierarchy": {},
+                "educationOrganizationTypes": [],
+                "isExtensionProject": false,
+                "openApiBaseDocuments": {
+                  "resources": { "components": { "schemas": {}, "parameters": { "limit": { "name": "limit", "in": "query", "schema": {} }, "pageToken": { "name": "pageToken", "in": "query", "schema": {} }, "pageSize": { "name": "pageSize", "in": "query", "schema": {} }, "numberOfPartitions": { "name": "number", "in": "query", "schema": {} } } }, "info": {}, "openapi": "3.0.0", "paths": {}, "servers": [], "tags": [] },
+                  "descriptors": { "components": { "schemas": {}, "parameters": { "limit": { "name": "limit", "in": "query", "schema": {} }, "pageToken": { "name": "pageToken", "in": "query", "schema": {} }, "pageSize": { "name": "pageSize", "in": "query", "schema": {} }, "numberOfPartitions": { "name": "number", "in": "query", "schema": {} } } }, "info": {}, "openapi": "3.0.0", "paths": {}, "servers": [], "tags": [] }
+                },
+                "projectName": "ed-fi",
+                "projectEndpointName": "ed-fi",
+                "projectVersion": "5.0.0",
+                "resourceNameMapping": {},
+                "resourceSchemas": {
+                  "Students": {
+                    "allowIdentityUpdates": false,
+                    "documentPathsMapping": {},
+                    "identityJsonPaths": [],
+                    "isDescriptor": false,
+                    "isSchoolYearEnumeration": false,
+                    "isSubclass": false,
+                    "equalityConstraints": [],
+                    "jsonSchemaForInsert": {},
+                    "resourceName": "Student",
+                    "invalidProperty": "should not be allowed"
                   }
                 }
-                """
-            ) ?? new JsonObject();
+              }
+            }
+            """
+        ) ?? new JsonObject();
 
         [Test]
         public void It_has_validation_errors()
@@ -361,63 +355,62 @@ public class ApiSchemaValidatorTests
     [Parallelizable]
     public class Given_A_Valid_Api_Schema : ApiSchemaValidatorTests
     {
-        private readonly JsonNode _apiSchemaRootNode =
-            JsonNode.Parse(
-                """
-                {
-                  "apiSchemaVersion": "1.0.0",
-                  "projectSchema": {
-                    "caseInsensitiveEndpointNameMapping": {},
-                    "abstractResources": {},
-                    "description": "The Ed-Fi Data Standard v5.0",
-                    "educationOrganizationHierarchy": {},
-                    "educationOrganizationTypes": [],
-                    "isExtensionProject": false,
-                    "openApiBaseDocuments": {
-                      "resources": { "components": { "schemas": {}, "parameters": { "limit": { "name": "limit", "in": "query", "schema": {} }, "pageToken": { "name": "pageToken", "in": "query", "schema": {} }, "pageSize": { "name": "pageSize", "in": "query", "schema": {} }, "numberOfPartitions": { "name": "number", "in": "query", "schema": {} } } }, "info": {}, "openapi": "3.0.0", "paths": {}, "servers": [], "tags": [] },
-                      "descriptors": { "components": { "schemas": {}, "parameters": { "limit": { "name": "limit", "in": "query", "schema": {} }, "pageToken": { "name": "pageToken", "in": "query", "schema": {} }, "pageSize": { "name": "pageSize", "in": "query", "schema": {} }, "numberOfPartitions": { "name": "number", "in": "query", "schema": {} } } }, "info": {}, "openapi": "3.0.0", "paths": {}, "servers": [], "tags": [] }
-                    },
-                    "projectName": "ed-fi",
-                    "projectEndpointName": "ed-fi",
-                    "projectVersion": "5.0.0",
-                    "resourceNameMapping": {},
-                    "resourceSchemas": {
-                      "Students": {
-                        "allowIdentityUpdates": false,
-                        "arrayUniquenessConstraints": [],
-                        "authorizationPathways": [],
-                        "booleanJsonPaths": [],
-                        "dateJsonPaths": [],
-                        "dateTimeJsonPaths": [],
-                        "decimalPropertyValidationInfos": [],
-                        "documentPathsMapping": {
-                          "begindate": {
-                            "isReference": false
-                          }
-                        },
-                        "identityJsonPaths": [],
-                        "isSchoolYearEnumeration": false,
-                        "isSubclass": false,
-                        "isDescriptor": false,
-                        "isResourceExtension": false,
-                        "equalityConstraints": [],
-                        "jsonSchemaForInsert": {},
-                        "numericJsonPaths": [],
-                        "queryFieldMapping": {},
-                        "resourceName": "Student",
-                        "securableElements": {
-                          "Namespace": [],
-                          "EducationOrganization": [],
-                          "Student": [],
-                          "Contact": [],
-                          "Staff": []
-                        }
+        private readonly JsonNode _apiSchemaRootNode = JsonNode.Parse(
+            """
+            {
+              "apiSchemaVersion": "1.0.0",
+              "projectSchema": {
+                "caseInsensitiveEndpointNameMapping": {},
+                "abstractResources": {},
+                "description": "The Ed-Fi Data Standard v5.0",
+                "educationOrganizationHierarchy": {},
+                "educationOrganizationTypes": [],
+                "isExtensionProject": false,
+                "openApiBaseDocuments": {
+                  "resources": { "components": { "schemas": {}, "parameters": { "limit": { "name": "limit", "in": "query", "schema": {} }, "pageToken": { "name": "pageToken", "in": "query", "schema": {} }, "pageSize": { "name": "pageSize", "in": "query", "schema": {} }, "numberOfPartitions": { "name": "number", "in": "query", "schema": {} } } }, "info": {}, "openapi": "3.0.0", "paths": {}, "servers": [], "tags": [] },
+                  "descriptors": { "components": { "schemas": {}, "parameters": { "limit": { "name": "limit", "in": "query", "schema": {} }, "pageToken": { "name": "pageToken", "in": "query", "schema": {} }, "pageSize": { "name": "pageSize", "in": "query", "schema": {} }, "numberOfPartitions": { "name": "number", "in": "query", "schema": {} } } }, "info": {}, "openapi": "3.0.0", "paths": {}, "servers": [], "tags": [] }
+                },
+                "projectName": "ed-fi",
+                "projectEndpointName": "ed-fi",
+                "projectVersion": "5.0.0",
+                "resourceNameMapping": {},
+                "resourceSchemas": {
+                  "Students": {
+                    "allowIdentityUpdates": false,
+                    "arrayUniquenessConstraints": [],
+                    "authorizationPathways": [],
+                    "booleanJsonPaths": [],
+                    "dateJsonPaths": [],
+                    "dateTimeJsonPaths": [],
+                    "decimalPropertyValidationInfos": [],
+                    "documentPathsMapping": {
+                      "begindate": {
+                        "isReference": false
                       }
+                    },
+                    "identityJsonPaths": [],
+                    "isSchoolYearEnumeration": false,
+                    "isSubclass": false,
+                    "isDescriptor": false,
+                    "isResourceExtension": false,
+                    "equalityConstraints": [],
+                    "jsonSchemaForInsert": {},
+                    "numericJsonPaths": [],
+                    "queryFieldMapping": {},
+                    "resourceName": "Student",
+                    "securableElements": {
+                      "Namespace": [],
+                      "EducationOrganization": [],
+                      "Student": [],
+                      "Contact": [],
+                      "Staff": []
                     }
                   }
                 }
-                """
-            ) ?? new JsonObject();
+              }
+            }
+            """
+        ) ?? new JsonObject();
 
         [Test]
         public void It_has_no_validation_errors()
@@ -430,31 +423,30 @@ public class ApiSchemaValidatorTests
     [Parallelizable]
     public class Given_A_Valid_Extension_Project_Schema : ApiSchemaValidatorTests
     {
-        private readonly JsonNode _apiSchemaRootNode =
-            JsonNode.Parse(
-                """
-                {
-                  "apiSchemaVersion": "1.0.0",
-                  "projectSchema": {
-                    "caseInsensitiveEndpointNameMapping": {},
-                    "abstractResources": {},
-                    "description": "Sample Extension",
-                    "educationOrganizationHierarchy": {},
-                    "educationOrganizationTypes": [],
-                    "isExtensionProject": true,
-                    "openApiBaseDocuments": {
-                      "resources": { "components": {}, "info": {}, "openapi": "3.0.0", "paths": {}, "servers": [], "tags": [] },
-                      "descriptors": { "components": {}, "info": {}, "openapi": "3.0.0", "paths": {}, "servers": [], "tags": [] }
-                    },
-                    "projectName": "sample-extension",
-                    "projectEndpointName": "sample-extension",
-                    "projectVersion": "1.0.0",
-                    "resourceNameMapping": {},
-                    "resourceSchemas": {}
-                  }
-                }
-                """
-            ) ?? new JsonObject();
+        private readonly JsonNode _apiSchemaRootNode = JsonNode.Parse(
+            """
+            {
+              "apiSchemaVersion": "1.0.0",
+              "projectSchema": {
+                "caseInsensitiveEndpointNameMapping": {},
+                "abstractResources": {},
+                "description": "Sample Extension",
+                "educationOrganizationHierarchy": {},
+                "educationOrganizationTypes": [],
+                "isExtensionProject": true,
+                "openApiBaseDocuments": {
+                  "resources": { "components": {}, "info": {}, "openapi": "3.0.0", "paths": {}, "servers": [], "tags": [] },
+                  "descriptors": { "components": {}, "info": {}, "openapi": "3.0.0", "paths": {}, "servers": [], "tags": [] }
+                },
+                "projectName": "sample-extension",
+                "projectEndpointName": "sample-extension",
+                "projectVersion": "1.0.0",
+                "resourceNameMapping": {},
+                "resourceSchemas": {}
+              }
+            }
+            """
+        ) ?? new JsonObject();
 
         [Test]
         public void It_has_no_validation_errors()
@@ -471,27 +463,26 @@ public class ApiSchemaValidatorTests
     [Parallelizable]
     public class Given_An_Extension_Project_Schema_Without_Base_Documents : ApiSchemaValidatorTests
     {
-        private readonly JsonNode _apiSchemaRootNode =
-            JsonNode.Parse(
-                """
-                {
-                  "apiSchemaVersion": "1.0.0",
-                  "projectSchema": {
-                    "caseInsensitiveEndpointNameMapping": {},
-                    "abstractResources": {},
-                    "description": "Sample Extension",
-                    "educationOrganizationHierarchy": {},
-                    "educationOrganizationTypes": [],
-                    "isExtensionProject": true,
-                    "projectName": "sample-extension",
-                    "projectEndpointName": "sample-extension",
-                    "projectVersion": "1.0.0",
-                    "resourceNameMapping": {},
-                    "resourceSchemas": {}
-                  }
-                }
-                """
-            ) ?? new JsonObject();
+        private readonly JsonNode _apiSchemaRootNode = JsonNode.Parse(
+            """
+            {
+              "apiSchemaVersion": "1.0.0",
+              "projectSchema": {
+                "caseInsensitiveEndpointNameMapping": {},
+                "abstractResources": {},
+                "description": "Sample Extension",
+                "educationOrganizationHierarchy": {},
+                "educationOrganizationTypes": [],
+                "isExtensionProject": true,
+                "projectName": "sample-extension",
+                "projectEndpointName": "sample-extension",
+                "projectVersion": "1.0.0",
+                "resourceNameMapping": {},
+                "resourceSchemas": {}
+              }
+            }
+            """
+        ) ?? new JsonObject();
 
         [Test]
         public void It_has_no_validation_errors()
@@ -1170,31 +1161,30 @@ public class ApiSchemaValidatorTests
     [Parallelizable]
     public class Given_An_Extension_Project_Whose_Base_Documents_Omit_Components : ApiSchemaValidatorTests
     {
-        private readonly JsonNode _apiSchemaRootNode =
-            JsonNode.Parse(
-                """
-                {
-                  "apiSchemaVersion": "1.0.0",
-                  "projectSchema": {
-                    "caseInsensitiveEndpointNameMapping": {},
-                    "abstractResources": {},
-                    "description": "Sample Extension",
-                    "educationOrganizationHierarchy": {},
-                    "educationOrganizationTypes": [],
-                    "isExtensionProject": true,
-                    "openApiBaseDocuments": {
-                      "resources": { "openapi": "3.0.0", "paths": {} },
-                      "descriptors": { "openapi": "3.0.0", "paths": {} }
-                    },
-                    "projectName": "sample-extension",
-                    "projectEndpointName": "sample-extension",
-                    "projectVersion": "1.0.0",
-                    "resourceNameMapping": {},
-                    "resourceSchemas": {}
-                  }
-                }
-                """
-            ) ?? new JsonObject();
+        private readonly JsonNode _apiSchemaRootNode = JsonNode.Parse(
+            """
+            {
+              "apiSchemaVersion": "1.0.0",
+              "projectSchema": {
+                "caseInsensitiveEndpointNameMapping": {},
+                "abstractResources": {},
+                "description": "Sample Extension",
+                "educationOrganizationHierarchy": {},
+                "educationOrganizationTypes": [],
+                "isExtensionProject": true,
+                "openApiBaseDocuments": {
+                  "resources": { "openapi": "3.0.0", "paths": {} },
+                  "descriptors": { "openapi": "3.0.0", "paths": {} }
+                },
+                "projectName": "sample-extension",
+                "projectEndpointName": "sample-extension",
+                "projectVersion": "1.0.0",
+                "resourceNameMapping": {},
+                "resourceSchemas": {}
+              }
+            }
+            """
+        ) ?? new JsonObject();
 
         [Test]
         public void It_has_no_validation_errors()
@@ -1211,38 +1201,37 @@ public class ApiSchemaValidatorTests
     [Parallelizable]
     public class Given_An_Extension_Project_With_An_Invalid_Identity_Json_Path : ApiSchemaValidatorTests
     {
-        private readonly JsonNode _apiSchemaRootNode =
-            JsonNode.Parse(
-                """
-                {
-                  "apiSchemaVersion": "1.0.0",
-                  "projectSchema": {
-                    "caseInsensitiveEndpointNameMapping": {},
-                    "abstractResources": {
-                      "educationOrg": {
-                        "identityJsonPaths": [
-                          "educationOrganizationId"
-                        ],
-                        "openApiFragment": {}
-                      }
-                    },
-                    "description": "Sample Extension",
-                    "educationOrganizationHierarchy": {},
-                    "educationOrganizationTypes": [],
-                    "isExtensionProject": true,
-                    "openApiBaseDocuments": {
-                      "resources": { "openapi": "3.0.0", "paths": {} },
-                      "descriptors": { "openapi": "3.0.0", "paths": {} }
-                    },
-                    "projectName": "sample-extension",
-                    "projectEndpointName": "sample-extension",
-                    "projectVersion": "1.0.0",
-                    "resourceNameMapping": {},
-                    "resourceSchemas": {}
+        private readonly JsonNode _apiSchemaRootNode = JsonNode.Parse(
+            """
+            {
+              "apiSchemaVersion": "1.0.0",
+              "projectSchema": {
+                "caseInsensitiveEndpointNameMapping": {},
+                "abstractResources": {
+                  "educationOrg": {
+                    "identityJsonPaths": [
+                      "educationOrganizationId"
+                    ],
+                    "openApiFragment": {}
                   }
-                }
-                """
-            ) ?? new JsonObject();
+                },
+                "description": "Sample Extension",
+                "educationOrganizationHierarchy": {},
+                "educationOrganizationTypes": [],
+                "isExtensionProject": true,
+                "openApiBaseDocuments": {
+                  "resources": { "openapi": "3.0.0", "paths": {} },
+                  "descriptors": { "openapi": "3.0.0", "paths": {} }
+                },
+                "projectName": "sample-extension",
+                "projectEndpointName": "sample-extension",
+                "projectVersion": "1.0.0",
+                "resourceNameMapping": {},
+                "resourceSchemas": {}
+              }
+            }
+            """
+        ) ?? new JsonObject();
 
         [Test]
         public void It_has_validation_errors()

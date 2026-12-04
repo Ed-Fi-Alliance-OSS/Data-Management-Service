@@ -30,8 +30,7 @@ public partial class Given_Cdc_packaged_command
     [OneTimeSetUp]
     public void Setup()
     {
-        _directory =
-            Environment.GetEnvironmentVariable("DMS_CDC_PACKAGED_DIRECTORY")
+        _directory = Environment.GetEnvironmentVariable("DMS_CDC_PACKAGED_DIRECTORY")
             ?? TestContext.CurrentContext.TestDirectory;
         _temporary = Path.Combine(Path.GetTempPath(), "cdc-packaged-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(_temporary);
@@ -152,9 +151,7 @@ public partial class Given_Cdc_packaged_command
         try
         {
             // Deliberately hold child initialization. Only the later lock diagnostic authorizes SIGTERM.
-            (await launchReady.Task.WaitAsync(timeout.Token))
-                .Should()
-                .BeTrue();
+            (await launchReady.Task.WaitAsync(timeout.Token)).Should().BeTrue();
             contended.Task.IsCompleted.Should().BeFalse();
             await process.StandardInput.WriteLineAsync("continue");
             process.StandardInput.Close();

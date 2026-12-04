@@ -33,8 +33,8 @@ public sealed class MaterializedDocumentFixtureSeeder(
     MaterializedDocumentFixtureSeederOptions? options = null
 )
 {
-    private readonly MaterializedDocumentFixtureSeederOptions _options =
-        options ?? new MaterializedDocumentFixtureSeederOptions();
+    private readonly MaterializedDocumentFixtureSeederOptions _options = options
+        ?? new MaterializedDocumentFixtureSeederOptions();
     private readonly FixtureSqlDialect _dialect = dialect switch
     {
         MaterializedDocumentFixtureSqlDialect.Postgresql => new PostgresqlFixtureSqlDialect(),
@@ -243,9 +243,8 @@ public sealed class MaterializedDocumentFixtureSeeder(
             }
 
             if (
-                Array.Exists(
-                    fixture.SourceSetup.ConcreteRootRows,
-                    row => row.Schema == group.Key.Schema && row.Table == group.Key.Table
+                Array.Exists(fixture.SourceSetup.ConcreteRootRows, row =>
+                    row.Schema == group.Key.Schema && row.Table == group.Key.Table
                 )
             )
             {
@@ -793,12 +792,11 @@ public sealed class MaterializedDocumentFixtureSeeder(
         public override string CreateSchemaIfMissing(string schema) =>
             $"CREATE SCHEMA IF NOT EXISTS {Quote(schema)}";
 
-        public override string CreateTableIfMissing(string schema, string table, string tableBody) =>
-            $"""
-                CREATE TABLE IF NOT EXISTS {QualifiedTable(schema, table)} (
-                    {tableBody}
-                )
-                """;
+        public override string CreateTableIfMissing(string schema, string table, string tableBody) => $"""
+            CREATE TABLE IF NOT EXISTS {QualifiedTable(schema, table)} (
+                {tableBody}
+            )
+            """;
 
         public override string ParameterName(int ordinal) =>
             $"@p{ordinal.ToString(CultureInfo.InvariantCulture)}";

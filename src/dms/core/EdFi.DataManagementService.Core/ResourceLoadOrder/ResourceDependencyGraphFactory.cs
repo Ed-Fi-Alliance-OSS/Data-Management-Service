@@ -141,8 +141,7 @@ internal class ResourceDependencyGraphFactory(
         {
             // Change the source vertex to be the Core resource
             var coreResource = new FullResourceName(coreProjectName, source.ResourceName);
-            source =
-                vertexByFullResourceName.GetValueOrDefault(coreResource)
+            source = vertexByFullResourceName.GetValueOrDefault(coreResource)
                 ?? throw new InvalidOperationException(
                     $"A vertex representing the resource '{coreResource}' wasn't found in the resource dependency graph."
                 );

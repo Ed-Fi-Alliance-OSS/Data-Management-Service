@@ -95,9 +95,9 @@ public static class DerivativeRealizationRecorderServiceCollectionExtensions
         DerivativeRealizationRecorder recorder
     )
     {
-        ServiceDescriptor descriptor =
-            services.LastOrDefault(service => service.ServiceType == typeof(IMssqlConnectionAcquisition))
-            ?? throw new InvalidOperationException("No SQL Server acquisition boundary to record.");
+        ServiceDescriptor descriptor = services.LastOrDefault(service =>
+            service.ServiceType == typeof(IMssqlConnectionAcquisition)
+        ) ?? throw new InvalidOperationException("No SQL Server acquisition boundary to record.");
 
         services.AddSingleton(recorder);
         services.Remove(descriptor);

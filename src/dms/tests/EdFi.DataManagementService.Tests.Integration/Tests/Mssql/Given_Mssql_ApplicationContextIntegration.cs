@@ -43,12 +43,10 @@ public sealed class Given_Mssql_ApplicationContextIntegration : MssqlApiIntegrat
     protected override bool BypassAuthorization => false;
 
     protected override IClaimSetProvider CreateClaimSetProvider(FixtureContext fixture) =>
-        new ConfigurableClaimSetProvider(
-            fixture,
-            static (_, action) =>
-                action is "Read" or "Update" or "Delete"
-                    ? [AuthorizationStrategyNameConstants.OwnershipBased]
-                    : [AuthorizationStrategyNameConstants.NoFurtherAuthorizationRequired]
+        new ConfigurableClaimSetProvider(fixture, static (_, action) =>
+            action is "Read" or "Update" or "Delete"
+                ? [AuthorizationStrategyNameConstants.OwnershipBased]
+                : [AuthorizationStrategyNameConstants.NoFurtherAuthorizationRequired]
         );
 
     protected override IConfigurationServiceApplicationProvider? ApplicationContextConfigurationProviderOverride =>

@@ -205,8 +205,7 @@ internal sealed class DescriptorQueryPageKeysetPlanner(SqlDialect dialect)
 
         for (var index = 0; index < queryElementsInOrder.Count; index++)
         {
-            var queryElement =
-                queryElementsInOrder[index]
+            var queryElement = queryElementsInOrder[index]
                 ?? throw new ArgumentException(
                     "Query elements must not contain null entries.",
                     nameof(queryElementsInOrder)
@@ -250,8 +249,7 @@ internal sealed class DescriptorQueryPageKeysetPlanner(SqlDialect dialect)
         string parameterName
     )
     {
-        var descriptorColumn =
-            supportedField.DescriptorColumn
+        var descriptorColumn = supportedField.DescriptorColumn
             ?? throw new InvalidOperationException(
                 $"Descriptor query page planning requires descriptor column metadata for query field "
                     + $"'{supportedField.QueryFieldName}' with value kind '{supportedField.ValueKind}'."

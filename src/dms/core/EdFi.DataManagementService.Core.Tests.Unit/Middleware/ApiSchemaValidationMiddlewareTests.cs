@@ -101,14 +101,11 @@ public class ApiSchemaValidationMiddlewareTests
             A.CallTo(() => _mockProvider.IsSchemaValid).Returns(true);
 
             // Act
-            await _middleware.Execute(
-                requestInfo,
-                () =>
-                {
-                    nextWasCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await _middleware.Execute(requestInfo, () =>
+            {
+                nextWasCalled = true;
+                return Task.CompletedTask;
+            });
 
             // Assert
             nextWasCalled.Should().BeTrue();
@@ -125,14 +122,11 @@ public class ApiSchemaValidationMiddlewareTests
             A.CallTo(() => _mockProvider.IsSchemaValid).Returns(false);
 
             // Act
-            await _middleware.Execute(
-                requestInfo,
-                () =>
-                {
-                    nextWasCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await _middleware.Execute(requestInfo, () =>
+            {
+                nextWasCalled = true;
+                return Task.CompletedTask;
+            });
 
             // Assert
             nextWasCalled.Should().BeFalse();

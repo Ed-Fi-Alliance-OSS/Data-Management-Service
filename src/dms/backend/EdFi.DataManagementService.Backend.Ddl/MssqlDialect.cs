@@ -65,18 +65,17 @@ public sealed class MssqlDialect : SqlDialectBase
     /// At supported database compatibility levels (90 and above), <c>ANSI_WARNINGS ON</c> makes
     /// <c>ARITHABORT</c> effectively ON, including on ordinary SqlClient runtime connections.
     /// </remarks>
-    public override string RenderScriptPrologue() =>
-        """
-            SET ANSI_NULLS ON;
-            SET QUOTED_IDENTIFIER ON;
-            SET ANSI_PADDING ON;
-            SET ANSI_WARNINGS ON;
-            SET CONCAT_NULL_YIELDS_NULL ON;
-            SET NUMERIC_ROUNDABORT OFF;
-            GO
+    public override string RenderScriptPrologue() => """
+        SET ANSI_NULLS ON;
+        SET QUOTED_IDENTIFIER ON;
+        SET ANSI_PADDING ON;
+        SET ANSI_WARNINGS ON;
+        SET CONCAT_NULL_YIELDS_NULL ON;
+        SET NUMERIC_ROUNDABORT OFF;
+        GO
 
 
-            """;
+        """;
 
     /// <inheritdoc />
     public override string CreateSchemaIfNotExists(DbSchemaName schema)

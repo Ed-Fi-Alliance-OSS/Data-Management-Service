@@ -20,8 +20,7 @@ internal class ApiSchemaDocuments(ApiSchemaDocumentNodes _apiSchemaNodes, ILogge
     /// </summary>
     public ProjectSchema GetCoreProjectSchema()
     {
-        JsonNode projectSchemaNode =
-            _apiSchemaNodes.CoreApiSchemaRootNode["projectSchema"]
+        JsonNode projectSchemaNode = _apiSchemaNodes.CoreApiSchemaRootNode["projectSchema"]
             ?? throw new InvalidOperationException("Expected projectSchema node to exist.");
         return new ProjectSchema(projectSchemaNode, _logger);
     }
@@ -53,9 +52,8 @@ internal class ApiSchemaDocuments(ApiSchemaDocumentNodes _apiSchemaNodes, ILogge
         }
 
         ProjectSchema[] extensionProjectSchemas = GetExtensionProjectSchemas();
-        return Array.Find(
-            extensionProjectSchemas,
-            projectSchema => projectSchema.ProjectEndpointName.Value == projectEndpointName.Value
+        return Array.Find(extensionProjectSchemas, projectSchema =>
+            projectSchema.ProjectEndpointName.Value == projectEndpointName.Value
         );
     }
 
@@ -72,9 +70,8 @@ internal class ApiSchemaDocuments(ApiSchemaDocumentNodes _apiSchemaNodes, ILogge
         }
 
         ProjectSchema[] extensionProjectSchemas = GetExtensionProjectSchemas();
-        return Array.Find(
-            extensionProjectSchemas,
-            projectSchema => projectSchema.ProjectName.Value == projectName.Value
+        return Array.Find(extensionProjectSchemas, projectSchema =>
+            projectSchema.ProjectName.Value == projectName.Value
         );
     }
 

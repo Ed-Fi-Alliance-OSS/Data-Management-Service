@@ -37,17 +37,13 @@ internal static class RelationalJsonPathSupport
     {
         ArgumentNullException.ThrowIfNull(segments);
 
-        return string.Create(
-            CalculateCanonicalLength(segments),
-            segments,
-            static (buffer, state) =>
-            {
-                buffer[0] = '$';
-                var index = 1;
+        return string.Create(CalculateCanonicalLength(segments), segments, static (buffer, state) =>
+        {
+            buffer[0] = '$';
+            var index = 1;
 
-                AppendCanonicalSegments(buffer, state, ref index);
-            }
-        );
+            AppendCanonicalSegments(buffer, state, ref index);
+        });
     }
 
     private static string BuildCanonical(

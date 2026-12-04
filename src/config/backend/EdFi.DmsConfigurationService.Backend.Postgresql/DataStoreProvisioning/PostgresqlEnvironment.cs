@@ -440,8 +440,8 @@ internal static class PostgresqlEnvironment
             return null;
         }
 
-        string? passwordFile =
-            passwordFileVariable ?? (homeDirectory is null ? null : DefaultPasswordFilePath(homeDirectory));
+        string? passwordFile = passwordFileVariable
+            ?? (homeDirectory is null ? null : DefaultPasswordFilePath(homeDirectory));
         bool npgsqlFindsOne = passwordVariable is not null
             ? passwordVariable.Length > 0
             : passwordFile is not null && fileExists(passwordFile);

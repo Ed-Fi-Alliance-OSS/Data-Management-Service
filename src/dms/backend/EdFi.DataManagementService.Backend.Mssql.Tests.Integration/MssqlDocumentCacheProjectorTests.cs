@@ -754,8 +754,7 @@ public class Given_A_Mssql_DocumentCacheProjector
             DocumentCacheEnqueueTriggerStatus.Satisfied,
             "Enqueue trigger satisfied."
         );
-        DocumentCacheTargetDiagnosticCategory failureCategory =
-            prerequisiteResult.FailureCategory
+        DocumentCacheTargetDiagnosticCategory failureCategory = prerequisiteResult.FailureCategory
             ?? throw new InvalidOperationException("Prerequisite failure observation requires a failure.");
 
         var diagnostic = new DocumentCacheTargetDiagnostic(
@@ -1070,8 +1069,7 @@ public class Given_A_Mssql_DocumentCacheProjector
             {
                 source = _sources[(request.TargetContext.TargetKey.ToString(), request.DocumentId)];
             }
-            long contentVersion =
-                request.SelectedRequiredContentVersion
+            long contentVersion = request.SelectedRequiredContentVersion
                 ?? throw new InvalidOperationException(
                     "Projector materialization requests must carry the selected work content version."
                 );

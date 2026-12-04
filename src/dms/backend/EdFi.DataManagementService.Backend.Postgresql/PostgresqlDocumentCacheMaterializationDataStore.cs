@@ -18,10 +18,10 @@ internal sealed class PostgresqlDocumentCacheMaterializationDataStore(
     ILogger<PostgresqlDocumentCacheMaterializationDataStore> logger
 ) : IDocumentCacheMaterializationDataStore
 {
-    private readonly NpgsqlDataSourceCache _dataSourceCache =
-        dataSourceCache ?? throw new ArgumentNullException(nameof(dataSourceCache));
-    private readonly ILogger<PostgresqlDocumentCacheMaterializationDataStore> _logger =
-        logger ?? throw new ArgumentNullException(nameof(logger));
+    private readonly NpgsqlDataSourceCache _dataSourceCache = dataSourceCache
+        ?? throw new ArgumentNullException(nameof(dataSourceCache));
+    private readonly ILogger<PostgresqlDocumentCacheMaterializationDataStore> _logger = logger
+        ?? throw new ArgumentNullException(nameof(logger));
 
     public SqlDialect Dialect => SqlDialect.Pgsql;
 

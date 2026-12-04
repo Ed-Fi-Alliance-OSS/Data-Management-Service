@@ -125,8 +125,7 @@ file static class PostAsUpdateIntegrationTestSupport
             descriptor.ServiceType == typeof(IRelationalWriteSessionFactory)
         );
 
-        Type implementationType =
-            registeredFactory.ImplementationType
+        Type implementationType = registeredFactory.ImplementationType
             ?? throw new InvalidOperationException(
                 "The write session factory must be registered by implementation type for the race gate to wrap it."
             );
@@ -2049,8 +2048,9 @@ public class Given_A_Mssql_Relational_Write_Smoke_With_The_Authoritative_Sample_
         );
 
         var projectSchema = new ProjectSchema(effectiveProjectSchema.ProjectSchema, NullLogger.Instance);
-        var resourceSchemaNode =
-            projectSchema.FindResourceSchemaNodeByResourceName(new ResourceName(resourceName))
+        var resourceSchemaNode = projectSchema.FindResourceSchemaNodeByResourceName(
+            new ResourceName(resourceName)
+        )
             ?? projectSchema
                 .GetAllResourceSchemaNodes()
                 .SingleOrDefault(node =>
@@ -2118,15 +2118,11 @@ public class Given_A_Mssql_Relational_Write_Smoke_With_The_Authoritative_Sample_
             Guid.Parse("11111111-1111-1111-1111-111111111111"),
             schoolResourceKeyId
         );
-        await ExecuteWithTriggersTemporarilyDisabledAsync(
-            "edfi",
-            "School",
-            async () =>
-            {
-                await InsertSchoolAsync(schoolDocumentId, 100, "Alpha Academy");
-                await InsertEducationOrganizationIdentityAsync(schoolDocumentId, 100, "Ed-Fi:School");
-            }
-        );
+        await ExecuteWithTriggersTemporarilyDisabledAsync("edfi", "School", async () =>
+        {
+            await InsertSchoolAsync(schoolDocumentId, 100, "Alpha Academy");
+            await InsertEducationOrganizationIdentityAsync(schoolDocumentId, 100, "Ed-Fi:School");
+        });
 
         var schoolYearTypeDocumentId = await InsertDocumentAsync(
             Guid.Parse("22222222-2222-2222-2222-222222222222"),
@@ -3585,8 +3581,9 @@ public class Given_A_Mssql_Relational_Post_As_Update_With_The_Authoritative_Samp
         );
 
         var projectSchema = new ProjectSchema(effectiveProjectSchema.ProjectSchema, NullLogger.Instance);
-        var resourceSchemaNode =
-            projectSchema.FindResourceSchemaNodeByResourceName(new ResourceName(resourceName))
+        var resourceSchemaNode = projectSchema.FindResourceSchemaNodeByResourceName(
+            new ResourceName(resourceName)
+        )
             ?? projectSchema
                 .GetAllResourceSchemaNodes()
                 .SingleOrDefault(node =>
@@ -3654,15 +3651,11 @@ public class Given_A_Mssql_Relational_Post_As_Update_With_The_Authoritative_Samp
             Guid.Parse("11111111-0000-0000-0000-000000000001"),
             schoolResourceKeyId
         );
-        await ExecuteWithTriggersTemporarilyDisabledAsync(
-            "edfi",
-            "School",
-            async () =>
-            {
-                await InsertSchoolAsync(schoolDocumentId, 100, "Alpha Academy");
-                await InsertEducationOrganizationIdentityAsync(schoolDocumentId, 100, "Ed-Fi:School");
-            }
-        );
+        await ExecuteWithTriggersTemporarilyDisabledAsync("edfi", "School", async () =>
+        {
+            await InsertSchoolAsync(schoolDocumentId, 100, "Alpha Academy");
+            await InsertEducationOrganizationIdentityAsync(schoolDocumentId, 100, "Ed-Fi:School");
+        });
 
         var schoolYearTypeDocumentId = await InsertDocumentAsync(
             Guid.Parse("22222222-0000-0000-0000-000000000002"),

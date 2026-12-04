@@ -225,8 +225,7 @@ internal static class ProfileCollectionMatchedRowOverlay
         int finalOrdinal
     )
     {
-        var mergePlan =
-            tableWritePlan.CollectionMergePlan
+        var mergePlan = tableWritePlan.CollectionMergePlan
             ?? throw new InvalidOperationException(
                 $"Collection table '{ProfileBindingClassificationCore.FormatTable(tableWritePlan)}' does not have a "
                     + "compiled collection merge plan; cannot stamp ordinal."

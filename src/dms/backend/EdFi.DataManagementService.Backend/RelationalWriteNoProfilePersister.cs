@@ -47,13 +47,13 @@ internal sealed class RelationalWriteNoProfilePersister(
     ILogger<RelationalWriteNoProfilePersister>? logger = null
 ) : IRelationalWritePersister
 {
-    private readonly IRelationalParameterConfigurator _parameterConfigurator =
-        parameterConfigurator ?? DefaultRelationalParameterConfigurator.Instance;
+    private readonly IRelationalParameterConfigurator _parameterConfigurator = parameterConfigurator
+        ?? DefaultRelationalParameterConfigurator.Instance;
     private readonly IRelationshipAuthorizationProviderFailureExtractor _relationshipAuthorizationProviderFailureExtractor =
         relationshipAuthorizationProviderFailureExtractor
         ?? DefaultRelationshipAuthorizationProviderFailureExtractor.Instance;
-    private readonly ILogger<RelationalWriteNoProfilePersister> _logger =
-        logger ?? NullLogger<RelationalWriteNoProfilePersister>.Instance;
+    private readonly ILogger<RelationalWriteNoProfilePersister> _logger = logger
+        ?? NullLogger<RelationalWriteNoProfilePersister>.Instance;
 
     public async Task<RelationalWritePersistResult> PersistAsync(
         RelationalWriteExecutorRequest request,
@@ -65,8 +65,7 @@ internal sealed class RelationalWriteNoProfilePersister(
         ArgumentNullException.ThrowIfNull(request);
         ArgumentNullException.ThrowIfNull(mergeResult);
         ArgumentNullException.ThrowIfNull(writeSession);
-        var targetContext =
-            request.TargetContext
+        var targetContext = request.TargetContext
             ?? throw new InvalidOperationException(
                 "Relational no-profile persistence requires an executor-resolved target context."
             );
@@ -138,8 +137,7 @@ internal sealed class RelationalWriteNoProfilePersister(
         ArgumentNullException.ThrowIfNull(mergeResult);
         ArgumentNullException.ThrowIfNull(writeSession);
 
-        var relationshipAuthorizationRuntimeCheck =
-            mergeResult.ProposedRelationshipAuthorizationRuntimeCheck
+        var relationshipAuthorizationRuntimeCheck = mergeResult.ProposedRelationshipAuthorizationRuntimeCheck
             ?? throw new InvalidOperationException(
                 "Cannot authorize proposed relationship values without a runtime authorization check."
             );

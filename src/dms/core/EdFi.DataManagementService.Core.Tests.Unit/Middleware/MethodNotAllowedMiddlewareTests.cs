@@ -208,14 +208,11 @@ public class MethodNotAllowedMiddlewareTests
             bool nextWasInvoked = false;
 
             await Middleware()
-                .Execute(
-                    requestInfo,
-                    () =>
-                    {
-                        nextWasInvoked = true;
-                        return Task.CompletedTask;
-                    }
-                );
+                .Execute(requestInfo, () =>
+                {
+                    nextWasInvoked = true;
+                    return Task.CompletedTask;
+                });
 
             nextWasInvoked.Should().BeFalse();
         }

@@ -209,59 +209,59 @@ internal static class PartitionWindowProbeScenarios
         [
             """CREATE SCHEMA IF NOT EXISTS "edfi";""",
             """
-                CREATE TABLE "edfi"."PartitionProbeRoot" (
-                    "DocumentId" bigint NOT NULL PRIMARY KEY,
-                    "ContentVersion" bigint NOT NULL,
-                    "SchoolId" bigint NOT NULL,
-                    "Namespace" varchar(255) NULL
-                );
-                """,
+            CREATE TABLE "edfi"."PartitionProbeRoot" (
+                "DocumentId" bigint NOT NULL PRIMARY KEY,
+                "ContentVersion" bigint NOT NULL,
+                "SchoolId" bigint NOT NULL,
+                "Namespace" varchar(255) NULL
+            );
+            """,
             $"""
-                INSERT INTO "edfi"."PartitionProbeRoot"
-                    ("DocumentId", "ContentVersion", "SchoolId", "Namespace")
-                SELECT
-                    n * {DocumentIdStride},
-                    n,
-                    CASE
-                        WHEN n < 150 THEN {BulkSchoolId}
-                        WHEN n = 150 THEN {SingletonSchoolId}
-                        ELSE {TailSchoolId}
-                    END,
-                    'uri://ed-fi.org/Probe'
-                FROM generate_series(1, {SeededRowCount}) AS n;
-                """,
+            INSERT INTO "edfi"."PartitionProbeRoot"
+                ("DocumentId", "ContentVersion", "SchoolId", "Namespace")
+            SELECT
+                n * {DocumentIdStride},
+                n,
+                CASE
+                    WHEN n < 150 THEN {BulkSchoolId}
+                    WHEN n = 150 THEN {SingletonSchoolId}
+                    ELSE {TailSchoolId}
+                END,
+                'uri://ed-fi.org/Probe'
+            FROM generate_series(1, {SeededRowCount}) AS n;
+            """,
         ];
 
     public static IReadOnlyList<string> BuildMssqlSchemaStatements() =>
         [
             "IF SCHEMA_ID('edfi') IS NULL EXEC('CREATE SCHEMA [edfi]');",
             """
-                CREATE TABLE [edfi].[PartitionProbeRoot] (
-                    [DocumentId] bigint NOT NULL PRIMARY KEY,
-                    [ContentVersion] bigint NOT NULL,
-                    [SchoolId] bigint NOT NULL,
-                    [Namespace] nvarchar(255) NULL
-                );
-                """,
+            CREATE TABLE [edfi].[PartitionProbeRoot] (
+                [DocumentId] bigint NOT NULL PRIMARY KEY,
+                [ContentVersion] bigint NOT NULL,
+                [SchoolId] bigint NOT NULL,
+                [Namespace] nvarchar(255) NULL
+            );
+            """,
             $"""
-                WITH rowNumbers AS (
-                    SELECT CAST(1 AS bigint) AS n
-                    UNION ALL
-                    SELECT n + 1 FROM rowNumbers WHERE n < {SeededRowCount}
-                )
-                INSERT INTO [edfi].[PartitionProbeRoot]
-                    ([DocumentId], [ContentVersion], [SchoolId], [Namespace])
-                SELECT
-                    n * {DocumentIdStride},
-                    n,
-                    CASE
-                        WHEN n < 150 THEN {BulkSchoolId}
-                        WHEN n = 150 THEN {SingletonSchoolId}
-                        ELSE {TailSchoolId}
-                    END,
-                    N'uri://ed-fi.org/Probe'
-                FROM rowNumbers
-                OPTION (MAXRECURSION {SeededRowCount});
-                """,
+            WITH rowNumbers AS (
+                SELECT CAST(1 AS bigint) AS n
+                UNION ALL
+                SELECT n + 1 FROM rowNumbers WHERE n < {SeededRowCount}
+            )
+            INSERT INTO [edfi].[PartitionProbeRoot]
+                ([DocumentId], [ContentVersion], [SchoolId], [Namespace])
+            SELECT
+                n * {DocumentIdStride},
+                n,
+                CASE
+                    WHEN n < 150 THEN {BulkSchoolId}
+                    WHEN n = 150 THEN {SingletonSchoolId}
+                    ELSE {TailSchoolId}
+                END,
+                N'uri://ed-fi.org/Probe'
+            FROM rowNumbers
+            OPTION (MAXRECURSION {SeededRowCount});
+            """,
         ];
 }

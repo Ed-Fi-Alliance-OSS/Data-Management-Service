@@ -48,8 +48,7 @@ public class ClaimsValidator(ILogger<ClaimsValidator> _logger) : IClaimsValidato
         Assembly assembly = typeof(ClaimsValidator).Assembly;
         string resourceName = "EdFi.DmsConfigurationService.Claims.Claims.JsonSchemaForClaims.json";
 
-        using Stream stream =
-            assembly.GetManifestResourceStream(resourceName)
+        using Stream stream = assembly.GetManifestResourceStream(resourceName)
             ?? throw new InvalidOperationException(
                 $"Could not load embedded resource '{resourceName}' from assembly '{assembly.GetName().Name}'"
             );

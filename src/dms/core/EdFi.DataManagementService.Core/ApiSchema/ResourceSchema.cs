@@ -147,8 +147,7 @@ internal class ResourceSchema(JsonNode _resourceSchemaNode)
 
     private readonly Lazy<IEnumerable<EqualityConstraint>> _equalityConstraints = new(() =>
     {
-        var equalityConstraintsJsonArray =
-            _resourceSchemaNode["equalityConstraints"]?.AsArray()
+        var equalityConstraintsJsonArray = _resourceSchemaNode["equalityConstraints"]?.AsArray()
             ?? throw new InvalidOperationException(
                 "Expected equalityConstraints to be on ResourceSchema, invalid ApiSchema"
             );
@@ -170,9 +169,9 @@ internal class ResourceSchema(JsonNode _resourceSchemaNode)
     private readonly Lazy<IEnumerable<JsonPath>> _identityJsonPaths = new(() =>
     {
         return _resourceSchemaNode["identityJsonPaths"]
-                ?.AsArray()
-                .GetValues<string>()
-                .Select(x => new JsonPath(x))
+            ?.AsArray()
+            .GetValues<string>()
+            .Select(x => new JsonPath(x))
             ?? throw new InvalidOperationException(
                 "Expected identityJsonPaths to be on ResourceSchema, invalid ApiSchema"
             );
@@ -186,9 +185,9 @@ internal class ResourceSchema(JsonNode _resourceSchemaNode)
     private readonly Lazy<IEnumerable<JsonPath>> _booleanJsonPaths = new(() =>
     {
         return _resourceSchemaNode["booleanJsonPaths"]
-                ?.AsArray()
-                .GetValues<string>()
-                .Select(x => new JsonPath(x))
+            ?.AsArray()
+            .GetValues<string>()
+            .Select(x => new JsonPath(x))
             ?? throw new InvalidOperationException(
                 "Expected booleanJsonPaths to be on ResourceSchema, invalid ApiSchema"
             );
@@ -202,9 +201,9 @@ internal class ResourceSchema(JsonNode _resourceSchemaNode)
     private readonly Lazy<IEnumerable<JsonPath>> _numericJsonPaths = new(() =>
     {
         return _resourceSchemaNode["numericJsonPaths"]
-                ?.AsArray()
-                .GetValues<string>()
-                .Select(x => new JsonPath(x))
+            ?.AsArray()
+            .GetValues<string>()
+            .Select(x => new JsonPath(x))
             ?? throw new InvalidOperationException(
                 "Expected numericJsonPaths to be on ResourceSchema, invalid ApiSchema"
             );
@@ -223,9 +222,9 @@ internal class ResourceSchema(JsonNode _resourceSchemaNode)
     private readonly Lazy<IEnumerable<JsonPath>> _dateJsonPaths = new(() =>
     {
         return _resourceSchemaNode["dateJsonPaths"]
-                ?.AsArray()
-                .GetValues<string>()
-                .Select(x => new JsonPath(x))
+            ?.AsArray()
+            .GetValues<string>()
+            .Select(x => new JsonPath(x))
             ?? throw new InvalidOperationException(
                 "Expected dateJsonPaths to be on ResourceSchema, invalid ApiSchema"
             );
@@ -239,9 +238,9 @@ internal class ResourceSchema(JsonNode _resourceSchemaNode)
     private readonly Lazy<IEnumerable<JsonPath>> _dateTimeJsonPaths = new(() =>
     {
         return _resourceSchemaNode["dateTimeJsonPaths"]
-                ?.AsArray()
-                .GetValues<string>()
-                .Select(x => new JsonPath(x))
+            ?.AsArray()
+            .GetValues<string>()
+            .Select(x => new JsonPath(x))
             ?? throw new InvalidOperationException(
                 "Expected dateTimeJsonPaths to be on ResourceSchema, invalid ApiSchema"
             );
@@ -249,8 +248,7 @@ internal class ResourceSchema(JsonNode _resourceSchemaNode)
 
     private readonly Lazy<IEnumerable<DocumentPath>> _documentPaths = new(() =>
     {
-        JsonNode documentPathsMapping =
-            _resourceSchemaNode["documentPathsMapping"]
+        JsonNode documentPathsMapping = _resourceSchemaNode["documentPathsMapping"]
             ?? throw new InvalidOperationException(
                 "Expected documentPathsMapping to be on ResourceSchema, invalid ApiSchema"
             );
@@ -300,8 +298,7 @@ internal class ResourceSchema(JsonNode _resourceSchemaNode)
 
     public readonly Lazy<IEnumerable<QueryField>> _queryFields = new(() =>
     {
-        JsonNode queryFieldMapping =
-            _resourceSchemaNode["queryFieldMapping"]
+        JsonNode queryFieldMapping = _resourceSchemaNode["queryFieldMapping"]
             ?? throw new InvalidOperationException(
                 "Expected queryFieldMapping to be on ResourceSchema, invalid ApiSchema"
             );
@@ -438,8 +435,7 @@ internal class ResourceSchema(JsonNode _resourceSchemaNode)
 
     private readonly Lazy<IEnumerable<DecimalValidationInfo>> _decimalPropertyValidationInfos = new(() =>
     {
-        JsonNode decimalPropertyValidationInfos =
-            _resourceSchemaNode["decimalPropertyValidationInfos"]
+        JsonNode decimalPropertyValidationInfos = _resourceSchemaNode["decimalPropertyValidationInfos"]
             ?? throw new InvalidOperationException(
                 "Expected decimalPropertyValidationInfos to be on ResourceSchema, invalid ApiSchema"
             );
@@ -467,8 +463,7 @@ internal class ResourceSchema(JsonNode _resourceSchemaNode)
             return Array.Empty<ArrayUniquenessConstraint>().ToList().AsReadOnly();
         }
 
-        var outerArray =
-            constraintsNode.AsArray()
+        var outerArray = constraintsNode.AsArray()
             ?? throw new InvalidOperationException(
                 "Expected arrayUniquenessConstraints to be an array on ResourceSchema, invalid ApiSchema"
             );

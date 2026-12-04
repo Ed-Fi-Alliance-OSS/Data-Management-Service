@@ -491,9 +491,8 @@ public class DatabaseFingerprintProviderTests
 
             var firstCallerTask = ReadAsync(provider, EffectiveDataStoreTarget.Primary("conn1"));
             var delayedContext = new DeferredSynchronizationContext();
-            var delayedCallerTask = RunOnSynchronizationContext(
-                delayedContext,
-                () => ReadAsync(provider, EffectiveDataStoreTarget.Primary("conn1"))
+            var delayedCallerTask = RunOnSynchronizationContext(delayedContext, () =>
+                ReadAsync(provider, EffectiveDataStoreTarget.Primary("conn1"))
             );
 
             firstRead.SetException(new TimeoutException("connection refused"));

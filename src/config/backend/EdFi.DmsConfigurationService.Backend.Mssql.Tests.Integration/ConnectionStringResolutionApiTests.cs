@@ -539,9 +539,8 @@ public class ConnectionStringResolutionApiTests : DatabaseTest
     {
         [SetUp]
         public async Task Arrange() =>
-            await StartHost(
-                multiTenancy: true,
-                resolverBehavior: _ => throw new HttpRequestException(SentinelFailure)
+            await StartHost(multiTenancy: true, resolverBehavior: _ =>
+                throw new HttpRequestException(SentinelFailure)
             );
 
         [Test]

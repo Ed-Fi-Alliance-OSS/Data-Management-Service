@@ -37,14 +37,12 @@ public sealed class DeriveColumnsAndBindDescriptorEdgesStep : IRelationalModelBu
     {
         ArgumentNullException.ThrowIfNull(context);
 
-        var resourceModel =
-            context.ResourceModel
+        var resourceModel = context.ResourceModel
             ?? throw new InvalidOperationException(
                 "Resource model must be provided before deriving columns."
             );
 
-        var jsonSchemaForInsert =
-            context.JsonSchemaForInsert
+        var jsonSchemaForInsert = context.JsonSchemaForInsert
             ?? throw new InvalidOperationException(
                 "JsonSchemaForInsert must be provided before deriving columns."
             );

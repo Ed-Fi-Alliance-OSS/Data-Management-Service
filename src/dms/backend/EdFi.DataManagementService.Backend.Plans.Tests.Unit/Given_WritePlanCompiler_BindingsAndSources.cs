@@ -471,9 +471,8 @@ public class Given_WritePlanCompiler_BindingsAndSources : WritePlanCompilerTestB
     )
     {
         var tablePlan = CompileFocusedStableKeyFixtureTablePlan(SqlDialect.Pgsql, tableName);
-        var collectionKeyBindingIndex = Array.FindIndex(
-            [.. tablePlan.ColumnBindings],
-            binding => binding.Column.Kind is ColumnKind.CollectionKey
+        var collectionKeyBindingIndex = Array.FindIndex([.. tablePlan.ColumnBindings], binding =>
+            binding.Column.Kind is ColumnKind.CollectionKey
         );
 
         collectionKeyBindingIndex.Should().BeGreaterThanOrEqualTo(0);

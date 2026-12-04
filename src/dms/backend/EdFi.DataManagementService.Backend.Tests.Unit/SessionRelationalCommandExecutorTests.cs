@@ -65,15 +65,11 @@ public class Given_SessionRelationalCommandExecutor
                 "select * from dms.lookup where lookup_id = @lookupId and soft_deleted = @softDeleted",
                 [
                     new RelationalParameter("@lookupId", Guid.Parse("00000000-0000-0000-0000-000000000123")),
-                    new RelationalParameter(
-                        "@softDeleted",
-                        null,
-                        parameter =>
-                        {
-                            parameter.DbType = DbType.Boolean;
-                            parameter.Direction = ParameterDirection.InputOutput;
-                        }
-                    ),
+                    new RelationalParameter("@softDeleted", null, parameter =>
+                    {
+                        parameter.DbType = DbType.Boolean;
+                        parameter.Direction = ParameterDirection.InputOutput;
+                    }),
                 ]
             ),
             static (_, _) => Task.FromResult("done")

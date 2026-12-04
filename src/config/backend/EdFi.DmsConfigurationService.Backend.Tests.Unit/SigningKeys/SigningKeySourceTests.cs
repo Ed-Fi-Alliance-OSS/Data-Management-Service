@@ -314,9 +314,8 @@ public class SigningKeySourceTests
             ];
             X509Certificate2[] issued = await Task.WhenAll(issuance).WaitAsync(TimeSpan.FromSeconds(30));
             _issuedThumbprints = [.. issued.Select(certificate => certificate.Thumbprint)];
-            _issuedCertificatesHavePrivateKeys = Array.TrueForAll(
-                issued,
-                certificate => certificate.HasPrivateKey
+            _issuedCertificatesHavePrivateKeys = Array.TrueForAll(issued, certificate =>
+                certificate.HasPrivateKey
             );
             foreach (X509Certificate2 certificate in issued)
             {

@@ -2529,9 +2529,7 @@ public class Given_A_Postgresql_Generated_Ddl_Apply_Harness_With_The_Authoritati
 
         // The tombstone must be the final visible root delete stamp. Cascaded child trigger
         // activity must not advance the document extraction watermark past the tombstone.
-        (await CountDocumentRowsAsync(associationDocumentId))
-            .Should()
-            .Be(1);
+        (await CountDocumentRowsAsync(associationDocumentId)).Should().Be(1);
         var afterResourceDeleteVersion = await GetDocumentVersionAsync(associationDocumentId);
         afterResourceDeleteVersion.Should().Be(tombstoneChangeVersion);
         await AssertMaxTrackedChangeVersionAsync(
@@ -2675,9 +2673,7 @@ public class Given_A_Postgresql_Generated_Ddl_Apply_Harness_With_The_Authoritati
 
         // The tombstone must be the final visible root delete stamp. Cascaded extension trigger
         // activity must not advance the document extraction watermark past the tombstone.
-        (await CountDocumentRowsAsync(schoolDocumentId))
-            .Should()
-            .Be(1);
+        (await CountDocumentRowsAsync(schoolDocumentId)).Should().Be(1);
         var afterResourceDeleteVersion = await GetDocumentVersionAsync(schoolDocumentId);
         afterResourceDeleteVersion.Should().Be(tombstoneChangeVersion);
         await AssertMaxTrackedChangeVersionAsync(

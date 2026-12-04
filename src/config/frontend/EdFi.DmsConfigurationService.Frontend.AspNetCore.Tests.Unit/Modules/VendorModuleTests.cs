@@ -76,13 +76,11 @@ public class VendorModuleTests
                         .Get<IdentitySettings>()!;
                     collection.AddAuthorization(options =>
                     {
-                        options.AddPolicy(
-                            SecurityConstants.ServicePolicy,
-                            policy =>
-                                policy.RequireClaim(
-                                    identitySettings.RoleClaimType,
-                                    identitySettings.ConfigServiceRole
-                                )
+                        options.AddPolicy(SecurityConstants.ServicePolicy, policy =>
+                            policy.RequireClaim(
+                                identitySettings.RoleClaimType,
+                                identitySettings.ConfigServiceRole
+                            )
                         );
                         AuthorizationScopePolicies.Add(options);
                     });
@@ -3112,9 +3110,8 @@ public class VendorModuleTests
                 .ReturnsLazily(call =>
                 {
                     Guid expectedUuid = call.GetArgument<Guid>(1);
-                    bool isRollback = Array.TrueForAll(
-                        _clients,
-                        candidate => candidate.ClientUuid != expectedUuid
+                    bool isRollback = Array.TrueForAll(_clients, candidate =>
+                        candidate.ClientUuid != expectedUuid
                     );
                     return Task.FromResult<ApiClientUuidSyncResult>(
                         isRollback
@@ -3371,19 +3368,16 @@ public class VendorModuleTests
             FailTheRepositoryUpdate();
             // The company was written but the prefixes were not, which matches neither the
             // command nor the original: nothing can be concluded, so nothing is compensated.
-            ScriptStateReads(
-                OriginalState,
-                OriginalState,
-                () =>
-                    new VendorUpdateStateResult.Success(
-                        new VendorUpdateState(
-                            RequestedCompany,
-                            "Test",
-                            RequestedContactEmail,
-                            StoredPrefixes,
-                            _clients
-                        )
+            ScriptStateReads(OriginalState, OriginalState, () =>
+                new VendorUpdateStateResult.Success(
+                    new VendorUpdateState(
+                        RequestedCompany,
+                        "Test",
+                        RequestedContactEmail,
+                        StoredPrefixes,
+                        _clients
                     )
+                )
             );
 
             using var client = SetUpClient();
@@ -3405,10 +3399,8 @@ public class VendorModuleTests
         public async Task Act()
         {
             FailTheRepositoryUpdate();
-            ScriptStateReads(
-                OriginalState,
-                OriginalState,
-                () => new VendorUpdateStateResult.FailureNotExists()
+            ScriptStateReads(OriginalState, OriginalState, () =>
+                new VendorUpdateStateResult.FailureNotExists()
             );
 
             using var client = SetUpClient();
@@ -3430,10 +3422,8 @@ public class VendorModuleTests
         public async Task Act()
         {
             FailTheRepositoryUpdate();
-            ScriptStateReads(
-                OriginalState,
-                OriginalState,
-                () => new VendorUpdateStateResult.FailureUnknown("the resolution read failed")
+            ScriptStateReads(OriginalState, OriginalState, () =>
+                new VendorUpdateStateResult.FailureUnknown("the resolution read failed")
             );
 
             using var client = SetUpClient();

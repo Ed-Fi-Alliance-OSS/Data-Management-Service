@@ -391,18 +391,15 @@ public class Given_MessageContractConsumerBootstrap_recovery
         _observations = 0;
         _failObservation = false;
         _bounds = [new(0, 10, 20), new(1, 30, 40)];
-        _consumer = new(
-            MessageContractConsumerBootstrapData.Epoch,
-            () =>
+        _consumer = new(MessageContractConsumerBootstrapData.Epoch, () =>
+        {
+            _observations++;
+            if (_failObservation)
             {
-                _observations++;
-                if (_failObservation)
-                {
-                    throw new InvalidOperationException("Bounds observation unavailable.");
-                }
-                return _bounds;
+                throw new InvalidOperationException("Bounds observation unavailable.");
             }
-        );
+            return _bounds;
+        });
         _oldScan = _consumer.StartPartitionScan(0);
         MessageContractConsumerBootstrapData.Apply(_consumer, _oldScan, 19);
         _consumer.CompleteCheckpoint(_oldScan, 20);

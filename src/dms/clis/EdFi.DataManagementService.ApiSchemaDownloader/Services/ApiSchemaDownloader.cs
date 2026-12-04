@@ -15,8 +15,8 @@ namespace EdFi.DataManagementService.ApiSchemaDownloader.Services;
 
 public class ApiSchemaDownloader(ILogger<ApiSchemaDownloader> logger) : IApiSchemaDownloader
 {
-    private readonly ILogger<ApiSchemaDownloader> _logger =
-        logger ?? throw new ArgumentNullException(nameof(logger));
+    private readonly ILogger<ApiSchemaDownloader> _logger = logger
+        ?? throw new ArgumentNullException(nameof(logger));
 
     private const string ApiSchemaContentRoot = "contentFiles/any/any/ApiSchema/";
 

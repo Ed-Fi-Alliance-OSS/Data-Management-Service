@@ -707,9 +707,8 @@ public class ValidationEntryCacheTests
             var cache = CacheOf(time);
 
             TaskCompletionSource<string> inFlight = new();
-            ValidationCacheRead<string> slowRead = cache.Read(
-                DerivativeKey(OldConnectionString),
-                () => inFlight.Task
+            ValidationCacheRead<string> slowRead = cache.Read(DerivativeKey(OldConnectionString), () =>
+                inFlight.Task
             );
 
             time.Advance(_expiration);

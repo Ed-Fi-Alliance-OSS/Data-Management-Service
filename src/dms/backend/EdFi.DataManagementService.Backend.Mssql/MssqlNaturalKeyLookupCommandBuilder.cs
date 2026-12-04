@@ -30,27 +30,21 @@ internal sealed class MssqlNaturalKeyLookupCommandBuilder : INaturalKeyLookupCom
     private static readonly string DescriptorUriType =
         $"nvarchar({NaturalKeyLookupLimits.MaxMssqlDescriptorUriProbeLength.ToString(CultureInfo.InvariantCulture)})";
 
-    private static readonly string IdentityCollation =
-        IdentityEqualityContract.SqlServer.IdentityTextCollation
+    private static readonly string IdentityCollation = IdentityEqualityContract
+        .SqlServer
+        .IdentityTextCollation
         ?? throw new InvalidOperationException("The SQL Server identity text collation is not defined.");
 
     public RelationalCommand BuildCommand(NaturalKeyLookupRequest request) =>
-        Build(
-            request,
-            statements =>
-                string.Join(
-                    Environment.NewLine,
-                    statements.Select(s => $"{s}{Environment.NewLine}{ForceOrder};")
-                )
+        Build(request, statements =>
+            string.Join(Environment.NewLine, statements.Select(s => $"{s}{Environment.NewLine}{ForceOrder};"))
         );
 
     public RelationalCommand BuildEmbeddableCommand(NaturalKeyLookupRequest request) =>
-        Build(
-            request,
-            statements =>
-                string.Join(Environment.NewLine + "UNION ALL" + Environment.NewLine, statements)
-                + Environment.NewLine
-                + ForceOrder
+        Build(request, statements =>
+            string.Join(Environment.NewLine + "UNION ALL" + Environment.NewLine, statements)
+            + Environment.NewLine
+            + ForceOrder
         );
 
     private static RelationalCommand Build(
@@ -353,22 +347,18 @@ internal sealed class MssqlNaturalKeyLookupCommandBuilder : INaturalKeyLookupCom
     }
 
     private static RelationalParameter CreateJsonParameter(string name, string json) =>
-        new(
-            name,
-            json,
-            static parameter =>
+        new(name, json, static parameter =>
+        {
+            if (parameter is not SqlParameter sqlParameter)
             {
-                if (parameter is not SqlParameter sqlParameter)
-                {
-                    throw new InvalidOperationException(
-                        "SQL Server natural-key lookup parameter configuration requires a SqlParameter instance."
-                    );
-                }
-
-                sqlParameter.SqlDbType = SqlDbType.NVarChar;
-                sqlParameter.Size = -1;
+                throw new InvalidOperationException(
+                    "SQL Server natural-key lookup parameter configuration requires a SqlParameter instance."
+                );
             }
-        );
+
+            sqlParameter.SqlDbType = SqlDbType.NVarChar;
+            sqlParameter.Size = -1;
+        });
 
     private static string KeyName(int keyIndex) =>
         "k" + (keyIndex + 1).ToString(CultureInfo.InvariantCulture);

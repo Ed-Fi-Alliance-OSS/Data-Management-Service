@@ -39,8 +39,7 @@ public static class ClaimsHierarchyTestHelper
         const string ResourceName =
             "EdFi.DmsConfigurationService.Backend.Mssql.Tests.Integration.ClaimsHierarchyMetadata.json";
 
-        using Stream stream =
-            assembly.GetManifestResourceStream(ResourceName)
+        using Stream stream = assembly.GetManifestResourceStream(ResourceName)
             ?? throw new InvalidOperationException($"Resource '{ResourceName}' not found.");
 
         using StreamReader reader = new StreamReader(stream);

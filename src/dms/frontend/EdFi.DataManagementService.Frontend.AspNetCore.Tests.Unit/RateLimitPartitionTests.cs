@@ -646,9 +646,7 @@ public class Given_The_Rate_Limiter_With_Authorization_Enforced : RateLimitAuthH
             .Be(HttpStatusCode.TooManyRequests);
 
         // The second token was rejected on the client's budget, not on its address's.
-        (await GetHealthAsync("10.20.1.2"))
-            .Should()
-            .Be(HttpStatusCode.OK);
+        (await GetHealthAsync("10.20.1.2")).Should().Be(HttpStatusCode.OK);
     }
 
     [Test]

@@ -38,8 +38,8 @@ public static class GitIdentity
             UseShellExecute = false,
         };
 
-        using Process process =
-            Process.Start(startInfo) ?? throw new PerfObservationException("git could not be started.");
+        using Process process = Process.Start(startInfo)
+            ?? throw new PerfObservationException("git could not be started.");
         // Both pipes must drain concurrently: reading them to the end one after the other
         // can deadlock when the process fills the unread pipe's buffer.
         Task<string> outputTask = process.StandardOutput.ReadToEndAsync();

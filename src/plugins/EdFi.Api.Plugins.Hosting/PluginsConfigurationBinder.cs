@@ -33,8 +33,8 @@ internal static partial class PluginsConfigurationBinder
     /// </exception>
     internal static PluginsConfiguration Bind(IConfiguration configuration)
     {
-        PluginsOptions options =
-            configuration.GetSection(SectionName).Get<PluginsOptions>() ?? new PluginsOptions();
+        PluginsOptions options = configuration.GetSection(SectionName).Get<PluginsOptions>()
+            ?? new PluginsOptions();
 
         // A null Allowed is an absent allowlist rather than a malformed one: binding assigns a JSON
         // null straight over the property initializer, and an operator who wrote null asked for no

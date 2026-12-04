@@ -311,9 +311,7 @@ public class Given_A_Mssql_Composite_Command_Against_A_Live_Provider
         var act = async () => await execution.ExecuteAsync(session, builder.Seal());
 
         // 2627 is the primary-key violation on the duplicate insert.
-        (await act.Should().ThrowAsync<SqlException>())
-            .Which.Number.Should()
-            .Be(2627);
+        (await act.Should().ThrowAsync<SqlException>()).Which.Number.Should().Be(2627);
 
         // The ordinal is the invariant; the stage is provider-dependent and is deliberately not asserted.
         execution.Failure.Should().NotBeNull();
@@ -551,9 +549,7 @@ public class Given_A_Mssql_Composite_Command_Against_A_Live_Provider
 
                 // 2627 is the primary-key violation, non-fatal, so the connection stays healthy and can be
                 // pooled while the transaction is doomed.
-                (await act.Should().ThrowAsync<SqlException>())
-                    .Which.Number.Should()
-                    .Be(2627);
+                (await act.Should().ThrowAsync<SqlException>()).Which.Number.Should().Be(2627);
 
                 // The transaction is detached, which proves the options were in effect during the batch:
                 // without XACT_ABORT the violation would have aborted only its own statement.

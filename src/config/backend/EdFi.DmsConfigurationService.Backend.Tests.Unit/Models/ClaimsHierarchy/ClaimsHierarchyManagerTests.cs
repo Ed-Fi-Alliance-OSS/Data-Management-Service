@@ -495,16 +495,8 @@ public class ClaimsHierarchyManagerTests
                 Name = "claim-a",
                 ClaimSets =
                 [
-                    new()
-                    {
-                        Name = "EdFiSandbox",
-                        Actions = [new() { Name = "Read" }],
-                    },
-                    new()
-                    {
-                        Name = "edfisandbox",
-                        Actions = [new() { Name = "Create" }],
-                    },
+                    new() { Name = "EdFiSandbox", Actions = [new() { Name = "Read" }] },
+                    new() { Name = "edfisandbox", Actions = [new() { Name = "Create" }] },
                 ],
             },
         ];

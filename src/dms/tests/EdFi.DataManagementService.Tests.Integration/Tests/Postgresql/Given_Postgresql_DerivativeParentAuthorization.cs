@@ -51,9 +51,8 @@ public sealed class Given_Postgresql_DerivativeParentAuthorization : PostgresqlA
     /// under test is genuinely authorized rather than falling through to an unrestricted claim.
     /// </summary>
     protected override IClaimSetProvider CreateClaimSetProvider(FixtureContext fixture) =>
-        new ConfigurableClaimSetProvider(
-            fixture,
-            static (_, _) => [AuthorizationStrategyNameConstants.NamespaceBased]
+        new ConfigurableClaimSetProvider(fixture, static (_, _) =>
+            [AuthorizationStrategyNameConstants.NamespaceBased]
         );
 
     protected override IReadOnlyList<DataStoreDerivativeType> LeasedDerivatives =>

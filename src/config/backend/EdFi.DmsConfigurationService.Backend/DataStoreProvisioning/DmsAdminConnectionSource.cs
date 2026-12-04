@@ -102,8 +102,7 @@ public sealed class DmsAdminConnectionSource(
 
     public async Task<DmsAdminConnectionResolution> ResolveAsync(CancellationToken cancellationToken)
     {
-        string configured =
-            options.Value.AdminConnectionString
+        string configured = options.Value.AdminConnectionString
             ?? throw new InvalidOperationException(
                 "DmsDataStoreProvisioning:AdminConnectionString is not configured; static validation should have refused it."
             );
@@ -239,15 +238,11 @@ public sealed class DmsAdminConnectionSource(
         // The cache invokes the factory only for the resolution that starts the call, and before it first
         // yields, so this tells a call this resolution started from one it joined.
         bool startedCall = false;
-        Task<string> fetch = cache.GetOrFetchAsync(
-            null,
-            name,
-            () =>
-            {
-                startedCall = true;
-                return FetchAsync(resolver, new SecretReference(name, null), remaining);
-            }
-        );
+        Task<string> fetch = cache.GetOrFetchAsync(null, name, () =>
+        {
+            startedCall = true;
+            return FetchAsync(resolver, new SecretReference(name, null), remaining);
+        });
 
         string value;
         try
@@ -302,9 +297,8 @@ public sealed class DmsAdminConnectionSource(
         );
 
     private TaskCompletionSource AbandonedCallSignal() =>
-        LazyInitializer.EnsureInitialized(
-            ref _abandonedCallObserved,
-            () => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
+        LazyInitializer.EnsureInitialized(ref _abandonedCallObserved, () =>
+            new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
         );
 
     private static DmsAdminConnectionResolution.Failed Failed(string operation) =>

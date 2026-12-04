@@ -32,13 +32,12 @@ public sealed record DescriptorGetByIdRequest
         Resource = resource;
         DocumentUuid = documentUuid;
         ReadMode = readMode;
-        AuthorizationStrategyEvaluators =
-            authorizationStrategyEvaluators
+        AuthorizationStrategyEvaluators = authorizationStrategyEvaluators
             ?? throw new ArgumentNullException(nameof(authorizationStrategyEvaluators));
         ReadableProfileProjectionContext = readableProfileProjectionContext;
         TraceId = traceId;
-        RelationalAuthorizationContext =
-            relationalAuthorizationContext ?? new RelationalAuthorizationContext([]);
+        RelationalAuthorizationContext = relationalAuthorizationContext
+            ?? new RelationalAuthorizationContext([]);
         ResponseContentCoding = responseContentCoding;
         TenantKey = tenantKey;
     }
@@ -125,14 +124,13 @@ public sealed record DescriptorQueryRequest
         Resource = resource;
         QueryElements = queryElements ?? throw new ArgumentNullException(nameof(queryElements));
         Paging = paging ?? throw new ArgumentNullException(nameof(paging));
-        AuthorizationStrategyEvaluators =
-            authorizationStrategyEvaluators
+        AuthorizationStrategyEvaluators = authorizationStrategyEvaluators
             ?? throw new ArgumentNullException(nameof(authorizationStrategyEvaluators));
         ReadableProfileProjectionContext = readableProfileProjectionContext;
         TraceId = traceId;
         PageOrderingMode = pageOrderingMode;
-        RelationalAuthorizationContext =
-            relationalAuthorizationContext ?? new RelationalAuthorizationContext([]);
+        RelationalAuthorizationContext = relationalAuthorizationContext
+            ?? new RelationalAuthorizationContext([]);
         ChangeVersionRange = changeVersionRange ?? ChangeVersionRange.None;
         ResponseContentCoding = responseContentCoding;
         TenantKey = tenantKey;
@@ -240,15 +238,14 @@ public sealed record DescriptorPartitionRequest
         MappingSet = mappingSet ?? throw new ArgumentNullException(nameof(mappingSet));
         Resource = resource;
         QueryElements = queryElements ?? throw new ArgumentNullException(nameof(queryElements));
-        AuthorizationStrategyEvaluators =
-            authorizationStrategyEvaluators
+        AuthorizationStrategyEvaluators = authorizationStrategyEvaluators
             ?? throw new ArgumentNullException(nameof(authorizationStrategyEvaluators));
         RequestedPartitionCount = requestedPartitionCount;
         MinimumPartitionSize = minimumPartitionSize;
         TraceId = traceId;
         PageOrderingMode = pageOrderingMode;
-        RelationalAuthorizationContext =
-            relationalAuthorizationContext ?? new RelationalAuthorizationContext([]);
+        RelationalAuthorizationContext = relationalAuthorizationContext
+            ?? new RelationalAuthorizationContext([]);
         ChangeVersionRange = changeVersionRange ?? ChangeVersionRange.None;
         TenantKey = tenantKey;
     }

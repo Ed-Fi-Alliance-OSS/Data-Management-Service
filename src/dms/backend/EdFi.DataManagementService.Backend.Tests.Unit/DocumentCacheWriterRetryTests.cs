@@ -47,30 +47,27 @@ public class Given_DocumentCacheWriterRetry
             _logger = new CapturingLogger<DocumentCacheWriterRetryAdapter>();
             DocumentCacheWriterRetryAdapter sut = CreateSut(maxRetryAttempts: 3, logger: _logger);
 
-            _result = await sut.ExecuteAsync(
-                CreateRequest(),
-                (context, _) =>
+            _result = await sut.ExecuteAsync(CreateRequest(), (context, _) =>
+            {
+                _attemptNumbers.Add(context.AttemptNumber);
+                _stateLockCount++;
+                _classificationCount++;
+                _cacheDmlCount++;
+                _acknowledgementCount++;
+                _cacheAheadReclassificationCount++;
+
+                if (context.AttemptNumber < 3)
                 {
-                    _attemptNumbers.Add(context.AttemptNumber);
-                    _stateLockCount++;
-                    _classificationCount++;
-                    _cacheDmlCount++;
-                    _acknowledgementCount++;
-                    _cacheAheadReclassificationCount++;
-
-                    if (context.AttemptNumber < 3)
-                    {
-                        throw new FakeTransientDbException();
-                    }
-
-                    return Task.FromResult<DocumentCacheWriterResult>(
-                        new DocumentCacheWriterResult.CandidateWrittenAcknowledged(
-                            DocumentCacheWriterContractTestData.CreateCandidate(),
-                            acknowledgedContentVersion: 11
-                        )
-                    );
+                    throw new FakeTransientDbException();
                 }
-            );
+
+                return Task.FromResult<DocumentCacheWriterResult>(
+                    new DocumentCacheWriterResult.CandidateWrittenAcknowledged(
+                        DocumentCacheWriterContractTestData.CreateCandidate(),
+                        acknowledgedContentVersion: 11
+                    )
+                );
+            });
         }
 
         [Test]
@@ -119,19 +116,16 @@ public class Given_DocumentCacheWriterRetry
             _logger = new CapturingLogger<DocumentCacheWriterRetryAdapter>();
             DocumentCacheWriterRetryAdapter sut = CreateSut(maxRetryAttempts: 2, logger: _logger);
 
-            _result = await sut.ExecuteAsync(
-                CreateRequest(),
-                (_, _) =>
-                {
-                    _attemptCount++;
-                    throw new FakeTransientDbException(
-                        "DocumentId=998877 DocumentUuid="
-                            + SensitiveDocumentUuid
-                            + " DocumentJson={\"nameOfInstitution\":\"Lincoln\"} authorization-token "
-                            + "ResourceName=School request body"
-                    );
-                }
-            );
+            _result = await sut.ExecuteAsync(CreateRequest(), (_, _) =>
+            {
+                _attemptCount++;
+                throw new FakeTransientDbException(
+                    "DocumentId=998877 DocumentUuid="
+                        + SensitiveDocumentUuid
+                        + " DocumentJson={\"nameOfInstitution\":\"Lincoln\"} authorization-token "
+                        + "ResourceName=School request body"
+                );
+            });
         }
 
         [Test]
@@ -178,14 +172,11 @@ public class Given_DocumentCacheWriterRetry
             _attemptCount = 0;
             DocumentCacheWriterRetryAdapter sut = CreateSut(maxRetryAttempts: 0);
 
-            _result = await sut.ExecuteAsync(
-                CreateRequest(),
-                (_, _) =>
-                {
-                    _attemptCount++;
-                    throw new FakeTransientDbException();
-                }
-            );
+            _result = await sut.ExecuteAsync(CreateRequest(), (_, _) =>
+            {
+                _attemptCount++;
+                throw new FakeTransientDbException();
+            });
         }
 
         [Test]
@@ -219,15 +210,12 @@ public class Given_DocumentCacheWriterRetry
             using CancellationTokenSource cancellationTokenSource = new();
             DocumentCacheWriterRetryAdapter sut = CreateSut(maxRetryAttempts: 3);
 
-            _result = await sut.ExecuteAsync(
-                CreateRequest(cancellationTokenSource.Token),
-                (_, _) =>
-                {
-                    _attemptCount++;
-                    cancellationTokenSource.Cancel();
-                    throw new OperationCanceledException(cancellationTokenSource.Token);
-                }
-            );
+            _result = await sut.ExecuteAsync(CreateRequest(cancellationTokenSource.Token), (_, _) =>
+            {
+                _attemptCount++;
+                cancellationTokenSource.Cancel();
+                throw new OperationCanceledException(cancellationTokenSource.Token);
+            });
         }
 
         [Test]
@@ -263,14 +251,11 @@ public class Given_DocumentCacheWriterRetry
 
             try
             {
-                await sut.ExecuteAsync(
-                    CreateRequest(),
-                    (_, _) =>
-                    {
-                        _attemptCount++;
-                        throw new FakeNonTransientDbException();
-                    }
-                );
+                await sut.ExecuteAsync(CreateRequest(), (_, _) =>
+                {
+                    _attemptCount++;
+                    throw new FakeNonTransientDbException();
+                });
             }
             catch (Exception exception)
             {
@@ -304,20 +289,17 @@ public class Given_DocumentCacheWriterRetry
             _attemptCount = 0;
             DocumentCacheWriterRetryAdapter sut = CreateSut(maxRetryAttempts: 3);
 
-            _result = await sut.ExecuteAsync(
-                CreateRequest(),
-                (_, _) =>
-                {
-                    _attemptCount++;
-                    return Task.FromResult<DocumentCacheWriterResult>(
-                        new DocumentCacheWriterResult.DeterministicInvariantOrTargetFailure(
-                            DocumentCacheWriterInvariantFailureReason.MatchingVersionDocumentUuidMismatch,
-                            currentContentVersion: 11,
-                            candidateContentVersion: 11
-                        )
-                    );
-                }
-            );
+            _result = await sut.ExecuteAsync(CreateRequest(), (_, _) =>
+            {
+                _attemptCount++;
+                return Task.FromResult<DocumentCacheWriterResult>(
+                    new DocumentCacheWriterResult.DeterministicInvariantOrTargetFailure(
+                        DocumentCacheWriterInvariantFailureReason.MatchingVersionDocumentUuidMismatch,
+                        currentContentVersion: 11,
+                        candidateContentVersion: 11
+                    )
+                );
+            });
         }
 
         [Test]
@@ -404,14 +386,11 @@ public class Given_DocumentCacheWriterRetry
             _attemptCount = 0;
             DocumentCacheWriterRetryAdapter sut = CreateSut(maxRetryAttempts: 2);
 
-            _result = await sut.ExecuteAsync(
-                CreateRequest(),
-                (_, _) =>
-                {
-                    _attemptCount++;
-                    throw new DocumentCacheWriterRetryableDeleteRaceException();
-                }
-            );
+            _result = await sut.ExecuteAsync(CreateRequest(), (_, _) =>
+            {
+                _attemptCount++;
+                throw new DocumentCacheWriterRetryableDeleteRaceException();
+            });
         }
 
         [Test]

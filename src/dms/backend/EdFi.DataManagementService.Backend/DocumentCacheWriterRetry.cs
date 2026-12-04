@@ -106,8 +106,8 @@ internal sealed class DocumentCacheWriterRetryAdapter : IDocumentCacheWriterRetr
     {
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _settings.Validate();
-        _writeExceptionClassifier =
-            writeExceptionClassifier ?? throw new ArgumentNullException(nameof(writeExceptionClassifier));
+        _writeExceptionClassifier = writeExceptionClassifier
+            ?? throw new ArgumentNullException(nameof(writeExceptionClassifier));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _telemetry = telemetry ?? NoOpDocumentCacheWriterTelemetry.Instance;
         _pipeline = BuildPipeline();

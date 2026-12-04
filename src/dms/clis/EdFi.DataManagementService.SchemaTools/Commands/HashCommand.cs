@@ -67,47 +67,43 @@ public static class HashCommand
             return LoadResultErrorHandler.Handle(logger, result);
         }
 
-        return CommandErrorHandler.Execute(
-            logger,
-            "Hash computation",
-            () =>
+        return CommandErrorHandler.Execute(logger, "Hash computation", () =>
+        {
+            var nodes = success.NormalizedNodes;
+            var coreEndpoint = nodes
+                .CoreApiSchemaRootNode["projectSchema"]
+                ?["projectEndpointName"]?.GetValue<string>();
+            var extensionCount = nodes.ExtensionApiSchemaRootNodes.Length;
+
+            logger.LogInformation(
+                "Schema loaded and normalized successfully. Core: {CoreEndpoint}, Extensions: {ExtensionCount}",
+                LoggingSanitizer.SanitizeInternalValueForLogging(coreEndpoint),
+                extensionCount
+            );
+
+            if (extensionCount > 0)
             {
-                var nodes = success.NormalizedNodes;
-                var coreEndpoint = nodes
-                    .CoreApiSchemaRootNode["projectSchema"]
-                    ?["projectEndpointName"]?.GetValue<string>();
-                var extensionCount = nodes.ExtensionApiSchemaRootNodes.Length;
+                var extensionEndpoints = nodes
+                    .ExtensionApiSchemaRootNodes.Select(n =>
+                        n["projectSchema"]?["projectEndpointName"]?.GetValue<string>()
+                    )
+                    .Where(n => n is not null);
 
                 logger.LogInformation(
-                    "Schema loaded and normalized successfully. Core: {CoreEndpoint}, Extensions: {ExtensionCount}",
-                    LoggingSanitizer.SanitizeInternalValueForLogging(coreEndpoint),
-                    extensionCount
+                    "Extension endpoints: {Extensions}",
+                    string.Join(
+                        ", ",
+                        extensionEndpoints.Select(LoggingSanitizer.SanitizeInternalValueForLogging)
+                    )
                 );
-
-                if (extensionCount > 0)
-                {
-                    var extensionEndpoints = nodes
-                        .ExtensionApiSchemaRootNodes.Select(n =>
-                            n["projectSchema"]?["projectEndpointName"]?.GetValue<string>()
-                        )
-                        .Where(n => n is not null);
-
-                    logger.LogInformation(
-                        "Extension endpoints: {Extensions}",
-                        string.Join(
-                            ", ",
-                            extensionEndpoints.Select(LoggingSanitizer.SanitizeInternalValueForLogging)
-                        )
-                    );
-                }
-
-                var effectiveSchemaHash = hashProvider.ComputeHash(nodes);
-                logger.LogInformation("Effective schema hash: {Hash}", effectiveSchemaHash);
-
-                Console.WriteLine("Schema normalization successful.");
-                Console.WriteLine($"Effective schema hash: {effectiveSchemaHash}");
-                return 0;
             }
-        );
+
+            var effectiveSchemaHash = hashProvider.ComputeHash(nodes);
+            logger.LogInformation("Effective schema hash: {Hash}", effectiveSchemaHash);
+
+            Console.WriteLine("Schema normalization successful.");
+            Console.WriteLine($"Effective schema hash: {effectiveSchemaHash}");
+            return 0;
+        });
     }
 }

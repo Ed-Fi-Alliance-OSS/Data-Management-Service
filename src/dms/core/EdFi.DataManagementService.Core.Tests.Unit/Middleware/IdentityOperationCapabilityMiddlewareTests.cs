@@ -139,14 +139,11 @@ public class IdentityOperationCapabilityMiddlewareTests
             var middleware = CreateMiddleware();
             bool nextCalled = false;
 
-            await middleware.Execute(
-                requestInfo,
-                () =>
-                {
-                    nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(requestInfo, () =>
+            {
+                nextCalled = true;
+                return Task.CompletedTask;
+            });
 
             nextCalled.Should().BeFalse();
             requestInfo.FrontendResponse.StatusCode.Should().Be(404);
@@ -328,14 +325,11 @@ public class IdentityOperationCapabilityMiddlewareTests
             var middleware = CreateMiddleware();
             bool nextCalled = false;
 
-            await middleware.Execute(
-                requestInfo,
-                () =>
-                {
-                    nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(requestInfo, () =>
+            {
+                nextCalled = true;
+                return Task.CompletedTask;
+            });
 
             nextCalled.Should().BeTrue();
             requestInfo.IdentityProvider.Should().BeSameAs(provider);
@@ -362,14 +356,11 @@ public class IdentityOperationCapabilityMiddlewareTests
             var middleware = CreateMiddleware();
             bool nextCalled = false;
 
-            await middleware.Execute(
-                requestInfo,
-                () =>
-                {
-                    nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(requestInfo, () =>
+            {
+                nextCalled = true;
+                return Task.CompletedTask;
+            });
 
             nextCalled.Should().BeFalse();
             requestInfo.FrontendResponse.StatusCode.Should().Be(404);

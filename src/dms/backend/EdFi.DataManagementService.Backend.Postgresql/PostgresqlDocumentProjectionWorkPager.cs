@@ -63,10 +63,10 @@ internal sealed class PostgresqlDocumentProjectionWorkPager(
         LIMIT @pageSize;
         """;
 
-    private readonly NpgsqlDataSourceCache _dataSourceCache =
-        dataSourceCache ?? throw new ArgumentNullException(nameof(dataSourceCache));
-    private readonly ILogger<PostgresqlDocumentProjectionWorkPager> _logger =
-        logger ?? throw new ArgumentNullException(nameof(logger));
+    private readonly NpgsqlDataSourceCache _dataSourceCache = dataSourceCache
+        ?? throw new ArgumentNullException(nameof(dataSourceCache));
+    private readonly ILogger<PostgresqlDocumentProjectionWorkPager> _logger = logger
+        ?? throw new ArgumentNullException(nameof(logger));
 
     public RelationalProviderToken ProviderToken => RelationalProviderToken.Postgresql;
 

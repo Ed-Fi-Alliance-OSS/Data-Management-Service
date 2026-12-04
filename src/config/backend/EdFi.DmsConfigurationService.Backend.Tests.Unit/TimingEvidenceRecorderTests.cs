@@ -240,9 +240,8 @@ public class TimingEvidenceRecorderTests
                 DataRows(_files.SamplesPath).Select(fields => fields[0]).Distinct(),
             }
                 .Should()
-                .BeEquivalentTo(
-                    new[] { new[] { "0", "1" }, new[] { "0", "1", "2" } },
-                    options => options.WithStrictOrdering()
+                .BeEquivalentTo(new[] { new[] { "0", "1" }, new[] { "0", "1", "2" } }, options =>
+                    options.WithStrictOrdering()
                 );
 
         [Test]

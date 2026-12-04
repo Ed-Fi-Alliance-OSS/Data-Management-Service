@@ -73,8 +73,7 @@ namespace EdFi.DataManagementService.Tests.E2E.Extensions
 
             if (value.StartsWith('[') && value.EndsWith(']') || value.StartsWith('{') && value.EndsWith('}'))
             {
-                using var document =
-                    JsonDocument.Parse(value)
+                using var document = JsonDocument.Parse(value)
                     ?? throw new InvalidOperationException($"Error while parsing {value}");
 
                 return document.RootElement.Clone();

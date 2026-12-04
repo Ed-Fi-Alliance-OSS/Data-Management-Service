@@ -47,49 +47,46 @@ namespace EdFi.DmsConfigurationService.Backend.OpenIddict.Extensions
             // Add authentication with both schemes
             services
                 .AddAuthentication()
-                .AddJwtBearer(
-                    JwtSchemeName,
-                    options =>
+                .AddJwtBearer(JwtSchemeName, options =>
+                {
+                    options.TokenValidationParameters = new TokenValidationParameters
                     {
-                        options.TokenValidationParameters = new TokenValidationParameters
-                        {
-                            ValidateIssuerSigningKey = true,
-                            // IssuerSigningKeys will be set via options pattern below
-                            ValidateIssuer = true,
-                            ValidIssuer = jwtSettings.Issuer,
-                            ValidateAudience = true,
-                            ValidAudience = jwtSettings.Audience,
-                            ValidateLifetime = true,
-                            ClockSkew = JwtTokenValidator.TokenValidationClockSkew,
-                            RequireExpirationTime = true,
-                            RequireSignedTokens = true,
-                        };
+                        ValidateIssuerSigningKey = true,
+                        // IssuerSigningKeys will be set via options pattern below
+                        ValidateIssuer = true,
+                        ValidIssuer = jwtSettings.Issuer,
+                        ValidateAudience = true,
+                        ValidAudience = jwtSettings.Audience,
+                        ValidateLifetime = true,
+                        ClockSkew = JwtTokenValidator.TokenValidationClockSkew,
+                        RequireExpirationTime = true,
+                        RequireSignedTokens = true,
+                    };
 
-                        options.Events = new JwtBearerEvents
+                    options.Events = new JwtBearerEvents
+                    {
+                        OnChallenge = context =>
                         {
-                            OnChallenge = context =>
-                            {
-                                var logger = context.HttpContext.RequestServices.GetRequiredService<
-                                    ILogger<JwtBearerHandler>
-                                >();
-                                logger.LogWarning(
-                                    "JWT authentication challenge: {Error} - {Description}",
-                                    context.Error,
-                                    context.ErrorDescription
-                                );
-                                return Task.CompletedTask;
-                            },
-                            OnAuthenticationFailed = context =>
-                            {
-                                var logger = context.HttpContext.RequestServices.GetRequiredService<
-                                    ILogger<JwtBearerHandler>
-                                >();
-                                logger.LogError(context.Exception, "JWT authentication failed");
-                                return Task.CompletedTask;
-                            },
-                        };
-                    }
-                );
+                            var logger = context.HttpContext.RequestServices.GetRequiredService<
+                                ILogger<JwtBearerHandler>
+                            >();
+                            logger.LogWarning(
+                                "JWT authentication challenge: {Error} - {Description}",
+                                context.Error,
+                                context.ErrorDescription
+                            );
+                            return Task.CompletedTask;
+                        },
+                        OnAuthenticationFailed = context =>
+                        {
+                            var logger = context.HttpContext.RequestServices.GetRequiredService<
+                                ILogger<JwtBearerHandler>
+                            >();
+                            logger.LogError(context.Exception, "JWT authentication failed");
+                            return Task.CompletedTask;
+                        },
+                    };
+                });
 
             // Validation keys come from the shared signing-key snapshot through its configuration manager, and the
             // shared request boundary classifies dependency failures as 503, as on the default Bearer scheme (spec
@@ -135,9 +132,8 @@ namespace EdFi.DmsConfigurationService.Backend.OpenIddict.Extensions
         public static bool HasScope(this ClaimsPrincipal principal, string requiredScope)
         {
             var scopes = principal.GetScopes();
-            return Array.Exists(
-                scopes,
-                scope => scope.Equals(requiredScope, StringComparison.OrdinalIgnoreCase)
+            return Array.Exists(scopes, scope =>
+                scope.Equals(requiredScope, StringComparison.OrdinalIgnoreCase)
             );
         }
 

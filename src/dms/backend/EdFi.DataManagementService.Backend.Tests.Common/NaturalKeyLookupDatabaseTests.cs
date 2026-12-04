@@ -296,10 +296,8 @@ public abstract class NaturalKeyLookupDatabaseTests
                 return matches;
             }
         );
-        var multiStatement = await ExecuteAsync(
-            _builder.BuildCommand(request),
-            (reader, cancellationToken) =>
-                NaturalKeyLookupResultReader.ReadAllResultSetsAsync(reader, request, cancellationToken)
+        var multiStatement = await ExecuteAsync(_builder.BuildCommand(request), (reader, cancellationToken) =>
+            NaturalKeyLookupResultReader.ReadAllResultSetsAsync(reader, request, cancellationToken)
         );
 
         union[0].Should().ContainSingle().Which.Should().BeNull();
@@ -1020,10 +1018,8 @@ public abstract class NaturalKeyLookupDatabaseTests
     {
         var request = Request(groups);
 
-        return ExecuteAsync(
-            _builder.BuildCommand(request),
-            (reader, cancellationToken) =>
-                NaturalKeyLookupResultReader.ReadAllResultSetsAsync(reader, request, cancellationToken)
+        return ExecuteAsync(_builder.BuildCommand(request), (reader, cancellationToken) =>
+            NaturalKeyLookupResultReader.ReadAllResultSetsAsync(reader, request, cancellationToken)
         );
     }
 

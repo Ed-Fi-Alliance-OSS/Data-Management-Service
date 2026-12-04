@@ -76,14 +76,8 @@ internal class DocumentValidator(ICompiledSchemaCache schemaCache) : IDocumentVa
 
         return requiredMembersKey.Length == 0
             ? GetOrAddSchema(requestInfo, CompiledSchemaVariant.Base, RequestSchemaFor(requestInfo))
-            : GetOrAddSchema(
-                requestInfo,
-                requiredMembersKey,
-                () =>
-                    ProfileExcludedRequestMembers.RelaxRequired(
-                        RequestSchemaFor(requestInfo)(),
-                        excludedMembers
-                    )
+            : GetOrAddSchema(requestInfo, requiredMembersKey, () =>
+                ProfileExcludedRequestMembers.RelaxRequired(RequestSchemaFor(requestInfo)(), excludedMembers)
             );
     }
 

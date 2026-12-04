@@ -207,8 +207,7 @@ internal static class CursorPagingExecutionScenario
         ArgumentNullException.ThrowIfNull(harness);
         ArgumentException.ThrowIfNullOrWhiteSpace(expectedProvider);
 
-        ApiIntegrationQueryRecorder recorder =
-            harness.QueryRecorder
+        ApiIntegrationQueryRecorder recorder = harness.QueryRecorder
             ?? throw new InvalidOperationException(
                 "This scenario counts database commands and requires CaptureQueryPlans."
             );
@@ -413,8 +412,7 @@ internal static class CursorPagingExecutionScenario
         ArgumentNullException.ThrowIfNull(harness);
         ArgumentException.ThrowIfNullOrWhiteSpace(expectedProvider);
 
-        ApiIntegrationQueryRecorder recorder =
-            harness.QueryRecorder
+        ApiIntegrationQueryRecorder recorder = harness.QueryRecorder
             ?? throw new InvalidOperationException(
                 "This scenario counts database commands and requires CaptureQueryPlans."
             );
@@ -502,8 +500,7 @@ internal static class CursorPagingExecutionScenario
         ArgumentNullException.ThrowIfNull(harness);
         ArgumentException.ThrowIfNullOrWhiteSpace(expectedProvider);
 
-        ApiIntegrationQueryRecorder recorder =
-            harness.QueryRecorder
+        ApiIntegrationQueryRecorder recorder = harness.QueryRecorder
             ?? throw new InvalidOperationException(
                 "This scenario counts database commands and requires CaptureQueryPlans."
             );

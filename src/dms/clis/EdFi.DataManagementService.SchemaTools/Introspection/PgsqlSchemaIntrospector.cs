@@ -251,18 +251,15 @@ public class PgsqlSchemaIntrospector : SchemaIntrospectorBase
         IReadOnlyList<string> allowlist
     )
     {
-        return (
-            "= ANY(@schemas)",
-            command =>
-            {
+        return ("= ANY(@schemas)", command =>
+        {
 #pragma warning disable S3265 // NpgsqlDbType.Array is meant to be OR'd with element types despite no [Flags]
-                var param = new NpgsqlParameter("@schemas", NpgsqlDbType.Array | NpgsqlDbType.Text)
+            var param = new NpgsqlParameter("@schemas", NpgsqlDbType.Array | NpgsqlDbType.Text)
 #pragma warning restore S3265
-                {
-                    Value = allowlist.ToArray(),
-                };
-                command.Parameters.Add(param);
-            }
-        );
+            {
+                Value = allowlist.ToArray(),
+            };
+            command.Parameters.Add(param);
+        });
     }
 }

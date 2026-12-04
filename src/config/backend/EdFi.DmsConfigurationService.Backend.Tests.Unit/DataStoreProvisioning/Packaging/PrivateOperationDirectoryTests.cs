@@ -277,11 +277,8 @@ public class PrivateOperationDirectoryTests
             );
             _otherFailure = Record.Exception(() =>
                 PrivateOperationDirectory
-                    .Create(
-                        _workspace.OperationsRoot,
-                        other,
-                        beforeClaim: null,
-                        afterClaim: _ => throw new InvalidOperationException("injected")
+                    .Create(_workspace.OperationsRoot, other, beforeClaim: null, afterClaim: _ =>
+                        throw new InvalidOperationException("injected")
                     )
                     .Dispose()
             );
@@ -418,14 +415,11 @@ public class PrivateOperationDirectoryTests
             _injected = new IOException("injected");
             _failure = Record.Exception(() =>
                 _directory
-                    .CreateFile(
-                        PrivateOperationDirectory.CredentialFileName,
-                        afterCreate: stream =>
-                        {
-                            _seen = stream;
-                            throw _injected;
-                        }
-                    )
+                    .CreateFile(PrivateOperationDirectory.CredentialFileName, afterCreate: stream =>
+                    {
+                        _seen = stream;
+                        throw _injected;
+                    })
                     .Dispose()
             );
             _existedAfterFailure = File.Exists(
@@ -491,15 +485,12 @@ public class PrivateOperationDirectoryTests
             _filePath = _directory.PathOf(PrivateOperationDirectory.CredentialFileName);
             _failure = Record.Exception(() =>
                 _directory
-                    .CreateFile(
-                        PrivateOperationDirectory.CredentialFileName,
-                        afterCreate: stream =>
-                        {
-                            _seen = stream;
-                            BlockDeletion();
-                            throw new IOException("injected");
-                        }
-                    )
+                    .CreateFile(PrivateOperationDirectory.CredentialFileName, afterCreate: stream =>
+                    {
+                        _seen = stream;
+                        BlockDeletion();
+                        throw new IOException("injected");
+                    })
                     .Dispose()
             );
             if (File.Exists(_filePath))

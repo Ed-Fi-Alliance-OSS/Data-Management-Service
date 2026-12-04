@@ -570,9 +570,8 @@ public class ReferenceExtractorTests
         {
             documentReferenceArrays.Should().HaveCount(2);
 
-            var courseOfferingArray = Array.Find(
-                documentReferenceArrays,
-                a => a.arrayPath.Value.Contains("courseOfferingReference")
+            var courseOfferingArray = Array.Find(documentReferenceArrays, a =>
+                a.arrayPath.Value.Contains("courseOfferingReference")
             );
             courseOfferingArray.Should().NotBeNull();
             courseOfferingArray!.DocumentReferences.Should().ContainSingle();
@@ -580,9 +579,8 @@ public class ReferenceExtractorTests
                 .DocumentReferences.Single()
                 .ResourceInfo.ResourceName.Value.Should()
                 .Be("CourseOffering");
-            var classPeriodArray = Array.Find(
-                documentReferenceArrays,
-                a => a.arrayPath.Value.Contains("classPeriods")
+            var classPeriodArray = Array.Find(documentReferenceArrays, a =>
+                a.arrayPath.Value.Contains("classPeriods")
             );
             classPeriodArray.Should().NotBeNull();
             classPeriodArray!.DocumentReferences.Should().HaveCount(2);
@@ -699,9 +697,8 @@ public class ReferenceExtractorTests
         {
             documentReferenceArrays.Should().HaveCount(1);
 
-            var classPeriodArray = Array.Find(
-                documentReferenceArrays,
-                a => a.arrayPath.Value.Contains("classPeriods")
+            var classPeriodArray = Array.Find(documentReferenceArrays, a =>
+                a.arrayPath.Value.Contains("classPeriods")
             );
             classPeriodArray.Should().NotBeNull();
             classPeriodArray!.DocumentReferences.Should().HaveCount(2);
@@ -785,9 +782,8 @@ public class ReferenceExtractorTests
         {
             documentReferenceArrays.Should().HaveCount(1);
 
-            var classPeriodArray = Array.Find(
-                documentReferenceArrays,
-                a => a.arrayPath.Value.Contains("classPeriods")
+            var classPeriodArray = Array.Find(documentReferenceArrays, a =>
+                a.arrayPath.Value.Contains("classPeriods")
             );
             classPeriodArray.Should().NotBeNull();
             classPeriodArray!.DocumentReferences.Should().HaveCount(1);
@@ -910,9 +906,8 @@ public class ReferenceExtractorTests
         {
             documentReferenceArrays.Should().HaveCount(1);
 
-            var courseOfferingArray = Array.Find(
-                documentReferenceArrays,
-                a => a.arrayPath.Value.Contains("courseOfferingReference")
+            var courseOfferingArray = Array.Find(documentReferenceArrays, a =>
+                a.arrayPath.Value.Contains("courseOfferingReference")
             );
             courseOfferingArray.Should().NotBeNull();
             courseOfferingArray!.DocumentReferences.Should().ContainSingle();

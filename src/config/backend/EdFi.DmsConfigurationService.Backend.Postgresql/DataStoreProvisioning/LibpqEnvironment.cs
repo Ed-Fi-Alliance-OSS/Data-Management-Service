@@ -274,8 +274,8 @@ internal static class LibpqEnvironment
         {
             ArgumentNullException.ThrowIfNull(passwordFilePath);
             environment[SslModeVariable] = connection.SslMode;
-            environment[SslRootCertificateVariable] =
-                connection.RootCertificate ?? AbsentFilePath(passwordFilePath);
+            environment[SslRootCertificateVariable] = connection.RootCertificate
+                ?? AbsentFilePath(passwordFilePath);
             environment[SslRevocationListVariable] = AbsentFilePath(passwordFilePath);
             environment[SslCertificateModeVariable] = SslCertificateModeDisable;
             environment[GssEncryptionModeVariable] = GssEncryptionModeDisable;

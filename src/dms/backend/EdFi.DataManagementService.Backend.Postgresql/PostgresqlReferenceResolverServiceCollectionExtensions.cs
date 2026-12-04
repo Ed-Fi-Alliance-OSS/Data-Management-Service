@@ -160,10 +160,10 @@ internal sealed class PostgresqlDocumentHydrator(
     ILogger<PostgresqlDocumentHydrator> logger
 ) : IDocumentHydrator
 {
-    private readonly NpgsqlDataSourceProvider _dataSourceProvider =
-        dataSourceProvider ?? throw new ArgumentNullException(nameof(dataSourceProvider));
-    private readonly ILogger<PostgresqlDocumentHydrator> _logger =
-        logger ?? throw new ArgumentNullException(nameof(logger));
+    private readonly NpgsqlDataSourceProvider _dataSourceProvider = dataSourceProvider
+        ?? throw new ArgumentNullException(nameof(dataSourceProvider));
+    private readonly ILogger<PostgresqlDocumentHydrator> _logger = logger
+        ?? throw new ArgumentNullException(nameof(logger));
 
     public async Task<HydratedPage> HydrateAsync(
         ResourceReadPlan plan,

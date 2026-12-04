@@ -320,9 +320,8 @@ public partial class EducationOrganizationProjectionStepDefinitions(InstanceMana
             };
             string projectionUrl = await ProjectionUrlAsync(row["tenant"], row["instance"]);
             string query = RoutePlaceholder()
-                .Replace(
-                    row["query"],
-                    match => DataStoreIdOf(match.Groups["route"].Value).ToString(CultureInfo.InvariantCulture)
+                .Replace(row["query"], match =>
+                    DataStoreIdOf(match.Groups["route"].Value).ToString(CultureInfo.InvariantCulture)
                 );
             string because = $"{credential} at {row["tenant"]}/{row["instance"]} with '{query}'";
 
@@ -521,8 +520,7 @@ public partial class EducationOrganizationProjectionStepDefinitions(InstanceMana
 
         if (response.StatusCode == HttpStatusCode.Created)
         {
-            string location =
-                response.Headers.Location?.ToString()
+            string location = response.Headers.Location?.ToString()
                 ?? throw new InvalidOperationException(
                     $"Projection E2E setup failed: writing {description} returned no Location."
                 );

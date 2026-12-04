@@ -285,9 +285,8 @@ public class CorrelationIdConstructionSiteGuardTests
         [
             .. scanned
                 .Where(path =>
-                    Array.Exists(
-                        testProjectDirectories,
-                        directory => path.StartsWith(directory, StringComparison.Ordinal)
+                    Array.Exists(testProjectDirectories, directory =>
+                        path.StartsWith(directory, StringComparison.Ordinal)
                     )
                 )
                 .Order(StringComparer.Ordinal),

@@ -131,16 +131,15 @@ public class Given_a_database_deployed_through_0036_with_a_128_character_prefix
 
     protected override async Task AfterUpgradeAsync(NpgsqlConnection connection)
     {
-        _isNullableAfterUpgrade =
-            await connection.ExecuteScalarAsync<string>(
-                """
-                SELECT is_nullable
-                FROM information_schema.columns
-                WHERE table_schema = 'dmscs'
-                  AND table_name = 'VendorNamespacePrefix'
-                  AND column_name = 'NamespacePrefix';
-                """
-            ) ?? "";
+        _isNullableAfterUpgrade = await connection.ExecuteScalarAsync<string>(
+            """
+            SELECT is_nullable
+            FROM information_schema.columns
+            WHERE table_schema = 'dmscs'
+              AND table_name = 'VendorNamespacePrefix'
+              AND column_name = 'NamespacePrefix';
+            """
+        ) ?? "";
 
         _primaryKeyColumns = (
             await connection.QueryAsync<string>(

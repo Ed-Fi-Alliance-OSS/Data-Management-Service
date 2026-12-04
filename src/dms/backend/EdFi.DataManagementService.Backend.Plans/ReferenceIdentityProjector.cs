@@ -86,8 +86,7 @@ public static class ReferenceIdentityProjector
         for (var i = 0; i < binding.IdentityFieldOrdinalsInOrder.Length; i++)
         {
             var fieldOrdinal = binding.IdentityFieldOrdinalsInOrder[i];
-            var value =
-                row[fieldOrdinal.ColumnOrdinal]
+            var value = row[fieldOrdinal.ColumnOrdinal]
                 ?? throw new InvalidOperationException(
                     $"Identity field at ordinal {fieldOrdinal.ColumnOrdinal} "
                         + $"(path '{fieldOrdinal.ReferenceJsonPath.Canonical}') is null "

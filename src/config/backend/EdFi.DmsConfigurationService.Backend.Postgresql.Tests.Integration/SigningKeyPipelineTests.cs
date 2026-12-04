@@ -466,19 +466,16 @@ public class SigningKeyPipelineTests : DatabaseTest
             );
             _completedBeforeTheLoad = requests.Count(request => request.IsCompleted);
 
-            _peakHostBackends = await SampleWhileAsync(
-                new HostBackendSampler(),
-                async () =>
-                {
-                    await keyTableLock.RollbackAsync();
-                    _responses = await Task.WhenAll(requests).WaitAsync(TimeSpan.FromSeconds(60));
-                    _bodies = await Task.WhenAll(
-                        _responses.Select(async response =>
-                            JsonNode.Parse(await response.Content.ReadAsStringAsync())!.AsObject()
-                        )
-                    );
-                }
-            );
+            _peakHostBackends = await SampleWhileAsync(new HostBackendSampler(), async () =>
+            {
+                await keyTableLock.RollbackAsync();
+                _responses = await Task.WhenAll(requests).WaitAsync(TimeSpan.FromSeconds(60));
+                _bodies = await Task.WhenAll(
+                    _responses.Select(async response =>
+                        JsonNode.Parse(await response.Content.ReadAsStringAsync())!.AsObject()
+                    )
+                );
+            });
             await TestContext.Out.WriteLineAsync(
                 $"3.4-a observational: peak {HostApplicationName} backends during the release = {_peakHostBackends}"
             );
@@ -536,16 +533,13 @@ public class SigningKeyPipelineTests : DatabaseTest
 
             try
             {
-                await SampleWhileAsync(
-                    _sampler,
-                    async () =>
-                    {
-                        _samplerBackendsAtTheFailure = await CountBackendsAsync(
-                            HostBackendSampler.ApplicationName
-                        );
-                        throw _original;
-                    }
-                );
+                await SampleWhileAsync(_sampler, async () =>
+                {
+                    _samplerBackendsAtTheFailure = await CountBackendsAsync(
+                        HostBackendSampler.ApplicationName
+                    );
+                    throw _original;
+                });
             }
             catch (Exception exception)
             {

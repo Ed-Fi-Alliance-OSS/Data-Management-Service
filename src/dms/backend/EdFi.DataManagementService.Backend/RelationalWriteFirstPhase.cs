@@ -215,8 +215,8 @@ internal sealed class CompositeRelationalWriteFirstPhase(
     /// Keeps transient provider failures (deadlock victim, lock timeout) out of the custom-view attribution:
     /// they say nothing about the view's contract and must keep their retryable write-conflict classification.
     /// </summary>
-    private readonly IRelationalWriteExceptionClassifier _writeExceptionClassifier =
-        writeExceptionClassifier ?? new NoOpRelationalWriteExceptionClassifier();
+    private readonly IRelationalWriteExceptionClassifier _writeExceptionClassifier = writeExceptionClassifier
+        ?? new NoOpRelationalWriteExceptionClassifier();
 
     private sealed record CompositeFirstPhasePlan(
         RelationalCompositeCommand Command,
@@ -1555,8 +1555,10 @@ internal sealed class CompositeRelationalWriteFirstPhase(
         RelationalCompositeCapturedTarget capturedTarget
     )
     {
-        var currentState =
-            RelationalWriteCurrentStateLoader.TranslateHydratedPage(hydratedPage, capturedTarget.DocumentId)
+        var currentState = RelationalWriteCurrentStateLoader.TranslateHydratedPage(
+            hydratedPage,
+            capturedTarget.DocumentId
+        )
             ?? throw new InvalidOperationException(
                 $"Current-state hydration returned no metadata for locked document id {capturedTarget.DocumentId}."
             );

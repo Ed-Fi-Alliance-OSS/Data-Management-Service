@@ -85,8 +85,8 @@ internal sealed class RecordingDocumentCacheReadTelemetry(
     DocumentCacheReadAcquisitionFailureRecorder recorder
 ) : IDocumentCacheReadTelemetry
 {
-    private readonly DocumentCacheReadAcquisitionFailureRecorder _recorder =
-        recorder ?? throw new ArgumentNullException(nameof(recorder));
+    private readonly DocumentCacheReadAcquisitionFailureRecorder _recorder = recorder
+        ?? throw new ArgumentNullException(nameof(recorder));
 
     public void RecordAttempt(DocumentCacheReadTelemetryContext context) =>
         _recorder.RecordTelemetry(nameof(IDocumentCacheReadTelemetry.RecordAttempt), context);
@@ -129,8 +129,8 @@ internal sealed class AcquisitionFailureDocumentCacheReadLookupAdapter(
     DocumentCacheReadAcquisitionFailureRecorder recorder
 ) : IDocumentCacheReadLookupAdapter
 {
-    private readonly DocumentCacheReadAcquisitionFailureRecorder _recorder =
-        recorder ?? throw new ArgumentNullException(nameof(recorder));
+    private readonly DocumentCacheReadAcquisitionFailureRecorder _recorder = recorder
+        ?? throw new ArgumentNullException(nameof(recorder));
 
     public Task<DocumentCacheReadLookupResult<GetResult>> TryGetByIdAsync(
         DocumentCacheReadAccelerationGetByIdRequest request,

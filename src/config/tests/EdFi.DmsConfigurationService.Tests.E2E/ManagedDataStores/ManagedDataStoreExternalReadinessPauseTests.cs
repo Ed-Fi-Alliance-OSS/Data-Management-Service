@@ -125,7 +125,9 @@ public class Given_external_managed_data_store_readiness_pause
                             Due = due,
                         }
                     )
-                ).Should().Be(2);
+                )
+                    .Should()
+                    .Be(2);
                 await cms.ExecuteAsync(
                     """
                     INSERT INTO dmscs."Job" ("JobId", "JobType", "PayloadVersion", "Payload", "Status",

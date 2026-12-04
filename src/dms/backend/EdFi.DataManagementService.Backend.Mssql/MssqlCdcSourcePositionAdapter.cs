@@ -18,12 +18,12 @@ internal sealed class MssqlCdcSourcePositionAdapter(
 {
     private const string HeartbeatSequencePath = "$.sqlServerHeartbeatSequence";
 
-    private readonly IDocumentCacheProviderCommandTimeoutClassifier _timeoutClassifier =
-        timeoutClassifier ?? throw new ArgumentNullException(nameof(timeoutClassifier));
-    private readonly TimeProvider _timeProvider =
-        timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
-    private readonly ILogger<MssqlCdcSourcePositionAdapter> _logger =
-        logger ?? throw new ArgumentNullException(nameof(logger));
+    private readonly IDocumentCacheProviderCommandTimeoutClassifier _timeoutClassifier = timeoutClassifier
+        ?? throw new ArgumentNullException(nameof(timeoutClassifier));
+    private readonly TimeProvider _timeProvider = timeProvider
+        ?? throw new ArgumentNullException(nameof(timeProvider));
+    private readonly ILogger<MssqlCdcSourcePositionAdapter> _logger = logger
+        ?? throw new ArgumentNullException(nameof(logger));
 
     CdcProvider ICdcProviderSourcePositionAdapter.Provider => CdcProvider.SqlServer;
 

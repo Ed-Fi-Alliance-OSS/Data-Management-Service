@@ -2230,14 +2230,17 @@ public class ApplicationTests : DatabaseTest
         }
 
         [Test]
-        public async Task It_rolls_back_the_education_organization_rows() => (
+        public async Task It_rolls_back_the_education_organization_rows() =>
+            (
                 await Connection!.ExecuteScalarAsync<int>(
                     """
                     SELECT count(*) FROM dmscs.ApplicationEducationOrganization aeo
                     WHERE NOT EXISTS (SELECT 1 FROM dmscs.Application a WHERE a.Id = aeo.ApplicationId);
                     """
                 )
-            ).Should().Be(0);
+            )
+                .Should()
+                .Be(0);
 
         [Test]
         public async Task It_rolls_back_the_initial_client_and_its_data_store_assignment()

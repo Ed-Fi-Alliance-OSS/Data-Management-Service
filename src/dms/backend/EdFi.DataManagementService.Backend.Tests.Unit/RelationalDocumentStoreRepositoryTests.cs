@@ -4836,8 +4836,7 @@ public partial class Given_RelationalDocumentStoreRepositoryTests
         ParameterValue(candidateSelectionCommand, "@offset").Should().Be(1L);
         ParameterValue(candidateSelectionCommand, "@limit").Should().Be(1L);
 
-        var selectedCandidatePage =
-            readAccelerationCoordinator.SelectedQueryCandidatePage
+        var selectedCandidatePage = readAccelerationCoordinator.SelectedQueryCandidatePage
             ?? throw new AssertionException("Read acceleration should select an authorized query page.");
         DocumentCacheReadAccelerationCandidatePage authorizedCandidatePage =
             selectedCandidatePage.AuthorizedCandidatePage;
@@ -15048,8 +15047,8 @@ public partial class Given_RelationalDocumentStoreRepositoryTests
         short resourceKeyId = 1
     )
     {
-        var lastModifiedAt =
-            contentLastModifiedAt ?? new DateTimeOffset(2026, 4, 11, 12, 30, 45, TimeSpan.FromHours(-5));
+        var lastModifiedAt = contentLastModifiedAt
+            ?? new DateTimeOffset(2026, 4, 11, 12, 30, 45, TimeSpan.FromHours(-5));
 
         return new DocumentMetadataRow(
             documentId,

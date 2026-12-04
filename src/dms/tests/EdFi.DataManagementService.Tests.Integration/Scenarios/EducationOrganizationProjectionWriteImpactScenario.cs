@@ -299,10 +299,8 @@ internal static class EducationOrganizationProjectionWriteImpactScenario
             phase.WriteMilliseconds.GetOrAdd(kind, static _ => []).Add(timer.Elapsed.TotalMilliseconds);
             if (status != HttpStatusCode.NoContent)
             {
-                phase.Failures.AddOrUpdate(
-                    Signature(status, responseBody),
-                    1,
-                    static (_, count) => count + 1
+                phase.Failures.AddOrUpdate(Signature(status, responseBody), 1, static (_, count) =>
+                    count + 1
                 );
             }
         }
@@ -506,30 +504,26 @@ internal static class EducationOrganizationProjectionWriteImpactScenario
                 );
             }
 
-            await ParallelAsync(
-                RootLocalEducationAgencies + 1,
-                localEducationAgencies,
-                async index =>
-                {
-                    long id = 200_000 + index;
-                    long parent = 200_000 + 1 + (index % RootLocalEducationAgencies);
-                    agencies.Add(
-                        (
-                            id,
-                            await CreateAsync(
-                                harness,
-                                "localEducationAgencies",
-                                LocalEducationAgencyBody(
-                                    id,
-                                    $"District {id}",
-                                    11 + (index % EducationServiceCenters),
-                                    parent
-                                )
+            await ParallelAsync(RootLocalEducationAgencies + 1, localEducationAgencies, async index =>
+            {
+                long id = 200_000 + index;
+                long parent = 200_000 + 1 + (index % RootLocalEducationAgencies);
+                agencies.Add(
+                    (
+                        id,
+                        await CreateAsync(
+                            harness,
+                            "localEducationAgencies",
+                            LocalEducationAgencyBody(
+                                id,
+                                $"District {id}",
+                                11 + (index % EducationServiceCenters),
+                                parent
                             )
                         )
-                    );
-                }
-            );
+                    )
+                );
+            });
             _localEducationAgencies.AddRange(agencies.OrderBy(static agency => agency.Id));
             _parents =
             [
@@ -542,18 +536,14 @@ internal static class EducationOrganizationProjectionWriteImpactScenario
             ];
 
             var created = new ConcurrentBag<(long Id, string Path)>();
-            await ParallelAsync(
-                1,
-                schools,
-                async index =>
-                {
-                    long id = 1_000_000 + index;
-                    long agency = 200_000 + 1 + (index % localEducationAgencies);
-                    created.Add(
-                        (id, await CreateAsync(harness, "schools", SchoolBody(id, $"School {id}", agency)))
-                    );
-                }
-            );
+            await ParallelAsync(1, schools, async index =>
+            {
+                long id = 1_000_000 + index;
+                long agency = 200_000 + 1 + (index % localEducationAgencies);
+                created.Add(
+                    (id, await CreateAsync(harness, "schools", SchoolBody(id, $"School {id}", agency)))
+                );
+            });
             _schools.AddRange(created.OrderBy(static school => school.Id));
             _schoolAgencies =
             [

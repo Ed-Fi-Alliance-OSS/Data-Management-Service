@@ -188,17 +188,15 @@ internal sealed class ValidateStartupInstancesTask(
             // Phase 2: Resource key seed validation — populates the validation cache
 
             var result = await resourceKeyValidationCacheProvider
-                .Read(
-                    primaryKey,
-                    () =>
-                        resourceKeyValidator.ValidateAsync(
-                            fingerprint,
-                            effectiveSchema.ResourceKeyCount,
-                            [.. effectiveSchema.ResourceKeySeedHash],
-                            effectiveSchema.ResourceKeysInIdOrder.ToResourceKeyRows(),
-                            primaryTarget,
-                            cancellationToken
-                        )
+                .Read(primaryKey, () =>
+                    resourceKeyValidator.ValidateAsync(
+                        fingerprint,
+                        effectiveSchema.ResourceKeyCount,
+                        [.. effectiveSchema.ResourceKeySeedHash],
+                        effectiveSchema.ResourceKeysInIdOrder.ToResourceKeyRows(),
+                        primaryTarget,
+                        cancellationToken
+                    )
                 )
                 .Value;
 

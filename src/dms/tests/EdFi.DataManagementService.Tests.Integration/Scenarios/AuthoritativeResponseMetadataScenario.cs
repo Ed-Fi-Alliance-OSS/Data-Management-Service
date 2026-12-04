@@ -419,9 +419,8 @@ internal static class AuthoritativeResponseMetadataScenario
     {
         string[] sql = commands.Select(Normalize).ToArray();
         if (
-            Array.Exists(
-                sql,
-                command => command.Contains("document.DocumentUuid AS DocumentUuid", StringComparison.Ordinal)
+            Array.Exists(sql, command =>
+                command.Contains("document.DocumentUuid AS DocumentUuid", StringComparison.Ordinal)
             )
         )
         {

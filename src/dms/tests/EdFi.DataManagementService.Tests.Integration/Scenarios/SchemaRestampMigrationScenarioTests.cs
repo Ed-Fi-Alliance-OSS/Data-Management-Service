@@ -200,8 +200,7 @@ public class Given_a_cancelled_schema_restamp_tool_process
                 _process,
                 cancellation.Token
             );
-            string ready =
-                await _process.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(30))
+            string ready = await _process.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(30))
                 ?? string.Empty;
             ready.TrimEnd().Should().Be("ready");
             _process.HasExited.Should().BeFalse();

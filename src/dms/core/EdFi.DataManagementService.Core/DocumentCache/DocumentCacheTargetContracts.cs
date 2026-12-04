@@ -220,8 +220,8 @@ public sealed record DocumentCacheTargetEffectiveSettings
         ProjectorFailureBackoff = projectorFailureBackoff;
         ProjectorBaselineHighWaterMark = projectorBaselineHighWaterMark;
         AdministrationWorkflowTimeout = administrationWorkflowTimeout;
-        StatusObservationTimeout =
-            statusObservationTimeout ?? DocumentCacheStatusOptions.DefaultStatusObservationTimeout;
+        StatusObservationTimeout = statusObservationTimeout
+            ?? DocumentCacheStatusOptions.DefaultStatusObservationTimeout;
         StatusEndpointTimeout = statusEndpointTimeout ?? DocumentCacheStatusOptions.DefaultEndpointTimeout;
     }
 
@@ -688,8 +688,7 @@ public sealed record DocumentCacheTargetDiagnostic
         PhysicalSourceFingerprint = physicalSourceFingerprint;
         Lifecycle = lifecycle;
         Inventory = inventory;
-        InventoryComponents =
-            inventoryComponents
+        InventoryComponents = inventoryComponents
             ?? (
                 inventory is null ? null : DocumentCacheInventoryValidationComponents.FromAggregate(inventory)
             );

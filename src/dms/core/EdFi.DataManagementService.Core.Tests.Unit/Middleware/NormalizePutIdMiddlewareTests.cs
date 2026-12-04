@@ -49,14 +49,11 @@ public class NormalizePutIdMiddlewareTests
         {
             _request = Context(body);
             _continued = false;
-            await new NormalizePutIdMiddleware(NullLogger.Instance).Execute(
-                _request,
-                () =>
-                {
-                    _continued = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await new NormalizePutIdMiddleware(NullLogger.Instance).Execute(_request, () =>
+            {
+                _continued = true;
+                return Task.CompletedTask;
+            });
         }
 
         [Test]
@@ -83,14 +80,11 @@ public class NormalizePutIdMiddlewareTests
         {
             _request = Context("{\"id\":" + id + "}");
             _continued = false;
-            await new NormalizePutIdMiddleware(NullLogger.Instance).Execute(
-                _request,
-                () =>
-                {
-                    _continued = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await new NormalizePutIdMiddleware(NullLogger.Instance).Execute(_request, () =>
+            {
+                _continued = true;
+                return Task.CompletedTask;
+            });
         }
 
         [Test]
@@ -122,14 +116,11 @@ public class NormalizePutIdMiddlewareTests
         {
             RequestInfo request = Context(body);
             bool continued = false;
-            await new NormalizePutIdMiddleware(NullLogger.Instance).Execute(
-                request,
-                () =>
-                {
-                    continued = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await new NormalizePutIdMiddleware(NullLogger.Instance).Execute(request, () =>
+            {
+                continued = true;
+                return Task.CompletedTask;
+            });
             continued.Should().BeTrue();
             JsonNode.DeepEquals(request.ParsedBody, JsonNode.Parse(body)).Should().BeTrue();
         }

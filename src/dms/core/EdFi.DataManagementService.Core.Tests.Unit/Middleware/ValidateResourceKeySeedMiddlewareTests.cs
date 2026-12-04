@@ -152,14 +152,11 @@ public class ValidateResourceKeySeedMiddlewareTests
             _validator = validator;
             _requestInfo = CreateRequestInfoWithFingerprint(serviceProvider, fingerprint: null);
 
-            await middleware.Execute(
-                _requestInfo,
-                () =>
-                {
-                    _nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(_requestInfo, () =>
+            {
+                _nextCalled = true;
+                return Task.CompletedTask;
+            });
         }
 
         [Test]
@@ -214,14 +211,11 @@ public class ValidateResourceKeySeedMiddlewareTests
                 new DatabaseFingerprint("1.0", "abc123", 2, new byte[32].ToImmutableArray())
             );
 
-            await middleware.Execute(
-                _requestInfo,
-                () =>
-                {
-                    _nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(_requestInfo, () =>
+            {
+                _nextCalled = true;
+                return Task.CompletedTask;
+            });
         }
 
         [Test]
@@ -270,14 +264,11 @@ public class ValidateResourceKeySeedMiddlewareTests
                 new DatabaseFingerprint("1.0", "abc123", 2, new byte[32].ToImmutableArray())
             );
 
-            await middleware.Execute(
-                _requestInfo,
-                () =>
-                {
-                    _nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(_requestInfo, () =>
+            {
+                _nextCalled = true;
+                return Task.CompletedTask;
+            });
         }
 
         [Test]
@@ -368,23 +359,17 @@ public class ValidateResourceKeySeedMiddlewareTests
             _requestInfo1 = CreateRequestInfoWithFingerprint(serviceProvider, fingerprint);
             _requestInfo2 = CreateRequestInfoWithFingerprint(serviceProvider, fingerprint);
 
-            await middleware.Execute(
-                _requestInfo1,
-                () =>
-                {
-                    _nextCalled1 = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(_requestInfo1, () =>
+            {
+                _nextCalled1 = true;
+                return Task.CompletedTask;
+            });
 
-            await middleware.Execute(
-                _requestInfo2,
-                () =>
-                {
-                    _nextCalled2 = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(_requestInfo2, () =>
+            {
+                _nextCalled2 = true;
+                return Task.CompletedTask;
+            });
         }
 
         [Test]
@@ -455,23 +440,17 @@ public class ValidateResourceKeySeedMiddlewareTests
             _requestInfo1 = CreateRequestInfoWithFingerprint(serviceProvider, fingerprint);
             _requestInfo2 = CreateRequestInfoWithFingerprint(serviceProvider, fingerprint);
 
-            await middleware.Execute(
-                _requestInfo1,
-                () =>
-                {
-                    _nextCalled1 = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(_requestInfo1, () =>
+            {
+                _nextCalled1 = true;
+                return Task.CompletedTask;
+            });
 
-            await middleware.Execute(
-                _requestInfo2,
-                () =>
-                {
-                    _nextCalled2 = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(_requestInfo2, () =>
+            {
+                _nextCalled2 = true;
+                return Task.CompletedTask;
+            });
         }
 
         [Test]
@@ -562,14 +541,11 @@ public class ValidateResourceKeySeedMiddlewareTests
                 new DatabaseFingerprint("1.0", "abc123", 42, new byte[32].ToImmutableArray())
             );
 
-            await middleware.Execute(
-                requestInfo,
-                () =>
-                {
-                    _nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(requestInfo, () =>
+            {
+                _nextCalled = true;
+                return Task.CompletedTask;
+            });
         }
 
         [Test]
@@ -653,14 +629,11 @@ public class ValidateResourceKeySeedMiddlewareTests
                 new DatabaseFingerprint("1.0", "abc123", 2, new byte[32].ToImmutableArray())
             );
 
-            await middleware.Execute(
-                _requestInfo,
-                () =>
-                {
-                    _nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(_requestInfo, () =>
+            {
+                _nextCalled = true;
+                return Task.CompletedTask;
+            });
         }
 
         [Test]
@@ -803,18 +776,14 @@ public class ValidateResourceKeySeedMiddlewareTests
             RequestInfo requestInfo = CreateRequestInfoWithFingerprint(serviceProvider, fingerprint);
             bool nextCalled = false;
 
-            await middleware.Execute(
-                requestInfo,
-                () =>
-                {
-                    nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(requestInfo, () =>
+            {
+                nextCalled = true;
+                return Task.CompletedTask;
+            });
 
-            await middleware.Execute(
-                CreateRequestInfoWithFingerprint(serviceProvider, fingerprint),
-                () => Task.CompletedTask
+            await middleware.Execute(CreateRequestInfoWithFingerprint(serviceProvider, fingerprint), () =>
+                Task.CompletedTask
             );
 
             return new Outcome(requestInfo, nextCalled, validator, logger);

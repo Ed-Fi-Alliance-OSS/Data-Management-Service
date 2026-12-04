@@ -98,9 +98,7 @@ public class Given_A_Postgresql_Descriptor_Lowered_Uri_Index_On_Default_And_C_Lo
         locale.Single()["datctype"].Should().Be("C");
 
         // An index that followed the database default would not fold É here.
-        (await _cLocaleDatabase.ExecuteScalarAsync<string>("SELECT lower('É');"))
-            .Should()
-            .Be("É");
+        (await _cLocaleDatabase.ExecuteScalarAsync<string>("SELECT lower('É');")).Should().Be("É");
     }
 
     [Test]

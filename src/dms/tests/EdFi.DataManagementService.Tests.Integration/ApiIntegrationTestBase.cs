@@ -340,10 +340,9 @@ public abstract class ApiIntegrationTestBase
     /// <summary>Builds the host over the leased databases and the harness that drives it.</summary>
     private async Task StartHostAsync()
     {
-        FixtureContext fixtureContext =
-            _fixtureContext ?? throw new InvalidOperationException("The fixture context is not loaded.");
-        string leasedConnectionString =
-            _leasedConnectionString
+        FixtureContext fixtureContext = _fixtureContext
+            ?? throw new InvalidOperationException("The fixture context is not loaded.");
+        string leasedConnectionString = _leasedConnectionString
             ?? throw new InvalidOperationException("The test database is not leased.");
 
         _startupStatusFilePath = Path.Combine(Path.GetTempPath(), $"api-int-startup-{Guid.NewGuid():N}.json");

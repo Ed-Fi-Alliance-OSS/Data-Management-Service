@@ -319,8 +319,8 @@ public class DatabaseOptionsStartupTests
 
             DatabaseOptions shippedOptions = new()
             {
-                DatabaseConnection =
-                    shippedConfiguration["DatabaseSettings:DatabaseConnection"] ?? string.Empty,
+                DatabaseConnection = shippedConfiguration["DatabaseSettings:DatabaseConnection"]
+                    ?? string.Empty,
                 EncryptionKey = shippedConfiguration["DatabaseSettings:EncryptionKey"] ?? string.Empty,
             };
 

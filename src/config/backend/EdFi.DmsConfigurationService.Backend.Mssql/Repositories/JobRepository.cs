@@ -82,8 +82,7 @@ public sealed class JobRepository(
                 // transaction must fail rather than let the insert run outside it: reading IsolationLevel
                 // throws once the transaction has been committed, rolled back, or disposed.
                 _ = transaction.IsolationLevel;
-                DbConnection connection =
-                    transaction.Connection
+                DbConnection connection = transaction.Connection
                     ?? throw new InvalidOperationException("The supplied transaction has no connection.");
                 await connection.ExecuteAsync(insert);
             }

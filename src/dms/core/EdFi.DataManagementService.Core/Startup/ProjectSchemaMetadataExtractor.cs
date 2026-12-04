@@ -39,20 +39,16 @@ public static class ProjectSchemaMetadataExtractor
             schemaNode["projectSchema"] as JsonObject
             ?? throw new InvalidOperationException("Schema node missing 'projectSchema' property");
 
-        var projectEndpointName =
-            projectSchema["projectEndpointName"]?.GetValue<string>()
+        var projectEndpointName = projectSchema["projectEndpointName"]?.GetValue<string>()
             ?? throw new InvalidOperationException("projectSchema missing 'projectEndpointName'");
 
-        var projectName =
-            projectSchema["projectName"]?.GetValue<string>()
+        var projectName = projectSchema["projectName"]?.GetValue<string>()
             ?? throw new InvalidOperationException("projectSchema missing 'projectName'");
 
-        var projectVersion =
-            projectSchema["projectVersion"]?.GetValue<string>()
+        var projectVersion = projectSchema["projectVersion"]?.GetValue<string>()
             ?? throw new InvalidOperationException("projectSchema missing 'projectVersion'");
 
-        var isExtensionProject =
-            projectSchema["isExtensionProject"]?.GetValue<bool>()
+        var isExtensionProject = projectSchema["isExtensionProject"]?.GetValue<bool>()
             ?? throw new InvalidOperationException("projectSchema missing 'isExtensionProject'");
 
         // Compute per-project hash using canonical JSON serialization.

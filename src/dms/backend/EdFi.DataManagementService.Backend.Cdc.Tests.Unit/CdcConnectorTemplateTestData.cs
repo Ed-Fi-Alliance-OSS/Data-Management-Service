@@ -248,8 +248,8 @@ internal static class CdcConnectorTemplateTestData
         CoreCdc.CdcBinding? binding = null
     )
     {
-        CdcSourceFingerprint boundFingerprint =
-            boundPhysicalSourceFingerprint ?? SourceFingerprintFor(provider);
+        CdcSourceFingerprint boundFingerprint = boundPhysicalSourceFingerprint
+            ?? SourceFingerprintFor(provider);
 
         return new CdcProviderSetupResult(
             Provider: provider,
@@ -438,8 +438,8 @@ internal static class CdcConnectorTemplateTestData
         CoreCdc.CdcBinding? binding = null
     )
     {
-        CdcSafeName artifactName =
-            safeArtifactName ?? DefaultSqlServerCaptureInstanceName(tableKind, binding);
+        CdcSafeName artifactName = safeArtifactName
+            ?? DefaultSqlServerCaptureInstanceName(tableKind, binding);
         var observedValues = new Dictionary<string, string>
         {
             ["capture_instance"] = artifactName.Value,

@@ -412,17 +412,13 @@ internal class Given_CdcProviderSetupOrchestration(Ddl.CdcProvider provider)
     )
     {
         int writes = 0;
-        var store = new LocalCdcWorkflowJournalStore(
-            _root,
-            TimeProvider.System,
-            b =>
+        var store = new LocalCdcWorkflowJournalStore(_root, TimeProvider.System, b =>
+        {
+            if (b == boundary && ++writes == 2)
             {
-                if (b == boundary && ++writes == 2)
-                {
-                    throw new IOException("private-source-secret");
-                }
+                throw new IOException("private-source-secret");
             }
-        );
+        });
         _controller = new(
             store,
             _services.GetRequiredService<ICdcBindingLifecycleService>(),

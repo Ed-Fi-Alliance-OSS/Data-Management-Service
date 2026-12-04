@@ -65,8 +65,8 @@ public sealed partial class DmsDataStoreProvisioningService
             return new DmsDataStoreDeleteResult.Failure(refusal, DmsCleanupReport.Clean);
         }
 
-        DmsProvisioningFailure? invalid =
-            ValidateTargetName(request.TargetName) ?? ValidateSourceIdentity(request.ExpectedSourceIdentity);
+        DmsProvisioningFailure? invalid = ValidateTargetName(request.TargetName)
+            ?? ValidateSourceIdentity(request.ExpectedSourceIdentity);
         if (invalid is not null)
         {
             return new DmsDataStoreDeleteResult.Failure(invalid, DmsCleanupReport.Clean);
@@ -194,62 +194,55 @@ public sealed partial class DmsDataStoreProvisioningService
             await TestHooks.AtAsync(DmsProvisioningHookPoint.BeforeFence, scope.Operation, scope.CallerToken);
             await FenceAsync(scope, target, instance, fenceKeepsNoSession ? null : targetSession, deletion);
 
-            await WhileFencedAsync(
-                scope,
-                deletion,
-                async () =>
+            await WhileFencedAsync(scope, deletion, async () =>
+            {
+                // Ownership and instance again, now that no other session can change them.
+                // SQL Server: the holder holds the single-user slot, so it reads the identity itself.
+                // That read runs on the holder's gate: its deadline covers the gate wait (one CommandTimeout,
+                // a heartbeat probe's bound) and SQL Server's holder bound (one CommandTimeout).
+                await VerifyOwnedAsync(
+                    scope,
+                    fenceKeepsNoSession
+                        ? token => engine.ReadIdentityOnHolderAsync(scope.Holder, target, token)
+                        : token => engine.ReadIdentityAsync(session, token),
+                    fenceKeepsNoSession ? options.Value.CommandTimeout * 2 : options.Value.CommandTimeout,
+                    request.ExpectedSourceIdentity,
+                    VerifyFencedStep
+                );
+
+                DmsLiveTargetState fenced = await scope.ReadAsync(VerifyFencedStep, token =>
+                    engine.InspectAsync(target, token)
+                );
+                switch (fenced)
                 {
-                    // Ownership and instance again, now that no other session can change them.
-                    // SQL Server: the holder holds the single-user slot, so it reads the identity itself.
-                    // That read runs on the holder's gate: its deadline covers the gate wait (one CommandTimeout,
-                    // a heartbeat probe's bound) and SQL Server's holder bound (one CommandTimeout).
-                    await VerifyOwnedAsync(
-                        scope,
-                        fenceKeepsNoSession
-                            ? token => engine.ReadIdentityOnHolderAsync(scope.Holder, target, token)
-                            : token => engine.ReadIdentityAsync(session, token),
-                        fenceKeepsNoSession ? options.Value.CommandTimeout * 2 : options.Value.CommandTimeout,
-                        request.ExpectedSourceIdentity,
-                        VerifyFencedStep
-                    );
-
-                    DmsLiveTargetState fenced = await scope.ReadAsync(
-                        VerifyFencedStep,
-                        token => engine.InspectAsync(target, token)
-                    );
-                    switch (fenced)
-                    {
-                        case DmsLiveTargetState.Fenced under
-                            when under.Instance.IsSameStableInstance(instance):
-                            break;
-                        case DmsLiveTargetState.Present under
-                            when under.Instance.IsSameStableInstance(instance):
-                            // Our instance accepts connections again: exclusivity no longer holds.
-                            throw StepFailed(
-                                DmsProvisioningFailureCode.ExclusiveAccessNotEstablished,
-                                VerifyFencedStep
-                            );
-                        default:
-                            deletion.Displaced();
-                            throw StepFailed(DmsProvisioningFailureCode.InstanceChanged, VerifyFencedStep);
-                    }
-
-                    if (!fenceKeepsNoSession)
-                    {
-                        // Our own session is closed and proven gone before the drop checks for sessions.
-                        sessionClosed = true;
-                        await session.DisposeAsync();
-                        await ReleaseTargetSessionAsync(scope, targetSession);
-                    }
-
-                    // D-23: the last await point before the drop.
-                    await TestHooks.AtAsync(
-                        DmsProvisioningHookPoint.BeforeDrop,
-                        scope.Operation,
-                        scope.CallerToken
-                    );
+                    case DmsLiveTargetState.Fenced under when under.Instance.IsSameStableInstance(instance):
+                        break;
+                    case DmsLiveTargetState.Present under when under.Instance.IsSameStableInstance(instance):
+                        // Our instance accepts connections again: exclusivity no longer holds.
+                        throw StepFailed(
+                            DmsProvisioningFailureCode.ExclusiveAccessNotEstablished,
+                            VerifyFencedStep
+                        );
+                    default:
+                        deletion.Displaced();
+                        throw StepFailed(DmsProvisioningFailureCode.InstanceChanged, VerifyFencedStep);
                 }
-            );
+
+                if (!fenceKeepsNoSession)
+                {
+                    // Our own session is closed and proven gone before the drop checks for sessions.
+                    sessionClosed = true;
+                    await session.DisposeAsync();
+                    await ReleaseTargetSessionAsync(scope, targetSession);
+                }
+
+                // D-23: the last await point before the drop.
+                await TestHooks.AtAsync(
+                    DmsProvisioningHookPoint.BeforeDrop,
+                    scope.Operation,
+                    scope.CallerToken
+                );
+            });
         }
         finally
         {
@@ -425,17 +418,8 @@ public sealed partial class DmsDataStoreProvisioningService
                 DropTargetStep,
                 options.Value.CommandTimeout * 4,
                 token =>
-                    DispatchAsync(
-                        deletion.DropDispatched,
-                        deletion.NotDispatched,
-                        () =>
-                            engine.DropInstanceAsync(
-                                scope.Holder,
-                                target,
-                                instance,
-                                DmsDropReason.Delete,
-                                token
-                            )
+                    DispatchAsync(deletion.DropDispatched, deletion.NotDispatched, () =>
+                        engine.DropInstanceAsync(scope.Holder, target, instance, DmsDropReason.Delete, token)
                     ),
                 deletion.ObserveDrop
             );

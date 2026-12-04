@@ -657,32 +657,26 @@ public class JobLeaseRepositoryTests
             }
 
             JobLeaseRepository repository = Repository();
-            await Record(
-                "renew",
-                claim => repository.Renew(claim.Id, OwnerA, claim.FencingToken, 120, default)
+            await Record("renew", claim =>
+                repository.Renew(claim.Id, OwnerA, claim.FencingToken, 120, default)
             );
-            await Record(
-                "complete",
-                claim => repository.Complete(claim.Id, OwnerA, claim.FencingToken, default)
+            await Record("complete", claim =>
+                repository.Complete(claim.Id, OwnerA, claim.FencingToken, default)
             );
-            await Record(
-                "fail terminal",
-                claim =>
-                    repository.FailTerminal(
-                        claim.Id,
-                        OwnerA,
-                        claim.FencingToken,
-                        JobErrorCode.HandlerFailed,
-                        default
-                    )
+            await Record("fail terminal", claim =>
+                repository.FailTerminal(
+                    claim.Id,
+                    OwnerA,
+                    claim.FencingToken,
+                    JobErrorCode.HandlerFailed,
+                    default
+                )
             );
-            await Record(
-                "fail transient",
-                claim => repository.FailTransient(claim.Id, OwnerA, claim.FencingToken, 90, default)
+            await Record("fail transient", claim =>
+                repository.FailTransient(claim.Id, OwnerA, claim.FencingToken, 90, default)
             );
-            await Record(
-                "release",
-                claim => repository.ReleaseToPending(claim.Id, OwnerA, claim.FencingToken, default)
+            await Record("release", claim =>
+                repository.ReleaseToPending(claim.Id, OwnerA, claim.FencingToken, default)
             );
 
             async Task Record(string name, Func<ClaimedJob, Task<JobWriteResult>> write)

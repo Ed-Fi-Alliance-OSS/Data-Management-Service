@@ -451,14 +451,12 @@ public sealed class CdcKafkaProvisioning : ICdcKafkaAdministrationTransport
         var kafka = journal.Operations.Where(o => o.Effect == CdcWorkflowEffect.PrepareKafka).ToArray();
         Require(
             kafka.Length <= 1
-                && Array.TrueForAll(
-                    kafka,
-                    o =>
-                        o.IntendedAt
-                        >= journal
-                            .Operations.Single(a => a.Effect == CdcWorkflowEffect.ActivateProjection)
-                            .Completions[0]
-                            .ReconciledAt
+                && Array.TrueForAll(kafka, o =>
+                    o.IntendedAt
+                    >= journal
+                        .Operations.Single(a => a.Effect == CdcWorkflowEffect.ActivateProjection)
+                        .Completions[0]
+                        .ReconciledAt
                 )
         );
         var exact = await _bindings.ExactMatchBindingAsync(binding, token);

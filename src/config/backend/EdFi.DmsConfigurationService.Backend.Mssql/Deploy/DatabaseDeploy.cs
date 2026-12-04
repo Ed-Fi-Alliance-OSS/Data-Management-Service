@@ -58,9 +58,8 @@ public class DatabaseDeploy : IDatabaseDeploy
 
         UpgradeEngineBuilder builder = DeployChanges
             .To.SqlDatabase(connectionString)
-            .WithScriptsEmbeddedInAssembly(
-                Assembly.GetExecutingAssembly(),
-                name => IsDeployScript(name) && (ScriptFilter?.Invoke(name) ?? true)
+            .WithScriptsEmbeddedInAssembly(Assembly.GetExecutingAssembly(), name =>
+                IsDeployScript(name) && (ScriptFilter?.Invoke(name) ?? true)
             )
             .JournalToSqlTable("dbo", "dmscs_SchemaVersions")
             .WithVariablesDisabled()

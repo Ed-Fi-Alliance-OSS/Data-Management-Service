@@ -197,10 +197,8 @@ public class MssqlConnectionAcquisitionTests
     public class Given_A_Lease
     {
         private static MssqlConnectionAcquisition AcquisitionReturning(DbConnection connection) =>
-            new(
-                new SqlClientPoolClearing(),
-                NullLogger<MssqlConnectionAcquisition>.Instance,
-                _ => connection
+            new(new SqlClientPoolClearing(), NullLogger<MssqlConnectionAcquisition>.Instance, _ =>
+                connection
             );
 
         [Test]

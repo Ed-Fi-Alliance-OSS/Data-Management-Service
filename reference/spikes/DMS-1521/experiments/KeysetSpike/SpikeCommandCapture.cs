@@ -378,8 +378,7 @@ public sealed class SpikeCommandCapture : IDisposable
             Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
             ActivityStopped = activity =>
             {
-                string? statement =
-                    activity.GetTagItem("db.statement")?.ToString()
+                string? statement = activity.GetTagItem("db.statement")?.ToString()
                     ?? activity.GetTagItem("db.query.text")?.ToString();
                 if (statement is not null)
                 {

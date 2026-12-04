@@ -35,9 +35,8 @@ internal static class RelationalModelCanonicalization
             .ThenBy(table => table.Table.Name, StringComparer.Ordinal)
             .ToArray();
 
-        var rootTable = Array.Find(
-            canonicalTables,
-            table => string.Equals(table.JsonScope.Canonical, "$", StringComparison.Ordinal)
+        var rootTable = Array.Find(canonicalTables, table =>
+            string.Equals(table.JsonScope.Canonical, "$", StringComparison.Ordinal)
         );
 
         if (rootTable is null)

@@ -31,8 +31,7 @@ public sealed class KeyVaultConfigurationPlugin : EdFiApiPlugin
         // The vault address is ordinary operator configuration, read from what is already layered.
         // Throwing here fails startup naming this plugin, which is the right outcome for a plugin
         // allowlisted without the one setting it needs.
-        string vaultUri =
-            bootstrapConfiguration["Acme:KeyVault:VaultUri"]
+        string vaultUri = bootstrapConfiguration["Acme:KeyVault:VaultUri"]
             ?? throw new InvalidOperationException(
                 "Set Acme:KeyVault:VaultUri to the vault's address, such as https://my-vault.vault.azure.net/."
             );

@@ -24,8 +24,7 @@ public class OpenApiGenerator(ILogger<OpenApiGenerator> _logger)
 
         _logger.LogDebug("Loading core schema from: {CoreSchemaPath}", coreSchemaPath);
 
-        JsonNode coreSchema =
-            JsonNode.Parse(File.ReadAllText(coreSchemaPath))
+        JsonNode coreSchema = JsonNode.Parse(File.ReadAllText(coreSchemaPath))
             ?? throw new InvalidOperationException("Invalid core schema file.");
 
         JsonNode[] extensionSchemas = [];
@@ -33,8 +32,7 @@ public class OpenApiGenerator(ILogger<OpenApiGenerator> _logger)
         {
             _logger.LogDebug("Loading extension schema from: {ExtensionSchemaPath}", extensionSchemaPath);
             string content = File.ReadAllText(extensionSchemaPath);
-            JsonNode parsedNode =
-                JsonNode.Parse(content)
+            JsonNode parsedNode = JsonNode.Parse(content)
                 ?? throw new InvalidOperationException("Invalid extension schema file.");
             extensionSchemas = [parsedNode];
         }

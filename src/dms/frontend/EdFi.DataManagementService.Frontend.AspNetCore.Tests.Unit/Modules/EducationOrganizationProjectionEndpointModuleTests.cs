@@ -228,9 +228,8 @@ public class Given_The_Projection_Route_In_A_Route_Mode(ProjectionRouteMode mode
     private string ConcreteUrl(string suffix) => $"http://localhost{mode.ConcretePrefix}{suffix}";
 
     private static string Substitute(string template) =>
-        ProjectionRouteMode.PlaceholderValues.Aggregate(
-            template,
-            (url, placeholder) => url.Replace(placeholder.Key, placeholder.Value, StringComparison.Ordinal)
+        ProjectionRouteMode.PlaceholderValues.Aggregate(template, (url, placeholder) =>
+            url.Replace(placeholder.Key, placeholder.Value, StringComparison.Ordinal)
         );
 
     private void ShouldHaveDispatchedThisModesRequest(string expectedPath)

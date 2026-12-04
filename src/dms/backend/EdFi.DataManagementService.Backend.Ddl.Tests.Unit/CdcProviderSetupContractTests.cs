@@ -213,10 +213,10 @@ internal static class CdcProviderSetupContractTestData
         DbTableName? trackedChangeTable = null
     )
     {
-        DbTableName resolvedResourceTable =
-            resourceTable ?? new DbTableName(new DbSchemaName("edfi"), "School");
-        DbTableName resolvedTrackedChangeTable =
-            trackedChangeTable ?? new DbTableName(new DbSchemaName("tracked_changes_edfi"), "School");
+        DbTableName resolvedResourceTable = resourceTable
+            ?? new DbTableName(new DbSchemaName("edfi"), "School");
+        DbTableName resolvedTrackedChangeTable = trackedChangeTable
+            ?? new DbTableName(new DbSchemaName("tracked_changes_edfi"), "School");
 
         return CdcDmsManagedTableInventoryContract.Normalize(
             [

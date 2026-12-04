@@ -108,14 +108,11 @@ public class DuplicatePropertiesMiddlewareTest
             _nextCalls = 0;
             _requestInfo = RawRequest(json);
             await Middleware()
-                .Execute(
-                    _requestInfo,
-                    () =>
-                    {
-                        _nextCalls++;
-                        return Task.CompletedTask;
-                    }
-                );
+                .Execute(_requestInfo, () =>
+                {
+                    _nextCalls++;
+                    return Task.CompletedTask;
+                });
         }
 
         [Test]
@@ -144,14 +141,11 @@ public class DuplicatePropertiesMiddlewareTest
             };
             _nextCalls = 0;
             await Middleware()
-                .Execute(
-                    _requestInfo,
-                    () =>
-                    {
-                        _nextCalls++;
-                        return Task.CompletedTask;
-                    }
-                );
+                .Execute(_requestInfo, () =>
+                {
+                    _nextCalls++;
+                    return Task.CompletedTask;
+                });
         }
 
         [Test]
@@ -172,14 +166,11 @@ public class DuplicatePropertiesMiddlewareTest
         {
             _nextCalls = 0;
             await Middleware()
-                .Execute(
-                    RawRequest(body),
-                    () =>
-                    {
-                        _nextCalls++;
-                        return Task.CompletedTask;
-                    }
-                );
+                .Execute(RawRequest(body), () =>
+                {
+                    _nextCalls++;
+                    return Task.CompletedTask;
+                });
         }
 
         [Test]
@@ -918,14 +909,11 @@ public class DuplicatePropertiesMiddlewareTest
             );
             _requestInfo = new(frontEndRequest, RequestMethod.POST, No.ServiceProvider);
             await ProblemJsonMiddleware()
-                .Execute(
-                    _requestInfo,
-                    () =>
-                    {
-                        _nextWasCalled = true;
-                        return Task.CompletedTask;
-                    }
-                );
+                .Execute(_requestInfo, () =>
+                {
+                    _nextWasCalled = true;
+                    return Task.CompletedTask;
+                });
         }
 
         [Test]

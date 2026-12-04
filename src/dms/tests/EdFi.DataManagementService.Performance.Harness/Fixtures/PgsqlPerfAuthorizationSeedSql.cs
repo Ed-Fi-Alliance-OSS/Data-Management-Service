@@ -17,47 +17,43 @@ namespace EdFi.DataManagementService.Performance.Harness.Fixtures;
 /// </summary>
 public static class PgsqlPerfAuthorizationSeedSql
 {
-    public static string SchoolDocumentInsertSql(PerfAuthorizationSeedDefinition seed) =>
-        $"""
-            INSERT INTO "dms"."Document" ("DocumentId", "DocumentUuid", "ResourceKeyId")
-            OVERRIDING SYSTEM VALUE
-            VALUES ({seed.SchoolDocumentId}, '{PerfAuthorizationSeedDefinition.SchoolDocumentUuid}'::uuid, @{PerfFixtureLoaderParameters.ResourceKeyId});
-            """;
+    public static string SchoolDocumentInsertSql(PerfAuthorizationSeedDefinition seed) => $"""
+        INSERT INTO "dms"."Document" ("DocumentId", "DocumentUuid", "ResourceKeyId")
+        OVERRIDING SYSTEM VALUE
+        VALUES ({seed.SchoolDocumentId}, '{PerfAuthorizationSeedDefinition.SchoolDocumentUuid}'::uuid, @{PerfFixtureLoaderParameters.ResourceKeyId});
+        """;
 
     /// <summary>
     /// Only the payload-backed columns are written; the AuthHierarchy and AbstractIdentity
     /// triggers do the rest, exactly as they do for a production POST.
     /// </summary>
-    public static string SchoolInsertSql(PerfAuthorizationSeedDefinition seed) =>
-        $"""
-            INSERT INTO "edfi"."School" ("DocumentId", "NameOfInstitution", "SchoolId")
-            VALUES ({seed.SchoolDocumentId}, '{PerfAuthorizationSeedDefinition.NameOfInstitution}', {PerfAuthorizationSeedDefinition.SchoolId});
-            """;
+    public static string SchoolInsertSql(PerfAuthorizationSeedDefinition seed) => $"""
+        INSERT INTO "edfi"."School" ("DocumentId", "NameOfInstitution", "SchoolId")
+        VALUES ({seed.SchoolDocumentId}, '{PerfAuthorizationSeedDefinition.NameOfInstitution}', {PerfAuthorizationSeedDefinition.SchoolId});
+        """;
 
-    public static string SsaDocumentInsertSql(PerfAuthorizationSeedDefinition seed) =>
-        $"""
-            INSERT INTO "dms"."Document" ("DocumentId", "DocumentUuid", "ResourceKeyId")
-            OVERRIDING SYSTEM VALUE
-            SELECT
-                {seed.SsaDocumentIdBase} + k,
-                ('{PerfAuthorizationSeedDefinition.SsaDocumentUuidPrefix}' || lpad(to_hex(k), 12, '0'))::uuid,
-                @{PerfFixtureLoaderParameters.ResourceKeyId}
-            FROM generate_series(@{PerfFixtureLoaderParameters.FromOrdinal}, @{PerfFixtureLoaderParameters.ToOrdinal}) AS k;
-            """;
+    public static string SsaDocumentInsertSql(PerfAuthorizationSeedDefinition seed) => $"""
+        INSERT INTO "dms"."Document" ("DocumentId", "DocumentUuid", "ResourceKeyId")
+        OVERRIDING SYSTEM VALUE
+        SELECT
+            {seed.SsaDocumentIdBase} + k,
+            ('{PerfAuthorizationSeedDefinition.SsaDocumentUuidPrefix}' || lpad(to_hex(k), 12, '0'))::uuid,
+            @{PerfFixtureLoaderParameters.ResourceKeyId}
+        FROM generate_series(@{PerfFixtureLoaderParameters.FromOrdinal}, @{PerfFixtureLoaderParameters.ToOrdinal}) AS k;
+        """;
 
-    public static string SsaInsertSql(PerfAuthorizationSeedDefinition seed) =>
-        $"""
-            INSERT INTO "edfi"."StudentSchoolAssociation" ("DocumentId", "SchoolId_Unified", "School_DocumentId", "Student_DocumentId", "Student_StudentUniqueId", "EntryGradeLevelDescriptor_DescriptorId", "EntryDate")
-            SELECT
-                {seed.SsaDocumentIdBase} + k,
-                {PerfAuthorizationSeedDefinition.SchoolId},
-                {seed.SchoolDocumentId},
-                ((k * 2 - 1) / 9) * 10 + ((k * 2 - 1) % 9) + 2,
-                'perf-' || lpad((k * 2)::text, 9, '0'),
-                @{PerfFixtureLoaderParameters.EntryGradeLevelDescriptorId},
-                DATE '{PerfAuthorizationSeedDefinition.EntryDateIso}'
-            FROM generate_series(@{PerfFixtureLoaderParameters.FromOrdinal}, @{PerfFixtureLoaderParameters.ToOrdinal}) AS k;
-            """;
+    public static string SsaInsertSql(PerfAuthorizationSeedDefinition seed) => $"""
+        INSERT INTO "edfi"."StudentSchoolAssociation" ("DocumentId", "SchoolId_Unified", "School_DocumentId", "Student_DocumentId", "Student_StudentUniqueId", "EntryGradeLevelDescriptor_DescriptorId", "EntryDate")
+        SELECT
+            {seed.SsaDocumentIdBase} + k,
+            {PerfAuthorizationSeedDefinition.SchoolId},
+            {seed.SchoolDocumentId},
+            ((k * 2 - 1) / 9) * 10 + ((k * 2 - 1) % 9) + 2,
+            'perf-' || lpad((k * 2)::text, 9, '0'),
+            @{PerfFixtureLoaderParameters.EntryGradeLevelDescriptorId},
+            DATE '{PerfAuthorizationSeedDefinition.EntryDateIso}'
+        FROM generate_series(@{PerfFixtureLoaderParameters.FromOrdinal}, @{PerfFixtureLoaderParameters.ToOrdinal}) AS k;
+        """;
 
     public static string ReseedSql(PerfAuthorizationSeedDefinition seed) =>
         $"""

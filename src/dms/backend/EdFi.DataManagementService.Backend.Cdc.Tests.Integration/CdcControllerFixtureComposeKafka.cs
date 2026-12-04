@@ -33,8 +33,8 @@ internal sealed partial class CdcConnectorTemplatePinnedImageFixture
             !File.Exists(Path.Combine(directory.FullName, "eng", "docker-compose", "kafka-cdc.compose.yml"))
         )
         {
-            directory =
-                directory.Parent ?? throw new DirectoryNotFoundException("Repository root unavailable.");
+            directory = directory.Parent
+                ?? throw new DirectoryNotFoundException("Repository root unavailable.");
         }
         _controllerComposeDirectory = Path.Combine(Path.GetTempPath(), _resourcePrefix + "-compose");
         Directory.CreateDirectory(_controllerComposeDirectory);

@@ -174,9 +174,8 @@ public class EducationOrganizationProjectionReaderTests
         [SetUp]
         public async Task Setup() =>
             _result = await ProjectionReaderHarness
-                .Serving(
-                    [() => Page(null, Item(-5, Sea), Item(0, Esc, -5), Item(7, Lea, 0))],
-                    settings => settings.PageSize = 3
+                .Serving([() => Page(null, Item(-5, Sea), Item(0, Esc, -5), Item(7, Lea, 0))], settings =>
+                    settings.PageSize = 3
                 )
                 .ReadAsync();
 
@@ -446,8 +445,7 @@ public class EducationOrganizationProjectionReaderTests
         [SetUp]
         public async Task Setup()
         {
-            string problem =
-                body
+            string problem = body
                 ?? $$"""{"type":"{{ProblemPrefix}}projection-changed","detail":"{{new string(
                     'x',
                     ProjectionHttpContent.MaxProblemBodyBytes
@@ -787,14 +785,11 @@ public class EducationOrganizationProjectionReaderTests
                 "full final page" => [() => Page(null, Schools(1, 2))],
                 _ => [() => Page(null)],
             };
-            _harness = ProjectionReaderHarness.Serving(
-                responses,
-                settings =>
-                {
-                    settings.PageSize = 2;
-                    settings.MaxItems = 4;
-                }
-            );
+            _harness = ProjectionReaderHarness.Serving(responses, settings =>
+            {
+                settings.PageSize = 2;
+                settings.MaxItems = 4;
+            });
             _result = await _harness.ReadAsync();
         }
 
@@ -972,14 +967,11 @@ public class EducationOrganizationProjectionReaderTests
         [SetUp]
         public async Task Setup() =>
             _result = await ProjectionReaderHarness
-                .Serving(
-                    [() => Page("c1", Schools(1, 2)), () => Page(null, Schools(3, 4))],
-                    settings =>
-                    {
-                        settings.MaxItems = maxItems;
-                        settings.PageSize = 2;
-                    }
-                )
+                .Serving([() => Page("c1", Schools(1, 2)), () => Page(null, Schools(3, 4))], settings =>
+                {
+                    settings.MaxItems = maxItems;
+                    settings.PageSize = 2;
+                })
                 .ReadAsync();
 
         [Test]
@@ -1103,9 +1095,8 @@ public class EducationOrganizationProjectionReaderTests
         [SetUp]
         public async Task Setup()
         {
-            _harness = ProjectionReaderHarness.Serving(
-                [ProjectionChanged],
-                settings => settings.MaxWalkRestarts = maxWalkRestarts
+            _harness = ProjectionReaderHarness.Serving([ProjectionChanged], settings =>
+                settings.MaxWalkRestarts = maxWalkRestarts
             );
             _result = await _harness.ReadAsync();
         }
@@ -1671,16 +1662,13 @@ public class EducationOrganizationProjectionReaderTests
             _caller = new CancellationTokenSource();
             _harness = new ProjectionReaderHarness(
                 (_, _, _) => Task.FromResult(Page(null)),
-                tokenProvider: harness => new SlowTokenProvider(
-                    harness,
-                    () =>
+                tokenProvider: harness => new SlowTokenProvider(harness, () =>
+                {
+                    if (callerCancelsToo)
                     {
-                        if (callerCancelsToo)
-                        {
-                            _caller.Cancel();
-                        }
+                        _caller.Cancel();
                     }
-                )
+                })
             );
             try
             {

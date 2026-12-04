@@ -76,8 +76,7 @@ internal class ProjectSchema(JsonNode _projectSchemaNode, ILogger _logger)
     )
     {
         ResourceName resourceName = new(abstractResourceNode.Key);
-        JsonNode abstractResourceNodeValue =
-            abstractResourceNode.Value
+        JsonNode abstractResourceNodeValue = abstractResourceNode.Value
             ?? throw new InvalidOperationException("The JSON for abstractResources is malformed");
         return new(
             resourceName,

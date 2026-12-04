@@ -87,8 +87,9 @@ public abstract class SecretResolutionPluginTestBase
     /// </summary>
     protected void WriteSecret(string name, string value)
     {
-        Dictionary<string, string> secrets =
-            JsonSerializer.Deserialize<Dictionary<string, string>>(File.ReadAllText(SecretsFile)) ?? [];
+        Dictionary<string, string> secrets = JsonSerializer.Deserialize<Dictionary<string, string>>(
+            File.ReadAllText(SecretsFile)
+        ) ?? [];
         secrets[name] = value;
 
         string staged = $"{SecretsFile}.{Guid.NewGuid():N}.tmp";

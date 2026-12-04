@@ -477,15 +477,15 @@ internal static class MssqlReferenceBackedTopLevelCollectionMergeSupport
 
     private static long GetInt64(IReadOnlyDictionary<string, object?> row, string columnName)
     {
-        var value =
-            row[columnName] ?? throw new InvalidOperationException($"Column '{columnName}' was null.");
+        var value = row[columnName]
+            ?? throw new InvalidOperationException($"Column '{columnName}' was null.");
         return Convert.ToInt64(value, CultureInfo.InvariantCulture);
     }
 
     private static int GetInt32(IReadOnlyDictionary<string, object?> row, string columnName)
     {
-        var value =
-            row[columnName] ?? throw new InvalidOperationException($"Column '{columnName}' was null.");
+        var value = row[columnName]
+            ?? throw new InvalidOperationException($"Column '{columnName}' was null.");
         return Convert.ToInt32(value, CultureInfo.InvariantCulture);
     }
 

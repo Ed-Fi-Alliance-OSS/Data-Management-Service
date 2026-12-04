@@ -288,10 +288,8 @@ public class Given_ProposedAuthorizationFailureClassification
             .FailedStrategies[0]
             .FailedSubjects[0]
             .Should()
-            .BeEquivalentTo(
-                original.FailedStrategies[0].FailedSubjects[0],
-                options =>
-                    options.Excluding(subject => subject.FailureKind).Excluding(subject => subject.Hint)
+            .BeEquivalentTo(original.FailedStrategies[0].FailedSubjects[0], options =>
+                options.Excluding(subject => subject.FailureKind).Excluding(subject => subject.Hint)
             );
         corrected
             .FailedStrategies[0]
@@ -306,9 +304,8 @@ public class Given_ProposedAuthorizationFailureClassification
         corrected
             .FailedStrategies[0]
             .Should()
-            .BeEquivalentTo(
-                original.FailedStrategies[0],
-                options => options.Excluding(strategy => strategy.FailedSubjects)
+            .BeEquivalentTo(original.FailedStrategies[0], options =>
+                options.Excluding(strategy => strategy.FailedSubjects)
             );
     }
 

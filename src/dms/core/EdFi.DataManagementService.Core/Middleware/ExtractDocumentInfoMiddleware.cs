@@ -29,8 +29,7 @@ internal class ExtractDocumentInfoMiddleware(ILogger _logger) : IPipelineStep
 
         Trace.Assert(requestInfo.ParsedBody is not null, "Body was null, pipeline config invalid", "");
 
-        var mappingSet =
-            requestInfo.MappingSet
+        var mappingSet = requestInfo.MappingSet
             ?? throw new InvalidOperationException(
                 "MappingSet must be resolved before ExtractDocumentInfoMiddleware."
             );

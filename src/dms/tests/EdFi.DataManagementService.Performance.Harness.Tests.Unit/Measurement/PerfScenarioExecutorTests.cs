@@ -214,11 +214,8 @@ public class Given_A_Request_That_Throws_At_Measured_Iteration_7
     [SetUp]
     public async Task Setup()
     {
-        _observer = new PerfBenchmarkReadObserver(
-            ReadPageSamples.DeepOffset,
-            Warmup,
-            10,
-            () => ReadPageSamples.Stamp(0)
+        _observer = new PerfBenchmarkReadObserver(ReadPageSamples.DeepOffset, Warmup, 10, () =>
+            ReadPageSamples.Stamp(0)
         );
         FakeReadPath path = new(ReadPageSamples.ZeroSmall) { ThrowAt = Warmup + 7 };
 

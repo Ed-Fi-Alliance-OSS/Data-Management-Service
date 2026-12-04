@@ -87,8 +87,8 @@ public sealed class DocumentCacheDirectFillTimeoutRecorder
 internal sealed class TimingOutDocumentCacheMaterializer(DocumentCacheDirectFillTimeoutRecorder recorder)
     : IDocumentCacheMaterializer
 {
-    private readonly DocumentCacheDirectFillTimeoutRecorder _recorder =
-        recorder ?? throw new ArgumentNullException(nameof(recorder));
+    private readonly DocumentCacheDirectFillTimeoutRecorder _recorder = recorder
+        ?? throw new ArgumentNullException(nameof(recorder));
 
     public async Task<DocumentCacheMaterializationResult> MaterializeAsync(
         DocumentCacheMaterializationRequest request
@@ -121,8 +121,8 @@ internal sealed class DirectFillTimeoutRecordingDocumentCacheReadTelemetry(
     DocumentCacheDirectFillTimeoutRecorder recorder
 ) : IDocumentCacheReadTelemetry
 {
-    private readonly DocumentCacheDirectFillTimeoutRecorder _recorder =
-        recorder ?? throw new ArgumentNullException(nameof(recorder));
+    private readonly DocumentCacheDirectFillTimeoutRecorder _recorder = recorder
+        ?? throw new ArgumentNullException(nameof(recorder));
 
     public void RecordAttempt(DocumentCacheReadTelemetryContext context) =>
         _recorder.RecordTelemetry(nameof(IDocumentCacheReadTelemetry.RecordAttempt), context);

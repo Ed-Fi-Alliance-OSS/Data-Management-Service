@@ -42,8 +42,8 @@ internal static class ChildProcess
     /// <param name="what">How to name the process in the failure message.</param>
     internal static Result Run(ProcessStartInfo start, TimeSpan deadline, string what)
     {
-        using Process process =
-            Process.Start(start) ?? throw new AssertionException($"{what} did not start.");
+        using Process process = Process.Start(start)
+            ?? throw new AssertionException($"{what} did not start.");
 
         // Both streams are drained as the child writes them, rather than one to its end and then the
         // other. A child that fills one pipe while the runner waits on the other blocks on its write,

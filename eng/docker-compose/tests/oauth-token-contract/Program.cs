@@ -11,8 +11,7 @@ using System.Text.Json;
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 builder.Logging.ClearProviders();
 builder.WebHost.UseUrls("http://0.0.0.0:8080", "http://0.0.0.0:18987");
-string upstreamUri =
-    builder.Configuration["TOKEN_PROXY_UPSTREAM_URI"]
+string upstreamUri = builder.Configuration["TOKEN_PROXY_UPSTREAM_URI"]
     ?? throw new InvalidOperationException("TOKEN_PROXY_UPSTREAM_URI is required.");
 if (
     !Uri.TryCreate(upstreamUri, UriKind.Absolute, out var upstream)

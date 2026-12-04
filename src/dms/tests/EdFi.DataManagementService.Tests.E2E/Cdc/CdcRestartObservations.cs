@@ -56,8 +56,9 @@ internal sealed class CdcRestartObservations : IAsyncDisposable
     public void ConfigureServices(IServiceCollection services)
     {
         services.PostConfigure<DocumentCacheOptions>(options => options.Projector.PageSize = 2);
-        var pagerType =
-            services.Last(d => d.ServiceType == typeof(IDocumentProjectionWorkPager)).ImplementationType
+        var pagerType = services
+            .Last(d => d.ServiceType == typeof(IDocumentProjectionWorkPager))
+            .ImplementationType
             ?? throw new InvalidOperationException("Expected the provider work-pager registration.");
         services.AddSingleton(pagerType);
         services.Replace(
@@ -66,10 +67,9 @@ internal sealed class CdcRestartObservations : IAsyncDisposable
                 this
             ))
         );
-        var primitivesFactory =
-            services
-                .Last(d => d.ServiceType == typeof(IDocumentCacheAdministrativePrimitives))
-                .ImplementationFactory
+        var primitivesFactory = services
+            .Last(d => d.ServiceType == typeof(IDocumentCacheAdministrativePrimitives))
+            .ImplementationFactory
             ?? throw new InvalidOperationException(
                 "Expected the provider administrative-primitives factory."
             );

@@ -478,18 +478,15 @@ public sealed class Given_Postgresql_Controller_Admission
         var source = _fixture.CreateManagedSource(database);
         bool created = false;
         bool interrupted = false;
-        var wrapper = new CreationBoundary(
-            source,
-            () =>
+        var wrapper = new CreationBoundary(source, () =>
+        {
+            created = true;
+            if (fault == "lost-create-result")
             {
-                created = true;
-                if (fault == "lost-create-result")
-                {
-                    interrupted = true;
-                    throw new IOException("lost CREATE result");
-                }
+                interrupted = true;
+                throw new IOException("lost CREATE result");
             }
-        );
+        });
         _fixture.Hooks.OnBoundary = e =>
         {
             if (

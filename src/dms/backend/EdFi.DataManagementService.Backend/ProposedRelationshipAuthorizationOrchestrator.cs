@@ -10,8 +10,8 @@ namespace EdFi.DataManagementService.Backend;
 
 internal sealed class ProposedRelationshipAuthorizationOrchestrator(IRelationalWritePersister persister)
 {
-    private readonly IRelationalWritePersister _persister =
-        persister ?? throw new ArgumentNullException(nameof(persister));
+    private readonly IRelationalWritePersister _persister = persister
+        ?? throw new ArgumentNullException(nameof(persister));
 
     public async Task<ProposedRelationshipAuthorizationBoundary> ResolveAsync(
         RelationalWriteExecutorRequest request,

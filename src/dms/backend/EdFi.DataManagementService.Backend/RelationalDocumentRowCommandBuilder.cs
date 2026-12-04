@@ -89,10 +89,8 @@ internal static class RelationalDocumentRowCommandBuilder
     private static RelationalParameter BuildCreatedByOwnershipTokenIdParameter(
         short? createdByOwnershipTokenId
     ) =>
-        new(
-            "@createdByOwnershipTokenId",
-            createdByOwnershipTokenId,
-            static parameter => parameter.DbType = DbType.Int16
+        new("@createdByOwnershipTokenId", createdByOwnershipTokenId, static parameter =>
+            parameter.DbType = DbType.Int16
         );
 
     /// <summary>

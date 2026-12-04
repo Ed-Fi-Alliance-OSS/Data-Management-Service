@@ -83,17 +83,11 @@ public class Given_PostgresqlRelationalWriteSessionFactory
         await using var command = session.CreateCommand(
             new RelationalCommand(
                 "select 1 where @nullable is null",
-                [
-                    new RelationalParameter(
-                        "@nullable",
-                        null,
-                        parameter =>
-                        {
-                            parameter.DbType = DbType.String;
-                            parameter.Direction = ParameterDirection.InputOutput;
-                        }
-                    ),
-                ]
+                [new RelationalParameter("@nullable", null, parameter =>
+                    {
+                        parameter.DbType = DbType.String;
+                        parameter.Direction = ParameterDirection.InputOutput;
+                    })]
             )
         );
         var rowsAffected = await command.ExecuteNonQueryAsync();

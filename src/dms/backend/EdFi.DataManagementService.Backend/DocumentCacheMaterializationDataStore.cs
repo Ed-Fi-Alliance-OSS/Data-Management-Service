@@ -39,10 +39,10 @@ internal sealed class AmbientDocumentCacheMaterializationDataStore(
     IDocumentHydrator documentHydrator
 ) : IDocumentCacheMaterializationDataStore
 {
-    private readonly IRelationalCommandExecutor _commandExecutor =
-        commandExecutor ?? throw new ArgumentNullException(nameof(commandExecutor));
-    private readonly IDocumentHydrator _documentHydrator =
-        documentHydrator ?? throw new ArgumentNullException(nameof(documentHydrator));
+    private readonly IRelationalCommandExecutor _commandExecutor = commandExecutor
+        ?? throw new ArgumentNullException(nameof(commandExecutor));
+    private readonly IDocumentHydrator _documentHydrator = documentHydrator
+        ?? throw new ArgumentNullException(nameof(documentHydrator));
 
     public AmbientDocumentCacheMaterializationDataStore(IRelationalCommandExecutor commandExecutor)
         : this(commandExecutor, new ThrowingDocumentHydrator()) { }

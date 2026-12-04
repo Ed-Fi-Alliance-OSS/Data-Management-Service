@@ -69,8 +69,7 @@ public class Given_the_shipped_development_example
 
         while (!File.Exists(Path.Combine(directory, TestProjectFileName)))
         {
-            directory =
-                Path.GetDirectoryName(directory)
+            directory = Path.GetDirectoryName(directory)
                 ?? throw new InvalidOperationException(
                     $"{TestProjectFileName} was not found above {AppContext.BaseDirectory}."
                 );

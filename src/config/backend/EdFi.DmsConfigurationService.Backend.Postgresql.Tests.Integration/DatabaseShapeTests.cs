@@ -578,8 +578,7 @@ public class Given_CMS_PostgreSQL_database_shape
 
     private static async Task<string> ReadDeployScriptAsync(string scriptName)
     {
-        Stream stream =
-            typeof(Deploy.DatabaseDeploy).Assembly.GetManifestResourceStream(scriptName)
+        Stream stream = typeof(Deploy.DatabaseDeploy).Assembly.GetManifestResourceStream(scriptName)
             ?? throw new InvalidOperationException($"Embedded deploy script not found: {scriptName}");
 
         using (stream)

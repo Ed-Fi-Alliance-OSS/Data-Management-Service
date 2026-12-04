@@ -59,11 +59,8 @@ internal static class MethodNotAllowedEndpoint
         string allow = string.Join(", ", allowedMethods);
 
         return endpoints
-            .MapMethods(
-                pattern,
-                otherMethods,
-                (HttpContext httpContext, IOptions<AppSettings> appSettings) =>
-                    WriteMethodNotAllowed(httpContext, appSettings, allow)
+            .MapMethods(pattern, otherMethods, (HttpContext httpContext, IOptions<AppSettings> appSettings) =>
+                WriteMethodNotAllowed(httpContext, appSettings, allow)
             )
             .ExcludeFromDescription();
     }

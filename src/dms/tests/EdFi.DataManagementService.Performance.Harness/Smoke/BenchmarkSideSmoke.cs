@@ -34,8 +34,9 @@ internal static class BenchmarkSideSmoke
         PerfLoadedBenchmarkProfile profile = PerfBenchmarkProfileLoader.LoadFile(
             PerfBenchmarkProfileLoader.DefaultPath
         );
-        decimal writeFactor =
-            profile.Profile.SmokeWorkload.InjectionFactors[PerfBenchmarkScenarios.StudentPutCollectionUpdate]
+        decimal writeFactor = profile.Profile.SmokeWorkload.InjectionFactors[
+            PerfBenchmarkScenarios.StudentPutCollectionUpdate
+        ]
             ?? throw new InvalidOperationException("The smoke workload has no rehearsal write factor.");
 
         return new PerfBenchmarkSidePlan(

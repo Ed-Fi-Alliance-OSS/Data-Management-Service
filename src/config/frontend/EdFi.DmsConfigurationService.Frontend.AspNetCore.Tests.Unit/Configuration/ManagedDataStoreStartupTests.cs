@@ -72,22 +72,19 @@ public partial class DmsDataStoreProvisioningStartupTests
             {
                 settings[pair.Key] = pair.Value;
             }
-            var factory = CreateFactory(
-                settings,
-                configureServices: services =>
+            var factory = CreateFactory(settings, configureServices: services =>
+            {
+                services.AddTestAuthentication();
+                var engine = ReadyEngine(provider: target);
+                if (!ready)
                 {
-                    services.AddTestAuthentication();
-                    var engine = ReadyEngine(provider: target);
-                    if (!ready)
-                    {
-                        A.CallTo(() => engine.ValidateEnvironmentAsync(A<CancellationToken>._))
-                            .ThrowsAsync(new InvalidOperationException("test environment unavailable"));
-                    }
-                    services.AddSingleton(engine);
-                    services.AddSingleton(ReadyCatalog());
-                    configure?.Invoke(services);
+                    A.CallTo(() => engine.ValidateEnvironmentAsync(A<CancellationToken>._))
+                        .ThrowsAsync(new InvalidOperationException("test environment unavailable"));
                 }
-            );
+                services.AddSingleton(engine);
+                services.AddSingleton(ReadyCatalog());
+                configure?.Invoke(services);
+            });
             return factory.WithWebHostBuilder(builder =>
             {
                 // Omitted means the normal shipped configuration, without the explicit test opt-out.

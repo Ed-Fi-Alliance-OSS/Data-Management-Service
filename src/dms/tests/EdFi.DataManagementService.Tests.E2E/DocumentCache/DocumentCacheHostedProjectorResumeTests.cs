@@ -444,14 +444,12 @@ public sealed partial class DocumentCacheHostedHappyPathTests
     }
 
     private static bool DmsDotnetDiagnosticsEnabled(string environmentFile) =>
-        Array.Exists(
-            File.ReadAllLines(environmentFile),
-            line =>
-                string.Equals(
-                    line.Trim(),
-                    "DMS_ENABLE_DOTNET_DIAGNOSTICS=true",
-                    StringComparison.OrdinalIgnoreCase
-                )
+        Array.Exists(File.ReadAllLines(environmentFile), line =>
+            string.Equals(
+                line.Trim(),
+                "DMS_ENABLE_DOTNET_DIAGNOSTICS=true",
+                StringComparison.OrdinalIgnoreCase
+            )
         );
 
     private sealed record HostedOutageStudent(Guid Id, string UniqueId, string ExpectedFirstName);

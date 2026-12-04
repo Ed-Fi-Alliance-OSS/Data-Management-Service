@@ -92,12 +92,12 @@ file sealed class RecordingPostgresqlRelationalWriteSessionFactory(
     MultiBatchCommandRecorder commandRecorder
 ) : IRelationalWriteSessionFactory
 {
-    private readonly NpgsqlDataSourceProvider _dataSourceProvider =
-        dataSourceProvider ?? throw new ArgumentNullException(nameof(dataSourceProvider));
-    private readonly IsolationLevel _isolationLevel =
-        databaseOptions?.Value.IsolationLevel ?? throw new ArgumentNullException(nameof(databaseOptions));
-    private readonly MultiBatchCommandRecorder _commandRecorder =
-        commandRecorder ?? throw new ArgumentNullException(nameof(commandRecorder));
+    private readonly NpgsqlDataSourceProvider _dataSourceProvider = dataSourceProvider
+        ?? throw new ArgumentNullException(nameof(dataSourceProvider));
+    private readonly IsolationLevel _isolationLevel = databaseOptions?.Value.IsolationLevel
+        ?? throw new ArgumentNullException(nameof(databaseOptions));
+    private readonly MultiBatchCommandRecorder _commandRecorder = commandRecorder
+        ?? throw new ArgumentNullException(nameof(commandRecorder));
 
     public async Task<IRelationalWriteSession> CreateAsync(CancellationToken cancellationToken = default)
     {
@@ -129,10 +129,10 @@ file sealed class RecordingRelationalWriteSession(
     MultiBatchCommandRecorder commandRecorder
 ) : IRelationalWriteSession
 {
-    private readonly IRelationalWriteSession _innerSession =
-        innerSession ?? throw new ArgumentNullException(nameof(innerSession));
-    private readonly MultiBatchCommandRecorder _commandRecorder =
-        commandRecorder ?? throw new ArgumentNullException(nameof(commandRecorder));
+    private readonly IRelationalWriteSession _innerSession = innerSession
+        ?? throw new ArgumentNullException(nameof(innerSession));
+    private readonly MultiBatchCommandRecorder _commandRecorder = commandRecorder
+        ?? throw new ArgumentNullException(nameof(commandRecorder));
 
     public DbConnection Connection => _innerSession.Connection;
 

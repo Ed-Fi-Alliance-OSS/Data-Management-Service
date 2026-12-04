@@ -39,9 +39,8 @@ internal static class MssqlBaselineCache
     {
         ArgumentNullException.ThrowIfNull(fixture);
 
-        Lazy<Task<IMssqlGeneratedDdlBaselineDatabase>> lazy = _cache.GetOrAdd(
-            fixture.Key,
-            _ => new(() => BuildBaselineAsync(fixture), LazyThreadSafetyMode.ExecutionAndPublication)
+        Lazy<Task<IMssqlGeneratedDdlBaselineDatabase>> lazy = _cache.GetOrAdd(fixture.Key, _ =>
+            new(() => BuildBaselineAsync(fixture), LazyThreadSafetyMode.ExecutionAndPublication)
         );
 
         try

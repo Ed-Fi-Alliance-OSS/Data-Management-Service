@@ -473,18 +473,15 @@ public class Given_CdcDocumentObserver
     )
     {
         // Stop at OpenAsync: exercise the observer handoff without a live driver/authentication harness.
-        _observer = new(
-            provider,
-            () =>
-            {
-                var connection = A.Fake<DbConnection>();
-                A.CallTo(() => connection.ConnectionString)
-                    .Throws(new InvalidOperationException("Do not copy connection strings"));
-                A.CallTo(() => connection.OpenAsync(A<CancellationToken>._)).ThrowsAsync(_openFailure);
-                _connections.Add(connection);
-                return connection;
-            }
-        );
+        _observer = new(provider, () =>
+        {
+            var connection = A.Fake<DbConnection>();
+            A.CallTo(() => connection.ConnectionString)
+                .Throws(new InvalidOperationException("Do not copy connection strings"));
+            A.CallTo(() => connection.OpenAsync(A<CancellationToken>._)).ThrowsAsync(_openFailure);
+            _connections.Add(connection);
+            return connection;
+        });
         using var cancellation = new CancellationTokenSource();
         Func<Task> read = observation switch
         {

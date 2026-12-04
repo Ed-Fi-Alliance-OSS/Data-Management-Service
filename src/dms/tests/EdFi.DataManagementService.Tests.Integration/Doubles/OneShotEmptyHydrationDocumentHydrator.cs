@@ -42,8 +42,8 @@ internal sealed class OneShotEmptyHydrationDocumentHydrator(
 ) : IDocumentHydrator
 {
     private readonly IDocumentHydrator _inner = inner ?? throw new ArgumentNullException(nameof(inner));
-    private readonly HydrationSuppressionSwitch _suppression =
-        suppression ?? throw new ArgumentNullException(nameof(suppression));
+    private readonly HydrationSuppressionSwitch _suppression = suppression
+        ?? throw new ArgumentNullException(nameof(suppression));
 
     public async Task<HydratedPage> HydrateAsync(
         ResourceReadPlan plan,
@@ -119,8 +119,9 @@ internal static class EmptyHydrationServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
 
-        var descriptor =
-            services.LastOrDefault(static service => service.ServiceType == typeof(IDocumentHydrator))
+        var descriptor = services.LastOrDefault(static service =>
+            service.ServiceType == typeof(IDocumentHydrator)
+        )
             ?? throw new InvalidOperationException(
                 $"{nameof(IDocumentHydrator)} must be registered before hydration suppression can wrap it."
             );

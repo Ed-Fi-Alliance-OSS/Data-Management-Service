@@ -39,13 +39,12 @@ public static class MssqlPerfFixtureLoaderSql
             AND [ResourceName] = '{PerfFixtureDefinition.ResourceName}';
         """;
 
-    public static string DescriptorResourceKeyLookupSql(string resourceName) =>
-        $"""
-            SELECT [ResourceKeyId]
-            FROM [dms].[ResourceKey]
-            WHERE [ProjectName] = '{PerfFixtureDefinition.ProjectName}'
-                AND [ResourceName] = '{resourceName}';
-            """;
+    public static string DescriptorResourceKeyLookupSql(string resourceName) => $"""
+        SELECT [ResourceKeyId]
+        FROM [dms].[ResourceKey]
+        WHERE [ProjectName] = '{PerfFixtureDefinition.ProjectName}'
+            AND [ResourceName] = '{resourceName}';
+        """;
 
     public const string DescriptorDocumentInsertSql = $"""
         SET IDENTITY_INSERT [dms].[Document] ON;
@@ -60,19 +59,18 @@ public static class MssqlPerfFixtureLoaderSql
     /// Inserts stored descriptor fields and captures the native compact key independently of
     /// the owning document key. ContentVersion is stamped by the production trigger.
     /// </summary>
-    public static string DescriptorInsertSql(string resourceName) =>
-        $"""
-            DECLARE @descriptorIds TABLE ([DescriptorId] int);
-            INSERT INTO [dms].[Descriptor] ([DocumentId], [ResourceKeyId], [Namespace], [CodeValue], [ShortDescription])
-            OUTPUT INSERTED.[DescriptorId] INTO @descriptorIds
-            VALUES (
-                @{PerfFixtureLoaderParameters.DescriptorDocumentId},
-                @{PerfFixtureLoaderParameters.ResourceKeyId},
-                '{PerfFixtureDefinition.DescriptorNamespaceFor(resourceName)}',
-                '{PerfFixtureDefinition.DescriptorCodeValue}',
-                '{PerfFixtureDefinition.DescriptorCodeValue}');
-            SELECT [DescriptorId] FROM @descriptorIds;
-            """;
+    public static string DescriptorInsertSql(string resourceName) => $"""
+        DECLARE @descriptorIds TABLE ([DescriptorId] int);
+        INSERT INTO [dms].[Descriptor] ([DocumentId], [ResourceKeyId], [Namespace], [CodeValue], [ShortDescription])
+        OUTPUT INSERTED.[DescriptorId] INTO @descriptorIds
+        VALUES (
+            @{PerfFixtureLoaderParameters.DescriptorDocumentId},
+            @{PerfFixtureLoaderParameters.ResourceKeyId},
+            '{PerfFixtureDefinition.DescriptorNamespaceFor(resourceName)}',
+            '{PerfFixtureDefinition.DescriptorCodeValue}',
+            '{PerfFixtureDefinition.DescriptorCodeValue}');
+        SELECT [DescriptorId] FROM @descriptorIds;
+        """;
 
     public const string DocumentInsertSql = $"""
         SET IDENTITY_INSERT [dms].[Document] ON;
@@ -111,41 +109,41 @@ public static class MssqlPerfFixtureLoaderSql
     public static readonly IReadOnlyList<string> ChildCollectionInsertSqls =
     [
         $"""
-            INSERT INTO [edfi].[StudentIdentificationDocument] ([Ordinal], [Student_DocumentId], [IdentificationDocumentUseDescriptor_DescriptorId], [PersonalInformationVerificationDescriptor_DescriptorId])
-            SELECT
-                0,
-                ((s.value - 1) / 9) * 10 + ((s.value - 1) % 9) + 2,
-                @{PerfFixtureLoaderParameters.IdentificationDocumentUseDescriptorId},
-                @{PerfFixtureLoaderParameters.PersonalInformationVerificationDescriptorId}
-            FROM GENERATE_SERIES(@{PerfFixtureLoaderParameters.FromOrdinal}, @{PerfFixtureLoaderParameters.ToOrdinal}) AS s;
-            """,
+        INSERT INTO [edfi].[StudentIdentificationDocument] ([Ordinal], [Student_DocumentId], [IdentificationDocumentUseDescriptor_DescriptorId], [PersonalInformationVerificationDescriptor_DescriptorId])
+        SELECT
+            0,
+            ((s.value - 1) / 9) * 10 + ((s.value - 1) % 9) + 2,
+            @{PerfFixtureLoaderParameters.IdentificationDocumentUseDescriptorId},
+            @{PerfFixtureLoaderParameters.PersonalInformationVerificationDescriptorId}
+        FROM GENERATE_SERIES(@{PerfFixtureLoaderParameters.FromOrdinal}, @{PerfFixtureLoaderParameters.ToOrdinal}) AS s;
+        """,
         $"""
-            INSERT INTO [edfi].[StudentOtherName] ([Ordinal], [Student_DocumentId], [OtherNameTypeDescriptor_DescriptorId], [FirstName], [LastSurname])
-            SELECT
-                0,
-                ((s.value - 1) / 9) * 10 + ((s.value - 1) % 9) + 2,
-                @{PerfFixtureLoaderParameters.OtherNameTypeDescriptorId},
-                '{PerfFixtureDefinition.FirstName}',
-                '{PerfFixtureDefinition.LastSurname}'
-            FROM GENERATE_SERIES(@{PerfFixtureLoaderParameters.FromOrdinal}, @{PerfFixtureLoaderParameters.ToOrdinal}) AS s;
-            """,
+        INSERT INTO [edfi].[StudentOtherName] ([Ordinal], [Student_DocumentId], [OtherNameTypeDescriptor_DescriptorId], [FirstName], [LastSurname])
+        SELECT
+            0,
+            ((s.value - 1) / 9) * 10 + ((s.value - 1) % 9) + 2,
+            @{PerfFixtureLoaderParameters.OtherNameTypeDescriptorId},
+            '{PerfFixtureDefinition.FirstName}',
+            '{PerfFixtureDefinition.LastSurname}'
+        FROM GENERATE_SERIES(@{PerfFixtureLoaderParameters.FromOrdinal}, @{PerfFixtureLoaderParameters.ToOrdinal}) AS s;
+        """,
         $"""
-            INSERT INTO [edfi].[StudentPersonalIdentificationDocument] ([Ordinal], [Student_DocumentId], [IdentificationDocumentUseDescriptor_DescriptorId], [PersonalInformationVerificationDescriptor_DescriptorId])
-            SELECT
-                0,
-                ((s.value - 1) / 9) * 10 + ((s.value - 1) % 9) + 2,
-                @{PerfFixtureLoaderParameters.IdentificationDocumentUseDescriptorId},
-                @{PerfFixtureLoaderParameters.PersonalInformationVerificationDescriptorId}
-            FROM GENERATE_SERIES(@{PerfFixtureLoaderParameters.FromOrdinal}, @{PerfFixtureLoaderParameters.ToOrdinal}) AS s;
-            """,
+        INSERT INTO [edfi].[StudentPersonalIdentificationDocument] ([Ordinal], [Student_DocumentId], [IdentificationDocumentUseDescriptor_DescriptorId], [PersonalInformationVerificationDescriptor_DescriptorId])
+        SELECT
+            0,
+            ((s.value - 1) / 9) * 10 + ((s.value - 1) % 9) + 2,
+            @{PerfFixtureLoaderParameters.IdentificationDocumentUseDescriptorId},
+            @{PerfFixtureLoaderParameters.PersonalInformationVerificationDescriptorId}
+        FROM GENERATE_SERIES(@{PerfFixtureLoaderParameters.FromOrdinal}, @{PerfFixtureLoaderParameters.ToOrdinal}) AS s;
+        """,
         $"""
-            INSERT INTO [edfi].[StudentVisa] ([Ordinal], [Student_DocumentId], [VisaDescriptor_DescriptorId])
-            SELECT
-                0,
-                ((s.value - 1) / 9) * 10 + ((s.value - 1) % 9) + 2,
-                @{PerfFixtureLoaderParameters.VisaDescriptorId}
-            FROM GENERATE_SERIES(@{PerfFixtureLoaderParameters.FromOrdinal}, @{PerfFixtureLoaderParameters.ToOrdinal}) AS s;
-            """,
+        INSERT INTO [edfi].[StudentVisa] ([Ordinal], [Student_DocumentId], [VisaDescriptor_DescriptorId])
+        SELECT
+            0,
+            ((s.value - 1) / 9) * 10 + ((s.value - 1) % 9) + 2,
+            @{PerfFixtureLoaderParameters.VisaDescriptorId}
+        FROM GENERATE_SERIES(@{PerfFixtureLoaderParameters.FromOrdinal}, @{PerfFixtureLoaderParameters.ToOrdinal}) AS s;
+        """,
     ];
 
     /// <summary>

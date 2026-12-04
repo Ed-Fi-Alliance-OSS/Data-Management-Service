@@ -272,10 +272,8 @@ internal static class RelationalResourceModelCompileValidator
 
         if (!UsesExplicitIdentityMetadata(tableModel))
         {
-            ValidateDeterministicTableKeyShapeOrThrow(
-                tableModel,
-                planKind,
-                keyColumn => validateColumn?.Invoke(keyColumn.ColumnName)
+            ValidateDeterministicTableKeyShapeOrThrow(tableModel, planKind, keyColumn =>
+                validateColumn?.Invoke(keyColumn.ColumnName)
             );
 
             return tableModel.Key.Columns.Select(static keyColumn => keyColumn.ColumnName).ToArray();

@@ -327,13 +327,13 @@ public static class RelationshipAuthorizationFailureMapper
         if (subject.PersonMetadata is { } personMetadata)
         {
             return failureGroup.FirstOrDefault(failure =>
-                    IsMatchingPersonFailureMetadata(
-                        failure,
-                        personMetadata,
-                        subject.AuthObject,
-                        requirePathMatch: true
-                    )
+                IsMatchingPersonFailureMetadata(
+                    failure,
+                    personMetadata,
+                    subject.AuthObject,
+                    requirePathMatch: true
                 )
+            )
                 ?? failureGroup.FirstOrDefault(failure =>
                     IsGenericPersonFailureMetadata(failure, personMetadata, subject.AuthObject)
                 )
@@ -349,8 +349,8 @@ public static class RelationshipAuthorizationFailureMapper
         }
 
         return failureGroup.FirstOrDefault(failure =>
-                failure.PersonMetadata is null && failure.AuthObject == subject.AuthObject
-            ) ?? failureGroup.FirstOrDefault(failure => failure.PersonMetadata is null);
+            failure.PersonMetadata is null && failure.AuthObject == subject.AuthObject
+        ) ?? failureGroup.FirstOrDefault(failure => failure.PersonMetadata is null);
     }
 
     private static bool IsMatchingPersonFailureMetadata(

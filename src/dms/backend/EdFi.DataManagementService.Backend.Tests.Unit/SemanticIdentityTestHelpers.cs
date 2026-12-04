@@ -41,8 +41,7 @@ internal static class SemanticIdentityTestHelpers
         ArgumentNullException.ThrowIfNull(tableWritePlan);
         ArgumentNullException.ThrowIfNull(semanticIdentityValues);
 
-        var mergePlan =
-            tableWritePlan.CollectionMergePlan
+        var mergePlan = tableWritePlan.CollectionMergePlan
             ?? throw new ArgumentException(
                 $"{nameof(tableWritePlan)} must have a {nameof(TableWritePlan.CollectionMergePlan)}.",
                 nameof(tableWritePlan)

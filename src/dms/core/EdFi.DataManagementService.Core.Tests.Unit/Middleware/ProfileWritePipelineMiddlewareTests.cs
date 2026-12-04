@@ -33,14 +33,11 @@ public class Given_A_Writable_Profile_Post_Request_With_A_Missing_Write_Plan
         _nextCalled = false;
 
         await CreateMiddleware()
-            .Execute(
-                _requestInfo,
-                () =>
-                {
-                    _nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            .Execute(_requestInfo, () =>
+            {
+                _nextCalled = true;
+                return Task.CompletedTask;
+            });
     }
 
     [Test]
@@ -149,14 +146,11 @@ public class Given_A_Writable_Profile_Post_Request_With_No_Mapping_Set
         try
         {
             await CreateMiddleware()
-                .Execute(
-                    requestInfo,
-                    () =>
-                    {
-                        _nextCalled = true;
-                        return Task.CompletedTask;
-                    }
-                );
+                .Execute(requestInfo, () =>
+                {
+                    _nextCalled = true;
+                    return Task.CompletedTask;
+                });
         }
         catch (Exception ex)
         {
@@ -255,14 +249,11 @@ public class Given_A_Writable_Profile_Post_Request_That_May_Resolve_To_An_Existi
         _nextCalled = false;
 
         await CreateMiddleware()
-            .Execute(
-                _requestInfo,
-                () =>
-                {
-                    _nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            .Execute(_requestInfo, () =>
+            {
+                _nextCalled = true;
+                return Task.CompletedTask;
+            });
 
         _storedStateContext =
             _requestInfo.BackendProfileWriteContext!.StoredStateProjectionInvoker.ProjectStoredState(
@@ -438,14 +429,11 @@ public class Given_A_Writable_Profile_Post_Request_Without_Preseeded_ResourceInf
         _requestInfo.ResourceInfo.Should().BeSameAs(No.ResourceInfo);
 
         await CreateMiddleware()
-            .Execute(
-                _requestInfo,
-                () =>
-                {
-                    _nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            .Execute(_requestInfo, () =>
+            {
+                _nextCalled = true;
+                return Task.CompletedTask;
+            });
     }
 
     [Test]
@@ -501,14 +489,11 @@ public class Given_A_Writable_Profile_Post_Create_New_With_Profile_Hiding_A_Requ
         _nextCalled = false;
 
         await CreateMiddleware()
-            .Execute(
-                _requestInfo,
-                () =>
-                {
-                    _nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            .Execute(_requestInfo, () =>
+            {
+                _nextCalled = true;
+                return Task.CompletedTask;
+            });
     }
 
     [Test]

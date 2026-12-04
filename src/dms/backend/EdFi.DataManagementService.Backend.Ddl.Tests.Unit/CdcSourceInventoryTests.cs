@@ -432,9 +432,8 @@ public class Given_DdlPipelineEmission_For_CdcSourceInventory(SqlDialect dialect
     {
         _emission
             .CdcSourceInventory.Should()
-            .BeEquivalentTo(
-                CdcSourceInventoryTestEmission.EmitCoreCdcSourceInventory(dialect),
-                options => options.WithStrictOrdering()
+            .BeEquivalentTo(CdcSourceInventoryTestEmission.EmitCoreCdcSourceInventory(dialect), options =>
+                options.WithStrictOrdering()
             );
     }
 
@@ -488,20 +487,17 @@ public class Given_CdcSourceInventoryValidator
     [Test]
     public void It_should_fail_closed_when_a_source_column_type_does_not_match()
     {
-        var observed = ReplaceTable(
-            _expected,
-            CdcSourceTableKind.DocumentCache,
-            table =>
-                ReplaceColumns(
-                    table,
-                    table
-                        .Columns.Select(column =>
-                            column.ColumnName.Value == "DocumentJson"
-                                ? CopyColumn(column, providerDataType: "text")
-                                : column
-                        )
-                        .ToArray()
-                )
+        var observed = ReplaceTable(_expected, CdcSourceTableKind.DocumentCache, table =>
+            ReplaceColumns(
+                table,
+                table
+                    .Columns.Select(column =>
+                        column.ColumnName.Value == "DocumentJson"
+                            ? CopyColumn(column, providerDataType: "text")
+                            : column
+                    )
+                    .ToArray()
+            )
         );
 
         var diagnostics = CdcSourceInventoryValidator.ValidateLiveSourceInventory(_expected, observed);
@@ -516,18 +512,15 @@ public class Given_CdcSourceInventoryValidator
     [Test]
     public void It_should_fail_closed_when_column_order_does_not_match()
     {
-        var observed = ReplaceTable(
-            _expected,
-            CdcSourceTableKind.DocumentCache,
-            table =>
-                ReplaceColumns(
-                    table,
-                    [
-                        CopyColumn(table.Columns[1], ordinal: 1),
-                        CopyColumn(table.Columns[0], ordinal: 2),
-                        .. table.Columns.Skip(2),
-                    ]
-                )
+        var observed = ReplaceTable(_expected, CdcSourceTableKind.DocumentCache, table =>
+            ReplaceColumns(
+                table,
+                [
+                    CopyColumn(table.Columns[1], ordinal: 1),
+                    CopyColumn(table.Columns[0], ordinal: 2),
+                    .. table.Columns.Skip(2),
+                ]
+            )
         );
 
         var diagnostics = CdcSourceInventoryValidator.ValidateLiveSourceInventory(_expected, observed);
@@ -539,14 +532,11 @@ public class Given_CdcSourceInventoryValidator
     public void It_should_report_missing_columns_when_observed_catalog_ordinals_are_sparse()
     {
         IReadOnlyList<CdcProviderDiagnostic> diagnostics = [];
-        var observed = ReplaceTable(
-            _expected,
-            CdcSourceTableKind.DocumentCache,
-            table =>
-                ReplaceColumns(
-                    table,
-                    table.Columns.Where(column => column.ColumnName.Value != "ResourceName").ToArray()
-                )
+        var observed = ReplaceTable(_expected, CdcSourceTableKind.DocumentCache, table =>
+            ReplaceColumns(
+                table,
+                table.Columns.Where(column => column.ColumnName.Value != "ResourceName").ToArray()
+            )
         );
 
         Action action = () =>

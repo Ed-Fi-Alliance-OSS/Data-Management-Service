@@ -213,16 +213,14 @@ internal static class RelationshipAuthorizationProblemDetailsScenario
     /// Every seed resource (schools, students, assessments, descriptors) stays unrestricted.
     /// </summary>
     public static IClaimSetProvider CreateMissingReferenceClaimSetProvider(FixtureContext fixture) =>
-        new ConfigurableClaimSetProvider(
-            fixture,
-            static (resource, action) =>
-                action is "Create" or "Update"
-                && resource.ResourceName
-                    is "AuthorizationRootChildResource"
-                        or "StudentAssessment"
-                        or "CourseOffering"
-                    ? _relationshipWithEdOrgsOnlyStrategy
-                    : _noFurtherAuthorizationRequiredStrategy
+        new ConfigurableClaimSetProvider(fixture, static (resource, action) =>
+            action is "Create" or "Update"
+            && resource.ResourceName
+                is "AuthorizationRootChildResource"
+                    or "StudentAssessment"
+                    or "CourseOffering"
+                ? _relationshipWithEdOrgsOnlyStrategy
+                : _noFurtherAuthorizationRequiredStrategy
         );
 
     /// <summary>
@@ -614,31 +612,27 @@ internal static class RelationshipAuthorizationProblemDetailsScenario
     private static IClaimSetProvider CreateClaimSetProvider(
         FixtureContext fixture,
         AuthzActionStrategies authzStrategies
-    ) =>
-        new ConfigurableClaimSetProvider(
-            fixture,
-            (resource, action) =>
+    ) => new ConfigurableClaimSetProvider(fixture, (resource, action) =>
+        {
+            if (!string.Equals(resource.ProjectName, "Authz", StringComparison.OrdinalIgnoreCase))
             {
-                if (!string.Equals(resource.ProjectName, "Authz", StringComparison.OrdinalIgnoreCase))
-                {
-                    return _noFurtherAuthorizationRequiredStrategy;
-                }
-
-                if (!IsAuthorizationProblemDetailsResource(resource.ResourceName))
-                {
-                    return _noFurtherAuthorizationRequiredStrategy;
-                }
-
-                return action switch
-                {
-                    "Create" => authzStrategies.Create,
-                    "Read" => authzStrategies.Read,
-                    "Update" => authzStrategies.Update,
-                    "Delete" => authzStrategies.Delete,
-                    _ => _noFurtherAuthorizationRequiredStrategy,
-                };
+                return _noFurtherAuthorizationRequiredStrategy;
             }
-        );
+
+            if (!IsAuthorizationProblemDetailsResource(resource.ResourceName))
+            {
+                return _noFurtherAuthorizationRequiredStrategy;
+            }
+
+            return action switch
+            {
+                "Create" => authzStrategies.Create,
+                "Read" => authzStrategies.Read,
+                "Update" => authzStrategies.Update,
+                "Delete" => authzStrategies.Delete,
+                _ => _noFurtherAuthorizationRequiredStrategy,
+            };
+        });
 
     private static bool IsAuthorizationProblemDetailsResource(string resourceName) =>
         string.Equals(resourceName, "AuthorizationRootChildResource", StringComparison.Ordinal)

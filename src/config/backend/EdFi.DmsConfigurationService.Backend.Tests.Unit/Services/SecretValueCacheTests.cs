@@ -26,16 +26,11 @@ public class SecretValueCacheTests
     /// Reads through the cache with a fetch that records the key it was asked for and returns a value
     /// naming the fetch, so a test can tell a cached value from a refetched one.
     /// </summary>
-    private Task<string> Read(string? tenant, string name) =>
-        _cache.GetOrFetchAsync(
-            tenant,
-            name,
-            () =>
-            {
-                _fetches.Add((tenant, name));
-                return Task.FromResult($"{tenant}/{name}#{_fetches.Count}");
-            }
-        );
+    private Task<string> Read(string? tenant, string name) => _cache.GetOrFetchAsync(tenant, name, () =>
+        {
+            _fetches.Add((tenant, name));
+            return Task.FromResult($"{tenant}/{name}#{_fetches.Count}");
+        });
 
     [SetUp]
     public void CreateDefaultCache()
@@ -114,16 +109,12 @@ public class SecretValueCacheTests
         public async Task Act()
         {
             // The window starts when the value arrives, not when it was asked for.
-            await _cache.GetOrFetchAsync(
-                "tenant",
-                "name",
-                () =>
-                {
-                    _fetches.Add(("tenant", "name"));
-                    _time.Advance(TimeSpan.FromSeconds(60));
-                    return Task.FromResult("value");
-                }
-            );
+            await _cache.GetOrFetchAsync("tenant", "name", () =>
+            {
+                _fetches.Add(("tenant", "name"));
+                _time.Advance(TimeSpan.FromSeconds(60));
+                return Task.FromResult("value");
+            });
             _time.Advance(TimeSpan.FromSeconds(ExpirationSeconds - 1));
             await Read("tenant", "name");
         }
@@ -364,17 +355,11 @@ public class SecretValueCacheTests
             [
                 .. Enumerable
                     .Range(0, 8)
-                    .Select(_ =>
-                        _cache.GetOrFetchAsync(
-                            "tenant",
-                            "name",
-                            () =>
-                            {
-                                Interlocked.Increment(ref _calls);
-                                return _gate.Task;
-                            }
-                        )
-                    ),
+                    .Select(_ => _cache.GetOrFetchAsync("tenant", "name", () =>
+                        {
+                            Interlocked.Increment(ref _calls);
+                            return _gate.Task;
+                        })),
             ];
             _anyCompletedBeforeRelease = Array.Exists(_readers, reader => reader.IsCompleted);
             _callsBeforeRelease = _calls;
@@ -443,17 +428,11 @@ public class SecretValueCacheTests
             [
                 .. Enumerable
                     .Range(0, 4)
-                    .Select(_ =>
-                        _cache.GetOrFetchAsync(
-                            "tenant",
-                            "name",
-                            () =>
-                            {
-                                Interlocked.Increment(ref _calls);
-                                return _gate.Task;
-                            }
-                        )
-                    ),
+                    .Select(_ => _cache.GetOrFetchAsync("tenant", "name", () =>
+                        {
+                            Interlocked.Increment(ref _calls);
+                            return _gate.Task;
+                        })),
             ];
 
             _gate.SetException(_failure);
@@ -504,17 +483,11 @@ public class SecretValueCacheTests
             [
                 .. Enumerable
                     .Range(0, 4)
-                    .Select(_ =>
-                        _cache.GetOrFetchAsync(
-                            "tenant",
-                            "name",
-                            () =>
-                            {
-                                Interlocked.Increment(ref _calls);
-                                return _gate.Task;
-                            }
-                        )
-                    ),
+                    .Select(_ => _cache.GetOrFetchAsync("tenant", "name", () =>
+                        {
+                            Interlocked.Increment(ref _calls);
+                            return _gate.Task;
+                        })),
             ];
             _gate.SetResult("value");
             await Task.WhenAll(readers);

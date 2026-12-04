@@ -36,28 +36,19 @@ internal static partial class AuthoritativeMssqlIdentityCollation
     internal static (DerivedRelationalModelSet ModelSet, string Sql) Build(string fixtureName)
     {
         return _builds
-            .GetOrAdd(
-                fixtureName,
-                name => new Lazy<(DerivedRelationalModelSet, string)>(() =>
-                {
-                    var fixtureDirectory = Path.GetFullPath(
-                        Path.Combine(
-                            FixtureTestHelper.FindProjectRoot(),
-                            "..",
-                            "Fixtures",
-                            "authoritative",
-                            name
-                        )
-                    );
-                    var config = FixtureConfigReader.Read(fixtureDirectory);
-                    var effectiveSchemaSet = EffectiveSchemaFixtureLoader.LoadEffectiveSchemaSet(
-                        fixtureDirectory,
-                        config.ApiSchemaFiles
-                    );
+            .GetOrAdd(fixtureName, name => new Lazy<(DerivedRelationalModelSet, string)>(() =>
+            {
+                var fixtureDirectory = Path.GetFullPath(
+                    Path.Combine(FixtureTestHelper.FindProjectRoot(), "..", "Fixtures", "authoritative", name)
+                );
+                var config = FixtureConfigReader.Read(fixtureDirectory);
+                var effectiveSchemaSet = EffectiveSchemaFixtureLoader.LoadEffectiveSchemaSet(
+                    fixtureDirectory,
+                    config.ApiSchemaFiles
+                );
 
-                    return DdlPipelineHelpers.BuildDdlForDialect(effectiveSchemaSet, SqlDialect.Mssql);
-                })
-            )
+                return DdlPipelineHelpers.BuildDdlForDialect(effectiveSchemaSet, SqlDialect.Mssql);
+            }))
             .Value;
     }
 

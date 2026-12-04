@@ -631,9 +631,8 @@ public static class CdcDeploymentKafkaPolicy
             }
             bool touchesProtectedTopic =
                 grant.ResourceType == CdcKafkaAclResourceType.Topic
-                && Array.Exists(
-                    protectedTopics,
-                    topic => ResourceMatches(grant, CdcKafkaAclResourceType.Topic, topic)
+                && Array.Exists(protectedTopics, topic =>
+                    ResourceMatches(grant, CdcKafkaAclResourceType.Topic, topic)
                 );
             bool touchesProtectedGroup =
                 !sharedOffsets
@@ -663,13 +662,11 @@ public static class CdcDeploymentKafkaPolicy
                     grant.Pattern == CdcKafkaAclPattern.Literal
                     && grant.ResourceName != "*"
                     && grant.Principal is not ("*" or "User:*")
-                    && Array.Exists(
-                        allRequired,
-                        expected =>
-                            expected.Principal == grant.Principal
-                            && expected.ResourceType == grant.ResourceType
-                            && expected.ResourceName == grant.ResourceName
-                            && expected.Operation == grant.Operation
+                    && Array.Exists(allRequired, expected =>
+                        expected.Principal == grant.Principal
+                        && expected.ResourceType == grant.ResourceType
+                        && expected.ResourceName == grant.ResourceName
+                        && expected.Operation == grant.Operation
                     );
                 if (!literalAllowed)
                 {

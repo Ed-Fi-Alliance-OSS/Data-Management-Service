@@ -93,8 +93,8 @@ internal sealed class RelationalWriteSession(
     IAsyncDisposable? ownedLease = null
 ) : IRelationalWriteSession
 {
-    private readonly IRelationalTransactionStateProbe _transactionStateProbe =
-        transactionStateProbe ?? NeverCompletedTransactionStateProbe.Instance;
+    private readonly IRelationalTransactionStateProbe _transactionStateProbe = transactionStateProbe
+        ?? NeverCompletedTransactionStateProbe.Instance;
 
     private RelationalWriteSessionState _state = RelationalWriteSessionState.Pending;
     private bool _disposed;
@@ -218,10 +218,10 @@ internal sealed class CommandTimeoutRelationalWriteSession(
     Func<TimeSpan> getRemainingCommandBudget
 ) : IRelationalWriteSession
 {
-    private readonly IRelationalWriteSession _innerSession =
-        innerSession ?? throw new ArgumentNullException(nameof(innerSession));
-    private readonly Func<TimeSpan> _getRemainingCommandBudget =
-        getRemainingCommandBudget ?? throw new ArgumentNullException(nameof(getRemainingCommandBudget));
+    private readonly IRelationalWriteSession _innerSession = innerSession
+        ?? throw new ArgumentNullException(nameof(innerSession));
+    private readonly Func<TimeSpan> _getRemainingCommandBudget = getRemainingCommandBudget
+        ?? throw new ArgumentNullException(nameof(getRemainingCommandBudget));
 
     public DbConnection Connection => _innerSession.Connection;
 

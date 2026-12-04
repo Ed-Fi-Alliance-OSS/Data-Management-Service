@@ -554,8 +554,7 @@ internal sealed class RedirectingFingerprintReader : IDatabaseFingerprintReader
     public Task<DatabaseFingerprint?> ReadFingerprintAsync(EffectiveDataStoreTarget target)
     {
         _reads.AddOrUpdate(target.ConnectionString, 1, static (_, count) => count + 1);
-        IDatabaseFingerprintReader inner =
-            _inner
+        IDatabaseFingerprintReader inner = _inner
             ?? throw new InvalidOperationException("The production fingerprint reader was not attached.");
 
         return _redirects.TryGetValue(target.ConnectionString, out string? answeredFrom)
@@ -565,14 +564,11 @@ internal sealed class RedirectingFingerprintReader : IDatabaseFingerprintReader
 
     /// <summary>Wraps the host's registered reader.</summary>
     public void Register(IServiceCollection services) =>
-        ProjectionServiceDecoration.Decorate<IDatabaseFingerprintReader>(
-            services,
-            inner =>
-            {
-                _inner = inner;
-                return this;
-            }
-        );
+        ProjectionServiceDecoration.Decorate<IDatabaseFingerprintReader>(services, inner =>
+        {
+            _inner = inner;
+            return this;
+        });
 }
 
 /// <summary>
@@ -600,22 +596,18 @@ internal sealed class SwitchableMappingSetProvider : IMappingSetProvider
             throw new MappingSetUnavailableException(HostileMessage, [HostileDiagnostic]);
         }
 
-        IMappingSetProvider inner =
-            _inner
+        IMappingSetProvider inner = _inner
             ?? throw new InvalidOperationException("The production mapping set provider was not attached.");
         return inner.GetOrCreateAsync(key, cancellationToken);
     }
 
     /// <summary>Wraps the host's registered provider.</summary>
     public void Register(IServiceCollection services) =>
-        ProjectionServiceDecoration.Decorate<IMappingSetProvider>(
-            services,
-            inner =>
-            {
-                _inner = inner;
-                return this;
-            }
-        );
+        ProjectionServiceDecoration.Decorate<IMappingSetProvider>(services, inner =>
+        {
+            _inner = inner;
+            return this;
+        });
 }
 
 internal static class ProjectionServiceDecoration

@@ -363,24 +363,24 @@ internal sealed class DocumentCacheReadAccelerationCoordinator(
     IDocumentCacheProjectionSupervisor? projectionSupervisor = null
 ) : IDocumentCacheReadAccelerationCoordinator
 {
-    private readonly IDataStoreSelection _dataStoreSelection =
-        dataStoreSelection ?? throw new ArgumentNullException(nameof(dataStoreSelection));
-    private readonly IDocumentCacheTargetRegistry _targetRegistry =
-        targetRegistry ?? throw new ArgumentNullException(nameof(targetRegistry));
-    private readonly IDocumentCacheReadLookupAdapter _lookupAdapter =
-        lookupAdapter ?? throw new ArgumentNullException(nameof(lookupAdapter));
-    private readonly IDocumentCacheMaterializer _materializer =
-        materializer ?? throw new ArgumentNullException(nameof(materializer));
-    private readonly IDocumentCacheWriter _cacheWriter =
-        cacheWriter ?? throw new ArgumentNullException(nameof(cacheWriter));
-    private readonly IDocumentCacheReadTelemetry _readTelemetry =
-        readTelemetry ?? throw new ArgumentNullException(nameof(readTelemetry));
-    private readonly IDocumentCacheProjectionTargetDiagnosticSink _targetDiagnosticSink =
-        targetDiagnosticSink ?? throw new ArgumentNullException(nameof(targetDiagnosticSink));
-    private readonly TimeProvider _timeProvider =
-        timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
-    private readonly ILogger<DocumentCacheReadAccelerationCoordinator> _logger =
-        logger ?? throw new ArgumentNullException(nameof(logger));
+    private readonly IDataStoreSelection _dataStoreSelection = dataStoreSelection
+        ?? throw new ArgumentNullException(nameof(dataStoreSelection));
+    private readonly IDocumentCacheTargetRegistry _targetRegistry = targetRegistry
+        ?? throw new ArgumentNullException(nameof(targetRegistry));
+    private readonly IDocumentCacheReadLookupAdapter _lookupAdapter = lookupAdapter
+        ?? throw new ArgumentNullException(nameof(lookupAdapter));
+    private readonly IDocumentCacheMaterializer _materializer = materializer
+        ?? throw new ArgumentNullException(nameof(materializer));
+    private readonly IDocumentCacheWriter _cacheWriter = cacheWriter
+        ?? throw new ArgumentNullException(nameof(cacheWriter));
+    private readonly IDocumentCacheReadTelemetry _readTelemetry = readTelemetry
+        ?? throw new ArgumentNullException(nameof(readTelemetry));
+    private readonly IDocumentCacheProjectionTargetDiagnosticSink _targetDiagnosticSink = targetDiagnosticSink
+        ?? throw new ArgumentNullException(nameof(targetDiagnosticSink));
+    private readonly TimeProvider _timeProvider = timeProvider
+        ?? throw new ArgumentNullException(nameof(timeProvider));
+    private readonly ILogger<DocumentCacheReadAccelerationCoordinator> _logger = logger
+        ?? throw new ArgumentNullException(nameof(logger));
 
     private sealed record DirectFillCandidateSelection(
         IReadOnlyList<DocumentCacheReadAccelerationCandidate> Candidates,

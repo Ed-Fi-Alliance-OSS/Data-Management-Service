@@ -81,8 +81,7 @@ public abstract class PackagedSnapshotOpenApiContractTests
 
         _resources = apiService.GetResourceOpenApiSpecification(Servers(DataServerUrl));
         _descriptors = apiService.GetDescriptorOpenApiSpecification(Servers(DataServerUrl));
-        _changeQueries =
-            apiService.GetChangeQueriesOpenApiSpecification(Servers(ChangeQueriesServerUrl))
+        _changeQueries = apiService.GetChangeQueriesOpenApiSpecification(Servers(ChangeQueriesServerUrl))
             ?? throw new InvalidOperationException(
                 $"{ConfigurationName} served no standalone Change Queries document."
             );

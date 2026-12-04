@@ -120,8 +120,7 @@ internal sealed class DocumentCacheExplicitIntegrityScrubCommand(
                 return CreateLifecycleFailure(context, lifecycle);
             }
 
-            DocumentCacheAdministrativeScrubPageResult page =
-                pageExecution.Page
+            DocumentCacheAdministrativeScrubPageResult page = pageExecution.Page
                 ?? throw new InvalidOperationException("Explicit integrity scrub page result was missing.");
 
             if (page.Status == DocumentCacheAdministrativeScrubPageStatus.RetryFromLastCommittedKey)

@@ -135,8 +135,7 @@ internal static class IdentificationCodeQueryOpenApiAugmenter
             schema["maxLength"] = maxLength;
         }
 
-        schema["type"] =
-            StringValue(itemProperty?["type"])
+        schema["type"] = StringValue(itemProperty?["type"])
             ?? throw new InvalidOperationException(
                 $"Identification-code query field '{Sanitize(field.QueryFieldName)}' has no item type."
             );

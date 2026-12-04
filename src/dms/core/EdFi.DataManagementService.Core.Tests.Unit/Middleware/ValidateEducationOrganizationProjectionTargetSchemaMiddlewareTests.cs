@@ -152,14 +152,11 @@ public abstract class ValidateEducationOrganizationProjectionTargetSchemaMiddlew
             Logger
         );
 
-        request.Execution = middleware.Execute(
-            request.RequestInfo,
-            () =>
-            {
-                request.NextCalled = true;
-                return Task.CompletedTask;
-            }
-        );
+        request.Execution = middleware.Execute(request.RequestInfo, () =>
+        {
+            request.NextCalled = true;
+            return Task.CompletedTask;
+        });
 
         return request;
     }

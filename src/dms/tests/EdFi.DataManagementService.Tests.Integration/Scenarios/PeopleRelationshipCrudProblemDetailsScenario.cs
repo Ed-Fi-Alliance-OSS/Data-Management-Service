@@ -333,33 +333,29 @@ internal static class PeopleRelationshipCrudProblemDetailsScenario
     private static IClaimSetProvider CreateClaimSetProvider(
         FixtureContext fixture,
         AuthzActionStrategies authzStrategies
-    ) =>
-        new ConfigurableClaimSetProvider(
-            fixture,
-            (resource, action) =>
-            {
-                if (
-                    !string.Equals(resource.ProjectName, AuthzProjectName, StringComparison.OrdinalIgnoreCase)
-                    || !string.Equals(
-                        resource.ResourceName,
-                        AuthorizationStudentSchoolResourceName,
-                        StringComparison.Ordinal
-                    )
+    ) => new ConfigurableClaimSetProvider(fixture, (resource, action) =>
+        {
+            if (
+                !string.Equals(resource.ProjectName, AuthzProjectName, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(
+                    resource.ResourceName,
+                    AuthorizationStudentSchoolResourceName,
+                    StringComparison.Ordinal
                 )
-                {
-                    return _noFurtherAuthorizationRequiredStrategy;
-                }
-
-                return action switch
-                {
-                    "Create" => authzStrategies.Create,
-                    "Read" => authzStrategies.Read,
-                    "Update" => authzStrategies.Update,
-                    "Delete" => authzStrategies.Delete,
-                    _ => _noFurtherAuthorizationRequiredStrategy,
-                };
+            )
+            {
+                return _noFurtherAuthorizationRequiredStrategy;
             }
-        );
+
+            return action switch
+            {
+                "Create" => authzStrategies.Create,
+                "Read" => authzStrategies.Read,
+                "Update" => authzStrategies.Update,
+                "Delete" => authzStrategies.Delete,
+                _ => _noFurtherAuthorizationRequiredStrategy,
+            };
+        });
 
     private static async Task SeedReferenceDataAsync(ApiIntegrationHarness harness)
     {

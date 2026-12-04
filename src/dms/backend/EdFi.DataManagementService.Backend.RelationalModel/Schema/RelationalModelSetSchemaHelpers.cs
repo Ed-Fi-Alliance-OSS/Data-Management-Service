@@ -655,14 +655,13 @@ internal static class RelationalModelSetSchemaHelpers
     {
         if (!baseResourcesByName.TryGetValue(resourceName, out var baseEntries))
         {
-            var standaloneCandidates =
-                excludedStandaloneResources
-                    ?.Where(candidate =>
-                        string.Equals(candidate.ResourceName, resourceName, StringComparison.Ordinal)
-                    )
-                    .Select(FormatResource)
-                    .OrderBy(name => name, StringComparer.Ordinal)
-                    .ToArray()
+            var standaloneCandidates = excludedStandaloneResources
+                ?.Where(candidate =>
+                    string.Equals(candidate.ResourceName, resourceName, StringComparison.Ordinal)
+                )
+                .Select(FormatResource)
+                .OrderBy(name => name, StringComparer.Ordinal)
+                .ToArray()
                 ?? [];
 
             if (standaloneCandidates.Length > 0)

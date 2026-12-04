@@ -37,8 +37,8 @@ public class AuditContext(IHttpContextAccessor httpContextAccessor, ILogger<Audi
             var claimsPrincipal = httpContext.User;
 
             // Check for "sub" claim (subject - standard JWT claim)
-            var subClaim =
-                claimsPrincipal.FindFirst(ClaimTypes.NameIdentifier) ?? claimsPrincipal.FindFirst("sub");
+            var subClaim = claimsPrincipal.FindFirst(ClaimTypes.NameIdentifier)
+                ?? claimsPrincipal.FindFirst("sub");
             if (subClaim != null && !string.IsNullOrWhiteSpace(subClaim.Value))
             {
                 return TruncateIfNeeded(subClaim.Value);

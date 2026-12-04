@@ -103,9 +103,8 @@ internal static class PeopleRelationshipGetManyContactStaffScenario
             $"{StudentContactAssociationsEndpoint}?totalCount=true",
             1
         );
-        ExtractValues(
-                studentContactAssociations,
-                static item => item["contactReference"]!["contactUniqueId"]!.GetValue<string>()
+        ExtractValues(studentContactAssociations, static item =>
+                item["contactReference"]!["contactUniqueId"]!.GetValue<string>()
             )
             .Should()
             .Equal(AuthorizedContactUniqueId);
@@ -129,9 +128,8 @@ internal static class PeopleRelationshipGetManyContactStaffScenario
             $"{StaffEducationOrganizationAssignmentAssociationsEndpoint}?totalCount=true",
             1
         );
-        ExtractValues(
-                assignmentAssociations,
-                static item => item["staffReference"]!["staffUniqueId"]!.GetValue<string>()
+        ExtractValues(assignmentAssociations, static item =>
+                item["staffReference"]!["staffUniqueId"]!.GetValue<string>()
             )
             .Should()
             .Equal(AuthorizedAssignmentStaffUniqueId);
@@ -141,9 +139,8 @@ internal static class PeopleRelationshipGetManyContactStaffScenario
             $"{StaffEducationOrganizationEmploymentAssociationsEndpoint}?totalCount=true",
             1
         );
-        ExtractValues(
-                employmentAssociations,
-                static item => item["staffReference"]!["staffUniqueId"]!.GetValue<string>()
+        ExtractValues(employmentAssociations, static item =>
+                item["staffReference"]!["staffUniqueId"]!.GetValue<string>()
             )
             .Should()
             .Equal(AuthorizedEmploymentStaffUniqueId);

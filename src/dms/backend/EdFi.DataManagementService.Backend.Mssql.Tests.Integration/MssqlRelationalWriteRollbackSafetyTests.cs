@@ -41,12 +41,12 @@ file sealed class FailOnAlignedExtensionAddressInsertMssqlRelationalWriteSession
     RollbackSafetyCommandRecorder commandRecorder
 ) : IRelationalWriteSessionFactory
 {
-    private readonly IDataStoreSelection _dataStoreSelection =
-        dataStoreSelection ?? throw new ArgumentNullException(nameof(dataStoreSelection));
-    private readonly IsolationLevel _isolationLevel =
-        databaseOptions?.Value.IsolationLevel ?? throw new ArgumentNullException(nameof(databaseOptions));
-    private readonly RollbackSafetyCommandRecorder _commandRecorder =
-        commandRecorder ?? throw new ArgumentNullException(nameof(commandRecorder));
+    private readonly IDataStoreSelection _dataStoreSelection = dataStoreSelection
+        ?? throw new ArgumentNullException(nameof(dataStoreSelection));
+    private readonly IsolationLevel _isolationLevel = databaseOptions?.Value.IsolationLevel
+        ?? throw new ArgumentNullException(nameof(databaseOptions));
+    private readonly RollbackSafetyCommandRecorder _commandRecorder = commandRecorder
+        ?? throw new ArgumentNullException(nameof(commandRecorder));
 
     public async Task<IRelationalWriteSession> CreateAsync(CancellationToken cancellationToken = default)
     {
@@ -93,10 +93,10 @@ file sealed class FailOnAlignedExtensionAddressInsertRelationalWriteSession(
     // commands from matching.
     private const string AlignedExtensionAddressInsertSql = "INSERT INTO [sample].[SchoolExtensionAddress]";
 
-    private readonly IRelationalWriteSession _innerSession =
-        innerSession ?? throw new ArgumentNullException(nameof(innerSession));
-    private readonly RollbackSafetyCommandRecorder _commandRecorder =
-        commandRecorder ?? throw new ArgumentNullException(nameof(commandRecorder));
+    private readonly IRelationalWriteSession _innerSession = innerSession
+        ?? throw new ArgumentNullException(nameof(innerSession));
+    private readonly RollbackSafetyCommandRecorder _commandRecorder = commandRecorder
+        ?? throw new ArgumentNullException(nameof(commandRecorder));
 
     public DbConnection Connection => _innerSession.Connection;
 
@@ -260,8 +260,7 @@ public class Given_A_Mssql_Relational_Write_Create_Failure_After_Early_Writes_Wi
             capturedException = ex;
         }
 
-        _exception =
-            capturedException
+        _exception = capturedException
             ?? throw new AssertionException(
                 "Expected the injected SchoolExtensionAddress failure to be thrown."
             );

@@ -87,8 +87,7 @@ internal static class EffectiveSchemaRequiredMembersBuilder
 
         foreach (string tableScope in tableScopes)
         {
-            JsonNode schemaNode =
-                NavigateToScopeSchemaNode(jsonSchemaForInsert, tableScope)
+            JsonNode schemaNode = NavigateToScopeSchemaNode(jsonSchemaForInsert, tableScope)
                 ?? throw new InvalidOperationException(
                     $"Table scope '{tableScope}' could not be resolved in jsonSchemaForInsert. The write "
                         + "plan and schema must agree."

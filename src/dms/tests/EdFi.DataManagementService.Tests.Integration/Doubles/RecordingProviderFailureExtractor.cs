@@ -55,8 +55,8 @@ internal sealed class RecordingProviderFailureExtractor(
     Func<RelationshipAuthorizationProviderFailure, RelationshipAuthorizationProviderFailure> transform
 ) : IRelationshipAuthorizationProviderFailureExtractor
 {
-    private readonly ApiIntegrationProviderFailureRecorder _recorder =
-        recorder ?? throw new ArgumentNullException(nameof(recorder));
+    private readonly ApiIntegrationProviderFailureRecorder _recorder = recorder
+        ?? throw new ArgumentNullException(nameof(recorder));
     private readonly Func<
         RelationshipAuthorizationProviderFailure,
         RelationshipAuthorizationProviderFailure

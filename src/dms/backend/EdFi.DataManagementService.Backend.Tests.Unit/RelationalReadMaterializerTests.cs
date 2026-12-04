@@ -1238,10 +1238,7 @@ public class Given_RelationalReadMaterializer_With_Link_Injection_And_External_R
         materialized.Should().ContainSingle();
         // ContentVersion 7; schemaEpoch = first 8 hex of BuildMappingSet()'s EffectiveSchemaHash
         // ("01234567"); format j (JSON); no profile ("_"); links enabled ("l").
-        materialized[0].Document["_etag"]!
-            .GetValue<string>()
-            .Should()
-            .Be("7-01234567.j._.l.i");
+        materialized[0].Document["_etag"]!.GetValue<string>().Should().Be("7-01234567.j._.l.i");
     }
 
     private static ResourceReadPlan BuildReadPlanWithDocumentReferenceBinding()

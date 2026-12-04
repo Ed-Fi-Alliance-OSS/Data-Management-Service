@@ -235,8 +235,7 @@ internal sealed class DocumentCacheAdministrativeCommandExecutionContext
         TargetContext = targetContext ?? throw new ArgumentNullException(nameof(targetContext));
         MutexLease = mutexLease ?? throw new ArgumentNullException(nameof(mutexLease));
         Primitives = primitives ?? throw new ArgumentNullException(nameof(primitives));
-        ProviderCommandTimeoutClassifier =
-            providerCommandTimeoutClassifier
+        ProviderCommandTimeoutClassifier = providerCommandTimeoutClassifier
             ?? throw new ArgumentNullException(nameof(providerCommandTimeoutClassifier));
         _observationSink = observationSink ?? throw new ArgumentNullException(nameof(observationSink));
         _telemetry = telemetry ?? NoOpDocumentCacheProjectionTelemetry.Instance;
@@ -401,8 +400,7 @@ internal sealed class DocumentCacheAdministrativeCommandExecutionContext
         DocumentCacheDownstreamPublicationStatus? downstreamPublicationStatus = null
     )
     {
-        DocumentCacheTargetObservation liveTargetObservation =
-            LiveTargetObservation
+        DocumentCacheTargetObservation liveTargetObservation = LiveTargetObservation
             ?? throw new InvalidOperationException(
                 "Administrative command preflight requires a live target observation."
             );
@@ -524,12 +522,12 @@ internal sealed class DocumentCacheAdministrativeCommandRunner(
     IRelationalWriteExceptionClassifier? writeExceptionClassifier = null
 ) : IDocumentCacheAdministrativeCommandRunner
 {
-    private readonly IDocumentCacheProjectionTelemetry _telemetry =
-        telemetry ?? NoOpDocumentCacheProjectionTelemetry.Instance;
+    private readonly IDocumentCacheProjectionTelemetry _telemetry = telemetry
+        ?? NoOpDocumentCacheProjectionTelemetry.Instance;
     private readonly DeadlockRetrySettings _providerConcurrencyRetrySettings =
         providerConcurrencyRetrySettings ?? new DeadlockRetrySettings();
-    private readonly IRelationalWriteExceptionClassifier _writeExceptionClassifier =
-        writeExceptionClassifier ?? new NoOpRelationalWriteExceptionClassifier();
+    private readonly IRelationalWriteExceptionClassifier _writeExceptionClassifier = writeExceptionClassifier
+        ?? new NoOpRelationalWriteExceptionClassifier();
     private readonly IDocumentCacheProviderCommandTimeoutClassifier _providerCommandTimeoutClassifier =
         providerCommandTimeoutClassifier
         ?? throw new ArgumentNullException(nameof(providerCommandTimeoutClassifier));

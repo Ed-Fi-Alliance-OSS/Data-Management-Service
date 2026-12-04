@@ -241,9 +241,7 @@ public sealed class Given_CraftedRequestContextsReachTheIdentityProvider
     {
         // A namespace-selection denial: no namespace maps a context without a tenant, so neither a
         // lookup nor a job poll gets as far as job binding.
-        (await GetStatusAsync(Context(tenant: null)))
-            .Should()
-            .Be(IdentityResultStatus.NotFound);
+        (await GetStatusAsync(Context(tenant: null))).Should().Be(IdentityResultStatus.NotFound);
         (await ResultsStatusAsync(Context(tenant: null))).Should().Be(IdentityResultStatus.NotFound);
     }
 

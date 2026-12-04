@@ -80,8 +80,7 @@ file static class MssqlIfMatchIdentityCascadeTestSupport
 
     private static DocumentInfo CreateStudentDocumentInfo(JsonNode requestBody)
     {
-        var studentUniqueId =
-            requestBody["studentUniqueId"]?.GetValue<string>()
+        var studentUniqueId = requestBody["studentUniqueId"]?.GetValue<string>()
             ?? throw new InvalidOperationException("Expected studentUniqueId on Student request body.");
 
         var identity = new DocumentIdentity([
@@ -99,11 +98,9 @@ file static class MssqlIfMatchIdentityCascadeTestSupport
 
     private static DocumentInfo CreateResourceADocumentInfo(JsonNode requestBody)
     {
-        var resourceAId =
-            requestBody["resourceAId"]?.GetValue<string>()
+        var resourceAId = requestBody["resourceAId"]?.GetValue<string>()
             ?? throw new InvalidOperationException("Expected resourceAId on ResourceA request body.");
-        var studentUniqueId =
-            requestBody["studentReference"]?["studentUniqueId"]?.GetValue<string>()
+        var studentUniqueId = requestBody["studentReference"]?["studentUniqueId"]?.GetValue<string>()
             ?? throw new InvalidOperationException(
                 "Expected studentReference.studentUniqueId on ResourceA request body."
             );
@@ -289,8 +286,7 @@ public class Given_A_Mssql_IfMatch_Cascade_Identity_References_Fixture
         await using var scope = _serviceProvider.CreateAsyncScope();
         SetSelectedInstance(scope.ServiceProvider);
 
-        var requestBody =
-            JsonNode.Parse(requestBodyJson)
+        var requestBody = JsonNode.Parse(requestBodyJson)
             ?? throw new InvalidOperationException("Expected upsert request body to parse.");
         var repository = scope.ServiceProvider.GetRequiredService<RelationalDocumentStoreRepository>();
 
@@ -325,8 +321,7 @@ public class Given_A_Mssql_IfMatch_Cascade_Identity_References_Fixture
         await using var scope = _serviceProvider.CreateAsyncScope();
         SetSelectedInstance(scope.ServiceProvider);
 
-        var requestBody =
-            JsonNode.Parse(requestBodyJson)
+        var requestBody = JsonNode.Parse(requestBodyJson)
             ?? throw new InvalidOperationException("Expected update request body to parse.");
         var repository = scope.ServiceProvider.GetRequiredService<RelationalDocumentStoreRepository>();
 

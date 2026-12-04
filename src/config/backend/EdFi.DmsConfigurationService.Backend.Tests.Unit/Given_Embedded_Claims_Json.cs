@@ -730,11 +730,10 @@ public class Given_Embedded_Claims_Json
         A.CallTo(() => claimSetRepository.QueryClaimSet(A<ClaimSetQuery>.Ignored))
             .Returns(new ClaimSetQueryResult.Success([.. LoadClaimSetResponses()]));
 
-        var hierarchy =
-            JsonSerializer.Deserialize<List<Claim>>(
-                _claims["claimsHierarchy"]!.ToJsonString(),
-                new JsonSerializerOptions { PropertyNameCaseInsensitive = true }
-            ) ?? throw new InvalidOperationException("Embedded claimsHierarchy parsed to null.");
+        var hierarchy = JsonSerializer.Deserialize<List<Claim>>(
+            _claims["claimsHierarchy"]!.ToJsonString(),
+            new JsonSerializerOptions { PropertyNameCaseInsensitive = true }
+        ) ?? throw new InvalidOperationException("Embedded claimsHierarchy parsed to null.");
 
         var response = await new AuthorizationMetadataResponseFactory(claimSetRepository).Create(
             claimSetName,
@@ -792,13 +791,11 @@ public class Given_Embedded_Claims_Json
         Assembly assembly = typeof(BundledClaimsProvider).Assembly;
         string resourceName = $"{assembly.GetName().Name}.Claims.Standards.{standardFolder}.Claims.json";
 
-        using Stream stream =
-            assembly.GetManifestResourceStream(resourceName)
+        using Stream stream = assembly.GetManifestResourceStream(resourceName)
             ?? throw new InvalidOperationException($"Could not load embedded resource '{resourceName}'.");
         using StreamReader reader = new(stream);
 
-        JsonNode claims =
-            JsonNode.Parse(reader.ReadToEnd())
+        JsonNode claims = JsonNode.Parse(reader.ReadToEnd())
             ?? throw new InvalidOperationException("Embedded Claims.json parsed to null.");
 
         return claims.AsObject();

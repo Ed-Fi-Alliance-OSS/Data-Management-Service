@@ -1957,11 +1957,10 @@ public class Given_CdcConnectorTemplateValidationTests
             tableName,
             [BuildColumn(provider, "DocumentUuid")]
         );
-        FieldInfo columnsField =
-            typeof(CdcSourceTableInventory).GetField(
-                "<Columns>k__BackingField",
-                BindingFlags.Instance | BindingFlags.NonPublic
-            ) ?? throw new InvalidOperationException("Could not locate CdcSourceTableInventory.Columns.");
+        FieldInfo columnsField = typeof(CdcSourceTableInventory).GetField(
+            "<Columns>k__BackingField",
+            BindingFlags.Instance | BindingFlags.NonPublic
+        ) ?? throw new InvalidOperationException("Could not locate CdcSourceTableInventory.Columns.");
         columnsField.SetValue(sourceTable, new CdcSourceColumnInventory[] { null! });
 
         return sourceTable;

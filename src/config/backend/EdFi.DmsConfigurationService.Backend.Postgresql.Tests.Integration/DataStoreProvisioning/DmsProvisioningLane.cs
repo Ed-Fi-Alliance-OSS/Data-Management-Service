@@ -697,8 +697,7 @@ internal sealed class Lane : IAsyncDisposable
                 )
         );
         DmsDataStoreProvisioningService service = ServiceFor(recording, catalog, options, hooks);
-        DmsTrustedArtifactPin resolved =
-            pin
+        DmsTrustedArtifactPin resolved = pin
             ?? (await catalog.ResolveAsync(allowlisted.Template, default))
                 .Should()
                 .BeOfType<DmsArtifactResolution.Resolved>()

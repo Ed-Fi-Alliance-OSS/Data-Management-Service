@@ -67,15 +67,11 @@ public static class PlanNamingConventions
             return value;
         }
 
-        return string.Create(
-            value.Length,
-            value,
-            static (buffer, state) =>
-            {
-                buffer[0] = char.ToLowerInvariant(state[0]);
-                state.AsSpan(1).CopyTo(buffer[1..]);
-            }
-        );
+        return string.Create(value.Length, value, static (buffer, state) =>
+        {
+            buffer[0] = char.ToLowerInvariant(state[0]);
+            state.AsSpan(1).CopyTo(buffer[1..]);
+        });
     }
 
     /// <summary>

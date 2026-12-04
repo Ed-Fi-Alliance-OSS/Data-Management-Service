@@ -66,20 +66,17 @@ internal static class CaseVariantIdentityScenario
     /// Create and Update on ClassPeriod switch per request; every other resource and action is granted.
     /// </summary>
     public static IClaimSetProvider CreateSwitchableClassPeriodGrants(FixtureContext fixture) =>
-        new SwitchablePostActionGrants(
-            fixture,
-            static resource =>
-                string.Equals(resource.ProjectName, "Ed-Fi", StringComparison.OrdinalIgnoreCase)
-                && string.Equals(resource.ResourceName, "ClassPeriod", StringComparison.Ordinal)
+        new SwitchablePostActionGrants(fixture, static resource =>
+            string.Equals(resource.ProjectName, "Ed-Fi", StringComparison.OrdinalIgnoreCase)
+            && string.Equals(resource.ResourceName, "ClassPeriod", StringComparison.Ordinal)
         );
 
     /// <summary>
     /// <c>OwnershipBased</c> on every resource and action, so the owner seeds every row it later defends.
     /// </summary>
     public static IClaimSetProvider CreateOwnershipClaimSetProvider(FixtureContext fixture) =>
-        new ConfigurableClaimSetProvider(
-            fixture,
-            static (_, _) => [AuthorizationStrategyNameConstants.OwnershipBased]
+        new ConfigurableClaimSetProvider(fixture, static (_, _) =>
+            [AuthorizationStrategyNameConstants.OwnershipBased]
         );
 
     /// <summary>

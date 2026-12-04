@@ -110,8 +110,8 @@ internal class ParseEducationOrganizationProjectionRequestMiddleware(
             return;
         }
 
-        string contractVersion =
-            Lookup(request, ContractVersionParameter) ?? ProjectionContractVersions.Default;
+        string contractVersion = Lookup(request, ContractVersionParameter)
+            ?? ProjectionContractVersions.Default;
 
         if (!ProjectionContractVersions.IsSupported(contractVersion))
         {

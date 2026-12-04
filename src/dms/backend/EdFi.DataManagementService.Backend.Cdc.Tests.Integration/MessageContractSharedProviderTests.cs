@@ -35,9 +35,8 @@ public sealed class Given_MessageContractProviderAttachment(CdcProvider provider
     {
         using var handler = new ConfigurationHandler(includeWork);
         using var client = new HttpClient(handler);
-        var observer = new MessageContractProviderObserver(
-            _request.Binding,
-            () => throw new AssertionException("Configuration inspection must not open the database.")
+        var observer = new MessageContractProviderObserver(_request.Binding, () =>
+            throw new AssertionException("Configuration inspection must not open the database.")
         );
         var fences = new MessageContractProviderFences(
             observer,
@@ -148,21 +147,18 @@ public sealed class Given_MessageContractProviderFence_WithFailedStatus(
     public void Setup()
     {
         var request = CdcDeploymentRequestTestData.Request(CdcProvider.Postgresql);
-        var observer = new MessageContractProviderObserver(
-            request.Binding,
-            () =>
-            {
-                var connection = A.Fake<DbConnection>();
-                var command = A.Fake<DbCommand>();
-                A.CallTo(connection)
-                    .WithReturnType<DbCommand>()
-                    .Where(call => call.Method.Name == "CreateDbCommand")
-                    .Returns(command);
-                A.CallTo(() => command.ExecuteScalarAsync(A<CancellationToken>._)).Returns("0/1");
-                A.CallTo(() => command.ExecuteNonQueryAsync(A<CancellationToken>._)).Returns(1);
-                return connection;
-            }
-        );
+        var observer = new MessageContractProviderObserver(request.Binding, () =>
+        {
+            var connection = A.Fake<DbConnection>();
+            var command = A.Fake<DbCommand>();
+            A.CallTo(connection)
+                .WithReturnType<DbCommand>()
+                .Where(call => call.Method.Name == "CreateDbCommand")
+                .Returns(command);
+            A.CallTo(() => command.ExecuteScalarAsync(A<CancellationToken>._)).Returns("0/1");
+            A.CallTo(() => command.ExecuteNonQueryAsync(A<CancellationToken>._)).Returns(1);
+            return connection;
+        });
         _handler = new(request.Binding.ConnectorName, connectorState, taskState);
         _client = new(_handler);
         _fences = new(observer, request, new CdcConnectRestAdapter(_client));

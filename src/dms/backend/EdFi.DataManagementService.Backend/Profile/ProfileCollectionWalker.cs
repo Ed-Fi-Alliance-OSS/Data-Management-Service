@@ -119,10 +119,10 @@ internal sealed class ProfileCollectionWalker
     )
     {
         _request = request ?? throw new ArgumentNullException(nameof(request));
-        _resolvedReferenceLookups =
-            resolvedReferenceLookups ?? throw new ArgumentNullException(nameof(resolvedReferenceLookups));
-        _tableStateBuilders =
-            tableStateBuilders ?? throw new ArgumentNullException(nameof(tableStateBuilders));
+        _resolvedReferenceLookups = resolvedReferenceLookups
+            ?? throw new ArgumentNullException(nameof(resolvedReferenceLookups));
+        _tableStateBuilders = tableStateBuilders
+            ?? throw new ArgumentNullException(nameof(tableStateBuilders));
         _synthesizeSeparateScopeInstance = synthesizeSeparateScopeInstance;
 
         var semanticIdentityPathsByCollectionScope = BuildSemanticIdentityPathsByCollectionScope(_request);
@@ -864,8 +864,7 @@ internal sealed class ProfileCollectionWalker
         TableWritePlan alignedScopeTablePlan
     )
     {
-        var synthesizeSeparateScopeInstance =
-            _synthesizeSeparateScopeInstance
+        var synthesizeSeparateScopeInstance = _synthesizeSeparateScopeInstance
             ?? throw new InvalidOperationException(
                 "ProfileCollectionWalker encountered a CollectionExtensionScope child but no "
                     + "SynthesizeSeparateScopeInstance delegate was supplied."
@@ -2180,8 +2179,7 @@ internal sealed class ProfileCollectionWalker
                 continue;
             }
 
-            var mergePlan =
-                tablePlan.CollectionMergePlan
+            var mergePlan = tablePlan.CollectionMergePlan
                 ?? throw new InvalidOperationException(
                     $"Collection table '{ProfileBindingClassificationCore.FormatTable(tablePlan)}' "
                         + "does not have a compiled collection merge plan."
@@ -2938,8 +2936,7 @@ internal sealed class ProfileCollectionWalker
             ChildScopeAndParentComparer.Instance
         );
 
-        var storedRows =
-            request.ProfileAppliedContext?.VisibleStoredCollectionRows
+        var storedRows = request.ProfileAppliedContext?.VisibleStoredCollectionRows
             ?? ImmutableArray<VisibleStoredCollectionRow>.Empty;
 
         // Fold inlined non-collection descendant scope hidden paths onto each row before

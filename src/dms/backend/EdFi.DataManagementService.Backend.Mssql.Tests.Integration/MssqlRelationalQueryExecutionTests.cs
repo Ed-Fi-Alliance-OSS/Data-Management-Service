@@ -97,10 +97,10 @@ internal sealed class RecordingMssqlDocumentHydrator(
     MssqlRelationalQueryExecutionRecorder recorder
 ) : IDocumentHydrator
 {
-    private readonly IDataStoreSelection _dataStoreSelection =
-        dataStoreSelection ?? throw new ArgumentNullException(nameof(dataStoreSelection));
-    private readonly MssqlRelationalQueryExecutionRecorder _recorder =
-        recorder ?? throw new ArgumentNullException(nameof(recorder));
+    private readonly IDataStoreSelection _dataStoreSelection = dataStoreSelection
+        ?? throw new ArgumentNullException(nameof(dataStoreSelection));
+    private readonly MssqlRelationalQueryExecutionRecorder _recorder = recorder
+        ?? throw new ArgumentNullException(nameof(recorder));
 
     public async Task<HydratedPage> HydrateAsync(
         ResourceReadPlan plan,
@@ -132,8 +132,8 @@ internal sealed class RecordingMssqlDocumentHydrator(
 internal sealed class RecordingRelationalReadMaterializer(MssqlRelationalQueryExecutionRecorder recorder)
     : IRelationalReadMaterializer
 {
-    private readonly MssqlRelationalQueryExecutionRecorder _recorder =
-        recorder ?? throw new ArgumentNullException(nameof(recorder));
+    private readonly MssqlRelationalQueryExecutionRecorder _recorder = recorder
+        ?? throw new ArgumentNullException(nameof(recorder));
     private readonly RelationalReadMaterializer _inner = new(
         new IntegrationFixtureSlugResolver(),
         Microsoft.Extensions.Options.Options.Create(new ResourceLinksOptions()),
@@ -206,8 +206,8 @@ internal sealed class InterceptingRelationalReadTargetLookupService(
     private readonly RelationalReadTargetLookupService _inner = new(
         commandExecutor ?? throw new ArgumentNullException(nameof(commandExecutor))
     );
-    private readonly MssqlRelationalQueryExecutionRecorder _recorder =
-        recorder ?? throw new ArgumentNullException(nameof(recorder));
+    private readonly MssqlRelationalQueryExecutionRecorder _recorder = recorder
+        ?? throw new ArgumentNullException(nameof(recorder));
 
     public async Task<RelationalReadTargetLookupResult> ResolveForGetByIdAsync(
         MappingSet mappingSet,
@@ -1206,8 +1206,9 @@ public class Given_A_Mssql_Relational_Query_With_The_Authoritative_Sample_School
         );
 
         var projectSchema = new ProjectSchema(effectiveProjectSchema.ProjectSchema, NullLogger.Instance);
-        var resourceSchemaNode =
-            projectSchema.FindResourceSchemaNodeByResourceName(new ResourceName(resourceName))
+        var resourceSchemaNode = projectSchema.FindResourceSchemaNodeByResourceName(
+            new ResourceName(resourceName)
+        )
             ?? projectSchema
                 .GetAllResourceSchemaNodes()
                 .SingleOrDefault(node =>
@@ -1406,10 +1407,8 @@ public class Given_A_Mssql_Relational_Query_With_The_Authoritative_Sample_School
         var resourceKeyId = await GetResourceKeyIdAsync("Ed-Fi", "School");
         var documentId = await InsertDocumentAsync(schoolSeed.DocumentUuid.Value, resourceKeyId);
 
-        await ExecuteWithTriggersTemporarilyDisabledAsync(
-            "edfi",
-            "School",
-            async () => await InsertSchoolAsync(documentId, schoolSeed.SchoolId, schoolSeed.NameOfInstitution)
+        await ExecuteWithTriggersTemporarilyDisabledAsync("edfi", "School", async () =>
+            await InsertSchoolAsync(documentId, schoolSeed.SchoolId, schoolSeed.NameOfInstitution)
         );
         await InsertSchoolExtensionAsync(documentId, isExemplary: true);
         await InsertSchoolEducationOrganizationCategoryAsync(

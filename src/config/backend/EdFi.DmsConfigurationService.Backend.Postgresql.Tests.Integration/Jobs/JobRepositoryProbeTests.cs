@@ -139,8 +139,8 @@ public abstract class JobRepositoryProbeBase
         await using NpgsqlConnection connection = new(ConnectionString);
         await connection.OpenAsync();
         return await connection.ExecuteScalarAsync<T>(
-                new CommandDefinition(sql, parameters, commandTimeout: 300)
-            ) ?? throw new InvalidOperationException("The scalar query returned no value.");
+            new CommandDefinition(sql, parameters, commandTimeout: 300)
+        ) ?? throw new InvalidOperationException("The scalar query returned no value.");
     }
 
     protected Task ResetAsync() =>
@@ -1073,14 +1073,12 @@ public class Given_three_sessions_running_mixed_operations_through_the_lease_rep
                             iteration++;
                             if (iteration % 10 == 0)
                             {
-                                JobExhaustResult exhausted = await Timed(
-                                    "exhaust",
-                                    () =>
-                                        repository.Exhaust(
-                                            MaxAttempts,
-                                            JobErrorCode.AttemptsExhausted,
-                                            CancellationToken.None
-                                        )
+                                JobExhaustResult exhausted = await Timed("exhaust", () =>
+                                    repository.Exhaust(
+                                        MaxAttempts,
+                                        JobErrorCode.AttemptsExhausted,
+                                        CancellationToken.None
+                                    )
                                 );
                                 _outcomes.Add(
                                     exhausted is JobExhaustResult.Success
@@ -1089,15 +1087,8 @@ public class Given_three_sessions_running_mixed_operations_through_the_lease_rep
                                 );
                             }
 
-                            JobClaimResult claim = await Timed(
-                                "claim",
-                                () =>
-                                    repository.ClaimNext(
-                                        owner,
-                                        LeaseSeconds,
-                                        MaxAttempts,
-                                        CancellationToken.None
-                                    )
+                            JobClaimResult claim = await Timed("claim", () =>
+                                repository.ClaimNext(owner, LeaseSeconds, MaxAttempts, CancellationToken.None)
                             );
                             Interlocked.Increment(ref _operations);
                             if (claim is not JobClaimResult.Claimed { Job: var job })
@@ -1108,29 +1099,20 @@ public class Given_three_sessions_running_mixed_operations_through_the_lease_rep
                             }
 
                             Interlocked.Increment(ref _claims);
-                            JobWriteResult renewed = await Timed(
-                                "renew",
-                                () =>
-                                    repository.Renew(
-                                        job.Id,
-                                        owner,
-                                        job.FencingToken,
-                                        LeaseSeconds,
-                                        CancellationToken.None
-                                    )
+                            JobWriteResult renewed = await Timed("renew", () =>
+                                repository.Renew(
+                                    job.Id,
+                                    owner,
+                                    job.FencingToken,
+                                    LeaseSeconds,
+                                    CancellationToken.None
+                                )
                             );
                             Interlocked.Increment(ref _operations);
                             _outcomes.Add($"renew:{Outcome(renewed)}");
 
-                            JobWriteResult completed = await Timed(
-                                "complete",
-                                () =>
-                                    repository.Complete(
-                                        job.Id,
-                                        owner,
-                                        job.FencingToken,
-                                        CancellationToken.None
-                                    )
+                            JobWriteResult completed = await Timed("complete", () =>
+                                repository.Complete(job.Id, owner, job.FencingToken, CancellationToken.None)
                             );
                             Interlocked.Increment(ref _operations);
                             _outcomes.Add($"complete:{Outcome(completed)}");

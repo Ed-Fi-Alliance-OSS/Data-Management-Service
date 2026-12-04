@@ -94,8 +94,7 @@ internal static class RelationshipAuthorizationPeoplePathValidation
                 );
             }
 
-            var targetTable =
-                step.TargetTable
+            var targetTable = step.TargetTable
                 ?? throw new InvalidOperationException(
                     $"Transitive People authorization path step {stepIndex} is missing a target table."
                 );

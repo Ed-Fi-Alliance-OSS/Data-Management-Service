@@ -573,9 +573,9 @@ public class OpenApiGeneratorTests
 
             try
             {
-                generatedDocument =
-                    JsonNode.Parse(generator.Generate(CoreSchemaFileName, ExtensionSchemaFileName))
-                    ?? throw new InvalidOperationException("Generator produced no document.");
+                generatedDocument = JsonNode.Parse(
+                    generator.Generate(CoreSchemaFileName, ExtensionSchemaFileName)
+                ) ?? throw new InvalidOperationException("Generator produced no document.");
             }
             finally
             {

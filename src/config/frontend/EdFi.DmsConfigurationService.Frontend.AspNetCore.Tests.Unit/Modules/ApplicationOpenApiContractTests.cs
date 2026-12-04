@@ -47,9 +47,8 @@ public partial class ApplicationModuleTests
 
             _insertResponses.Clear();
             // A document without examples posts nothing, so each test reports its own failure.
-            JsonObject requestExamples =
-                InsertOperation["requestBody"]?["content"]?["application/json"]?["examples"]?.AsObject()
-                ?? [];
+            JsonObject requestExamples = InsertOperation["requestBody"]
+                ?["content"]?["application/json"]?["examples"]?.AsObject() ?? [];
             foreach ((string name, JsonNode? example) in requestExamples)
             {
                 using var response = await client.PostAsync(

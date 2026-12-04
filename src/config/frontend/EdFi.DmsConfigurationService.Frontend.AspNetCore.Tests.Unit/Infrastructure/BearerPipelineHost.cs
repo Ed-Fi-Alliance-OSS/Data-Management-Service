@@ -310,35 +310,30 @@ internal sealed class DmsJwtBearerProbeStartupFilter(Action onProbeReached) : IS
     public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next) =>
         app =>
         {
-            app.Map(
-                BearerPipelineHost.DmsJwtBearerProbePath,
-                branch =>
-                {
-                    Endpoint probe = new(
-                        async context =>
-                        {
-                            onProbeReached();
-                            string? scheme = context
-                                .Features.Get<IAuthenticateResultFeature>()
-                                ?.AuthenticateResult?.Ticket?.AuthenticationScheme;
-                            await context.Response.WriteAsync(scheme ?? string.Empty);
-                        },
-                        new EndpointMetadataCollection(
-                            JwtAuthenticationExtensions.CreateJwtAuthorizeAttribute()
-                        ),
-                        "DmsJwtBearer probe"
-                    );
-                    branch.Use(
-                        (context, nextMiddleware) =>
-                        {
-                            context.SetEndpoint(probe);
-                            return nextMiddleware(context);
-                        }
-                    );
-                    branch.UseAuthorization();
-                    branch.Run(probe.RequestDelegate!);
-                }
-            );
+            app.Map(BearerPipelineHost.DmsJwtBearerProbePath, branch =>
+            {
+                Endpoint probe = new(
+                    async context =>
+                    {
+                        onProbeReached();
+                        string? scheme = context
+                            .Features.Get<IAuthenticateResultFeature>()
+                            ?.AuthenticateResult?.Ticket?.AuthenticationScheme;
+                        await context.Response.WriteAsync(scheme ?? string.Empty);
+                    },
+                    new EndpointMetadataCollection(JwtAuthenticationExtensions.CreateJwtAuthorizeAttribute()),
+                    "DmsJwtBearer probe"
+                );
+                branch.Use(
+                    (context, nextMiddleware) =>
+                    {
+                        context.SetEndpoint(probe);
+                        return nextMiddleware(context);
+                    }
+                );
+                branch.UseAuthorization();
+                branch.Run(probe.RequestDelegate!);
+            });
             next(app);
         };
 }
@@ -459,26 +454,21 @@ internal sealed class BearerPipelineHost : IDisposable
                     )
                 );
 
-                services.Configure<JwtBearerOptions>(
-                    scheme,
-                    options => options.BackchannelHttpHandler = Backchannel
+                services.Configure<JwtBearerOptions>(scheme, options =>
+                    options.BackchannelHttpHandler = Backchannel
                 );
                 if (dmsJwtBearerIssuer is not null)
                 {
-                    services.Configure<JwtBearerOptions>(
-                        JwtAuthenticationExtensions.JwtSchemeName,
-                        options => options.TokenValidationParameters.ValidIssuer = dmsJwtBearerIssuer
+                    services.Configure<JwtBearerOptions>(JwtAuthenticationExtensions.JwtSchemeName, options =>
+                        options.TokenValidationParameters.ValidIssuer = dmsJwtBearerIssuer
                     );
                 }
 
-                services.PostConfigure<JwtBearerOptions>(
-                    scheme,
-                    options =>
-                    {
-                        _manager = new CountingConfigurationManager(options.ConfigurationManager!);
-                        options.ConfigurationManager = _manager;
-                    }
-                );
+                services.PostConfigure<JwtBearerOptions>(scheme, options =>
+                {
+                    _manager = new CountingConfigurationManager(options.ConfigurationManager!);
+                    options.ConfigurationManager = _manager;
+                });
 
                 foreach (
                     string recorded in new[]
@@ -488,41 +478,34 @@ internal sealed class BearerPipelineHost : IDisposable
                     }
                 )
                 {
-                    services.PostConfigure<JwtBearerOptions>(
-                        recorded,
-                        options =>
+                    services.PostConfigure<JwtBearerOptions>(recorded, options =>
+                    {
+                        Func<MessageReceivedContext, Task> messageReceived = options.Events.OnMessageReceived;
+                        options.Events.OnMessageReceived = context =>
                         {
-                            Func<MessageReceivedContext, Task> messageReceived = options
-                                .Events
-                                .OnMessageReceived;
-                            options.Events.OnMessageReceived = context =>
-                            {
-                                _schemesAuthenticating.Enqueue(context.Scheme.Name);
-                                return messageReceived(context);
-                            };
+                            _schemesAuthenticating.Enqueue(context.Scheme.Name);
+                            return messageReceived(context);
+                        };
 
-                            Func<TokenValidatedContext, Task> tokenValidated = options
-                                .Events
-                                .OnTokenValidated;
-                            options.Events.OnTokenValidated = async context =>
+                        Func<TokenValidatedContext, Task> tokenValidated = options.Events.OnTokenValidated;
+                        options.Events.OnTokenValidated = async context =>
+                        {
+                            await tokenValidated(context);
+                            if (context.Result is null && context.Principal is not null)
                             {
-                                await tokenValidated(context);
-                                if (context.Result is null && context.Principal is not null)
-                                {
-                                    LastValidatedClaims =
-                                    [
-                                        .. context.Principal.Claims.Select(claim => new Claim(
-                                            claim.Type,
-                                            claim.Value,
-                                            claim.ValueType,
-                                            claim.Issuer,
-                                            claim.OriginalIssuer
-                                        )),
-                                    ];
-                                }
-                            };
-                        }
-                    );
+                                LastValidatedClaims =
+                                [
+                                    .. context.Principal.Claims.Select(claim => new Claim(
+                                        claim.Type,
+                                        claim.Value,
+                                        claim.ValueType,
+                                        claim.Issuer,
+                                        claim.OriginalIssuer
+                                    )),
+                                ];
+                            }
+                        };
+                    });
                 }
 
                 services.AddSingleton<ILogger<JwtBearerHandler>>(HandlerLogger);

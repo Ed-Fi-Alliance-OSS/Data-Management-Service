@@ -63,10 +63,8 @@ internal static class NamespaceAuthorizationCommandParameterBuilder
         // cannot infer a null parameter's type (42P08 "could not determine data type of parameter"). Type it
         // explicitly: a null proposed namespace then reaches the ns1|<index>|r branch (a 403
         // namespace-required denial) instead of failing the write.
-        return new RelationalParameter(
-            $"@{parameter.ParameterName}",
-            value,
-            dbParameter => dbParameter.DbType = DbType.String
+        return new RelationalParameter($"@{parameter.ParameterName}", value, dbParameter =>
+            dbParameter.DbType = DbType.String
         );
     }
 

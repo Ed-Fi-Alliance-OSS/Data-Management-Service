@@ -44,10 +44,9 @@ public sealed class IdentityFixturePlugin : EdFiApiPlugin
         // claims it. A plugin that quietly displaced another registration would defeat that check.
         // The registration shape follows ThrowAt, which is read here because the shape is what the
         // variant exercises: an activation that fails in the factory, or in the constructor.
-        FixtureThrowAt throwAt =
-            configuration
-                .GetSection(IdentityFixtureOptions.SectionName)
-                .GetValue<FixtureThrowAt?>(nameof(IdentityFixtureOptions.ThrowAt))
+        FixtureThrowAt throwAt = configuration
+            .GetSection(IdentityFixtureOptions.SectionName)
+            .GetValue<FixtureThrowAt?>(nameof(IdentityFixtureOptions.ThrowAt))
             ?? FixtureThrowAt.None;
 
         switch (throwAt)

@@ -847,14 +847,11 @@ public class ResourceActionAuthorizationMiddlewareTests
             };
 
             _nextCalls = 0;
-            await middleware.Execute(
-                _requestInfo,
-                () =>
-                {
-                    _nextCalls++;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(_requestInfo, () =>
+            {
+                _nextCalls++;
+                return Task.CompletedTask;
+            });
 
             _response = (FrontendResponse)_requestInfo.FrontendResponse;
         }
@@ -1142,14 +1139,11 @@ public class ResourceActionAuthorizationMiddlewareTests
             bool nextCalled = false;
 
             await MiddlewareWithGrants(create, update)
-                .Execute(
-                    requestInfo,
-                    () =>
-                    {
-                        nextCalled = true;
-                        return Task.CompletedTask;
-                    }
-                );
+                .Execute(requestInfo, () =>
+                {
+                    nextCalled = true;
+                    return Task.CompletedTask;
+                });
 
             nextCalled.Should().BeTrue();
             requestInfo.FrontendResponse.Should().BeSameAs(No.FrontendResponse);
@@ -1165,14 +1159,11 @@ public class ResourceActionAuthorizationMiddlewareTests
             bool nextCalled = false;
 
             await MiddlewareWithGrants(ActionGrant.NotGranted, ActionGrant.NotGranted)
-                .Execute(
-                    requestInfo,
-                    () =>
-                    {
-                        nextCalled = true;
-                        return Task.CompletedTask;
-                    }
-                );
+                .Execute(requestInfo, () =>
+                {
+                    nextCalled = true;
+                    return Task.CompletedTask;
+                });
 
             nextCalled.Should().BeFalse();
             requestInfo.UpsertActionPolicies.Should().BeNull();
@@ -1509,14 +1500,11 @@ public class ResourceActionAuthorizationMiddlewareTests
                         ]
                     )
                 )
-                .Execute(
-                    requestInfo,
-                    () =>
-                    {
-                        nextCalls++;
-                        return Task.CompletedTask;
-                    }
-                );
+                .Execute(requestInfo, () =>
+                {
+                    nextCalls++;
+                    return Task.CompletedTask;
+                });
 
             nextCalls.Should().Be(0);
             AssertExpectedSecurityConfigurationResponse(
@@ -1624,14 +1612,11 @@ public class ResourceActionAuthorizationMiddlewareTests
 
             int nextCalls = 0;
             await NoAuthStrategyMiddleware(action)
-                .Execute(
-                    _requestInfo,
-                    () =>
-                    {
-                        nextCalls++;
-                        return Task.CompletedTask;
-                    }
-                );
+                .Execute(_requestInfo, () =>
+                {
+                    nextCalls++;
+                    return Task.CompletedTask;
+                });
 
             nextCalls.Should().Be(0);
             _requestInfo.FrontendResponse.StatusCode.Should().Be(500);
@@ -1736,14 +1721,11 @@ public class ResourceActionAuthorizationMiddlewareTests
 
             _nextCalls = 0;
             await Middleware("Read", AuthorizationStrategyNameConstants.NoFurtherAuthorizationRequired)
-                .Execute(
-                    _requestInfo,
-                    () =>
-                    {
-                        _nextCalls++;
-                        return Task.CompletedTask;
-                    }
-                );
+                .Execute(_requestInfo, () =>
+                {
+                    _nextCalls++;
+                    return Task.CompletedTask;
+                });
         }
 
         [Test]

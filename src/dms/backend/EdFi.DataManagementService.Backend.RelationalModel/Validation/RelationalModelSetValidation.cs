@@ -781,8 +781,7 @@ internal static class RelationalModelSetValidation
                 );
             }
 
-            var isReference =
-                mappingObject["isReference"]?.GetValue<bool>()
+            var isReference = mappingObject["isReference"]?.GetValue<bool>()
                 ?? throw new InvalidOperationException(
                     "Expected isReference to be on documentPathsMapping entry, invalid ApiSchema."
                 );
@@ -792,8 +791,7 @@ internal static class RelationalModelSetValidation
                 continue;
             }
 
-            var isDescriptor =
-                mappingObject["isDescriptor"]?.GetValue<bool>()
+            var isDescriptor = mappingObject["isDescriptor"]?.GetValue<bool>()
                 ?? throw new InvalidOperationException(
                     "Expected isDescriptor to be on documentPathsMapping entry, invalid ApiSchema."
                 );
@@ -1056,8 +1054,7 @@ internal static class RelationalModelSetValidation
                 );
             }
 
-            var isReference =
-                mappingObject["isReference"]?.GetValue<bool>()
+            var isReference = mappingObject["isReference"]?.GetValue<bool>()
                 ?? throw new InvalidOperationException(
                     "Expected isReference to be on documentPathsMapping entry, invalid ApiSchema."
                 );

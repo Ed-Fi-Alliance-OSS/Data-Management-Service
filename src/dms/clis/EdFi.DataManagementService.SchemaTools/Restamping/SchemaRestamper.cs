@@ -343,9 +343,8 @@ public sealed class SchemaRestamper : ISchemaRestamper
         }
         if (!captureAffectedRows)
         {
-            return await WithAsyncResource(
-                command,
-                currentCommand => currentCommand.ExecuteNonQueryAsync(cancellationToken)
+            return await WithAsyncResource(command, currentCommand =>
+                currentCommand.ExecuteNonQueryAsync(cancellationToken)
             );
         }
 
@@ -357,16 +356,13 @@ public sealed class SchemaRestamper : ISchemaRestamper
         affectedRows.DbType = DbType.Int32;
         affectedRows.Direction = ParameterDirection.Output;
         command.Parameters.Add(affectedRows);
-        return await WithAsyncResource(
-            command,
-            async currentCommand =>
-            {
-                await currentCommand.ExecuteNonQueryAsync(cancellationToken);
-                return affectedRows.Value is int count
-                    ? count
-                    : throw InvalidState("The re-stamp mutation did not return an affected-row count.");
-            }
-        );
+        return await WithAsyncResource(command, async currentCommand =>
+        {
+            await currentCommand.ExecuteNonQueryAsync(cancellationToken);
+            return affectedRows.Value is int count
+                ? count
+                : throw InvalidState("The re-stamp mutation did not return an affected-row count.");
+        });
     }
 
     private static async Task WithReaderAsync(
@@ -375,22 +371,16 @@ public sealed class SchemaRestamper : ISchemaRestamper
         Func<DbDataReader, Task> read
     )
     {
-        await WithAsyncResource(
-            command,
-            async currentCommand =>
+        await WithAsyncResource(command, async currentCommand =>
+        {
+            var reader = await currentCommand.ExecuteReaderAsync(cancellationToken);
+            await WithAsyncResource(reader, async currentReader =>
             {
-                var reader = await currentCommand.ExecuteReaderAsync(cancellationToken);
-                await WithAsyncResource(
-                    reader,
-                    async currentReader =>
-                    {
-                        await read(currentReader);
-                        return true;
-                    }
-                );
+                await read(currentReader);
                 return true;
-            }
-        );
+            });
+            return true;
+        });
     }
 
     private static async Task<TResult> WithAsyncResource<TResource, TResult>(

@@ -101,8 +101,7 @@ public static class PerfScenarioExecutor
         IPerfReadObserver? observer
     )
     {
-        ApiIntegrationQueryRecorder recorder =
-            harness.QueryRecorder
+        ApiIntegrationQueryRecorder recorder = harness.QueryRecorder
             ?? throw new PerfObservationException(
                 "Query recording must be enabled (CaptureQueryPlans) for measured runs."
             );

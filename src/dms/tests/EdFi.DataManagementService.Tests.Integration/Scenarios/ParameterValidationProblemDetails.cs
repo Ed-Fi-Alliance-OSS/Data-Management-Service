@@ -55,8 +55,7 @@ internal static class ParameterValidationProblemDetails
                 "a parameter fault is answered in the current DMS response media type"
             );
 
-        JsonNode body =
-            JsonNode.Parse(content)
+        JsonNode body = JsonNode.Parse(content)
             ?? throw new InvalidOperationException($"A parameter fault returned no JSON body: '{content}'.");
 
         body["detail"]!.GetValue<string>().Should().Be(ProblemDetail);

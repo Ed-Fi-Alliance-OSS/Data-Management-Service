@@ -21,59 +21,53 @@ public sealed class Given_DocumentCacheAdminMssqlStatus
         await using DocumentCacheAdminCliTarget target = await DocumentCacheAdminCliTarget.CreateMssqlAsync();
         await target.State.SetMssqlReadCommittedSnapshotAsync(enabled: true);
 
-        await WithNestedTriggersAsync(
-            target,
-            enabled: true,
-            async () =>
-            {
-                DocumentCacheAdminCliProcessResult result = await RunStatusAsync(target);
+        await WithNestedTriggersAsync(target, enabled: true, async () =>
+        {
+            DocumentCacheAdminCliProcessResult result = await RunStatusAsync(target);
 
-                JsonObject targetStatus = AssertStatusResult(result, target);
-                Given_DocumentCacheAdminPostgresqlStatus.AssertCompleteStatusShape(targetStatus);
-                AssertResolvedMssqlTarget(targetStatus);
-                AssertProviderPrerequisite(
+            JsonObject targetStatus = AssertStatusResult(result, target);
+            Given_DocumentCacheAdminPostgresqlStatus.AssertCompleteStatusShape(targetStatus);
+            AssertResolvedMssqlTarget(targetStatus);
+            AssertProviderPrerequisite(
+                Given_DocumentCacheAdminPostgresqlStatus.RequiredObject(
+                    targetStatus,
+                    "providerPrerequisites"
+                ),
+                expectedStatus: "satisfied",
+                expectedReason: "none"
+            );
+            AssertProviderPrerequisiteComponent(
+                Given_DocumentCacheAdminPostgresqlStatus.RequiredObject(
                     Given_DocumentCacheAdminPostgresqlStatus.RequiredObject(
                         targetStatus,
                         "providerPrerequisites"
                     ),
-                    expectedStatus: "satisfied",
-                    expectedReason: "none"
-                );
-                AssertProviderPrerequisiteComponent(
+                    "sqlServerReadCommittedSnapshot"
+                ),
+                expectedStatus: "satisfied",
+                expectedReason: "none"
+            );
+            AssertProviderPrerequisiteComponent(
+                Given_DocumentCacheAdminPostgresqlStatus.RequiredObject(
                     Given_DocumentCacheAdminPostgresqlStatus.RequiredObject(
-                        Given_DocumentCacheAdminPostgresqlStatus.RequiredObject(
-                            targetStatus,
-                            "providerPrerequisites"
-                        ),
-                        "sqlServerReadCommittedSnapshot"
+                        targetStatus,
+                        "providerPrerequisites"
                     ),
-                    expectedStatus: "satisfied",
-                    expectedReason: "none"
-                );
-                AssertProviderPrerequisiteComponent(
-                    Given_DocumentCacheAdminPostgresqlStatus.RequiredObject(
-                        Given_DocumentCacheAdminPostgresqlStatus.RequiredObject(
-                            targetStatus,
-                            "providerPrerequisites"
-                        ),
-                        "sqlServerNestedTriggers"
-                    ),
-                    expectedStatus: "satisfied",
-                    expectedReason: "none"
-                );
-                Given_DocumentCacheAdminPostgresqlStatus.RequiredObject(targetStatus, "lifecycle")["state"]!
-                    .GetValue<string>()
-                    .Should()
-                    .Be("disabled");
-                Given_DocumentCacheAdminPostgresqlStatus.RequiredObject(targetStatus, "queueSummary")[
-                    "presence"
-                ]!
-                    .GetValue<string>()
-                    .Should()
-                    .Be("empty");
-                Given_DocumentCacheAdminPostgresqlStatus.AssertStandaloneRuntimeNotObserved(targetStatus);
-            }
-        );
+                    "sqlServerNestedTriggers"
+                ),
+                expectedStatus: "satisfied",
+                expectedReason: "none"
+            );
+            Given_DocumentCacheAdminPostgresqlStatus.RequiredObject(targetStatus, "lifecycle")["state"]!
+                .GetValue<string>()
+                .Should()
+                .Be("disabled");
+            Given_DocumentCacheAdminPostgresqlStatus.RequiredObject(targetStatus, "queueSummary")["presence"]!
+                .GetValue<string>()
+                .Should()
+                .Be("empty");
+            Given_DocumentCacheAdminPostgresqlStatus.AssertStandaloneRuntimeNotObserved(targetStatus);
+        });
     }
 
     [Test]
@@ -84,63 +78,7 @@ public sealed class Given_DocumentCacheAdminMssqlStatus
 
         try
         {
-            await WithNestedTriggersAsync(
-                target,
-                enabled: true,
-                async () =>
-                {
-                    DocumentCacheAdminCliProcessResult result = await RunStatusAsync(target);
-
-                    JsonObject targetStatus = AssertStatusResult(result, target);
-                    Given_DocumentCacheAdminPostgresqlStatus.AssertCompleteStatusShape(targetStatus);
-                    AssertSqlServerPrerequisiteFailure(targetStatus);
-                    JsonObject providerPrerequisites =
-                        Given_DocumentCacheAdminPostgresqlStatus.RequiredObject(
-                            targetStatus,
-                            "providerPrerequisites"
-                        );
-                    AssertProviderPrerequisite(
-                        providerPrerequisites,
-                        expectedStatus: "unsatisfied",
-                        expectedReason: "disabled"
-                    );
-                    AssertProviderPrerequisiteComponent(
-                        Given_DocumentCacheAdminPostgresqlStatus.RequiredObject(
-                            providerPrerequisites,
-                            "sqlServerReadCommittedSnapshot"
-                        ),
-                        expectedStatus: "unsatisfied",
-                        expectedReason: "disabled"
-                    );
-                    AssertProviderPrerequisiteComponent(
-                        Given_DocumentCacheAdminPostgresqlStatus.RequiredObject(
-                            providerPrerequisites,
-                            "sqlServerNestedTriggers"
-                        ),
-                        expectedStatus: "satisfied",
-                        expectedReason: "none"
-                    );
-                    targetStatus["durableObservedAt"].Should().BeNull();
-                    (await target.State.ReadMssqlReadCommittedSnapshotEnabledAsync()).Should().BeFalse();
-                }
-            );
-        }
-        finally
-        {
-            await target.State.SetMssqlReadCommittedSnapshotAsync(enabled: true);
-        }
-    }
-
-    [Test]
-    public async Task It_surfaces_disabled_nested_triggers_without_failing_status_output()
-    {
-        await using DocumentCacheAdminCliTarget target = await DocumentCacheAdminCliTarget.CreateMssqlAsync();
-        await target.State.SetMssqlReadCommittedSnapshotAsync(enabled: true);
-
-        await WithNestedTriggersAsync(
-            target,
-            enabled: false,
-            async () =>
+            await WithNestedTriggersAsync(target, enabled: true, async () =>
             {
                 DocumentCacheAdminCliProcessResult result = await RunStatusAsync(target);
 
@@ -161,21 +99,68 @@ public sealed class Given_DocumentCacheAdminMssqlStatus
                         providerPrerequisites,
                         "sqlServerReadCommittedSnapshot"
                     ),
-                    expectedStatus: "satisfied",
-                    expectedReason: "none"
+                    expectedStatus: "unsatisfied",
+                    expectedReason: "disabled"
                 );
                 AssertProviderPrerequisiteComponent(
                     Given_DocumentCacheAdminPostgresqlStatus.RequiredObject(
                         providerPrerequisites,
                         "sqlServerNestedTriggers"
                     ),
-                    expectedStatus: "unsatisfied",
-                    expectedReason: "disabled"
+                    expectedStatus: "satisfied",
+                    expectedReason: "none"
                 );
                 targetStatus["durableObservedAt"].Should().BeNull();
-                (await target.State.ReadMssqlNestedTriggersEnabledAsync()).Should().BeFalse();
-            }
-        );
+                (await target.State.ReadMssqlReadCommittedSnapshotEnabledAsync()).Should().BeFalse();
+            });
+        }
+        finally
+        {
+            await target.State.SetMssqlReadCommittedSnapshotAsync(enabled: true);
+        }
+    }
+
+    [Test]
+    public async Task It_surfaces_disabled_nested_triggers_without_failing_status_output()
+    {
+        await using DocumentCacheAdminCliTarget target = await DocumentCacheAdminCliTarget.CreateMssqlAsync();
+        await target.State.SetMssqlReadCommittedSnapshotAsync(enabled: true);
+
+        await WithNestedTriggersAsync(target, enabled: false, async () =>
+        {
+            DocumentCacheAdminCliProcessResult result = await RunStatusAsync(target);
+
+            JsonObject targetStatus = AssertStatusResult(result, target);
+            Given_DocumentCacheAdminPostgresqlStatus.AssertCompleteStatusShape(targetStatus);
+            AssertSqlServerPrerequisiteFailure(targetStatus);
+            JsonObject providerPrerequisites = Given_DocumentCacheAdminPostgresqlStatus.RequiredObject(
+                targetStatus,
+                "providerPrerequisites"
+            );
+            AssertProviderPrerequisite(
+                providerPrerequisites,
+                expectedStatus: "unsatisfied",
+                expectedReason: "disabled"
+            );
+            AssertProviderPrerequisiteComponent(
+                Given_DocumentCacheAdminPostgresqlStatus.RequiredObject(
+                    providerPrerequisites,
+                    "sqlServerReadCommittedSnapshot"
+                ),
+                expectedStatus: "satisfied",
+                expectedReason: "none"
+            );
+            AssertProviderPrerequisiteComponent(
+                Given_DocumentCacheAdminPostgresqlStatus.RequiredObject(
+                    providerPrerequisites,
+                    "sqlServerNestedTriggers"
+                ),
+                expectedStatus: "unsatisfied",
+                expectedReason: "disabled"
+            );
+            targetStatus["durableObservedAt"].Should().BeNull();
+            (await target.State.ReadMssqlNestedTriggersEnabledAsync()).Should().BeFalse();
+        });
     }
 
     internal static async Task<DocumentCacheAdminCliProcessResult> RunStatusAsync(
@@ -376,45 +361,41 @@ public sealed class Given_DocumentCacheAdminMssqlActivationPrerequisite
     {
         await using DocumentCacheAdminCliTarget target = await DocumentCacheAdminCliTarget.CreateMssqlAsync();
 
-        await Given_DocumentCacheAdminMssqlStatus.WithNestedTriggersAsync(
-            target,
-            enabled: true,
-            async () =>
-            {
-                await target.State.SetMssqlReadCommittedSnapshotAsync(enabled: false);
-                DocumentCacheAdminCliProcessResult rejectionResult = await RunActivateNewEmptyAsync(target);
+        await Given_DocumentCacheAdminMssqlStatus.WithNestedTriggersAsync(target, enabled: true, async () =>
+        {
+            await target.State.SetMssqlReadCommittedSnapshotAsync(enabled: false);
+            DocumentCacheAdminCliProcessResult rejectionResult = await RunActivateNewEmptyAsync(target);
 
-                JsonObject rejection = AssertActivationResult(
-                    rejectionResult,
-                    target,
-                    DocumentCacheAdminExitCodes.RejectedNoMutation
-                );
-                rejection["status"]!.GetValue<string>().Should().Be("rejectedNoMutation");
-                rejection["classification"]!.GetValue<string>().Should().Be("providerPrerequisiteFailed");
-                rejection["mutated"]!.GetValue<bool>().Should().BeFalse();
-                await AssertEmptyDisabledTargetAsync(target);
+            JsonObject rejection = AssertActivationResult(
+                rejectionResult,
+                target,
+                DocumentCacheAdminExitCodes.RejectedNoMutation
+            );
+            rejection["status"]!.GetValue<string>().Should().Be("rejectedNoMutation");
+            rejection["classification"]!.GetValue<string>().Should().Be("providerPrerequisiteFailed");
+            rejection["mutated"]!.GetValue<bool>().Should().BeFalse();
+            await AssertEmptyDisabledTargetAsync(target);
 
-                await target.State.SetMssqlReadCommittedSnapshotAsync(enabled: true);
-                DocumentCacheAdminCliProcessResult successResult = await RunActivateNewEmptyAsync(target);
+            await target.State.SetMssqlReadCommittedSnapshotAsync(enabled: true);
+            DocumentCacheAdminCliProcessResult successResult = await RunActivateNewEmptyAsync(target);
 
-                JsonObject success = AssertActivationResult(
-                    successResult,
-                    target,
-                    DocumentCacheAdminExitCodes.Success
-                );
-                success["status"]!.GetValue<string>().Should().Be("completed");
-                success["classification"]!.GetValue<string>().Should().Be("succeeded");
-                success["mutated"]!.GetValue<bool>().Should().BeTrue();
-                success["lifecycle"]!.GetValue<string>().Should().Be("tracking");
+            JsonObject success = AssertActivationResult(
+                successResult,
+                target,
+                DocumentCacheAdminExitCodes.Success
+            );
+            success["status"]!.GetValue<string>().Should().Be("completed");
+            success["classification"]!.GetValue<string>().Should().Be("succeeded");
+            success["mutated"]!.GetValue<bool>().Should().BeTrue();
+            success["lifecycle"]!.GetValue<string>().Should().Be("tracking");
 
-                DocumentCacheAdminCliLifecycleState lifecycle = await target.State.ReadLifecycleAsync();
-                lifecycle.ProjectionLifecycleState.Should().Be("Tracking");
-                lifecycle.CacheAheadRecoveryRequired.Should().BeFalse();
-                DocumentCacheAdminCliMutableCounts counts = await target.State.ReadMutableCountsAsync();
-                counts.DocumentCacheRows.Should().Be(0);
-                counts.WorkRows.Should().Be(0);
-            }
-        );
+            DocumentCacheAdminCliLifecycleState lifecycle = await target.State.ReadLifecycleAsync();
+            lifecycle.ProjectionLifecycleState.Should().Be("Tracking");
+            lifecycle.CacheAheadRecoveryRequired.Should().BeFalse();
+            DocumentCacheAdminCliMutableCounts counts = await target.State.ReadMutableCountsAsync();
+            counts.DocumentCacheRows.Should().Be(0);
+            counts.WorkRows.Should().Be(0);
+        });
     }
 
     [Test]
@@ -423,36 +404,32 @@ public sealed class Given_DocumentCacheAdminMssqlActivationPrerequisite
         await using DocumentCacheAdminCliTarget target = await DocumentCacheAdminCliTarget.CreateMssqlAsync();
         await target.State.SetMssqlReadCommittedSnapshotAsync(enabled: true);
 
-        await Given_DocumentCacheAdminMssqlStatus.WithNestedTriggersAsync(
-            target,
-            enabled: false,
-            async () =>
-            {
-                DocumentCacheAdminCliProcessResult result = await RunActivateNewEmptyAsync(target);
+        await Given_DocumentCacheAdminMssqlStatus.WithNestedTriggersAsync(target, enabled: false, async () =>
+        {
+            DocumentCacheAdminCliProcessResult result = await RunActivateNewEmptyAsync(target);
 
-                JsonObject commandResult = AssertActivationResult(
-                    result,
-                    target,
-                    DocumentCacheAdminExitCodes.RejectedNoMutation
-                );
-                commandResult["status"]!.GetValue<string>().Should().Be("rejectedNoMutation");
-                commandResult["classification"]!.GetValue<string>().Should().Be("providerPrerequisiteFailed");
-                commandResult["mutated"]!.GetValue<bool>().Should().BeFalse();
-                await AssertEmptyDisabledTargetAsync(target);
-                (await target.State.ReadMssqlNestedTriggersEnabledAsync()).Should().BeFalse();
-                await target.State.SetMssqlNestedTriggersAsync(enabled: true);
-                DocumentCacheAdminCliProcessResult successResult = await RunActivateNewEmptyAsync(target);
-                JsonObject success = AssertActivationResult(
-                    successResult,
-                    target,
-                    DocumentCacheAdminExitCodes.Success
-                );
-                success["status"]!.GetValue<string>().Should().Be("completed");
-                success["mutated"]!.GetValue<bool>().Should().BeTrue();
-                success["lifecycle"]!.GetValue<string>().Should().Be("tracking");
-                (await target.State.ReadLifecycleAsync()).ProjectionLifecycleState.Should().Be("Tracking");
-            }
-        );
+            JsonObject commandResult = AssertActivationResult(
+                result,
+                target,
+                DocumentCacheAdminExitCodes.RejectedNoMutation
+            );
+            commandResult["status"]!.GetValue<string>().Should().Be("rejectedNoMutation");
+            commandResult["classification"]!.GetValue<string>().Should().Be("providerPrerequisiteFailed");
+            commandResult["mutated"]!.GetValue<bool>().Should().BeFalse();
+            await AssertEmptyDisabledTargetAsync(target);
+            (await target.State.ReadMssqlNestedTriggersEnabledAsync()).Should().BeFalse();
+            await target.State.SetMssqlNestedTriggersAsync(enabled: true);
+            DocumentCacheAdminCliProcessResult successResult = await RunActivateNewEmptyAsync(target);
+            JsonObject success = AssertActivationResult(
+                successResult,
+                target,
+                DocumentCacheAdminExitCodes.Success
+            );
+            success["status"]!.GetValue<string>().Should().Be("completed");
+            success["mutated"]!.GetValue<bool>().Should().BeTrue();
+            success["lifecycle"]!.GetValue<string>().Should().Be("tracking");
+            (await target.State.ReadLifecycleAsync()).ProjectionLifecycleState.Should().Be("Tracking");
+        });
     }
 
     private static async Task<DocumentCacheAdminCliProcessResult> RunActivateNewEmptyAsync(

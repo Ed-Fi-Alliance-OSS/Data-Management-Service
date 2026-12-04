@@ -300,9 +300,8 @@ internal static class CustomViewAuthorizationValidator
             var candidate = $"${tagName}$";
 
             if (
-                !Array.Exists(
-                    embeddedLiterals,
-                    literal => literal.Contains(candidate, StringComparison.Ordinal)
+                !Array.Exists(embeddedLiterals, literal =>
+                    literal.Contains(candidate, StringComparison.Ordinal)
                 )
             )
             {

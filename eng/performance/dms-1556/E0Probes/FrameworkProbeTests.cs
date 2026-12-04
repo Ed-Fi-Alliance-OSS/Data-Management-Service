@@ -166,16 +166,11 @@ public class Given_failure_at_the_message_received_boundary : ProbeFixtureBase
     {
         Manager = new ScratchConfigurationManager(Authority);
         Capture = new ProbeCapture();
-        (App, Client) = await ProbeHost.StartAsync(
-            Manager,
-            Capture,
-            Authority,
-            onMessageReceived: context =>
-            {
-                context.Fail(new ProbeDependencyException("boundary says no"));
-                return Task.CompletedTask;
-            }
-        );
+        (App, Client) = await ProbeHost.StartAsync(Manager, Capture, Authority, onMessageReceived: context =>
+        {
+            context.Fail(new ProbeDependencyException("boundary says no"));
+            return Task.CompletedTask;
+        });
 
         _response = await Client.SendAsync(
             AuthorizedRequest(ScratchSigning.MintToken(Authority, ProbeHost.Audience))

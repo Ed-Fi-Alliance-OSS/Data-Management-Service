@@ -440,12 +440,11 @@ internal static class ReadChangesCustomViewPlanner
         foreach (ColumnPathStep step in path)
         {
             DbTableModel root = current.Root;
-            DocumentReferenceBinding binding =
-                current.DocumentReferenceBindings.FirstOrDefault(candidate =>
-                    candidate.Table.Equals(root.Table)
-                    && PersonJoinPathResolver.ResolveToCanonicalColumn(root, candidate.FkColumn)
-                        == step.SourceColumnName
-                )
+            DocumentReferenceBinding binding = current.DocumentReferenceBindings.FirstOrDefault(candidate =>
+                candidate.Table.Equals(root.Table)
+                && PersonJoinPathResolver.ResolveToCanonicalColumn(root, candidate.FkColumn)
+                    == step.SourceColumnName
+            )
                 ?? throw new InvalidOperationException(
                     $"Resource '{FormatResource(current.Resource)}' has no root reference stored in column '{step.SourceColumnName.Value}' for the resolved custom view basis path."
                 );
@@ -508,12 +507,11 @@ internal static class ReadChangesCustomViewPlanner
             return ResolveConcreteBasisSeekTarget(context, basisResource, terminalHop);
         }
 
-        DbColumnName viewDocumentId =
-            basisView
-                .OutputColumnsInSelectOrder.FirstOrDefault(static output =>
-                    output.ColumnName == RelationalNameConventions.DocumentIdColumnName
-                )
-                ?.ColumnName
+        DbColumnName viewDocumentId = basisView
+            .OutputColumnsInSelectOrder.FirstOrDefault(static output =>
+                output.ColumnName == RelationalNameConventions.DocumentIdColumnName
+            )
+            ?.ColumnName
             ?? throw new InvalidOperationException(
                 $"Abstract union view '{basisView.ViewName}' has no '{RelationalNameConventions.DocumentIdColumnName.Value}' output column."
             );
@@ -624,11 +622,10 @@ internal static class ReadChangesCustomViewPlanner
             );
         }
 
-        DbColumnModel column =
-            root.Columns.FirstOrDefault(candidate =>
-                candidate.SourceJsonPath is { } sourcePath
-                && string.Equals(sourcePath.Canonical, identityPath, StringComparison.Ordinal)
-            )
+        DbColumnModel column = root.Columns.FirstOrDefault(candidate =>
+            candidate.SourceJsonPath is { } sourcePath
+            && string.Equals(sourcePath.Canonical, identityPath, StringComparison.Ordinal)
+        )
             ?? throw new InvalidOperationException(
                 $"Basis resource '{FormatResource(basisModel.Resource)}' stores no root column for identity path '{identityPath}'."
             );
@@ -667,12 +664,11 @@ internal static class ReadChangesCustomViewPlanner
                 ? context.Subject.RelationalModel
                 : RequireResource(context, hops[^1].TargetResource).RelationalModel;
         DbColumnName terminalColumn = path[^2].SourceColumnName;
-        DescriptorEdgeSource edge =
-            edgeOwner.DescriptorEdgeSources.FirstOrDefault(candidate =>
-                candidate.Table.Equals(edgeOwner.Root.Table)
-                && PersonJoinPathResolver.ResolveToCanonicalColumn(edgeOwner.Root, candidate.FkColumn)
-                    == terminalColumn
-            )
+        DescriptorEdgeSource edge = edgeOwner.DescriptorEdgeSources.FirstOrDefault(candidate =>
+            candidate.Table.Equals(edgeOwner.Root.Table)
+            && PersonJoinPathResolver.ResolveToCanonicalColumn(edgeOwner.Root, candidate.FkColumn)
+                == terminalColumn
+        )
             ?? throw new InvalidOperationException(
                 $"Resource '{FormatResource(edgeOwner.Resource)}' has no root descriptor edge stored in column '{terminalColumn.Value}' for the resolved custom view basis path."
             );

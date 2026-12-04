@@ -380,9 +380,8 @@ public sealed partial class LocalCdcWorkflowJournalStore
 
         private static int FindOperation(CdcWorkflowJournal journal, Guid operationId)
         {
-            int index = Array.FindIndex(
-                journal.Operations.ToArray(),
-                operation => operation.OperationId == operationId
+            int index = Array.FindIndex(journal.Operations.ToArray(), operation =>
+                operation.OperationId == operationId
             );
             Require(index >= 0, CdcWorkflowStateFailure.Contradictory);
             return index;
@@ -440,8 +439,7 @@ public sealed partial class LocalCdcWorkflowJournalStore
                 document.RootElement.GetProperty("version").GetInt32() == CdcWorkflowJournal.CurrentVersion,
                 CdcWorkflowStateFailure.UnsupportedVersion
             );
-            CdcWorkflowJournal journal =
-                JsonSerializer.Deserialize<CdcWorkflowJournal>(payload, _json)
+            CdcWorkflowJournal journal = JsonSerializer.Deserialize<CdcWorkflowJournal>(payload, _json)
                 ?? throw new CdcWorkflowStateException(CdcWorkflowStateFailure.Invalid);
             Validate(journal, Now());
             Require(journal.Target == target, CdcWorkflowStateFailure.Contradictory);

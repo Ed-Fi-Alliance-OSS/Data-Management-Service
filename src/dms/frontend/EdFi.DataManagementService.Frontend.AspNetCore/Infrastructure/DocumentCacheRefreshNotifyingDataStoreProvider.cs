@@ -27,10 +27,10 @@ internal sealed class DocumentCacheRefreshNotifyingDataStoreProvider : IDataStor
     )
     {
         _dataStoreProvider = dataStoreProvider ?? throw new ArgumentNullException(nameof(dataStoreProvider));
-        _projectionRefreshSignal =
-            projectionRefreshSignal ?? throw new ArgumentNullException(nameof(projectionRefreshSignal));
-        IHostApplicationLifetime lifetime =
-            hostApplicationLifetime ?? throw new ArgumentNullException(nameof(hostApplicationLifetime));
+        _projectionRefreshSignal = projectionRefreshSignal
+            ?? throw new ArgumentNullException(nameof(projectionRefreshSignal));
+        IHostApplicationLifetime lifetime = hostApplicationLifetime
+            ?? throw new ArgumentNullException(nameof(hostApplicationLifetime));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _canNotify = () => lifetime.ApplicationStarted.IsCancellationRequested;
     }
@@ -43,8 +43,8 @@ internal sealed class DocumentCacheRefreshNotifyingDataStoreProvider : IDataStor
     )
     {
         _dataStoreProvider = dataStoreProvider ?? throw new ArgumentNullException(nameof(dataStoreProvider));
-        _projectionRefreshSignal =
-            projectionRefreshSignal ?? throw new ArgumentNullException(nameof(projectionRefreshSignal));
+        _projectionRefreshSignal = projectionRefreshSignal
+            ?? throw new ArgumentNullException(nameof(projectionRefreshSignal));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _canNotify = canNotify ?? (() => true);
     }

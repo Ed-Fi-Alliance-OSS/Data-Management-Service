@@ -26,8 +26,7 @@ public sealed class RelationshipAuthorizationPlanner
         RelationalEdOrgAuthorizationSubjectSelector edOrgAuthorizationSubjectSelector
     )
     {
-        _edOrgAuthorizationSubjectSelector =
-            edOrgAuthorizationSubjectSelector
+        _edOrgAuthorizationSubjectSelector = edOrgAuthorizationSubjectSelector
             ?? throw new ArgumentNullException(nameof(edOrgAuthorizationSubjectSelector));
     }
 
@@ -886,9 +885,8 @@ public sealed class RelationshipAuthorizationPlanner
             cacheContext
         );
 
-        return cache.GetOrAdd(
-            cacheKey,
-            () => CreateSupportedStrategyPlan(mappingSet, resource, createCheckSpec, supportedStrategies)
+        return cache.GetOrAdd(cacheKey, () =>
+            CreateSupportedStrategyPlan(mappingSet, resource, createCheckSpec, supportedStrategies)
         );
     }
 
@@ -1399,8 +1397,7 @@ public sealed class RelationshipAuthorizationPlanner
         RelationshipAuthorizationSubject subject
     )
     {
-        var personMetadata =
-            subject.PersonMetadata
+        var personMetadata = subject.PersonMetadata
             ?? throw new ArgumentException("Subject must include person metadata.", nameof(subject));
 
         return new RelationshipAuthorizationPersonFailureMetadata(
@@ -1580,8 +1577,7 @@ public sealed class RelationshipAuthorizationPlanner
         RelationshipAuthorizationValueSource? valueSource
     )
     {
-        var personMetadata =
-            subject.PersonMetadata
+        var personMetadata = subject.PersonMetadata
             ?? throw new ArgumentException("Subject must include person metadata.", nameof(subject));
 
         return new SelectedStrategyPersonAuthView(

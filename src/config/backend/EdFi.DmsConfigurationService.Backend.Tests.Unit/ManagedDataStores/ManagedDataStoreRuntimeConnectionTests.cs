@@ -116,9 +116,7 @@ public class Given_managed_runtime_connection_snapshots(string providerName)
         var expected = Provider.CreateBuilder(configured);
         expected["Database"] = Target().Value;
         // Boolean assertions keep plaintext out of failure diagnostics.
-        (result.ConnectionString == expected.ConnectionString)
-            .Should()
-            .BeTrue();
+        (result.ConnectionString == expected.ConnectionString).Should().BeTrue();
         result.CatalogProvider.Should().Be(providerName == "mssql" ? "sqlserver" : "postgresql");
         result.ToString().Should().Be("Success");
         resolver.Calls.Should().Be(0);
@@ -167,14 +165,11 @@ public class Given_managed_runtime_connection_snapshots(string providerName)
         {
             RuntimeConnectionString = Connection(password: "${secret:password}"),
         };
-        var observed = new ObservedProvider(
-            Provider,
-            () =>
-            {
-                options.RuntimeConnectionString = Connection("other.example");
-                password = "second-version";
-            }
-        );
+        var observed = new ObservedProvider(Provider, () =>
+        {
+            options.RuntimeConnectionString = Connection("other.example");
+            password = "second-version";
+        });
         var builder = Builder(options, resolver, observed);
         var result = (await builder.BuildAsync(Endpoint(), Target(), default))
             .Should()

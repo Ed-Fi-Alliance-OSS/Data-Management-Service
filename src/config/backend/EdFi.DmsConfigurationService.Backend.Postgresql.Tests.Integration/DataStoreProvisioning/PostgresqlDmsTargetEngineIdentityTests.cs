@@ -267,13 +267,11 @@ public class PostgresqlDmsTargetEngineIdentityTests
             );
 
             PostgresqlDmsTargetEngine engine = Engine();
-            _identityRead = await ReadOnTerminatedSessionAsync(
-                engine,
-                session => engine.ReadIdentityAsync(session, default)
+            _identityRead = await ReadOnTerminatedSessionAsync(engine, session =>
+                engine.ReadIdentityAsync(session, default)
             );
-            _factsRead = await ReadOnTerminatedSessionAsync(
-                engine,
-                session => engine.ReadTargetFactsAsync(session, default)
+            _factsRead = await ReadOnTerminatedSessionAsync(engine, session =>
+                engine.ReadTargetFactsAsync(session, default)
             );
         }
 

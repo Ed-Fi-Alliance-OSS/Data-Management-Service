@@ -1124,8 +1124,7 @@ public class ConfigurationServiceTokenHandlerTests
 
             while (true)
             {
-                string line =
-                    await reader.ReadLineAsync(deadline.Token)
+                string line = await reader.ReadLineAsync(deadline.Token)
                     ?? throw new IOException("The CMS request ended before its headers.");
                 request.AppendLine(line);
                 if (line.Length == 0)
@@ -1429,24 +1428,18 @@ public class ConfigurationServiceTokenHandlerTests
             builder.WebHost.UseUrls("http://127.0.0.1:0");
             builder.Logging.ClearProviders();
             _cms = builder.Build();
-            _cms.MapPost(
-                "/connect/token",
-                context =>
-                {
-                    context.Response.StatusCode = (int)redirectStatus;
-                    context.Response.Headers.Location = "/redirect-target";
-                    return Task.CompletedTask;
-                }
-            );
-            _cms.Map(
-                "/redirect-target",
-                async context =>
-                {
-                    Interlocked.Increment(ref _redirectTargetRequestCount);
-                    context.Response.ContentType = "application/json";
-                    await context.Response.WriteAsync(ValidGrantBody("redirected-token"));
-                }
-            );
+            _cms.MapPost("/connect/token", context =>
+            {
+                context.Response.StatusCode = (int)redirectStatus;
+                context.Response.Headers.Location = "/redirect-target";
+                return Task.CompletedTask;
+            });
+            _cms.Map("/redirect-target", async context =>
+            {
+                Interlocked.Increment(ref _redirectTargetRequestCount);
+                context.Response.ContentType = "application/json";
+                await context.Response.WriteAsync(ValidGrantBody("redirected-token"));
+            });
             await _cms.StartAsync();
 
             string baseAddress = _cms.Urls.Single().TrimEnd('/') + "/";

@@ -689,53 +689,48 @@ public sealed class EducationOrganizationSnapshotRepository(
     }
 
     // Never selects the connection string. Context keys are unique per data store.
-    private static string RefreshTargetsSql(TenantScope tenant) =>
-        $"""
-            SELECT ds."Id" AS "DataStoreId", c."ContextKey", c."ContextValue"
-            FROM dmscs."DataStore" AS ds
-            LEFT JOIN dmscs."DataStoreContext" AS c ON c."DataStoreId" = ds."Id"
-            WHERE {tenant.Where("ds")} AND (@DataStoreId::integer IS NULL OR ds."Id" = @DataStoreId::integer)
-            ORDER BY ds."Id", c."ContextKey" COLLATE "C";
-            """;
+    private static string RefreshTargetsSql(TenantScope tenant) => $"""
+        SELECT ds."Id" AS "DataStoreId", c."ContextKey", c."ContextValue"
+        FROM dmscs."DataStore" AS ds
+        LEFT JOIN dmscs."DataStoreContext" AS c ON c."DataStoreId" = ds."Id"
+        WHERE {tenant.Where("ds")} AND (@DataStoreId::integer IS NULL OR ds."Id" = @DataStoreId::integer)
+        ORDER BY ds."Id", c."ContextKey" COLLATE "C";
+        """;
 
-    private static string DataStoreExistsSql(TenantScope tenant) =>
-        $"""
-            SELECT EXISTS (SELECT 1 FROM dmscs."DataStore" WHERE "Id" = @DataStoreId AND {tenant.Where()});
-            """;
+    private static string DataStoreExistsSql(TenantScope tenant) => $"""
+        SELECT EXISTS (SELECT 1 FROM dmscs."DataStore" WHERE "Id" = @DataStoreId AND {tenant.Where()});
+        """;
 
     // (a) The link is one-to-one and same-tenant; the joined tables are filtered by tenant all the same.
-    private static string AggregateDataStoresSql(TenantScope tenant) =>
-        $"""
-            SELECT ds."Id", ds."Name", ds."DataStoreType", m."Id" AS "DataStoreManageId", m."Status", m."Template",
-                m."TargetDatabaseName", m."HistoricalDataStoreId", t."ActiveGeneration"
-            FROM dmscs."DataStore" AS ds
-            LEFT JOIN dmscs."DataStoreManage" AS m ON m."DataStoreId" = ds."Id" AND {tenant.Where("m")}
-            LEFT JOIN dmscs."EducationOrganizationSnapshotTarget" AS t
-                ON t."DataStoreId" = ds."Id" AND {tenant.Where("t")}
-            WHERE {tenant.Where("ds")}
-            ORDER BY ds."Id";
-            """;
+    private static string AggregateDataStoresSql(TenantScope tenant) => $"""
+        SELECT ds."Id", ds."Name", ds."DataStoreType", m."Id" AS "DataStoreManageId", m."Status", m."Template",
+            m."TargetDatabaseName", m."HistoricalDataStoreId", t."ActiveGeneration"
+        FROM dmscs."DataStore" AS ds
+        LEFT JOIN dmscs."DataStoreManage" AS m ON m."DataStoreId" = ds."Id" AND {tenant.Where("m")}
+        LEFT JOIN dmscs."EducationOrganizationSnapshotTarget" AS t
+            ON t."DataStoreId" = ds."Id" AND {tenant.Where("t")}
+        WHERE {tenant.Where("ds")}
+        ORDER BY ds."Id";
+        """;
 
     // (b) Only the generations statement (a) found active.
-    private static string AggregateOrganizationsSql(TenantScope tenant) =>
-        $"""
-            SELECT s."DataStoreId", s."EducationOrganizationId", s."NameOfInstitution", s."ShortNameOfInstitution",
-                s."Discriminator", s."ParentId"
-            FROM unnest(@DataStoreIds::integer[], @Generations::bigint[]) AS active ("DataStoreId", "Generation")
-            JOIN dmscs."EducationOrganizationSnapshot" AS s
-                ON s."DataStoreId" = active."DataStoreId" AND s."Generation" = active."Generation"
-            WHERE {tenant.Where("s")}
-            ORDER BY s."DataStoreId", s."EducationOrganizationId";
-            """;
+    private static string AggregateOrganizationsSql(TenantScope tenant) => $"""
+        SELECT s."DataStoreId", s."EducationOrganizationId", s."NameOfInstitution", s."ShortNameOfInstitution",
+            s."Discriminator", s."ParentId"
+        FROM unnest(@DataStoreIds::integer[], @Generations::bigint[]) AS active ("DataStoreId", "Generation")
+        JOIN dmscs."EducationOrganizationSnapshot" AS s
+            ON s."DataStoreId" = active."DataStoreId" AND s."Generation" = active."Generation"
+        WHERE {tenant.Where("s")}
+        ORDER BY s."DataStoreId", s."EducationOrganizationId";
+        """;
 
     // (c) Every status, Deleted included. A linked record never dangles, so these are all the unlinked ones.
-    private static string AggregateUnlinkedManagesSql(TenantScope tenant) =>
-        $"""
-            SELECT "Id", "Name", "Status", "Template", "TargetDatabaseName", "HistoricalDataStoreId"
-            FROM dmscs."DataStoreManage"
-            WHERE "DataStoreId" IS NULL AND {tenant.Where()}
-            ORDER BY "Id";
-            """;
+    private static string AggregateUnlinkedManagesSql(TenantScope tenant) => $"""
+        SELECT "Id", "Name", "Status", "Template", "TargetDatabaseName", "HistoricalDataStoreId"
+        FROM dmscs."DataStoreManage"
+        WHERE "DataStoreId" IS NULL AND {tenant.Where()}
+        ORDER BY "Id";
+        """;
 
     /// <summary>Groups the ordered rows by data store, keeping the order.</summary>
     private static List<EducationOrganizationRefreshTarget> RefreshTargets(
@@ -750,94 +745,84 @@ public sealed class EducationOrganizationSnapshotRepository(
             ))
             .ToList();
 
-    private static string LockDataStoreSql(TenantScope tenant) =>
-        $"""
-            SELECT 1 FROM dmscs."DataStore" WHERE "Id" = @DataStoreId AND {tenant.Where()} FOR KEY SHARE;
-            """;
+    private static string LockDataStoreSql(TenantScope tenant) => $"""
+        SELECT 1 FROM dmscs."DataStore" WHERE "Id" = @DataStoreId AND {tenant.Where()} FOR KEY SHARE;
+        """;
 
-    private static string LockTargetSql(TenantScope tenant, string lockMode) =>
-        $"""
-            SELECT 1 FROM dmscs."EducationOrganizationSnapshotTarget"
-            WHERE "DataStoreId" = @DataStoreId AND {tenant.Where()}
-            FOR {lockMode};
-            """;
+    private static string LockTargetSql(TenantScope tenant, string lockMode) => $"""
+        SELECT 1 FROM dmscs."EducationOrganizationSnapshotTarget"
+        WHERE "DataStoreId" = @DataStoreId AND {tenant.Where()}
+        FOR {lockMode};
+        """;
 
     // Read after the row lock is held, so the clock sample postdates any wait for it.
-    private static string ReadTargetSql(TenantScope tenant) =>
-        $"""
-            SELECT "TenantId", "LastGeneration", "ActiveGeneration", "LeaseOwner", "LeaseGeneration", "LeaseExpiresAt",
-                (clock_timestamp() AT TIME ZONE 'UTC') AS "DatabaseUtcNow"
-            FROM dmscs."EducationOrganizationSnapshotTarget"
-            WHERE "DataStoreId" = @DataStoreId AND {tenant.Where()};
-            """;
+    private static string ReadTargetSql(TenantScope tenant) => $"""
+        SELECT "TenantId", "LastGeneration", "ActiveGeneration", "LeaseOwner", "LeaseGeneration", "LeaseExpiresAt",
+            (clock_timestamp() AT TIME ZONE 'UTC') AS "DatabaseUtcNow"
+        FROM dmscs."EducationOrganizationSnapshotTarget"
+        WHERE "DataStoreId" = @DataStoreId AND {tenant.Where()};
+        """;
 
     // Assignments read the row's values from before the update, so the lease takes the new LastGeneration.
-    private static string TakeLeaseSql(TenantScope tenant) =>
-        $"""
-            UPDATE dmscs."EducationOrganizationSnapshotTarget"
-            SET "LastGeneration" = "LastGeneration" + 1,
-                "LeaseOwner" = @Owner,
-                "LeaseGeneration" = "LastGeneration" + 1,
-                "LeaseExpiresAt" = @Now + @LeaseMilliseconds * interval '1 millisecond',
-                "LastModifiedAt" = @Now
-            WHERE "DataStoreId" = @DataStoreId AND {tenant.Where()}
-            RETURNING "LeaseGeneration";
-            """;
+    private static string TakeLeaseSql(TenantScope tenant) => $"""
+        UPDATE dmscs."EducationOrganizationSnapshotTarget"
+        SET "LastGeneration" = "LastGeneration" + 1,
+            "LeaseOwner" = @Owner,
+            "LeaseGeneration" = "LastGeneration" + 1,
+            "LeaseExpiresAt" = @Now + @LeaseMilliseconds * interval '1 millisecond',
+            "LastModifiedAt" = @Now
+        WHERE "DataStoreId" = @DataStoreId AND {tenant.Where()}
+        RETURNING "LeaseGeneration";
+        """;
 
-    private static string LeasePredicate(TenantScope tenant) =>
-        $"""
-            "DataStoreId" = @DataStoreId AND {tenant.Where()}
-                AND "LeaseOwner" = @Owner AND "LeaseGeneration" = @Generation
-            """;
+    private static string LeasePredicate(TenantScope tenant) => $"""
+        "DataStoreId" = @DataStoreId AND {tenant.Where()}
+            AND "LeaseOwner" = @Owner AND "LeaseGeneration" = @Generation
+        """;
 
-    private static string RenewSql(TenantScope tenant) =>
-        $"""
-            UPDATE dmscs."EducationOrganizationSnapshotTarget"
-            SET "LeaseExpiresAt" = @Now + @LeaseMilliseconds * interval '1 millisecond',
-                "LastModifiedAt" = @Now
-            WHERE {LeasePredicate(tenant)};
-            """;
+    private static string RenewSql(TenantScope tenant) => $"""
+        UPDATE dmscs."EducationOrganizationSnapshotTarget"
+        SET "LeaseExpiresAt" = @Now + @LeaseMilliseconds * interval '1 millisecond',
+            "LastModifiedAt" = @Now
+        WHERE {LeasePredicate(tenant)};
+        """;
 
-    private static string ActivateSql(TenantScope tenant) =>
-        $"""
-            UPDATE dmscs."EducationOrganizationSnapshotTarget"
-            SET "ActiveGeneration" = @Generation,
-                "RefreshedAt" = @Now,
-                "SourceContractVersion" = @SourceContractVersion,
-                "LeaseOwner" = NULL,
-                "LeaseGeneration" = NULL,
-                "LeaseExpiresAt" = NULL,
-                "LastModifiedAt" = @Now
-            WHERE {LeasePredicate(tenant)};
-            """;
+    private static string ActivateSql(TenantScope tenant) => $"""
+        UPDATE dmscs."EducationOrganizationSnapshotTarget"
+        SET "ActiveGeneration" = @Generation,
+            "RefreshedAt" = @Now,
+            "SourceContractVersion" = @SourceContractVersion,
+            "LeaseOwner" = NULL,
+            "LeaseGeneration" = NULL,
+            "LeaseExpiresAt" = NULL,
+            "LastModifiedAt" = @Now
+        WHERE {LeasePredicate(tenant)};
+        """;
 
-    private static string ReleaseSql(TenantScope tenant) =>
-        $"""
-            UPDATE dmscs."EducationOrganizationSnapshotTarget"
-            SET "LeaseOwner" = NULL,
-                "LeaseGeneration" = NULL,
-                "LeaseExpiresAt" = NULL,
-                "LastModifiedAt" = (clock_timestamp() AT TIME ZONE 'UTC')
-            WHERE {LeasePredicate(tenant)};
-            """;
+    private static string ReleaseSql(TenantScope tenant) => $"""
+        UPDATE dmscs."EducationOrganizationSnapshotTarget"
+        SET "LeaseOwner" = NULL,
+            "LeaseGeneration" = NULL,
+            "LeaseExpiresAt" = NULL,
+            "LastModifiedAt" = (clock_timestamp() AT TIME ZONE 'UTC')
+        WHERE {LeasePredicate(tenant)};
+        """;
 
     // Keeps the lease's own generation and the active one; an absent active generation keeps nothing else.
-    private static string ReclaimSql(TenantScope tenant) =>
-        $"""
-            DELETE FROM dmscs."EducationOrganizationSnapshot"
-            WHERE "DataStoreId" = @DataStoreId AND {tenant.Where()}
-              AND "Generation" <> @Generation
-              AND (@ActiveGeneration::bigint IS NULL OR "Generation" <> @ActiveGeneration::bigint);
-            """;
+    private static string ReclaimSql(TenantScope tenant) => $"""
+        DELETE FROM dmscs."EducationOrganizationSnapshot"
+        WHERE "DataStoreId" = @DataStoreId AND {tenant.Where()}
+          AND "Generation" <> @Generation
+          AND (@ActiveGeneration::bigint IS NULL OR "Generation" <> @ActiveGeneration::bigint);
+        """;
 
-    private static string PruneSql(TenantScope tenant) =>
-        $"""
-            DELETE FROM dmscs."EducationOrganizationSnapshot" AS s
-            USING dmscs."EducationOrganizationSnapshotTarget" AS t
-            WHERE t."DataStoreId" = @DataStoreId AND {tenant.Where("t")}
-              AND s."DataStoreId" = t."DataStoreId" AND {tenant.Where("s")}
-              AND s."Generation" < t."ActiveGeneration";
-            """;
+    private static string PruneSql(TenantScope tenant) => $"""
+        DELETE FROM dmscs."EducationOrganizationSnapshot" AS s
+        USING dmscs."EducationOrganizationSnapshotTarget" AS t
+        WHERE t."DataStoreId" = @DataStoreId AND {tenant.Where("t")}
+          AND s."DataStoreId" = t."DataStoreId" AND {tenant.Where("s")}
+          AND s."Generation" < t."ActiveGeneration";
+        """;
 
     private static NpgsqlCommand StageCommand(
         JobDatabaseSession session,

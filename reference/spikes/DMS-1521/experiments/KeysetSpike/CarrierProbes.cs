@@ -63,11 +63,8 @@ public class Given_Postgresql_KeysetCarrierProbes : PostgresqlApiIntegrationTest
         await TestContext.Out.WriteLineAsync(
             "Run directory: "
                 + await CarrierProbes.RunResourceAsync(
-                    new(
-                        Harness,
-                        PerfProvider.Postgresql,
-                        _leased,
-                        () => OpenAssertionConnectionAsync(_leased)
+                    new(Harness, PerfProvider.Postgresql, _leased, () =>
+                        OpenAssertionConnectionAsync(_leased)
                     ),
                     _captured
                 )
@@ -97,11 +94,8 @@ public class Given_Postgresql_KeysetCarrierDescriptorProbes : PostgresqlApiInteg
         await TestContext.Out.WriteLineAsync(
             "Run directory: "
                 + await CarrierProbes.RunDescriptorAsync(
-                    new(
-                        Harness,
-                        PerfProvider.Postgresql,
-                        _leased,
-                        () => OpenAssertionConnectionAsync(_leased)
+                    new(Harness, PerfProvider.Postgresql, _leased, () =>
+                        OpenAssertionConnectionAsync(_leased)
                     )
                 )
         );
@@ -170,8 +164,8 @@ public static class CarrierProbes
         SpikeCapturedCommand batch = capture
             .CommandsSince(commandBaseline)
             .Last(command => command.Parameters is not null && command.CommandText.Contains("set_config"));
-        ResourceReadPlan plan =
-            captured.Plan ?? throw new InvalidOperationException("No hydration captured.");
+        ResourceReadPlan plan = captured.Plan
+            ?? throw new InvalidOperationException("No hydration captured.");
         HydrationExecutionOptions options = captured.Options!;
         PageKeysetSpec.Query query = (PageKeysetSpec.Query)captured.Keyset!;
 
@@ -265,26 +259,22 @@ public static class CarrierProbes
         //    the executor runs the batch again on the same connection.
         await using (NpgsqlDataSource pool = probe.Pool("retry"))
         {
-            ProbeResult result = await probe.HydrateAsync(
-                pool,
-                probe.Query(25, 0),
-                (sql, attempt) =>
+            ProbeResult result = await probe.HydrateAsync(pool, probe.Query(25, 0), (sql, attempt) =>
+            {
+                if (attempt > 1)
                 {
-                    if (attempt > 1)
-                    {
-                        return sql;
-                    }
-
-                    int trailing = sql.LastIndexOf(
-                        "SELECT d.\"DocumentId\", d.\"ContentVersion\" FROM",
-                        StringComparison.Ordinal
-                    );
-                    Require(trailing > 0, "trailing version fence not found");
-                    return sql[..trailing]
-                        + $"UPDATE \"dms\".\"Document\" SET \"ContentVersion\" = \"ContentVersion\" + 1 WHERE \"DocumentId\" = {all[0]};\n"
-                        + sql[trailing..];
+                    return sql;
                 }
-            );
+
+                int trailing = sql.LastIndexOf(
+                    "SELECT d.\"DocumentId\", d.\"ContentVersion\" FROM",
+                    StringComparison.Ordinal
+                );
+                Require(trailing > 0, "trailing version fence not found");
+                return sql[..trailing]
+                    + $"UPDATE \"dms\".\"Document\" SET \"ContentVersion\" = \"ContentVersion\" + 1 WHERE \"DocumentId\" = {all[0]};\n"
+                    + sql[trailing..];
+            });
             JsonObject entry = Check(
                 "retry",
                 "query 25 @0 with a forced retry",

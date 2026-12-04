@@ -84,9 +84,8 @@ internal sealed class MissingReferenceWriteAuthorizationScenarios(
 
         AssertSingleProposedNoRelationshipSubject(missingResult)
             .Should()
-            .BeEquivalentTo(
-                AssertSingleProposedNoRelationshipSubject(unrelatedResult),
-                options => options.WithStrictOrdering()
+            .BeEquivalentTo(AssertSingleProposedNoRelationshipSubject(unrelatedResult), options =>
+                options.WithStrictOrdering()
             );
         var after = await readState(existingSeed.DocumentUuid);
         after.Should().BeEquivalentTo(before, options => options.WithStrictOrdering());
@@ -130,9 +129,8 @@ internal sealed class MissingReferenceWriteAuthorizationScenarios(
 
         AssertSingleProposedNoRelationshipSubject(missingResult)
             .Should()
-            .BeEquivalentTo(
-                AssertSingleProposedNoRelationshipSubject(unrelatedResult),
-                options => options.WithStrictOrdering()
+            .BeEquivalentTo(AssertSingleProposedNoRelationshipSubject(unrelatedResult), options =>
+                options.WithStrictOrdering()
             );
         var after = await readState(existingSeed.DocumentUuid);
         after.Should().BeEquivalentTo(before, options => options.WithStrictOrdering());
@@ -473,9 +471,8 @@ internal sealed class MissingReferenceWriteAuthorizationScenarios(
 
         AssertSingleProposedNoRelationshipSubject(missingResult)
             .Should()
-            .BeEquivalentTo(
-                AssertSingleProposedNoRelationshipSubject(unrelatedResult),
-                options => options.WithStrictOrdering()
+            .BeEquivalentTo(AssertSingleProposedNoRelationshipSubject(unrelatedResult), options =>
+                options.WithStrictOrdering()
             );
         var after = await readState(existingSeed.DocumentUuid);
         after.Should().BeEquivalentTo(before, options => options.WithStrictOrdering());
@@ -517,9 +514,8 @@ internal sealed class MissingReferenceWriteAuthorizationScenarios(
         );
         AssertSingleProposedNoRelationshipSubject(result)
             .Should()
-            .BeEquivalentTo(
-                AssertSingleProposedNoRelationshipSubject(unrelatedResult),
-                options => options.WithStrictOrdering()
+            .BeEquivalentTo(AssertSingleProposedNoRelationshipSubject(unrelatedResult), options =>
+                options.WithStrictOrdering()
             );
         var after = await readState(existingSeed.DocumentUuid);
         after.Should().BeEquivalentTo(before, options => options.WithStrictOrdering());
@@ -551,9 +547,8 @@ internal sealed class MissingReferenceWriteAuthorizationScenarios(
 
         AssertSingleProposedNoRelationshipSubject(missingResult)
             .Should()
-            .BeEquivalentTo(
-                AssertSingleProposedNoRelationshipSubject(unrelatedResult),
-                options => options.WithStrictOrdering()
+            .BeEquivalentTo(AssertSingleProposedNoRelationshipSubject(unrelatedResult), options =>
+                options.WithStrictOrdering()
             );
         (await countDocuments(missingSeed.DocumentUuid)).Should().Be(0);
         (await countDocuments(unrelatedSeed.DocumentUuid)).Should().Be(0);

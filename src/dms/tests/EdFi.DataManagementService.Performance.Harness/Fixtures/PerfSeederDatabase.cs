@@ -34,8 +34,7 @@ internal static class PerfSeederDatabase
 
     public static async Task<int> ExecuteDescriptorInsertAsync(DbCommand command)
     {
-        object value =
-            await command.ExecuteScalarAsync()
+        object value = await command.ExecuteScalarAsync()
             ?? throw new PerfFixtureLoadException(["Descriptor insert returned no compact identity."]);
         return value is int descriptorId
             ? descriptorId

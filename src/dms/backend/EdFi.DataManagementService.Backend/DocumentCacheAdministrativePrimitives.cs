@@ -73,8 +73,8 @@ internal sealed record DocumentCacheAdministrativeLifecycleTransitionResult
         }
 
         Status = status;
-        LifecycleReadResult =
-            lifecycleReadResult ?? throw new ArgumentNullException(nameof(lifecycleReadResult));
+        LifecycleReadResult = lifecycleReadResult
+            ?? throw new ArgumentNullException(nameof(lifecycleReadResult));
         Message = DocumentCacheAdministrativePrimitiveText.Sanitize(message);
     }
 
@@ -1060,8 +1060,7 @@ internal sealed class DocumentCacheAdministrativePrimitives : IDocumentCacheAdmi
         ArgumentNullException.ThrowIfNull(providerToken);
 
         _commands = DocumentCacheAdministrativePrimitivesSupport.GetCommands(sqlDialect);
-        _providerCommandTimeoutClassifier =
-            providerCommandTimeoutClassifier
+        _providerCommandTimeoutClassifier = providerCommandTimeoutClassifier
             ?? throw new ArgumentNullException(nameof(providerCommandTimeoutClassifier));
         if (_commands.ProviderToken != providerToken)
         {
@@ -1291,8 +1290,8 @@ internal sealed record DocumentCacheAdministrativePrimitiveCommands
         );
         ScrubPageCommandText = RequireCommandText(scrubPageCommandText, nameof(scrubPageCommandText));
         ActivationPrerequisiteCommandText = activationPrerequisiteCommandText;
-        LifecycleReaderQuery =
-            lifecycleReaderQuery ?? throw new ArgumentNullException(nameof(lifecycleReaderQuery));
+        LifecycleReaderQuery = lifecycleReaderQuery
+            ?? throw new ArgumentNullException(nameof(lifecycleReaderQuery));
     }
 
     public RelationalProviderToken ProviderToken { get; }
@@ -2107,8 +2106,7 @@ internal static class DocumentCacheAdministrativePrimitivesSupport
         IRelationalCommandReader reader
     )
     {
-        string mutationKind =
-            ReadOptionalString(reader, MutationKindColumnName)
+        string mutationKind = ReadOptionalString(reader, MutationKindColumnName)
             ?? throw new InvalidOperationException("Required baseline mutation kind was null.");
 
         return
@@ -2125,8 +2123,7 @@ internal static class DocumentCacheAdministrativePrimitivesSupport
         IRelationalCommandReader reader
     )
     {
-        string mutationKind =
-            ReadOptionalString(reader, MutationKindColumnName)
+        string mutationKind = ReadOptionalString(reader, MutationKindColumnName)
             ?? throw new InvalidOperationException("Required scrub mutation kind was null.");
 
         return
@@ -2960,20 +2957,19 @@ internal static class DocumentCacheAdministrativePrimitivesSupport
         };
     }
 
-    private static string RenderSqlServerActivationPrerequisiteCommandText() =>
-        $"""
-            SELECT
-                (
-                    SELECT CONVERT(int, [is_read_committed_snapshot_on])
-                    FROM [sys].[databases]
-                    WHERE [name] = DB_NAME()
-                ) AS [{ReadCommittedSnapshotColumnName}],
-                (
-                    SELECT CONVERT(int, [value_in_use])
-                    FROM [sys].[configurations]
-                    WHERE [name] = N'nested triggers'
-                ) AS [{NestedTriggersColumnName}];
-            """;
+    private static string RenderSqlServerActivationPrerequisiteCommandText() => $"""
+        SELECT
+            (
+                SELECT CONVERT(int, [is_read_committed_snapshot_on])
+                FROM [sys].[databases]
+                WHERE [name] = DB_NAME()
+            ) AS [{ReadCommittedSnapshotColumnName}],
+            (
+                SELECT CONVERT(int, [value_in_use])
+                FROM [sys].[configurations]
+                WHERE [name] = N'nested triggers'
+            ) AS [{NestedTriggersColumnName}];
+        """;
 
     private static string Quote(DbTableName tableName, SqlDialect dialect) =>
         SqlIdentifierQuoter.QuoteTableName(dialect, tableName);

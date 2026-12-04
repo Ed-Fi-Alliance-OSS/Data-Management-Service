@@ -72,9 +72,8 @@ internal sealed class RowNode
             return;
         }
 
-        HydratedRowOrdering.EnsureOrdinalOrder(
-            children,
-            child => ConvertOrdinalToInt32OrThrow(child, ordinalColumnOrdinal)
+        HydratedRowOrdering.EnsureOrdinalOrder(children, child =>
+            ConvertOrdinalToInt32OrThrow(child, ordinalColumnOrdinal)
         );
     }
 
@@ -611,8 +610,7 @@ internal sealed class PageReconstitutionContext
     )
     {
         var tablePlan = rowNode.TablePlan;
-        var parentTable =
-            tablePlan.ImmediateParentTable
+        var parentTable = tablePlan.ImmediateParentTable
             ?? throw new InvalidOperationException(
                 $"Cannot build page reconstitution context for '{GetResourceDisplayName(compiledPlan)}': "
                     + $"table '{tablePlan.Table}' did not resolve an immediate parent table."

@@ -334,7 +334,10 @@ public abstract class ApplicationSaveRepositoryTests : ApiClientEducationOrganiz
                         NamespacePrefixes = "",
                     }
                 )
-            ).Should().BeOfType<VendorInsertResult.Success>().Subject.Id;
+            )
+                .Should()
+                .BeOfType<VendorInsertResult.Success>()
+                .Subject.Id;
             _profileId = (
                 await new ProfileRepository(
                     MssqlTestConfiguration.DatabaseOptions,
@@ -538,7 +541,10 @@ public abstract class ApplicationSaveRepositoryTests : ApiClientEducationOrganiz
                     },
                     new ApiClientCommand { ClientId = "", ClientUuid = Guid.Empty }
                 )
-            ).Should().BeOfType<ApplicationInsertResult.Success>().Subject.Id;
+            )
+                .Should()
+                .BeOfType<ApplicationInsertResult.Success>()
+                .Subject.Id;
 
             _result = await ApplicationRepository.SaveApplication(
                 new ApplicationUpdateCommand
@@ -1207,7 +1213,8 @@ public abstract class ApplicationSaveRepositoryTests : ApiClientEducationOrganiz
         public async Task Setup() => await SeedAsync(new TenantContextProvider());
 
         [Test]
-        public async Task It_does_not_find_it() => (
+        public async Task It_does_not_find_it() =>
+            (
                 await ApplicationRepository.SaveApplication(
                     new ApplicationUpdateCommand
                     {
@@ -1217,7 +1224,9 @@ public abstract class ApplicationSaveRepositoryTests : ApiClientEducationOrganiz
                         ClaimSetName = ScopedClaimSetName,
                     }
                 )
-            ).Should().BeOfType<ApplicationSaveResult.FailureNotExists>();
+            )
+                .Should()
+                .BeOfType<ApplicationSaveResult.FailureNotExists>();
     }
 
     [TestFixture]

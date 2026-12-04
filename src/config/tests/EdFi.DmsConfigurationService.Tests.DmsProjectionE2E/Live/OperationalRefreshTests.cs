@@ -140,17 +140,14 @@ public static class OperationalRefreshTests
             string jobId = await Fixture.Services.RequestRefreshOfEveryDataStoreAsync(
                 ProjectionE2EFixture.SeededTenant
             );
-            _manualStatus = await PollAsync(
-                $"manual refresh job {jobId} to finish",
-                async () =>
-                {
-                    string status = await Fixture.Services.GetJobStatusAsync(
-                        ProjectionE2EFixture.SeededTenant,
-                        jobId
-                    );
-                    return (status is Completed or "Error", status, $"status {status}");
-                }
-            );
+            _manualStatus = await PollAsync($"manual refresh job {jobId} to finish", async () =>
+            {
+                string status = await Fixture.Services.GetJobStatusAsync(
+                    ProjectionE2EFixture.SeededTenant,
+                    jobId
+                );
+                return (status is Completed or "Error", status, $"status {status}");
+            });
             _manualJob = (await JobsAsync()).SingleOrDefault(job => job.JobId == jobId);
         }
 

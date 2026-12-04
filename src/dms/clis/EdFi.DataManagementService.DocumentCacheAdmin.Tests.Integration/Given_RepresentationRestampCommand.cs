@@ -221,58 +221,57 @@ public sealed class Given_RepresentationRestampMssqlCommand
     {
         await using DocumentCacheAdminCliTarget target =
             await Given_DocumentCacheAdminMssqlRebuildOnline.CreateReadyMssqlTargetAsync();
-        await Given_DocumentCacheAdminMssqlStatus.WithNestedTriggersAsync(
-            target,
-            true,
-            async () =>
-            {
-                DocumentCacheAdminCliSeededDocument first =
-                    await target.State.InsertMssqlDescriptorDocumentAsync("RestampTrackingA", 10);
-                DocumentCacheAdminCliSeededDocument second =
-                    await target.State.InsertMssqlDescriptorDocumentAsync("RestampTrackingB", 11);
-                await target.State.AdvanceMssqlChangeVersionSequencePastAsync(11);
-                await target.State.SetLifecycleAsync("Tracking", false);
+        await Given_DocumentCacheAdminMssqlStatus.WithNestedTriggersAsync(target, true, async () =>
+        {
+            DocumentCacheAdminCliSeededDocument first = await target.State.InsertMssqlDescriptorDocumentAsync(
+                "RestampTrackingA",
+                10
+            );
+            DocumentCacheAdminCliSeededDocument second =
+                await target.State.InsertMssqlDescriptorDocumentAsync("RestampTrackingB", 11);
+            await target.State.AdvanceMssqlChangeVersionSequencePastAsync(11);
+            await target.State.SetLifecycleAsync("Tracking", false);
 
-                DocumentCacheAdminCliProcessResult preview = await RunPreviewAsync(
-                    target,
-                    "tracking",
-                    first.DocumentUuid,
-                    second.DocumentUuid
-                );
-                JsonObject previewResult = AssertCommandResult(
-                    preview,
-                    target,
-                    DocumentCacheAdminExitCodes.Success
-                );
-                Guid operationId = previewResult["result"]!["operationId"]!.GetValue<Guid>();
-                DocumentCacheAdminCliRestampManifest manifest =
-                    await target.State.ReadMssqlRestampManifestAsync(operationId);
-                manifest.PreviewDocumentCount.Should().Be(2);
-                manifest.CommittedDocumentCount.Should().Be(0);
-                manifest.State.Should().Be("Draft");
-                DocumentCacheAdminCliProcessResult execute = await RunExecuteAsync(target, operationId);
-                DocumentCacheAdminCliRestampManifest manifestAfterExecute =
-                    await target.State.ReadMssqlRestampManifestAsync(operationId);
-                JsonObject commandResult = AssertCommandResult(
-                    execute,
-                    target,
-                    DocumentCacheAdminExitCodes.Success
-                );
-                manifestAfterExecute.State.Should().Be("Completed");
-                JsonObject restampResult = commandResult["result"]!.AsObject();
-                commandResult.ToJsonString().ToLowerInvariant().Should().NotContain("kafka");
-                restampResult["state"]!.GetValue<string>().Should().Be("completed");
-                restampResult["scope"]!["scopeType"]!.GetValue<string>().Should().Be("documentUuids");
-                restampResult["reason"]!
-                    .GetValue<string>()
-                    .Should()
-                    .Be("representation restamp integration test");
-                restampResult["claimLevel"]!.GetValue<string>().Should().Be("projectionWorkQueued");
-                restampResult["committedDocumentCount"]!.GetValue<long>().Should().Be(2);
-                restampResult["remainingEligibleDocumentCount"]!.GetValue<long>().Should().Be(0);
-                (await target.State.ReadMutableCountsAsync()).WorkRows.Should().BeGreaterThanOrEqualTo(2);
-            }
-        );
+            DocumentCacheAdminCliProcessResult preview = await RunPreviewAsync(
+                target,
+                "tracking",
+                first.DocumentUuid,
+                second.DocumentUuid
+            );
+            JsonObject previewResult = AssertCommandResult(
+                preview,
+                target,
+                DocumentCacheAdminExitCodes.Success
+            );
+            Guid operationId = previewResult["result"]!["operationId"]!.GetValue<Guid>();
+            DocumentCacheAdminCliRestampManifest manifest = await target.State.ReadMssqlRestampManifestAsync(
+                operationId
+            );
+            manifest.PreviewDocumentCount.Should().Be(2);
+            manifest.CommittedDocumentCount.Should().Be(0);
+            manifest.State.Should().Be("Draft");
+            DocumentCacheAdminCliProcessResult execute = await RunExecuteAsync(target, operationId);
+            DocumentCacheAdminCliRestampManifest manifestAfterExecute =
+                await target.State.ReadMssqlRestampManifestAsync(operationId);
+            JsonObject commandResult = AssertCommandResult(
+                execute,
+                target,
+                DocumentCacheAdminExitCodes.Success
+            );
+            manifestAfterExecute.State.Should().Be("Completed");
+            JsonObject restampResult = commandResult["result"]!.AsObject();
+            commandResult.ToJsonString().ToLowerInvariant().Should().NotContain("kafka");
+            restampResult["state"]!.GetValue<string>().Should().Be("completed");
+            restampResult["scope"]!["scopeType"]!.GetValue<string>().Should().Be("documentUuids");
+            restampResult["reason"]!
+                .GetValue<string>()
+                .Should()
+                .Be("representation restamp integration test");
+            restampResult["claimLevel"]!.GetValue<string>().Should().Be("projectionWorkQueued");
+            restampResult["committedDocumentCount"]!.GetValue<long>().Should().Be(2);
+            restampResult["remainingEligibleDocumentCount"]!.GetValue<long>().Should().Be(0);
+            (await target.State.ReadMutableCountsAsync()).WorkRows.Should().BeGreaterThanOrEqualTo(2);
+        });
     }
 
     [Test]
@@ -280,38 +279,31 @@ public sealed class Given_RepresentationRestampMssqlCommand
     {
         await using DocumentCacheAdminCliTarget target =
             await Given_DocumentCacheAdminMssqlRebuildOnline.CreateReadyMssqlTargetAsync();
-        await Given_DocumentCacheAdminMssqlStatus.WithNestedTriggersAsync(
-            target,
-            true,
-            async () =>
-            {
-                DocumentCacheAdminCliSeededDocument document =
-                    await target.State.InsertMssqlDescriptorDocumentAsync("RestampDisabled", 10);
-                await target.State.AdvanceMssqlChangeVersionSequencePastAsync(10);
-                await target.State.SetLifecycleAsync("Disabled", false);
-                DocumentCacheAdminCliProcessResult preview = await RunPreviewAsync(
-                    target,
-                    "disabled",
-                    document.DocumentUuid
-                );
-                JsonObject previewResult = AssertCommandResult(
-                    preview,
-                    target,
-                    DocumentCacheAdminExitCodes.Success
-                );
-                Guid operationId = previewResult["result"]!["operationId"]!.GetValue<Guid>();
-                JsonObject commandResult = AssertCommandResult(
-                    await RunExecuteAsync(target, operationId),
-                    target,
-                    DocumentCacheAdminExitCodes.Success
-                );
-                commandResult["result"]!["claimLevel"]!
-                    .GetValue<string>()
-                    .Should()
-                    .Be("canonicalOnlyComplete");
-                (await target.State.ReadMutableCountsAsync()).WorkRows.Should().Be(0);
-            }
-        );
+        await Given_DocumentCacheAdminMssqlStatus.WithNestedTriggersAsync(target, true, async () =>
+        {
+            DocumentCacheAdminCliSeededDocument document =
+                await target.State.InsertMssqlDescriptorDocumentAsync("RestampDisabled", 10);
+            await target.State.AdvanceMssqlChangeVersionSequencePastAsync(10);
+            await target.State.SetLifecycleAsync("Disabled", false);
+            DocumentCacheAdminCliProcessResult preview = await RunPreviewAsync(
+                target,
+                "disabled",
+                document.DocumentUuid
+            );
+            JsonObject previewResult = AssertCommandResult(
+                preview,
+                target,
+                DocumentCacheAdminExitCodes.Success
+            );
+            Guid operationId = previewResult["result"]!["operationId"]!.GetValue<Guid>();
+            JsonObject commandResult = AssertCommandResult(
+                await RunExecuteAsync(target, operationId),
+                target,
+                DocumentCacheAdminExitCodes.Success
+            );
+            commandResult["result"]!["claimLevel"]!.GetValue<string>().Should().Be("canonicalOnlyComplete");
+            (await target.State.ReadMutableCountsAsync()).WorkRows.Should().Be(0);
+        });
     }
 
     private static async Task<DocumentCacheAdminCliProcessResult> RunPreviewAsync(

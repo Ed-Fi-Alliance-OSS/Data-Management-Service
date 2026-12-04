@@ -26,30 +26,27 @@ public sealed class Given_MessageContractProviderFence_WithCancellation(CdcProvi
     {
         _request = CdcDeploymentRequestTestData.Request(provider);
         _connect = A.Fake<ICdcConnectTransport>();
-        _observer = new(
-            _request.Binding,
-            () =>
-            {
-                var connection = A.Fake<DbConnection>();
-                var command = A.Fake<DbCommand>();
-                var reader = A.Fake<DbDataReader>();
-                A.CallTo(connection)
-                    .WithReturnType<DbCommand>()
-                    .Where(call => call.Method.Name == "CreateDbCommand")
-                    .Returns(command);
-                A.CallTo(() => command.ExecuteScalarAsync(A<CancellationToken>._))
-                    .Returns(provider == CdcProvider.Postgresql ? "0/1" : "1");
-                A.CallTo(() => command.ExecuteNonQueryAsync(A<CancellationToken>._)).Returns(1);
-                A.CallTo(command)
-                    .WithReturnType<Task<DbDataReader>>()
-                    .Where(call => call.Method.Name == "ExecuteDbDataReaderAsync")
-                    .Returns(Task.FromResult(reader));
-                A.CallTo(() => reader.ReadAsync(A<CancellationToken>._)).Returns(true);
-                A.CallTo(() => reader[0]).Returns(new byte[] { 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 });
-                A.CallTo(() => reader[1]).Returns(new byte[] { 0, 0, 0, 0, 0, 0, 0, 0, 0, 2 });
-                return connection;
-            }
-        );
+        _observer = new(_request.Binding, () =>
+        {
+            var connection = A.Fake<DbConnection>();
+            var command = A.Fake<DbCommand>();
+            var reader = A.Fake<DbDataReader>();
+            A.CallTo(connection)
+                .WithReturnType<DbCommand>()
+                .Where(call => call.Method.Name == "CreateDbCommand")
+                .Returns(command);
+            A.CallTo(() => command.ExecuteScalarAsync(A<CancellationToken>._))
+                .Returns(provider == CdcProvider.Postgresql ? "0/1" : "1");
+            A.CallTo(() => command.ExecuteNonQueryAsync(A<CancellationToken>._)).Returns(1);
+            A.CallTo(command)
+                .WithReturnType<Task<DbDataReader>>()
+                .Where(call => call.Method.Name == "ExecuteDbDataReaderAsync")
+                .Returns(Task.FromResult(reader));
+            A.CallTo(() => reader.ReadAsync(A<CancellationToken>._)).Returns(true);
+            A.CallTo(() => reader[0]).Returns(new byte[] { 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 });
+            A.CallTo(() => reader[1]).Returns(new byte[] { 0, 0, 0, 0, 0, 0, 0, 0, 0, 2 });
+            return connection;
+        });
     }
 
     [Test]

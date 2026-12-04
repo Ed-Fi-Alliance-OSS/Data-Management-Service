@@ -237,14 +237,11 @@ internal sealed class Given_CdcWorkerStartup(bool retained)
     public async Task It_preserves_actual_caller_cancellation_during_real_compose_startup()
     {
         using var caller = new CancellationTokenSource();
-        ConfigureCompose(
-            "broker-up",
-            async token =>
-            {
-                await caller.CancelAsync();
-                await Task.Delay(Timeout.InfiniteTimeSpan, token);
-            }
-        );
+        ConfigureCompose("broker-up", async token =>
+        {
+            await caller.CancelAsync();
+            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+        });
         Func<Task> act = () => StartAsync(caller.Token);
         await act.Should().ThrowAsync<OperationCanceledException>();
         AssertComposePhases("broker-up");

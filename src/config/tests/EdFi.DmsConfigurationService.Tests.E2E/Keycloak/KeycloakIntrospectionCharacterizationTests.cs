@@ -413,17 +413,11 @@ public sealed class IntrospectionCharacterizationRealm : IAsyncDisposable
             ManyEducationOrganizationIds
         );
         await CreateCmsShapedAsync(adminToken, "CMS-grown", "cms-grown", OwnAudienceMapper);
-        await CreateCmsShapedAsync(
-            adminToken,
-            "CMS-intro-aud",
-            "cms-intro-aud",
-            clientId => OwnAudienceMapper(clientId, accessToken: false, introspection: true)
+        await CreateCmsShapedAsync(adminToken, "CMS-intro-aud", "cms-intro-aud", clientId =>
+            OwnAudienceMapper(clientId, accessToken: false, introspection: true)
         );
-        await CreateCmsShapedAsync(
-            adminToken,
-            "CMS-access-aud",
-            "cms-access-aud",
-            clientId => OwnAudienceMapper(clientId, accessToken: true, introspection: false)
+        await CreateCmsShapedAsync(adminToken, "CMS-access-aud", "cms-access-aud", clientId =>
+            OwnAudienceMapper(clientId, accessToken: true, introspection: false)
         );
         await CreateConfidentialAsync(
             adminToken,
@@ -2571,8 +2565,10 @@ public class Given_a_configuration_service_shaped_client_whose_education_organiz
     protected override async Task<IntrospectionObservation> ObserveAsync()
     {
         TokenGrant grant = await Realm.ServiceAccountGrantAsync(Realm.GrownEdOrgsCms);
-        _tokenEducationOrganizationIds =
-            JwtPayload.Read(grant.AccessToken)["educationOrganizationIds"]?.GetValue<string>() ?? "";
+        _tokenEducationOrganizationIds = JwtPayload
+            .Read(grant.AccessToken)["educationOrganizationIds"]
+            ?.GetValue<string>()
+            ?? "";
         await Realm.Api.SetClaimValueAsync(
             await Realm.GetAdminTokenAsync(),
             Realm.GrownEdOrgsCms.Uuid,

@@ -63,14 +63,14 @@ internal sealed class DescriptorReadHandler(
     private static readonly int _descriptorPartitionParameterCount = PageCandidateModeParameters
         .For(PageCandidateModePlanning.UnpagedCandidatesMode)
         .Count;
-    private readonly IRelationalCommandExecutor _commandExecutor =
-        commandExecutor ?? throw new ArgumentNullException(nameof(commandExecutor));
-    private readonly IReadableProfileProjector _readableProfileProjector =
-        readableProfileProjector ?? throw new ArgumentNullException(nameof(readableProfileProjector));
-    private readonly IServedEtagComposer _servedEtagComposer =
-        servedEtagComposer ?? throw new ArgumentNullException(nameof(servedEtagComposer));
-    private readonly ILogger<DescriptorReadHandler> _logger =
-        logger ?? throw new ArgumentNullException(nameof(logger));
+    private readonly IRelationalCommandExecutor _commandExecutor = commandExecutor
+        ?? throw new ArgumentNullException(nameof(commandExecutor));
+    private readonly IReadableProfileProjector _readableProfileProjector = readableProfileProjector
+        ?? throw new ArgumentNullException(nameof(readableProfileProjector));
+    private readonly IServedEtagComposer _servedEtagComposer = servedEtagComposer
+        ?? throw new ArgumentNullException(nameof(servedEtagComposer));
+    private readonly ILogger<DescriptorReadHandler> _logger = logger
+        ?? throw new ArgumentNullException(nameof(logger));
     private readonly ICustomViewAuthorizationExecutor _customViewAuthorizationExecutor =
         customViewAuthorizationExecutor
         ?? throw new ArgumentNullException(nameof(customViewAuthorizationExecutor));

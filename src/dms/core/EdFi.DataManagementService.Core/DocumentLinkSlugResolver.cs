@@ -44,10 +44,10 @@ public sealed class DocumentLinkSlugResolver(
     {
         ArgumentNullException.ThrowIfNull(mappingSet);
 
-        var cache = _cacheByMappingSet.GetValue(
-            mappingSet,
-            static _ => new ConcurrentDictionary<short, DocumentLinkSlugTriple>()
-        );
+        var cache = _cacheByMappingSet.GetValue(mappingSet, static _ => new ConcurrentDictionary<
+            short,
+            DocumentLinkSlugTriple
+        >());
         return cache.GetOrAdd(resourceKeyId, key => ResolveCore(mappingSet, key));
     }
 

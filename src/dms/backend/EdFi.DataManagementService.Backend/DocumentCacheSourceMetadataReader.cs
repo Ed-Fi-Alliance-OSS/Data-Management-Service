@@ -111,8 +111,8 @@ internal abstract record DocumentCacheResolvedSourceMetadata
         ProjectName = ResourceKey.Resource.ProjectName;
         ResourceName = ResourceKey.Resource.ResourceName;
         ResourceVersion = ResourceKey.ResourceVersion;
-        ConcreteResourceModel =
-            concreteResourceModel ?? throw new ArgumentNullException(nameof(concreteResourceModel));
+        ConcreteResourceModel = concreteResourceModel
+            ?? throw new ArgumentNullException(nameof(concreteResourceModel));
         ContentVersion = DocumentCacheMaterializerGuards.RequirePositive(
             contentVersion,
             nameof(contentVersion)

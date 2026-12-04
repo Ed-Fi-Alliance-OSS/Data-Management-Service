@@ -694,33 +694,29 @@ public class Given_a_plugin_whose_configuration_source_was_removed_before_the_au
     {
         _root = TemporaryPluginRoot.Create();
 
-        (_run, _host) = await PhaseAAuditProbe.RunAsync(
-            _root,
-            "append",
-            host =>
+        (_run, _host) = await PhaseAAuditProbe.RunAsync(_root, "append", host =>
+        {
+            // Every source the host did not install, which is the one the loader inserted for the
+            // plugin's two.
+            IConfigurationSource[] hostSources =
+            [
+                host.Default,
+                host.Json,
+                host.Environment,
+                host.CommandLine,
+            ];
+            List<IConfigurationSource> pluginSources =
+            [
+                .. host.Manager.Sources.Where(source => !hostSources.Contains(source)),
+            ];
+
+            _removedCount = pluginSources.Count;
+
+            foreach (IConfigurationSource source in pluginSources)
             {
-                // Every source the host did not install, which is the one the loader inserted for the
-                // plugin's two.
-                IConfigurationSource[] hostSources =
-                [
-                    host.Default,
-                    host.Json,
-                    host.Environment,
-                    host.CommandLine,
-                ];
-                List<IConfigurationSource> pluginSources =
-                [
-                    .. host.Manager.Sources.Where(source => !hostSources.Contains(source)),
-                ];
-
-                _removedCount = pluginSources.Count;
-
-                foreach (IConfigurationSource source in pluginSources)
-                {
-                    host.Manager.Sources.Remove(source);
-                }
+                host.Manager.Sources.Remove(source);
             }
-        );
+        });
     }
 
     [TearDown]

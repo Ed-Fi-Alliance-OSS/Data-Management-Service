@@ -65,23 +65,19 @@ internal static class CommandHost
     }
 
     private static int Convert(string inputPath, string outputPath, bool force, TextWriter error) =>
-        CommandDiagnostics.Execute(
-            error,
-            "Conversion",
-            () =>
+        CommandDiagnostics.Execute(error, "Conversion", () =>
+        {
+            // Complete conversion, CMS validation, and serialization before touching the destination.
+            string json;
+            using (FileStream input = File.OpenRead(inputPath))
             {
-                // Complete conversion, CMS validation, and serialization before touching the destination.
-                string json;
-                using (FileStream input = File.OpenRead(inputPath))
-                {
-                    json = OdsXmlToClaimsConverter
-                        .Convert(input)
-                        .ToJsonString(new JsonSerializerOptions { WriteIndented = true });
-                }
-
-                ProtectedFileOutput.Write(outputPath, json, force);
+                json = OdsXmlToClaimsConverter
+                    .Convert(input)
+                    .ToJsonString(new JsonSerializerOptions { WriteIndented = true });
             }
-        );
+
+            ProtectedFileOutput.Write(outputPath, json, force);
+        });
 
     internal static Task<int> InvokeAsync(string[] args, TextWriter output, TextWriter error) =>
         InvokeAsync(args, output, error, CreateHttpClient);

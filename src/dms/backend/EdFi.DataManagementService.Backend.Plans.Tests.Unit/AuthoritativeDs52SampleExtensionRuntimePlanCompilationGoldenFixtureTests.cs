@@ -60,16 +60,14 @@ public class Given_AuthoritativeDs52SampleExtension_RuntimePlanCompilation_Golde
 
             extensionTablePlans.Should().NotBeEmpty();
             Array
-                .Exists(
-                    extensionTablePlans,
-                    tablePlan => ReadOptionalString(tablePlan, "update_sql_sha256") is not null
+                .Exists(extensionTablePlans, tablePlan =>
+                    ReadOptionalString(tablePlan, "update_sql_sha256") is not null
                 )
                 .Should()
                 .BeTrue();
             Array
-                .Exists(
-                    extensionTablePlans,
-                    tablePlan => ReadOptionalString(tablePlan, "update_sql_sha256") is null
+                .Exists(extensionTablePlans, tablePlan =>
+                    ReadOptionalString(tablePlan, "update_sql_sha256") is null
                 )
                 .Should()
                 .BeTrue();

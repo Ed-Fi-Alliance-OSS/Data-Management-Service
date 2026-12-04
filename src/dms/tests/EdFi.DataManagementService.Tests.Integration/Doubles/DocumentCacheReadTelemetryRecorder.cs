@@ -47,8 +47,8 @@ public sealed class DocumentCacheReadTelemetryRecorder
 internal sealed class TelemetryOnlyDocumentCacheReadTelemetry(DocumentCacheReadTelemetryRecorder recorder)
     : IDocumentCacheReadTelemetry
 {
-    private readonly DocumentCacheReadTelemetryRecorder _recorder =
-        recorder ?? throw new ArgumentNullException(nameof(recorder));
+    private readonly DocumentCacheReadTelemetryRecorder _recorder = recorder
+        ?? throw new ArgumentNullException(nameof(recorder));
 
     public void RecordAttempt(DocumentCacheReadTelemetryContext context) =>
         _recorder.RecordTelemetry(nameof(IDocumentCacheReadTelemetry.RecordAttempt), context);

@@ -256,8 +256,7 @@ internal static class RelationalWriteDmlStatementPlanner
                 "merged",
                 tableWritePlan
             );
-            var deleteByParentSql =
-                tableWritePlan.DeleteByParentSql
+            var deleteByParentSql = tableWritePlan.DeleteByParentSql
                 ?? throw new InvalidOperationException(
                     $"Table '{RelationalWriteFlattener.FormatTable(tableWritePlan)}' cannot delete an "
                         + "omitted aligned scope because no DeleteByParentSql was compiled."
@@ -394,8 +393,7 @@ internal static class RelationalWriteDmlStatementPlanner
             return;
         }
 
-        var updateSql =
-            tableWritePlan.UpdateSql
+        var updateSql = tableWritePlan.UpdateSql
             ?? throw new InvalidOperationException(
                 $"Table '{RelationalWriteFlattener.FormatTable(tableWritePlan)}' requires UpdateSql to "
                     + "persist a changed non-collection row."
@@ -485,8 +483,7 @@ internal static class RelationalWriteDmlStatementPlanner
     )
     {
         var tableWritePlan = tableState.TableWritePlan;
-        var collectionMergePlan =
-            tableWritePlan.CollectionMergePlan
+        var collectionMergePlan = tableWritePlan.CollectionMergePlan
             ?? throw new InvalidOperationException(
                 $"Collection table '{RelationalWriteFlattener.FormatTable(tableWritePlan)}' does not have a "
                     + "compiled collection merge plan."
@@ -631,8 +628,7 @@ internal static class RelationalWriteDmlStatementPlanner
 
     private static HashSet<long> GetRetainedStableRowIdentities(RelationalWriteMergedTableState tableState)
     {
-        var collectionMergePlan =
-            tableState.TableWritePlan.CollectionMergePlan
+        var collectionMergePlan = tableState.TableWritePlan.CollectionMergePlan
             ?? throw new InvalidOperationException(
                 "Collection table "
                     + $"'{RelationalWriteFlattener.FormatTable(tableState.TableWritePlan)}' does not have a "

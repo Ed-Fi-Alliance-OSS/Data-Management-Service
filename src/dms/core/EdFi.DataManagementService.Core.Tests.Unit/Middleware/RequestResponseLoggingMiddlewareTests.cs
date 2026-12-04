@@ -168,9 +168,8 @@ public class Given_RequestResponseLoggingMiddleware
         requestInfo.FrontendRequest = requestInfo.FrontendRequest with { Path = "/ed-fi/students" };
 
         Func<Task> act = async () =>
-            await _middleware.Execute(
-                requestInfo,
-                () => throw new OperationCanceledException(cancellationSource.Token)
+            await _middleware.Execute(requestInfo, () =>
+                throw new OperationCanceledException(cancellationSource.Token)
             );
 
         await act.Should().ThrowAsync<OperationCanceledException>();
@@ -208,9 +207,8 @@ public class Given_RequestResponseLoggingMiddleware
         var requestLogging = new RequestResponseLoggingMiddleware(_logger);
         var coreExceptionLogging = new CoreExceptionLoggingMiddleware(_logger, null);
 
-        await requestLogging.Execute(
-            requestInfo,
-            () => coreExceptionLogging.Execute(requestInfo, () => throw exception)
+        await requestLogging.Execute(requestInfo, () =>
+            coreExceptionLogging.Execute(requestInfo, () => throw exception)
         );
 
         var record = _logger.Records.Single(log => log.EventId.Name == "HttpRequestFailed");
@@ -235,9 +233,8 @@ public class Given_RequestResponseLoggingMiddleware
         var requestLogging = new RequestResponseLoggingMiddleware(_logger);
         var coreExceptionLogging = new CoreExceptionLoggingMiddleware(_logger, null);
 
-        await coreExceptionLogging.Execute(
-            requestInfo,
-            () => requestLogging.Execute(requestInfo, () => throw exception)
+        await coreExceptionLogging.Execute(requestInfo, () =>
+            requestLogging.Execute(requestInfo, () => throw exception)
         );
 
         var record = _logger.Records.Single(log => log.EventId.Name == "HttpRequestFailed");
@@ -339,9 +336,7 @@ public class Given_RequestResponseLoggingMiddleware
         (json?["RenderedMessage"]?.GetValue<string>()).Should().Contain("DMS request completed");
         // JsonFormatter omits the Exception field when no exception is attached; the
         // docs/LOGGING.md collector contract documents the field as absent, not null.
-        (json?.AsObject().ContainsKey("Exception"))
-            .Should()
-            .BeFalse();
+        (json?.AsObject().ContainsKey("Exception")).Should().BeFalse();
     }
 
     [Test]

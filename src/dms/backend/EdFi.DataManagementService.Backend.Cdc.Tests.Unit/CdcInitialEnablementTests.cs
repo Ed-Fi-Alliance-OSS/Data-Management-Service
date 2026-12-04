@@ -479,17 +479,13 @@ public class Given_CdcInitialEnablement(Ddl.CdcProvider provider)
     public async Task It_resumes_after_each_durable_journal_boundary(int write)
     {
         int writes = 0;
-        var interrupted = new LocalCdcWorkflowJournalStore(
-            _root,
-            TimeProvider.System,
-            boundary =>
+        var interrupted = new LocalCdcWorkflowJournalStore(_root, TimeProvider.System, boundary =>
+        {
+            if (boundary == CdcWorkflowWriteBoundary.AfterAtomicReplacement && ++writes == write)
             {
-                if (boundary == CdcWorkflowWriteBoundary.AfterAtomicReplacement && ++writes == write)
-                {
-                    throw new IOException("Simulated controller crash");
-                }
+                throw new IOException("Simulated controller crash");
             }
-        );
+        });
         var result = await new CdcInitialEnablement(
             interrupted,
             _bindings,

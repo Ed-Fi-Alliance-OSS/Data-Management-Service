@@ -29,8 +29,7 @@ public sealed class ParameterStoreSecretsPlugin : EdFiApiPlugin
 
     public override void ContributeServices(IServiceCollection services, IConfiguration configuration)
     {
-        string root =
-            configuration["Acme:ParameterStore:SecretsRoot"]
+        string root = configuration["Acme:ParameterStore:SecretsRoot"]
             ?? throw new InvalidOperationException(
                 "Set Acme:ParameterStore:SecretsRoot to the path secret references resolve under, such as /edfi/cms/secrets."
             );

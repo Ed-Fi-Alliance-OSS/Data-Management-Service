@@ -811,8 +811,7 @@ internal sealed class Lane : IAsyncDisposable
         );
         RecordingEngine recording = new(engine);
         DmsDataStoreProvisioningService service = ServiceFor(recording, catalog, options, hooks);
-        DmsTrustedArtifactPin resolved =
-            pin
+        DmsTrustedArtifactPin resolved = pin
             ?? (await catalog.ResolveAsync(allowlisted.Template, default))
                 .Should()
                 .BeOfType<DmsArtifactResolution.Resolved>()

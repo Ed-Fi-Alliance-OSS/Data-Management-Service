@@ -54,12 +54,10 @@ internal static class PostgresqlGeneratedDdlModelLookup
                 && table.JsonScope.Canonical.Equals(jsonScope, StringComparison.Ordinal)
             )
             .Single(table =>
-                Array.TrueForAll(
-                    requiredColumns,
-                    requiredColumn =>
-                        table.Columns.Any(column =>
-                            column.ColumnName.Value.Equals(requiredColumn, StringComparison.Ordinal)
-                        )
+                Array.TrueForAll(requiredColumns, requiredColumn =>
+                    table.Columns.Any(column =>
+                        column.ColumnName.Value.Equals(requiredColumn, StringComparison.Ordinal)
+                    )
                 )
             );
     }

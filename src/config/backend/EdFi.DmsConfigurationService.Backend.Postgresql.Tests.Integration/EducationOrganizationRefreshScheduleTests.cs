@@ -310,17 +310,14 @@ public class Given_refresh_schedule_reconciliation
         using var other = NewReplica(multitenant: true);
         // The paused replica has enumerated only the first tenant. Before it decides its schedules, another tenant
         // is created and another replica schedules it.
-        using var paused = NewReplica(
-            multitenant: true,
-            wrap: repository => new PausingScheduleRepository(
-                repository,
-                async () =>
-                {
-                    late = await InsertTenantAsync("race-late");
-                    (await other.ReconcileAsync()).Upserted.Should().Be(2);
-                }
-            )
-        );
+        using var paused = NewReplica(multitenant: true, wrap: repository => new PausingScheduleRepository(
+            repository,
+            async () =>
+            {
+                late = await InsertTenantAsync("race-late");
+                (await other.ReconcileAsync()).Upserted.Should().Be(2);
+            }
+        ));
 
         ReconciliationSummary summary = await paused.ReconcileAsync();
 
@@ -390,9 +387,7 @@ public class Given_refresh_schedule_reconciliation
         long scheduleId = (await SchedulesAsync()).Single().Id;
 
         // The first occurrence is due at once.
-        (await MaterializeAsync())
-            .Should()
-            .BeOfType<JobScheduleMaterializeResult.Materialized>();
+        (await MaterializeAsync()).Should().BeOfType<JobScheduleMaterializeResult.Materialized>();
         (await JobsAsync())
             .Should()
             .Equal(new JobRow(tenant, "EducationOrganization.Refresh", RefreshAll, "Pending", scheduleId));

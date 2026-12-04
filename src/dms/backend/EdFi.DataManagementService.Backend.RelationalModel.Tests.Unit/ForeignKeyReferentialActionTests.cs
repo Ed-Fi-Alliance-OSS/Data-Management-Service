@@ -105,28 +105,26 @@ public class Given_A_Reference_Identity_Foreign_Key
             root["tables"] as JsonArray
             ?? throw new InvalidOperationException("Expected tables to be a JSON array.");
 
-        var table =
-            tables
-                .Select(tableNode => tableNode as JsonObject)
-                .Single(tableNode =>
-                    string.Equals(tableNode?["name"]?.GetValue<string>(), "Student", StringComparison.Ordinal)
-                )
+        var table = tables
+            .Select(tableNode => tableNode as JsonObject)
+            .Single(tableNode =>
+                string.Equals(tableNode?["name"]?.GetValue<string>(), "Student", StringComparison.Ordinal)
+            )
             ?? throw new InvalidOperationException("Expected table 'Student'.");
 
         var constraints =
             table["constraints"] as JsonArray
             ?? throw new InvalidOperationException("Expected constraints to be a JSON array.");
 
-        var foreignKey =
-            constraints
-                .Select(constraint => constraint as JsonObject)
-                .Single(constraint =>
-                    string.Equals(
-                        constraint?["name"]?.GetValue<string>(),
-                        "FK_Student_SchoolIdentity",
-                        StringComparison.Ordinal
-                    )
+        var foreignKey = constraints
+            .Select(constraint => constraint as JsonObject)
+            .Single(constraint =>
+                string.Equals(
+                    constraint?["name"]?.GetValue<string>(),
+                    "FK_Student_SchoolIdentity",
+                    StringComparison.Ordinal
                 )
+            )
             ?? throw new InvalidOperationException("Expected reference identity foreign key constraint.");
 
         foreignKey["on_update"]!.GetValue<string>().Should().Be("Cascade");

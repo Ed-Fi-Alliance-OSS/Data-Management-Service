@@ -94,11 +94,11 @@ internal sealed class CompositeRelationalDeleteCommand(
     private readonly IRelationalDeleteEtagPreconditionChecker _etagPreconditionChecker =
         etagPreconditionChecker ?? throw new ArgumentNullException(nameof(etagPreconditionChecker));
 
-    private readonly IRelationalWriteExceptionClassifier _exceptionClassifier =
-        exceptionClassifier ?? throw new ArgumentNullException(nameof(exceptionClassifier));
+    private readonly IRelationalWriteExceptionClassifier _exceptionClassifier = exceptionClassifier
+        ?? throw new ArgumentNullException(nameof(exceptionClassifier));
 
-    private readonly IRelationalDeleteConstraintResolver _deleteConstraintResolver =
-        deleteConstraintResolver ?? throw new ArgumentNullException(nameof(deleteConstraintResolver));
+    private readonly IRelationalDeleteConstraintResolver _deleteConstraintResolver = deleteConstraintResolver
+        ?? throw new ArgumentNullException(nameof(deleteConstraintResolver));
 
     private readonly IRelationalParameterConfigurator _relationalParameterConfigurator =
         relationalParameterConfigurator ?? DefaultRelationalParameterConfigurator.Instance;

@@ -127,10 +127,8 @@ internal static class ProposedCustomViewAuthorizationCommand
             var binding = ((CustomViewAuthorizationCheckTarget.Proposed)check.CheckTarget).Binding;
             var dbType = binding.KeyScalarKind is ScalarKind.Int32 ? DbType.Int32 : DbType.Int64;
             parameters.Add(
-                new RelationalParameter(
-                    $"@{parameter.ParameterName}",
-                    basisValue,
-                    dbParameter => dbParameter.DbType = dbType
+                new RelationalParameter($"@{parameter.ParameterName}", basisValue, dbParameter =>
+                    dbParameter.DbType = dbType
                 )
             );
         }

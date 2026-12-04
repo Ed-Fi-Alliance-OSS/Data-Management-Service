@@ -26,10 +26,8 @@ internal static class WriteBatchSqlSupport
         builder.Append("INSERT INTO ");
         AppendQualifiedTable(builder, dialect, table);
         builder.Append('\n');
-        AppendParenthesizedLines(
-            builder,
-            orderedColumns.Count,
-            index => builder.Append(QuoteIdentifier(dialect, orderedColumns[index].Value))
+        AppendParenthesizedLines(builder, orderedColumns.Count, index =>
+            builder.Append(QuoteIdentifier(dialect, orderedColumns[index].Value))
         );
         builder.Append("VALUES\n");
 

@@ -127,23 +127,21 @@ internal class CustomResourceValidationMiddleware(ILogger _logger, CustomValidat
                 // Two guards, not one: "await X ?? throw" only covers the awaited result, so a
                 // null Task throws NullReferenceException at the await before the second can name
                 // the validator.
-                Task<IReadOnlyList<CustomValidationFailure>> validation =
-                    validator.ValidateAsync(
-                        document,
-                        validatedResourceInfo,
-                        _operation,
-                        scope,
-                        requestInfo.FrontendRequest.TraceId.Value,
-                        requestInfo.RequestCancellationToken
-                    )
+                Task<IReadOnlyList<CustomValidationFailure>> validation = validator.ValidateAsync(
+                    document,
+                    validatedResourceInfo,
+                    _operation,
+                    scope,
+                    requestInfo.FrontendRequest.TraceId.Value,
+                    requestInfo.RequestCancellationToken
+                )
                     ?? throw new InvalidOperationException(
                         $"{sanitizedValidatorTypeName}.ValidateAsync returned a null Task. A null "
                             + "Task is not a substitute for a completed one and is treated as a "
                             + "hard failure."
                     );
 
-                failures =
-                    await validation
+                failures = await validation
                     ?? throw new InvalidOperationException(
                         $"{sanitizedValidatorTypeName}.ValidateAsync returned null. A null return is "
                             + "not a substitute for an empty list and is treated as a hard failure."
@@ -282,8 +280,7 @@ internal class CustomResourceValidationMiddleware(ILogger _logger, CustomValidat
             );
         }
 
-        IReadOnlyList<ValidatedResource> appliesTo =
-            validator.AppliesTo
+        IReadOnlyList<ValidatedResource> appliesTo = validator.AppliesTo
             ?? throw new InvalidOperationException(
                 $"{LoggingSanitizer.SanitizeInternalValueForLogging(validator.GetType().Name)}.AppliesTo returned "
                     + "null. A null is not a substitute for an empty list and is treated as a hard "

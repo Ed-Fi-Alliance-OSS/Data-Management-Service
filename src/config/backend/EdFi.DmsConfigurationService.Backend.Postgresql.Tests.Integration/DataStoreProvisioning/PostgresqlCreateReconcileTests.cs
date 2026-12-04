@@ -122,20 +122,17 @@ public class PostgresqlCreateReconcileTests
 
             Lane lane = _lane;
             _withPin = await RetryAsync(lane.Engine, () => lane.Service.CreateAsync(lane.Request, default));
-            _otherIdentity = await RetryAsync(
-                lane.Engine,
-                () =>
-                    lane.Service.CreateAsync(
-                        lane.Request with
-                        {
-                            ExpectedSourceIdentity = Guid.NewGuid(),
-                        },
-                        default
-                    )
+            _otherIdentity = await RetryAsync(lane.Engine, () =>
+                lane.Service.CreateAsync(
+                    lane.Request with
+                    {
+                        ExpectedSourceIdentity = Guid.NewGuid(),
+                    },
+                    default
+                )
             );
-            _withoutPin = await RetryAsync(
-                lane.Engine,
-                () => lane.Service.CreateAsync(lane.Request with { PinnedArtifact = null! }, default)
+            _withoutPin = await RetryAsync(lane.Engine, () =>
+                lane.Service.CreateAsync(lane.Request with { PinnedArtifact = null! }, default)
             );
             _after = await EvidenceAsync(_lane.Target);
         }
@@ -227,22 +224,13 @@ public class PostgresqlCreateReconcileTests
             // The same schema and inventory, different artifact bytes, a different package version.
             _switched = await _lane.SwitchAllowlistAsync(Lane.ShapedSql("\n-- republished\n"), "1.0.124");
             Lane lane = _lane;
-            _oldPin = await RetryAsync(
-                _switched.Engine,
-                () => _switched.Service.CreateAsync(lane.Request, default)
+            _oldPin = await RetryAsync(_switched.Engine, () =>
+                _switched.Service.CreateAsync(lane.Request, default)
             );
 
             // The control: the content passes the full validation, so only the pin tells the packages apart.
-            _newPin = await RetryAsync(
-                _switched.Engine,
-                () =>
-                    _switched.Service.CreateAsync(
-                        lane.Request with
-                        {
-                            PinnedArtifact = _switched.Pin,
-                        },
-                        default
-                    )
+            _newPin = await RetryAsync(_switched.Engine, () =>
+                _switched.Service.CreateAsync(lane.Request with { PinnedArtifact = _switched.Pin }, default)
             );
             _after = await EvidenceAsync(_lane.Target);
         }
@@ -326,9 +314,8 @@ public class PostgresqlCreateReconcileTests
             );
             Evidence corruptedBefore = await EvidenceAsync(_corrupted.Target);
             Lane corruptedLane = _corrupted;
-            _corruptedRetry = await RetryAsync(
-                corruptedLane.Engine,
-                () => corruptedLane.Service.CreateAsync(corruptedLane.Request, default)
+            _corruptedRetry = await RetryAsync(corruptedLane.Engine, () =>
+                corruptedLane.Service.CreateAsync(corruptedLane.Request, default)
             );
             _corruptedEvidence = (corruptedBefore, await EvidenceAsync(_corrupted.Target));
             _corruptedHashAfter = await corrupted.ScalarAsync<string>(
@@ -343,9 +330,8 @@ public class PostgresqlCreateReconcileTests
             );
             Evidence grantedBefore = await EvidenceAsync(_granted.Target);
             Lane grantedLane = _granted;
-            _grantedRetry = await RetryAsync(
-                grantedLane.Engine,
-                () => grantedLane.Service.CreateAsync(grantedLane.Request, default)
+            _grantedRetry = await RetryAsync(grantedLane.Engine, () =>
+                grantedLane.Service.CreateAsync(grantedLane.Request, default)
             );
             _grantedEvidence = (grantedBefore, await EvidenceAsync(_granted.Target));
             _grantHeldAfter = await granted.ScalarAsync<bool>(
@@ -455,9 +441,8 @@ public class PostgresqlCreateReconcileTests
             }
 
             (bool, uint, bool) before = await lane.TargetCatalogAsync();
-            (DmsDataStoreCreateResult result, string[] members) = await RetryAsync(
-                lane.Engine,
-                () => lane.Service.CreateAsync(lane.Request, default)
+            (DmsDataStoreCreateResult result, string[] members) = await RetryAsync(lane.Engine, () =>
+                lane.Service.CreateAsync(lane.Request, default)
             );
             return new Run(result, members, before, await lane.TargetCatalogAsync());
         }
@@ -613,9 +598,8 @@ public class PostgresqlCreateReconcileTests
             _role = await CreateLoginRoleAsync("reconcile");
             Lane.Deployment restricted = _lane.WithEngine(EngineAs(_role));
             DmsDataStoreCreateRequest request = _lane.Request;
-            _identityDenied = await RetryAsync(
-                restricted.Engine,
-                () => restricted.Service.CreateAsync(request, default)
+            _identityDenied = await RetryAsync(restricted.Engine, () =>
+                restricted.Service.CreateAsync(request, default)
             );
 
             // The matching identity becomes readable, dms.EffectiveSchema stays refused: the facts read is.
@@ -623,9 +607,8 @@ public class PostgresqlCreateReconcileTests
             await new TestDatabase(_lane.Target.Value).ExecuteAsync(
                 $"GRANT USAGE ON SCHEMA \"dms\" TO {grantee}; GRANT SELECT ON \"dms\".\"DataStoreIdentity\" TO {grantee};"
             );
-            _factsDenied = await RetryAsync(
-                restricted.Engine,
-                () => restricted.Service.CreateAsync(request, default)
+            _factsDenied = await RetryAsync(restricted.Engine, () =>
+                restricted.Service.CreateAsync(request, default)
             );
 
             // CONNECT revoked from PUBLIC: the session open is refused with 42501.
@@ -633,9 +616,8 @@ public class PostgresqlCreateReconcileTests
             await ExecuteOnServerAsync($"REVOKE CONNECT ON DATABASE {quoted} FROM PUBLIC;");
             try
             {
-                _connectDenied = await RetryAsync(
-                    restricted.Engine,
-                    () => restricted.Service.CreateAsync(request, default)
+                _connectDenied = await RetryAsync(restricted.Engine, () =>
+                    restricted.Service.CreateAsync(request, default)
                 );
             }
             finally
@@ -806,9 +788,8 @@ public class PostgresqlCreateReconcileTests
             _lane = await Lane.BuildAsync(Lane.ShapedSql(), new LaneHooks());
             Lane.Deployment underA = _lane.WithEngine(EngineAs(_adminA));
             _created = await underA.Service.CreateAsync(_lane.Request, default);
-            _underA = await RetryAsync(
-                underA.Engine,
-                () => underA.Service.CreateAsync(_lane.Request, default)
+            _underA = await RetryAsync(underA.Engine, () =>
+                underA.Service.CreateAsync(_lane.Request, default)
             );
             _before = await EvidenceAsync(_lane.Target);
             _ownershipBefore = await OwnershipAsync();
@@ -824,9 +805,8 @@ public class PostgresqlCreateReconcileTests
                 )
             );
             Lane.Deployment underB = _lane.WithEngine(EngineAs(_adminB));
-            _underB = await RetryAsync(
-                underB.Engine,
-                () => underB.Service.CreateAsync(_lane.Request, default)
+            _underB = await RetryAsync(underB.Engine, () =>
+                underB.Service.CreateAsync(_lane.Request, default)
             );
             _after = await EvidenceAsync(_lane.Target);
             _ownershipAfter = await OwnershipAsync();
@@ -837,16 +817,14 @@ public class PostgresqlCreateReconcileTests
             await target.ExecuteAsync(
                 $"ALTER TABLE \"dms\".\"DocumentCache\" OWNER TO {PostgresqlIdentifiers.Quote(_ordinaryRole)};"
             );
-            _ordinaryOwner = await RetryAsync(
-                underB.Engine,
-                () => underB.Service.CreateAsync(_lane.Request, default)
+            _ordinaryOwner = await RetryAsync(underB.Engine, () =>
+                underB.Service.CreateAsync(_lane.Request, default)
             );
 
             // Control 2: A, still owning the database, is no longer a superuser.
             await ExecuteOnServerAsync($"ALTER ROLE {PostgresqlIdentifiers.Quote(_adminA)} NOSUPERUSER;");
-            _noLongerSuperuser = await RetryAsync(
-                underB.Engine,
-                () => underB.Service.CreateAsync(_lane.Request, default)
+            _noLongerSuperuser = await RetryAsync(underB.Engine, () =>
+                underB.Service.CreateAsync(_lane.Request, default)
             );
         }
 

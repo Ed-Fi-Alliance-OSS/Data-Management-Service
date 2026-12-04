@@ -32,11 +32,8 @@ public class Given_Postgresql_KeysetSpikeResourceRun : PostgresqlApiIntegrationT
         await TestContext.Out.WriteLineAsync(
             "Run directory: "
                 + await KeysetSpikeRunner.RunResourceAsync(
-                    new(
-                        Harness,
-                        PerfProvider.Postgresql,
-                        _leased,
-                        () => OpenAssertionConnectionAsync(_leased)
+                    new(Harness, PerfProvider.Postgresql, _leased, () =>
+                        OpenAssertionConnectionAsync(_leased)
                     )
                 )
         );
@@ -62,11 +59,8 @@ public class Given_Postgresql_KeysetSpikeDescriptorRun : PostgresqlApiIntegratio
         await TestContext.Out.WriteLineAsync(
             "Run directory: "
                 + await KeysetSpikeRunner.RunDescriptorAsync(
-                    new(
-                        Harness,
-                        PerfProvider.Postgresql,
-                        _leased,
-                        () => OpenAssertionConnectionAsync(_leased)
+                    new(Harness, PerfProvider.Postgresql, _leased, () =>
+                        OpenAssertionConnectionAsync(_leased)
                     )
                 )
         );
@@ -103,11 +97,8 @@ public class Given_Postgresql_KeysetSpikeReadAccelerationRun : PostgresqlApiInte
         await TestContext.Out.WriteLineAsync(
             "Run directory: "
                 + await KeysetSpikeRunner.RunReadAccelerationAsync(
-                    new(
-                        Harness,
-                        PerfProvider.Postgresql,
-                        _leased,
-                        () => OpenAssertionConnectionAsync(_leased)
+                    new(Harness, PerfProvider.Postgresql, _leased, () =>
+                        OpenAssertionConnectionAsync(_leased)
                     )
                 )
         );

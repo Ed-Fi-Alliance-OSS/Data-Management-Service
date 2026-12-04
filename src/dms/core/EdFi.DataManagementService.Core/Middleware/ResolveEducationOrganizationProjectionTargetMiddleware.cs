@@ -147,8 +147,7 @@ internal class ResolveEducationOrganizationProjectionTargetMiddleware(
 
         // Unreachable in a deployment that starts: a relational backend registers its compiler. Thrown
         // rather than answered, so a composition defect is never reported as a client-visible state.
-        SqlDialect registeredDialect =
-            _registeredDialect
+        SqlDialect registeredDialect = _registeredDialect
             ?? throw new InvalidOperationException(
                 "No runtime mapping set compiler is registered, so the deployment's dialect is unknown."
             );

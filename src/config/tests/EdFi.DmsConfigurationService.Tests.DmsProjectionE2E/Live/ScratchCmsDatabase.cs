@@ -76,9 +76,8 @@ public sealed class ScratchCmsDatabase
             );
         }
 
-        fixture.Cleanup.Add(
-            $"scratch Configuration Service database {name}",
-            () => DropAsync(mssql, server, name)
+        fixture.Cleanup.Add($"scratch Configuration Service database {name}", () =>
+            DropAsync(mssql, server, name)
         );
 
         ScratchCmsDatabase database = new(mssql, name, WithDatabase(server, name, mssql));

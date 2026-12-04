@@ -111,8 +111,8 @@ internal sealed record RelationalWriteConstraintResolutionRequest
     )
     {
         WritePlan = writePlan ?? throw new ArgumentNullException(nameof(writePlan));
-        ReferenceResolutionRequest =
-            referenceResolutionRequest ?? throw new ArgumentNullException(nameof(referenceResolutionRequest));
+        ReferenceResolutionRequest = referenceResolutionRequest
+            ?? throw new ArgumentNullException(nameof(referenceResolutionRequest));
         Violation = violation ?? throw new ArgumentNullException(nameof(violation));
 
         if (ReferenceResolutionRequest.RequestResource != WritePlan.Model.Resource)

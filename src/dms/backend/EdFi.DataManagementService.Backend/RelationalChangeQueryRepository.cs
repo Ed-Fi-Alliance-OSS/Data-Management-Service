@@ -21,11 +21,11 @@ public sealed class RelationalChangeQueryRepository(
     IRelationalParameterConfigurator parameterConfigurator
 ) : IChangeQueryRepository
 {
-    private readonly IRelationalCommandExecutor _commandExecutor =
-        commandExecutor ?? throw new ArgumentNullException(nameof(commandExecutor));
+    private readonly IRelationalCommandExecutor _commandExecutor = commandExecutor
+        ?? throw new ArgumentNullException(nameof(commandExecutor));
 
-    private readonly IRelationalParameterConfigurator _parameterConfigurator =
-        parameterConfigurator ?? throw new ArgumentNullException(nameof(parameterConfigurator));
+    private readonly IRelationalParameterConfigurator _parameterConfigurator = parameterConfigurator
+        ?? throw new ArgumentNullException(nameof(parameterConfigurator));
 
     public Task<long> GetNewestChangeVersion(CancellationToken cancellationToken = default) =>
         _commandExecutor.ExecuteReaderAsync(
@@ -215,8 +215,7 @@ public sealed class RelationalChangeQueryRepository(
         TrackedChangeQueryPlan queryPlan
     )
     {
-        RelationalCommand command =
-            queryPlan.Command
+        RelationalCommand command = queryPlan.Command
             ?? throw new InvalidOperationException(
                 "A non-empty tracked-change query plan must include a relational command."
             );

@@ -841,8 +841,7 @@ public class Given_RelationalWriteDatabaseFailureResultMapper
         var identityColumn = resourceModel.Root.Columns.Single(column =>
             column.SourceJsonPath?.Canonical == "$.schoolId"
         );
-        var identityJsonPath =
-            identityColumn.SourceJsonPath
+        var identityJsonPath = identityColumn.SourceJsonPath
             ?? throw new InvalidOperationException("Expected the School identity source path.");
 
         return new MappingSet(

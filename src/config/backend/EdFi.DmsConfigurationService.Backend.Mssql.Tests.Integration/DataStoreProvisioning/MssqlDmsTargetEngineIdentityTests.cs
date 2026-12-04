@@ -325,13 +325,11 @@ public class MssqlDmsTargetEngineIdentityTests
             await WaitForNoSessionsOnAsync(_database.Name);
 
             MssqlDmsTargetEngine engine = Engine();
-            _identityRead = await ReadOnKilledSessionAsync(
-                engine,
-                session => engine.ReadIdentityAsync(session, default)
+            _identityRead = await ReadOnKilledSessionAsync(engine, session =>
+                engine.ReadIdentityAsync(session, default)
             );
-            _factsRead = await ReadOnKilledSessionAsync(
-                engine,
-                session => engine.ReadTargetFactsAsync(session, default)
+            _factsRead = await ReadOnKilledSessionAsync(engine, session =>
+                engine.ReadTargetFactsAsync(session, default)
             );
 
             DmsTargetDatabaseName target = MssqlDeletionTests.TargetNameOf(_database.Name);

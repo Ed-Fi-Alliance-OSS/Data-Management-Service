@@ -522,8 +522,8 @@ public class Given_ChangeQueryResponseFieldMapper
             DescriptorEdgeSources: []
         )
         {
-            KeyUnificationEqualityConstraints =
-                keyUnificationDiagnostics ?? KeyUnificationEqualityConstraintDiagnostics.Empty,
+            KeyUnificationEqualityConstraints = keyUnificationDiagnostics
+                ?? KeyUnificationEqualityConstraintDiagnostics.Empty,
         };
 
         return new ConcreteResourceModel(

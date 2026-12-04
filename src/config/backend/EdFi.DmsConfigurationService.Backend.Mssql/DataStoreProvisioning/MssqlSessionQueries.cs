@@ -235,9 +235,9 @@ internal static class MssqlSessionQueries
             );
             MssqlGuardedKillRow row = killRow.Value;
             return VerdictOf(
-                    row,
-                    Hooked(observationHook, 0, ObservationOf(row.VisibleAfter, row.MatchedAfter))
-                )
+                row,
+                Hooked(observationHook, 0, ObservationOf(row.VisibleAfter, row.MatchedAfter))
+            )
                 ?? await VerifyAsync(
                     new MssqlAddressedSession(connection, sessionId, loginTime),
                     adminConnection.CommandTimeout,

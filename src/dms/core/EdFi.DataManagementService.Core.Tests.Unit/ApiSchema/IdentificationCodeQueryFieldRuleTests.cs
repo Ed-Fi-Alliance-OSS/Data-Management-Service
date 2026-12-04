@@ -239,12 +239,11 @@ public class IdentificationCodeQueryFieldRuleTests
               "identificationCode": { "type": "string" }, "{0}": { "type": "string" } } } }
             """;
 
-        private static string Schema(string first, string second) =>
-            $$"""
-                { "queryFieldMapping": {}, "jsonSchemaForInsert": { "type": "object", "properties": {
-                  "{{first}}": {{Codes.Replace("{0}", first + "Only")}},
-                  "{{second}}": {{Codes.Replace("{0}", second + "Only")}} } } }
-                """;
+        private static string Schema(string first, string second) => $$"""
+            { "queryFieldMapping": {}, "jsonSchemaForInsert": { "type": "object", "properties": {
+              "{{first}}": {{Codes.Replace("{0}", first + "Only")}},
+              "{{second}}": {{Codes.Replace("{0}", second + "Only")}} } } }
+            """;
 
         [Test]
         public void It_uses_the_first_in_property_order()

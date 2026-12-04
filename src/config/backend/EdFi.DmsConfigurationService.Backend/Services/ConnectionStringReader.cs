@@ -333,18 +333,11 @@ public sealed class ConnectionStringReader(
 
         try
         {
-            value = await WithinReadDeadlineAsync(
-                cache.GetOrFetchAsync(
-                    tenant,
-                    name,
-                    () =>
-                    {
-                        startedCall = true;
-                        return FetchAsync(secretResolver, new SecretReference(name, tenant));
-                    }
-                ),
-                remaining
-            );
+            value = await WithinReadDeadlineAsync(cache.GetOrFetchAsync(tenant, name, () =>
+                {
+                    startedCall = true;
+                    return FetchAsync(secretResolver, new SecretReference(name, tenant));
+                }), remaining);
             outcome = "could not be resolved: the resolver returned no value";
         }
         catch (ReadAllowanceSpentException)
@@ -489,9 +482,8 @@ public sealed class ConnectionStringReader(
     internal Task AbandonedCallObserved => AbandonedCallSignal().Task;
 
     private TaskCompletionSource AbandonedCallSignal() =>
-        LazyInitializer.EnsureInitialized(
-            ref _abandonedCallObserved,
-            () => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
+        LazyInitializer.EnsureInitialized(ref _abandonedCallObserved, () =>
+            new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
         );
 
     /// <summary>

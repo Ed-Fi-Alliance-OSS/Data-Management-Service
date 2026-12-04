@@ -103,14 +103,11 @@ public class MssqlDeleteTests
         }
 
         public Task StepAsync(string step, Func<CancellationToken, Task> work) =>
-            StepAsync(
-                step,
-                async token =>
-                {
-                    await work(token);
-                    return true;
-                }
-            );
+            StepAsync(step, async token =>
+            {
+                await work(token);
+                return true;
+            });
 
         public void Dispose() => _expiry.Dispose();
 
@@ -1020,9 +1017,8 @@ public class MssqlDeleteTests
                 DmsOperationId operation = await pause.ReachedAsync(a.Run);
                 int callsAtPause = lane.Engine.Calls.Count;
                 IDmsTargetLockHolder holder = lane.Engine.Holders.Should().ContainSingle().Subject;
-                await sequence.StepAsync(
-                    "killing the paused worker's holder session",
-                    _ => KillHolderAsync(operation, sequence)
+                await sequence.StepAsync("killing the paused worker's holder session", _ =>
+                    KillHolderAsync(operation, sequence)
                 );
                 if (resumeAfterLoss)
                 {
@@ -1033,17 +1029,15 @@ public class MssqlDeleteTests
                 }
 
                 Lane.Deployment b = lane.WithEngine(Engine());
-                await sequence.StepAsync(
-                    "the second worker was replacing the target",
-                    token => replace(lane, b, token)
+                await sequence.StepAsync("the second worker was replacing the target", token =>
+                    replace(lane, b, token)
                 );
                 await sequence.StepAsync(
                     "writing the sentinel and waiting for sessions on the target to end",
                     _ => WriteSentinelAndDrainAsync(lane.Target, sequence)
                 );
-                int replaced = await sequence.StepAsync(
-                    "reading the replacement's catalog entry",
-                    async _ => (await lane.TargetCatalogAsync()).DatabaseId
+                int replaced = await sequence.StepAsync("reading the replacement's catalog entry", async _ =>
+                    (await lane.TargetCatalogAsync()).DatabaseId
                 );
 
                 sequence.EnsureWithin("resuming the paused worker");

@@ -433,18 +433,15 @@ public class Given_A_JsonSchema_With_A_Descriptor_Scalar_Array
             new QualifiedResourceName("Ed-Fi", "GradeLevelDescriptor")
         );
 
-        _exception = ValidateJsonSchemaStepTestHelper.Execute(
-            schema,
-            context =>
+        _exception = ValidateJsonSchemaStepTestHelper.Execute(schema, context =>
+        {
+            context.DescriptorPathsByJsonPath = new Dictionary<string, DescriptorPathInfo>(
+                StringComparer.Ordinal
+            )
             {
-                context.DescriptorPathsByJsonPath = new Dictionary<string, DescriptorPathInfo>(
-                    StringComparer.Ordinal
-                )
-                {
-                    [descriptorPath.Canonical] = descriptorInfo,
-                };
-            }
-        );
+                [descriptorPath.Canonical] = descriptorInfo,
+            };
+        });
     }
 
     /// <summary>

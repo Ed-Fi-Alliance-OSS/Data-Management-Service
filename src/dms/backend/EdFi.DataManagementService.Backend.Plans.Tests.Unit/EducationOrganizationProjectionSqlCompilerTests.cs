@@ -390,26 +390,24 @@ public class Given_EducationOrganizationProjectionSqlCompiler_With_Extension_Edu
         // project name, not the resource name, makes a type core.
         _plan = EducationOrganizationProjectionDs52MappingSets.RequireCompiled(
             compiler.Compile(
-                ProjectionMappingSetMutations.WithEducationOrganizationUnionView(
-                    mappingSet,
-                    view =>
-                        view with
-                        {
-                            UnionArmsInOrder =
-                            [
-                                .. view.UnionArmsInOrder,
-                                ProjectionMappingSetMutations.CloneArmAs(
-                                    view,
-                                    EducationOrganizationProjectionDs52MappingSets.Core("School"),
-                                    _extensionSchool
-                                ),
-                                ProjectionMappingSetMutations.CloneArmAs(
-                                    view,
-                                    EducationOrganizationProjectionDs52MappingSets.Core("School"),
-                                    _extensionCustom
-                                ),
-                            ],
-                        }
+                ProjectionMappingSetMutations.WithEducationOrganizationUnionView(mappingSet, view =>
+                    view with
+                    {
+                        UnionArmsInOrder =
+                        [
+                            .. view.UnionArmsInOrder,
+                            ProjectionMappingSetMutations.CloneArmAs(
+                                view,
+                                EducationOrganizationProjectionDs52MappingSets.Core("School"),
+                                _extensionSchool
+                            ),
+                            ProjectionMappingSetMutations.CloneArmAs(
+                                view,
+                                EducationOrganizationProjectionDs52MappingSets.Core("School"),
+                                _extensionCustom
+                            ),
+                        ],
+                    }
                 )
             )
         );
@@ -487,22 +485,20 @@ public class Given_EducationOrganizationProjectionSqlCompiler_With_An_Incompatib
     [Test]
     public void It_reports_a_union_view_without_a_single_identity_output()
     {
-        var mappingSet = ProjectionMappingSetMutations.WithEducationOrganizationUnionView(
-            _mappingSet,
-            view =>
-                view with
-                {
-                    OutputColumnsInSelectOrder =
-                    [
-                        .. view.OutputColumnsInSelectOrder,
-                        view.OutputColumnsInSelectOrder.Single(static column =>
-                            column.ColumnName.Value == "EducationOrganizationId"
-                        ) with
-                        {
-                            ColumnName = new DbColumnName("OtherId"),
-                        },
-                    ],
-                }
+        var mappingSet = ProjectionMappingSetMutations.WithEducationOrganizationUnionView(_mappingSet, view =>
+            view with
+            {
+                OutputColumnsInSelectOrder =
+                [
+                    .. view.OutputColumnsInSelectOrder,
+                    view.OutputColumnsInSelectOrder.Single(static column =>
+                        column.ColumnName.Value == "EducationOrganizationId"
+                    ) with
+                    {
+                        ColumnName = new DbColumnName("OtherId"),
+                    },
+                ],
+            }
         );
 
         AssertIncompatible(mappingSet, Reason.IdentityOutputUnresolved, resourceName: null);
@@ -511,23 +507,21 @@ public class Given_EducationOrganizationProjectionSqlCompiler_With_An_Incompatib
     [Test]
     public void It_reports_a_union_view_without_a_discriminator_output()
     {
-        var mappingSet = ProjectionMappingSetMutations.WithEducationOrganizationUnionView(
-            _mappingSet,
-            view =>
-                view with
-                {
-                    OutputColumnsInSelectOrder =
-                    [
-                        .. view.OutputColumnsInSelectOrder.Select(static column =>
-                            column.ColumnName.Value == "Discriminator"
-                                ? column with
-                                {
-                                    ColumnName = new DbColumnName("DocumentId"),
-                                }
-                                : column
-                        ),
-                    ],
-                }
+        var mappingSet = ProjectionMappingSetMutations.WithEducationOrganizationUnionView(_mappingSet, view =>
+            view with
+            {
+                OutputColumnsInSelectOrder =
+                [
+                    .. view.OutputColumnsInSelectOrder.Select(static column =>
+                        column.ColumnName.Value == "Discriminator"
+                            ? column with
+                            {
+                                ColumnName = new DbColumnName("DocumentId"),
+                            }
+                            : column
+                    ),
+                ],
+            }
         );
 
         AssertIncompatible(mappingSet, Reason.DiscriminatorOutputUnresolved, resourceName: null);
@@ -536,18 +530,16 @@ public class Given_EducationOrganizationProjectionSqlCompiler_With_An_Incompatib
     [Test]
     public void It_reports_a_missing_core_arm_by_resource_name()
     {
-        var mappingSet = ProjectionMappingSetMutations.WithEducationOrganizationUnionView(
-            _mappingSet,
-            view =>
-                view with
-                {
-                    UnionArmsInOrder =
-                    [
-                        .. view.UnionArmsInOrder.Where(static arm =>
-                            arm.ConcreteMemberResourceKey.Resource != _school
-                        ),
-                    ],
-                }
+        var mappingSet = ProjectionMappingSetMutations.WithEducationOrganizationUnionView(_mappingSet, view =>
+            view with
+            {
+                UnionArmsInOrder =
+                [
+                    .. view.UnionArmsInOrder.Where(static arm =>
+                        arm.ConcreteMemberResourceKey.Resource != _school
+                    ),
+                ],
+            }
         );
 
         AssertIncompatible(mappingSet, Reason.ArmMissing, "School");
@@ -556,19 +548,17 @@ public class Given_EducationOrganizationProjectionSqlCompiler_With_An_Incompatib
     [Test]
     public void It_reports_an_ambiguous_core_arm()
     {
-        var mappingSet = ProjectionMappingSetMutations.WithEducationOrganizationUnionView(
-            _mappingSet,
-            view =>
-                view with
-                {
-                    UnionArmsInOrder =
-                    [
-                        .. view.UnionArmsInOrder,
-                        view.UnionArmsInOrder.Single(static arm =>
-                            arm.ConcreteMemberResourceKey.Resource == _localEducationAgency
-                        ),
-                    ],
-                }
+        var mappingSet = ProjectionMappingSetMutations.WithEducationOrganizationUnionView(_mappingSet, view =>
+            view with
+            {
+                UnionArmsInOrder =
+                [
+                    .. view.UnionArmsInOrder,
+                    view.UnionArmsInOrder.Single(static arm =>
+                        arm.ConcreteMemberResourceKey.Resource == _localEducationAgency
+                    ),
+                ],
+            }
         );
 
         AssertIncompatible(mappingSet, Reason.ArmAmbiguous, "LocalEducationAgency");
@@ -634,10 +624,8 @@ public class Given_EducationOrganizationProjectionSqlCompiler_With_An_Incompatib
     [Test]
     public void It_reports_a_missing_name_column()
     {
-        var mappingSet = ProjectionMappingSetMutations.WithRootColumns(
-            _mappingSet,
-            _school,
-            static columns => columns.Where(static column => column.ColumnName.Value != "NameOfInstitution")
+        var mappingSet = ProjectionMappingSetMutations.WithRootColumns(_mappingSet, _school, static columns =>
+            columns.Where(static column => column.ColumnName.Value != "NameOfInstitution")
         );
 
         AssertIncompatible(mappingSet, Reason.ColumnMissing, "School");
@@ -659,15 +647,12 @@ public class Given_EducationOrganizationProjectionSqlCompiler_With_An_Incompatib
     [Test]
     public void It_reports_two_columns_claiming_the_name_path()
     {
-        var mappingSet = ProjectionMappingSetMutations.WithRootColumns(
-            _mappingSet,
-            _school,
-            static columns =>
-                columns.Concat(
-                    columns
-                        .Where(static column => column.ColumnName.Value == "NameOfInstitution")
-                        .Select(static column => column with { ColumnName = new DbColumnName("OtherName") })
-                )
+        var mappingSet = ProjectionMappingSetMutations.WithRootColumns(_mappingSet, _school, static columns =>
+            columns.Concat(
+                columns
+                    .Where(static column => column.ColumnName.Value == "NameOfInstitution")
+                    .Select(static column => column with { ColumnName = new DbColumnName("OtherName") })
+            )
         );
 
         AssertIncompatible(mappingSet, Reason.ColumnAmbiguous, "School");
@@ -676,18 +661,10 @@ public class Given_EducationOrganizationProjectionSqlCompiler_With_An_Incompatib
     [Test]
     public void It_reports_a_nullable_name_column()
     {
-        var mappingSet = ProjectionMappingSetMutations.WithRootColumns(
-            _mappingSet,
-            _school,
-            static columns =>
-                columns.Select(static column =>
-                    column.ColumnName.Value == "NameOfInstitution"
-                        ? column with
-                        {
-                            IsNullable = true,
-                        }
-                        : column
-                )
+        var mappingSet = ProjectionMappingSetMutations.WithRootColumns(_mappingSet, _school, static columns =>
+            columns.Select(static column =>
+                column.ColumnName.Value == "NameOfInstitution" ? column with { IsNullable = true } : column
+            )
         );
 
         AssertIncompatible(mappingSet, Reason.ColumnTypeIncompatible, "School");
@@ -968,37 +945,33 @@ internal static class ProjectionMappingSetMutations
         AbstractUnionViewProjectionExpression replacement
     )
     {
-        return WithEducationOrganizationUnionView(
-            mappingSet,
-            view =>
-            {
-                var outputIndex = view
-                    .OutputColumnsInSelectOrder.Select((column, index) => (column, index))
-                    .Single(entry => entry.column.ColumnName.Value == outputColumnName)
-                    .index;
+        return WithEducationOrganizationUnionView(mappingSet, view =>
+        {
+            var outputIndex = view
+                .OutputColumnsInSelectOrder.Select((column, index) => (column, index))
+                .Single(entry => entry.column.ColumnName.Value == outputColumnName)
+                .index;
 
-                return view with
-                {
-                    UnionArmsInOrder =
-                    [
-                        .. view.UnionArmsInOrder.Select(arm =>
-                            arm.ConcreteMemberResourceKey.Resource == resource
-                                ? arm with
-                                {
-                                    ProjectionExpressionsInSelectOrder =
-                                    [
-                                        .. arm.ProjectionExpressionsInSelectOrder.Select(
-                                            (expression, index) =>
-                                                index == outputIndex ? replacement : expression
-                                        ),
-                                    ],
-                                }
-                                : arm
-                        ),
-                    ],
-                };
-            }
-        );
+            return view with
+            {
+                UnionArmsInOrder =
+                [
+                    .. view.UnionArmsInOrder.Select(arm =>
+                        arm.ConcreteMemberResourceKey.Resource == resource
+                            ? arm with
+                            {
+                                ProjectionExpressionsInSelectOrder =
+                                [
+                                    .. arm.ProjectionExpressionsInSelectOrder.Select(
+                                        (expression, index) => index == outputIndex ? replacement : expression
+                                    ),
+                                ],
+                            }
+                            : arm
+                    ),
+                ],
+            };
+        });
     }
 
     public static MappingSet WithConcreteResource(
@@ -1027,20 +1000,17 @@ internal static class ProjectionMappingSetMutations
         Func<IReadOnlyList<DbColumnModel>, IEnumerable<DbColumnModel>> mutate
     )
     {
-        return WithConcreteResource(
-            mappingSet,
-            resource,
-            concrete =>
-                concrete with
+        return WithConcreteResource(mappingSet, resource, concrete =>
+            concrete with
+            {
+                RelationalModel = concrete.RelationalModel with
                 {
-                    RelationalModel = concrete.RelationalModel with
+                    Root = concrete.RelationalModel.Root with
                     {
-                        Root = concrete.RelationalModel.Root with
-                        {
-                            Columns = [.. mutate(concrete.RelationalModel.Root.Columns)],
-                        },
+                        Columns = [.. mutate(concrete.RelationalModel.Root.Columns)],
                     },
-                }
+                },
+            }
         );
     }
 
@@ -1050,20 +1020,17 @@ internal static class ProjectionMappingSetMutations
         Func<IReadOnlyList<DocumentReferenceBinding>, IEnumerable<DocumentReferenceBinding>> mutate
     )
     {
-        return WithConcreteResource(
-            mappingSet,
-            resource,
-            concrete =>
-                concrete with
+        return WithConcreteResource(mappingSet, resource, concrete =>
+            concrete with
+            {
+                RelationalModel = concrete.RelationalModel with
                 {
-                    RelationalModel = concrete.RelationalModel with
-                    {
-                        DocumentReferenceBindings =
-                        [
-                            .. mutate(concrete.RelationalModel.DocumentReferenceBindings),
-                        ],
-                    },
-                }
+                    DocumentReferenceBindings =
+                    [
+                        .. mutate(concrete.RelationalModel.DocumentReferenceBindings),
+                    ],
+                },
+            }
         );
     }
 }

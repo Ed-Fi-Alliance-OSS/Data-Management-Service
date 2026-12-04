@@ -363,9 +363,8 @@ internal sealed partial class CdcConnectorTemplatePinnedImageFixture
     private static string[][] InspectionRows(string output, string firstHeader)
     {
         string[] lines = output.Split('\n').Select(line => line.Trim()).ToArray();
-        int header = Array.FindIndex(
-            lines,
-            line => line == firstHeader || line.StartsWith(firstHeader + "|", StringComparison.Ordinal)
+        int header = Array.FindIndex(lines, line =>
+            line == firstHeader || line.StartsWith(firstHeader + "|", StringComparison.Ordinal)
         );
         header.Should().BeGreaterThanOrEqualTo(0, "every documented result set must be returned");
         return lines

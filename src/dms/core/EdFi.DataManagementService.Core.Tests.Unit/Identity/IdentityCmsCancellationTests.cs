@@ -145,9 +145,8 @@ public class IdentityCmsCancellationTests
             var identityService = A.Fake<IIdentityService>();
             A.CallTo(() => identityService.Capabilities).Returns(IdentityCapabilities.None);
 
-            var handler = new GatedCmsHandler(
-                gateUrlSubstring,
-                request => BuildCannedResponse(request, ClientId, TenantName, ClaimSetName)
+            var handler = new GatedCmsHandler(gateUrlSubstring, request =>
+                BuildCannedResponse(request, ClientId, TenantName, ClaimSetName)
             );
 
             var responseHandler = new ConfigurationServiceResponseHandler(

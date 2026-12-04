@@ -45,8 +45,7 @@ public sealed partial class CdcKafkaAdminAdapter
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         timeout.CancelAfter(request.Timing.CallTimeout);
         var token = timeout.Token;
-        var call =
-            scope.KafkaCall
+        var call = scope.KafkaCall
             ?? new CdcKafkaRetirementCall(
                 CdcRetirementStepKind.ConnectSourceOffsets,
                 CdcKafkaOperation.RetirementOffsetInspection

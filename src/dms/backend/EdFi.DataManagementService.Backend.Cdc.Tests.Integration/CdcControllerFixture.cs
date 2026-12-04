@@ -50,30 +50,25 @@ internal sealed class CdcControllerFixture : IAsyncDisposable
             .AddDmsCdcControlPlane()
             .Configure<CdcBindingStateStoreOptions>(options => options.RootPath = StateRoot)
             .BuildServiceProvider();
-        Bindings = Hooks.Decorate(
-            _bindingServices.GetRequiredService<ICdcBindingLifecycleService>(),
-            name =>
-                name == nameof(ICdcBindingLifecycleService.CreateBindingIfAbsentAsync)
-                    ? CdcControllerBoundary.Binding
-                    : CdcControllerBoundary.Observation
+        Bindings = Hooks.Decorate(_bindingServices.GetRequiredService<ICdcBindingLifecycleService>(), name =>
+            name == nameof(ICdcBindingLifecycleService.CreateBindingIfAbsentAsync)
+                ? CdcControllerBoundary.Binding
+                : CdcControllerBoundary.Observation
         );
-        Connect = Hooks.Decorate<ICdcConnectTransport>(
-            new CdcConnectRestAdapter(_connectClient),
-            name =>
+        Connect = Hooks.Decorate<ICdcConnectTransport>(new CdcConnectRestAdapter(_connectClient), name =>
+        {
+            ConnectCalls.Enqueue(name);
+            BeforeConnectCall(name);
+            return name switch
             {
-                ConnectCalls.Enqueue(name);
-                BeforeConnectCall(name);
-                return name switch
-                {
-                    nameof(ICdcConnectTransport.CreateAsync) => CdcControllerBoundary.Registration,
-                    nameof(ICdcConnectTransport.UpdateConfigurationForRecordSizeIncreaseAsync) =>
-                        CdcControllerBoundary.Rollout,
-                    nameof(ICdcConnectTransport.DeleteAsync)
-                    or nameof(ICdcConnectTransport.DeleteOffsetsAsync) => CdcControllerBoundary.Cleanup,
-                    _ => CdcControllerBoundary.Observation,
-                };
-            }
-        );
+                nameof(ICdcConnectTransport.CreateAsync) => CdcControllerBoundary.Registration,
+                nameof(ICdcConnectTransport.UpdateConfigurationForRecordSizeIncreaseAsync) =>
+                    CdcControllerBoundary.Rollout,
+                nameof(ICdcConnectTransport.DeleteAsync) or nameof(ICdcConnectTransport.DeleteOffsetsAsync) =>
+                    CdcControllerBoundary.Cleanup,
+                _ => CdcControllerBoundary.Observation,
+            };
+        });
         Worker = Hooks.Decorate<ICdcWorkerInspectionTransport>(
             new CdcWorkerDeployment(resources.ControllerProject, "kafka-cdc-worker"),
             _ =>
@@ -115,33 +110,29 @@ internal sealed class CdcControllerFixture : IAsyncDisposable
     {
         var settings = CdcConnectorTemplateSmokeSettings.FromEnvironment(provider);
         ValidatePrerequisites(settings, provider);
-        return await StartAsync(
-            provider,
-            settings,
-            async initialize =>
-            {
-                var resources = await CdcConnectorTemplatePinnedImageFixture.StartAsync(
-                    provider,
-                    token,
-                    async (resources, ct) =>
-                    {
-                        var fixture = initialize(resources);
-                        await resources.AssertControllerProviderPrerequisiteAsync(ct);
-                        if (beforeWorker is not null)
-                        {
-                            await beforeWorker(fixture, ct);
-                        }
-                    },
-                    exposeBroker: true,
-                    composeKafka: composeKafka,
-                    offlineKafka: offlineKafka
-                );
-                if (!offlineKafka)
+        return await StartAsync(provider, settings, async initialize =>
+        {
+            var resources = await CdcConnectorTemplatePinnedImageFixture.StartAsync(
+                provider,
+                token,
+                async (resources, ct) =>
                 {
-                    await resources.AssertControllerMetricsPrerequisiteAsync(token);
-                }
+                    var fixture = initialize(resources);
+                    await resources.AssertControllerProviderPrerequisiteAsync(ct);
+                    if (beforeWorker is not null)
+                    {
+                        await beforeWorker(fixture, ct);
+                    }
+                },
+                exposeBroker: true,
+                composeKafka: composeKafka,
+                offlineKafka: offlineKafka
+            );
+            if (!offlineKafka)
+            {
+                await resources.AssertControllerMetricsPrerequisiteAsync(token);
             }
-        );
+        });
     }
 
     // Keep startup failure handling testable with real fixture ownership and simulated infrastructure.

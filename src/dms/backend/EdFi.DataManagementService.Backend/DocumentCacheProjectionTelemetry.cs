@@ -115,8 +115,7 @@ internal sealed record DocumentCacheProjectionTelemetryContext
 
         DocumentCacheAdministrativeCommandExecutionContext? commandContext =
             targetContext.AdministrativeCommandContext;
-        string category =
-            result.BlockReason?.ToString()
+        string category = result.BlockReason?.ToString()
             ?? result.DrainResult?.AdministrativeFailure?.DiagnosticCategory.ToString()
             ?? result.DrainResult?.Outcome.ToString()
             ?? DocumentCacheProjectionTelemetryLabel.SchedulerDispatch;

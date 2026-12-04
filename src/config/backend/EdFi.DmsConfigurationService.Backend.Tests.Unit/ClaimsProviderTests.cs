@@ -227,23 +227,22 @@ public class ClaimsProviderTests
         private ClaimsProvider _provider = null!;
         private ClaimsDocument _document = null!;
 
-        private static string Fragment(string name) =>
-            $$"""
+        private static string Fragment(string name) => $$"""
+            {
+              "name": "{{name}}",
+              "resourceClaims": [
                 {
-                  "name": "{{name}}",
-                  "resourceClaims": [
+                  "name": "ed-fi/academicWeeks",
+                  "authorizationStrategyOverridesForCRUD": [
                     {
-                      "name": "ed-fi/academicWeeks",
-                      "authorizationStrategyOverridesForCRUD": [
-                        {
-                          "actionName": "Read",
-                          "authorizationStrategies": [{ "name": "NoFurtherAuthorizationRequired" }]
-                        }
-                      ]
+                      "actionName": "Read",
+                      "authorizationStrategies": [{ "name": "NoFurtherAuthorizationRequired" }]
                     }
                   ]
                 }
-                """;
+              ]
+            }
+            """;
 
         [SetUp]
         public void Arrange_and_act()

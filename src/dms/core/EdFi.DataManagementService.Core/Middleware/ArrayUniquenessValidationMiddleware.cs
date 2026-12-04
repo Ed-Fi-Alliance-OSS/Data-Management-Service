@@ -68,8 +68,7 @@ internal class ArrayUniquenessValidationMiddleware(ILogger logger) : IPipelineSt
         {
             foreach (var nestedConstraint in constraint.NestedConstraints)
             {
-                string nestedBasePath =
-                    nestedConstraint.BasePath?.Value
+                string nestedBasePath = nestedConstraint.BasePath?.Value
                     ?? throw new InvalidOperationException("Nested constraint must have a basePath");
 
                 var nestedErrors = ValidateSingleConstraint(

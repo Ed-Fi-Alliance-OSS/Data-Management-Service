@@ -60,8 +60,9 @@ file static class MssqlStudentArtProgramAssociationIntegrationTestSupport
         );
 
         var projectSchema = new ProjectSchema(effectiveProjectSchema.ProjectSchema, NullLogger.Instance);
-        var resourceSchemaNode =
-            projectSchema.FindResourceSchemaNodeByResourceName(new ResourceName(resourceName))
+        var resourceSchemaNode = projectSchema.FindResourceSchemaNodeByResourceName(
+            new ResourceName(resourceName)
+        )
             ?? projectSchema
                 .GetAllResourceSchemaNodes()
                 .SingleOrDefault(node =>
@@ -469,11 +470,8 @@ public class Given_A_Mssql_Relational_Write_Smoke_With_The_Authoritative_Sample_
             Guid.Parse("11111111-aaaa-aaaa-aaaa-aaaaaaaaaaaa"),
             schoolResourceKeyId
         );
-        await ExecuteWithTriggersTemporarilyDisabledAsync(
-            "edfi",
-            "School",
-            async () =>
-                await InsertSchoolAsync(schoolDocumentId, (int)EducationOrganizationId, "Alpha Academy")
+        await ExecuteWithTriggersTemporarilyDisabledAsync("edfi", "School", async () =>
+            await InsertSchoolAsync(schoolDocumentId, (int)EducationOrganizationId, "Alpha Academy")
         );
         await InsertEducationOrganizationIdentityAsync(
             schoolDocumentId,

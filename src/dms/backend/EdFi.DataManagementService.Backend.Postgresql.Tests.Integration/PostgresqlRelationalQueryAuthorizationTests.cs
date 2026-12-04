@@ -113,12 +113,12 @@ internal sealed class PostgresqlRelationalQueryAuthorizationRecordingWriteSessio
     PostgresqlRelationalQueryAuthorizationWriteSessionRecorder recorder
 ) : IRelationalWriteSessionFactory
 {
-    private readonly NpgsqlDataSourceProvider _dataSourceProvider =
-        dataSourceProvider ?? throw new ArgumentNullException(nameof(dataSourceProvider));
-    private readonly IOptions<DatabaseOptions> _databaseOptions =
-        databaseOptions ?? throw new ArgumentNullException(nameof(databaseOptions));
-    private readonly PostgresqlRelationalQueryAuthorizationWriteSessionRecorder _recorder =
-        recorder ?? throw new ArgumentNullException(nameof(recorder));
+    private readonly NpgsqlDataSourceProvider _dataSourceProvider = dataSourceProvider
+        ?? throw new ArgumentNullException(nameof(dataSourceProvider));
+    private readonly IOptions<DatabaseOptions> _databaseOptions = databaseOptions
+        ?? throw new ArgumentNullException(nameof(databaseOptions));
+    private readonly PostgresqlRelationalQueryAuthorizationWriteSessionRecorder _recorder = recorder
+        ?? throw new ArgumentNullException(nameof(recorder));
 
     public async Task<IRelationalWriteSession> CreateAsync(CancellationToken cancellationToken = default)
     {
@@ -158,8 +158,8 @@ internal sealed class PostgresqlRelationalQueryAuthorizationRecordingWriteSessio
     public DbTransaction Transaction { get; } =
         transaction ?? throw new ArgumentNullException(nameof(transaction));
 
-    private readonly PostgresqlRelationalQueryAuthorizationWriteSessionRecorder _recorder =
-        recorder ?? throw new ArgumentNullException(nameof(recorder));
+    private readonly PostgresqlRelationalQueryAuthorizationWriteSessionRecorder _recorder = recorder
+        ?? throw new ArgumentNullException(nameof(recorder));
 
     public DbCommand CreateCommand(RelationalCommand command)
     {
@@ -2398,8 +2398,9 @@ internal sealed class PostgresqlRelationalQueryAuthorizationTestContext : IAsync
             )
         );
         var projectSchema = new ProjectSchema(effectiveProjectSchema.ProjectSchema, NullLogger.Instance);
-        var resourceSchemaNode =
-            projectSchema.FindResourceSchemaNodeByResourceName(new ResourceName(resourceName))
+        var resourceSchemaNode = projectSchema.FindResourceSchemaNodeByResourceName(
+            new ResourceName(resourceName)
+        )
             ?? projectSchema
                 .GetAllResourceSchemaNodes()
                 .SingleOrDefault(node =>

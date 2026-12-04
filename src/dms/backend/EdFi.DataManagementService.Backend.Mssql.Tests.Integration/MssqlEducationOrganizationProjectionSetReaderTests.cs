@@ -335,9 +335,7 @@ public class Given_A_Mssql_Education_Organization_Projection_Set_Reader
             connection
         );
         // -1 waits indefinitely (the default); 2 is READ COMMITTED.
-        ((string?)await command.ExecuteScalarAsync())
-            .Should()
-            .Be("-1|2");
+        ((string?)await command.ExecuteScalarAsync()).Should().Be("-1|2");
     }
 
     [Test]
@@ -353,14 +351,11 @@ public class Given_A_Mssql_Education_Organization_Projection_Set_Reader
         }.ConnectionString;
 
         // The restore fails while the connection stays open, so the session is still SERIALIZABLE.
-        var result = await Create(
-                pooled,
-                Logger,
-                configureProvider: static provider =>
-                    provider with
-                    {
-                        SessionRestoreStatement = "THROW 50001, N'restore refused', 1;",
-                    }
+        var result = await Create(pooled, Logger, configureProvider: static provider =>
+                provider with
+                {
+                    SessionRestoreStatement = "THROW 50001, N'restore refused', 1;",
+                }
             )
             .ReadSetAsync(Request(Fixture.MappingSet), CancellationToken.None);
 

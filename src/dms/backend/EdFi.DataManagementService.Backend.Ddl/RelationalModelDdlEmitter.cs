@@ -2171,19 +2171,15 @@ public sealed class RelationalModelDdlEmitter(ISqlDialect dialect)
         string discriminatorValue
     )
     {
-        EmitMssqlInsertUpdateDispatch(
-            writer,
-            identityProjectionColumns,
-            tableModel,
-            isInsert =>
-                EmitMssqlAbstractIdentityUpsert(
-                    writer,
-                    targetTableName,
-                    mappings,
-                    resourceKeyIdValue,
-                    discriminatorValue,
-                    isInsert
-                )
+        EmitMssqlInsertUpdateDispatch(writer, identityProjectionColumns, tableModel, isInsert =>
+            EmitMssqlAbstractIdentityUpsert(
+                writer,
+                targetTableName,
+                mappings,
+                resourceKeyIdValue,
+                discriminatorValue,
+                isInsert
+            )
         );
     }
 

@@ -11,11 +11,8 @@ namespace EdFi.DataManagementService.Backend.Cdc;
 internal static class CdcWorkerProcessTree
 {
     internal static Task TerminateAsync(Process process, CancellationToken cancellationToken) =>
-        TerminateAsync(
-            process,
-            cancellationToken,
-            CaptureDescendants,
-            root => root.Kill(entireProcessTree: true)
+        TerminateAsync(process, cancellationToken, CaptureDescendants, root =>
+            root.Kill(entireProcessTree: true)
         );
 
     internal static async Task TerminateAsync(

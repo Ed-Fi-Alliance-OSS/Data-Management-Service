@@ -320,7 +320,10 @@ public partial class Given_data_store_namespace_reservations
                     Limit = 1,
                 }
             )
-        ).Select(row => row.Id).Should().Equal(selectedId);
+        )
+            .Select(row => row.Id)
+            .Should()
+            .Equal(selectedId);
         (await Read(repository, new() { Name = "Other Name", Id = selectedId })).Should().BeEmpty();
         (await Read(repository, new() { Name = "Mixed Name", Id = otherId })).Should().BeEmpty();
         (await Read(repository, new() { Name = "Mixed Name", Offset = 1 })).Should().BeEmpty();

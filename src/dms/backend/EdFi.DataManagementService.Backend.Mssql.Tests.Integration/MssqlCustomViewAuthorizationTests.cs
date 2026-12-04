@@ -487,9 +487,7 @@ public class Given_A_Mssql_Relational_Query_Authorization_With_A_Custom_View_Str
             .Which.CustomViewFailure.StrategyName.Should()
             .Be(CustomViewStrategyName);
         // The check runs inside the locked-target boundary before the delete, so a denial must leave the row.
-        (await _context.CountDocumentRowsAsync(_schoolSeeds[1].DocumentUuid))
-            .Should()
-            .Be(1);
+        (await _context.CountDocumentRowsAsync(_schoolSeeds[1].DocumentUuid)).Should().Be(1);
     }
 
     [Test]

@@ -127,8 +127,7 @@ file static class PostAsUpdateIntegrationTestSupport
             descriptor.ServiceType == typeof(IRelationalWriteSessionFactory)
         );
 
-        Type implementationType =
-            registeredFactory.ImplementationType
+        Type implementationType = registeredFactory.ImplementationType
             ?? throw new InvalidOperationException(
                 "The write session factory must be registered by implementation type for the race gate to wrap it."
             );
@@ -989,8 +988,9 @@ public class Given_A_Postgresql_Relational_Write_Smoke_With_The_Authoritative_Sa
         );
 
         var projectSchema = new ProjectSchema(effectiveProjectSchema.ProjectSchema, NullLogger.Instance);
-        var resourceSchemaNode =
-            projectSchema.FindResourceSchemaNodeByResourceName(new ResourceName(resourceName))
+        var resourceSchemaNode = projectSchema.FindResourceSchemaNodeByResourceName(
+            new ResourceName(resourceName)
+        )
             ?? projectSchema
                 .GetAllResourceSchemaNodes()
                 .SingleOrDefault(node =>
@@ -3453,8 +3453,9 @@ public class Given_A_Postgresql_Relational_Post_As_Update_With_The_Authoritative
         );
 
         var projectSchema = new ProjectSchema(effectiveProjectSchema.ProjectSchema, NullLogger.Instance);
-        var resourceSchemaNode =
-            projectSchema.FindResourceSchemaNodeByResourceName(new ResourceName(resourceName))
+        var resourceSchemaNode = projectSchema.FindResourceSchemaNodeByResourceName(
+            new ResourceName(resourceName)
+        )
             ?? projectSchema
                 .GetAllResourceSchemaNodes()
                 .SingleOrDefault(node =>

@@ -644,8 +644,7 @@ public class Given_A_Mssql_Relational_TokenInfo_EducationOrganization_Lookup
             }
 
             sqlParameter.SqlDbType = SqlDbType.Structured;
-            sqlParameter.TypeName =
-                querySqlParameter.Binding.StructuredTypeName
+            sqlParameter.TypeName = querySqlParameter.Binding.StructuredTypeName
                 ?? throw new InvalidOperationException(
                     $"Structured binding for parameter '{querySqlParameter.ParameterName}' is missing a type name."
                 );

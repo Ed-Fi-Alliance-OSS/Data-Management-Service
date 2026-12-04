@@ -34,8 +34,8 @@ internal sealed class PostgresqlRelationalWriteSessionFactory : IRelationalWrite
         IsolationLevel isolationLevel
     )
     {
-        _openConnectionAsync =
-            openConnectionAsync ?? throw new ArgumentNullException(nameof(openConnectionAsync));
+        _openConnectionAsync = openConnectionAsync
+            ?? throw new ArgumentNullException(nameof(openConnectionAsync));
         _isolationLevel = isolationLevel;
     }
 

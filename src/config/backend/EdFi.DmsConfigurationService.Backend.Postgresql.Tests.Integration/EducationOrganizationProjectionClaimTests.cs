@@ -215,8 +215,9 @@ public abstract class EducationOrganizationProjectionClaimTests
     {
         string script;
         await using (
-            Stream stream =
-                typeof(ClaimSetRepository).Assembly.GetManifestResourceStream(ProjectionClaimScriptName)
+            Stream stream = typeof(ClaimSetRepository).Assembly.GetManifestResourceStream(
+                ProjectionClaimScriptName
+            )
                 ?? throw new InvalidOperationException(
                     $"Embedded script {ProjectionClaimScriptName} not found."
                 )
@@ -305,9 +306,9 @@ public abstract class EducationOrganizationProjectionClaimTests
     {
         ClaimSetExportResult result = await CreateClaimSetRepository().Export(claimSetId);
         return result
-                .Should()
-                .BeOfType<ClaimSetExportResult.Success>()
-                .Subject.ClaimSetExportResponse.ResourceClaims
+            .Should()
+            .BeOfType<ClaimSetExportResult.Success>()
+            .Subject.ClaimSetExportResponse.ResourceClaims
             ?? [];
     }
 

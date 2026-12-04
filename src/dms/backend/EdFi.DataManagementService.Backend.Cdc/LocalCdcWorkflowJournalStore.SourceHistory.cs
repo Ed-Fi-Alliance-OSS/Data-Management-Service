@@ -139,8 +139,7 @@ public sealed partial class LocalCdcWorkflowJournalStore
                     == CdcSourcePublicationHistory.CurrentVersion,
                 CdcWorkflowStateFailure.UnsupportedVersion
             );
-            history =
-                JsonSerializer.Deserialize<CdcSourcePublicationHistory>(payload, _json)
+            history = JsonSerializer.Deserialize<CdcSourcePublicationHistory>(payload, _json)
                 ?? throw new CdcWorkflowStateException(CdcWorkflowStateFailure.Invalid);
             ValidateSourceHistory(history);
         }

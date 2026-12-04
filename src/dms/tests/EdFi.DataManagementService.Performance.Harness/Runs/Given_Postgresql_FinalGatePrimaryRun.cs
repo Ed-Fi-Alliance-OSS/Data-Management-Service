@@ -110,10 +110,8 @@ public class Given_Postgresql_FinalGatePrimaryRun : PostgresqlApiIntegrationTest
     {
         _accumulator.Should().NotBeNull("the pristine phase must have completed first");
 
-        await PerfFinalGateRunPipeline.RunAuthorizedPhaseAsync(
-            _accumulator!,
-            Harness,
-            () => OpenAssertionConnectionAsync(_sharedConnectionString!)
+        await PerfFinalGateRunPipeline.RunAuthorizedPhaseAsync(_accumulator!, Harness, () =>
+            OpenAssertionConnectionAsync(_sharedConnectionString!)
         );
     }
 

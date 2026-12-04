@@ -1279,13 +1279,11 @@ public class Given_RelationalPeopleAuthorizationSubjectSelector
             )
             .ToArray();
         var resourcesWithKeys = concreteResourceModels
-            .Zip(
-                resourceKeysInIdOrder,
-                static (concreteResourceModel, resourceKey) =>
-                    concreteResourceModel with
-                    {
-                        ResourceKey = resourceKey,
-                    }
+            .Zip(resourceKeysInIdOrder, static (concreteResourceModel, resourceKey) =>
+                concreteResourceModel with
+                {
+                    ResourceKey = resourceKey,
+                }
             )
             .ToArray();
 

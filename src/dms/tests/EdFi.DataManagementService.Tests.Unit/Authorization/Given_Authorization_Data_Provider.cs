@@ -20,10 +20,9 @@ public class Given_Authorization_Data_Provider_When_Requesting_Client_Credential
     [SetUp]
     public void Setup()
     {
-        var createClientCredentialsMethod =
-            typeof(AuthorizationDataProvider).GetMethod(
-                nameof(AuthorizationDataProvider.CreateClientCredentials)
-            ) ?? throw new InvalidOperationException("CreateClientCredentials method was not found.");
+        var createClientCredentialsMethod = typeof(AuthorizationDataProvider).GetMethod(
+            nameof(AuthorizationDataProvider.CreateClientCredentials)
+        ) ?? throw new InvalidOperationException("CreateClientCredentials method was not found.");
 
         _defaultClaimSetName = (string)(
             createClientCredentialsMethod

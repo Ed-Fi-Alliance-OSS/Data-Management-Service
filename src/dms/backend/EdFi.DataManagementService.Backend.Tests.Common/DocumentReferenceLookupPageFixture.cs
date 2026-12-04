@@ -119,8 +119,7 @@ public static class DocumentReferenceLookupPageFixture
             actual.Add(document.DeepClone());
         }
 
-        var expected =
-            JsonNode.Parse(ExpectedNonLinkPageJson)
+        var expected = JsonNode.Parse(ExpectedNonLinkPageJson)
             ?? throw new InvalidOperationException("Expected non-link page JSON did not parse.");
 
         JsonNode
@@ -184,200 +183,194 @@ public static class DocumentReferenceLookupPageFixture
     public static Guid UuidFor(long documentId) =>
         Guid.Parse(string.Create(CultureInfo.InvariantCulture, $"00000000-0000-0000-0000-{documentId:D12}"));
 
-    public static string PostgresqlProvisionSql(string schema) =>
-        $"""
-            DROP SCHEMA IF EXISTS {schema} CASCADE;
-            CREATE SCHEMA {schema};
-            CREATE SCHEMA IF NOT EXISTS dms;
+    public static string PostgresqlProvisionSql(string schema) => $"""
+        DROP SCHEMA IF EXISTS {schema} CASCADE;
+        CREATE SCHEMA {schema};
+        CREATE SCHEMA IF NOT EXISTS dms;
 
-            CREATE TABLE IF NOT EXISTS dms."Document" (
-                "DocumentId" bigint PRIMARY KEY,
-                "DocumentUuid" uuid NOT NULL,
-                "ResourceKeyId" smallint NOT NULL DEFAULT 0,
-                "ContentVersion" bigint NOT NULL DEFAULT 1
-            );
+        CREATE TABLE IF NOT EXISTS dms."Document" (
+            "DocumentId" bigint PRIMARY KEY,
+            "DocumentUuid" uuid NOT NULL,
+            "ResourceKeyId" smallint NOT NULL DEFAULT 0,
+            "ContentVersion" bigint NOT NULL DEFAULT 1
+        );
 
-            CREATE TABLE IF NOT EXISTS dms."Descriptor" (
-                "DescriptorId" int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-                "DocumentId" bigint NOT NULL UNIQUE REFERENCES dms."Document" ("DocumentId"),
-                "ResourceKeyId" smallint NOT NULL,
-                "Namespace" varchar(255) NOT NULL DEFAULT '',
-                "CodeValue" varchar(50) NOT NULL DEFAULT '',
-                "ShortDescription" varchar(75) NOT NULL DEFAULT '',
-                "Description" varchar(1024) NULL,
-                "EffectiveBeginDate" date NULL,
-                "EffectiveEndDate" date NULL,
-                "ContentVersion" bigint NOT NULL DEFAULT 1,
-                "ContentLastModifiedAt" timestamptz NOT NULL DEFAULT now()
-            );
+        CREATE TABLE IF NOT EXISTS dms."Descriptor" (
+            "DescriptorId" int GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+            "DocumentId" bigint NOT NULL UNIQUE REFERENCES dms."Document" ("DocumentId"),
+            "ResourceKeyId" smallint NOT NULL,
+            "Namespace" varchar(255) NOT NULL DEFAULT '',
+            "CodeValue" varchar(50) NOT NULL DEFAULT '',
+            "ShortDescription" varchar(75) NOT NULL DEFAULT '',
+            "Description" varchar(1024) NULL,
+            "EffectiveBeginDate" date NULL,
+            "EffectiveEndDate" date NULL,
+            "ContentVersion" bigint NOT NULL DEFAULT 1,
+            "ContentLastModifiedAt" timestamptz NOT NULL DEFAULT now()
+        );
 
-            CREATE TABLE {schema}."StudentSectionAssociation" (
-                "DocumentId" bigint PRIMARY KEY,
-                "ContentVersion" bigint NOT NULL DEFAULT 1,
-                "ContentLastModifiedAt" timestamptz NOT NULL DEFAULT now(),
-                "DualCreditEducationOrganization_DocumentId" bigint NULL,
-                "DualCreditEducationOrganization_EducationOrganizationId" bigint NULL,
-                "Section_DocumentId" bigint NULL,
-                "Section_SectionIdentifier" varchar(255) NULL,
-                "Student_DocumentId" bigint NULL,
-                "Student_StudentUniqueId" varchar(32) NULL,
-                "AttemptStatusDescriptor_DescriptorId" int NULL
-            );
+        CREATE TABLE {schema}."StudentSectionAssociation" (
+            "DocumentId" bigint PRIMARY KEY,
+            "ContentVersion" bigint NOT NULL DEFAULT 1,
+            "ContentLastModifiedAt" timestamptz NOT NULL DEFAULT now(),
+            "DualCreditEducationOrganization_DocumentId" bigint NULL,
+            "DualCreditEducationOrganization_EducationOrganizationId" bigint NULL,
+            "Section_DocumentId" bigint NULL,
+            "Section_SectionIdentifier" varchar(255) NULL,
+            "Student_DocumentId" bigint NULL,
+            "Student_StudentUniqueId" varchar(32) NULL,
+            "AttemptStatusDescriptor_DescriptorId" int NULL
+        );
 
-            CREATE TABLE {schema}."StudentSectionAssociationProgram" (
-                "CollectionItemId" bigint PRIMARY KEY,
-                "StudentSectionAssociation_DocumentId" bigint NOT NULL,
-                "Ordinal" integer NOT NULL,
-                "Program_DocumentId" bigint NULL,
-                "Program_ProgramName" varchar(60) NULL
-            );
-            """;
+        CREATE TABLE {schema}."StudentSectionAssociationProgram" (
+            "CollectionItemId" bigint PRIMARY KEY,
+            "StudentSectionAssociation_DocumentId" bigint NOT NULL,
+            "Ordinal" integer NOT NULL,
+            "Program_DocumentId" bigint NULL,
+            "Program_ProgramName" varchar(60) NULL
+        );
+        """;
 
-    public static string PostgresqlSeedSql(string schema) =>
-        $"""
-            {PostgresqlDeleteSeedRowsSql}
+    public static string PostgresqlSeedSql(string schema) => $"""
+        {PostgresqlDeleteSeedRowsSql}
 
-            INSERT INTO dms."Document" ("DocumentId", "DocumentUuid", "ResourceKeyId")
-            VALUES
-                ({FullyPopulatedDocumentId}, '{UuidFor(FullyPopulatedDocumentId)}', 20),
-                ({PartiallyPopulatedDocumentId}, '{UuidFor(PartiallyPopulatedDocumentId)}', 20),
-                ({AllNullReferencesDocumentId}, '{UuidFor(AllNullReferencesDocumentId)}', 20),
-                ({OffPageDocumentId}, '{UuidFor(OffPageDocumentId)}', 20),
-                ({RepeatedReferenceDocumentId}, '{UuidFor(RepeatedReferenceDocumentId)}', 20),
-                ({StudentA}, '{UuidFor(StudentA)}', {StudentResourceKeyId}),
-                ({StudentB}, '{UuidFor(StudentB)}', {StudentResourceKeyId}),
-                ({Section}, '{UuidFor(Section)}', {SectionResourceKeyId}),
-                ({DualCreditEdOrg}, '{UuidFor(DualCreditEdOrg)}', {EducationOrganizationResourceKeyId}),
-                ({Program}, '{UuidFor(Program)}', {ProgramResourceKeyId}),
-                ({OffPageProgram}, '{UuidFor(OffPageProgram)}', {ProgramResourceKeyId});
+        INSERT INTO dms."Document" ("DocumentId", "DocumentUuid", "ResourceKeyId")
+        VALUES
+            ({FullyPopulatedDocumentId}, '{UuidFor(FullyPopulatedDocumentId)}', 20),
+            ({PartiallyPopulatedDocumentId}, '{UuidFor(PartiallyPopulatedDocumentId)}', 20),
+            ({AllNullReferencesDocumentId}, '{UuidFor(AllNullReferencesDocumentId)}', 20),
+            ({OffPageDocumentId}, '{UuidFor(OffPageDocumentId)}', 20),
+            ({RepeatedReferenceDocumentId}, '{UuidFor(RepeatedReferenceDocumentId)}', 20),
+            ({StudentA}, '{UuidFor(StudentA)}', {StudentResourceKeyId}),
+            ({StudentB}, '{UuidFor(StudentB)}', {StudentResourceKeyId}),
+            ({Section}, '{UuidFor(Section)}', {SectionResourceKeyId}),
+            ({DualCreditEdOrg}, '{UuidFor(DualCreditEdOrg)}', {EducationOrganizationResourceKeyId}),
+            ({Program}, '{UuidFor(Program)}', {ProgramResourceKeyId}),
+            ({OffPageProgram}, '{UuidFor(OffPageProgram)}', {ProgramResourceKeyId});
 
-            INSERT INTO dms."Document" ("DocumentId", "DocumentUuid", "ResourceKeyId")
-            VALUES ({AttemptStatusDescriptorDocumentId}, '{UuidFor(AttemptStatusDescriptorDocumentId)}', 25);
+        INSERT INTO dms."Document" ("DocumentId", "DocumentUuid", "ResourceKeyId")
+        VALUES ({AttemptStatusDescriptorDocumentId}, '{UuidFor(AttemptStatusDescriptorDocumentId)}', 25);
 
-            INSERT INTO dms."Descriptor" ("DescriptorId", "DocumentId", "ResourceKeyId", "Namespace", "CodeValue")
-            OVERRIDING SYSTEM VALUE
-            VALUES ({AttemptStatusDescriptorId}, {AttemptStatusDescriptorDocumentId}, 25, 'uri://ed-fi.org/AttemptStatusDescriptor', 'Active');
+        INSERT INTO dms."Descriptor" ("DescriptorId", "DocumentId", "ResourceKeyId", "Namespace", "CodeValue")
+        OVERRIDING SYSTEM VALUE
+        VALUES ({AttemptStatusDescriptorId}, {AttemptStatusDescriptorDocumentId}, 25, 'uri://ed-fi.org/AttemptStatusDescriptor', 'Active');
 
-            INSERT INTO {schema}."StudentSectionAssociation"
-                ("DocumentId", "DualCreditEducationOrganization_DocumentId", "DualCreditEducationOrganization_EducationOrganizationId", "Section_DocumentId", "Section_SectionIdentifier", "Student_DocumentId", "Student_StudentUniqueId", "AttemptStatusDescriptor_DescriptorId")
-            VALUES
-                ({FullyPopulatedDocumentId}, {DualCreditEdOrg}, 255901, {Section}, 'SEC-X', {StudentA}, 'S-701', {AttemptStatusDescriptorId}),
-                ({PartiallyPopulatedDocumentId}, NULL, NULL, {Section}, 'SEC-X', {StudentB}, 'S-702', NULL),
-                ({AllNullReferencesDocumentId}, NULL, NULL, NULL, NULL, NULL, NULL, NULL),
-                ({OffPageDocumentId}, NULL, NULL, {Section}, 'SEC-X', {StudentA}, 'S-701', NULL),
-                ({RepeatedReferenceDocumentId}, {Program}, 255902, {Program}, 'SEC-DUP', {Program}, 'S-730', NULL);
+        INSERT INTO {schema}."StudentSectionAssociation"
+            ("DocumentId", "DualCreditEducationOrganization_DocumentId", "DualCreditEducationOrganization_EducationOrganizationId", "Section_DocumentId", "Section_SectionIdentifier", "Student_DocumentId", "Student_StudentUniqueId", "AttemptStatusDescriptor_DescriptorId")
+        VALUES
+            ({FullyPopulatedDocumentId}, {DualCreditEdOrg}, 255901, {Section}, 'SEC-X', {StudentA}, 'S-701', {AttemptStatusDescriptorId}),
+            ({PartiallyPopulatedDocumentId}, NULL, NULL, {Section}, 'SEC-X', {StudentB}, 'S-702', NULL),
+            ({AllNullReferencesDocumentId}, NULL, NULL, NULL, NULL, NULL, NULL, NULL),
+            ({OffPageDocumentId}, NULL, NULL, {Section}, 'SEC-X', {StudentA}, 'S-701', NULL),
+            ({RepeatedReferenceDocumentId}, {Program}, 255902, {Program}, 'SEC-DUP', {Program}, 'S-730', NULL);
 
-            INSERT INTO {schema}."StudentSectionAssociationProgram"
-            VALUES
-                (1, {FullyPopulatedDocumentId}, 0, {Program}, 'Program P'),
-                (2, {FullyPopulatedDocumentId}, 1, {StudentA}, 'Program Named Like Student'),
-                (3, {OffPageDocumentId}, 0, {OffPageProgram}, 'Program Q');
-            """;
+        INSERT INTO {schema}."StudentSectionAssociationProgram"
+        VALUES
+            (1, {FullyPopulatedDocumentId}, 0, {Program}, 'Program P'),
+            (2, {FullyPopulatedDocumentId}, 1, {StudentA}, 'Program Named Like Student'),
+            (3, {OffPageDocumentId}, 0, {OffPageProgram}, 'Program Q');
+        """;
 
-    public static string PostgresqlCleanupSql(string schema) =>
-        $"""
-            DROP SCHEMA IF EXISTS {schema} CASCADE;
-            {PostgresqlDeleteSeedRowsSql}
-            """;
+    public static string PostgresqlCleanupSql(string schema) => $"""
+        DROP SCHEMA IF EXISTS {schema} CASCADE;
+        {PostgresqlDeleteSeedRowsSql}
+        """;
 
-    private static string PostgresqlDeleteSeedRowsSql =>
-        $"""
-            DELETE FROM dms."Document" WHERE "DocumentId" IN (
-                {FullyPopulatedDocumentId}, {PartiallyPopulatedDocumentId}, {AllNullReferencesDocumentId},
-                {OffPageDocumentId}, {RepeatedReferenceDocumentId}, {StudentA}, {StudentB}, {Section},
-                {DualCreditEdOrg}, {Program}, {OffPageProgram});
-            DELETE FROM dms."Descriptor" WHERE "DocumentId" = {AttemptStatusDescriptorDocumentId};
-            DELETE FROM dms."Document" WHERE "DocumentId" = {AttemptStatusDescriptorDocumentId};
-            """;
+    private static string PostgresqlDeleteSeedRowsSql => $"""
+        DELETE FROM dms."Document" WHERE "DocumentId" IN (
+            {FullyPopulatedDocumentId}, {PartiallyPopulatedDocumentId}, {AllNullReferencesDocumentId},
+            {OffPageDocumentId}, {RepeatedReferenceDocumentId}, {StudentA}, {StudentB}, {Section},
+            {DualCreditEdOrg}, {Program}, {OffPageProgram});
+        DELETE FROM dms."Descriptor" WHERE "DocumentId" = {AttemptStatusDescriptorDocumentId};
+        DELETE FROM dms."Document" WHERE "DocumentId" = {AttemptStatusDescriptorDocumentId};
+        """;
 
-    public static string MssqlProvisionSql(string schema) =>
-        $"""
-            IF NOT EXISTS (SELECT * FROM sys.schemas WHERE name = 'dms') EXEC('CREATE SCHEMA [dms]');
-            IF NOT EXISTS (SELECT * FROM sys.schemas WHERE name = '{schema}') EXEC('CREATE SCHEMA [{schema}]');
+    public static string MssqlProvisionSql(string schema) => $"""
+        IF NOT EXISTS (SELECT * FROM sys.schemas WHERE name = 'dms') EXEC('CREATE SCHEMA [dms]');
+        IF NOT EXISTS (SELECT * FROM sys.schemas WHERE name = '{schema}') EXEC('CREATE SCHEMA [{schema}]');
 
-            IF OBJECT_ID('dms.Document', 'U') IS NULL
-            CREATE TABLE dms.[Document] (
-                [DocumentId] bigint PRIMARY KEY,
-                [DocumentUuid] uniqueidentifier NOT NULL,
-                [ResourceKeyId] smallint NOT NULL DEFAULT 0,
-                [ContentVersion] bigint NOT NULL DEFAULT 1
-            );
+        IF OBJECT_ID('dms.Document', 'U') IS NULL
+        CREATE TABLE dms.[Document] (
+            [DocumentId] bigint PRIMARY KEY,
+            [DocumentUuid] uniqueidentifier NOT NULL,
+            [ResourceKeyId] smallint NOT NULL DEFAULT 0,
+            [ContentVersion] bigint NOT NULL DEFAULT 1
+        );
 
-            IF OBJECT_ID('dms.Descriptor', 'U') IS NULL
-            CREATE TABLE dms.[Descriptor] (
-                [DescriptorId] int IDENTITY(1,1) PRIMARY KEY,
-                [DocumentId] bigint NOT NULL UNIQUE REFERENCES dms.[Document] ([DocumentId]),
-                [ResourceKeyId] smallint NOT NULL,
-                [Namespace] varchar(255) NOT NULL DEFAULT '',
-                [CodeValue] varchar(50) NOT NULL DEFAULT '',
-                [ShortDescription] varchar(75) NOT NULL DEFAULT '',
-                [Description] varchar(1024) NULL,
-                [EffectiveBeginDate] date NULL,
-                [EffectiveEndDate] date NULL,
-                [ContentVersion] bigint NOT NULL DEFAULT 1,
-                [ContentLastModifiedAt] datetime2(7) NOT NULL DEFAULT sysutcdatetime(),
-                [Uri] AS ([Namespace] + '#' + [CodeValue]) PERSISTED
-            );
+        IF OBJECT_ID('dms.Descriptor', 'U') IS NULL
+        CREATE TABLE dms.[Descriptor] (
+            [DescriptorId] int IDENTITY(1,1) PRIMARY KEY,
+            [DocumentId] bigint NOT NULL UNIQUE REFERENCES dms.[Document] ([DocumentId]),
+            [ResourceKeyId] smallint NOT NULL,
+            [Namespace] varchar(255) NOT NULL DEFAULT '',
+            [CodeValue] varchar(50) NOT NULL DEFAULT '',
+            [ShortDescription] varchar(75) NOT NULL DEFAULT '',
+            [Description] varchar(1024) NULL,
+            [EffectiveBeginDate] date NULL,
+            [EffectiveEndDate] date NULL,
+            [ContentVersion] bigint NOT NULL DEFAULT 1,
+            [ContentLastModifiedAt] datetime2(7) NOT NULL DEFAULT sysutcdatetime(),
+            [Uri] AS ([Namespace] + '#' + [CodeValue]) PERSISTED
+        );
 
-            CREATE TABLE {schema}.[StudentSectionAssociation] (
-                [DocumentId] bigint PRIMARY KEY,
-                [ContentVersion] bigint NOT NULL DEFAULT 1,
-                [ContentLastModifiedAt] datetime2(7) NOT NULL DEFAULT sysutcdatetime(),
-                [DualCreditEducationOrganization_DocumentId] bigint NULL,
-                [DualCreditEducationOrganization_EducationOrganizationId] bigint NULL,
-                [Section_DocumentId] bigint NULL,
-                [Section_SectionIdentifier] varchar(255) NULL,
-                [Student_DocumentId] bigint NULL,
-                [Student_StudentUniqueId] varchar(32) NULL,
-                [AttemptStatusDescriptor_DescriptorId] int NULL
-            );
+        CREATE TABLE {schema}.[StudentSectionAssociation] (
+            [DocumentId] bigint PRIMARY KEY,
+            [ContentVersion] bigint NOT NULL DEFAULT 1,
+            [ContentLastModifiedAt] datetime2(7) NOT NULL DEFAULT sysutcdatetime(),
+            [DualCreditEducationOrganization_DocumentId] bigint NULL,
+            [DualCreditEducationOrganization_EducationOrganizationId] bigint NULL,
+            [Section_DocumentId] bigint NULL,
+            [Section_SectionIdentifier] varchar(255) NULL,
+            [Student_DocumentId] bigint NULL,
+            [Student_StudentUniqueId] varchar(32) NULL,
+            [AttemptStatusDescriptor_DescriptorId] int NULL
+        );
 
-            CREATE TABLE {schema}.[StudentSectionAssociationProgram] (
-                [CollectionItemId] bigint PRIMARY KEY,
-                [StudentSectionAssociation_DocumentId] bigint NOT NULL,
-                [Ordinal] int NOT NULL,
-                [Program_DocumentId] bigint NULL,
-                [Program_ProgramName] varchar(60) NULL
-            );
-            """;
+        CREATE TABLE {schema}.[StudentSectionAssociationProgram] (
+            [CollectionItemId] bigint PRIMARY KEY,
+            [StudentSectionAssociation_DocumentId] bigint NOT NULL,
+            [Ordinal] int NOT NULL,
+            [Program_DocumentId] bigint NULL,
+            [Program_ProgramName] varchar(60) NULL
+        );
+        """;
 
-    public static string MssqlSeedSql(string schema) =>
-        $"""
-            INSERT INTO dms.[Document] ([DocumentId], [DocumentUuid], [ResourceKeyId])
-            VALUES
-                ({FullyPopulatedDocumentId}, '{UuidFor(FullyPopulatedDocumentId)}', 20),
-                ({PartiallyPopulatedDocumentId}, '{UuidFor(PartiallyPopulatedDocumentId)}', 20),
-                ({AllNullReferencesDocumentId}, '{UuidFor(AllNullReferencesDocumentId)}', 20),
-                ({OffPageDocumentId}, '{UuidFor(OffPageDocumentId)}', 20),
-                ({RepeatedReferenceDocumentId}, '{UuidFor(RepeatedReferenceDocumentId)}', 20),
-                ({StudentA}, '{UuidFor(StudentA)}', {StudentResourceKeyId}),
-                ({StudentB}, '{UuidFor(StudentB)}', {StudentResourceKeyId}),
-                ({Section}, '{UuidFor(Section)}', {SectionResourceKeyId}),
-                ({DualCreditEdOrg}, '{UuidFor(DualCreditEdOrg)}', {EducationOrganizationResourceKeyId}),
-                ({Program}, '{UuidFor(Program)}', {ProgramResourceKeyId}),
-                ({OffPageProgram}, '{UuidFor(OffPageProgram)}', {ProgramResourceKeyId});
+    public static string MssqlSeedSql(string schema) => $"""
+        INSERT INTO dms.[Document] ([DocumentId], [DocumentUuid], [ResourceKeyId])
+        VALUES
+            ({FullyPopulatedDocumentId}, '{UuidFor(FullyPopulatedDocumentId)}', 20),
+            ({PartiallyPopulatedDocumentId}, '{UuidFor(PartiallyPopulatedDocumentId)}', 20),
+            ({AllNullReferencesDocumentId}, '{UuidFor(AllNullReferencesDocumentId)}', 20),
+            ({OffPageDocumentId}, '{UuidFor(OffPageDocumentId)}', 20),
+            ({RepeatedReferenceDocumentId}, '{UuidFor(RepeatedReferenceDocumentId)}', 20),
+            ({StudentA}, '{UuidFor(StudentA)}', {StudentResourceKeyId}),
+            ({StudentB}, '{UuidFor(StudentB)}', {StudentResourceKeyId}),
+            ({Section}, '{UuidFor(Section)}', {SectionResourceKeyId}),
+            ({DualCreditEdOrg}, '{UuidFor(DualCreditEdOrg)}', {EducationOrganizationResourceKeyId}),
+            ({Program}, '{UuidFor(Program)}', {ProgramResourceKeyId}),
+            ({OffPageProgram}, '{UuidFor(OffPageProgram)}', {ProgramResourceKeyId});
 
-            INSERT INTO dms.[Document] ([DocumentId], [DocumentUuid], [ResourceKeyId])
-            VALUES ({AttemptStatusDescriptorDocumentId}, '{UuidFor(AttemptStatusDescriptorDocumentId)}', 25);
+        INSERT INTO dms.[Document] ([DocumentId], [DocumentUuid], [ResourceKeyId])
+        VALUES ({AttemptStatusDescriptorDocumentId}, '{UuidFor(AttemptStatusDescriptorDocumentId)}', 25);
 
-            SET IDENTITY_INSERT dms.[Descriptor] ON;
-            INSERT INTO dms.[Descriptor] ([DescriptorId], [DocumentId], [ResourceKeyId], [Namespace], [CodeValue])
-            VALUES ({AttemptStatusDescriptorId}, {AttemptStatusDescriptorDocumentId}, 25, 'uri://ed-fi.org/AttemptStatusDescriptor', 'Active');
-            SET IDENTITY_INSERT dms.[Descriptor] OFF;
+        SET IDENTITY_INSERT dms.[Descriptor] ON;
+        INSERT INTO dms.[Descriptor] ([DescriptorId], [DocumentId], [ResourceKeyId], [Namespace], [CodeValue])
+        VALUES ({AttemptStatusDescriptorId}, {AttemptStatusDescriptorDocumentId}, 25, 'uri://ed-fi.org/AttemptStatusDescriptor', 'Active');
+        SET IDENTITY_INSERT dms.[Descriptor] OFF;
 
-            INSERT INTO {schema}.[StudentSectionAssociation]
-                ([DocumentId], [DualCreditEducationOrganization_DocumentId], [DualCreditEducationOrganization_EducationOrganizationId], [Section_DocumentId], [Section_SectionIdentifier], [Student_DocumentId], [Student_StudentUniqueId], [AttemptStatusDescriptor_DescriptorId])
-            VALUES
-                ({FullyPopulatedDocumentId}, {DualCreditEdOrg}, 255901, {Section}, 'SEC-X', {StudentA}, 'S-701', {AttemptStatusDescriptorId}),
-                ({PartiallyPopulatedDocumentId}, NULL, NULL, {Section}, 'SEC-X', {StudentB}, 'S-702', NULL),
-                ({AllNullReferencesDocumentId}, NULL, NULL, NULL, NULL, NULL, NULL, NULL),
-                ({OffPageDocumentId}, NULL, NULL, {Section}, 'SEC-X', {StudentA}, 'S-701', NULL),
-                ({RepeatedReferenceDocumentId}, {Program}, 255902, {Program}, 'SEC-DUP', {Program}, 'S-730', NULL);
+        INSERT INTO {schema}.[StudentSectionAssociation]
+            ([DocumentId], [DualCreditEducationOrganization_DocumentId], [DualCreditEducationOrganization_EducationOrganizationId], [Section_DocumentId], [Section_SectionIdentifier], [Student_DocumentId], [Student_StudentUniqueId], [AttemptStatusDescriptor_DescriptorId])
+        VALUES
+            ({FullyPopulatedDocumentId}, {DualCreditEdOrg}, 255901, {Section}, 'SEC-X', {StudentA}, 'S-701', {AttemptStatusDescriptorId}),
+            ({PartiallyPopulatedDocumentId}, NULL, NULL, {Section}, 'SEC-X', {StudentB}, 'S-702', NULL),
+            ({AllNullReferencesDocumentId}, NULL, NULL, NULL, NULL, NULL, NULL, NULL),
+            ({OffPageDocumentId}, NULL, NULL, {Section}, 'SEC-X', {StudentA}, 'S-701', NULL),
+            ({RepeatedReferenceDocumentId}, {Program}, 255902, {Program}, 'SEC-DUP', {Program}, 'S-730', NULL);
 
-            INSERT INTO {schema}.[StudentSectionAssociationProgram]
-            VALUES
-                (1, {FullyPopulatedDocumentId}, 0, {Program}, 'Program P'),
-                (2, {FullyPopulatedDocumentId}, 1, {StudentA}, 'Program Named Like Student'),
-                (3, {OffPageDocumentId}, 0, {OffPageProgram}, 'Program Q');
-            """;
+        INSERT INTO {schema}.[StudentSectionAssociationProgram]
+        VALUES
+            (1, {FullyPopulatedDocumentId}, 0, {Program}, 'Program P'),
+            (2, {FullyPopulatedDocumentId}, 1, {StudentA}, 'Program Named Like Student'),
+            (3, {OffPageDocumentId}, 0, {OffPageProgram}, 'Program Q');
+        """;
 }

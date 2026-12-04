@@ -128,19 +128,16 @@ public class IdentificationCodeQueryValidationTests
 
             await ValidateQueryMiddlewareTests
                 .Middleware()
-                .Execute(
-                    requestInfo,
-                    () =>
-                    {
-                        queryRan = true;
-                        requestInfo.FrontendResponse = new FrontendResponse(
-                            StatusCode: 200,
-                            Body: null,
-                            Headers: []
-                        );
-                        return Task.CompletedTask;
-                    }
-                );
+                .Execute(requestInfo, () =>
+                {
+                    queryRan = true;
+                    requestInfo.FrontendResponse = new FrontendResponse(
+                        StatusCode: 200,
+                        Body: null,
+                        Headers: []
+                    );
+                    return Task.CompletedTask;
+                });
 
             return (requestInfo, queryRan);
         }

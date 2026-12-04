@@ -70,8 +70,8 @@ public abstract record RelationalReadTargetLookupResult
 internal sealed class RelationalReadTargetLookupService(IRelationalCommandExecutor commandExecutor)
     : IRelationalReadTargetLookupService
 {
-    private readonly IRelationalCommandExecutor _commandExecutor =
-        commandExecutor ?? throw new ArgumentNullException(nameof(commandExecutor));
+    private readonly IRelationalCommandExecutor _commandExecutor = commandExecutor
+        ?? throw new ArgumentNullException(nameof(commandExecutor));
 
     /// <summary>
     /// Resolves identity and version without reading the root timestamp. Hydration supplies response metadata.

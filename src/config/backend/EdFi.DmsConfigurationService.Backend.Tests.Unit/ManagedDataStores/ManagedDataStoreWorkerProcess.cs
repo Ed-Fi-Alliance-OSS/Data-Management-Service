@@ -91,8 +91,8 @@ public sealed class ManagedDataStoreWorkerProcess : IAsyncDisposable
         Process runner;
         try
         {
-            runner =
-                Process.Start(start) ?? throw new InvalidOperationException("Worker runner did not start.");
+            runner = Process.Start(start)
+                ?? throw new InvalidOperationException("Worker runner did not start.");
         }
         catch
         {
@@ -216,8 +216,7 @@ public sealed class ManagedDataStoreWorkerProcess : IAsyncDisposable
                 await channel._pipe.ConnectAsync(channel._deadline.Token);
                 channel._writer.AutoFlush = true;
                 string? request = await channel._reader.ReadLineAsync(channel._deadline.Token);
-                channel.Configuration =
-                    JsonSerializer.Deserialize<Settings>(request ?? "")
+                channel.Configuration = JsonSerializer.Deserialize<Settings>(request ?? "")
                     ?? throw new InvalidOperationException("Worker configuration was not received.");
                 return channel;
             }

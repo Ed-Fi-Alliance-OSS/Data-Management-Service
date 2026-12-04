@@ -46,8 +46,7 @@ public sealed class PluginContractRegistry
     /// preflight must always check. A registry with no entries still yields it, so the base contract
     /// cannot drop out of that check by way of a host that declares nothing else.
     /// </remarks>
-    private static readonly string PluginContractAssemblyName =
-        typeof(EdFiApiPlugin).Assembly.GetName().Name
+    private static readonly string PluginContractAssemblyName = typeof(EdFiApiPlugin).Assembly.GetName().Name
         ?? throw new InvalidOperationException(
             "the assembly declaring EdFiApiPlugin has no simple name, so no contract assembly set can be derived"
         );
@@ -123,8 +122,7 @@ public sealed class PluginContractRegistry
             // assembly name, so a package id in this set would match nothing and would silently check
             // nothing: the contract packed as EdFi.Api.CustomValidation is declared in the assembly
             // EdFi.DataManagementService.CustomValidation, and only the second belongs here.
-            string assemblyName =
-                entry.Contract.Assembly.GetName().Name
+            string assemblyName = entry.Contract.Assembly.GetName().Name
                 ?? throw new ArgumentException(
                     $"the assembly declaring the plugin contract '{TypeNameOf(entry.Contract)}' has no "
                         + "simple name, so it cannot be checked against a plugin's assembly references",

@@ -86,23 +86,14 @@ public class MssqlDmsTargetEngineInspectionTests
             _plainInstance = await plain.CatalogInstanceAsync();
             _plain = await engine.InspectAsync(plain.DatabaseName, default);
 
-            await FenceAsync(
-                engine,
-                "SINGLE_USER",
-                "single",
-                db => $"ALTER DATABASE {db} SET SINGLE_USER WITH ROLLBACK IMMEDIATE;"
+            await FenceAsync(engine, "SINGLE_USER", "single", db =>
+                $"ALTER DATABASE {db} SET SINGLE_USER WITH ROLLBACK IMMEDIATE;"
             );
-            await FenceAsync(
-                engine,
-                "RESTRICTED_USER",
-                "restricted",
-                db => $"ALTER DATABASE {db} SET RESTRICTED_USER WITH ROLLBACK IMMEDIATE;"
+            await FenceAsync(engine, "RESTRICTED_USER", "restricted", db =>
+                $"ALTER DATABASE {db} SET RESTRICTED_USER WITH ROLLBACK IMMEDIATE;"
             );
-            await FenceAsync(
-                engine,
-                "OFFLINE",
-                "offline",
-                db => $"ALTER DATABASE {db} SET OFFLINE WITH ROLLBACK IMMEDIATE;"
+            await FenceAsync(engine, "OFFLINE", "offline", db =>
+                $"ALTER DATABASE {db} SET OFFLINE WITH ROLLBACK IMMEDIATE;"
             );
             string fullBackup = MssqlIdentifiers.Literal(
                 await BackupPathAsync("dms1438_inspection_restoring.bak")
@@ -110,12 +101,8 @@ public class MssqlDmsTargetEngineInspectionTests
             string tailBackup = MssqlIdentifiers.Literal(
                 await BackupPathAsync("dms1438_inspection_restoring.trn")
             );
-            await FenceAsync(
-                engine,
-                "RESTORING",
-                "restoring",
-                db =>
-                    $"ALTER DATABASE {db} SET RECOVERY FULL; BACKUP DATABASE {db} TO DISK = {fullBackup} WITH INIT, FORMAT; BACKUP LOG {db} TO DISK = {tailBackup} WITH INIT, FORMAT, NORECOVERY;"
+            await FenceAsync(engine, "RESTORING", "restoring", db =>
+                $"ALTER DATABASE {db} SET RECOVERY FULL; BACKUP DATABASE {db} TO DISK = {fullBackup} WITH INIT, FORMAT; BACKUP LOG {db} TO DISK = {tailBackup} WITH INIT, FORMAT, NORECOVERY;"
             );
 
             TestDatabase emergency = await Track(CreateDatabaseAsync("emergency"));

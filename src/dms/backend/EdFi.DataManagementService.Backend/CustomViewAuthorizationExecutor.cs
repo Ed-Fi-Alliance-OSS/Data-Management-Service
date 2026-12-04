@@ -105,13 +105,13 @@ internal sealed class CustomViewAuthorizationExecutor(
     IRelationalWriteExceptionClassifier? writeExceptionClassifier = null
 ) : ICustomViewAuthorizationExecutor
 {
-    private readonly IRelationalCommandExecutor _commandExecutor =
-        commandExecutor ?? throw new ArgumentNullException(nameof(commandExecutor));
+    private readonly IRelationalCommandExecutor _commandExecutor = commandExecutor
+        ?? throw new ArgumentNullException(nameof(commandExecutor));
     private readonly IRelationshipAuthorizationProviderFailureExtractor _providerFailureExtractor =
         providerFailureExtractor ?? DefaultRelationshipAuthorizationProviderFailureExtractor.Instance;
     private readonly IRelationalCommandExecutor? _validationCommandExecutor = validationCommandExecutor;
-    private readonly IRelationalWriteExceptionClassifier _writeExceptionClassifier =
-        writeExceptionClassifier ?? new NoOpRelationalWriteExceptionClassifier();
+    private readonly IRelationalWriteExceptionClassifier _writeExceptionClassifier = writeExceptionClassifier
+        ?? new NoOpRelationalWriteExceptionClassifier();
 
     public async Task<CustomViewAuthorizationExecutionResult> ExecuteAsync(
         CustomViewAuthorizationExecutionRequest request,

@@ -203,10 +203,10 @@ internal static class MssqlProvisioningTimingRecorder
                 ?.GetProperty("CurrentContext", BindingFlags.Public | BindingFlags.Static)
                 ?.GetValue(null);
             return current
-                    ?.GetType()
-                    .GetProperty("WorkerId", BindingFlags.Public | BindingFlags.Instance)
-                    ?.GetValue(current)
-                    ?.ToString()
+                ?.GetType()
+                .GetProperty("WorkerId", BindingFlags.Public | BindingFlags.Instance)
+                ?.GetValue(current)
+                ?.ToString()
                 ?? "";
         }
         catch

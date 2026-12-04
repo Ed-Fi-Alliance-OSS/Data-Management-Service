@@ -34,8 +34,7 @@ public class Given_A_Canonicalized_Model_When_Emitting_A_Manifest
         var canonicalize = new CanonicalizeOrderingStep();
         canonicalize.Execute(context);
 
-        var resourceModel =
-            context.ResourceModel
+        var resourceModel = context.ResourceModel
             ?? throw new InvalidOperationException(
                 "Expected ResourceModel to be set after canonicalization."
             );
@@ -334,11 +333,9 @@ public class Given_A_Canonicalized_Model_When_Emitting_A_Manifest
                     throw new InvalidOperationException("Expected table entry to be a JSON object.");
                 }
 
-                var schema =
-                    table["schema"]?.GetValue<string>()
+                var schema = table["schema"]?.GetValue<string>()
                     ?? throw new InvalidOperationException("Expected table schema.");
-                var name =
-                    table["name"]?.GetValue<string>()
+                var name = table["name"]?.GetValue<string>()
                     ?? throw new InvalidOperationException("Expected table name.");
 
                 var columns =
@@ -382,18 +379,14 @@ public class Given_A_Canonicalized_Model_When_Emitting_A_Manifest
                 var table =
                     edge["table"] as JsonObject
                     ?? throw new InvalidOperationException("Expected descriptor edge table.");
-                var schema =
-                    table["schema"]?.GetValue<string>()
+                var schema = table["schema"]?.GetValue<string>()
                     ?? throw new InvalidOperationException("Expected descriptor edge table schema.");
-                var name =
-                    table["name"]?.GetValue<string>()
+                var name = table["name"]?.GetValue<string>()
                     ?? throw new InvalidOperationException("Expected descriptor edge table name.");
 
-                var fkColumn =
-                    edge["fk_column"]?.GetValue<string>()
+                var fkColumn = edge["fk_column"]?.GetValue<string>()
                     ?? throw new InvalidOperationException("Expected descriptor edge fk_column.");
-                var descriptorPath =
-                    edge["descriptor_value_path"]?.GetValue<string>()
+                var descriptorPath = edge["descriptor_value_path"]?.GetValue<string>()
                     ?? throw new InvalidOperationException("Expected descriptor edge descriptor_value_path.");
 
                 return $"{schema}.{name}|{fkColumn}|{descriptorPath}";
@@ -418,11 +411,9 @@ public class Given_A_Canonicalized_Model_When_Emitting_A_Manifest
                     throw new InvalidOperationException("Expected extension site to be a JSON object.");
                 }
 
-                var owningScope =
-                    site["owning_scope"]?.GetValue<string>()
+                var owningScope = site["owning_scope"]?.GetValue<string>()
                     ?? throw new InvalidOperationException("Expected extension site owning_scope.");
-                var extensionPath =
-                    site["extension_path"]?.GetValue<string>()
+                var extensionPath = site["extension_path"]?.GetValue<string>()
                     ?? throw new InvalidOperationException("Expected extension site extension_path.");
 
                 var projectKeys =

@@ -65,9 +65,9 @@ internal static class HydrationGateServiceCollectionExtensions
 {
     public static void AddHydrationGate(this IServiceCollection services, HydrationGate gate)
     {
-        ServiceDescriptor descriptor =
-            services.LastOrDefault(static service => service.ServiceType == typeof(IDocumentHydrator))
-            ?? throw new InvalidOperationException($"No {nameof(IDocumentHydrator)} registration to gate.");
+        ServiceDescriptor descriptor = services.LastOrDefault(static service =>
+            service.ServiceType == typeof(IDocumentHydrator)
+        ) ?? throw new InvalidOperationException($"No {nameof(IDocumentHydrator)} registration to gate.");
 
         services.Remove(descriptor);
         services.AddSingleton(gate);

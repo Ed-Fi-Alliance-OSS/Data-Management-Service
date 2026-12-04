@@ -476,16 +476,11 @@ public sealed partial class Given_Cdc_Controller_Record_Size_Increase(CdcProvide
             );
         }
         return _fixture
-            .Controllers.RecordSize(
-                new ObservedSizes(
-                    _sizes,
-                    step =>
-                    {
-                        RequireDurableAcknowledgement();
-                        _effects.Add(step);
-                    }
-                )
-            )
+            .Controllers.RecordSize(new ObservedSizes(_sizes, step =>
+                {
+                    RequireDurableAcknowledgement();
+                    _effects.Add(step);
+                }))
             .IncreaseAsync(
                 Target(request),
                 _scope,

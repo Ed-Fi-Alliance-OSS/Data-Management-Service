@@ -59,8 +59,7 @@ public sealed partial class LocalCdcWorkflowJournalStore
             string payload = await File.ReadAllTextAsync(KafkaPath(scopeHash, false), token);
             using var document = JsonDocument.Parse(payload);
             ValidateUniqueProperties(document.RootElement);
-            var journal =
-                JsonSerializer.Deserialize<CdcKafkaPreparationJournal>(payload, _json)
+            var journal = JsonSerializer.Deserialize<CdcKafkaPreparationJournal>(payload, _json)
                 ?? throw new CdcWorkflowStateException(CdcWorkflowStateFailure.Invalid);
             ValidateKafka(journal);
             Require(journal.ScopeHash == scopeHash, CdcWorkflowStateFailure.Contradictory);

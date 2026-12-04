@@ -77,11 +77,10 @@ public class PostgresqlCreatePublicationTests
             string sentinel = await foreign.ScalarAsync<string>(
                 "SELECT string_agg(marker, ',' ORDER BY marker) FROM public.collision_sentinel;"
             );
-            bool sentinelDocument =
-                await OptionalAsync<bool>(
-                    foreign,
-                    $"SELECT EXISTS (SELECT 1 FROM \"dms\".\"Document\" WHERE \"DocumentUuid\" = '{_sentinelDocument:D}');"
-                ) ?? false;
+            bool sentinelDocument = await OptionalAsync<bool>(
+                foreign,
+                $"SELECT EXISTS (SELECT 1 FROM \"dms\".\"Document\" WHERE \"DocumentUuid\" = '{_sentinelDocument:D}');"
+            ) ?? false;
             long objectCount = await foreign.ScalarAsync<long>(TargetEvidence.ObjectCountQuery);
             ForeignEvidence evidence = new(
                 instance,

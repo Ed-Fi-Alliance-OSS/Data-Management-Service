@@ -84,19 +84,15 @@ public abstract class ApplicationLockManagerTestBase : DatabaseTestBase
     private protected static MssqlApplicationLockManager CreateRecordingManager(
         List<(int SessionId, string Resource)> releases,
         TimeSpan? acquireTimeout = null
-    ) =>
-        CreateManager(
-            acquireTimeout,
-            async (connection, resource) =>
+    ) => CreateManager(acquireTimeout, async (connection, resource) =>
+        {
+            lock (releases)
             {
-                lock (releases)
-                {
-                    releases.Add((connection.ServerProcessId, resource));
-                }
-
-                await MssqlApplicationLockManager.UnlockAsync(connection, resource);
+                releases.Add((connection.ServerProcessId, resource));
             }
-        );
+
+            await MssqlApplicationLockManager.UnlockAsync(connection, resource);
+        });
 
     private protected static async Task<SqlConnection> OpenIndependentSessionAsync()
     {

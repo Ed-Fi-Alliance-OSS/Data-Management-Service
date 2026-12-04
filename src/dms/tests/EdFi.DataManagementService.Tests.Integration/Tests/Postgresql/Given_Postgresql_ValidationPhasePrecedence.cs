@@ -123,14 +123,14 @@ public abstract class PostgresqlValidationPhasePrecedenceTestBase : PostgresqlAp
     {
         ArgumentNullException.ThrowIfNull(services);
 
-        Decorate<IApiSchemaProvider>(
-            services,
-            inner => new SwitchableApiSchemaProvider(inner, _apiSchemaSwitch)
-        );
-        Decorate<IMappingSetProvider>(
-            services,
-            inner => new SwitchableMappingSetProvider(inner, _mappingSetSwitch)
-        );
+        Decorate<IApiSchemaProvider>(services, inner => new SwitchableApiSchemaProvider(
+            inner,
+            _apiSchemaSwitch
+        ));
+        Decorate<IMappingSetProvider>(services, inner => new SwitchableMappingSetProvider(
+            inner,
+            _mappingSetSwitch
+        ));
     }
 
     /// <summary>

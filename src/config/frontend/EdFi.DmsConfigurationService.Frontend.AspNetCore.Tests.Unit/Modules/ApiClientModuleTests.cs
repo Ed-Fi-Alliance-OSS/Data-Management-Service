@@ -386,8 +386,7 @@ public partial class ApiClientModuleTests
                     )
                 )
                 .Invokes(call =>
-                    generatedSecret =
-                        call.GetArgument<string>(1)
+                    generatedSecret = call.GetArgument<string>(1)
                         ?? throw new InvalidOperationException("Generated secret should not be null.")
                 )
                 .Returns(new ClientCreateResult.Success(Guid.NewGuid()));

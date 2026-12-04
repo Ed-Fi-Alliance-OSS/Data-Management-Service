@@ -27,8 +27,8 @@ public sealed class RelationalEdOrgAuthorizationSubjectSelector
         RelationalEdOrgAuthorizationElementResolutionCache elementResolutionCache
     )
     {
-        _elementResolutionCache =
-            elementResolutionCache ?? throw new ArgumentNullException(nameof(elementResolutionCache));
+        _elementResolutionCache = elementResolutionCache
+            ?? throw new ArgumentNullException(nameof(elementResolutionCache));
     }
 
     internal RelationalEdOrgAuthorizationSubjectSelection Select(

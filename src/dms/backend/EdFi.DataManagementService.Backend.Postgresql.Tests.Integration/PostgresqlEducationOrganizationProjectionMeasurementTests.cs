@@ -42,10 +42,9 @@ public class Given_A_Postgresql_Education_Organization_Projection_Set_At_The_Cap
 
     // PROJECTION_MEASURE_KINDS (comma-separated) narrows the writer mix, for example to compare the
     // single-row writers alone with the full mix that includes the two-table transaction.
-    private static readonly string[] _kinds =
-        Environment
-            .GetEnvironmentVariable("PROJECTION_MEASURE_KINDS")
-            ?.Split(',', StringSplitOptions.RemoveEmptyEntries)
+    private static readonly string[] _kinds = Environment
+        .GetEnvironmentVariable("PROJECTION_MEASURE_KINDS")
+        ?.Split(',', StringSplitOptions.RemoveEmptyEntries)
         ?? ["sea", "esc", "lea", "school", "school+lea"];
 
     [Test]

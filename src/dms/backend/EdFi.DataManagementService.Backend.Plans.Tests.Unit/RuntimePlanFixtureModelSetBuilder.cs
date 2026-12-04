@@ -425,8 +425,7 @@ internal static class RuntimePlanFixtureModelSetBuilder
 
         foreach (var project in projectsInEndpointOrder)
         {
-            var projectSchema =
-                project.ProjectSchema
+            var projectSchema = project.ProjectSchema
                 ?? throw new InvalidOperationException("Expected ProjectSchema to be provided.");
 
             AddResourceKeySeeds(

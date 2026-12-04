@@ -169,9 +169,8 @@ internal static class DerivativeWholeRequestScenario
         [
             ("a valid body", () => DerivativeRoutingSupport.RawContent(ValidBody, "application/json")),
             ("no content type", () => DerivativeRoutingSupport.ContentWithNoMediaType(ValidBody)),
-            (
-                "a body that fails document validation",
-                () => DerivativeRoutingSupport.RawContent("""{"firstName":"Ada"}""", "application/json")
+            ("a body that fails document validation", () =>
+                DerivativeRoutingSupport.RawContent("""{"firstName":"Ada"}""", "application/json")
             ),
         ];
 

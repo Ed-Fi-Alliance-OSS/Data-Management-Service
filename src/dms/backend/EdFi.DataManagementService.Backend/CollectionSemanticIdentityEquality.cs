@@ -63,8 +63,7 @@ internal sealed class CollectionSemanticIdentityEquality
     {
         ArgumentNullException.ThrowIfNull(tableWritePlan);
 
-        var collectionMergePlan =
-            tableWritePlan.CollectionMergePlan
+        var collectionMergePlan = tableWritePlan.CollectionMergePlan
             ?? throw new InvalidOperationException(
                 $"Collection table '{tableWritePlan.TableModel.Table}' does not have a compiled collection merge plan."
             );

@@ -300,128 +300,124 @@ public sealed class Given_Mssql_DeadlockGraphSignatures
     /// Each process holds the lock the other waits for, and the two are running different statements,
     /// so all four participant tuples are distinct and none of them can be produced by accident.
     /// </summary>
-    private static string TwoProcessCycle(string databaseName) =>
-        $"""
-            <deadlock>
-              <victim-list>
-                <victimProcess id="processa" />
-              </victim-list>
-              <process-list>
-                <process id="processa" spid="61" lockMode="U" currentdb="7" currentdbname="{databaseName}" isolationlevel="read committed (2)">
-                  <executionStack>
-                    <frame procname="{databaseName}.edfi.TR_School_Stamp" line="18" stmtstart="512">UPDATE d SET [ContentVersion] = ...</frame>
-                  </executionStack>
-                  <inputbuf>POST /data/ed-fi/schools</inputbuf>
-                </process>
-                <process id="processb" spid="62" lockMode="U" currentdb="7" currentdbname="{databaseName}" isolationlevel="read committed (2)">
-                  <executionStack>
-                    <frame procname="{databaseName}.edfi.TR_ChartOfAccount_Stamp" line="31" stmtstart="704">UPDATE d SET [ContentVersion] = ...</frame>
-                  </executionStack>
-                  <inputbuf>POST /data/ed-fi/chartOfAccounts</inputbuf>
-                </process>
-              </process-list>
-              <resource-list>
-                <keylock hobtid="72057594046840832" dbid="7" objectname="{databaseName}.dms.Document" indexname="IX_Document_CreatedByOwnershipTokenId" mode="X">
-                  <owner-list>
-                    <owner id="processa" mode="X" />
-                  </owner-list>
-                  <waiter-list>
-                    <waiter id="processb" mode="U" requestType="wait" />
-                  </waiter-list>
-                </keylock>
-                <keylock hobtid="72057594046840833" dbid="7" objectname="{databaseName}.edfi.School" indexname="PK_School" mode="X">
-                  <owner-list>
-                    <owner id="processb" mode="X" />
-                  </owner-list>
-                  <waiter-list>
-                    <waiter id="processa" mode="U" requestType="wait" />
-                  </waiter-list>
-                </keylock>
-              </resource-list>
-            </deadlock>
-            """;
+    private static string TwoProcessCycle(string databaseName) => $"""
+        <deadlock>
+          <victim-list>
+            <victimProcess id="processa" />
+          </victim-list>
+          <process-list>
+            <process id="processa" spid="61" lockMode="U" currentdb="7" currentdbname="{databaseName}" isolationlevel="read committed (2)">
+              <executionStack>
+                <frame procname="{databaseName}.edfi.TR_School_Stamp" line="18" stmtstart="512">UPDATE d SET [ContentVersion] = ...</frame>
+              </executionStack>
+              <inputbuf>POST /data/ed-fi/schools</inputbuf>
+            </process>
+            <process id="processb" spid="62" lockMode="U" currentdb="7" currentdbname="{databaseName}" isolationlevel="read committed (2)">
+              <executionStack>
+                <frame procname="{databaseName}.edfi.TR_ChartOfAccount_Stamp" line="31" stmtstart="704">UPDATE d SET [ContentVersion] = ...</frame>
+              </executionStack>
+              <inputbuf>POST /data/ed-fi/chartOfAccounts</inputbuf>
+            </process>
+          </process-list>
+          <resource-list>
+            <keylock hobtid="72057594046840832" dbid="7" objectname="{databaseName}.dms.Document" indexname="IX_Document_CreatedByOwnershipTokenId" mode="X">
+              <owner-list>
+                <owner id="processa" mode="X" />
+              </owner-list>
+              <waiter-list>
+                <waiter id="processb" mode="U" requestType="wait" />
+              </waiter-list>
+            </keylock>
+            <keylock hobtid="72057594046840833" dbid="7" objectname="{databaseName}.edfi.School" indexname="PK_School" mode="X">
+              <owner-list>
+                <owner id="processb" mode="X" />
+              </owner-list>
+              <waiter-list>
+                <waiter id="processa" mode="U" requestType="wait" />
+              </waiter-list>
+            </keylock>
+          </resource-list>
+        </deadlock>
+        """;
 
     /// <summary>
     /// Deliberately nothing like <see cref="TwoProcessCycle"/>: if the leased-database filter stopped
     /// working, this graph's tuples would be conspicuous in the signature set rather than blending in.
     /// </summary>
-    private static string CycleInAnotherDatabase() =>
-        $"""
-            <deadlock>
-              <process-list>
-                <process id="processc" spid="70" currentdb="9" currentdbname="{AnotherLeasedDatabase}">
-                  <executionStack>
-                    <frame procname="{AnotherLeasedDatabase}.dbo.TR_Unrelated_Stamp" line="4">UPDATE u SET ...</frame>
-                  </executionStack>
-                </process>
-              </process-list>
-              <resource-list>
-                <keylock objectname="{AnotherLeasedDatabase}.dbo.Unrelated" indexname="PK_Unrelated" mode="X">
-                  <owner-list>
-                    <owner id="processc" mode="X" />
-                  </owner-list>
-                  <waiter-list>
-                    <waiter id="processc" mode="U" requestType="wait" />
-                  </waiter-list>
-                </keylock>
-              </resource-list>
-            </deadlock>
-            """;
+    private static string CycleInAnotherDatabase() => $"""
+        <deadlock>
+          <process-list>
+            <process id="processc" spid="70" currentdb="9" currentdbname="{AnotherLeasedDatabase}">
+              <executionStack>
+                <frame procname="{AnotherLeasedDatabase}.dbo.TR_Unrelated_Stamp" line="4">UPDATE u SET ...</frame>
+              </executionStack>
+            </process>
+          </process-list>
+          <resource-list>
+            <keylock objectname="{AnotherLeasedDatabase}.dbo.Unrelated" indexname="PK_Unrelated" mode="X">
+              <owner-list>
+                <owner id="processc" mode="X" />
+              </owner-list>
+              <waiter-list>
+                <waiter id="processc" mode="U" requestType="wait" />
+              </waiter-list>
+            </keylock>
+          </resource-list>
+        </deadlock>
+        """;
 
-    private static string CycleCarryingStackFrameNoise(string databaseName) =>
-        $"""
-            <deadlock>
-              <process-list>
-                <process id="processa" spid="61" currentdbname="{databaseName}">
-                  <stackFrames>
-                    <frame id="frame1" level="1" />
-                    <frame id="frame2" level="2" />
-                  </stackFrames>
-                  <executionStack>
-                    <frame procname="{databaseName}.edfi.TR_School_Stamp" line="18">UPDATE d SET ...</frame>
-                  </executionStack>
-                </process>
-                <process id="processb" spid="62" currentdbname="{databaseName}">
-                  <stackFrames>
-                    <frame id="frame3" level="1" />
-                  </stackFrames>
-                </process>
-              </process-list>
-              <resource-list>
-                <keylock objectname="{databaseName}.dms.Document" indexname="IX_Document_CreatedByOwnershipTokenId" mode="X">
-                  <owner-list>
-                    <owner id="processa" mode="X" />
-                  </owner-list>
-                  <waiter-list>
-                    <waiter id="processb" mode="U" requestType="wait" />
-                  </waiter-list>
-                </keylock>
-              </resource-list>
-            </deadlock>
-            """;
+    private static string CycleCarryingStackFrameNoise(string databaseName) => $"""
+        <deadlock>
+          <process-list>
+            <process id="processa" spid="61" currentdbname="{databaseName}">
+              <stackFrames>
+                <frame id="frame1" level="1" />
+                <frame id="frame2" level="2" />
+              </stackFrames>
+              <executionStack>
+                <frame procname="{databaseName}.edfi.TR_School_Stamp" line="18">UPDATE d SET ...</frame>
+              </executionStack>
+            </process>
+            <process id="processb" spid="62" currentdbname="{databaseName}">
+              <stackFrames>
+                <frame id="frame3" level="1" />
+              </stackFrames>
+            </process>
+          </process-list>
+          <resource-list>
+            <keylock objectname="{databaseName}.dms.Document" indexname="IX_Document_CreatedByOwnershipTokenId" mode="X">
+              <owner-list>
+                <owner id="processa" mode="X" />
+              </owner-list>
+              <waiter-list>
+                <waiter id="processb" mode="U" requestType="wait" />
+              </waiter-list>
+            </keylock>
+          </resource-list>
+        </deadlock>
+        """;
 
-    private static string HeapCycleWithoutAnIndexName(string databaseName) =>
-        $"""
-            <deadlock>
-              <process-list>
-                <process id="processa" spid="61" currentdbname="{databaseName}">
-                  <executionStack>
-                    <frame procname="{databaseName}.dms.TR_Descriptor_Stamp" line="7">UPDATE d SET ...</frame>
-                  </executionStack>
-                </process>
-              </process-list>
-              <resource-list>
-                <ridlock fileid="1" pageid="9812" dbid="7" objectname="{databaseName}.dms.Descriptor" mode="X">
-                  <owner-list>
-                    <owner id="processa" mode="X" />
-                  </owner-list>
-                  <waiter-list>
-                    <waiter id="processa" mode="U" requestType="wait" />
-                  </waiter-list>
-                </ridlock>
-              </resource-list>
-            </deadlock>
-            """;
+    private static string HeapCycleWithoutAnIndexName(string databaseName) => $"""
+        <deadlock>
+          <process-list>
+            <process id="processa" spid="61" currentdbname="{databaseName}">
+              <executionStack>
+                <frame procname="{databaseName}.dms.TR_Descriptor_Stamp" line="7">UPDATE d SET ...</frame>
+              </executionStack>
+            </process>
+          </process-list>
+          <resource-list>
+            <ridlock fileid="1" pageid="9812" dbid="7" objectname="{databaseName}.dms.Descriptor" mode="X">
+              <owner-list>
+                <owner id="processa" mode="X" />
+              </owner-list>
+              <waiter-list>
+                <waiter id="processa" mode="U" requestType="wait" />
+              </waiter-list>
+            </ridlock>
+          </resource-list>
+        </deadlock>
+        """;
 
     private static string RingBufferTarget(params string[] graphs) =>
         BuildRingBufferTarget(
@@ -446,22 +442,20 @@ public sealed class Given_Mssql_DeadlockGraphSignatures
         int droppedCount,
         int eventCount,
         int totalEventsProcessed
-    ) =>
-        $"""
-            <RingBufferTarget truncated="{truncated}" processingTime="0" totalEventsProcessed="{totalEventsProcessed}" eventCount="{eventCount}" droppedCount="{droppedCount}" memoryUsed="12">
-            {string.Join(Environment.NewLine, graphs.Select(DeadlockEvent))}
-            </RingBufferTarget>
-            """;
+    ) => $"""
+        <RingBufferTarget truncated="{truncated}" processingTime="0" totalEventsProcessed="{totalEventsProcessed}" eventCount="{eventCount}" droppedCount="{droppedCount}" memoryUsed="12">
+        {string.Join(Environment.NewLine, graphs.Select(DeadlockEvent))}
+        </RingBufferTarget>
+        """;
 
-    private static string DeadlockEvent(string graph) =>
-        $"""
-            <event name="xml_deadlock_report" package="sqlserver" timestamp="2026-08-18T12:00:00.000Z">
-              <data name="xml_report">
-                <type name="xml" package="package0" />
-                <value>
-            {graph}
-                </value>
-              </data>
-            </event>
-            """;
+    private static string DeadlockEvent(string graph) => $"""
+        <event name="xml_deadlock_report" package="sqlserver" timestamp="2026-08-18T12:00:00.000Z">
+          <data name="xml_report">
+            <type name="xml" package="package0" />
+            <value>
+        {graph}
+            </value>
+          </data>
+        </event>
+        """;
 }

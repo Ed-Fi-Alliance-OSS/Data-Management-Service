@@ -110,13 +110,11 @@ internal sealed class CdcProviderAdmissionFixture : IAsyncDisposable
                 .ToArray();
             if (
                 args.Exception is InvalidDataException
-                && Array.Exists(
-                    locations,
-                    location =>
-                        location.StartsWith(
-                            "EdFi.DataManagementService.Backend.Cdc.CdcConnectorTelemetry",
-                            StringComparison.Ordinal
-                        )
+                && Array.Exists(locations, location =>
+                    location.StartsWith(
+                        "EdFi.DataManagementService.Backend.Cdc.CdcConnectorTelemetry",
+                        StringComparison.Ordinal
+                    )
                 )
             )
             {

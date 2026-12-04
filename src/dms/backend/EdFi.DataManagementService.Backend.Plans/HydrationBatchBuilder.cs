@@ -248,10 +248,10 @@ public static class HydrationBatchBuilder
     )
     {
         var cacheKey = SingleDocumentBatchCacheKey.From(planDialect, executionOptions, includeVersionFences);
-        var cacheForPlan = _singleDocumentBatchCache.GetValue(
-            plan,
-            static _ => new ConcurrentDictionary<SingleDocumentBatchCacheKey, Lazy<string>>()
-        );
+        var cacheForPlan = _singleDocumentBatchCache.GetValue(plan, static _ => new ConcurrentDictionary<
+            SingleDocumentBatchCacheKey,
+            Lazy<string>
+        >());
         var cachedBatch = cacheForPlan.GetOrAdd(
             cacheKey,
             static (key, state) =>

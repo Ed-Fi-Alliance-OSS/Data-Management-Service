@@ -62,11 +62,11 @@ internal sealed class RelationalCurrentEtagPreconditionChecker(
     ILogger<RelationalCurrentEtagPreconditionChecker> logger
 ) : IRelationalCurrentEtagPreconditionChecker, IRelationalDeleteEtagPreconditionChecker
 {
-    private readonly IRelationalWriteCurrentStateLoader _currentStateLoader =
-        currentStateLoader ?? throw new ArgumentNullException(nameof(currentStateLoader));
+    private readonly IRelationalWriteCurrentStateLoader _currentStateLoader = currentStateLoader
+        ?? throw new ArgumentNullException(nameof(currentStateLoader));
 
-    private readonly ILogger<RelationalCurrentEtagPreconditionChecker> _logger =
-        logger ?? throw new ArgumentNullException(nameof(logger));
+    private readonly ILogger<RelationalCurrentEtagPreconditionChecker> _logger = logger
+        ?? throw new ArgumentNullException(nameof(logger));
 
     public RelationalDeleteEtagPreconditionCheckResult Evaluate(
         MappingSet mappingSet,

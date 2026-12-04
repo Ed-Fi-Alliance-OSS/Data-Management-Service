@@ -50,16 +50,13 @@ public sealed class SimpleDeleteSqlEmitter(SqlDialect dialect)
         var writer = new SqlWriter(_sqlDialect);
 
         writer.Append("DELETE FROM ").AppendTable(table).AppendLine();
-        writer.AppendWhereClause(
-            orderedWhereColumns.Count,
-            (predicateWriter, index) =>
-            {
-                predicateWriter
-                    .AppendQuoted(orderedWhereColumns[index].Value)
-                    .Append(" = ")
-                    .AppendParameter(orderedWhereParameterNames[index]);
-            }
-        );
+        writer.AppendWhereClause(orderedWhereColumns.Count, (predicateWriter, index) =>
+        {
+            predicateWriter
+                .AppendQuoted(orderedWhereColumns[index].Value)
+                .Append(" = ")
+                .AppendParameter(orderedWhereParameterNames[index]);
+        });
         writer.AppendLine(";");
 
         return writer.ToString();

@@ -69,10 +69,8 @@ public class Given_MappingSetCompiler
     {
         var fixture = CreateMixedResourceFixture(SqlDialect.Pgsql);
         var concreteResources = fixture.ModelSet.ConcreteResourcesInNameOrder.ToArray();
-        var supportedResourceIndex = Array.FindIndex(
-            concreteResources,
-            concreteResourceModel =>
-                concreteResourceModel.RelationalModel.Resource == fixture.SupportedResource
+        var supportedResourceIndex = Array.FindIndex(concreteResources, concreteResourceModel =>
+            concreteResourceModel.RelationalModel.Resource == fixture.SupportedResource
         );
 
         supportedResourceIndex.Should().NotBe(-1);
@@ -98,10 +96,8 @@ public class Given_MappingSetCompiler
     {
         var fixture = CreateMixedResourceFixture(SqlDialect.Pgsql);
         var concreteResources = fixture.ModelSet.ConcreteResourcesInNameOrder.ToArray();
-        var supportedResourceIndex = Array.FindIndex(
-            concreteResources,
-            concreteResourceModel =>
-                concreteResourceModel.RelationalModel.Resource == fixture.SupportedResource
+        var supportedResourceIndex = Array.FindIndex(concreteResources, concreteResourceModel =>
+            concreteResourceModel.RelationalModel.Resource == fixture.SupportedResource
         );
 
         supportedResourceIndex.Should().NotBe(-1);
@@ -294,10 +290,8 @@ public class Given_MappingSetCompiler
     {
         var fixture = CreateMixedResourceFixture(SqlDialect.Pgsql);
         var concreteResources = fixture.ModelSet.ConcreteResourcesInNameOrder.ToArray();
-        var descriptorResourceIndex = Array.FindIndex(
-            concreteResources,
-            concreteResourceModel =>
-                concreteResourceModel.RelationalModel.Resource == fixture.DescriptorResource
+        var descriptorResourceIndex = Array.FindIndex(concreteResources, concreteResourceModel =>
+            concreteResourceModel.RelationalModel.Resource == fixture.DescriptorResource
         );
 
         descriptorResourceIndex.Should().NotBe(-1);
@@ -338,10 +332,8 @@ public class Given_MappingSetCompiler
     {
         var fixture = CreateMixedResourceFixture(SqlDialect.Pgsql);
         var concreteResources = fixture.ModelSet.ConcreteResourcesInNameOrder.ToArray();
-        var descriptorResourceIndex = Array.FindIndex(
-            concreteResources,
-            concreteResourceModel =>
-                concreteResourceModel.RelationalModel.Resource == fixture.DescriptorResource
+        var descriptorResourceIndex = Array.FindIndex(concreteResources, concreteResourceModel =>
+            concreteResourceModel.RelationalModel.Resource == fixture.DescriptorResource
         );
 
         descriptorResourceIndex.Should().NotBe(-1);
@@ -405,10 +397,8 @@ public class Given_MappingSetCompiler
     {
         var fixture = CreateMixedResourceFixture(SqlDialect.Pgsql);
         var concreteResources = fixture.ModelSet.ConcreteResourcesInNameOrder.ToArray();
-        var descriptorResourceIndex = Array.FindIndex(
-            concreteResources,
-            concreteResourceModel =>
-                concreteResourceModel.RelationalModel.Resource == fixture.DescriptorResource
+        var descriptorResourceIndex = Array.FindIndex(concreteResources, concreteResourceModel =>
+            concreteResourceModel.RelationalModel.Resource == fixture.DescriptorResource
         );
 
         descriptorResourceIndex.Should().NotBe(-1);
@@ -472,10 +462,8 @@ public class Given_MappingSetCompiler
     {
         var fixture = CreateMixedResourceFixture(SqlDialect.Pgsql);
         var concreteResources = fixture.ModelSet.ConcreteResourcesInNameOrder.ToArray();
-        var descriptorResourceIndex = Array.FindIndex(
-            concreteResources,
-            concreteResourceModel =>
-                concreteResourceModel.RelationalModel.Resource == fixture.DescriptorResource
+        var descriptorResourceIndex = Array.FindIndex(concreteResources, concreteResourceModel =>
+            concreteResourceModel.RelationalModel.Resource == fixture.DescriptorResource
         );
 
         descriptorResourceIndex.Should().NotBe(-1);
@@ -524,10 +512,8 @@ public class Given_MappingSetCompiler
     {
         var fixture = CreateMixedResourceFixture(SqlDialect.Pgsql);
         var concreteResources = fixture.ModelSet.ConcreteResourcesInNameOrder.ToArray();
-        var descriptorResourceIndex = Array.FindIndex(
-            concreteResources,
-            concreteResourceModel =>
-                concreteResourceModel.RelationalModel.Resource == fixture.DescriptorResource
+        var descriptorResourceIndex = Array.FindIndex(concreteResources, concreteResourceModel =>
+            concreteResourceModel.RelationalModel.Resource == fixture.DescriptorResource
         );
 
         descriptorResourceIndex.Should().NotBe(-1);
@@ -608,10 +594,8 @@ public class Given_MappingSetCompiler
     {
         var fixture = CreateMixedResourceFixture(SqlDialect.Pgsql);
         var concreteResources = fixture.ModelSet.ConcreteResourcesInNameOrder.ToArray();
-        var supportedResourceIndex = Array.FindIndex(
-            concreteResources,
-            concreteResourceModel =>
-                concreteResourceModel.RelationalModel.Resource == fixture.SupportedResource
+        var supportedResourceIndex = Array.FindIndex(concreteResources, concreteResourceModel =>
+            concreteResourceModel.RelationalModel.Resource == fixture.SupportedResource
         );
 
         supportedResourceIndex.Should().NotBe(-1);
@@ -644,10 +628,8 @@ public class Given_MappingSetCompiler
     {
         var fixture = CreateMixedResourceFixture(SqlDialect.Pgsql);
         var concreteResources = fixture.ModelSet.ConcreteResourcesInNameOrder.ToArray();
-        var supportedResourceIndex = Array.FindIndex(
-            concreteResources,
-            concreteResourceModel =>
-                concreteResourceModel.RelationalModel.Resource == fixture.SupportedResource
+        var supportedResourceIndex = Array.FindIndex(concreteResources, concreteResourceModel =>
+            concreteResourceModel.RelationalModel.Resource == fixture.SupportedResource
         );
 
         supportedResourceIndex.Should().NotBe(-1);

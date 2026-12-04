@@ -308,8 +308,7 @@ public class Given_CdcRetryClassifier
     )
     {
         CdcBinding binding = CdcTargetStatusFixture.CreateBinding();
-        CdcBindingStateContract effectiveBindingState =
-            bindingState
+        CdcBindingStateContract effectiveBindingState = bindingState
             ?? new(
                 CdcJsonContract.CurrentContractVersion,
                 ObservedAt,

@@ -625,8 +625,8 @@ public class Given_DocumentCacheAdministrativePrimitives
     private sealed class InMemoryAdministrativeSession(IRelationalCommandExecutor executor)
         : IRelationalWriteSession
     {
-        private readonly IRelationalCommandExecutor _executor =
-            executor ?? throw new ArgumentNullException(nameof(executor));
+        private readonly IRelationalCommandExecutor _executor = executor
+            ?? throw new ArgumentNullException(nameof(executor));
 
         public DbConnection Connection => throw new NotSupportedException();
 

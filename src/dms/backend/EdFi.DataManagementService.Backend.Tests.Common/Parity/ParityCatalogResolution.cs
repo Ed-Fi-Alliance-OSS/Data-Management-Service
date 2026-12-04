@@ -157,14 +157,12 @@ public static class ParityCatalogResolution
                 continue;
             }
 
-            bool isTestMethod = Array.Exists(
-                methods[0].GetCustomAttributes(inherit: true),
-                attribute =>
-                    string.Equals(
-                        attribute.GetType().FullName,
-                        NUnitTestAttributeFullName,
-                        StringComparison.Ordinal
-                    )
+            bool isTestMethod = Array.Exists(methods[0].GetCustomAttributes(inherit: true), attribute =>
+                string.Equals(
+                    attribute.GetType().FullName,
+                    NUnitTestAttributeFullName,
+                    StringComparison.Ordinal
+                )
             );
 
             if (!isTestMethod)

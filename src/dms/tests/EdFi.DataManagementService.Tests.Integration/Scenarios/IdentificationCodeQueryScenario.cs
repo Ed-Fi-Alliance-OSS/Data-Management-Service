@@ -901,8 +901,7 @@ internal static class IdentificationCodeQueryScenario
 
     public static async Task It_serves_a_filtered_page_from_the_cache(ApiIntegrationHarness harness)
     {
-        DocumentCacheReadTelemetryRecorder recorder =
-            harness.DocumentCacheReadTelemetryRecorder
+        DocumentCacheReadTelemetryRecorder recorder = harness.DocumentCacheReadTelemetryRecorder
             ?? throw new InvalidOperationException("The cache-hit proof requires read telemetry.");
 
         string requestUri = $"{SchoolsEndpoint}?identificationCode=SHARED&totalCount=true";

@@ -21,8 +21,7 @@ public sealed class CanonicalizeOrderingStep : IRelationalModelBuilderStep
     {
         ArgumentNullException.ThrowIfNull(context);
 
-        var resourceModel =
-            context.ResourceModel
+        var resourceModel = context.ResourceModel
             ?? throw new InvalidOperationException(
                 "Resource model must be provided before canonicalizing ordering."
             );

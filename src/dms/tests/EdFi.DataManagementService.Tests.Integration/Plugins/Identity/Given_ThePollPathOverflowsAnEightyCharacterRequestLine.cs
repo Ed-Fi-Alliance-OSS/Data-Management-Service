@@ -161,8 +161,6 @@ public sealed class Given_ThePollPathOverflowsAnEightyCharacterRequestLine
         string pathAndQuery = new Uri(location).PathAndQuery;
 
         // "GET " + path + " HTTP/1.1" + CRLF is what Kestrel measures.
-        (4 + pathAndQuery.Length + " HTTP/1.1".Length + 2)
-            .Should()
-            .Be(RequestLineLimit);
+        (4 + pathAndQuery.Length + " HTTP/1.1".Length + 2).Should().Be(RequestLineLimit);
     }
 }

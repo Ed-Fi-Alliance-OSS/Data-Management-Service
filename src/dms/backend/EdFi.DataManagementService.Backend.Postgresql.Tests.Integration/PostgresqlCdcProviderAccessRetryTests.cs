@@ -1150,10 +1150,10 @@ internal sealed class PostgresqlConnectorPrincipalBoundaryProbeFactory(string co
                 """SELECT 1 FROM "dms"."DocumentCache" LIMIT 0;""",
                 """SELECT 1 FROM "dms"."CdcHeartbeat" LIMIT 0;""",
                 """
-                    UPDATE "dms"."CdcHeartbeat"
-                    SET "HeartbeatSequence" = "HeartbeatSequence"
-                    WHERE "HeartbeatId" = 1;
-                    """,
+                UPDATE "dms"."CdcHeartbeat"
+                SET "HeartbeatSequence" = "HeartbeatSequence"
+                WHERE "HeartbeatId" = 1;
+                """,
             }
         )
         {

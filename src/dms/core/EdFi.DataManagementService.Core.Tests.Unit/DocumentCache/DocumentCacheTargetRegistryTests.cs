@@ -1275,8 +1275,8 @@ public class DocumentCacheTargetRegistryTests
             DocumentCacheLifecycleState lifecycleState
         )
         {
-            RelationalProviderToken providerToken =
-                resolvedDataStore.RelationalProviderToken ?? RelationalProviderToken.SqlServer;
+            RelationalProviderToken providerToken = resolvedDataStore.RelationalProviderToken
+                ?? RelationalProviderToken.SqlServer;
             DocumentCacheLifecycleObservation lifecycle = new(lifecycleState, false);
             DocumentCacheSqlServerPrerequisiteDetails failedPrerequisites = new(
                 new DocumentCacheProviderPrerequisiteResult(
@@ -1332,8 +1332,8 @@ public class DocumentCacheTargetRegistryTests
             DocumentCacheTargetContextGeneration generation
         )
         {
-            RelationalProviderToken providerToken =
-                resolvedDataStore.RelationalProviderToken ?? RelationalProviderToken.Postgresql;
+            RelationalProviderToken providerToken = resolvedDataStore.RelationalProviderToken
+                ?? RelationalProviderToken.Postgresql;
             DocumentCacheInventoryValidationResult invalidInventory = new(
                 DocumentCacheInventoryStatus.Invalid,
                 "Inventory invalid."
@@ -1375,8 +1375,8 @@ public class DocumentCacheTargetRegistryTests
             DocumentCacheTargetContextGeneration generation
         )
         {
-            RelationalProviderToken providerToken =
-                resolvedDataStore.RelationalProviderToken ?? RelationalProviderToken.Postgresql;
+            RelationalProviderToken providerToken = resolvedDataStore.RelationalProviderToken
+                ?? RelationalProviderToken.Postgresql;
             DocumentCacheTargetObservation observation = DocumentCacheTargetObservation.ResolvedEligible(
                 targetKey,
                 _effectiveSettings,

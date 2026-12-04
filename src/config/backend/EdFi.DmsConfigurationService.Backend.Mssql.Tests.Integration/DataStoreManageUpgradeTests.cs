@@ -139,7 +139,9 @@ public class Given_the_managed_DataStore_migration
                 """,
                 new { Managed = managed, Ordinary = ordinary }
             )
-        ).Should().Be(1);
+        )
+            .Should()
+            .Be(1);
         await UpdateAsync(connection, managed, "Name", "Updated");
         await connection.ExecuteAsync(
             """UPDATE dmscs."DataStore" SET "Name" = 'UPDATED' WHERE "Id" = @Id;""",
@@ -154,7 +156,9 @@ public class Given_the_managed_DataStore_migration
                 """,
                 new { Managed = managed, Ordinary = ordinary }
             )
-        ).Should().Be(1);
+        )
+            .Should()
+            .Be(1);
     }
 
     [Test]

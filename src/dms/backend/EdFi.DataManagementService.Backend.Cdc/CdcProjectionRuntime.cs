@@ -258,8 +258,7 @@ internal sealed class CdcProjectionRuntime(
             throw new CdcWorkflowStateException(CdcWorkflowStateFailure.Contradictory);
         }
         var registry = provider.GetRequiredService<IDocumentCacheTargetRegistry>();
-        var context =
-            registry.CurrentRuntimeSnapshot.GetExecutionContext(targetKey)
+        var context = registry.CurrentRuntimeSnapshot.GetExecutionContext(targetKey)
             ?? throw new CdcWorkflowStateException(CdcWorkflowStateFailure.Unavailable);
         var source = await provider
             .GetRequiredService<IDocumentCachePhysicalSourceFingerprintReader>()

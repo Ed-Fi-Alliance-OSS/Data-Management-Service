@@ -46,8 +46,7 @@ internal static class RelationalWriteRowHelpers
         IReadOnlyList<FlattenedWriteValue> matchedCurrentRowValues
     )
     {
-        var mergePlan =
-            tableWritePlan.CollectionMergePlan
+        var mergePlan = tableWritePlan.CollectionMergePlan
             ?? throw new InvalidOperationException(
                 $"Collection table '{RelationalWriteFlattener.FormatTable(tableWritePlan)}' does not have a compiled collection merge plan."
             );
@@ -74,8 +73,7 @@ internal static class RelationalWriteRowHelpers
         IReadOnlyList<FlattenedWriteValue> matchedCurrentRowValues
     )
     {
-        var mergePlan =
-            tableWritePlan.CollectionMergePlan
+        var mergePlan = tableWritePlan.CollectionMergePlan
             ?? throw new InvalidOperationException(
                 $"Collection table '{RelationalWriteFlattener.FormatTable(tableWritePlan)}' does not have a compiled collection merge plan."
             );

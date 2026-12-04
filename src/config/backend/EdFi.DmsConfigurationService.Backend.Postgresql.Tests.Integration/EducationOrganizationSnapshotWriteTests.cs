@@ -509,7 +509,9 @@ public class EducationOrganizationSnapshotWriteTests
                     """,
                     new { Id = id }
                 )
-            ).Should().Be(("short", 1_049_999L));
+            )
+                .Should()
+                .Be(("short", 1_049_999L));
             (
                 await Connection!.QuerySingleAsync<(string?, long?)>(
                     """
@@ -518,7 +520,9 @@ public class EducationOrganizationSnapshotWriteTests
                     """,
                     new { Id = id }
                 )
-            ).Should().Be(((string?)null, 1_050_000L));
+            )
+                .Should()
+                .Be(((string?)null, 1_050_000L));
         }
     }
 
@@ -1022,9 +1026,7 @@ public class EducationOrganizationSnapshotWriteTests
                 .Should()
                 .Be(new SnapshotTargetResult.Success(3));
             // The reclaim removed generation 1.
-            (await GenerationsAsync(id))
-                .Should()
-                .Equal(2, 3);
+            (await GenerationsAsync(id)).Should().Equal(2, 3);
             List<string> rowsBeforePrune = (await StateAsync(id)).Rows;
 
             (await Repository().PruneAsync(id, CancellationToken.None))

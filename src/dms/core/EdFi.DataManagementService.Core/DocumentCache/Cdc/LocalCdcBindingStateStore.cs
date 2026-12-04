@@ -1540,8 +1540,7 @@ internal sealed class LocalCdcBindingStateStore : ICdcBindingStateStore
 
     private static string CreateTemporaryFilePath(string finalFilePath)
     {
-        string directoryPath =
-            Path.GetDirectoryName(finalFilePath)
+        string directoryPath = Path.GetDirectoryName(finalFilePath)
             ?? throw new InvalidOperationException("CDC local state file path has no parent directory.");
         string fileName = Path.GetFileName(finalFilePath);
 

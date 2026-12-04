@@ -960,73 +960,70 @@ public sealed class PageDocumentIdSqlCompiler(SqlDialect dialect)
             + relationshipGroupCount
             + cursorBoundCount;
 
-        writer.AppendWhereClause(
-            predicateCount,
-            (predicateWriter, index) =>
+        writer.AppendWhereClause(predicateCount, (predicateWriter, index) =>
+        {
+            if (index < predicates.Count)
             {
-                if (index < predicates.Count)
-                {
-                    AppendPredicateSql(predicateWriter, predicates[index]);
-                    return;
-                }
-
-                if (index < valueFilterCount)
-                {
-                    AppendCollectionExistsSql(
-                        predicateWriter,
-                        collectionExistsPredicates[index - predicates.Count]
-                    );
-                    return;
-                }
-
-                var authorizationFilterIndex = index - valueFilterCount;
-
-                if (authorizationFilterIndex < orderedAndFilters.Count)
-                {
-                    AppendOrderedAuthorizationAndFilterSql(
-                        predicateWriter,
-                        rootTable,
-                        authorization!,
-                        orderedAndFilters[authorizationFilterIndex]
-                    );
-                    return;
-                }
-
-                var afterAuthorizationFilterIndex = authorizationFilterIndex - orderedAndFilters.Count;
-
-                if (ownershipTokenParameterization is not null && afterAuthorizationFilterIndex == 0)
-                {
-                    AppendOwnershipFilterSql(predicateWriter, ownershipTokenParameterization);
-                    return;
-                }
-
-                var afterOwnershipFilterIndex = afterAuthorizationFilterIndex - ownershipFilterCount;
-
-                if (hasRelationshipGroup && afterOwnershipFilterIndex == 0)
-                {
-                    AppendAuthorizationSql(
-                        predicateWriter,
-                        rootTable,
-                        authorization!,
-                        authorizationClaimParameterization
-                            ?? throw new InvalidOperationException(
-                                "Authorization SQL emission requires a claim EdOrg parameterization when authorization strategies are present."
-                            ),
-                        cursor
-                    );
-                    return;
-                }
-
-                AppendCursorBoundSql(
-                    predicateWriter,
-                    cursor
-                        ?? throw new InvalidOperationException(
-                            "Cursor bound SQL emission requires a cursor candidate mode."
-                        ),
-                    afterOwnershipFilterIndex - relationshipGroupCount
-                );
+                AppendPredicateSql(predicateWriter, predicates[index]);
+                return;
             }
-        );
+
+            if (index < valueFilterCount)
+            {
+                AppendCollectionExistsSql(
+                    predicateWriter,
+                    collectionExistsPredicates[index - predicates.Count]
+                );
+                return;
+            }
+
+            var authorizationFilterIndex = index - valueFilterCount;
+
+            if (authorizationFilterIndex < orderedAndFilters.Count)
+            {
+                AppendOrderedAuthorizationAndFilterSql(
+                    predicateWriter,
+                    rootTable,
+                    authorization!,
+                    orderedAndFilters[authorizationFilterIndex]
+                );
+                return;
+            }
+
+            var afterAuthorizationFilterIndex = authorizationFilterIndex - orderedAndFilters.Count;
+
+            if (ownershipTokenParameterization is not null && afterAuthorizationFilterIndex == 0)
+            {
+                AppendOwnershipFilterSql(predicateWriter, ownershipTokenParameterization);
+                return;
+            }
+
+            var afterOwnershipFilterIndex = afterAuthorizationFilterIndex - ownershipFilterCount;
+
+            if (hasRelationshipGroup && afterOwnershipFilterIndex == 0)
+            {
+                AppendAuthorizationSql(
+                    predicateWriter,
+                    rootTable,
+                    authorization!,
+                    authorizationClaimParameterization
+                        ?? throw new InvalidOperationException(
+                            "Authorization SQL emission requires a claim EdOrg parameterization when authorization strategies are present."
+                        ),
+                    cursor
+                );
+                return;
+            }
+
+            AppendCursorBoundSql(
+                predicateWriter,
+                cursor
+                    ?? throw new InvalidOperationException(
+                        "Cursor bound SQL emission requires a cursor candidate mode."
+                    ),
+                afterOwnershipFilterIndex - relationshipGroupCount
+            );
+        });
     }
 
     /// <summary>
@@ -1233,13 +1230,11 @@ public sealed class PageDocumentIdSqlCompiler(SqlDialect dialect)
         for (var stepIndex = 0; stepIndex < pathSteps.Count - 1; stepIndex++)
         {
             var step = pathSteps[stepIndex];
-            var targetTable =
-                step.TargetTable
+            var targetTable = step.TargetTable
                 ?? throw new InvalidOperationException(
                     "Custom view authorization transitive path steps must include a target table for intermediate joins."
                 );
-            var targetColumn =
-                step.TargetColumnName
+            var targetColumn = step.TargetColumnName
                 ?? throw new InvalidOperationException(
                     "Custom view authorization transitive path steps must include a target column for intermediate joins."
                 );
@@ -1509,13 +1504,11 @@ public sealed class PageDocumentIdSqlCompiler(SqlDialect dialect)
         // the person column. RelationshipAuthorizationPersonSubjectPath enforces that at construction, so a
         // one-step transitive path cannot reach here.
         var firstStep = pathSteps[0];
-        var firstHopTable =
-            firstStep.TargetTable
+        var firstHopTable = firstStep.TargetTable
             ?? throw new InvalidOperationException(
                 "Transitive People authorization path steps must include a target table for first-hop joins."
             );
-        var firstHopColumn =
-            firstStep.TargetColumnName
+        var firstHopColumn = firstStep.TargetColumnName
             ?? throw new InvalidOperationException(
                 "Transitive People authorization path steps must include a target column for first-hop joins."
             );
@@ -1544,13 +1537,11 @@ public sealed class PageDocumentIdSqlCompiler(SqlDialect dialect)
         for (var stepIndex = 1; stepIndex < pathSteps.Count - 1; stepIndex++)
         {
             var step = pathSteps[stepIndex];
-            var targetTable =
-                step.TargetTable
+            var targetTable = step.TargetTable
                 ?? throw new InvalidOperationException(
                     "Transitive People authorization path steps must include a target table for intermediate joins."
                 );
-            var targetColumn =
-                step.TargetColumnName
+            var targetColumn = step.TargetColumnName
                 ?? throw new InvalidOperationException(
                     "Transitive People authorization path steps must include a target column for intermediate joins."
                 );

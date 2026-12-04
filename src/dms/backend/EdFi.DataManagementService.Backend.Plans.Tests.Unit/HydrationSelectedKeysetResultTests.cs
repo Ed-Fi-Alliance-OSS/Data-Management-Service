@@ -679,9 +679,7 @@ public class Given_HydrationReader_With_A_Selected_Keyset_Result_Set
     {
         // A zero-size page returns an empty result set rather than none, so the read succeeds and
         // reports no boundary — which is what ends the walk instead of failing it.
-        (await ReadMaximum(CreateAnchoredSelectedKeysTable(), carriesAnchorColumn: true))
-            .Should()
-            .BeNull();
+        (await ReadMaximum(CreateAnchoredSelectedKeysTable(), carriesAnchorColumn: true)).Should().BeNull();
     }
 
     [Test]

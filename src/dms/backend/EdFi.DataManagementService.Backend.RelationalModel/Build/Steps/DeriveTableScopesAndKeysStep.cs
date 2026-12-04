@@ -58,8 +58,7 @@ public sealed class DeriveTableScopesAndKeysStep : IRelationalModelBuilderStep
         );
         var resourceName = RequireContextValue(context.ResourceName, nameof(context.ResourceName));
 
-        var jsonSchemaForInsert =
-            context.JsonSchemaForInsert
+        var jsonSchemaForInsert = context.JsonSchemaForInsert
             ?? throw new InvalidOperationException(
                 "JsonSchemaForInsert must be provided before deriving table scopes."
             );
@@ -72,8 +71,8 @@ public sealed class DeriveTableScopesAndKeysStep : IRelationalModelBuilderStep
         JsonSchemaUnsupportedKeywordValidator.Validate(rootSchema, "$");
 
         var physicalSchema = RelationalNameConventions.NormalizeSchemaName(projectEndpointName);
-        var rootBaseName =
-            context.RootTableNameOverride ?? RelationalNameConventions.ToPascalCase(resourceName);
+        var rootBaseName = context.RootTableNameOverride
+            ?? RelationalNameConventions.ToPascalCase(resourceName);
         var resourceLabel = $"{projectName}:{resourceName}";
         var storageKind = context.IsDescriptorResource
             ? ResourceStorageKind.SharedDescriptorTable

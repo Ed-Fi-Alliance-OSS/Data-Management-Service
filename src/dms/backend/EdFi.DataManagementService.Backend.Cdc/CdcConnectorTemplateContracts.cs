@@ -901,10 +901,9 @@ internal static class CdcConnectorTemplateContractValidation
             return true;
         }
 
-        string prefix =
-            _generatedKafkaSecurityPrefixes.FirstOrDefault(prefix =>
-                propertyName.StartsWith(prefix, StringComparison.Ordinal)
-            ) ?? string.Empty;
+        string prefix = _generatedKafkaSecurityPrefixes.FirstOrDefault(prefix =>
+            propertyName.StartsWith(prefix, StringComparison.Ordinal)
+        ) ?? string.Empty;
 
         return prefix.Length > 0 && IsKafkaCertificateChainProperty(propertyName[prefix.Length..]);
     }
@@ -914,10 +913,9 @@ internal static class CdcConnectorTemplateContractValidation
 
     private static bool IsConnectorKafkaEmptyValueProperty(string propertyName)
     {
-        string prefix =
-            _generatedKafkaSecurityPrefixes.FirstOrDefault(prefix =>
-                propertyName.StartsWith(prefix, StringComparison.Ordinal)
-            ) ?? string.Empty;
+        string prefix = _generatedKafkaSecurityPrefixes.FirstOrDefault(prefix =>
+            propertyName.StartsWith(prefix, StringComparison.Ordinal)
+        ) ?? string.Empty;
 
         return prefix.Length > 0 && IsKafkaEmptyValueProperty(propertyName[prefix.Length..]);
     }

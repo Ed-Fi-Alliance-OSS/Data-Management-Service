@@ -442,8 +442,7 @@ public static class PerfBenchmarkSidePipeline
     public static async Task CommitWithoutFlushWaitAsync(string leasedConnectionString)
     {
         NpgsqlConnectionStringBuilder unpooled = new(leasedConnectionString) { Pooling = false };
-        string database =
-            unpooled.Database
+        string database = unpooled.Database
             ?? throw new PerfObservationException("The leased connection string names no database.");
 
         await using (NpgsqlConnection connection = new(unpooled.ConnectionString))
