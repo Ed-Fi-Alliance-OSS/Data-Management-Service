@@ -2076,7 +2076,7 @@ public sealed class RelationalDocumentStoreRepository(
     )
     {
         var resourceKeyId = RelationalWriteSupport.GetResourceKeyIdOrThrow(mappingSet, resource);
-        var command = BuildQueryCandidateSelectionCommand(mappingSet, readPlan, plannedQuery);
+        var command = BuildQueryCandidateSelectionCommand(mappingSet.Key.Dialect, readPlan, plannedQuery);
 
         return await _commandExecutor
             .ExecuteReaderAsync(
@@ -2098,21 +2098,29 @@ public sealed class RelationalDocumentStoreRepository(
             .ConfigureAwait(false);
     }
 
-    private static RelationalCommand BuildQueryCandidateSelectionCommand(
-        MappingSet mappingSet,
+    /// <summary>
+    /// Builds the read-acceleration candidate command. On SQL Server the batch declares its JSON page
+    /// carrier, so a planned parameter of the same name moves to a free name in this command only; the
+    /// planned query itself, which the hydration batch, selected-page hydration and relational fallback
+    /// keep using, is not changed.
+    /// </summary>
+    internal static RelationalCommand BuildQueryCandidateSelectionCommand(
+        SqlDialect dialect,
         ResourceReadPlan readPlan,
         PageKeysetSpec.Query plannedQuery
     )
     {
-        var commandText = HydrationBatchBuilder.BuildCandidateMetadataBatch(
-            readPlan,
-            plannedQuery,
-            mappingSet.Key.Dialect
-        );
+        var candidateQuery =
+            dialect is SqlDialect.Mssql
+                ? QueryCandidateCarrierParameterRemap.MoveOffCarrier(
+                    plannedQuery,
+                    KeysetTableConventions.MssqlCarrierVariableName
+                )
+                : plannedQuery;
 
         return new RelationalCommand(
-            commandText,
-            BuildQueryCandidateSelectionParameters(plannedQuery, mappingSet.Key.Dialect)
+            HydrationBatchBuilder.BuildCandidateMetadataBatch(readPlan, candidateQuery, dialect),
+            BuildQueryCandidateSelectionParameters(candidateQuery, dialect)
         );
     }
 

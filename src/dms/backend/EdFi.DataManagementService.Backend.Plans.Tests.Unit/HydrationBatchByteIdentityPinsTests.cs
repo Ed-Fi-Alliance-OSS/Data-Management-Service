@@ -257,6 +257,76 @@ public class Given_Hydration_Batches_Pinned_Against_Main
             .Be(_pins[pinId], $"pin '{pinId}' must stay byte-identical to main; actual text:\n{text}");
     }
 
+    /// <summary>
+    /// The SQL Server candidate command the repository builds binds a non-colliding planned query exactly
+    /// as <c>main</c> bound it: the JSON carrier is a declared batch variable, not a parameter.
+    /// </summary>
+    [Test]
+    public void It_binds_the_sql_server_candidate_command_as_pinned_for_a_non_colliding_query()
+    {
+        var keyset = Traditional(
+            _mssqlPlan,
+            SqlDialect.Mssql,
+            PageOrderingMode.DocumentId,
+            includeTotalCount: true,
+            limit: 25L
+        );
+
+        var command = RelationalDocumentStoreRepository.BuildQueryCandidateSelectionCommand(
+            SqlDialect.Mssql,
+            _mssqlPlan,
+            keyset
+        );
+
+        Sha256(DescribeRelationalParameters(new SqlCommand(), command))
+            .Should()
+            .Be(_pins["mssql.candidate.traditional.documentid.count.limit25.binding"]);
+    }
+
+    /// <summary>
+    /// Building the candidate command for a query whose field is planned as <c>@page_keyset</c> moves the
+    /// field in that command only: the same planned query still hydrates and binds exactly as pinned.
+    /// </summary>
+    [Test]
+    public void It_keeps_the_pinned_hydration_text_and_binding_after_the_candidate_command_moved_a_collider()
+    {
+        var keyset = CollidingTraditional(_mssqlPlan, SqlDialect.Mssql, "page_keyset");
+
+        var command = RelationalDocumentStoreRepository.BuildQueryCandidateSelectionCommand(
+            SqlDialect.Mssql,
+            _mssqlPlan,
+            keyset
+        );
+
+        command.Parameters.Select(static parameter => parameter.Name).Should().Contain("@page_keyset_2");
+        Sha256(
+                HydrationBatchBuilder.Build(
+                    _mssqlPlan,
+                    keyset,
+                    SqlDialect.Mssql,
+                    new HydrationExecutionOptions()
+                )
+            )
+            .Should()
+            .Be(_pins["mssql.query.traditional.collision.page_keyset.build"]);
+        Sha256(
+                HydrationBatchBuilder.BuildConsistent(
+                    _mssqlPlan,
+                    keyset,
+                    SqlDialect.Mssql,
+                    new HydrationExecutionOptions()
+                )
+            )
+            .Should()
+            .Be(_pins["mssql.query.traditional.collision.page_keyset.consistent"]);
+        Sha256(DescribeBinding(new SqlCommand(), keyset))
+            .Should()
+            .Be(_pins["mssql.query.traditional.collision.page_keyset.binding"]);
+        Sha256(DescribeCandidateBinding(new SqlCommand(), keyset))
+            .Should()
+            .Be(_pins["mssql.candidate.traditional.collision.page_keyset.binding"]);
+    }
+
     private void RegisterMssqlQueryKeysets()
     {
         const SqlDialect Dialect = SqlDialect.Mssql;
@@ -531,6 +601,27 @@ public class Given_Hydration_Batches_Pinned_Against_Main
                 parameter.ParameterName = binding.Name;
                 parameter.Value = binding.Value ?? DBNull.Value;
                 binding.ConfigureParameter?.Invoke(parameter);
+                command.Parameters.Add(parameter);
+            }
+
+            return DescribeParameters(command);
+        }
+    }
+
+    /// <summary>
+    /// A repository-built command's parameters, applied the way the provider executors apply them: name,
+    /// value, then the binding's own configuration.
+    /// </summary>
+    private static string DescribeRelationalParameters(DbCommand command, RelationalCommand relationalCommand)
+    {
+        using (command)
+        {
+            foreach (var relationalParameter in relationalCommand.Parameters)
+            {
+                var parameter = command.CreateParameter();
+                parameter.ParameterName = relationalParameter.Name;
+                parameter.Value = relationalParameter.Value ?? DBNull.Value;
+                relationalParameter.ConfigureParameter?.Invoke(parameter);
                 command.Parameters.Add(parameter);
             }
 

@@ -1,0 +1,140 @@
+// SPDX-License-Identifier: Apache-2.0
+// Licensed to the Ed-Fi Alliance under one or more agreements.
+// The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
+// See the LICENSE and NOTICES files in the project root for more information.
+
+using EdFi.DataManagementService.Backend.External;
+using EdFi.DataManagementService.Backend.External.Plans;
+
+namespace EdFi.DataManagementService.Backend;
+
+/// <summary>
+/// Moves a planned query parameter off the name of a batch variable the candidate-metadata command
+/// declares, for that one command. The SQL Server candidate batch declares its JSON page carrier, so a
+/// planned parameter with the same name (compared case-insensitively, as variable names follow the
+/// instance collation) would be declared twice.
+/// </summary>
+/// <remarks>
+/// The result is a local of the candidate command and is never stored or returned to a caller: the
+/// hydration batch, the selected-page hydration, and the relational fallback keep the planned query,
+/// whose text and binding are unchanged. Only the colliding name and its tokens change; every value,
+/// binding, and the order of both parameter inventories are kept.
+/// </remarks>
+internal static class QueryCandidateCarrierParameterRemap
+{
+    /// <summary>
+    /// Returns <paramref name="plannedQuery" /> itself when no planned parameter is named
+    /// <paramref name="carrierBareName" />; otherwise a copy in which that parameter is named the first
+    /// free <c>&lt;carrier&gt;_&lt;n&gt;</c>, n ≥ 2.
+    /// </summary>
+    public static PageKeysetSpec.Query MoveOffCarrier(
+        PageKeysetSpec.Query plannedQuery,
+        string carrierBareName
+    )
+    {
+        ArgumentNullException.ThrowIfNull(plannedQuery);
+        ArgumentException.ThrowIfNullOrWhiteSpace(carrierBareName);
+
+        var plan = plannedQuery.Plan;
+        QuerySqlParameter[] plannedParameters =
+        [
+            .. plan.PageParametersInOrder,
+            .. plan.TotalCountParametersInOrder ?? [],
+        ];
+
+        if (
+            !Array.Exists(plannedParameters, parameter => IsCarrier(parameter.ParameterName, carrierBareName))
+        )
+        {
+            return plannedQuery;
+        }
+
+        var replacementName = FirstFreeName(plannedParameters, carrierBareName);
+
+        string Rename(string name) => IsCarrier(name, carrierBareName) ? replacementName : name;
+
+        QuerySqlParameter Move(QuerySqlParameter parameter) =>
+            parameter with
+            {
+                ParameterName = Rename(parameter.ParameterName),
+            };
+
+        // Every planned name maps to itself except the collider, so a token the plan does not declare
+        // still fails the strict rewrite instead of passing through unbound. A replacement takes the whole
+        // token's place, so it carries its own '@'.
+        Dictionary<string, string> tokenReplacements = new(StringComparer.Ordinal);
+
+        foreach (var name in plannedParameters.Select(static parameter => parameter.ParameterName))
+        {
+            tokenReplacements[name] = $"@{Rename(name)}";
+        }
+
+        return plannedQuery with
+        {
+            Plan = plan with
+            {
+                PageDocumentIdSql = RelationalParameterTokenRewriter.Rewrite(
+                    plan.PageDocumentIdSql,
+                    tokenReplacements
+                ),
+                TotalCountSql = plan.TotalCountSql is null
+                    ? null
+                    : RelationalParameterTokenRewriter.Rewrite(plan.TotalCountSql, tokenReplacements),
+                PageParametersInOrder = [.. plan.PageParametersInOrder.Select(Move)],
+                TotalCountParametersInOrder = plan.TotalCountParametersInOrder is { } totalCountParameters
+                    ? [.. totalCountParameters.Select(Move)]
+                    : null,
+            },
+            ParameterValues = RekeyValues(plannedQuery.ParameterValues, carrierBareName, replacementName),
+        };
+    }
+
+    private static string FirstFreeName(
+        IEnumerable<QuerySqlParameter> plannedParameters,
+        string carrierBareName
+    )
+    {
+        var takenNames = plannedParameters
+            .Select(static parameter => parameter.ParameterName)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var suffix = 2;
+
+        while (takenNames.Contains($"{carrierBareName}_{suffix}"))
+        {
+            suffix++;
+        }
+
+        return $"{carrierBareName}_{suffix}";
+    }
+
+    private static Dictionary<string, object?> RekeyValues(
+        IReadOnlyDictionary<string, object?> parameterValues,
+        string carrierBareName,
+        string replacementName
+    )
+    {
+        Dictionary<string, object?> rekeyed = new(
+            parameterValues is Dictionary<string, object?> dictionary
+                ? dictionary.Comparer
+                : StringComparer.Ordinal
+        );
+
+        foreach (var (name, value) in parameterValues)
+        {
+            var key = IsCarrier(name, carrierBareName) ? replacementName : name;
+
+            if (!rekeyed.TryAdd(key, value))
+            {
+                throw new InvalidOperationException(
+                    $"Query parameter values already hold a value named '{key}', so the parameter named "
+                        + $"like the candidate carrier '@{carrierBareName}' cannot move to it."
+                );
+            }
+        }
+
+        return rekeyed;
+    }
+
+    private static bool IsCarrier(string parameterName, string carrierBareName) =>
+        string.Equals(parameterName, carrierBareName, StringComparison.OrdinalIgnoreCase);
+}

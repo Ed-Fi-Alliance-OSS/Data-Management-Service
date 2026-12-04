@@ -164,6 +164,7 @@ public static class HydrationBatchBuilder
         var sqlDialect = SqlDialectFactory.Create(dialect);
         var planDialect = PlanSqlDialectFactory.Create(dialect);
         var writer = new SqlWriter(sqlDialect);
+        var metadataKeyset = plan.KeysetTable;
 
         // The selected keys are returned even though this batch's candidates come from the metadata
         // rows: the page's continuation boundary describes what selection chose, and a row deleted
@@ -174,10 +175,13 @@ public static class HydrationBatchBuilder
         }
         else
         {
-            planDialect.AppendCreateKeysetTempTable(writer, plan.KeysetTable, CarriesSelectedAnchor(keyset));
-            writer.AppendLine();
-
-            AppendKeysetMaterialization(writer, planDialect, plan.KeysetTable, keyset);
+            metadataKeyset = plan.KeysetTable with
+            {
+                Table = new SqlRelationRef.MssqlJsonPageKeyset(
+                    KeysetTableConventions.MssqlCarrierVariableName
+                ),
+            };
+            AppendMssqlCandidateKeysetSelection(writer, plan.KeysetTable, keyset);
         }
 
         writer.AppendLine();
@@ -188,9 +192,70 @@ public static class HydrationBatchBuilder
             writer.AppendLine();
         }
 
-        planDialect.AppendDocumentMetadataSelect(writer, plan.KeysetTable, plan.Model.Root.Table);
+        planDialect.AppendDocumentMetadataSelect(writer, metadataKeyset, plan.Model.Root.Table);
 
         return writer.ToString();
+    }
+
+    /// <summary>
+    /// Selects the SQL Server candidate page into a JSON batch variable, then returns the selected keys
+    /// read back from it. The metadata select reads the same variable, so the batch writes no temp
+    /// table and holds no table variable; the <c>DECLARE</c> and the assignment return no result set.
+    /// </summary>
+    /// <remarks>
+    /// A planned parameter named like the carrier would collide with this <c>DECLARE</c>; the repository
+    /// moves such a parameter off the name for this command only before it builds the batch.
+    /// </remarks>
+    private static void AppendMssqlCandidateKeysetSelection(
+        SqlWriter writer,
+        KeysetTableContract keyset,
+        PageKeysetSpec.Query query
+    )
+    {
+        const string Carrier = KeysetTableConventions.MssqlCarrierVariableName;
+
+        var carriesAnchor = CarriesSelectedAnchor(query);
+        var idName = keyset.DocumentIdColumnName.Value;
+        var id = writer.Dialect.QuoteIdentifier(idName);
+        var anchor = writer.Dialect.QuoteIdentifier(HydrationSqlConventions.SelectedAnchorColumnName);
+        var columns = carriesAnchor ? $"{id}, {anchor}" : id;
+        var jsonColumns = $"{id} bigint '$.{idName}'";
+        var keyColumns = $"k.{id}";
+
+        if (carriesAnchor)
+        {
+            jsonColumns += $", {anchor} bigint '$.{HydrationSqlConventions.SelectedAnchorColumnName}'";
+            keyColumns += $", k.{anchor}";
+        }
+
+        writer.Append("DECLARE ").AppendParameter(Carrier).AppendLine(" nvarchar(max);");
+        writer.AppendLine("WITH page_ids AS (");
+
+        if (HasZeroPageSelectionSize(query))
+        {
+            // Same columns as any other page, so the selected-key result set keeps its shape.
+            writer.Append($"SELECT CAST(NULL AS bigint) AS {id}");
+
+            if (carriesAnchor)
+            {
+                writer.Append($", CAST(NULL AS bigint) AS {anchor}");
+            }
+
+            writer.AppendLine(" WHERE 1 = 0");
+        }
+        else
+        {
+            writer.AppendLine(PlanSqlStatementText.AsEmbeddableBody(query.Plan.PageDocumentIdSql));
+        }
+
+        writer
+            .AppendLine(")")
+            .Append("SELECT ")
+            .AppendParameter(Carrier)
+            .AppendLine($" = (SELECT {columns} FROM page_ids FOR JSON PATH);")
+            .Append($"SELECT {keyColumns} FROM OPENJSON(")
+            .AppendParameter(Carrier)
+            .AppendLine($") WITH ({jsonColumns}) k;");
     }
 
     /// <summary>
