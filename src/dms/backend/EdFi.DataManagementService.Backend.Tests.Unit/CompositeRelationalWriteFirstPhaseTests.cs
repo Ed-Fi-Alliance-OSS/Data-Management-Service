@@ -755,6 +755,48 @@ public class Given_The_Composite_Relational_Write_First_Phase
     }
 
     [Test]
+    public async Task It_declares_the_standalone_stored_namespace_prefix_patterns_as_nvarchar_max_on_sql_server()
+    {
+        // A deferred no-claims relationship denial sends the request to ordered segments, so the stored
+        // namespace check runs as a command of its own rather than co-batched with the capture.
+        var input = CreateInput(
+            RelationalWriteOperationKind.Put,
+            includeReadPlan: false,
+            dialect: SqlDialect.Mssql
+        ) with
+        {
+            StoredNamespaceAuthorization = CreateStoredNamespaceAuthorization(SqlDialect.Mssql),
+        };
+        input = input with
+        {
+            StoredRelationshipAuthorization =
+                Given_Default_Relational_Write_Executor.CreateStoredSchoolIdNoClaimsAuthorization(input),
+        };
+        var session = new ScriptedWriteSession(
+            CreateCaptureReader(new CapturedTarget(345L, 44L, ExistingDocumentUuid.Value)),
+            CreateReader(CreateAuthorizationTable())
+        )
+        {
+            Dialect = SqlDialect.Mssql,
+        };
+
+        await CreateSut().ResolveAsync(input, session);
+
+        // The standalone check is built as a write too, so its prefix patterns keep one declaration whatever
+        // the caller's claims.
+        session.Commands.Should().HaveCount(2);
+        MssqlParameterDeclarationTestSupport
+            .Declarations(session.Commands[1])
+            .Where(declaration =>
+                declaration.Key.Contains("namespacePrefixes", StringComparison.OrdinalIgnoreCase)
+            )
+            .Select(declaration => declaration.Value)
+            .Should()
+            .NotBeEmpty()
+            .And.AllBeEquivalentTo((SqlDbType.NVarChar, -1, (byte)0, (byte)0));
+    }
+
+    [Test]
     public async Task It_rejects_missing_hydration_metadata_for_a_captured_target()
     {
         var input = CreateInput(RelationalWriteOperationKind.Put);
