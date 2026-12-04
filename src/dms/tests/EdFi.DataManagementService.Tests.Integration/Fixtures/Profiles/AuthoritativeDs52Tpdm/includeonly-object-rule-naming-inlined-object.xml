@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    An IncludeOnly root that includes description and names contentStandard, an object stored in
+    the LearningStandard table, with an Object rule.
+-->
+<Profile name="IncludeOnly-Object-Rule-Naming-Inlined-Object">
+    <Resource name="LearningStandard">
+        <WriteContentType memberSelection="IncludeOnly">
+            <Property name="description" />
+            <Object name="contentStandard" memberSelection="IncludeAll" />
+        </WriteContentType>
+    </Resource>
+</Profile>

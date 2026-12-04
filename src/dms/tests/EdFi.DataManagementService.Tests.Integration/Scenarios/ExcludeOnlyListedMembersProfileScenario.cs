@@ -61,6 +61,8 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         "application/vnd.ed-fi.learningstandard.excludeonly-collection-beside-unnamed-object.writable+json";
     private const string IncludeOnlyUnnamedObjectWritable =
         "application/vnd.ed-fi.learningstandard.includeonly-description-beside-unnamed-object.writable+json";
+    private const string IncludeOnlyObjectRuleWritable =
+        "application/vnd.ed-fi.learningstandard.includeonly-object-rule-naming-inlined-object.writable+json";
     private const string ExtensionWithObjectWritable =
         "application/vnd.ed-fi.school.excludeonly-extension-with-object.writable+json";
     private const string ExtensionObjectWritable =
@@ -1256,6 +1258,86 @@ internal static class ExcludeOnlyListedMembersProfileScenario
 
     private static JsonArray Authors(params string[] authors) =>
         new([.. authors.Select(author => (JsonNode)new JsonObject { ["author"] = author })]);
+
+    // ---------------------------------------------------------------------------------------------
+    // An IncludeOnly rule that names an object stored in its parent's table
+    // ---------------------------------------------------------------------------------------------
+
+    public static Task It_updates_by_put_through_an_IncludeOnly_rule_that_names_an_inlined_object(
+        ApiIntegrationHarness harness
+    ) => UpdateThroughAnIncludeOnlyObjectRuleAsync(harness, HttpMethod.Put);
+
+    public static Task It_updates_by_post_through_an_IncludeOnly_rule_that_names_an_inlined_object(
+        ApiIntegrationHarness harness
+    ) => UpdateThroughAnIncludeOnlyObjectRuleAsync(harness, HttpMethod.Post);
+
+    /// <summary>
+    /// The IncludeOnly rule includes description and names contentStandard, whose members are
+    /// columns of the LearningStandard table, with an IncludeAll Object rule. The update changes
+    /// description and contentStandard.title, and keeps academicSubjects, which the rule leaves
+    /// out, as stored.
+    /// </summary>
+    private static async Task UpdateThroughAnIncludeOnlyObjectRuleAsync(
+        ApiIntegrationHarness harness,
+        HttpMethod method
+    )
+    {
+        await SeedDescriptorsAsync(harness);
+        string learningStandardId = $"INCLUDEONLY-OBJECT-RULE-LS-{method.Method}";
+        string location = await CreateAsync(
+            harness,
+            LearningStandardsEndpoint,
+            LearningStandard(learningStandardId, "Original", "A")
+        );
+
+        string description = $"Updated by {method.Method}";
+        JsonObject update = LearningStandard(learningStandardId, description, "B");
+        update["contentStandard"]!["version"] = "A-version";
+        update["academicSubjects"] = new JsonArray(
+            new JsonObject
+            {
+                ["academicSubjectDescriptor"] = Descriptor("AcademicSubjectDescriptor", "Science"),
+            }
+        );
+        string path = LearningStandardsEndpoint;
+        HttpStatusCode expectedStatus = HttpStatusCode.OK;
+        if (method == HttpMethod.Put)
+        {
+            update["id"] = location.Split('/')[^1];
+            path = location;
+            expectedStatus = HttpStatusCode.NoContent;
+        }
+
+        using HttpResponseMessage response = await SendAsync(
+            harness,
+            method,
+            path,
+            update,
+            IncludeOnlyObjectRuleWritable
+        );
+        response
+            .StatusCode.Should()
+            .Be(expectedStatus, $"{method}: {await response.Content.ReadAsStringAsync()}");
+
+        JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
+        stored["description"]!.GetValue<string>().Should().Be(description, $"{method}: {stored}");
+        stored["contentStandard"]!["title"]!
+            .GetValue<string>()
+            .Should()
+            .Be("B", $"{method}: the rule names contentStandard: {stored}");
+        stored["contentStandard"]!["version"]!
+            .GetValue<string>()
+            .Should()
+            .Be("A-version", $"{method}: {stored}");
+        stored["academicSubjects"]!
+            .AsArray()
+            .Select(item => item!["academicSubjectDescriptor"]!.GetValue<string>())
+            .Should()
+            .Equal(
+                [Descriptor("AcademicSubjectDescriptor", "Mathematics")],
+                $"{method}: the rule does not include academicSubjects: {stored}"
+            );
+    }
 
     public static async Task It_creates_a_school_without_the_listed_extension(ApiIntegrationHarness harness)
     {

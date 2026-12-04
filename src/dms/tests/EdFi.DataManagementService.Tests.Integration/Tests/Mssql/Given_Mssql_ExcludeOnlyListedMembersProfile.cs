@@ -121,6 +121,18 @@ public sealed class Given_Mssql_ExcludeOnlyListedMembersProfile : MssqlApiIntegr
         );
 
     [Test]
+    public Task It_updates_by_put_through_an_IncludeOnly_rule_that_names_an_inlined_object() =>
+        ExcludeOnlyListedMembersProfileScenario.It_updates_by_put_through_an_IncludeOnly_rule_that_names_an_inlined_object(
+            Harness
+        );
+
+    [Test]
+    public Task It_updates_by_post_through_an_IncludeOnly_rule_that_names_an_inlined_object() =>
+        ExcludeOnlyListedMembersProfileScenario.It_updates_by_post_through_an_IncludeOnly_rule_that_names_an_inlined_object(
+            Harness
+        );
+
+    [Test]
     public Task It_creates_a_school_without_the_listed_extension() =>
         ExcludeOnlyListedMembersProfileScenario.It_creates_a_school_without_the_listed_extension(Harness);
 
