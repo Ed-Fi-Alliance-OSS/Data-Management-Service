@@ -31,8 +31,8 @@ namespace EdFi.DataManagementService.Backend.Postgresql.Tests.Integration;
 internal sealed class GuardedNoOpCompetingBumpCoordinator(NpgsqlDataSourceProvider dataSourceProvider)
     : IAsyncDisposable
 {
-    private readonly NpgsqlDataSourceProvider _dataSourceProvider =
-        dataSourceProvider ?? throw new ArgumentNullException(nameof(dataSourceProvider));
+    private readonly NpgsqlDataSourceProvider _dataSourceProvider = dataSourceProvider
+        ?? throw new ArgumentNullException(nameof(dataSourceProvider));
 
     private NpgsqlConnection? _connection;
     private NpgsqlTransaction? _transaction;

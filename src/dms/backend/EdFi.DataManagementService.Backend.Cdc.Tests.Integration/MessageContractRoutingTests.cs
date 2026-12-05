@@ -101,20 +101,19 @@ public sealed class Given_MessageContractRouting(CdcProvider provider)
             f.ScenarioId == $"MC-FIX-{ProviderPrefix}-ORDINARY-LINK-BEARING-STUDENT-SCHOOL-ASSOCIATION"
         );
         _delete = fixtures.Single(f => f.ScenarioId == $"MC-FIX-{ProviderPrefix}-DOCUMENT-DELETE");
-        _artifacts =
-            CoreCdc
-                .CdcArtifactNameGenerator.Render(
-                    new(
-                        "contract",
-                        "edfi",
-                        "routing",
-                        1,
-                        provider == CdcProvider.Postgresql
-                            ? CoreCdc.CdcProvider.Postgresql
-                            : CoreCdc.CdcProvider.SqlServer
-                    )
+        _artifacts = CoreCdc
+            .CdcArtifactNameGenerator.Render(
+                new(
+                    "contract",
+                    "edfi",
+                    "routing",
+                    1,
+                    provider == CdcProvider.Postgresql
+                        ? CoreCdc.CdcProvider.Postgresql
+                        : CoreCdc.CdcProvider.SqlServer
                 )
-                .Inventory
+            )
+            .Inventory
             ?? throw new InvalidOperationException("Invalid message contract artifact input.");
         Dictionary<string, string> config = new()
         {

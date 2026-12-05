@@ -87,8 +87,7 @@ public static class SystemAdministrator
             );
         }
         using JsonDocument document = JsonDocument.Parse(await response.Content.ReadAsStringAsync(token));
-        string accessToken =
-            document.RootElement.GetProperty("access_token").GetString()
+        string accessToken = document.RootElement.GetProperty("access_token").GetString()
             ?? throw new InvalidOperationException("CMS token response is missing a token.");
         int expiresIn = document.RootElement.TryGetProperty("expires_in", out JsonElement expiry)
             ? expiry.GetInt32()

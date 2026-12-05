@@ -68,11 +68,8 @@ internal static class CursorPagingPropertyScenarios
         int iterations = 100
     )
     {
-        generator.Sample(
-            assertion,
-            iter: iterations,
-            threads: 1,
-            print: value => JsonSerializer.Serialize(value)
+        generator.Sample(assertion, iter: iterations, threads: 1, print: value =>
+            JsonSerializer.Serialize(value)
         );
         TestContext.Out.WriteLine($"CsCheck 5.0.1: {distribution}: {iterations} samples");
     }

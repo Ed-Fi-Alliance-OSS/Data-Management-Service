@@ -626,8 +626,9 @@ public class Given_A_Mssql_Generated_Ddl_RelationalChangeQueryRepository
         );
 
         ProjectSchema projectSchema = new(effectiveProjectSchema.ProjectSchema, NullLogger.Instance);
-        JsonNode resourceSchemaNode =
-            projectSchema.FindResourceSchemaNodeByResourceName(new ResourceName(resourceName))
+        JsonNode resourceSchemaNode = projectSchema.FindResourceSchemaNodeByResourceName(
+            new ResourceName(resourceName)
+        )
             ?? projectSchema
                 .GetAllResourceSchemaNodes()
                 .SingleOrDefault(node =>
@@ -1975,15 +1976,14 @@ public class Given_A_Mssql_Generated_Ddl_RelationalChangeQueryRepository
         );
     }
 
-    private static string DescriptorIdSql(string resourceName, string uriParameter) =>
-        $"""
-            (SELECT descriptor.[DescriptorId]
-             FROM [dms].[Descriptor] descriptor
-             INNER JOIN [dms].[Document] document ON document.[DocumentId] = descriptor.[DocumentId]
-             INNER JOIN [dms].[ResourceKey] resourceKey ON resourceKey.[ResourceKeyId] = document.[ResourceKeyId]
-             WHERE resourceKey.[ProjectName] = 'Ed-Fi' AND resourceKey.[ResourceName] = '{resourceName}'
-               AND descriptor.[Uri] = {uriParameter})
-            """;
+    private static string DescriptorIdSql(string resourceName, string uriParameter) => $"""
+        (SELECT descriptor.[DescriptorId]
+         FROM [dms].[Descriptor] descriptor
+         INNER JOIN [dms].[Document] document ON document.[DocumentId] = descriptor.[DocumentId]
+         INNER JOIN [dms].[ResourceKey] resourceKey ON resourceKey.[ResourceKeyId] = document.[ResourceKeyId]
+         WHERE resourceKey.[ProjectName] = 'Ed-Fi' AND resourceKey.[ResourceName] = '{resourceName}'
+           AND descriptor.[Uri] = {uriParameter})
+        """;
 
     private const string SchoolYearDocumentIdSql =
         """(SELECT schoolYear.[DocumentId] FROM [edfi].[SchoolYearType] schoolYear WHERE schoolYear.[SchoolYear] = @schoolYear)""";
@@ -3232,14 +3232,13 @@ public class Given_A_Mssql_Generated_Ddl_RelationalChangeQueryRepository
     }
 
     // Resolve the descriptor type through its resource key, as the emitted seek does.
-    private static string GradeTypeDescriptorViewSql(string codeValue) =>
-        $"""
-            SELECT descriptor.[DocumentId]
-            FROM [dms].[Descriptor] descriptor
-            INNER JOIN [dms].[ResourceKey] resourceKey ON resourceKey.[ResourceKeyId] = descriptor.[ResourceKeyId]
-            WHERE resourceKey.[ProjectName] = 'Ed-Fi' AND resourceKey.[ResourceName] = 'GradeTypeDescriptor'
-              AND descriptor.[CodeValue] = '{codeValue}'
-            """;
+    private static string GradeTypeDescriptorViewSql(string codeValue) => $"""
+        SELECT descriptor.[DocumentId]
+        FROM [dms].[Descriptor] descriptor
+        INNER JOIN [dms].[ResourceKey] resourceKey ON resourceKey.[ResourceKeyId] = descriptor.[ResourceKeyId]
+        WHERE resourceKey.[ProjectName] = 'Ed-Fi' AND resourceKey.[ResourceName] = 'GradeTypeDescriptor'
+          AND descriptor.[CodeValue] = '{codeValue}'
+        """;
 
     // ── DMS-1455: descriptor identity follows the lowered whole URI ────────
     //
@@ -4072,15 +4071,14 @@ public class Given_A_Mssql_Generated_Ddl_RelationalChangeQueryRepository
     }
 
     /// <summary>The auth.md example view: schools whose SchoolTypeDescriptor has the given code value.</summary>
-    private static string SchoolWithTypeViewSql(string schoolTypeCodeValue) =>
-        $"""
-            SELECT school.[DocumentId]
-            FROM [edfi].[School] school
-            INNER JOIN [dms].[Descriptor] descriptor
-                ON descriptor.[DescriptorId] = school.[SchoolTypeDescriptor_DescriptorId]
-            WHERE descriptor.[Namespace] = '{SchoolTypeDescriptorNamespace}'
-              AND descriptor.[CodeValue] = '{schoolTypeCodeValue}'
-            """;
+    private static string SchoolWithTypeViewSql(string schoolTypeCodeValue) => $"""
+        SELECT school.[DocumentId]
+        FROM [edfi].[School] school
+        INNER JOIN [dms].[Descriptor] descriptor
+            ON descriptor.[DescriptorId] = school.[SchoolTypeDescriptor_DescriptorId]
+        WHERE descriptor.[Namespace] = '{SchoolTypeDescriptorNamespace}'
+          AND descriptor.[CodeValue] = '{schoolTypeCodeValue}'
+        """;
 
     private async Task SeedSchoolTypeDescriptorsAsync()
     {

@@ -416,9 +416,8 @@ public class Given_KeyUnificationPresenceGating_RuntimePlanCompilation_Negative(
             reverseFixtureInputOrder
         );
         var resources = modelSet.ConcreteResourcesInNameOrder.ToArray();
-        var resourceIndex = Array.FindIndex(
-            resources,
-            resource => resource.ResourceKey.Resource == _presenceGateResource
+        var resourceIndex = Array.FindIndex(resources, resource =>
+            resource.ResourceKey.Resource == _presenceGateResource
         );
 
         resourceIndex.Should().BeGreaterOrEqualTo(0);

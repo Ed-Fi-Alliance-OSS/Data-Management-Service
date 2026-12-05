@@ -104,20 +104,11 @@ public class Given_PostgresqlRelationalCommandExecutor
         );
 
         var result = await sut.ExecuteReaderAsync(
-            new RelationalCommand(
-                "select 1",
-                [
-                    new RelationalParameter(
-                        "@nullable",
-                        null,
-                        parameter =>
-                        {
-                            parameter.DbType = DbType.Guid;
-                            parameter.Direction = ParameterDirection.InputOutput;
-                        }
-                    ),
-                ]
-            ),
+            new RelationalCommand("select 1", [new RelationalParameter("@nullable", null, parameter =>
+                    {
+                        parameter.DbType = DbType.Guid;
+                        parameter.Direction = ParameterDirection.InputOutput;
+                    })]),
             static (_, _) => Task.FromResult("done")
         );
 

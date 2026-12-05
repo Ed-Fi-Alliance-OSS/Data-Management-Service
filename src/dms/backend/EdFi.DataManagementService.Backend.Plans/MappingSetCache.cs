@@ -21,8 +21,8 @@ public sealed class MappingSetCache(
     TimeSpan? failureCooldown = null
 )
 {
-    private readonly Func<MappingSetKey, CancellationToken, Task<MappingSet>> _compileAsync =
-        compileAsync ?? throw new ArgumentNullException(nameof(compileAsync));
+    private readonly Func<MappingSetKey, CancellationToken, Task<MappingSet>> _compileAsync = compileAsync
+        ?? throw new ArgumentNullException(nameof(compileAsync));
 
     private readonly ILogger _logger = logger ?? NullLogger.Instance;
 

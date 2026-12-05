@@ -40,8 +40,7 @@ internal static class FailureResponseWriter
             return Task.CompletedTask;
         }
 
-        int status =
-            failureResponse["status"]?.GetValue<int>()
+        int status = failureResponse["status"]?.GetValue<int>()
             ?? throw new ArgumentException(
                 "Failure response must include a 'status' member.",
                 nameof(failureResponse)

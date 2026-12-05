@@ -83,20 +83,17 @@ public sealed class Given_MessageContractConsumerBroker
 
         // The synchronous harness hook observes real broker watermarks on every restart.
         // It deliberately does not reuse the earlier capture or fabricate empty-partition positions.
-        _consumer = new(
-            Epoch,
-            () =>
-            {
-                var bounds = fixture
-                    .CaptureKafkaBoundariesAsync(request.PublicTopicName, token)
-                    .GetAwaiter()
-                    .GetResult();
-                _observations.Add(bounds);
-                return bounds
-                    .Select(b => new MessageContractPartitionBounds(b.Partition, b.StartOffset, b.EndOffset))
-                    .ToArray();
-            }
-        );
+        _consumer = new(Epoch, () =>
+        {
+            var bounds = fixture
+                .CaptureKafkaBoundariesAsync(request.PublicTopicName, token)
+                .GetAwaiter()
+                .GetResult();
+            _observations.Add(bounds);
+            return bounds
+                .Select(b => new MessageContractPartitionBounds(b.Partition, b.StartOffset, b.EndOffset))
+                .ToArray();
+        });
         IReadOnlyList<MessageContractKafkaBoundary> initial = _observations.Single();
         var handles = initial.ToDictionary(b => b.Partition, b => _consumer.StartPartitionScan(b.Partition));
         _scans["BOOTSTRAP"] = await fixture.ConsumeThroughAsync(initial, token);

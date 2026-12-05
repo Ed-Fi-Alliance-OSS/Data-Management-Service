@@ -88,14 +88,11 @@ public class ArrayUniquenessValidationMiddlewareTests
         var nextCalled = false;
 
         await Middleware()
-            .Execute(
-                requestInfo,
-                () =>
-                {
-                    nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            .Execute(requestInfo, () =>
+            {
+                nextCalled = true;
+                return Task.CompletedTask;
+            });
 
         return (requestInfo, nextCalled);
     }
@@ -180,14 +177,11 @@ public class ArrayUniquenessValidationMiddlewareTests
         var nextCalled = false;
 
         await Middleware()
-            .Execute(
-                requestInfo,
-                () =>
-                {
-                    nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            .Execute(requestInfo, () =>
+            {
+                nextCalled = true;
+                return Task.CompletedTask;
+            });
 
         return (requestInfo, nextCalled);
     }

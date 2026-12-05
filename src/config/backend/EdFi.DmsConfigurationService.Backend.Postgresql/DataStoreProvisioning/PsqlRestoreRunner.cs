@@ -322,8 +322,7 @@ internal sealed class PsqlRestoreRunner
                 return new PsqlRunResult.Unconfirmed(completion.ProcessId, stopReason);
 
             default:
-                int exitCode =
-                    completion.ExitCode
+                int exitCode = completion.ExitCode
                     ?? throw new InvalidOperationException("An exited process reported no exit code.");
                 _logger.LogInformation(
                     ReplayExited,

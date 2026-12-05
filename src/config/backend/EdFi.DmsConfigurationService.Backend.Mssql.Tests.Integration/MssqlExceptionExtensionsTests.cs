@@ -209,13 +209,11 @@ public class MssqlExceptionExtensionsTests
                 CurrentLanguage = "Deutsch",
             }.ConnectionString;
 
-            IOptions<DatabaseOptions> datastoreOptions = ResolveDatabaseOptions(
-                germanConnection,
-                services => services.AddMssqlDatastore()
+            IOptions<DatabaseOptions> datastoreOptions = ResolveDatabaseOptions(germanConnection, services =>
+                services.AddMssqlDatastore()
             );
-            IOptions<DatabaseOptions> openIddictOptions = ResolveDatabaseOptions(
-                germanConnection,
-                services => services.AddMssqlOpenIddictStores(IdentityConfiguration(), "http://localhost")
+            IOptions<DatabaseOptions> openIddictOptions = ResolveDatabaseOptions(germanConnection, services =>
+                services.AddMssqlOpenIddictStores(IdentityConfiguration(), "http://localhost")
             );
 
             _configuredSessionLanguage = await SessionLanguageAsync(germanConnection);
@@ -261,7 +259,9 @@ public class MssqlExceptionExtensionsTests
                     },
                     new ApiClientCommand { ClientId = NameConstraint, ClientUuid = Guid.NewGuid() }
                 )
-            ).Should().BeOfType<ApiClientInsertResult.Success>();
+            )
+                .Should()
+                .BeOfType<ApiClientInsertResult.Success>();
 
             // A distinct name, so the only constraint the repeat can violate is UX_ApiClient_ClientId,
             // while its duplicate value spells UX_ApiClient_ApplicationId_Name.

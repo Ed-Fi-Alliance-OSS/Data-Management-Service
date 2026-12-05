@@ -63,8 +63,7 @@ public class OdsParityContractTests
         JsonNode fixtureBody = LoadFixture(parityCase.FixtureFileName);
         JsonNode referenceObject = ReferenceLocator.RequireSingle(fixtureBody, parityCase.ReferenceJsonPath);
 
-        JsonNode link =
-            referenceObject["link"]
+        JsonNode link = referenceObject["link"]
             ?? throw new InvalidOperationException(
                 $"ODS fixture '{parityCase.FixtureFileName}' has no 'link' at '{parityCase.ReferenceJsonPath}'."
             );
@@ -111,16 +110,14 @@ public class OdsParityContractTests
     {
         JsonNode fixtureBody = LoadFixture(parityCase.FixtureFileName);
         JsonNode fixtureReference = ReferenceLocator.RequireSingle(fixtureBody, parityCase.ReferenceJsonPath);
-        JsonNode fixtureLink =
-            fixtureReference["link"]
+        JsonNode fixtureLink = fixtureReference["link"]
             ?? throw new InvalidOperationException(
                 $"ODS fixture '{parityCase.FixtureFileName}' has no 'link' at '{parityCase.ReferenceJsonPath}'."
             );
 
         JsonNode dmsDocument = ReconstituteDmsDocumentWithLink(parityCase);
         JsonNode dmsReference = ReferenceLocator.RequireSingle(dmsDocument, parityCase.ReferenceJsonPath);
-        JsonNode dmsLink =
-            dmsReference["link"]
+        JsonNode dmsLink = dmsReference["link"]
             ?? throw new InvalidOperationException(
                 "DMS reconstitution produced no 'link' at "
                     + $"'{parityCase.ReferenceJsonPath}'. Link injection wiring is broken for this case."

@@ -254,8 +254,7 @@ public class OpenIddictDataRepositoryTests : DatabaseTest
 
             string clientId = $"Client-{Guid.NewGuid():N}";
             _applicationId = await RegisterApplicationAsync(repository, clientId);
-            _byAlias =
-                await repository.GetApplicationByClientIdAsync("\uFF23" + clientId[1..])
+            _byAlias = await repository.GetApplicationByClientIdAsync("\uFF23" + clientId[1..])
                 ?? throw new InvalidOperationException("The width alias did not resolve the seeded client.");
         }
 
@@ -294,18 +293,14 @@ public class OpenIddictDataRepositoryTests : DatabaseTest
                 "edfi_admin_api/readonly_access"
             );
             await AddApiClientRowAsync(repository, apiClientId, isApproved);
-            _apiClientByClientId =
-                await repository.GetApplicationByClientIdAsync(apiClientId)
+            _apiClientByClientId = await repository.GetApplicationByClientIdAsync(apiClientId)
                 ?? throw new InvalidOperationException("Seeded API application was not found.");
-            _noRowByClientId =
-                await repository.GetApplicationByClientIdAsync(noRowClientId)
+            _noRowByClientId = await repository.GetApplicationByClientIdAsync(noRowClientId)
                 ?? throw new InvalidOperationException("Seeded no-row application was not found.");
             using var connection = await repository.CreateConnectionAsync();
-            _apiClientById =
-                await repository.GetApplicationByIdAsync(apiApplicationId, connection)
+            _apiClientById = await repository.GetApplicationByIdAsync(apiApplicationId, connection)
                 ?? throw new InvalidOperationException("Seeded API application was not found.");
-            _noRowById =
-                await repository.GetApplicationByIdAsync(noRowApplicationId, connection)
+            _noRowById = await repository.GetApplicationByIdAsync(noRowApplicationId, connection)
                 ?? throw new InvalidOperationException("Seeded no-row application was not found.");
         }
 
@@ -475,8 +470,7 @@ public class OpenIddictDataRepositoryTests : DatabaseTest
                     heldRole == "administrative" ? roles.Administrative : roles.Client
                 );
             }
-            _application =
-                await repository.GetApplicationByClientIdAsync(_clientId)
+            _application = await repository.GetApplicationByClientIdAsync(_clientId)
                 ?? throw new InvalidOperationException("Seeded no-row application was not found.");
             (OpenIddictTokenManager manager, _observedRepository) = CreateTokenManagerOver(
                 repository,
@@ -571,8 +565,7 @@ public class OpenIddictDataRepositoryTests : DatabaseTest
     )
     {
         using IDbConnection connection = await repository.CreateConnectionAsync();
-        ApplicationInfo application =
-            await repository.GetApplicationByIdAsync(applicationId, connection)
+        ApplicationInfo application = await repository.GetApplicationByIdAsync(applicationId, connection)
             ?? throw new InvalidOperationException("The application to store a token for does not exist.");
         return application.ApiClientApproval;
     }
@@ -5167,8 +5160,8 @@ public class OpenIddictDataRepositoryTests : DatabaseTest
     {
         await using SqlConnection connection = await OpenConnectionAsync();
         return await connection.ExecuteScalarAsync<string>(
-                "SELECT collation_name FROM sys.columns WHERE object_id = OBJECT_ID('dmscs.OpenIddictRole') AND name = 'Name'"
-            ) ?? "(unknown)";
+            "SELECT collation_name FROM sys.columns WHERE object_id = OBJECT_ID('dmscs.OpenIddictRole') AND name = 'Name'"
+        ) ?? "(unknown)";
     }
 
     /// <summary>How many distinct role rows the given clients hold between them.</summary>
@@ -5538,16 +5531,13 @@ public class OpenIddictDataRepositoryTests : DatabaseTest
                 );
             }
 
-            _credential =
-                await repository.GetClientCredentialAsync(clientId)
+            _credential = await repository.GetClientCredentialAsync(clientId)
                 ?? throw new InvalidOperationException("Seeded application credential was not found.");
-            _application =
-                await repository.GetApplicationByClientIdAsync(clientId)
+            _application = await repository.GetApplicationByClientIdAsync(clientId)
                 ?? throw new InvalidOperationException("Seeded application was not found.");
             using (var connection = await repository.CreateConnectionAsync())
             {
-                _applicationById =
-                    await repository.GetApplicationByIdAsync(_applicationId, connection)
+                _applicationById = await repository.GetApplicationByIdAsync(_applicationId, connection)
                     ?? throw new InvalidOperationException("Seeded application was not found by id.");
             }
 
@@ -5657,8 +5647,7 @@ public class OpenIddictDataRepositoryTests : DatabaseTest
                 new { ClientId = clientId }
             );
 
-            _credential =
-                await repository.GetClientCredentialAsync(clientId)
+            _credential = await repository.GetClientCredentialAsync(clientId)
                 ?? throw new InvalidOperationException("Seeded application credential was not found.");
         }
 

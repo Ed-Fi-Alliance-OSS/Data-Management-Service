@@ -123,8 +123,7 @@ internal static class DocumentCacheAdminJsonRequestParser
             return false;
         }
 
-        targetKey =
-            parsedTargetKey
+        targetKey = parsedTargetKey
             ?? throw new InvalidOperationException("Target key validation succeeded without a target.");
         return true;
     }

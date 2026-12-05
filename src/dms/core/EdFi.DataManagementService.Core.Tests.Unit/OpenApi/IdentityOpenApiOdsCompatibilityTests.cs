@@ -234,24 +234,22 @@ public class IdentityOpenApiOdsCompatibilityTests
             difference =>
                 difference is { Kind: DifferenceKind.Added, Path: ["components", "schemas", _, "required"] }
         ),
-        (
-            "D-14: IdentityResponse.UniqueId is a required non-empty string",
-            difference =>
-                difference
-                    is {
-                        Kind: DifferenceKind.Added,
-                        Path: [
-                            "components",
-                            "schemas",
-                            "IdentityResponse",
-                            "properties",
-                            "UniqueId",
-                            "minLength",
-                        ],
-                        Dms: JsonValue minLength,
-                    }
-                && minLength.TryGetValue(out int length)
-                && length == 1
+        ("D-14: IdentityResponse.UniqueId is a required non-empty string", difference =>
+            difference
+                is {
+                    Kind: DifferenceKind.Added,
+                    Path: [
+                        "components",
+                        "schemas",
+                        "IdentityResponse",
+                        "properties",
+                        "UniqueId",
+                        "minLength",
+                    ],
+                    Dms: JsonValue minLength,
+                }
+            && minLength.TryGetValue(out int length)
+            && length == 1
         ),
         (
             "D-15: DMS marks nullable where the Swagger 2.0-converted ODS fixture has no nullable keyword",

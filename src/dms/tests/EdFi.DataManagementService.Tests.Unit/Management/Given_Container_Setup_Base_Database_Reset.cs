@@ -153,16 +153,11 @@ public class Given_Container_Setup_Base_Database_Reset
         int executorInvocations = 0;
 
         var action = async () =>
-            await ContainerSetupBase.ResetDatabaseAsync(
-                "postgresql",
-                "host=h;database=DB;",
-                "db",
-                _ =>
-                {
-                    executorInvocations++;
-                    return Task.CompletedTask;
-                }
-            );
+            await ContainerSetupBase.ResetDatabaseAsync("postgresql", "host=h;database=DB;", "db", _ =>
+            {
+                executorInvocations++;
+                return Task.CompletedTask;
+            });
 
         await action.Should().ThrowAsync<InvalidOperationException>();
         executorInvocations.Should().Be(0);
@@ -229,17 +224,12 @@ public class Given_Container_Setup_Base_Database_Reset
         DatabaseResetProvider? executedProvider = null;
         int executorInvocations = 0;
 
-        await ContainerSetupBase.ResetDatabaseAsync(
-            "mssql",
-            "Server=s;Database=db;",
-            "db",
-            plan =>
-            {
-                executorInvocations++;
-                executedProvider = plan.Provider;
-                return Task.CompletedTask;
-            }
-        );
+        await ContainerSetupBase.ResetDatabaseAsync("mssql", "Server=s;Database=db;", "db", plan =>
+        {
+            executorInvocations++;
+            executedProvider = plan.Provider;
+            return Task.CompletedTask;
+        });
 
         executorInvocations.Should().Be(1);
         executedProvider.Should().Be(DatabaseResetProvider.SqlServer);
@@ -251,17 +241,12 @@ public class Given_Container_Setup_Base_Database_Reset
         DatabaseResetProvider? executedProvider = null;
         int executorInvocations = 0;
 
-        await ContainerSetupBase.ResetDatabaseAsync(
-            "postgresql",
-            "host=h;database=db;",
-            "db",
-            plan =>
-            {
-                executorInvocations++;
-                executedProvider = plan.Provider;
-                return Task.CompletedTask;
-            }
-        );
+        await ContainerSetupBase.ResetDatabaseAsync("postgresql", "host=h;database=db;", "db", plan =>
+        {
+            executorInvocations++;
+            executedProvider = plan.Provider;
+            return Task.CompletedTask;
+        });
 
         executorInvocations.Should().Be(1);
         executedProvider.Should().Be(DatabaseResetProvider.Postgres);

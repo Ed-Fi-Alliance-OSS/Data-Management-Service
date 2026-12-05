@@ -48,12 +48,10 @@ public class ClaimsDataLoaderTests : DatabaseTestBase
     {
         var assembly = typeof(BundledClaimsProvider).Assembly;
         var resourceName = $"{assembly.GetName().Name}.Claims.Standards.ds52.Claims.json";
-        using var stream =
-            assembly.GetManifestResourceStream(resourceName)
+        using var stream = assembly.GetManifestResourceStream(resourceName)
             ?? throw new InvalidOperationException($"Could not load embedded resource '{resourceName}'.");
         using var reader = new StreamReader(stream);
-        var root =
-            JsonNode.Parse(reader.ReadToEnd())
+        var root = JsonNode.Parse(reader.ReadToEnd())
             ?? throw new InvalidOperationException("Embedded Claims.json parsed to null.");
         return root.AsObject()["claimSets"]!.AsArray().Count;
     }

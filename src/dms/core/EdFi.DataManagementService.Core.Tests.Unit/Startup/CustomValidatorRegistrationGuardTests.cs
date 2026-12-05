@@ -209,9 +209,8 @@ public class Given_A_Custom_Validator_Registration_Guard
     public async Task It_aborts_for_a_keyed_factory_registration()
     {
         GuardRun run = await RunGuard(services =>
-            services.AddKeyedTransient<ICustomResourceValidator>(
-                "plugin-key",
-                (_, _) => new MatchingValidator()
+            services.AddKeyedTransient<ICustomResourceValidator>("plugin-key", (_, _) =>
+                new MatchingValidator()
             )
         );
 

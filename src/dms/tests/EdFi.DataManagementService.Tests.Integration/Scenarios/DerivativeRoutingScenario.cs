@@ -940,28 +940,23 @@ internal static class DerivativeRoutingScenario
     {
         yield return ("no content type", () => DerivativeRoutingSupport.ContentWithNoMediaType(body));
 
-        yield return (
-            "an unsupported content type",
-            () => DerivativeRoutingSupport.RawContent(body, "text/plain")
+        yield return ("an unsupported content type", () =>
+            DerivativeRoutingSupport.RawContent(body, "text/plain")
         );
 
-        yield return (
-            "a malformed body",
-            () => DerivativeRoutingSupport.RawContent("{ this is not json", "application/json")
+        yield return ("a malformed body", () =>
+            DerivativeRoutingSupport.RawContent("{ this is not json", "application/json")
         );
 
-        yield return (
-            "a body that fails document validation",
-            () => DerivativeRoutingSupport.RawContent(schemaInvalidBody, "application/json")
+        yield return ("a body that fails document validation", () =>
+            DerivativeRoutingSupport.RawContent(schemaInvalidBody, "application/json")
         );
 
-        yield return (
-            "an unknown profile",
-            () =>
-                DerivativeRoutingSupport.RawContent(
-                    body,
-                    $"application/vnd.ed-fi.{profileResourceName}.thisprofiledoesnotexist.writable+json"
-                )
+        yield return ("an unknown profile", () =>
+            DerivativeRoutingSupport.RawContent(
+                body,
+                $"application/vnd.ed-fi.{profileResourceName}.thisprofiledoesnotexist.writable+json"
+            )
         );
     }
 

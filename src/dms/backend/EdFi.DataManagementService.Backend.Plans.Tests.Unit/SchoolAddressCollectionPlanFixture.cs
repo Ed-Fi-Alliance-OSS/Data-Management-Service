@@ -235,15 +235,11 @@ internal static class SchoolAddressCollectionPlanFixture
     {
         return string.IsNullOrEmpty(value)
             ? value
-            : string.Create(
-                value.Length,
-                value,
-                static (buffer, state) =>
-                {
-                    buffer[0] = char.ToLowerInvariant(state[0]);
-                    state.AsSpan(1).CopyTo(buffer[1..]);
-                }
-            );
+            : string.Create(value.Length, value, static (buffer, state) =>
+            {
+                buffer[0] = char.ToLowerInvariant(state[0]);
+                state.AsSpan(1).CopyTo(buffer[1..]);
+            });
     }
 }
 

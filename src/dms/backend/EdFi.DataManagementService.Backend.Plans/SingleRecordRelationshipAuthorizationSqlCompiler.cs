@@ -1185,13 +1185,11 @@ public sealed class SingleRecordRelationshipAuthorizationSqlCompiler(SqlDialect 
         for (var stepIndex = 0; stepIndex < pathSteps.Count - 1; stepIndex++)
         {
             var step = pathSteps[stepIndex];
-            var targetTable =
-                step.TargetTable
+            var targetTable = step.TargetTable
                 ?? throw new InvalidOperationException(
                     "Transitive People authorization path steps must include a target table for intermediate joins."
                 );
-            var targetColumn =
-                step.TargetColumnName
+            var targetColumn = step.TargetColumnName
                 ?? throw new InvalidOperationException(
                     "Transitive People authorization path steps must include a target column for intermediate joins."
                 );
@@ -1479,13 +1477,11 @@ public sealed class SingleRecordRelationshipAuthorizationSqlCompiler(SqlDialect 
             pathSteps
         );
         var firstStep = pathSteps[0];
-        var firstHopTable =
-            firstStep.TargetTable
+        var firstHopTable = firstStep.TargetTable
             ?? throw new InvalidOperationException(
                 "Transitive People authorization path steps must include a target table for first-hop joins."
             );
-        var firstHopColumn =
-            firstStep.TargetColumnName
+        var firstHopColumn = firstStep.TargetColumnName
             ?? throw new InvalidOperationException(
                 "Transitive People authorization path steps must include a target column for first-hop joins."
             );
@@ -1499,13 +1495,11 @@ public sealed class SingleRecordRelationshipAuthorizationSqlCompiler(SqlDialect 
         for (var stepIndex = 1; stepIndex < pathSteps.Count - 1; stepIndex++)
         {
             var step = pathSteps[stepIndex];
-            var targetTable =
-                step.TargetTable
+            var targetTable = step.TargetTable
                 ?? throw new InvalidOperationException(
                     "Transitive People authorization path steps must include a target table for intermediate joins."
                 );
-            var targetColumn =
-                step.TargetColumnName
+            var targetColumn = step.TargetColumnName
                 ?? throw new InvalidOperationException(
                     "Transitive People authorization path steps must include a target column for intermediate joins."
                 );

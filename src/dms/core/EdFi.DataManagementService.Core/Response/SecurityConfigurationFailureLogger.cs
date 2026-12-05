@@ -55,14 +55,13 @@ internal static class SecurityConfigurationFailureLogger
             diagnosticsArray.Select(static diagnostic => diagnostic.PhysicalPath)
         );
 
-        string requestSurface =
-            diagnosticsArray
-                .Select(static diagnostic => diagnostic.RequestSurface)
-                .FirstOrDefault(static requestSurface => !string.IsNullOrWhiteSpace(requestSurface))
+        string requestSurface = diagnosticsArray
+            .Select(static diagnostic => diagnostic.RequestSurface)
+            .FirstOrDefault(static requestSurface => !string.IsNullOrWhiteSpace(requestSurface))
             ?? BuildRequestSurface(requestInfo);
         string resolvedCmsAction = ResolveCmsAction(cmsAction, diagnosticsArray, requestInfo);
-        string resourceFullName =
-            diagnosticResourceFullNames.FirstOrDefault() ?? BuildResourceFullName(requestInfo);
+        string resourceFullName = diagnosticResourceFullNames.FirstOrDefault()
+            ?? BuildResourceFullName(requestInfo);
         IReadOnlyList<string> resolvedMatchedResourceClaimUris = matchedResourceClaimUris ?? [];
         string[] requestStrategyNames = DistinctSorted(
             configuredStrategyNames ?? requestInfo.ResourceActionAuthStrategies

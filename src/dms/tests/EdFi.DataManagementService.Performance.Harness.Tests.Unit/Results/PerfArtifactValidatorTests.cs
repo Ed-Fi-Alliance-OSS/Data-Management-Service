@@ -115,34 +115,30 @@ public class Given_Result_Rows_With_Broken_Measurements
     public void Setup()
     {
         PerfResultsDocument document = ResultSamples.PostgresqlDocument();
-        document = ValidatorTestSupport.WithRow(
-            document,
-            0,
-            row => row with { ReturnedRows = row.PageSize - 1 }
+        document = ValidatorTestSupport.WithRow(document, 0, row =>
+            row with
+            {
+                ReturnedRows = row.PageSize - 1,
+            }
         );
         document = ValidatorTestSupport.WithRow(document, 1, row => row with { CommandCountPerRequest = 2 });
-        document = ValidatorTestSupport.WithRow(
-            document,
-            2,
-            row =>
-                row with
-                {
-                    LatencyMs = row.LatencyMs with { SamplesMs = [.. row.LatencyMs.SamplesMs.Take(5)] },
-                }
+        document = ValidatorTestSupport.WithRow(document, 2, row =>
+            row with
+            {
+                LatencyMs = row.LatencyMs with { SamplesMs = [.. row.LatencyMs.SamplesMs.Take(5)] },
+            }
         );
-        document = ValidatorTestSupport.WithRow(
-            document,
-            3,
-            row =>
-                row with
-                {
-                    DriverExecuteMs = row.DriverExecuteMs with { P50Ms = row.DriverExecuteMs.P95Ms + 1 },
-                }
+        document = ValidatorTestSupport.WithRow(document, 3, row =>
+            row with
+            {
+                DriverExecuteMs = row.DriverExecuteMs with { P50Ms = row.DriverExecuteMs.P95Ms + 1 },
+            }
         );
-        document = ValidatorTestSupport.WithRow(
-            document,
-            4,
-            row => row with { PageSelectionSqlSha256 = "xyz" }
+        document = ValidatorTestSupport.WithRow(document, 4, row =>
+            row with
+            {
+                PageSelectionSqlSha256 = "xyz",
+            }
         );
         document = ValidatorTestSupport.WithRow(document, 5, row => row with { PlanFile = " " });
         _errors = PerfArtifactValidator.Validate(ResultSamples.Manifest(), document);
@@ -198,27 +194,23 @@ public class Given_Result_Rows_With_Tampered_Summary_Statistics
     public void Setup()
     {
         PerfResultsDocument document = ResultSamples.PostgresqlDocument();
-        document = ValidatorTestSupport.WithRow(
-            document,
-            0,
-            row => row with { LatencyMs = row.LatencyMs with { P50Ms = row.LatencyMs.P50Ms + 0.25 } }
+        document = ValidatorTestSupport.WithRow(document, 0, row =>
+            row with
+            {
+                LatencyMs = row.LatencyMs with { P50Ms = row.LatencyMs.P50Ms + 0.25 },
+            }
         );
-        document = ValidatorTestSupport.WithRow(
-            document,
-            1,
-            row =>
-                row with
-                {
-                    DriverExecuteMs = row.DriverExecuteMs with
-                    {
-                        MeanMs = row.DriverExecuteMs.MeanMs + 0.001,
-                    },
-                }
+        document = ValidatorTestSupport.WithRow(document, 1, row =>
+            row with
+            {
+                DriverExecuteMs = row.DriverExecuteMs with { MeanMs = row.DriverExecuteMs.MeanMs + 0.001 },
+            }
         );
-        document = ValidatorTestSupport.WithRow(
-            document,
-            2,
-            row => row with { LatencyMs = row.LatencyMs with { MaxMs = row.LatencyMs.MaxMs + 1.0 } }
+        document = ValidatorTestSupport.WithRow(document, 2, row =>
+            row with
+            {
+                LatencyMs = row.LatencyMs with { MaxMs = row.LatencyMs.MaxMs + 1.0 },
+            }
         );
         _errors = PerfArtifactValidator.Validate(ResultSamples.Manifest(), document);
     }
@@ -285,10 +277,11 @@ public class Given_Result_Rows_With_Commit_Problems
     public void Setup()
     {
         PerfResultsDocument document = ResultSamples.PostgresqlDocument();
-        document = ValidatorTestSupport.WithRow(
-            document,
-            0,
-            row => row with { RunnerCommit = new string('d', 40) }
+        document = ValidatorTestSupport.WithRow(document, 0, row =>
+            row with
+            {
+                RunnerCommit = new string('d', 40),
+            }
         );
         document = ValidatorTestSupport.WithRow(document, 1, row => row with { SubjectCommit = "BAD" });
         _errors = PerfArtifactValidator.Validate(ResultSamples.Manifest(), document);

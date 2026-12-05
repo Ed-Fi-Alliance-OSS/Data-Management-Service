@@ -151,11 +151,9 @@ public class TenantResolutionMiddleware(RequestDelegate next)
     /// </summary>
     private static bool IsTenantAgnosticPath(PathString path) =>
         IsServiceRoot(path)
-        || Array.Exists(
-            TenantAgnosticPaths,
-            p =>
-                path.Equals(p, StringComparison.OrdinalIgnoreCase)
-                || path.Equals($"{p}/", StringComparison.OrdinalIgnoreCase)
+        || Array.Exists(TenantAgnosticPaths, p =>
+            path.Equals(p, StringComparison.OrdinalIgnoreCase)
+            || path.Equals($"{p}/", StringComparison.OrdinalIgnoreCase)
         );
 
     // UsePathBase leaves "" for the bare path base ("/mt-config") and "/" for "/mt-config/".

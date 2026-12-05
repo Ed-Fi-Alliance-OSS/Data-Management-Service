@@ -39,9 +39,7 @@ internal class Given_CdcManagedLifecycle_with_production_Connect_adapter(Ddl.Cdc
     public async Task SetupProductionAdapter()
     {
         // Real REST status omits snapshot state, so retain completed initial admission before restart.
-        (await ReadyAsync())
-            .State.Should()
-            .Be(CdcTransportEvidenceState.Observed);
+        (await ReadyAsync()).State.Should().Be(CdcTransportEvidenceState.Observed);
         ShortTiming(1000);
         _state = "RUNNING";
         _response = "accepted";

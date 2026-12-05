@@ -1436,7 +1436,9 @@ public class ApiClientTests : DatabaseTest
                     },
                     new ApiClientCommand { ClientId = _takenClientId, ClientUuid = _takenClientUuid }
                 )
-            ).Should().BeOfType<ApplicationInsertResult.Success>();
+            )
+                .Should()
+                .BeOfType<ApplicationInsertResult.Success>();
             var secondApplication = await _applicationRepository.InsertApplication(
                 new ApplicationInsertCommand
                 {
@@ -1669,7 +1671,9 @@ public class ApiClientTests : DatabaseTest
                         ClientUuid = Guid.NewGuid(),
                     }
                 )
-            ).Should().BeOfType<ApiClientInsertResult.Success>();
+            )
+                .Should()
+                .BeOfType<ApiClientInsertResult.Success>();
 
             // A distinct name, so the only constraint the insert can violate is UX_ApiClient_ClientId.
             _repeatKeyWithDistinctName = await repository.InsertApiClient(
@@ -1887,9 +1891,9 @@ public class ApiClientTests : DatabaseTest
                 MssqlTestConfiguration.DatabaseOptions.Value.DatabaseConnection
             );
             return await connection.ExecuteScalarAsync<string>(
-                    "SELECT CreatedBy FROM dmscs.ApiClient WHERE Id = @Id;",
-                    new { Id = apiClientId }
-                ) ?? string.Empty;
+                "SELECT CreatedBy FROM dmscs.ApiClient WHERE Id = @Id;",
+                new { Id = apiClientId }
+            ) ?? string.Empty;
         }
     }
 

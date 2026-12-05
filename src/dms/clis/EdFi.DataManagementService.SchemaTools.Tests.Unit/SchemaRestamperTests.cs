@@ -35,14 +35,11 @@ public abstract class SchemaRestamperTests
     public void Initialize()
     {
         _connectionsCreated = 0;
-        _service = new SchemaRestamper(
-            NullLogger.Instance,
-            (_, _) =>
-            {
-                _connectionsCreated++;
-                throw new InvalidOperationException("credential-sentinel");
-            }
-        );
+        _service = new SchemaRestamper(NullLogger.Instance, (_, _) =>
+        {
+            _connectionsCreated++;
+            throw new InvalidOperationException("credential-sentinel");
+        });
     }
 
     [TestFixture((SqlDialect)99, "Host=localhost;Database=sample", 30)]
@@ -131,9 +128,8 @@ public abstract class SchemaRestamperTests
         [SetUp]
         public async Task Setup()
         {
-            _service = new SchemaRestamper(
-                NullLogger.Instance,
-                (_, _) => throw new NpgsqlException("provider timeout", new TimeoutException())
+            _service = new SchemaRestamper(NullLogger.Instance, (_, _) =>
+                throw new NpgsqlException("provider timeout", new TimeoutException())
             );
 
             Func<Task> action = () =>

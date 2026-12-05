@@ -31,19 +31,19 @@ internal sealed class PostgresqlDocumentCacheWriter(
     private static readonly PostgresqlRelationalWriteExceptionClassifier LifecycleReadExceptionClassifier =
         new();
 
-    private readonly NpgsqlDataSourceCache _dataSourceCache =
-        dataSourceCache ?? throw new ArgumentNullException(nameof(dataSourceCache));
-    private readonly IDocumentCacheWriterRetryAdapter _retryAdapter =
-        retryAdapter ?? throw new ArgumentNullException(nameof(retryAdapter));
-    private readonly ILogger<PostgresqlDocumentCacheWriter> _logger =
-        logger ?? throw new ArgumentNullException(nameof(logger));
+    private readonly NpgsqlDataSourceCache _dataSourceCache = dataSourceCache
+        ?? throw new ArgumentNullException(nameof(dataSourceCache));
+    private readonly IDocumentCacheWriterRetryAdapter _retryAdapter = retryAdapter
+        ?? throw new ArgumentNullException(nameof(retryAdapter));
+    private readonly ILogger<PostgresqlDocumentCacheWriter> _logger = logger
+        ?? throw new ArgumentNullException(nameof(logger));
     private readonly IDocumentCacheProviderCommandTimeoutClassifier _providerCommandTimeoutClassifier =
         providerCommandTimeoutClassifier
         ?? throw new ArgumentNullException(nameof(providerCommandTimeoutClassifier));
-    private readonly ITransactionFaultInjectionObserver _faultInjectionObserver =
-        faultInjectionObserver ?? NoOpTransactionFaultInjectionObserver.Instance;
-    private readonly IDocumentCacheWriterTelemetry _telemetry =
-        telemetry ?? NoOpDocumentCacheWriterTelemetry.Instance;
+    private readonly ITransactionFaultInjectionObserver _faultInjectionObserver = faultInjectionObserver
+        ?? NoOpTransactionFaultInjectionObserver.Instance;
+    private readonly IDocumentCacheWriterTelemetry _telemetry = telemetry
+        ?? NoOpDocumentCacheWriterTelemetry.Instance;
 
     public async Task<DocumentCacheWriterResult> WriteAsync(DocumentCacheWriterRequest request)
     {

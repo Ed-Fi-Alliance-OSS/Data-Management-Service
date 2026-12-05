@@ -120,8 +120,7 @@ internal static class PsqlProcess
         ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(terminationBound, TimeSpan.Zero);
         ArgumentNullException.ThrowIfNull(timeProvider);
 
-        using Process process =
-            Process.Start(startInfo)
+        using Process process = Process.Start(startInfo)
             ?? throw new InvalidOperationException("The psql process did not start.");
         int processId = process.Id;
         process.StandardInput.Close();

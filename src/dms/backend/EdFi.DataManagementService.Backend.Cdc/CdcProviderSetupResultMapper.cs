@@ -481,8 +481,8 @@ public static class CdcProviderSetupResultMapper
 
         string? retainedStart = PostgresqlWalFromSafe(ObservedValue(slotHistory, "restart_lsn"));
         string? retainedEnd = PostgresqlWalFromSafe(ObservedValue(slotHistory, "current_wal_lsn"));
-        string confirmedFlush =
-            PostgresqlWalFromSafe(ObservedValue(slotHistory, "confirmed_flush_lsn")) ?? "";
+        string confirmedFlush = PostgresqlWalFromSafe(ObservedValue(slotHistory, "confirmed_flush_lsn"))
+            ?? "";
         string walStatus = ObservedValue(slotHistory, "wal_status") ?? "";
         bool retainedWalLost =
             string.Equals(
@@ -703,8 +703,7 @@ public static class CdcProviderSetupResultMapper
         string? retainedStart = MaxSqlServerLsn(
             captureHistory.Select(history => ObservedValue(history, "retained_min_lsn"))
         );
-        string? retainedEnd =
-            SqlServerLsnFromSafe(ObservedValue(databaseHistory, "retained_max_lsn"))
+        string? retainedEnd = SqlServerLsnFromSafe(ObservedValue(databaseHistory, "retained_max_lsn"))
             ?? MaxSqlServerLsn(captureHistory.Select(history => ObservedValue(history, "retained_max_lsn")));
         bool hasCompleteRetainedRangeHistory = HasCompleteSqlServerRetainedRangeHistory(
             requiredCaptureNames,
@@ -1071,10 +1070,8 @@ public static class CdcProviderSetupResultMapper
         CoreCdc.CdcProviderSetupState[] states = setupStates.Select(state => state.State).ToArray();
         if (
             HasNonSourceHistoryError(result)
-            || Array.Exists(
-                states,
-                state =>
-                    state is CoreCdc.CdcProviderSetupState.Missing or CoreCdc.CdcProviderSetupState.Mismatched
+            || Array.Exists(states, state =>
+                state is CoreCdc.CdcProviderSetupState.Missing or CoreCdc.CdcProviderSetupState.Mismatched
             )
         )
         {

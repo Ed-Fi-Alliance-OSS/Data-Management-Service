@@ -518,8 +518,8 @@ public class Given_A_Host_Using_The_Relational_Backend
 
                 // The host has no Configuration Service, and profiles are outside this smoke path
                 // unless a test supplies its own provider.
-                IProfileCmsProvider profileCmsProvider =
-                    profileCmsProviderOverride ?? A.Fake<IProfileCmsProvider>();
+                IProfileCmsProvider profileCmsProvider = profileCmsProviderOverride
+                    ?? A.Fake<IProfileCmsProvider>();
                 if (profileCmsProviderOverride is null)
                 {
                     A.CallTo(() => profileCmsProvider.GetApplicationProfileInfoAsync(A<long>._, A<string?>._))
@@ -603,8 +603,8 @@ public class Given_A_Host_Using_The_Relational_Backend
 
         public WidgetMappingSetProvider(Func<MappingSetKey, MappingSet> mappingSetFactory)
         {
-            _mappingSetFactory =
-                mappingSetFactory ?? throw new ArgumentNullException(nameof(mappingSetFactory));
+            _mappingSetFactory = mappingSetFactory
+                ?? throw new ArgumentNullException(nameof(mappingSetFactory));
         }
 
         public Task<MappingSet> GetOrCreateAsync(MappingSetKey key, CancellationToken cancellationToken)
@@ -636,11 +636,11 @@ public class Given_A_Host_Using_The_Relational_Backend
         ResolvedReferenceSet resolvedReferences
     ) : IRelationalWriteExecutor
     {
-        private readonly IRelationalWriteFlattener _flattener =
-            flattener ?? throw new ArgumentNullException(nameof(flattener));
+        private readonly IRelationalWriteFlattener _flattener = flattener
+            ?? throw new ArgumentNullException(nameof(flattener));
 
-        private readonly ResolvedReferenceSet _resolvedReferences =
-            resolvedReferences ?? throw new ArgumentNullException(nameof(resolvedReferences));
+        private readonly ResolvedReferenceSet _resolvedReferences = resolvedReferences
+            ?? throw new ArgumentNullException(nameof(resolvedReferences));
 
         public List<RelationalWriteExecutorInput> Requests { get; } = [];
 

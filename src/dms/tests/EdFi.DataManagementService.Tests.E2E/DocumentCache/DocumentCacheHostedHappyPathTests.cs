@@ -172,9 +172,8 @@ public sealed partial class DocumentCacheHostedHappyPathTests
         await AssertGetManyAsync(studentUniqueId, expectedFirstName: "Hosted Update");
         await AssertCanonicalStudentFirstNameAsync(studentId, expectedFirstName: "Hosted Update");
 
-        DocumentCacheSentinel sentinel = await ApplyDocumentCacheSentinelAsync(
-            studentId,
-            documentJson => documentJson["firstName"] = CacheOnlyStudentFirstNameSentinel
+        DocumentCacheSentinel sentinel = await ApplyDocumentCacheSentinelAsync(studentId, documentJson =>
+            documentJson["firstName"] = CacheOnlyStudentFirstNameSentinel
         );
         try
         {
@@ -884,8 +883,8 @@ public sealed partial class DocumentCacheHostedHappyPathTests
 
     private string ApiSchemaPath()
     {
-        string configuredMountSource =
-            Environment.GetEnvironmentVariable("DMS_API_SCHEMA_MOUNT_SOURCE") ?? string.Empty;
+        string configuredMountSource = Environment.GetEnvironmentVariable("DMS_API_SCHEMA_MOUNT_SOURCE")
+            ?? string.Empty;
         bool usesDefaultBootstrapWorkspace = string.IsNullOrWhiteSpace(configuredMountSource);
         string apiSchemaPath = string.IsNullOrWhiteSpace(configuredMountSource)
             ? Path.Combine(_repositoryRoot, "eng", "docker-compose", ".bootstrap", "ApiSchema")
@@ -1058,14 +1057,12 @@ public sealed partial class DocumentCacheHostedHappyPathTests
 
     private static JsonObject? FindTargetByDataStoreId(JsonObject status, long dataStoreId)
     {
-        JsonArray targets =
-            status["targets"]?.AsArray()
+        JsonArray targets = status["targets"]?.AsArray()
             ?? throw new InvalidOperationException("DocumentCache status response omitted targets.");
 
         foreach (JsonNode? node in targets)
         {
-            JsonObject target =
-                node?.AsObject()
+            JsonObject target = node?.AsObject()
                 ?? throw new InvalidOperationException("DocumentCache status target was not an object.");
             long observedDataStoreId = target["targetKey"]!["dataStoreId"]!.GetValue<long>();
 

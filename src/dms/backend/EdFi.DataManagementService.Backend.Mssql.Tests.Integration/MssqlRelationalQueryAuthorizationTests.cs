@@ -110,12 +110,12 @@ internal sealed class MssqlRelationalQueryAuthorizationRecordingWriteSessionFact
     MssqlRelationalQueryAuthorizationWriteSessionRecorder recorder
 ) : IRelationalWriteSessionFactory
 {
-    private readonly IDataStoreSelection _dataStoreSelection =
-        dataStoreSelection ?? throw new ArgumentNullException(nameof(dataStoreSelection));
-    private readonly IOptions<DatabaseOptions> _databaseOptions =
-        databaseOptions ?? throw new ArgumentNullException(nameof(databaseOptions));
-    private readonly MssqlRelationalQueryAuthorizationWriteSessionRecorder _recorder =
-        recorder ?? throw new ArgumentNullException(nameof(recorder));
+    private readonly IDataStoreSelection _dataStoreSelection = dataStoreSelection
+        ?? throw new ArgumentNullException(nameof(dataStoreSelection));
+    private readonly IOptions<DatabaseOptions> _databaseOptions = databaseOptions
+        ?? throw new ArgumentNullException(nameof(databaseOptions));
+    private readonly MssqlRelationalQueryAuthorizationWriteSessionRecorder _recorder = recorder
+        ?? throw new ArgumentNullException(nameof(recorder));
 
     public async Task<IRelationalWriteSession> CreateAsync(CancellationToken cancellationToken = default)
     {
@@ -166,8 +166,8 @@ internal sealed class MssqlRelationalQueryAuthorizationRecordingWriteSession(
     public DbTransaction Transaction { get; } =
         transaction ?? throw new ArgumentNullException(nameof(transaction));
 
-    private readonly MssqlRelationalQueryAuthorizationWriteSessionRecorder _recorder =
-        recorder ?? throw new ArgumentNullException(nameof(recorder));
+    private readonly MssqlRelationalQueryAuthorizationWriteSessionRecorder _recorder = recorder
+        ?? throw new ArgumentNullException(nameof(recorder));
 
     public DbCommand CreateCommand(RelationalCommand command)
     {
@@ -1122,30 +1122,27 @@ internal sealed class MssqlRelationalQueryAuthorizationTestContext : IAsyncDispo
         var resourceKeyId = await GetResourceKeyIdAsync("Ed-Fi", "SchoolYearType");
         var documentId = await InsertDocumentAsync(seed.DocumentUuid.Value, resourceKeyId);
 
-        await ExecuteWithTriggersTemporarilyDisabledAsync(
-            "edfi",
-            "SchoolYearType",
-            async () =>
-                await Database.ExecuteNonQueryAsync(
-                    """
-                    INSERT INTO [edfi].[SchoolYearType] (
-                        [DocumentId],
-                        [CurrentSchoolYear],
-                        [SchoolYear],
-                        [SchoolYearDescription]
-                    )
-                    VALUES (
-                        @documentId,
-                        @currentSchoolYear,
-                        @schoolYear,
-                        @schoolYearDescription
-                    );
-                    """,
-                    new SqlParameter("@documentId", documentId),
-                    new SqlParameter("@currentSchoolYear", seed.CurrentSchoolYear),
-                    new SqlParameter("@schoolYear", seed.SchoolYear),
-                    new SqlParameter("@schoolYearDescription", seed.SchoolYearDescription)
+        await ExecuteWithTriggersTemporarilyDisabledAsync("edfi", "SchoolYearType", async () =>
+            await Database.ExecuteNonQueryAsync(
+                """
+                INSERT INTO [edfi].[SchoolYearType] (
+                    [DocumentId],
+                    [CurrentSchoolYear],
+                    [SchoolYear],
+                    [SchoolYearDescription]
                 )
+                VALUES (
+                    @documentId,
+                    @currentSchoolYear,
+                    @schoolYear,
+                    @schoolYearDescription
+                );
+                """,
+                new SqlParameter("@documentId", documentId),
+                new SqlParameter("@currentSchoolYear", seed.CurrentSchoolYear),
+                new SqlParameter("@schoolYear", seed.SchoolYear),
+                new SqlParameter("@schoolYearDescription", seed.SchoolYearDescription)
+            )
         );
     }
 
@@ -1154,33 +1151,30 @@ internal sealed class MssqlRelationalQueryAuthorizationTestContext : IAsyncDispo
         var resourceKeyId = await GetResourceKeyIdAsync("Ed-Fi", "Student");
         var documentId = await InsertDocumentAsync(seed.DocumentUuid.Value, resourceKeyId);
 
-        await ExecuteWithTriggersTemporarilyDisabledAsync(
-            "edfi",
-            "Student",
-            async () =>
-                await Database.ExecuteNonQueryAsync(
-                    """
-                    INSERT INTO [edfi].[Student] (
-                        [DocumentId],
-                        [BirthDate],
-                        [FirstName],
-                        [LastSurname],
-                        [StudentUniqueId]
-                    )
-                    VALUES (
-                        @documentId,
-                        @birthDate,
-                        @firstName,
-                        @lastSurname,
-                        @studentUniqueId
-                    );
-                    """,
-                    new SqlParameter("@documentId", documentId),
-                    new SqlParameter("@birthDate", new DateOnly(2010, 5, 14)),
-                    new SqlParameter("@firstName", seed.FirstName),
-                    new SqlParameter("@lastSurname", seed.LastSurname),
-                    new SqlParameter("@studentUniqueId", seed.StudentUniqueId)
+        await ExecuteWithTriggersTemporarilyDisabledAsync("edfi", "Student", async () =>
+            await Database.ExecuteNonQueryAsync(
+                """
+                INSERT INTO [edfi].[Student] (
+                    [DocumentId],
+                    [BirthDate],
+                    [FirstName],
+                    [LastSurname],
+                    [StudentUniqueId]
                 )
+                VALUES (
+                    @documentId,
+                    @birthDate,
+                    @firstName,
+                    @lastSurname,
+                    @studentUniqueId
+                );
+                """,
+                new SqlParameter("@documentId", documentId),
+                new SqlParameter("@birthDate", new DateOnly(2010, 5, 14)),
+                new SqlParameter("@firstName", seed.FirstName),
+                new SqlParameter("@lastSurname", seed.LastSurname),
+                new SqlParameter("@studentUniqueId", seed.StudentUniqueId)
+            )
         );
     }
 
@@ -1195,39 +1189,36 @@ internal sealed class MssqlRelationalQueryAuthorizationTestContext : IAsyncDispo
             seed.EntryGradeLevelDescriptor
         );
 
-        await ExecuteWithTriggersTemporarilyDisabledAsync(
-            "edfi",
-            "StudentSchoolAssociation",
-            async () =>
-                await Database.ExecuteNonQueryAsync(
-                    """
-                    INSERT INTO [edfi].[StudentSchoolAssociation] (
-                        [DocumentId],
-                        [SchoolId_Unified],
-                        [School_DocumentId],
-                        [Student_DocumentId],
-                        [Student_StudentUniqueId],
-                        [EntryGradeLevelDescriptor_DescriptorId],
-                        [EntryDate]
-                    )
-                    VALUES (
-                        @documentId,
-                        @schoolId,
-                        @schoolDocumentId,
-                        @studentDocumentId,
-                        @studentUniqueId,
-                        @entryGradeLevelDescriptorId,
-                        @entryDate
-                    );
-                    """,
-                    new SqlParameter("@documentId", documentId),
-                    new SqlParameter("@schoolId", seed.SchoolId),
-                    new SqlParameter("@schoolDocumentId", schoolDocumentId),
-                    new SqlParameter("@studentDocumentId", studentDocumentId),
-                    new SqlParameter("@studentUniqueId", seed.StudentUniqueId),
-                    new SqlParameter("@entryGradeLevelDescriptorId", entryGradeLevelDescriptorId),
-                    new SqlParameter("@entryDate", seed.EntryDate)
+        await ExecuteWithTriggersTemporarilyDisabledAsync("edfi", "StudentSchoolAssociation", async () =>
+            await Database.ExecuteNonQueryAsync(
+                """
+                INSERT INTO [edfi].[StudentSchoolAssociation] (
+                    [DocumentId],
+                    [SchoolId_Unified],
+                    [School_DocumentId],
+                    [Student_DocumentId],
+                    [Student_StudentUniqueId],
+                    [EntryGradeLevelDescriptor_DescriptorId],
+                    [EntryDate]
                 )
+                VALUES (
+                    @documentId,
+                    @schoolId,
+                    @schoolDocumentId,
+                    @studentDocumentId,
+                    @studentUniqueId,
+                    @entryGradeLevelDescriptorId,
+                    @entryDate
+                );
+                """,
+                new SqlParameter("@documentId", documentId),
+                new SqlParameter("@schoolId", seed.SchoolId),
+                new SqlParameter("@schoolDocumentId", schoolDocumentId),
+                new SqlParameter("@studentDocumentId", studentDocumentId),
+                new SqlParameter("@studentUniqueId", seed.StudentUniqueId),
+                new SqlParameter("@entryGradeLevelDescriptorId", entryGradeLevelDescriptorId),
+                new SqlParameter("@entryDate", seed.EntryDate)
+            )
         );
 
         (
@@ -1249,42 +1240,39 @@ internal sealed class MssqlRelationalQueryAuthorizationTestContext : IAsyncDispo
         var studentDocumentId = await GetStudentDocumentIdAsync(seed.StudentUniqueId);
         var termDescriptorId = await GetDescriptorIdAsync("TermDescriptor", seed.TermDescriptor);
 
-        await ExecuteWithTriggersTemporarilyDisabledAsync(
-            "edfi",
-            "StudentAcademicRecord",
-            async () =>
-                await Database.ExecuteNonQueryAsync(
-                    """
-                    INSERT INTO [edfi].[StudentAcademicRecord] (
-                        [DocumentId],
-                        [EducationOrganization_DocumentId],
-                        [EducationOrganization_EducationOrganizationId],
-                        [SchoolYear_DocumentId],
-                        [SchoolYear_SchoolYear],
-                        [Student_DocumentId],
-                        [Student_StudentUniqueId],
-                        [TermDescriptor_DescriptorId]
-                    )
-                    VALUES (
-                        @documentId,
-                        @schoolDocumentId,
-                        @educationOrganizationId,
-                        @schoolYearDocumentId,
-                        @schoolYear,
-                        @studentDocumentId,
-                        @studentUniqueId,
-                        @termDescriptorId
-                    );
-                    """,
-                    new SqlParameter("@documentId", documentId),
-                    new SqlParameter("@schoolDocumentId", schoolDocumentId),
-                    new SqlParameter("@educationOrganizationId", seed.EducationOrganizationId),
-                    new SqlParameter("@schoolYearDocumentId", schoolYearDocumentId),
-                    new SqlParameter("@schoolYear", seed.SchoolYear),
-                    new SqlParameter("@studentDocumentId", studentDocumentId),
-                    new SqlParameter("@studentUniqueId", seed.StudentUniqueId),
-                    new SqlParameter("@termDescriptorId", termDescriptorId)
+        await ExecuteWithTriggersTemporarilyDisabledAsync("edfi", "StudentAcademicRecord", async () =>
+            await Database.ExecuteNonQueryAsync(
+                """
+                INSERT INTO [edfi].[StudentAcademicRecord] (
+                    [DocumentId],
+                    [EducationOrganization_DocumentId],
+                    [EducationOrganization_EducationOrganizationId],
+                    [SchoolYear_DocumentId],
+                    [SchoolYear_SchoolYear],
+                    [Student_DocumentId],
+                    [Student_StudentUniqueId],
+                    [TermDescriptor_DescriptorId]
                 )
+                VALUES (
+                    @documentId,
+                    @schoolDocumentId,
+                    @educationOrganizationId,
+                    @schoolYearDocumentId,
+                    @schoolYear,
+                    @studentDocumentId,
+                    @studentUniqueId,
+                    @termDescriptorId
+                );
+                """,
+                new SqlParameter("@documentId", documentId),
+                new SqlParameter("@schoolDocumentId", schoolDocumentId),
+                new SqlParameter("@educationOrganizationId", seed.EducationOrganizationId),
+                new SqlParameter("@schoolYearDocumentId", schoolYearDocumentId),
+                new SqlParameter("@schoolYear", seed.SchoolYear),
+                new SqlParameter("@studentDocumentId", studentDocumentId),
+                new SqlParameter("@studentUniqueId", seed.StudentUniqueId),
+                new SqlParameter("@termDescriptorId", termDescriptorId)
+            )
         );
 
         (
@@ -1456,21 +1444,18 @@ internal sealed class MssqlRelationalQueryAuthorizationTestContext : IAsyncDispo
         var resourceKeyId = await GetResourceKeyIdAsync("Ed-Fi", "School");
         var documentId = await InsertDocumentAsync(seed.DocumentUuid.Value, resourceKeyId);
 
-        await ExecuteWithTriggersTemporarilyDisabledAsync(
-            "edfi",
-            "School",
-            async () =>
-                await Database.ExecuteNonQueryAsync(
-                    """
-                    INSERT INTO [edfi].[School] ([DocumentId], [NameOfInstitution], [SchoolId], [ContentVersion])
-                    SELECT @documentId, @nameOfInstitution, @schoolId, doc.[ContentVersion]
-                    FROM [dms].[Document] doc
-                    WHERE doc.[DocumentId] = @documentId;
-                    """,
-                    new SqlParameter("@documentId", documentId),
-                    new SqlParameter("@nameOfInstitution", seed.NameOfInstitution),
-                    new SqlParameter("@schoolId", seed.SchoolId)
-                )
+        await ExecuteWithTriggersTemporarilyDisabledAsync("edfi", "School", async () =>
+            await Database.ExecuteNonQueryAsync(
+                """
+                INSERT INTO [edfi].[School] ([DocumentId], [NameOfInstitution], [SchoolId], [ContentVersion])
+                SELECT @documentId, @nameOfInstitution, @schoolId, doc.[ContentVersion]
+                FROM [dms].[Document] doc
+                WHERE doc.[DocumentId] = @documentId;
+                """,
+                new SqlParameter("@documentId", documentId),
+                new SqlParameter("@nameOfInstitution", seed.NameOfInstitution),
+                new SqlParameter("@schoolId", seed.SchoolId)
+            )
         );
 
         _schoolDocumentIdsBySchoolId[seed.SchoolId] = documentId;
@@ -1488,30 +1473,27 @@ internal sealed class MssqlRelationalQueryAuthorizationTestContext : IAsyncDispo
             );
         }
 
-        await ExecuteWithTriggersTemporarilyDisabledAsync(
-            "edfi",
-            "ClassPeriod",
-            async () =>
-                await Database.ExecuteNonQueryAsync(
-                    """
-                    INSERT INTO [edfi].[ClassPeriod] (
-                        [DocumentId],
-                        [ClassPeriodName],
-                        [School_DocumentId],
-                        [School_SchoolId]
-                    )
-                    VALUES (
-                        @documentId,
-                        @classPeriodName,
-                        @schoolDocumentId,
-                        @schoolId
-                    );
-                    """,
-                    new SqlParameter("@documentId", documentId),
-                    new SqlParameter("@classPeriodName", seed.ClassPeriodName),
-                    new SqlParameter("@schoolDocumentId", schoolDocumentId),
-                    new SqlParameter("@schoolId", seed.SchoolId)
+        await ExecuteWithTriggersTemporarilyDisabledAsync("edfi", "ClassPeriod", async () =>
+            await Database.ExecuteNonQueryAsync(
+                """
+                INSERT INTO [edfi].[ClassPeriod] (
+                    [DocumentId],
+                    [ClassPeriodName],
+                    [School_DocumentId],
+                    [School_SchoolId]
                 )
+                VALUES (
+                    @documentId,
+                    @classPeriodName,
+                    @schoolDocumentId,
+                    @schoolId
+                );
+                """,
+                new SqlParameter("@documentId", documentId),
+                new SqlParameter("@classPeriodName", seed.ClassPeriodName),
+                new SqlParameter("@schoolDocumentId", schoolDocumentId),
+                new SqlParameter("@schoolId", seed.SchoolId)
+            )
         );
     }
 
@@ -2859,8 +2841,9 @@ internal sealed class MssqlRelationalQueryAuthorizationTestContext : IAsyncDispo
             )
         );
         var projectSchema = new ProjectSchema(effectiveProjectSchema.ProjectSchema, NullLogger.Instance);
-        var resourceSchemaNode =
-            projectSchema.FindResourceSchemaNodeByResourceName(new ResourceName(resourceName))
+        var resourceSchemaNode = projectSchema.FindResourceSchemaNodeByResourceName(
+            new ResourceName(resourceName)
+        )
             ?? projectSchema
                 .GetAllResourceSchemaNodes()
                 .SingleOrDefault(node =>

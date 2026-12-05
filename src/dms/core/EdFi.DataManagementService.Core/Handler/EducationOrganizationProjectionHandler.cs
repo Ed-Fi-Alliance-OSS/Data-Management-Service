@@ -61,8 +61,7 @@ internal sealed class EducationOrganizationProjectionHandler(
                     + "ParseEducationOrganizationProjectionRequestMiddleware must run first."
             );
 
-        MappingSet mappingSet =
-            requestInfo.MappingSet
+        MappingSet mappingSet = requestInfo.MappingSet
             ?? throw new InvalidOperationException(
                 "The mapping set was not resolved before the projection handler. "
                     + "ResolveEducationOrganizationProjectionMappingSetMiddleware must run first."

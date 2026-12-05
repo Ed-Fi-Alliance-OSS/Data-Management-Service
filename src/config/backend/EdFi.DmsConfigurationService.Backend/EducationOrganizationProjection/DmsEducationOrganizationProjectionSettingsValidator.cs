@@ -164,13 +164,11 @@ public sealed class DmsEducationOrganizationProjectionSettingsValidator
         bool valid =
             contractVersions.Length > 0
             && contractVersions.Distinct(StringComparer.Ordinal).Count() == contractVersions.Length
-            && Array.TrueForAll(
-                contractVersions,
-                version =>
-                    DmsEducationOrganizationProjectionSettings.SupportedContractVersions.Contains(
-                        version,
-                        StringComparer.Ordinal
-                    )
+            && Array.TrueForAll(contractVersions, version =>
+                DmsEducationOrganizationProjectionSettings.SupportedContractVersions.Contains(
+                    version,
+                    StringComparer.Ordinal
+                )
             );
 
         if (!valid)

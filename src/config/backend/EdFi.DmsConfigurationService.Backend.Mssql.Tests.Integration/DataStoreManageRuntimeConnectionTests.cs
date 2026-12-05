@@ -93,9 +93,7 @@ public partial class Given_data_store_namespace_reservations
         row.Provider.Should().Be(captured.CatalogProvider);
         string plaintext = encryption.Decrypt(row.ConnectionString)!;
         // Never put decrypted connection strings or credential values into assertion output.
-        (plaintext == captured.ConnectionString)
-            .Should()
-            .BeTrue();
+        (plaintext == captured.ConnectionString).Should().BeTrue();
         provider.TryParse(plaintext, out var actual).Should().BeTrue();
         (actual == seed.Command.Identity.Endpoint).Should().BeTrue();
         ((string)provider.CreateBuilder(plaintext)["Database"] == seed.Command.Identity.TargetName.Value)

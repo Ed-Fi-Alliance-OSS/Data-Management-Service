@@ -95,9 +95,8 @@ internal static class HostOwnedServiceTypes
             return false;
         }
 
-        return Array.Exists(
-            HostAssemblyNamePrefixes,
-            prefix => assemblyName.StartsWith(prefix, StringComparison.Ordinal)
+        return Array.Exists(HostAssemblyNamePrefixes, prefix =>
+            assemblyName.StartsWith(prefix, StringComparison.Ordinal)
         );
     }
 

@@ -20,8 +20,8 @@ public static class ProfileXmlFileLoader
         string fullPath = ResolvePath(relativePath);
         XDocument doc = XDocument.Load(fullPath);
 
-        XElement root =
-            doc.Root ?? throw new InvalidOperationException("Profile XML file has no root element.");
+        XElement root = doc.Root
+            ?? throw new InvalidOperationException("Profile XML file has no root element.");
         IEnumerable<XElement> profileElements =
             root.Name.LocalName == "Profile" ? new[] { root } : root.Elements("Profile");
 

@@ -48,25 +48,17 @@ public class ResourceKeyValidationCacheProviderTests
             _factoryCallCount = 0;
             var provider = CreateProvider();
 
-            _result1 = await ReadAsync(
-                provider,
-                "conn1",
-                () =>
-                {
-                    _factoryCallCount++;
-                    return Task.FromResult<ResourceKeyValidationResult>(_successResult);
-                }
-            );
+            _result1 = await ReadAsync(provider, "conn1", () =>
+            {
+                _factoryCallCount++;
+                return Task.FromResult<ResourceKeyValidationResult>(_successResult);
+            });
 
-            _result2 = await ReadAsync(
-                provider,
-                "conn1",
-                () =>
-                {
-                    _factoryCallCount++;
-                    return Task.FromResult<ResourceKeyValidationResult>(_successResult);
-                }
-            );
+            _result2 = await ReadAsync(provider, "conn1", () =>
+            {
+                _factoryCallCount++;
+                return Task.FromResult<ResourceKeyValidationResult>(_successResult);
+            });
         }
 
         [Test]
@@ -102,27 +94,19 @@ public class ResourceKeyValidationCacheProviderTests
             _factoryCallCount = 0;
             var provider = CreateProvider();
 
-            _result1 = await ReadAsync(
-                provider,
-                "conn1",
-                () =>
-                {
-                    _factoryCallCount++;
-                    return Task.FromResult<ResourceKeyValidationResult>(_successResult);
-                }
-            );
+            _result1 = await ReadAsync(provider, "conn1", () =>
+            {
+                _factoryCallCount++;
+                return Task.FromResult<ResourceKeyValidationResult>(_successResult);
+            });
 
-            _result2 = await ReadAsync(
-                provider,
-                "conn2",
-                () =>
-                {
-                    _factoryCallCount++;
-                    return Task.FromResult<ResourceKeyValidationResult>(
-                        new ResourceKeyValidationResult.ValidationFailure("diff for conn2")
-                    );
-                }
-            );
+            _result2 = await ReadAsync(provider, "conn2", () =>
+            {
+                _factoryCallCount++;
+                return Task.FromResult<ResourceKeyValidationResult>(
+                    new ResourceKeyValidationResult.ValidationFailure("diff for conn2")
+                );
+            });
         }
 
         [Test]
@@ -172,27 +156,17 @@ public class ResourceKeyValidationCacheProviderTests
             _factoryCallCount = 0;
             var provider = CreateProvider();
 
-            _firstException = await CatchExceptionAsync(
-                ReadAsync(
-                    provider,
-                    "conn1",
-                    () =>
-                    {
-                        _factoryCallCount++;
-                        throw new TimeoutException("connection refused");
-                    }
-                )
-            );
-
-            _secondResult = await ReadAsync(
-                provider,
-                "conn1",
-                () =>
+            _firstException = await CatchExceptionAsync(ReadAsync(provider, "conn1", () =>
                 {
                     _factoryCallCount++;
-                    return Task.FromResult<ResourceKeyValidationResult>(_successResult);
-                }
-            );
+                    throw new TimeoutException("connection refused");
+                }));
+
+            _secondResult = await ReadAsync(provider, "conn1", () =>
+            {
+                _factoryCallCount++;
+                return Task.FromResult<ResourceKeyValidationResult>(_successResult);
+            });
         }
 
         [Test]
@@ -229,27 +203,19 @@ public class ResourceKeyValidationCacheProviderTests
             _factoryCallCount = 0;
             var provider = CreateProvider();
 
-            _result1 = await ReadAsync(
-                provider,
-                "conn1",
-                () =>
-                {
-                    _factoryCallCount++;
-                    return Task.FromResult<ResourceKeyValidationResult>(_failureResult);
-                }
-            );
+            _result1 = await ReadAsync(provider, "conn1", () =>
+            {
+                _factoryCallCount++;
+                return Task.FromResult<ResourceKeyValidationResult>(_failureResult);
+            });
 
-            _result2 = await ReadAsync(
-                provider,
-                "conn1",
-                () =>
-                {
-                    _factoryCallCount++;
-                    // If the factory were called again, it would return success.
-                    // But it should NOT be called because failure is cached.
-                    return Task.FromResult<ResourceKeyValidationResult>(_successResult);
-                }
-            );
+            _result2 = await ReadAsync(provider, "conn1", () =>
+            {
+                _factoryCallCount++;
+                // If the factory were called again, it would return success.
+                // But it should NOT be called because failure is cached.
+                return Task.FromResult<ResourceKeyValidationResult>(_successResult);
+            });
         }
 
         [Test]

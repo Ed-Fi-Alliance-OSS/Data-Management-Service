@@ -277,10 +277,8 @@ public class MssqlStagingTests
             string marker =
                 "dms1438_probe_cancel_" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(6));
             string pattern = "%" + marker + "%";
-            MssqlStagingProbe probe = Probe(
-                _stagingPath,
-                "/var/opt/dms-staging",
-                _ => $"WAITFOR DELAY '00:02:00'; -- {marker}"
+            MssqlStagingProbe probe = Probe(_stagingPath, "/var/opt/dms-staging", _ =>
+                $"WAITFOR DELAY '00:02:00'; -- {marker}"
             );
 
             using CancellationTokenSource cancellation = new();

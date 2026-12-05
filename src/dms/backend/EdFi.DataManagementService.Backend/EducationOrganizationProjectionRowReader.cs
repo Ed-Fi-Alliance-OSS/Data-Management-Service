@@ -117,17 +117,13 @@ internal static class EducationOrganizationProjectionRowReader
             throw new InvalidCastException("A projection name column did not hold whole UTF-16 code units.");
         }
 
-        return string.Create(
-            bytes.Length / 2,
-            bytes,
-            static (units, source) =>
+        return string.Create(bytes.Length / 2, bytes, static (units, source) =>
+        {
+            for (int index = 0; index < units.Length; index++)
             {
-                for (int index = 0; index < units.Length; index++)
-                {
-                    units[index] = (char)(source[2 * index] | (source[(2 * index) + 1] << 8));
-                }
+                units[index] = (char)(source[2 * index] | (source[(2 * index) + 1] << 8));
             }
-        );
+        });
     }
 
     private static long? OptionalInt64(DbDataReader reader, int ordinal)

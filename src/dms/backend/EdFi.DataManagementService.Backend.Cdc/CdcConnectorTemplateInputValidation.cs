@@ -307,10 +307,9 @@ internal sealed class CdcConnectorTemplateInputValidator : ICdcConnectorTemplate
 
     internal static string? GeneratedKafkaSecurityPropertySuffix(string propertyName)
     {
-        string prefix =
-            _generatedKafkaSecurityPrefixes.FirstOrDefault(prefix =>
-                propertyName.StartsWith(prefix, StringComparison.Ordinal)
-            ) ?? string.Empty;
+        string prefix = _generatedKafkaSecurityPrefixes.FirstOrDefault(prefix =>
+            propertyName.StartsWith(prefix, StringComparison.Ordinal)
+        ) ?? string.Empty;
 
         return prefix.Length == 0 ? null : propertyName[prefix.Length..];
     }

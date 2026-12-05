@@ -22,11 +22,11 @@ internal sealed class RelationalWriteDatabaseFailureResultMapper(
     ILogger? logger = null
 )
 {
-    private readonly IRelationalWriteExceptionClassifier _writeExceptionClassifier =
-        writeExceptionClassifier ?? throw new ArgumentNullException(nameof(writeExceptionClassifier));
+    private readonly IRelationalWriteExceptionClassifier _writeExceptionClassifier = writeExceptionClassifier
+        ?? throw new ArgumentNullException(nameof(writeExceptionClassifier));
 
-    private readonly IRelationalWriteConstraintResolver _writeConstraintResolver =
-        writeConstraintResolver ?? throw new ArgumentNullException(nameof(writeConstraintResolver));
+    private readonly IRelationalWriteConstraintResolver _writeConstraintResolver = writeConstraintResolver
+        ?? throw new ArgumentNullException(nameof(writeConstraintResolver));
 
     private readonly ILogger _logger = logger ?? NullLogger.Instance;
 

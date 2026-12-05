@@ -41,10 +41,10 @@ internal sealed class PostgresqlDocumentCacheAdministrativeMutex(
         );
         """;
 
-    private readonly NpgsqlDataSourceCache _dataSourceCache =
-        dataSourceCache ?? throw new ArgumentNullException(nameof(dataSourceCache));
-    private readonly ILogger<PostgresqlDocumentCacheAdministrativeMutex> _logger =
-        logger ?? throw new ArgumentNullException(nameof(logger));
+    private readonly NpgsqlDataSourceCache _dataSourceCache = dataSourceCache
+        ?? throw new ArgumentNullException(nameof(dataSourceCache));
+    private readonly ILogger<PostgresqlDocumentCacheAdministrativeMutex> _logger = logger
+        ?? throw new ArgumentNullException(nameof(logger));
 
     public RelationalProviderToken ProviderToken => RelationalProviderToken.Postgresql;
 

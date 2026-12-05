@@ -400,9 +400,8 @@ public class JobDatabaseSessionTests
             _operationEndedWhenCleanupFinished = ends.Operation;
 
             // After the hand-over, the caller's own cleanup and any further use must not touch the session.
-            await _subject.Session.EndAsync(
-                JobDeadline.Start(TimeSpan.FromSeconds(5)),
-                _ => Task.CompletedTask
+            await _subject.Session.EndAsync(JobDeadline.Start(TimeSpan.FromSeconds(5)), _ =>
+                Task.CompletedTask
             );
             _reuse = await ThrownByAsync(() =>
                 _subject.Session.RunAsync(

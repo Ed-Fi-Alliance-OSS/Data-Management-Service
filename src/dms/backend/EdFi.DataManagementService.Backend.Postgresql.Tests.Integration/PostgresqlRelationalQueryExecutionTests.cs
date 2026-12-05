@@ -76,10 +76,10 @@ internal sealed class RecordingPostgresqlDocumentHydrator(
     PostgresqlRelationalQueryExecutionRecorder recorder
 ) : IDocumentHydrator
 {
-    private readonly NpgsqlDataSourceProvider _dataSourceProvider =
-        dataSourceProvider ?? throw new ArgumentNullException(nameof(dataSourceProvider));
-    private readonly PostgresqlRelationalQueryExecutionRecorder _recorder =
-        recorder ?? throw new ArgumentNullException(nameof(recorder));
+    private readonly NpgsqlDataSourceProvider _dataSourceProvider = dataSourceProvider
+        ?? throw new ArgumentNullException(nameof(dataSourceProvider));
+    private readonly PostgresqlRelationalQueryExecutionRecorder _recorder = recorder
+        ?? throw new ArgumentNullException(nameof(recorder));
 
     public async Task<HydratedPage> HydrateAsync(
         ResourceReadPlan plan,
@@ -108,8 +108,8 @@ internal sealed class RecordingPostgresqlDocumentHydrator(
 internal sealed class RecordingRelationalReadMaterializer(PostgresqlRelationalQueryExecutionRecorder recorder)
     : IRelationalReadMaterializer
 {
-    private readonly PostgresqlRelationalQueryExecutionRecorder _recorder =
-        recorder ?? throw new ArgumentNullException(nameof(recorder));
+    private readonly PostgresqlRelationalQueryExecutionRecorder _recorder = recorder
+        ?? throw new ArgumentNullException(nameof(recorder));
     private readonly RelationalReadMaterializer _inner = new(
         new IntegrationFixtureSlugResolver(),
         Microsoft.Extensions.Options.Options.Create(new ResourceLinksOptions()),
@@ -1120,8 +1120,9 @@ public class Given_A_Postgresql_Relational_Query_With_The_Authoritative_Ds52_Sch
         );
 
         var projectSchema = new ProjectSchema(effectiveProjectSchema.ProjectSchema, NullLogger.Instance);
-        var resourceSchemaNode =
-            projectSchema.FindResourceSchemaNodeByResourceName(new ResourceName(resourceName))
+        var resourceSchemaNode = projectSchema.FindResourceSchemaNodeByResourceName(
+            new ResourceName(resourceName)
+        )
             ?? projectSchema
                 .GetAllResourceSchemaNodes()
                 .SingleOrDefault(node =>

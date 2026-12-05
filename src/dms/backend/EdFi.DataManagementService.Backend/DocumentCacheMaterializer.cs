@@ -23,16 +23,16 @@ internal sealed class DocumentCacheMaterializer(
     private const string EtagPropertyName = "_etag";
     private const string LastModifiedDatePropertyName = "_lastModifiedDate";
 
-    private readonly IDocumentCacheSourceMetadataReader _sourceMetadataReader =
-        sourceMetadataReader ?? throw new ArgumentNullException(nameof(sourceMetadataReader));
-    private readonly IDocumentCacheDescriptorHydrator _descriptorHydrator =
-        descriptorHydrator ?? throw new ArgumentNullException(nameof(descriptorHydrator));
+    private readonly IDocumentCacheSourceMetadataReader _sourceMetadataReader = sourceMetadataReader
+        ?? throw new ArgumentNullException(nameof(sourceMetadataReader));
+    private readonly IDocumentCacheDescriptorHydrator _descriptorHydrator = descriptorHydrator
+        ?? throw new ArgumentNullException(nameof(descriptorHydrator));
     private readonly IDocumentCacheMaterializationDataStore _materializationDataStore =
         materializationDataStore ?? throw new ArgumentNullException(nameof(materializationDataStore));
-    private readonly IRelationalReadMaterializer _readMaterializer =
-        readMaterializer ?? throw new ArgumentNullException(nameof(readMaterializer));
-    private readonly IServedEtagComposer _servedEtagComposer =
-        servedEtagComposer ?? throw new ArgumentNullException(nameof(servedEtagComposer));
+    private readonly IRelationalReadMaterializer _readMaterializer = readMaterializer
+        ?? throw new ArgumentNullException(nameof(readMaterializer));
+    private readonly IServedEtagComposer _servedEtagComposer = servedEtagComposer
+        ?? throw new ArgumentNullException(nameof(servedEtagComposer));
 
     public async Task<DocumentCacheMaterializationResult> MaterializeAsync(
         DocumentCacheMaterializationRequest request

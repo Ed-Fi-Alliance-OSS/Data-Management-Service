@@ -31,9 +31,8 @@ internal sealed class PostgresqlNaturalKeyLookupCommandBuilder : INaturalKeyLook
         Build(request, statements => string.Join(Environment.NewLine, statements.Select(s => s + ";")));
 
     public RelationalCommand BuildEmbeddableCommand(NaturalKeyLookupRequest request) =>
-        Build(
-            request,
-            statements => string.Join(Environment.NewLine + "UNION ALL" + Environment.NewLine, statements)
+        Build(request, statements =>
+            string.Join(Environment.NewLine + "UNION ALL" + Environment.NewLine, statements)
         );
 
     private static RelationalCommand Build(
@@ -281,21 +280,17 @@ internal sealed class PostgresqlNaturalKeyLookupCommandBuilder : INaturalKeyLook
     {
         var arrayType = (NpgsqlDbType)((int)NpgsqlDbType.Array | (int)elementType);
 
-        return new RelationalParameter(
-            name,
-            values,
-            parameter =>
+        return new RelationalParameter(name, values, parameter =>
+        {
+            if (parameter is not NpgsqlParameter npgsqlParameter)
             {
-                if (parameter is not NpgsqlParameter npgsqlParameter)
-                {
-                    throw new InvalidOperationException(
-                        "PostgreSQL natural-key lookup parameter configuration requires an NpgsqlParameter instance."
-                    );
-                }
-
-                npgsqlParameter.NpgsqlDbType = arrayType;
+                throw new InvalidOperationException(
+                    "PostgreSQL natural-key lookup parameter configuration requires an NpgsqlParameter instance."
+                );
             }
-        );
+
+            npgsqlParameter.NpgsqlDbType = arrayType;
+        });
     }
 
     private static string KeyName(int keyIndex) =>
@@ -344,10 +339,8 @@ internal sealed class PostgresqlNaturalKeyLookupCommandBuilder : INaturalKeyLook
             };
 
         private static KeyType Of<T>(string sqlType, NpgsqlDbType dbType) =>
-            new(
-                sqlType,
-                dbType,
-                static (entries, keyIndex) => entries.Select(entry => (T)entry.KeyValues[keyIndex]).ToArray()
+            new(sqlType, dbType, static (entries, keyIndex) =>
+                entries.Select(entry => (T)entry.KeyValues[keyIndex]).ToArray()
             );
     }
 }

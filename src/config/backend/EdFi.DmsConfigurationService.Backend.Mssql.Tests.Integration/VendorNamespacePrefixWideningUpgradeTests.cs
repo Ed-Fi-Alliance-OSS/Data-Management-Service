@@ -179,10 +179,9 @@ public class Given_a_database_deployed_through_0036_with_a_128_character_prefix
 
     private static string EmbeddedWideningScript()
     {
-        using Stream stream =
-            typeof(Deploy.DatabaseDeploy).Assembly.GetManifestResourceStream(
-                JobUpgradeTestDatabase.NamespacePrefixWideningScriptName
-            ) ?? throw new InvalidOperationException("The widening script is not embedded.");
+        using Stream stream = typeof(Deploy.DatabaseDeploy).Assembly.GetManifestResourceStream(
+            JobUpgradeTestDatabase.NamespacePrefixWideningScriptName
+        ) ?? throw new InvalidOperationException("The widening script is not embedded.");
         using StreamReader reader = new(stream);
         return reader.ReadToEnd();
     }

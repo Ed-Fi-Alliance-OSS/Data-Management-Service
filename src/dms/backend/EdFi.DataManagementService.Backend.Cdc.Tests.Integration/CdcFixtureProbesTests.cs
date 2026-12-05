@@ -26,15 +26,11 @@ public sealed class Given_CdcFixtureProbes
     {
         var clock = new DrainClock();
         ConcurrentQueue<CdcProbeFailureEvidence> evidence = new();
-        var owner = new CdcFixtureProbes(
-            clock,
-            DrainBudget,
-            item =>
-            {
-                evidence.Enqueue(item);
-                return Task.CompletedTask;
-            }
-        );
+        var owner = new CdcFixtureProbes(clock, DrainBudget, item =>
+        {
+            evidence.Enqueue(item);
+            return Task.CompletedTask;
+        });
         var request = CdcDeploymentRequestTestData.Request();
         var client = A.Fake<IAdminClient>();
         var entered = Signal();
@@ -152,15 +148,11 @@ public sealed class Given_CdcFixtureProbes
     {
         var clock = new DrainClock();
         ConcurrentQueue<CdcProbeFailureEvidence> evidence = new();
-        var owner = new CdcFixtureProbes(
-            clock,
-            DrainBudget,
-            item =>
-            {
-                evidence.Enqueue(item);
-                return Task.CompletedTask;
-            }
-        );
+        var owner = new CdcFixtureProbes(clock, DrainBudget, item =>
+        {
+            evidence.Enqueue(item);
+            return Task.CompletedTask;
+        });
         using var transport = new DeferredTransport(stage);
         using var client = new HttpClient(transport) { Timeout = Timeout.InfiniteTimeSpan };
         using var caller = new CancellationTokenSource();
@@ -278,15 +270,11 @@ public sealed class Given_CdcFixtureProbes
         var drainClock = new FakeTimeProvider();
         var clock = new DrainClock(drainClock);
         ConcurrentQueue<CdcProbeFailureEvidence> evidence = new();
-        var owner = new CdcFixtureProbes(
-            clock,
-            DrainBudget,
-            item =>
-            {
-                evidence.Enqueue(item);
-                return Task.CompletedTask;
-            }
-        );
+        var owner = new CdcFixtureProbes(clock, DrainBudget, item =>
+        {
+            evidence.Enqueue(item);
+            return Task.CompletedTask;
+        });
         using var caller = new CancellationTokenSource();
         using var releaseCallback = new ManualResetEventSlim();
         var callbackEntered = Signal();
@@ -376,15 +364,11 @@ public sealed class Given_CdcFixtureProbes
     {
         var clock = new DrainClock();
         ConcurrentQueue<CdcProbeFailureEvidence> evidence = new();
-        var owner = new CdcFixtureProbes(
-            clock,
-            DrainBudget,
-            item =>
-            {
-                evidence.Enqueue(item);
-                return Task.CompletedTask;
-            }
-        );
+        var owner = new CdcFixtureProbes(clock, DrainBudget, item =>
+        {
+            evidence.Enqueue(item);
+            return Task.CompletedTask;
+        });
         using var caller = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var entered = Signal();
         var cancelled = Signal();
@@ -478,15 +462,11 @@ public sealed class Given_CdcFixtureProbes
     {
         var clock = new DrainClock();
         ConcurrentQueue<CdcProbeFailureEvidence> evidence = new();
-        var owner = new CdcFixtureProbes(
-            clock,
-            DrainBudget,
-            item =>
-            {
-                evidence.Enqueue(item);
-                return Task.CompletedTask;
-            }
-        );
+        var owner = new CdcFixtureProbes(clock, DrainBudget, item =>
+        {
+            evidence.Enqueue(item);
+            return Task.CompletedTask;
+        });
         using var caller = new CancellationTokenSource(TimeSpan.FromSeconds(30));
         var entered = Signal();
         var cancelled = Signal();
@@ -613,14 +593,11 @@ public sealed class Given_CdcFixtureProbes
         var clock = new FakeTimeProvider();
         using var caller = new CancellationTokenSource();
         List<CdcProbeFailureEvidence> evidence = [];
-        var owner = new CdcFixtureProbes(
-            clock,
-            publish: item =>
-            {
-                evidence.Add(item);
-                return Task.CompletedTask;
-            }
-        );
+        var owner = new CdcFixtureProbes(clock, publish: item =>
+        {
+            evidence.Add(item);
+            return Task.CompletedTask;
+        });
         var original = new OperationCanceledException("private-http-timeout");
         int calls = 0;
         Func<Task> operation = () =>

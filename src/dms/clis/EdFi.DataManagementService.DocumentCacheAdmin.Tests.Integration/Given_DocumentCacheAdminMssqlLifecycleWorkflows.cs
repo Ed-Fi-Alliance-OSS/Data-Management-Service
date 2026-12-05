@@ -20,78 +20,72 @@ public sealed class Given_DocumentCacheAdminMssqlRebuildOnline
     {
         await using DocumentCacheAdminCliTarget target = await CreateReadyMssqlTargetAsync();
 
-        await Given_DocumentCacheAdminMssqlStatus.WithNestedTriggersAsync(
-            target,
-            enabled: true,
-            async () =>
-            {
-                DateTimeOffset staleContentCreatedAt = new(1999, 9, 9, 9, 9, 9, TimeSpan.Zero);
-                IReadOnlyList<DocumentCacheAdminCliSeededDocument> documents =
-                    await InsertProjectedDescriptorRowsAsync(
-                        target,
-                        "MssqlRebuildTracking",
-                        documentCount: 3,
-                        staleContentCreatedAt
-                    );
-                // A distinct creation sentinel per descriptor; the seventh digit proves datetime2(7).
-                Dictionary<long, DateTimeOffset> sentinelByDocumentId = documents
-                    .Select((document, index) => (document, index))
-                    .ToDictionary(
-                        pair => pair.document.DocumentId,
-                        pair =>
-                            new DateTimeOffset(2001, 2, 3, 4, 5, 6, TimeSpan.Zero)
-                                .AddTicks(1_234_567)
-                                .AddDays(pair.index)
-                    );
-                foreach (DocumentCacheAdminCliSeededDocument document in documents)
-                {
-                    await target.State.SetMssqlDescriptorContentCreatedAtAsync(
-                        document,
-                        sentinelByDocumentId[document.DocumentId]
-                    );
-                }
-                (await target.State.ReadMssqlCachedContentCreatedAtByDocumentIdAsync())
-                    .Values.Should()
-                    .OnlyContain(value => value == staleContentCreatedAt);
-                await target.State.SetLifecycleAsync("Tracking", cacheAheadRecoveryRequired: false);
-
-                DocumentCacheAdminCliProcessResult result = await RunRebuildOnlineAsync(target);
-
-                JsonObject commandResult = AssertCommandResult(
-                    result,
+        await Given_DocumentCacheAdminMssqlStatus.WithNestedTriggersAsync(target, enabled: true, async () =>
+        {
+            DateTimeOffset staleContentCreatedAt = new(1999, 9, 9, 9, 9, 9, TimeSpan.Zero);
+            IReadOnlyList<DocumentCacheAdminCliSeededDocument> documents =
+                await InsertProjectedDescriptorRowsAsync(
                     target,
-                    DocumentCacheAdminExitCodes.Success
+                    "MssqlRebuildTracking",
+                    documentCount: 3,
+                    staleContentCreatedAt
                 );
-                commandResult["command"]!.GetValue<string>().Should().Be("onlineCacheRebuild");
-                commandResult["status"]!.GetValue<string>().Should().Be("completed");
-                commandResult["classification"]!.GetValue<string>().Should().Be("succeeded");
-                commandResult["mutated"]!.GetValue<bool>().Should().BeTrue();
-                commandResult["lifecycle"]!.GetValue<string>().Should().Be("tracking");
-                commandResult["cacheAheadRecoveryRequired"]!.GetValue<bool>().Should().BeFalse();
-
-                DocumentCacheAdminCliLifecycleState lifecycle = await target.State.ReadLifecycleAsync();
-                lifecycle.ProjectionLifecycleState.Should().Be("Tracking");
-                lifecycle.CacheAheadRecoveryRequired.Should().BeFalse();
-                DocumentCacheAdminCliMutableCounts counts = await target.State.ReadMutableCountsAsync();
-                counts.DocumentCacheRows.Should().Be(documents.Count);
-                counts.WorkRows.Should().Be(0);
-                IReadOnlyDictionary<long, string> cachedJsonByDocumentId =
-                    await target.State.ReadMssqlCachedJsonByDocumentIdAsync();
-                cachedJsonByDocumentId
-                    .Keys.Should()
-                    .BeEquivalentTo(documents.Select(document => document.DocumentId));
-                cachedJsonByDocumentId.Values.Should().OnlyContain(json => !json.Contains("stale-cache"));
-                cachedJsonByDocumentId
-                    .Values.Should()
-                    .OnlyContain(json => json.Contains("MssqlRebuildTracking"));
-                (await target.State.ReadMssqlCachedContentCreatedAtByDocumentIdAsync())
-                    .Should()
-                    .BeEquivalentTo(
-                        sentinelByDocumentId,
-                        "the rebuild recovers each descriptor's creation time from the source, not the cleared rows"
-                    );
+            // A distinct creation sentinel per descriptor; the seventh digit proves datetime2(7).
+            Dictionary<long, DateTimeOffset> sentinelByDocumentId = documents
+                .Select((document, index) => (document, index))
+                .ToDictionary(
+                    pair => pair.document.DocumentId,
+                    pair =>
+                        new DateTimeOffset(2001, 2, 3, 4, 5, 6, TimeSpan.Zero)
+                            .AddTicks(1_234_567)
+                            .AddDays(pair.index)
+                );
+            foreach (DocumentCacheAdminCliSeededDocument document in documents)
+            {
+                await target.State.SetMssqlDescriptorContentCreatedAtAsync(
+                    document,
+                    sentinelByDocumentId[document.DocumentId]
+                );
             }
-        );
+            (await target.State.ReadMssqlCachedContentCreatedAtByDocumentIdAsync())
+                .Values.Should()
+                .OnlyContain(value => value == staleContentCreatedAt);
+            await target.State.SetLifecycleAsync("Tracking", cacheAheadRecoveryRequired: false);
+
+            DocumentCacheAdminCliProcessResult result = await RunRebuildOnlineAsync(target);
+
+            JsonObject commandResult = AssertCommandResult(
+                result,
+                target,
+                DocumentCacheAdminExitCodes.Success
+            );
+            commandResult["command"]!.GetValue<string>().Should().Be("onlineCacheRebuild");
+            commandResult["status"]!.GetValue<string>().Should().Be("completed");
+            commandResult["classification"]!.GetValue<string>().Should().Be("succeeded");
+            commandResult["mutated"]!.GetValue<bool>().Should().BeTrue();
+            commandResult["lifecycle"]!.GetValue<string>().Should().Be("tracking");
+            commandResult["cacheAheadRecoveryRequired"]!.GetValue<bool>().Should().BeFalse();
+
+            DocumentCacheAdminCliLifecycleState lifecycle = await target.State.ReadLifecycleAsync();
+            lifecycle.ProjectionLifecycleState.Should().Be("Tracking");
+            lifecycle.CacheAheadRecoveryRequired.Should().BeFalse();
+            DocumentCacheAdminCliMutableCounts counts = await target.State.ReadMutableCountsAsync();
+            counts.DocumentCacheRows.Should().Be(documents.Count);
+            counts.WorkRows.Should().Be(0);
+            IReadOnlyDictionary<long, string> cachedJsonByDocumentId =
+                await target.State.ReadMssqlCachedJsonByDocumentIdAsync();
+            cachedJsonByDocumentId
+                .Keys.Should()
+                .BeEquivalentTo(documents.Select(document => document.DocumentId));
+            cachedJsonByDocumentId.Values.Should().OnlyContain(json => !json.Contains("stale-cache"));
+            cachedJsonByDocumentId.Values.Should().OnlyContain(json => json.Contains("MssqlRebuildTracking"));
+            (await target.State.ReadMssqlCachedContentCreatedAtByDocumentIdAsync())
+                .Should()
+                .BeEquivalentTo(
+                    sentinelByDocumentId,
+                    "the rebuild recovers each descriptor's creation time from the source, not the cleared rows"
+                );
+        });
     }
 
     [Test]
@@ -99,45 +93,41 @@ public sealed class Given_DocumentCacheAdminMssqlRebuildOnline
     {
         await using DocumentCacheAdminCliTarget target = await CreateReadyMssqlTargetAsync();
 
-        await Given_DocumentCacheAdminMssqlStatus.WithNestedTriggersAsync(
-            target,
-            enabled: true,
-            async () =>
-            {
-                DocumentCacheAdminCliSeededDocument document =
-                    await target.State.InsertMssqlDescriptorDocumentAsync(
-                        "MssqlRebuildResume",
-                        contentVersion: 21
-                    );
-                await target.State.ClearMssqlProjectionWorkAsync();
-                await target.State.InsertMssqlDocumentCacheAsync(
-                    document,
-                    documentJson: """{"value":"kept-cache"}"""
+        await Given_DocumentCacheAdminMssqlStatus.WithNestedTriggersAsync(target, enabled: true, async () =>
+        {
+            DocumentCacheAdminCliSeededDocument document =
+                await target.State.InsertMssqlDescriptorDocumentAsync(
+                    "MssqlRebuildResume",
+                    contentVersion: 21
                 );
-                await target.State.SetLifecycleAsync("Rebuilding", cacheAheadRecoveryRequired: false);
+            await target.State.ClearMssqlProjectionWorkAsync();
+            await target.State.InsertMssqlDocumentCacheAsync(
+                document,
+                documentJson: """{"value":"kept-cache"}"""
+            );
+            await target.State.SetLifecycleAsync("Rebuilding", cacheAheadRecoveryRequired: false);
 
-                DocumentCacheAdminCliProcessResult result = await RunRebuildOnlineAsync(target);
+            DocumentCacheAdminCliProcessResult result = await RunRebuildOnlineAsync(target);
 
-                JsonObject commandResult = AssertCommandResult(
-                    result,
-                    target,
-                    DocumentCacheAdminExitCodes.Success
-                );
-                commandResult["status"]!.GetValue<string>().Should().Be("completed");
-                commandResult["classification"]!.GetValue<string>().Should().Be("succeeded");
-                commandResult["lifecycle"]!.GetValue<string>().Should().Be("tracking");
+            JsonObject commandResult = AssertCommandResult(
+                result,
+                target,
+                DocumentCacheAdminExitCodes.Success
+            );
+            commandResult["status"]!.GetValue<string>().Should().Be("completed");
+            commandResult["classification"]!.GetValue<string>().Should().Be("succeeded");
+            commandResult["lifecycle"]!.GetValue<string>().Should().Be("tracking");
 
-                DocumentCacheAdminCliLifecycleState lifecycle = await target.State.ReadLifecycleAsync();
-                lifecycle.ProjectionLifecycleState.Should().Be("Tracking");
-                lifecycle.CacheAheadRecoveryRequired.Should().BeFalse();
-                DocumentCacheAdminCliMutableCounts counts = await target.State.ReadMutableCountsAsync();
-                counts.DocumentCacheRows.Should().Be(1);
-                counts.WorkRows.Should().Be(0);
-                IReadOnlyDictionary<long, string> cachedJsonByDocumentId =
-                    await target.State.ReadMssqlCachedJsonByDocumentIdAsync();
-                cachedJsonByDocumentId[document.DocumentId].Should().Contain("kept-cache");
-            }
-        );
+            DocumentCacheAdminCliLifecycleState lifecycle = await target.State.ReadLifecycleAsync();
+            lifecycle.ProjectionLifecycleState.Should().Be("Tracking");
+            lifecycle.CacheAheadRecoveryRequired.Should().BeFalse();
+            DocumentCacheAdminCliMutableCounts counts = await target.State.ReadMutableCountsAsync();
+            counts.DocumentCacheRows.Should().Be(1);
+            counts.WorkRows.Should().Be(0);
+            IReadOnlyDictionary<long, string> cachedJsonByDocumentId =
+                await target.State.ReadMssqlCachedJsonByDocumentIdAsync();
+            cachedJsonByDocumentId[document.DocumentId].Should().Contain("kept-cache");
+        });
     }
 
     [Test]
@@ -145,39 +135,35 @@ public sealed class Given_DocumentCacheAdminMssqlRebuildOnline
     {
         await using DocumentCacheAdminCliTarget target = await CreateReadyMssqlTargetAsync();
 
-        await Given_DocumentCacheAdminMssqlStatus.WithNestedTriggersAsync(
-            target,
-            enabled: true,
-            async () =>
-            {
-                IReadOnlyList<DocumentCacheAdminCliSeededDocument> documents =
-                    await InsertProjectedDescriptorRowsAsync(target, "MssqlRebuildLatched", documentCount: 2);
-                await target.State.SetLifecycleAsync("Tracking", cacheAheadRecoveryRequired: true);
+        await Given_DocumentCacheAdminMssqlStatus.WithNestedTriggersAsync(target, enabled: true, async () =>
+        {
+            IReadOnlyList<DocumentCacheAdminCliSeededDocument> documents =
+                await InsertProjectedDescriptorRowsAsync(target, "MssqlRebuildLatched", documentCount: 2);
+            await target.State.SetLifecycleAsync("Tracking", cacheAheadRecoveryRequired: true);
 
-                DocumentCacheAdminCliProcessResult result = await RunRebuildOnlineAsync(target);
+            DocumentCacheAdminCliProcessResult result = await RunRebuildOnlineAsync(target);
 
-                JsonObject commandResult = AssertCommandResult(
-                    result,
-                    target,
-                    DocumentCacheAdminExitCodes.RejectedNoMutation
-                );
-                commandResult["status"]!.GetValue<string>().Should().Be("rejectedNoMutation");
-                commandResult["classification"]!.GetValue<string>().Should().Be("cacheAheadLatchSet");
-                commandResult["mutated"]!.GetValue<bool>().Should().BeFalse();
-                commandResult["lifecycle"]!.GetValue<string>().Should().Be("tracking");
-                commandResult["cacheAheadRecoveryRequired"]!.GetValue<bool>().Should().BeTrue();
+            JsonObject commandResult = AssertCommandResult(
+                result,
+                target,
+                DocumentCacheAdminExitCodes.RejectedNoMutation
+            );
+            commandResult["status"]!.GetValue<string>().Should().Be("rejectedNoMutation");
+            commandResult["classification"]!.GetValue<string>().Should().Be("cacheAheadLatchSet");
+            commandResult["mutated"]!.GetValue<bool>().Should().BeFalse();
+            commandResult["lifecycle"]!.GetValue<string>().Should().Be("tracking");
+            commandResult["cacheAheadRecoveryRequired"]!.GetValue<bool>().Should().BeTrue();
 
-                DocumentCacheAdminCliLifecycleState lifecycle = await target.State.ReadLifecycleAsync();
-                lifecycle.ProjectionLifecycleState.Should().Be("Tracking");
-                lifecycle.CacheAheadRecoveryRequired.Should().BeTrue();
-                DocumentCacheAdminCliMutableCounts counts = await target.State.ReadMutableCountsAsync();
-                counts.DocumentCacheRows.Should().Be(documents.Count);
-                counts.WorkRows.Should().Be(documents.Count);
-                IReadOnlyDictionary<long, string> cachedJsonByDocumentId =
-                    await target.State.ReadMssqlCachedJsonByDocumentIdAsync();
-                cachedJsonByDocumentId.Values.Should().OnlyContain(json => json.Contains("stale-cache"));
-            }
-        );
+            DocumentCacheAdminCliLifecycleState lifecycle = await target.State.ReadLifecycleAsync();
+            lifecycle.ProjectionLifecycleState.Should().Be("Tracking");
+            lifecycle.CacheAheadRecoveryRequired.Should().BeTrue();
+            DocumentCacheAdminCliMutableCounts counts = await target.State.ReadMutableCountsAsync();
+            counts.DocumentCacheRows.Should().Be(documents.Count);
+            counts.WorkRows.Should().Be(documents.Count);
+            IReadOnlyDictionary<long, string> cachedJsonByDocumentId =
+                await target.State.ReadMssqlCachedJsonByDocumentIdAsync();
+            cachedJsonByDocumentId.Values.Should().OnlyContain(json => json.Contains("stale-cache"));
+        });
     }
 
     private static async Task<
@@ -254,61 +240,51 @@ public sealed class Given_DocumentCacheAdminMssqlScrub
         await using DocumentCacheAdminCliTarget target =
             await Given_DocumentCacheAdminMssqlRebuildOnline.CreateReadyMssqlTargetAsync();
 
-        await Given_DocumentCacheAdminMssqlStatus.WithNestedTriggersAsync(
-            target,
-            enabled: true,
-            async () =>
-            {
-                DocumentCacheAdminCliSeededDocument missingWork =
-                    await target.State.InsertMssqlDescriptorDocumentAsync(
-                        "MssqlScrubMissing",
-                        contentVersion: 10
-                    );
-                DocumentCacheAdminCliSeededDocument staleWork =
-                    await target.State.InsertMssqlDescriptorDocumentAsync(
-                        "MssqlScrubStale",
-                        contentVersion: 20
-                    );
-                DocumentCacheAdminCliSeededDocument aheadWork =
-                    await target.State.InsertMssqlDescriptorDocumentAsync(
-                        "MssqlScrubAhead",
-                        contentVersion: 30
-                    );
-                await target.State.ClearMssqlProjectionWorkAsync();
-                await target.State.InsertMssqlProjectionWorkAsync(staleWork, requiredContentVersion: 15);
-                await target.State.InsertMssqlProjectionWorkAsync(aheadWork, requiredContentVersion: 35);
-                await target.State.SetLifecycleAsync("Tracking", cacheAheadRecoveryRequired: false);
-
-                DocumentCacheAdminCliProcessResult result = await RunScrubAsync(target);
-
-                JsonObject commandResult = AssertCommandResult(
-                    result,
-                    target,
-                    DocumentCacheAdminExitCodes.Success
+        await Given_DocumentCacheAdminMssqlStatus.WithNestedTriggersAsync(target, enabled: true, async () =>
+        {
+            DocumentCacheAdminCliSeededDocument missingWork =
+                await target.State.InsertMssqlDescriptorDocumentAsync(
+                    "MssqlScrubMissing",
+                    contentVersion: 10
                 );
-                commandResult["command"]!.GetValue<string>().Should().Be("explicitIntegrityScrub");
-                commandResult["status"]!.GetValue<string>().Should().Be("completed");
-                commandResult["classification"]!.GetValue<string>().Should().Be("succeeded");
-                commandResult["mutated"]!.GetValue<bool>().Should().BeTrue();
-                commandResult["lifecycle"]!.GetValue<string>().Should().Be("tracking");
-                commandResult["cacheAheadRecoveryRequired"]!.GetValue<bool>().Should().BeFalse();
+            DocumentCacheAdminCliSeededDocument staleWork =
+                await target.State.InsertMssqlDescriptorDocumentAsync("MssqlScrubStale", contentVersion: 20);
+            DocumentCacheAdminCliSeededDocument aheadWork =
+                await target.State.InsertMssqlDescriptorDocumentAsync("MssqlScrubAhead", contentVersion: 30);
+            await target.State.ClearMssqlProjectionWorkAsync();
+            await target.State.InsertMssqlProjectionWorkAsync(staleWork, requiredContentVersion: 15);
+            await target.State.InsertMssqlProjectionWorkAsync(aheadWork, requiredContentVersion: 35);
+            await target.State.SetLifecycleAsync("Tracking", cacheAheadRecoveryRequired: false);
 
-                IReadOnlyDictionary<long, long> workVersions =
-                    await target.State.ReadMssqlWorkVersionsByDocumentIdAsync();
-                workVersions[missingWork.DocumentId].Should().Be(missingWork.ContentVersion);
-                workVersions[staleWork.DocumentId].Should().Be(staleWork.ContentVersion);
-                workVersions[aheadWork.DocumentId].Should().Be(aheadWork.ContentVersion);
-                DocumentCacheAdminCliMutableCounts counts = await target.State.ReadMutableCountsAsync();
-                counts.DocumentCacheRows.Should().Be(0);
-                counts.WorkRows.Should().Be(3);
-                DocumentCacheAdminCliLifecycleState lifecycle = await target.State.ReadLifecycleAsync();
-                lifecycle.ProjectionLifecycleState.Should().Be("Tracking");
-                lifecycle.CacheAheadRecoveryRequired.Should().BeFalse();
+            DocumentCacheAdminCliProcessResult result = await RunScrubAsync(target);
 
-                JsonObject statusTarget = await RunStatusAndReadTargetAsync(target);
-                Given_DocumentCacheAdminPostgresqlStatus.AssertStandaloneRuntimeNotObserved(statusTarget);
-            }
-        );
+            JsonObject commandResult = AssertCommandResult(
+                result,
+                target,
+                DocumentCacheAdminExitCodes.Success
+            );
+            commandResult["command"]!.GetValue<string>().Should().Be("explicitIntegrityScrub");
+            commandResult["status"]!.GetValue<string>().Should().Be("completed");
+            commandResult["classification"]!.GetValue<string>().Should().Be("succeeded");
+            commandResult["mutated"]!.GetValue<bool>().Should().BeTrue();
+            commandResult["lifecycle"]!.GetValue<string>().Should().Be("tracking");
+            commandResult["cacheAheadRecoveryRequired"]!.GetValue<bool>().Should().BeFalse();
+
+            IReadOnlyDictionary<long, long> workVersions =
+                await target.State.ReadMssqlWorkVersionsByDocumentIdAsync();
+            workVersions[missingWork.DocumentId].Should().Be(missingWork.ContentVersion);
+            workVersions[staleWork.DocumentId].Should().Be(staleWork.ContentVersion);
+            workVersions[aheadWork.DocumentId].Should().Be(aheadWork.ContentVersion);
+            DocumentCacheAdminCliMutableCounts counts = await target.State.ReadMutableCountsAsync();
+            counts.DocumentCacheRows.Should().Be(0);
+            counts.WorkRows.Should().Be(3);
+            DocumentCacheAdminCliLifecycleState lifecycle = await target.State.ReadLifecycleAsync();
+            lifecycle.ProjectionLifecycleState.Should().Be("Tracking");
+            lifecycle.CacheAheadRecoveryRequired.Should().BeFalse();
+
+            JsonObject statusTarget = await RunStatusAndReadTargetAsync(target);
+            Given_DocumentCacheAdminPostgresqlStatus.AssertStandaloneRuntimeNotObserved(statusTarget);
+        });
     }
 
     [Test]
@@ -317,49 +293,45 @@ public sealed class Given_DocumentCacheAdminMssqlScrub
         await using DocumentCacheAdminCliTarget target =
             await Given_DocumentCacheAdminMssqlRebuildOnline.CreateReadyMssqlTargetAsync();
 
-        await Given_DocumentCacheAdminMssqlStatus.WithNestedTriggersAsync(
-            target,
-            enabled: true,
-            async () =>
-            {
-                DocumentCacheAdminCliSeededDocument document =
-                    await target.State.InsertMssqlDescriptorDocumentAsync(
-                        "MssqlScrubAheadCache",
-                        contentVersion: 10
-                    );
-                await target.State.ClearMssqlProjectionWorkAsync();
-                await target.State.InsertMssqlProjectionWorkAsync(document, requiredContentVersion: 5);
-                await target.State.InsertMssqlDocumentCacheAsync(
-                    document,
-                    cacheContentVersion: document.ContentVersion + 1,
-                    documentJson: """{"value":"ahead-cache"}"""
+        await Given_DocumentCacheAdminMssqlStatus.WithNestedTriggersAsync(target, enabled: true, async () =>
+        {
+            DocumentCacheAdminCliSeededDocument document =
+                await target.State.InsertMssqlDescriptorDocumentAsync(
+                    "MssqlScrubAheadCache",
+                    contentVersion: 10
                 );
-                await target.State.SetLifecycleAsync("Tracking", cacheAheadRecoveryRequired: false);
+            await target.State.ClearMssqlProjectionWorkAsync();
+            await target.State.InsertMssqlProjectionWorkAsync(document, requiredContentVersion: 5);
+            await target.State.InsertMssqlDocumentCacheAsync(
+                document,
+                cacheContentVersion: document.ContentVersion + 1,
+                documentJson: """{"value":"ahead-cache"}"""
+            );
+            await target.State.SetLifecycleAsync("Tracking", cacheAheadRecoveryRequired: false);
 
-                DocumentCacheAdminCliProcessResult result = await RunScrubAsync(target);
+            DocumentCacheAdminCliProcessResult result = await RunScrubAsync(target);
 
-                JsonObject commandResult = AssertCommandResult(
-                    result,
-                    target,
-                    DocumentCacheAdminExitCodes.Success
-                );
-                commandResult["status"]!.GetValue<string>().Should().Be("completed");
-                commandResult["classification"]!.GetValue<string>().Should().Be("cacheAheadLatchSet");
-                commandResult["mutated"]!.GetValue<bool>().Should().BeTrue();
-                commandResult["lifecycle"]!.GetValue<string>().Should().Be("tracking");
-                commandResult["cacheAheadRecoveryRequired"]!.GetValue<bool>().Should().BeTrue();
+            JsonObject commandResult = AssertCommandResult(
+                result,
+                target,
+                DocumentCacheAdminExitCodes.Success
+            );
+            commandResult["status"]!.GetValue<string>().Should().Be("completed");
+            commandResult["classification"]!.GetValue<string>().Should().Be("cacheAheadLatchSet");
+            commandResult["mutated"]!.GetValue<bool>().Should().BeTrue();
+            commandResult["lifecycle"]!.GetValue<string>().Should().Be("tracking");
+            commandResult["cacheAheadRecoveryRequired"]!.GetValue<bool>().Should().BeTrue();
 
-                IReadOnlyDictionary<long, long> workVersions =
-                    await target.State.ReadMssqlWorkVersionsByDocumentIdAsync();
-                workVersions[document.DocumentId].Should().Be(5);
-                DocumentCacheAdminCliLifecycleState lifecycle = await target.State.ReadLifecycleAsync();
-                lifecycle.ProjectionLifecycleState.Should().Be("Tracking");
-                lifecycle.CacheAheadRecoveryRequired.Should().BeTrue();
-                DocumentCacheAdminCliMutableCounts counts = await target.State.ReadMutableCountsAsync();
-                counts.DocumentCacheRows.Should().Be(1);
-                counts.WorkRows.Should().Be(1);
-            }
-        );
+            IReadOnlyDictionary<long, long> workVersions =
+                await target.State.ReadMssqlWorkVersionsByDocumentIdAsync();
+            workVersions[document.DocumentId].Should().Be(5);
+            DocumentCacheAdminCliLifecycleState lifecycle = await target.State.ReadLifecycleAsync();
+            lifecycle.ProjectionLifecycleState.Should().Be("Tracking");
+            lifecycle.CacheAheadRecoveryRequired.Should().BeTrue();
+            DocumentCacheAdminCliMutableCounts counts = await target.State.ReadMutableCountsAsync();
+            counts.DocumentCacheRows.Should().Be(1);
+            counts.WorkRows.Should().Be(1);
+        });
     }
 
     [TestCase("Disabled", false)]
@@ -374,44 +346,37 @@ public sealed class Given_DocumentCacheAdminMssqlScrub
         await using DocumentCacheAdminCliTarget target =
             await Given_DocumentCacheAdminMssqlRebuildOnline.CreateReadyMssqlTargetAsync();
 
-        await Given_DocumentCacheAdminMssqlStatus.WithNestedTriggersAsync(
-            target,
-            enabled: true,
-            async () =>
-            {
-                DocumentCacheAdminCliSeededDocument document =
-                    await target.State.InsertMssqlDescriptorDocumentAsync(
-                        $"MssqlScrubRejected-{lifecycleState}-{cacheAheadRecoveryRequired}",
-                        contentVersion: 10
-                    );
-                await target.State.ClearMssqlProjectionWorkAsync();
-                await target.State.SetLifecycleAsync(lifecycleState, cacheAheadRecoveryRequired);
-
-                DocumentCacheAdminCliProcessResult result = await RunScrubAsync(target);
-
-                JsonObject commandResult = AssertCommandResult(
-                    result,
-                    target,
-                    DocumentCacheAdminExitCodes.RejectedNoMutation
+        await Given_DocumentCacheAdminMssqlStatus.WithNestedTriggersAsync(target, enabled: true, async () =>
+        {
+            DocumentCacheAdminCliSeededDocument document =
+                await target.State.InsertMssqlDescriptorDocumentAsync(
+                    $"MssqlScrubRejected-{lifecycleState}-{cacheAheadRecoveryRequired}",
+                    contentVersion: 10
                 );
-                commandResult["status"]!.GetValue<string>().Should().Be("rejectedNoMutation");
-                commandResult["mutated"]!.GetValue<bool>().Should().BeFalse();
-                commandResult["lifecycle"]!
-                    .GetValue<string>()
-                    .Should()
-                    .Be(ToLowerCamelLifecycle(lifecycleState));
-                commandResult["cacheAheadRecoveryRequired"]!
-                    .GetValue<bool>()
-                    .Should()
-                    .Be(cacheAheadRecoveryRequired);
+            await target.State.ClearMssqlProjectionWorkAsync();
+            await target.State.SetLifecycleAsync(lifecycleState, cacheAheadRecoveryRequired);
 
-                (await target.State.ReadMssqlWorkVersionsByDocumentIdAsync()).Should().BeEmpty();
-                DocumentCacheAdminCliLifecycleState lifecycle = await target.State.ReadLifecycleAsync();
-                lifecycle.ProjectionLifecycleState.Should().Be(lifecycleState);
-                lifecycle.CacheAheadRecoveryRequired.Should().Be(cacheAheadRecoveryRequired);
-                document.DocumentId.Should().BePositive();
-            }
-        );
+            DocumentCacheAdminCliProcessResult result = await RunScrubAsync(target);
+
+            JsonObject commandResult = AssertCommandResult(
+                result,
+                target,
+                DocumentCacheAdminExitCodes.RejectedNoMutation
+            );
+            commandResult["status"]!.GetValue<string>().Should().Be("rejectedNoMutation");
+            commandResult["mutated"]!.GetValue<bool>().Should().BeFalse();
+            commandResult["lifecycle"]!.GetValue<string>().Should().Be(ToLowerCamelLifecycle(lifecycleState));
+            commandResult["cacheAheadRecoveryRequired"]!
+                .GetValue<bool>()
+                .Should()
+                .Be(cacheAheadRecoveryRequired);
+
+            (await target.State.ReadMssqlWorkVersionsByDocumentIdAsync()).Should().BeEmpty();
+            DocumentCacheAdminCliLifecycleState lifecycle = await target.State.ReadLifecycleAsync();
+            lifecycle.ProjectionLifecycleState.Should().Be(lifecycleState);
+            lifecycle.CacheAheadRecoveryRequired.Should().Be(cacheAheadRecoveryRequired);
+            document.DocumentId.Should().BePositive();
+        });
     }
 
     private static async Task<DocumentCacheAdminCliProcessResult> RunScrubAsync(
@@ -596,68 +561,59 @@ public sealed class Given_DocumentCacheAdminMssqlOfflineAndCacheAheadRecovery
         await using DocumentCacheAdminCliTarget target =
             await Given_DocumentCacheAdminMssqlRebuildOnline.CreateReadyMssqlTargetAsync();
 
-        await Given_DocumentCacheAdminMssqlStatus.WithNestedTriggersAsync(
-            target,
-            enabled: true,
-            async () =>
-            {
-                IReadOnlyList<DocumentCacheAdminCliSeededDocument> documents =
-                    await InsertProjectedDescriptorRowsAsync(target, commandName, documentCount: 2);
-                await target.State.SetLifecycleAsync(lifecycleState, cacheAheadRecoveryRequired);
-                DocumentCacheAdminCliLifecycleState originalLifecycle =
-                    await target.State.ReadLifecycleAsync();
-                DocumentCacheAdminCliMutableCounts originalCounts =
-                    await target.State.ReadMutableCountsAsync();
-                IReadOnlyDictionary<long, string> originalCacheRows =
-                    await target.State.ReadMssqlCachedJsonByDocumentIdAsync();
-                IReadOnlyDictionary<long, long> originalWorkRows =
-                    await target.State.ReadMssqlWorkVersionsByDocumentIdAsync();
+        await Given_DocumentCacheAdminMssqlStatus.WithNestedTriggersAsync(target, enabled: true, async () =>
+        {
+            IReadOnlyList<DocumentCacheAdminCliSeededDocument> documents =
+                await InsertProjectedDescriptorRowsAsync(target, commandName, documentCount: 2);
+            await target.State.SetLifecycleAsync(lifecycleState, cacheAheadRecoveryRequired);
+            DocumentCacheAdminCliLifecycleState originalLifecycle = await target.State.ReadLifecycleAsync();
+            DocumentCacheAdminCliMutableCounts originalCounts = await target.State.ReadMutableCountsAsync();
+            IReadOnlyDictionary<long, string> originalCacheRows =
+                await target.State.ReadMssqlCachedJsonByDocumentIdAsync();
+            IReadOnlyDictionary<long, long> originalWorkRows =
+                await target.State.ReadMssqlWorkVersionsByDocumentIdAsync();
 
-                await using DocumentCacheAdminCliProcessHarness harness =
-                    await DocumentCacheAdminCliProcessHarness.CreateAsync(target);
+            await using DocumentCacheAdminCliProcessHarness harness =
+                await DocumentCacheAdminCliProcessHarness.CreateAsync(target);
 
-                DocumentCacheAdminCliProcessResult result = await RunWriterFencedCommandAsync(
-                    harness,
-                    target,
-                    commandName,
-                    confirmation,
-                    DocumentCacheAdminCommandSurface.OfflineWriterAdmissionClosedAndDrainedOptionValue,
-                    expectedPhysicalSourceFingerprint: await target.State.ReadPhysicalSourceFingerprintAsync()
-                );
+            DocumentCacheAdminCliProcessResult result = await RunWriterFencedCommandAsync(
+                harness,
+                target,
+                commandName,
+                confirmation,
+                DocumentCacheAdminCommandSurface.OfflineWriterAdmissionClosedAndDrainedOptionValue,
+                expectedPhysicalSourceFingerprint: await target.State.ReadPhysicalSourceFingerprintAsync()
+            );
 
-                JsonObject commandResult = DocumentCacheAdminCliCommandResultAssertions.AssertCommandResult(
-                    result,
-                    target,
-                    DocumentCacheAdminExitCodes.RejectedNoMutation
-                );
-                commandResult["command"]!.GetValue<string>().Should().Be(expectedJsonCommand);
-                commandResult["status"]!.GetValue<string>().Should().Be("rejectedNoMutation");
-                commandResult["classification"]!
-                    .GetValue<string>()
-                    .Should()
-                    .Be("downstreamHistoryPresentOrUnknown");
-                commandResult["mutated"]!.GetValue<bool>().Should().BeFalse();
-                commandResult["lifecycle"]!
-                    .GetValue<string>()
-                    .Should()
-                    .Be(ToLowerCamelLifecycle(lifecycleState));
-                commandResult["cacheAheadRecoveryRequired"]!
-                    .GetValue<bool>()
-                    .Should()
-                    .Be(cacheAheadRecoveryRequired);
-                (await target.State.ReadLifecycleAsync()).Should().Be(originalLifecycle);
-                (await target.State.ReadMutableCountsAsync()).Should().Be(originalCounts);
-                (await target.State.ReadMssqlCachedJsonByDocumentIdAsync())
-                    .Should()
-                    .BeEquivalentTo(originalCacheRows);
-                (await target.State.ReadMssqlWorkVersionsByDocumentIdAsync())
-                    .Should()
-                    .BeEquivalentTo(originalWorkRows);
-                harness.ConfigurationService.TokenRequestCount.Should().BeGreaterThan(0);
-                harness.ConfigurationService.DataStoresRequestCount.Should().BeGreaterThan(0);
-                documents.Count.Should().Be((int)originalCounts.DocumentCacheRows);
-            }
-        );
+            JsonObject commandResult = DocumentCacheAdminCliCommandResultAssertions.AssertCommandResult(
+                result,
+                target,
+                DocumentCacheAdminExitCodes.RejectedNoMutation
+            );
+            commandResult["command"]!.GetValue<string>().Should().Be(expectedJsonCommand);
+            commandResult["status"]!.GetValue<string>().Should().Be("rejectedNoMutation");
+            commandResult["classification"]!
+                .GetValue<string>()
+                .Should()
+                .Be("downstreamHistoryPresentOrUnknown");
+            commandResult["mutated"]!.GetValue<bool>().Should().BeFalse();
+            commandResult["lifecycle"]!.GetValue<string>().Should().Be(ToLowerCamelLifecycle(lifecycleState));
+            commandResult["cacheAheadRecoveryRequired"]!
+                .GetValue<bool>()
+                .Should()
+                .Be(cacheAheadRecoveryRequired);
+            (await target.State.ReadLifecycleAsync()).Should().Be(originalLifecycle);
+            (await target.State.ReadMutableCountsAsync()).Should().Be(originalCounts);
+            (await target.State.ReadMssqlCachedJsonByDocumentIdAsync())
+                .Should()
+                .BeEquivalentTo(originalCacheRows);
+            (await target.State.ReadMssqlWorkVersionsByDocumentIdAsync())
+                .Should()
+                .BeEquivalentTo(originalWorkRows);
+            harness.ConfigurationService.TokenRequestCount.Should().BeGreaterThan(0);
+            harness.ConfigurationService.DataStoresRequestCount.Should().BeGreaterThan(0);
+            documents.Count.Should().Be((int)originalCounts.DocumentCacheRows);
+        });
     }
 
     private static Task<DocumentCacheAdminCliProcessResult> RunWriterFencedCommandAsync(

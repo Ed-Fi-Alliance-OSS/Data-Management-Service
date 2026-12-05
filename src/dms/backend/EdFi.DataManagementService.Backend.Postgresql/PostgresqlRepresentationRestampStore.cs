@@ -29,10 +29,10 @@ public sealed class PostgresqlRepresentationRestampStore(
 {
     private static readonly JsonSerializerOptions _jsonOptions = new(JsonSerializerDefaults.Web);
 
-    private readonly IMappingSetProvider _mappingSetProvider =
-        mappingSetProvider ?? throw new ArgumentNullException(nameof(mappingSetProvider));
-    private readonly IRuntimeMappingSetCompiler _runtimeMappingSetCompiler =
-        runtimeMappingSetCompiler ?? throw new ArgumentNullException(nameof(runtimeMappingSetCompiler));
+    private readonly IMappingSetProvider _mappingSetProvider = mappingSetProvider
+        ?? throw new ArgumentNullException(nameof(mappingSetProvider));
+    private readonly IRuntimeMappingSetCompiler _runtimeMappingSetCompiler = runtimeMappingSetCompiler
+        ?? throw new ArgumentNullException(nameof(runtimeMappingSetCompiler));
 
     public async Task<long> GetMaxChangeVersionAsync(
         IRelationalWriteSession session,

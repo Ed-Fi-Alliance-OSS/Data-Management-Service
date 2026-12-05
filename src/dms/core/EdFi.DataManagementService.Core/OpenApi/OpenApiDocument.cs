@@ -266,11 +266,11 @@ public class OpenApiDocument(
     private static JsonObject GetSchemaLocation(string componentSchemaName, ExtensionContext context)
     {
         return context
-                .OpenApiCoreResources.SelectNodeFromPath(
-                    $"$.components.schemas.{componentSchemaName}.properties",
-                    context.Logger
-                )
-                ?.AsObject()
+            .OpenApiCoreResources.SelectNodeFromPath(
+                $"$.components.schemas.{componentSchemaName}.properties",
+                context.Logger
+            )
+            ?.AsObject()
             ?? throw new InvalidOperationException(
                 $"OpenAPI extension fragment expects Core to have '$.components.schemas.{componentSchemaName}.properties'. Extension fragment validation failed?"
             );
@@ -579,14 +579,12 @@ public class OpenApiDocument(
             );
         }
 
-        JsonObject extensionSchema =
-            componentsSchemas[schemaNames.ExtensionSchemaName]?.AsObject()
+        JsonObject extensionSchema = componentsSchemas[schemaNames.ExtensionSchemaName]?.AsObject()
             ?? throw new InvalidOperationException(
                 $"Extension schema '{schemaNames.ExtensionSchemaName}' is not an object."
             );
 
-        JsonObject mainExtensionProperties =
-            extensionSchema["properties"]?.AsObject()
+        JsonObject mainExtensionProperties = extensionSchema["properties"]?.AsObject()
             ?? throw new InvalidOperationException(
                 $"Extension schema '{schemaNames.ExtensionSchemaName}' missing 'properties'."
             );
@@ -694,14 +692,12 @@ public class OpenApiDocument(
             );
         }
 
-        JsonObject referencedExtensionSchema =
-            componentsSchemas[referencedExtensionSchemaName]?.AsObject()
+        JsonObject referencedExtensionSchema = componentsSchemas[referencedExtensionSchemaName]?.AsObject()
             ?? throw new InvalidOperationException(
                 $"Referenced extension schema '{referencedExtensionSchemaName}' is not an object."
             );
 
-        JsonObject referencedExtensionProperties =
-            referencedExtensionSchema["properties"]?.AsObject()
+        JsonObject referencedExtensionProperties = referencedExtensionSchema["properties"]?.AsObject()
             ?? throw new InvalidOperationException(
                 $"Referenced extension schema '{referencedExtensionSchemaName}' missing 'properties'."
             );
@@ -1608,8 +1604,7 @@ public class OpenApiDocument(
                 );
             }
 
-            string tagName =
-                globalTag["name"]?.GetValue<string>()
+            string tagName = globalTag["name"]?.GetValue<string>()
                 ?? throw new InvalidOperationException(
                     $"OpenAPI specification has newTag with no name. Extension fragment validation failed?"
                 );
@@ -1625,8 +1620,7 @@ public class OpenApiDocument(
                 );
             }
 
-            string tagObjectName =
-                newTagObject["name"]?.GetValue<string>()
+            string tagObjectName = newTagObject["name"]?.GetValue<string>()
                 ?? throw new InvalidOperationException(
                     $"OpenAPI extension fragment has newTag with no name. Extension fragment validation failed?"
                 );

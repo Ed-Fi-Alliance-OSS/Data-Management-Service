@@ -896,15 +896,14 @@ internal static class PostgresqlRelationalQueryAuthorizationVolumeGenerator
         );
     }
 
-    private static string StudentsWithOrdinalSql() =>
-        $"""
-            SELECT
-                        student."DocumentId",
-                        student."StudentUniqueId",
-                        substring(student."StudentUniqueId" from {RelationshipAuthorizationVolumeIdentifiers.StudentUniqueIdOrdinalOffset})::bigint AS ordinal
-                    FROM "edfi"."Student" student
-                    WHERE student."StudentUniqueId" LIKE @studentUniqueIdPrefix || '%'
-            """;
+    private static string StudentsWithOrdinalSql() => $"""
+        SELECT
+                    student."DocumentId",
+                    student."StudentUniqueId",
+                    substring(student."StudentUniqueId" from {RelationshipAuthorizationVolumeIdentifiers.StudentUniqueIdOrdinalOffset})::bigint AS ordinal
+                FROM "edfi"."Student" student
+                WHERE student."StudentUniqueId" LIKE @studentUniqueIdPrefix || '%'
+        """;
 
     private static string IsUnauthorizedSql(string ordinalExpression) => $"{ordinalExpression} % @stride = 0";
 
@@ -995,14 +994,13 @@ internal static class PostgresqlRelationalQueryAuthorizationVolumeGenerator
         }
     }
 
-    private static string DescriptorIdSql(string resourceName, string uriParameter) =>
-        $"""
-            (SELECT descriptor."DescriptorId"
-                         FROM "dms"."Descriptor" descriptor
-                         INNER JOIN "dms"."Document" document ON document."DocumentId" = descriptor."DocumentId"
-                         WHERE document."ResourceKeyId" = {ResourceKeyIdSql(resourceName)}
-                           AND (descriptor."Namespace" || '#' || descriptor."CodeValue") = {uriParameter})
-            """;
+    private static string DescriptorIdSql(string resourceName, string uriParameter) => $"""
+        (SELECT descriptor."DescriptorId"
+                     FROM "dms"."Descriptor" descriptor
+                     INNER JOIN "dms"."Document" document ON document."DocumentId" = descriptor."DocumentId"
+                     WHERE document."ResourceKeyId" = {ResourceKeyIdSql(resourceName)}
+                       AND (descriptor."Namespace" || '#' || descriptor."CodeValue") = {uriParameter})
+        """;
 
     private static NpgsqlParameter TotalRowsParameter(RelationshipAuthorizationVolumeCounts counts) =>
         new("totalRows", counts.TotalRowsPerRoot);

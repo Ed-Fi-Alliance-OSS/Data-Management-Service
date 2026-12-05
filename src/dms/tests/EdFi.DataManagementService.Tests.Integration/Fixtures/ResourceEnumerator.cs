@@ -24,20 +24,17 @@ internal static class ResourceEnumerator
         foreach (string filePath in apiSchemaFilePaths)
         {
             string json = File.ReadAllText(filePath);
-            JsonNode root =
-                JsonNode.Parse(json)
+            JsonNode root = JsonNode.Parse(json)
                 ?? throw new InvalidOperationException(
                     $"ApiSchema file '{filePath}' parsed to a null JSON document."
                 );
 
-            JsonObject projectSchema =
-                root["projectSchema"]?.AsObject()
+            JsonObject projectSchema = root["projectSchema"]?.AsObject()
                 ?? throw new InvalidOperationException(
                     $"ApiSchema file '{filePath}' is missing 'projectSchema'."
                 );
 
-            string projectName =
-                projectSchema["projectName"]?.GetValue<string>()
+            string projectName = projectSchema["projectName"]?.GetValue<string>()
                 ?? throw new InvalidOperationException(
                     $"ApiSchema file '{filePath}' is missing 'projectSchema.projectName'."
                 );

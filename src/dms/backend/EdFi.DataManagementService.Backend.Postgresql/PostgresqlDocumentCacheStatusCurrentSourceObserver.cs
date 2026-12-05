@@ -90,12 +90,12 @@ internal sealed class PostgresqlDocumentCacheStatusCurrentSourceObserver(
         LEFT JOIN oldest_work ON TRUE;
         """;
 
-    private readonly NpgsqlDataSourceCache _dataSourceCache =
-        dataSourceCache ?? throw new ArgumentNullException(nameof(dataSourceCache));
-    private readonly IDocumentCacheProviderCommandTimeoutClassifier _timeoutClassifier =
-        timeoutClassifier ?? throw new ArgumentNullException(nameof(timeoutClassifier));
-    private readonly ILogger<PostgresqlDocumentCacheStatusCurrentSourceObserver> _logger =
-        logger ?? throw new ArgumentNullException(nameof(logger));
+    private readonly NpgsqlDataSourceCache _dataSourceCache = dataSourceCache
+        ?? throw new ArgumentNullException(nameof(dataSourceCache));
+    private readonly IDocumentCacheProviderCommandTimeoutClassifier _timeoutClassifier = timeoutClassifier
+        ?? throw new ArgumentNullException(nameof(timeoutClassifier));
+    private readonly ILogger<PostgresqlDocumentCacheStatusCurrentSourceObserver> _logger = logger
+        ?? throw new ArgumentNullException(nameof(logger));
 
     public RelationalProviderToken ProviderToken => RelationalProviderToken.Postgresql;
 

@@ -44,41 +44,37 @@ internal static class ResolveCommand
         command.SetAction(result =>
         {
             int exitCode = 0;
-            int executionCode = CommandDiagnostics.Execute(
-                error,
-                "Resolution",
-                () =>
+            int executionCode = CommandDiagnostics.Execute(error, "Resolution", () =>
+            {
+                var validation = CompleteClaimsDocumentValidator.Validate(
+                    File.ReadAllText(result.GetRequiredValue<string>("--input"))
+                );
+                if (validation is CompleteClaimsDocumentValidationResult.Failure invalid)
                 {
-                    var validation = CompleteClaimsDocumentValidator.Validate(
-                        File.ReadAllText(result.GetRequiredValue<string>("--input"))
-                    );
-                    if (validation is CompleteClaimsDocumentValidationResult.Failure invalid)
+                    foreach (var failure in invalid.Failures)
                     {
-                        foreach (var failure in invalid.Failures)
-                        {
-                            CommandDiagnostics.ExecutionFailure(
-                                error,
-                                "Resolution",
-                                $"{failure.Kind} at {string.Join(", ", failure.Paths)}: {failure.Message}"
-                            );
-                        }
-                        exitCode = 1;
-                        return;
+                        CommandDiagnostics.ExecutionFailure(
+                            error,
+                            "Resolution",
+                            $"{failure.Kind} at {string.Join(", ", failure.Paths)}: {failure.Message}"
+                        );
                     }
-
-                    var document = (CompleteClaimsDocumentValidationResult.Success)validation;
-                    var resolved = AuthorizationMetadataResolver.Resolve(
-                        document.ClaimSetNames,
-                        document.Hierarchy
-                    );
-                    string json = ResolvedMetadataSerializer.Serialize(resolved);
-                    ProtectedFileOutput.Write(
-                        result.GetRequiredValue<string>("--output"),
-                        json,
-                        result.GetValue<bool>("--force")
-                    );
+                    exitCode = 1;
+                    return;
                 }
-            );
+
+                var document = (CompleteClaimsDocumentValidationResult.Success)validation;
+                var resolved = AuthorizationMetadataResolver.Resolve(
+                    document.ClaimSetNames,
+                    document.Hierarchy
+                );
+                string json = ResolvedMetadataSerializer.Serialize(resolved);
+                ProtectedFileOutput.Write(
+                    result.GetRequiredValue<string>("--output"),
+                    json,
+                    result.GetValue<bool>("--force")
+                );
+            });
             return executionCode == 0 ? exitCode : executionCode;
         });
         return command;

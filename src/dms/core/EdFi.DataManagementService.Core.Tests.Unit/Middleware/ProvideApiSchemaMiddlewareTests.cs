@@ -84,14 +84,11 @@ public class ProvideApiSchemaMiddlewareTests
             var nextWasCalled = false;
 
             // Act
-            await _middleware.Execute(
-                requestInfo,
-                () =>
-                {
-                    nextWasCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await _middleware.Execute(requestInfo, () =>
+            {
+                nextWasCalled = true;
+                return Task.CompletedTask;
+            });
 
             // Assert
             nextWasCalled.Should().BeTrue();

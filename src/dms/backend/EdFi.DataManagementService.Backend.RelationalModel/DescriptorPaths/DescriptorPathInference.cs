@@ -56,8 +56,7 @@ internal static class DescriptorPathInference
         foreach (var project in orderedProjects)
         {
             var projectName = RequireNonEmpty(project.ProjectName, "ProjectName");
-            var projectSchema =
-                project.ProjectSchema
+            var projectSchema = project.ProjectSchema
                 ?? throw new InvalidOperationException("ProjectSchema must be provided.");
 
             var resourceSchemas = RequireObject(
@@ -256,8 +255,7 @@ internal static class DescriptorPathInference
                 );
             }
 
-            var isReference =
-                mappingObject["isReference"]?.GetValue<bool>()
+            var isReference = mappingObject["isReference"]?.GetValue<bool>()
                 ?? throw new InvalidOperationException(
                     "Expected isReference to be on documentPathsMapping entry, invalid ApiSchema."
                 );
@@ -267,8 +265,7 @@ internal static class DescriptorPathInference
                 continue;
             }
 
-            var isDescriptor =
-                mappingObject["isDescriptor"]?.GetValue<bool>()
+            var isDescriptor = mappingObject["isDescriptor"]?.GetValue<bool>()
                 ?? throw new InvalidOperationException(
                     "Expected isDescriptor to be on documentPathsMapping entry, invalid ApiSchema."
                 );
@@ -442,8 +439,7 @@ internal static class DescriptorPathInference
                 );
             }
 
-            var isReference =
-                mappingObject["isReference"]?.GetValue<bool>()
+            var isReference = mappingObject["isReference"]?.GetValue<bool>()
                 ?? throw new InvalidOperationException(
                     "Expected isReference to be on documentPathsMapping entry, invalid ApiSchema."
                 );
@@ -453,8 +449,7 @@ internal static class DescriptorPathInference
                 continue;
             }
 
-            var isDescriptor =
-                mappingObject["isDescriptor"]?.GetValue<bool>()
+            var isDescriptor = mappingObject["isDescriptor"]?.GetValue<bool>()
                 ?? throw new InvalidOperationException(
                     "Expected isDescriptor to be on documentPathsMapping entry, invalid ApiSchema."
                 );

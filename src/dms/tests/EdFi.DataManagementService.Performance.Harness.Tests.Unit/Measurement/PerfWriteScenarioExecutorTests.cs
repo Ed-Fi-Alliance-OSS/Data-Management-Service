@@ -177,15 +177,11 @@ public class Given_Write_Outcomes_That_All_Succeed
             new PerfWindowStamp(_start.AddSeconds(4.5), TimeSpan.FromMilliseconds(350)),
         ]);
         _clockReads = 0;
-        _outcomes = new PerfWriteOutcomes(
-            warmupIterations: 2,
-            measuredIterations: 3,
-            () =>
-            {
-                _clockReads++;
-                return stamps.Dequeue();
-            }
-        );
+        _outcomes = new PerfWriteOutcomes(warmupIterations: 2, measuredIterations: 3, () =>
+        {
+            _clockReads++;
+            return stamps.Dequeue();
+        });
         int[] commandCounts = [9, 9, 7, 9, 9];
 
         await PerfLatencyMeasurement.MeasureAsync(
@@ -268,10 +264,8 @@ public abstract class WriteOutcomeFailureFixture
     public async Task Setup()
     {
         // 2 warmup + 10 measured; the failure lands on measured iteration 7.
-        Outcomes = new PerfWriteOutcomes(
-            warmupIterations: 2,
-            measuredIterations: 10,
-            () => new PerfWindowStamp(DateTimeOffset.UnixEpoch, TimeSpan.Zero)
+        Outcomes = new PerfWriteOutcomes(warmupIterations: 2, measuredIterations: 10, () =>
+            new PerfWindowStamp(DateTimeOffset.UnixEpoch, TimeSpan.Zero)
         );
         _operations = 0;
 
@@ -369,10 +363,8 @@ public class Given_A_Write_Request_That_Throws
     [Test]
     public async Task It_stays_attempted_but_not_completed()
     {
-        PerfWriteOutcomes outcomes = new(
-            warmupIterations: 0,
-            measuredIterations: 3,
-            () => new PerfWindowStamp(DateTimeOffset.UnixEpoch, TimeSpan.Zero)
+        PerfWriteOutcomes outcomes = new(warmupIterations: 0, measuredIterations: 3, () =>
+            new PerfWindowStamp(DateTimeOffset.UnixEpoch, TimeSpan.Zero)
         );
 
         Func<Task> run = () =>

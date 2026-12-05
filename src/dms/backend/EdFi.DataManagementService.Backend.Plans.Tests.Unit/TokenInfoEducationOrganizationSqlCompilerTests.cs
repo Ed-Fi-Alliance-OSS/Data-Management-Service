@@ -282,13 +282,11 @@ public class Given_TokenInfoEducationOrganizationSqlCompiler
     [Test]
     public void It_should_fail_fast_when_mapping_set_model_dialect_differs_from_the_compiler()
     {
-        var spec = CreateSpec(
-            SqlDialect.Pgsql,
-            static mappingSet =>
-                mappingSet with
-                {
-                    Model = mappingSet.Model with { Dialect = SqlDialect.Mssql },
-                }
+        var spec = CreateSpec(SqlDialect.Pgsql, static mappingSet =>
+            mappingSet with
+            {
+                Model = mappingSet.Model with { Dialect = SqlDialect.Mssql },
+            }
         );
 
         AssertCompileThrows<ArgumentException>(
@@ -300,9 +298,11 @@ public class Given_TokenInfoEducationOrganizationSqlCompiler
     [Test]
     public void It_should_fail_fast_when_mapping_set_key_dialect_differs_from_the_compiler()
     {
-        var spec = CreateSpec(
-            SqlDialect.Pgsql,
-            static mappingSet => mappingSet with { Key = mappingSet.Key with { Dialect = SqlDialect.Mssql } }
+        var spec = CreateSpec(SqlDialect.Pgsql, static mappingSet =>
+            mappingSet with
+            {
+                Key = mappingSet.Key with { Dialect = SqlDialect.Mssql },
+            }
         );
 
         AssertCompileThrows<ArgumentException>(
@@ -314,20 +314,18 @@ public class Given_TokenInfoEducationOrganizationSqlCompiler
     [Test]
     public void It_should_fail_fast_when_mapping_set_has_duplicate_education_organization_union_views()
     {
-        var spec = CreateSpec(
-            SqlDialect.Pgsql,
-            static mappingSet =>
-                mappingSet with
+        var spec = CreateSpec(SqlDialect.Pgsql, static mappingSet =>
+            mappingSet with
+            {
+                Model = mappingSet.Model with
                 {
-                    Model = mappingSet.Model with
-                    {
-                        AbstractUnionViewsInNameOrder =
-                        [
-                            .. mappingSet.Model.AbstractUnionViewsInNameOrder,
-                            mappingSet.Model.AbstractUnionViewsInNameOrder.Single(),
-                        ],
-                    },
-                }
+                    AbstractUnionViewsInNameOrder =
+                    [
+                        .. mappingSet.Model.AbstractUnionViewsInNameOrder,
+                        mappingSet.Model.AbstractUnionViewsInNameOrder.Single(),
+                    ],
+                },
+            }
         );
 
         AssertCompileThrows<InvalidOperationException>(
@@ -339,20 +337,18 @@ public class Given_TokenInfoEducationOrganizationSqlCompiler
     [Test]
     public void It_should_fail_fast_when_an_edorg_union_member_is_missing_from_concrete_resources()
     {
-        var spec = CreateSpec(
-            SqlDialect.Pgsql,
-            static mappingSet =>
-                mappingSet with
+        var spec = CreateSpec(SqlDialect.Pgsql, static mappingSet =>
+            mappingSet with
+            {
+                Model = mappingSet.Model with
                 {
-                    Model = mappingSet.Model with
-                    {
-                        ConcreteResourcesInNameOrder = mappingSet
-                            .Model.ConcreteResourcesInNameOrder.Where(static concrete =>
-                                concrete.ResourceKey.Resource != _schoolResource
-                            )
-                            .ToArray(),
-                    },
-                }
+                    ConcreteResourcesInNameOrder = mappingSet
+                        .Model.ConcreteResourcesInNameOrder.Where(static concrete =>
+                            concrete.ResourceKey.Resource != _schoolResource
+                        )
+                        .ToArray(),
+                },
+            }
         );
 
         AssertCompileThrows<InvalidOperationException>(
@@ -364,18 +360,13 @@ public class Given_TokenInfoEducationOrganizationSqlCompiler
     [Test]
     public void It_should_fail_fast_when_an_edorg_union_member_uses_non_relational_storage()
     {
-        var spec = CreateSpec(
-            SqlDialect.Pgsql,
-            static mappingSet =>
-                WithConcreteResource(
-                    mappingSet,
-                    _schoolResource,
-                    static concrete =>
-                        concrete with
-                        {
-                            StorageKind = ResourceStorageKind.SharedDescriptorTable,
-                        }
-                )
+        var spec = CreateSpec(SqlDialect.Pgsql, static mappingSet =>
+            WithConcreteResource(mappingSet, _schoolResource, static concrete =>
+                concrete with
+                {
+                    StorageKind = ResourceStorageKind.SharedDescriptorTable,
+                }
+            )
         );
 
         AssertCompileThrows<InvalidOperationException>(
@@ -387,21 +378,17 @@ public class Given_TokenInfoEducationOrganizationSqlCompiler
     [Test]
     public void It_should_fail_fast_when_the_edorg_union_view_lacks_a_discriminator_output()
     {
-        var spec = CreateSpec(
-            SqlDialect.Pgsql,
-            static mappingSet =>
-                WithEducationOrganizationUnionView(
-                    mappingSet,
-                    static view =>
-                        view with
-                        {
-                            OutputColumnsInSelectOrder = view
-                                .OutputColumnsInSelectOrder.Where(static column =>
-                                    column.ColumnName.Value != "Discriminator"
-                                )
-                                .ToArray(),
-                        }
-                )
+        var spec = CreateSpec(SqlDialect.Pgsql, static mappingSet =>
+            WithEducationOrganizationUnionView(mappingSet, static view =>
+                view with
+                {
+                    OutputColumnsInSelectOrder = view
+                        .OutputColumnsInSelectOrder.Where(static column =>
+                            column.ColumnName.Value != "Discriminator"
+                        )
+                        .ToArray(),
+                }
+            )
         );
 
         AssertCompileThrows<InvalidOperationException>(
@@ -413,23 +400,19 @@ public class Given_TokenInfoEducationOrganizationSqlCompiler
     [Test]
     public void It_should_fail_fast_when_the_edorg_union_view_has_duplicate_discriminator_outputs()
     {
-        var spec = CreateSpec(
-            SqlDialect.Pgsql,
-            static mappingSet =>
-                WithEducationOrganizationUnionView(
-                    mappingSet,
-                    static view =>
-                        view with
-                        {
-                            OutputColumnsInSelectOrder =
-                            [
-                                .. view.OutputColumnsInSelectOrder,
-                                view.OutputColumnsInSelectOrder.Single(static column =>
-                                    column.ColumnName.Value == "Discriminator"
-                                ),
-                            ],
-                        }
-                )
+        var spec = CreateSpec(SqlDialect.Pgsql, static mappingSet =>
+            WithEducationOrganizationUnionView(mappingSet, static view =>
+                view with
+                {
+                    OutputColumnsInSelectOrder =
+                    [
+                        .. view.OutputColumnsInSelectOrder,
+                        view.OutputColumnsInSelectOrder.Single(static column =>
+                            column.ColumnName.Value == "Discriminator"
+                        ),
+                    ],
+                }
+            )
         );
 
         AssertCompileThrows<InvalidOperationException>(
@@ -441,21 +424,17 @@ public class Given_TokenInfoEducationOrganizationSqlCompiler
     [Test]
     public void It_should_fail_fast_when_the_edorg_union_view_lacks_an_identity_output()
     {
-        var spec = CreateSpec(
-            SqlDialect.Pgsql,
-            static mappingSet =>
-                WithEducationOrganizationUnionView(
-                    mappingSet,
-                    static view =>
-                        view with
-                        {
-                            OutputColumnsInSelectOrder = view
-                                .OutputColumnsInSelectOrder.Where(static column =>
-                                    column.ColumnName.Value != "EducationOrganizationId"
-                                )
-                                .ToArray(),
-                        }
-                )
+        var spec = CreateSpec(SqlDialect.Pgsql, static mappingSet =>
+            WithEducationOrganizationUnionView(mappingSet, static view =>
+                view with
+                {
+                    OutputColumnsInSelectOrder = view
+                        .OutputColumnsInSelectOrder.Where(static column =>
+                            column.ColumnName.Value != "EducationOrganizationId"
+                        )
+                        .ToArray(),
+                }
+            )
         );
 
         AssertCompileThrows<InvalidOperationException>(spec, "*does not expose an identity output column*");
@@ -464,26 +443,22 @@ public class Given_TokenInfoEducationOrganizationSqlCompiler
     [Test]
     public void It_should_fail_fast_when_the_edorg_union_view_has_duplicate_identity_outputs()
     {
-        var spec = CreateSpec(
-            SqlDialect.Pgsql,
-            static mappingSet =>
-                WithEducationOrganizationUnionView(
-                    mappingSet,
-                    static view =>
-                        view with
-                        {
-                            OutputColumnsInSelectOrder =
-                            [
-                                .. view.OutputColumnsInSelectOrder,
-                                new AbstractUnionViewOutputColumn(
-                                    new DbColumnName("OtherEducationOrganizationId"),
-                                    new RelationalScalarType(ScalarKind.Int64),
-                                    Path("$.otherEducationOrganizationId"),
-                                    null
-                                ),
-                            ],
-                        }
-                )
+        var spec = CreateSpec(SqlDialect.Pgsql, static mappingSet =>
+            WithEducationOrganizationUnionView(mappingSet, static view =>
+                view with
+                {
+                    OutputColumnsInSelectOrder =
+                    [
+                        .. view.OutputColumnsInSelectOrder,
+                        new AbstractUnionViewOutputColumn(
+                            new DbColumnName("OtherEducationOrganizationId"),
+                            new RelationalScalarType(ScalarKind.Int64),
+                            Path("$.otherEducationOrganizationId"),
+                            null
+                        ),
+                    ],
+                }
+            )
         );
 
         AssertCompileThrows<InvalidOperationException>(spec, "*exposes 2 identity output columns*");
@@ -492,17 +467,13 @@ public class Given_TokenInfoEducationOrganizationSqlCompiler
     [Test]
     public void It_should_fail_fast_when_an_edorg_union_arm_has_too_few_identity_projections()
     {
-        var spec = CreateSpec(
-            SqlDialect.Pgsql,
-            static mappingSet =>
-                WithFirstUnionArm(
-                    mappingSet,
-                    static arm =>
-                        arm with
-                        {
-                            ProjectionExpressionsInSelectOrder = [arm.ProjectionExpressionsInSelectOrder[0]],
-                        }
-                )
+        var spec = CreateSpec(SqlDialect.Pgsql, static mappingSet =>
+            WithFirstUnionArm(mappingSet, static arm =>
+                arm with
+                {
+                    ProjectionExpressionsInSelectOrder = [arm.ProjectionExpressionsInSelectOrder[0]],
+                }
+            )
         );
 
         AssertCompileThrows<InvalidOperationException>(
@@ -514,22 +485,18 @@ public class Given_TokenInfoEducationOrganizationSqlCompiler
     [Test]
     public void It_should_fail_fast_when_an_edorg_union_arm_identity_output_is_not_a_source_column()
     {
-        var spec = CreateSpec(
-            SqlDialect.Pgsql,
-            static mappingSet =>
-                WithFirstUnionArm(
-                    mappingSet,
-                    static arm =>
-                        arm with
-                        {
-                            ProjectionExpressionsInSelectOrder =
-                            [
-                                arm.ProjectionExpressionsInSelectOrder[0],
-                                new AbstractUnionViewProjectionExpression.StringLiteral("not-a-column"),
-                                arm.ProjectionExpressionsInSelectOrder[2],
-                            ],
-                        }
-                )
+        var spec = CreateSpec(SqlDialect.Pgsql, static mappingSet =>
+            WithFirstUnionArm(mappingSet, static arm =>
+                arm with
+                {
+                    ProjectionExpressionsInSelectOrder =
+                    [
+                        arm.ProjectionExpressionsInSelectOrder[0],
+                        new AbstractUnionViewProjectionExpression.StringLiteral("not-a-column"),
+                        arm.ProjectionExpressionsInSelectOrder[2],
+                    ],
+                }
+            )
         );
 
         AssertCompileThrows<InvalidOperationException>(
@@ -541,21 +508,17 @@ public class Given_TokenInfoEducationOrganizationSqlCompiler
     [Test]
     public void It_should_fail_fast_when_an_edorg_union_arm_has_too_few_discriminator_projections()
     {
-        var spec = CreateSpec(
-            SqlDialect.Pgsql,
-            static mappingSet =>
-                WithFirstUnionArm(
-                    mappingSet,
-                    static arm =>
-                        arm with
-                        {
-                            ProjectionExpressionsInSelectOrder =
-                            [
-                                arm.ProjectionExpressionsInSelectOrder[0],
-                                arm.ProjectionExpressionsInSelectOrder[1],
-                            ],
-                        }
-                )
+        var spec = CreateSpec(SqlDialect.Pgsql, static mappingSet =>
+            WithFirstUnionArm(mappingSet, static arm =>
+                arm with
+                {
+                    ProjectionExpressionsInSelectOrder =
+                    [
+                        arm.ProjectionExpressionsInSelectOrder[0],
+                        arm.ProjectionExpressionsInSelectOrder[1],
+                    ],
+                }
+            )
         );
 
         AssertCompileThrows<InvalidOperationException>(
@@ -567,24 +530,20 @@ public class Given_TokenInfoEducationOrganizationSqlCompiler
     [Test]
     public void It_should_fail_fast_when_an_edorg_union_arm_discriminator_output_is_not_a_literal()
     {
-        var spec = CreateSpec(
-            SqlDialect.Pgsql,
-            static mappingSet =>
-                WithFirstUnionArm(
-                    mappingSet,
-                    static arm =>
-                        arm with
-                        {
-                            ProjectionExpressionsInSelectOrder =
-                            [
-                                arm.ProjectionExpressionsInSelectOrder[0],
-                                arm.ProjectionExpressionsInSelectOrder[1],
-                                new AbstractUnionViewProjectionExpression.SourceColumn(
-                                    new DbColumnName("Discriminator")
-                                ),
-                            ],
-                        }
-                )
+        var spec = CreateSpec(SqlDialect.Pgsql, static mappingSet =>
+            WithFirstUnionArm(mappingSet, static arm =>
+                arm with
+                {
+                    ProjectionExpressionsInSelectOrder =
+                    [
+                        arm.ProjectionExpressionsInSelectOrder[0],
+                        arm.ProjectionExpressionsInSelectOrder[1],
+                        new AbstractUnionViewProjectionExpression.SourceColumn(
+                            new DbColumnName("Discriminator")
+                        ),
+                    ],
+                }
+            )
         );
 
         AssertCompileThrows<InvalidOperationException>(
@@ -596,33 +555,27 @@ public class Given_TokenInfoEducationOrganizationSqlCompiler
     [Test]
     public void It_should_fail_fast_when_an_edorg_resource_has_duplicate_name_of_institution_columns()
     {
-        var spec = CreateSpec(
-            SqlDialect.Pgsql,
-            static mappingSet =>
-                WithConcreteResource(
-                    mappingSet,
-                    _schoolResource,
-                    static concrete =>
-                    {
-                        var root = concrete.RelationalModel.Root with
-                        {
-                            Columns =
-                            [
-                                .. concrete.RelationalModel.Root.Columns,
-                                ScalarColumn("AlternateNameOfInstitution", "$.nameOfInstitution"),
-                            ],
-                        };
+        var spec = CreateSpec(SqlDialect.Pgsql, static mappingSet =>
+            WithConcreteResource(mappingSet, _schoolResource, static concrete =>
+            {
+                var root = concrete.RelationalModel.Root with
+                {
+                    Columns =
+                    [
+                        .. concrete.RelationalModel.Root.Columns,
+                        ScalarColumn("AlternateNameOfInstitution", "$.nameOfInstitution"),
+                    ],
+                };
 
-                        return concrete with
-                        {
-                            RelationalModel = concrete.RelationalModel with
-                            {
-                                Root = root,
-                                TablesInDependencyOrder = [root],
-                            },
-                        };
-                    }
-                )
+                return concrete with
+                {
+                    RelationalModel = concrete.RelationalModel with
+                    {
+                        Root = root,
+                        TablesInDependencyOrder = [root],
+                    },
+                };
+            })
         );
 
         AssertCompileThrows<InvalidOperationException>(
@@ -716,19 +669,16 @@ public class Given_TokenInfoEducationOrganizationSqlCompiler
         Func<AbstractUnionViewArm, AbstractUnionViewArm> configureArm
     )
     {
-        return WithEducationOrganizationUnionView(
-            mappingSet,
-            view =>
-            {
-                var arms = view.UnionArmsInOrder.ToArray();
-                arms[0] = configureArm(arms[0]);
+        return WithEducationOrganizationUnionView(mappingSet, view =>
+        {
+            var arms = view.UnionArmsInOrder.ToArray();
+            arms[0] = configureArm(arms[0]);
 
-                return view with
-                {
-                    UnionArmsInOrder = arms,
-                };
-            }
-        );
+            return view with
+            {
+                UnionArmsInOrder = arms,
+            };
+        });
     }
 
     private static MappingSet WithConcreteResource(

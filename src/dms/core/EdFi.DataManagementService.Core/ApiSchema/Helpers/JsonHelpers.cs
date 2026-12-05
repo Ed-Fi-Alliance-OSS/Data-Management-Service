@@ -126,8 +126,8 @@ internal static class JsonHelpers
         IEnumerable<JsonNode?> jsonNodes = SelectNodesFromArrayPath(jsonNode, jsonPathString, logger);
         return jsonNodes.Select(jsonNode =>
         {
-            JsonValue result =
-                jsonNode?.AsValue() ?? throw new InvalidOperationException("Unexpected JSONPath value error");
+            JsonValue result = jsonNode?.AsValue()
+                ?? throw new InvalidOperationException("Unexpected JSONPath value error");
             return result.ToString();
         });
     }
@@ -175,8 +175,7 @@ internal static class JsonHelpers
         {
             if (node is not null && node.Location is not null)
             {
-                var value =
-                    node.Value?.AsValue()
+                var value = node.Value?.AsValue()
                     ?? throw new InvalidOperationException("Unexpected JSONPath value error");
                 nodeValueWithPath.Add(
                     new JsonPathAndValue(ConvertPath(node.Location.Segments), value.ToString())
@@ -200,8 +199,8 @@ internal static class JsonHelpers
             return default;
         }
 
-        JsonValue? resultNode =
-            selectedNode.AsValue() ?? throw new InvalidOperationException("Unexpected JSONPath value error");
+        JsonValue? resultNode = selectedNode.AsValue()
+            ?? throw new InvalidOperationException("Unexpected JSONPath value error");
         return resultNode.GetValue<T>();
     }
 
@@ -215,12 +214,11 @@ internal static class JsonHelpers
         ILogger logger
     )
     {
-        JsonNode selectedNode =
-            SelectNodeFromPath(jsonNode, jsonPathString, logger)
+        JsonNode selectedNode = SelectNodeFromPath(jsonNode, jsonPathString, logger)
             ?? throw new InvalidOperationException("Unexpected JSONPath value error");
 
-        JsonValue resultNode =
-            selectedNode.AsValue() ?? throw new InvalidOperationException("Unexpected JSONPath value error");
+        JsonValue resultNode = selectedNode.AsValue()
+            ?? throw new InvalidOperationException("Unexpected JSONPath value error");
         return resultNode.ToString();
     }
 
@@ -234,8 +232,7 @@ internal static class JsonHelpers
         ILogger logger
     )
     {
-        T? result =
-            SelectNodeFromPathAs<T>(jsonNode, jsonPathString, logger)
+        T? result = SelectNodeFromPathAs<T>(jsonNode, jsonPathString, logger)
             ?? throw new InvalidOperationException($"Node at path '{jsonPathString}' not found");
         return result;
     }
@@ -275,8 +272,8 @@ internal static class JsonHelpers
         var errorMessage =
             $"Expected {jsonPathString} to be in ResourceSchema for {resourceName}, invalid ApiSchema";
 
-        JsonValue? resultNode =
-            jsonNode[jsonPathString]?.AsValue() ?? throw new InvalidOperationException(errorMessage);
+        JsonValue? resultNode = jsonNode[jsonPathString]?.AsValue()
+            ?? throw new InvalidOperationException(errorMessage);
         return resultNode.GetValue<T>();
     }
 
@@ -488,8 +485,7 @@ internal static class JsonHelpers
     /// </summary>
     public static List<JsonNode> SelectNodesFromPropertyValues(this JsonNode jsonNode)
     {
-        KeyValuePair<string, JsonNode?>[]? nodeKeys =
-            (jsonNode?.AsObject().ToArray())
+        KeyValuePair<string, JsonNode?>[]? nodeKeys = (jsonNode?.AsObject().ToArray())
             ?? throw new InvalidOperationException("Unexpected null in SelectNodesFromPropertyValues");
 
         return nodeKeys.Where(x => x.Value != null).Select(x => x.Value ?? new JsonObject()).ToList();

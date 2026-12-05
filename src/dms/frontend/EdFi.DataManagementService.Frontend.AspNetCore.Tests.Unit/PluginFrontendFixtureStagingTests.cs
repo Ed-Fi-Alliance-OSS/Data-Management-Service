@@ -121,8 +121,8 @@ internal sealed class FrontendStagingProbe : IDisposable
             $"-property:IntermediateOutputPath={Path.Combine(_base, "obj")}{Path.DirectorySeparatorChar}"
         );
 
-        using Process process =
-            Process.Start(start) ?? throw new AssertionException("the staging probe did not start");
+        using Process process = Process.Start(start)
+            ?? throw new AssertionException("the staging probe did not start");
 
         string output = process.StandardOutput.ReadToEnd() + process.StandardError.ReadToEnd();
 

@@ -52,22 +52,19 @@ internal static class SecurableElementsExtractor
         var result = new EdOrgSecurableElement[edOrgArray.Count];
         for (int i = 0; i < edOrgArray.Count; i++)
         {
-            var item =
-                edOrgArray[i]
+            var item = edOrgArray[i]
                 ?? throw new InvalidOperationException(
                     $"Malformed ApiSchema for resource '{resourceName.ProjectName}.{resourceName.ResourceName}': "
                         + $"securableElements.EducationOrganization[{i}] is null."
                 );
 
-            var jsonPath =
-                item["jsonPath"]?.GetValue<string>()
+            var jsonPath = item["jsonPath"]?.GetValue<string>()
                 ?? throw new InvalidOperationException(
                     $"Malformed ApiSchema for resource '{resourceName.ProjectName}.{resourceName.ResourceName}': "
                         + $"securableElements.EducationOrganization[{i}].jsonPath is missing."
                 );
 
-            var metaEdName =
-                item["metaEdName"]?.GetValue<string>()
+            var metaEdName = item["metaEdName"]?.GetValue<string>()
                 ?? throw new InvalidOperationException(
                     $"Malformed ApiSchema for resource '{resourceName.ProjectName}.{resourceName.ResourceName}': "
                         + $"securableElements.EducationOrganization[{i}].metaEdName is missing."
@@ -94,8 +91,7 @@ internal static class SecurableElementsExtractor
         var result = new string[array.Count];
         for (int i = 0; i < array.Count; i++)
         {
-            result[i] =
-                array[i]?.GetValue<string>()
+            result[i] = array[i]?.GetValue<string>()
                 ?? throw new InvalidOperationException(
                     $"Malformed ApiSchema for resource '{resourceName.ProjectName}.{resourceName.ResourceName}': "
                         + $"securableElements.{key}[{i}] is null."

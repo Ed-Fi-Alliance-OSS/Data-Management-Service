@@ -85,8 +85,7 @@ public sealed class JobRepository(
                 // after a commit or rollback and runs a command on that transaction in autocommit, but reading
                 // IsolationLevel throws once the transaction has completed or been disposed.
                 _ = transaction.IsolationLevel;
-                DbConnection connection =
-                    transaction.Connection
+                DbConnection connection = transaction.Connection
                     ?? throw new InvalidOperationException("The supplied transaction has no connection.");
                 await connection.ExecuteAsync(insert);
             }

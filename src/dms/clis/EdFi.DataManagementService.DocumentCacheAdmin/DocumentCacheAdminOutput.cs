@@ -80,8 +80,7 @@ internal static class DocumentCacheAdminOutput
         fingerprint is null ? "null" : "present";
 
     private static bool ContainsSensitiveMarker(string sanitized) =>
-        Array.Exists(
-            SensitiveDiagnosticMarkers,
-            marker => sanitized.Contains(marker, StringComparison.OrdinalIgnoreCase)
+        Array.Exists(SensitiveDiagnosticMarkers, marker =>
+            sanitized.Contains(marker, StringComparison.OrdinalIgnoreCase)
         );
 }

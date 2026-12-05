@@ -269,10 +269,11 @@ public class Given_A_Routed_Token_Request_Rejected_By_The_Limiter(string content
     {
         // Hold the sole permit until teardown: rejection never depends on a window or a timer.
         var limiter = PartitionedRateLimiter.Create<HttpContext, string>(_ =>
-            RateLimitPartition.GetConcurrencyLimiter(
-                "all",
-                _ => new ConcurrencyLimiterOptions { PermitLimit = 1, QueueLimit = 0 }
-            )
+            RateLimitPartition.GetConcurrencyLimiter("all", _ => new ConcurrencyLimiterOptions
+            {
+                PermitLimit = 1,
+                QueueLimit = 0,
+            })
         );
         _heldLease = limiter.AttemptAcquire(new DefaultHttpContext());
         _heldLease.IsAcquired.Should().BeTrue();

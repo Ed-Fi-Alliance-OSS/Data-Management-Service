@@ -736,9 +736,7 @@ public class Given_LoggingMiddleware
 
         var body = JsonNode.Parse(System.Text.Encoding.UTF8.GetString(responseBody.ToArray()));
         // Response must reflect the sanitized (not raw) value so it matches what is searchable in logs
-        (body?["traceId"]?.GetValue<string>())
-            .Should()
-            .Be("operator{correlation}id");
+        (body?["traceId"]?.GetValue<string>()).Should().Be("operator{correlation}id");
 
         var entry = logger.Entries.Single(e => e.EventId.Name == "HttpRequestFailed");
         entry.State.ContainStructuredProperty("TraceId", "operator{correlation}id");
@@ -857,9 +855,7 @@ public class Given_LoggingMiddleware
         (json?["RenderedMessage"]?.GetValue<string>()).Should().Contain("DMS request completed");
         // JsonFormatter omits the Exception field when no exception is attached; the
         // docs/LOGGING.md collector contract documents the field as absent, not null.
-        (json?.AsObject().ContainsKey("Exception"))
-            .Should()
-            .BeFalse();
+        (json?.AsObject().ContainsKey("Exception")).Should().BeFalse();
     }
 
     [Test]
@@ -957,9 +953,7 @@ public class Given_LoggingMiddleware
         (json?["RenderedMessage"]?.GetValue<string>()).Should().Contain("DMS request completed");
         // JsonFormatter omits the Exception field when no exception is attached; the
         // docs/LOGGING.md collector contract documents the field as absent, not null.
-        (json?.AsObject().ContainsKey("Exception"))
-            .Should()
-            .BeFalse();
+        (json?.AsObject().ContainsKey("Exception")).Should().BeFalse();
     }
 
     [Test]

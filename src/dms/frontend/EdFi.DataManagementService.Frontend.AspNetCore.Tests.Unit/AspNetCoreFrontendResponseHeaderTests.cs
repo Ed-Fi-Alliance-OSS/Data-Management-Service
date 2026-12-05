@@ -38,12 +38,13 @@ public class Given_AspNetCoreFrontend_Response_Header_Writing
             LocationHeaderPath: "/data/testproject/widgets/aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb"
         );
 
-        var toResultMethod =
-            typeof(AspNetCoreFrontend).GetMethod("ToResult", BindingFlags.NonPublic | BindingFlags.Static)
-            ?? throw new InvalidOperationException("Could not locate AspNetCoreFrontend.ToResult.");
+        var toResultMethod = typeof(AspNetCoreFrontend).GetMethod(
+            "ToResult",
+            BindingFlags.NonPublic | BindingFlags.Static
+        ) ?? throw new InvalidOperationException("Could not locate AspNetCoreFrontend.ToResult.");
 
-        var result =
-            (IResult?)toResultMethod.Invoke(null, [response, httpContext, "/data/testproject/widgets"])
+        var result = (IResult?)
+            toResultMethod.Invoke(null, [response, httpContext, "/data/testproject/widgets"])
             ?? throw new InvalidOperationException("AspNetCoreFrontend.ToResult returned null.");
 
         await result.ExecuteAsync(httpContext);
@@ -67,12 +68,13 @@ public class Given_AspNetCoreFrontend_Response_Header_Writing
             Headers: new Dictionary<string, string> { ["etag"] = string.Empty }
         );
 
-        var toResultMethod =
-            typeof(AspNetCoreFrontend).GetMethod("ToResult", BindingFlags.NonPublic | BindingFlags.Static)
-            ?? throw new InvalidOperationException("Could not locate AspNetCoreFrontend.ToResult.");
+        var toResultMethod = typeof(AspNetCoreFrontend).GetMethod(
+            "ToResult",
+            BindingFlags.NonPublic | BindingFlags.Static
+        ) ?? throw new InvalidOperationException("Could not locate AspNetCoreFrontend.ToResult.");
 
-        var result =
-            (IResult?)toResultMethod.Invoke(null, [response, httpContext, "/data/testproject/widgets"])
+        var result = (IResult?)
+            toResultMethod.Invoke(null, [response, httpContext, "/data/testproject/widgets"])
             ?? throw new InvalidOperationException("AspNetCoreFrontend.ToResult returned null.");
 
         await result.ExecuteAsync(httpContext);
@@ -105,12 +107,13 @@ public class Given_AspNetCoreFrontend_Response_Header_Writing
             Headers: new Dictionary<string, string> { ["etag"] = opaqueEtag }
         );
 
-        var toResultMethod =
-            typeof(AspNetCoreFrontend).GetMethod("ToResult", BindingFlags.NonPublic | BindingFlags.Static)
-            ?? throw new InvalidOperationException("Could not locate AspNetCoreFrontend.ToResult.");
+        var toResultMethod = typeof(AspNetCoreFrontend).GetMethod(
+            "ToResult",
+            BindingFlags.NonPublic | BindingFlags.Static
+        ) ?? throw new InvalidOperationException("Could not locate AspNetCoreFrontend.ToResult.");
 
-        var result =
-            (IResult?)toResultMethod.Invoke(null, [response, httpContext, "/data/testproject/widgets"])
+        var result = (IResult?)
+            toResultMethod.Invoke(null, [response, httpContext, "/data/testproject/widgets"])
             ?? throw new InvalidOperationException("AspNetCoreFrontend.ToResult returned null.");
 
         await result.ExecuteAsync(httpContext);
@@ -139,12 +142,13 @@ public class Given_AspNetCoreFrontend_Response_Header_Writing
 
         var response = new FrontendResponse(StatusCode: 200, Body: new JsonArray(), Headers: []);
 
-        var toResultMethod =
-            typeof(AspNetCoreFrontend).GetMethod("ToResult", BindingFlags.NonPublic | BindingFlags.Static)
-            ?? throw new InvalidOperationException("Could not locate AspNetCoreFrontend.ToResult.");
+        var toResultMethod = typeof(AspNetCoreFrontend).GetMethod(
+            "ToResult",
+            BindingFlags.NonPublic | BindingFlags.Static
+        ) ?? throw new InvalidOperationException("Could not locate AspNetCoreFrontend.ToResult.");
 
-        var result =
-            (IResult?)toResultMethod.Invoke(null, [response, httpContext, "/data/testproject/widgets"])
+        var result = (IResult?)
+            toResultMethod.Invoke(null, [response, httpContext, "/data/testproject/widgets"])
             ?? throw new InvalidOperationException("AspNetCoreFrontend.ToResult returned null.");
 
         await result.ExecuteAsync(httpContext);
@@ -167,12 +171,13 @@ public class Given_AspNetCoreFrontend_Response_Header_Writing
 
         var response = new FrontendResponse(StatusCode: 200, Body: new JsonArray(), Headers: []);
 
-        var toResultMethod =
-            typeof(AspNetCoreFrontend).GetMethod("ToResult", BindingFlags.NonPublic | BindingFlags.Static)
-            ?? throw new InvalidOperationException("Could not locate AspNetCoreFrontend.ToResult.");
+        var toResultMethod = typeof(AspNetCoreFrontend).GetMethod(
+            "ToResult",
+            BindingFlags.NonPublic | BindingFlags.Static
+        ) ?? throw new InvalidOperationException("Could not locate AspNetCoreFrontend.ToResult.");
 
-        var result =
-            (IResult?)toResultMethod.Invoke(null, [response, httpContext, "/data/testproject/widgets"])
+        var result = (IResult?)
+            toResultMethod.Invoke(null, [response, httpContext, "/data/testproject/widgets"])
             ?? throw new InvalidOperationException("AspNetCoreFrontend.ToResult returned null.");
 
         await result.ExecuteAsync(httpContext);
@@ -204,12 +209,13 @@ public class Given_AspNetCoreFrontend_Response_Header_Writing
 
         var response = new FrontendResponse(StatusCode: 404, Body: null, Headers: []);
 
-        var toResultMethod =
-            typeof(AspNetCoreFrontend).GetMethod("ToResult", BindingFlags.NonPublic | BindingFlags.Static)
-            ?? throw new InvalidOperationException("Could not locate AspNetCoreFrontend.ToResult.");
+        var toResultMethod = typeof(AspNetCoreFrontend).GetMethod(
+            "ToResult",
+            BindingFlags.NonPublic | BindingFlags.Static
+        ) ?? throw new InvalidOperationException("Could not locate AspNetCoreFrontend.ToResult.");
 
-        var result =
-            (IResult?)toResultMethod.Invoke(null, [response, httpContext, "/data/testproject/widgets"])
+        var result = (IResult?)
+            toResultMethod.Invoke(null, [response, httpContext, "/data/testproject/widgets"])
             ?? throw new InvalidOperationException("AspNetCoreFrontend.ToResult returned null.");
 
         await result.ExecuteAsync(httpContext);
@@ -237,12 +243,13 @@ public class Given_AspNetCoreFrontend_Response_Header_Writing
 
         var response = new FrontendResponse(StatusCode: 201, Body: null, Headers: []);
 
-        var toResultMethod =
-            typeof(AspNetCoreFrontend).GetMethod("ToResult", BindingFlags.NonPublic | BindingFlags.Static)
-            ?? throw new InvalidOperationException("Could not locate AspNetCoreFrontend.ToResult.");
+        var toResultMethod = typeof(AspNetCoreFrontend).GetMethod(
+            "ToResult",
+            BindingFlags.NonPublic | BindingFlags.Static
+        ) ?? throw new InvalidOperationException("Could not locate AspNetCoreFrontend.ToResult.");
 
-        var result =
-            (IResult?)toResultMethod.Invoke(null, [response, httpContext, "/data/testproject/widgets"])
+        var result = (IResult?)
+            toResultMethod.Invoke(null, [response, httpContext, "/data/testproject/widgets"])
             ?? throw new InvalidOperationException("AspNetCoreFrontend.ToResult returned null.");
 
         await result.ExecuteAsync(httpContext);

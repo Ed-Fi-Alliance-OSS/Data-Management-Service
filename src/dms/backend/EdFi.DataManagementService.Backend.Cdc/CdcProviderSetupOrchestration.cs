@@ -176,14 +176,12 @@ public sealed class CdcProviderSetupOrchestration
             .ToArray();
         Require(providerOperations.Length <= 1);
         Require(
-            Array.TrueForAll(
-                providerOperations,
-                o =>
-                    o.IntendedAt
-                    >= journal
-                        .Operations.Single(a => a.Effect == CdcWorkflowEffect.ActivateProjection)
-                        .Completions[0]
-                        .ReconciledAt
+            Array.TrueForAll(providerOperations, o =>
+                o.IntendedAt
+                >= journal
+                    .Operations.Single(a => a.Effect == CdcWorkflowEffect.ActivateProjection)
+                    .Completions[0]
+                    .ReconciledAt
             )
         );
         var retained = providerOperations

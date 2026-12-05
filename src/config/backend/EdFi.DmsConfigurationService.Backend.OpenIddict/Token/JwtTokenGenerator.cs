@@ -21,10 +21,10 @@ namespace EdFi.DmsConfigurationService.Backend.OpenIddict.Token
             var jwtSettings = new JwtSettings();
             if (configuration != null)
             {
-                jwtSettings.Audience =
-                    configuration.GetValue<string>("IdentitySettings:Audience") ?? string.Empty;
-                jwtSettings.Issuer =
-                    configuration.GetValue<string>("IdentitySettings:Authority") ?? string.Empty;
+                jwtSettings.Audience = configuration.GetValue<string>("IdentitySettings:Audience")
+                    ?? string.Empty;
+                jwtSettings.Issuer = configuration.GetValue<string>("IdentitySettings:Authority")
+                    ?? string.Empty;
             }
             return jwtSettings;
         }
@@ -139,8 +139,7 @@ namespace EdFi.DmsConfigurationService.Backend.OpenIddict.Token
             // Add roles as an actual array if present
             if (roles != null && roles.Length > 0)
             {
-                var rolesClaim =
-                    configuration?.GetValue<string>("Authentication:RoleClaimAttribute")
+                var rolesClaim = configuration?.GetValue<string>("Authentication:RoleClaimAttribute")
                     ?? "http://schemas.microsoft.com/ws/2008/06/identity/claims/role";
                 payload.Add(rolesClaim, roles);
             }

@@ -79,18 +79,11 @@ internal sealed class KeyRepositoryHarness
 
     /// <summary>A row for a key id; the same id always carries the same RSA public key.</summary>
     public static PublicKeyInfo Row(string keyId) =>
-        new()
-        {
-            KeyId = keyId,
-            PublicKey = _keys.GetOrAdd(
-                keyId,
-                static _ =>
-                {
-                    using RSA rsa = RSA.Create(2048);
-                    return rsa.ExportSubjectPublicKeyInfo();
-                }
-            ),
-        };
+        new() { KeyId = keyId, PublicKey = _keys.GetOrAdd(keyId, static _ =>
+            {
+                using RSA rsa = RSA.Create(2048);
+                return rsa.ExportSubjectPublicKeyInfo();
+            }) };
 
     /// <summary>A row whose key material is in no supported format.</summary>
     public static PublicKeyInfo Garbage(string keyId) => new() { KeyId = keyId, PublicKey = [1, 2, 3] };

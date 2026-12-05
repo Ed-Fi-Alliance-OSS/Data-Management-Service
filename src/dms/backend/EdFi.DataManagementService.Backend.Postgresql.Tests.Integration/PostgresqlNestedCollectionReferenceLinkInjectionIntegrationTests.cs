@@ -241,8 +241,9 @@ public class Given_A_Postgresql_BellSchedule_With_Nested_Collection_ClassPeriod_
         );
 
         ProjectSchema projectSchema = new(effectiveProjectSchema.ProjectSchema, NullLogger.Instance);
-        JsonNode resourceSchemaNode =
-            projectSchema.FindResourceSchemaNodeByResourceName(new ResourceName(resourceName))
+        JsonNode resourceSchemaNode = projectSchema.FindResourceSchemaNodeByResourceName(
+            new ResourceName(resourceName)
+        )
             ?? projectSchema
                 .GetAllResourceSchemaNodes()
                 .SingleOrDefault(node =>

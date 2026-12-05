@@ -497,15 +497,12 @@ public class MssqlSessionTerminationTests
             RequireConfiguredOrSkip();
             _database = await CreateDatabaseAsync("deadline", PayloadTable);
             _busy = await BusySession.StartAsync(_database);
-            Task<DmsSessionTermination> terminating = EngineWith(
-                    _clock,
-                    (observation, _) =>
-                    {
-                        _lastObservation = observation;
-                        _listedAfterKill.TrySetResult();
-                        return MssqlSessionObservation.Present;
-                    }
-                )
+            Task<DmsSessionTermination> terminating = EngineWith(_clock, (observation, _) =>
+                {
+                    _lastObservation = observation;
+                    _listedAfterKill.TrySetResult();
+                    return MssqlSessionObservation.Present;
+                })
                 .TerminateSessionAsync(_busy.Session, _shortDeadline, CancellationToken.None);
             _sawListedAfterKill =
                 await Task.WhenAny(_listedAfterKill.Task, terminating, Task.Delay(_bound))
@@ -586,15 +583,12 @@ public class MssqlSessionTerminationTests
             RequireConfiguredOrSkip();
             _database = await CreateDatabaseAsync("observed", PayloadTable);
             _busy = await BusySession.StartAsync(_database);
-            _verdict = await EngineWith(
-                    TimeProvider.System,
-                    (observation, observed) =>
-                    {
-                        _lastObservation = observation;
-                        _serverObservations.Add(observed);
-                        return observation == 0 ? MssqlSessionObservation.Present : observed;
-                    }
-                )
+            _verdict = await EngineWith(TimeProvider.System, (observation, observed) =>
+                {
+                    _lastObservation = observation;
+                    _serverObservations.Add(observed);
+                    return observation == 0 ? MssqlSessionObservation.Present : observed;
+                })
                 .TerminateSessionAsync(_busy.Session, _deadline, CancellationToken.None);
             _presentAfterVerdict = await SessionExistsAsync(_busy.Session);
         }
@@ -654,14 +648,11 @@ public class MssqlSessionTerminationTests
             _database = await CreateDatabaseAsync("cancelverify", PayloadTable);
             _busy = await BusySession.StartAsync(_database);
             using CancellationTokenSource cancellation = new();
-            Task<DmsSessionTermination> terminating = EngineWith(
-                    _clock,
-                    (_, _) =>
-                    {
-                        _listedAfterKill.TrySetResult();
-                        return MssqlSessionObservation.Present;
-                    }
-                )
+            Task<DmsSessionTermination> terminating = EngineWith(_clock, (_, _) =>
+                {
+                    _listedAfterKill.TrySetResult();
+                    return MssqlSessionObservation.Present;
+                })
                 .TerminateSessionAsync(_busy.Session, _deadline, cancellation.Token);
             _verifying =
                 await Task.WhenAny(_listedAfterKill.Task, terminating, Task.Delay(_bound))

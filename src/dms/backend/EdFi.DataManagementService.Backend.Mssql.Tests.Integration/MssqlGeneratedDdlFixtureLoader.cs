@@ -59,9 +59,8 @@ internal static class MssqlGeneratedDdlFixtureLoader
     {
         var descriptor = EffectiveSchemaFixtureLoader.DescribeFixtureDirectory(fixtureDirectory);
         var cacheKey = $"{descriptor.CacheKey}|strict={strict}";
-        var lazyFixture = _cache.GetOrAdd(
-            cacheKey,
-            _ => new(() => LoadFixture(descriptor, strict), LazyThreadSafetyMode.ExecutionAndPublication)
+        var lazyFixture = _cache.GetOrAdd(cacheKey, _ =>
+            new(() => LoadFixture(descriptor, strict), LazyThreadSafetyMode.ExecutionAndPublication)
         );
 
         try

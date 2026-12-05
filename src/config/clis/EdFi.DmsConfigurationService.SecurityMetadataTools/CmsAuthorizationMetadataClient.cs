@@ -164,9 +164,8 @@ internal sealed class CmsAuthorizationMetadataClient(HttpClient httpClient)
                 claim.Name.Contains(token, StringComparison.Ordinal)
                 || claim.Actions.Any(action =>
                     action.Name.Contains(token, StringComparison.Ordinal)
-                    || Array.Exists(
-                        action.AuthorizationStrategies,
-                        strategy => strategy.Name.Contains(token, StringComparison.Ordinal)
+                    || Array.Exists(action.AuthorizationStrategies, strategy =>
+                        strategy.Name.Contains(token, StringComparison.Ordinal)
                     )
                 )
             )

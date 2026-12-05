@@ -12,8 +12,8 @@ namespace EdFi.DataManagementService.ApiSchemaDownloader.Services;
 
 internal sealed class NuGetLoggerAdapter(Microsoft.Extensions.Logging.ILogger logger) : LoggerBase
 {
-    private readonly Microsoft.Extensions.Logging.ILogger _logger =
-        logger ?? throw new ArgumentNullException(nameof(logger));
+    private readonly Microsoft.Extensions.Logging.ILogger _logger = logger
+        ?? throw new ArgumentNullException(nameof(logger));
 
     public override void Log(ILogMessage message)
     {

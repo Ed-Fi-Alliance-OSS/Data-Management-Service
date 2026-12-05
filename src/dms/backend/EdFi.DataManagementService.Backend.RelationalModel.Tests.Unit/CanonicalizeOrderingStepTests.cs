@@ -36,31 +36,25 @@ public class Given_Schemas_With_Different_Property_Order
         var schemaA = CreateSchema(descriptorFirst: true);
         var schemaB = CreateSchema(descriptorFirst: false);
 
-        _modelA = CanonicalizeOrderingStepTestContext.BuildModel(
-            schemaA,
-            context =>
+        _modelA = CanonicalizeOrderingStepTestContext.BuildModel(schemaA, context =>
+        {
+            context.DescriptorPathsByJsonPath = new Dictionary<string, DescriptorPathInfo>(
+                StringComparer.Ordinal
+            )
             {
-                context.DescriptorPathsByJsonPath = new Dictionary<string, DescriptorPathInfo>(
-                    StringComparer.Ordinal
-                )
-                {
-                    [descriptorPath.Canonical] = descriptorInfo,
-                };
-            }
-        );
+                [descriptorPath.Canonical] = descriptorInfo,
+            };
+        });
 
-        _modelB = CanonicalizeOrderingStepTestContext.BuildModel(
-            schemaB,
-            context =>
+        _modelB = CanonicalizeOrderingStepTestContext.BuildModel(schemaB, context =>
+        {
+            context.DescriptorPathsByJsonPath = new Dictionary<string, DescriptorPathInfo>(
+                StringComparer.Ordinal
+            )
             {
-                context.DescriptorPathsByJsonPath = new Dictionary<string, DescriptorPathInfo>(
-                    StringComparer.Ordinal
-                )
-                {
-                    [descriptorPath.Canonical] = descriptorInfo,
-                };
-            }
-        );
+                [descriptorPath.Canonical] = descriptorInfo,
+            };
+        });
 
         _snapshotA = CanonicalizeOrderingStepTestContext.CaptureSnapshot(_modelA);
         _snapshotB = CanonicalizeOrderingStepTestContext.CaptureSnapshot(_modelB);
@@ -157,33 +151,27 @@ public class Given_Descriptor_Path_Mappings_With_Different_Order
             new QualifiedResourceName("Ed-Fi", "SchoolTypeDescriptor")
         );
 
-        var modelA = CanonicalizeOrderingStepTestContext.BuildModel(
-            schema,
-            context =>
+        var modelA = CanonicalizeOrderingStepTestContext.BuildModel(schema, context =>
+        {
+            context.DescriptorPathsByJsonPath = new Dictionary<string, DescriptorPathInfo>(
+                StringComparer.Ordinal
+            )
             {
-                context.DescriptorPathsByJsonPath = new Dictionary<string, DescriptorPathInfo>(
-                    StringComparer.Ordinal
-                )
-                {
-                    [gradeLevelPath.Canonical] = gradeLevelInfo,
-                    [schoolTypePath.Canonical] = schoolTypeInfo,
-                };
-            }
-        );
+                [gradeLevelPath.Canonical] = gradeLevelInfo,
+                [schoolTypePath.Canonical] = schoolTypeInfo,
+            };
+        });
 
-        var modelB = CanonicalizeOrderingStepTestContext.BuildModel(
-            schema,
-            context =>
+        var modelB = CanonicalizeOrderingStepTestContext.BuildModel(schema, context =>
+        {
+            context.DescriptorPathsByJsonPath = new Dictionary<string, DescriptorPathInfo>(
+                StringComparer.Ordinal
+            )
             {
-                context.DescriptorPathsByJsonPath = new Dictionary<string, DescriptorPathInfo>(
-                    StringComparer.Ordinal
-                )
-                {
-                    [schoolTypePath.Canonical] = schoolTypeInfo,
-                    [gradeLevelPath.Canonical] = gradeLevelInfo,
-                };
-            }
-        );
+                [schoolTypePath.Canonical] = schoolTypeInfo,
+                [gradeLevelPath.Canonical] = gradeLevelInfo,
+            };
+        });
 
         _edgesFirst = CanonicalizeOrderingStepTestContext.CaptureDescriptorEdges(modelA);
         _edgesSecond = CanonicalizeOrderingStepTestContext.CaptureDescriptorEdges(modelB);

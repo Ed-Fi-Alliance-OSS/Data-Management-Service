@@ -22,8 +22,8 @@ internal sealed class CdcProjectionGate(
     TimeProvider clock = null!
 ) : IAsyncDisposable
 {
-    private readonly DocumentCacheTargetKey _targetKey =
-        targetKey ?? throw new ArgumentNullException(nameof(targetKey));
+    private readonly DocumentCacheTargetKey _targetKey = targetKey
+        ?? throw new ArgumentNullException(nameof(targetKey));
     private readonly TimeSpan _timeout =
         timeout > TimeSpan.Zero && timeout <= TimeSpan.FromMinutes(5)
             ? timeout
@@ -70,8 +70,9 @@ internal sealed class CdcProjectionGate(
     {
         // Both production providers register this scoped alias through a factory. Preserve that
         // factory so the provider retains ownership of its concrete writer/session-bound alias.
-        var writerFactory =
-            services.Last(d => d.ServiceType == typeof(IDocumentCacheWriter)).ImplementationFactory
+        var writerFactory = services
+            .Last(d => d.ServiceType == typeof(IDocumentCacheWriter))
+            .ImplementationFactory
             ?? throw new InvalidOperationException("Expected the provider's scoped writer factory.");
         services.Replace(
             ServiceDescriptor.Scoped<IDocumentCacheWriter>(provider => new HeldCandidateWriter(

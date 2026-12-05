@@ -55,11 +55,8 @@ internal static class LinkSubtreeStripper
             return;
         }
 
-        VisitContainers(
-            root,
-            segments,
-            startIndex: 0,
-            container => RemoveLinkFromReferenceObject(container, finalProperty.Name)
+        VisitContainers(root, segments, startIndex: 0, container =>
+            RemoveLinkFromReferenceObject(container, finalProperty.Name)
         );
     }
 

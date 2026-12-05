@@ -399,25 +399,20 @@ internal static partial class CdcSqlServerStartupLogClassifier
         public void ScanCodes(bool atEndOfStream)
         {
             var text = _codes.ToString();
-            Capture(
-                SqlErrors(),
-                m => Add(Result.Errors, int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture))
+            Capture(SqlErrors(), m =>
+                Add(Result.Errors, int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture))
             );
-            Capture(
-                ReasonsPattern(),
-                m =>
-                    Add(
-                        Result.Reasons,
-                        uint.Parse(m.Groups[1].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture)
-                    )
+            Capture(ReasonsPattern(), m =>
+                Add(
+                    Result.Reasons,
+                    uint.Parse(m.Groups[1].Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture)
+                )
             );
-            Capture(
-                ErrnosPattern(),
-                m => Add(Result.Errnos, int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture))
+            Capture(ErrnosPattern(), m =>
+                Add(Result.Errnos, int.Parse(m.Groups[1].Value, CultureInfo.InvariantCulture))
             );
-            Capture(
-                SignalsPattern(),
-                m => Add(Result.Signals, m.Groups[1].Success ? m.Groups[1].Value.ToUpperInvariant() : "Other")
+            Capture(SignalsPattern(), m =>
+                Add(Result.Signals, m.Groups[1].Success ? m.Groups[1].Value.ToUpperInvariant() : "Other")
             );
             void Capture(Regex regex, Action<Match> save)
             {

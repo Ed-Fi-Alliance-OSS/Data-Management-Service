@@ -92,26 +92,20 @@ public static partial class JsonTestUtilities
             }
 
             int index = 0;
-            replacedBody = _findIds.Replace(
-                body,
-                match =>
-                {
-                    var idValue = responseJson[index]?["id"]?.ToString();
-                    index++;
-                    return idValue ?? match.ToString();
-                }
-            );
+            replacedBody = _findIds.Replace(body, match =>
+            {
+                var idValue = responseJson[index]?["id"]?.ToString();
+                index++;
+                return idValue ?? match.ToString();
+            });
         }
         else
         {
-            replacedBody = _findIds.Replace(
-                body,
-                match =>
-                {
-                    var idValue = responseJson["id"]?.ToString();
-                    return idValue ?? match.ToString();
-                }
-            );
+            replacedBody = _findIds.Replace(body, match =>
+            {
+                var idValue = responseJson["id"]?.ToString();
+                return idValue ?? match.ToString();
+            });
         }
 
         // Replace other placeholders

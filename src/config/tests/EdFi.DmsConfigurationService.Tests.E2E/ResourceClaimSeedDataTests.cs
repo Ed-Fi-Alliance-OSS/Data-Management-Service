@@ -76,8 +76,7 @@ public class Given_resource_claim_seed_data
 
     private static HashSet<string> LoadHierarchyClaimNames(string path)
     {
-        JsonNode root =
-            JsonNode.Parse(File.ReadAllText(path))
+        JsonNode root = JsonNode.Parse(File.ReadAllText(path))
             ?? throw new InvalidOperationException($"Could not parse '{path}'.");
         JsonArray hierarchy = root switch
         {

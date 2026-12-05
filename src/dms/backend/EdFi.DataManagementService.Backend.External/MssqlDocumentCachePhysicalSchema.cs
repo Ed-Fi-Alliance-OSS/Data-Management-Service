@@ -35,20 +35,18 @@ public static class MssqlDocumentCachePhysicalSchema
 
     private const string LegacyVersion = "v1";
 
-    public static string PlatformGuardSql { get; } =
-        $$"""
-            IF ISNULL(TRY_CONVERT(int, SERVERPROPERTY(N'ProductMajorVersion')), 0) < {{MinimumServerMajorVersion}}
-                THROW {{UnsupportedServerError}}, '{{UnsupportedServerMessage}}', 1;
-            """;
+    public static string PlatformGuardSql { get; } = $$"""
+        IF ISNULL(TRY_CONVERT(int, SERVERPROPERTY(N'ProductMajorVersion')), 0) < {{MinimumServerMajorVersion}}
+            THROW {{UnsupportedServerError}}, '{{UnsupportedServerMessage}}', 1;
+        """;
 
     private static string CatalogObservationSql { get; } = ReadCatalogObservationSql();
 
     private static string ReadCatalogObservationSql()
     {
-        using var stream =
-            typeof(MssqlDocumentCachePhysicalSchema).Assembly.GetManifestResourceStream(
-                "MssqlDocumentCacheCatalog.sql"
-            ) ?? throw new InvalidOperationException("Missing SQL Server DocumentCache catalog resource.");
+        using var stream = typeof(MssqlDocumentCachePhysicalSchema).Assembly.GetManifestResourceStream(
+            "MssqlDocumentCacheCatalog.sql"
+        ) ?? throw new InvalidOperationException("Missing SQL Server DocumentCache catalog resource.");
         using var reader = new StreamReader(stream);
 
         return reader.ReadToEnd().ReplaceLineEndings("\n").TrimEnd('\n');
@@ -79,24 +77,22 @@ public static class MssqlDocumentCachePhysicalSchema
     /// apply transaction, which holds the marker read lock through apply. Emitted raw SQL
     /// has no transaction wrapper; its lock lifetime depends on the caller's transaction.
     /// </summary>
-    public static string ProvisioningGuardSql { get; } =
-        $$"""
-            -- Preflight: verify the DocumentCache physical baseline
-            {{NativeCatalogObservationSql}}
+    public static string ProvisioningGuardSql { get; } = $$"""
+        -- Preflight: verify the DocumentCache physical baseline
+        {{NativeCatalogObservationSql}}
 
-            IF @document_cache_physical_version = '{{LegacyVersion}}'
-                THROW {{LegacySchemaError}}, '{{LegacySchemaMessage}}', 1;
-            IF @document_cache_physical_version IS NULL AND (@boundary_objects <> 0 OR @can_prove_boundary_absence = 0)
-                THROW {{IncompatibleSchemaError}}, '{{IncompatibleSchemaMessage}}', 1;
-            """;
+        IF @document_cache_physical_version = '{{LegacyVersion}}'
+            THROW {{LegacySchemaError}}, '{{LegacySchemaMessage}}', 1;
+        IF @document_cache_physical_version IS NULL AND (@boundary_objects <> 0 OR @can_prove_boundary_absence = 0)
+            THROW {{IncompatibleSchemaError}}, '{{IncompatibleSchemaMessage}}', 1;
+        """;
 
     // Runtime inventory must surface permission errors to its Unreadable classifier.
     // Provisioning retains its incompatible/unverifiable boundary diagnostic.
-    public static string ObservedVersionSql { get; } =
-        $"""
-            {NativeCatalogObservationSql}
-            IF @physical_marker_read_error IN (229, 230)
-                THROW 51131, 'DocumentCache physical marker SELECT permission denied.', 1;
-            SELECT @document_cache_physical_version AS physical_schema_version;
-            """;
+    public static string ObservedVersionSql { get; } = $"""
+        {NativeCatalogObservationSql}
+        IF @physical_marker_read_error IN (229, 230)
+            THROW 51131, 'DocumentCache physical marker SELECT permission denied.', 1;
+        SELECT @document_cache_physical_version AS physical_schema_version;
+        """;
 }

@@ -136,16 +136,14 @@ internal sealed class WritePlanBatchSqlEmitter(SqlDialect dialect)
             sqlOperation: "update batch"
         );
 
-        return EmitStatementBatch(
-            rowCount,
-            rowIndex =>
-                EmitUpdateSql(
-                    tableWritePlan.TableModel.Table,
-                    orderedSetColumns,
-                    WriteBatchSqlSupport.SuffixParameterNames(orderedSetParameterNames, rowIndex),
-                    keyColumnsInKeyOrder,
-                    WriteBatchSqlSupport.SuffixParameterNames(orderedKeyParameterNames, rowIndex)
-                )
+        return EmitStatementBatch(rowCount, rowIndex =>
+            EmitUpdateSql(
+                tableWritePlan.TableModel.Table,
+                orderedSetColumns,
+                WriteBatchSqlSupport.SuffixParameterNames(orderedSetParameterNames, rowIndex),
+                keyColumnsInKeyOrder,
+                WriteBatchSqlSupport.SuffixParameterNames(orderedKeyParameterNames, rowIndex)
+            )
         );
     }
 
@@ -170,14 +168,12 @@ internal sealed class WritePlanBatchSqlEmitter(SqlDialect dialect)
             sqlOperation: "delete-by-parent batch"
         );
 
-        return EmitStatementBatch(
-            rowCount,
-            rowIndex =>
-                EmitDeleteSql(
-                    tableWritePlan.TableModel.Table,
-                    keyColumnsInOrder,
-                    WriteBatchSqlSupport.SuffixParameterNames(orderedKeyParameterNames, rowIndex)
-                )
+        return EmitStatementBatch(rowCount, rowIndex =>
+            EmitDeleteSql(
+                tableWritePlan.TableModel.Table,
+                keyColumnsInOrder,
+                WriteBatchSqlSupport.SuffixParameterNames(orderedKeyParameterNames, rowIndex)
+            )
         );
     }
 
@@ -186,8 +182,7 @@ internal sealed class WritePlanBatchSqlEmitter(SqlDialect dialect)
         ArgumentNullException.ThrowIfNull(tableWritePlan);
         WriteBatchSqlSupport.ValidateRowCount(rowCount);
 
-        var collectionMergePlan =
-            tableWritePlan.CollectionMergePlan
+        var collectionMergePlan = tableWritePlan.CollectionMergePlan
             ?? throw new InvalidOperationException(
                 $"Table '{tableWritePlan.TableModel.Table}' does not expose {nameof(TableWritePlan.CollectionMergePlan)} for batched collection-update emission."
             );
@@ -219,16 +214,14 @@ internal sealed class WritePlanBatchSqlEmitter(SqlDialect dialect)
         var orderedKeyColumns = new[] { stableRowIdentityBinding.Column.ColumnName };
         var orderedKeyParameterNames = new[] { stableRowIdentityBinding.ParameterName };
 
-        return EmitStatementBatch(
-            rowCount,
-            rowIndex =>
-                EmitUpdateSql(
-                    tableWritePlan.TableModel.Table,
-                    orderedSetColumns,
-                    WriteBatchSqlSupport.SuffixParameterNames(orderedSetParameterNames, rowIndex),
-                    orderedKeyColumns,
-                    WriteBatchSqlSupport.SuffixParameterNames(orderedKeyParameterNames, rowIndex)
-                )
+        return EmitStatementBatch(rowCount, rowIndex =>
+            EmitUpdateSql(
+                tableWritePlan.TableModel.Table,
+                orderedSetColumns,
+                WriteBatchSqlSupport.SuffixParameterNames(orderedSetParameterNames, rowIndex),
+                orderedKeyColumns,
+                WriteBatchSqlSupport.SuffixParameterNames(orderedKeyParameterNames, rowIndex)
+            )
         );
     }
 
@@ -237,8 +230,7 @@ internal sealed class WritePlanBatchSqlEmitter(SqlDialect dialect)
         ArgumentNullException.ThrowIfNull(tableWritePlan);
         WriteBatchSqlSupport.ValidateRowCount(rowCount);
 
-        var collectionMergePlan =
-            tableWritePlan.CollectionMergePlan
+        var collectionMergePlan = tableWritePlan.CollectionMergePlan
             ?? throw new InvalidOperationException(
                 $"Table '{tableWritePlan.TableModel.Table}' does not expose {nameof(TableWritePlan.CollectionMergePlan)} for batched collection-delete emission."
             );
@@ -246,17 +238,12 @@ internal sealed class WritePlanBatchSqlEmitter(SqlDialect dialect)
             collectionMergePlan.StableRowIdentityBindingIndex
         ];
 
-        return EmitStatementBatch(
-            rowCount,
-            rowIndex =>
-                EmitDeleteSql(
-                    tableWritePlan.TableModel.Table,
-                    [stableRowIdentityBinding.Column.ColumnName],
-                    WriteBatchSqlSupport.SuffixParameterNames(
-                        [stableRowIdentityBinding.ParameterName],
-                        rowIndex
-                    )
-                )
+        return EmitStatementBatch(rowCount, rowIndex =>
+            EmitDeleteSql(
+                tableWritePlan.TableModel.Table,
+                [stableRowIdentityBinding.Column.ColumnName],
+                WriteBatchSqlSupport.SuffixParameterNames([stableRowIdentityBinding.ParameterName], rowIndex)
+            )
         );
     }
 

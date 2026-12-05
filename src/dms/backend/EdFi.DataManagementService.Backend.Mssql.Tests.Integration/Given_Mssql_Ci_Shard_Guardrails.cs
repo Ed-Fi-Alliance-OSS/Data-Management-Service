@@ -140,9 +140,8 @@ public class Given_Mssql_Ci_Shard_Guardrails
     private static IEnumerable<MethodInfo> EnumerateTestMethods(Type type) =>
         type.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)
             .Where(method =>
-                Array.Exists(
-                    method.GetCustomAttributes(inherit: true),
-                    attribute => _nunitTestAttributeNames.Contains(attribute.GetType().Name)
+                Array.Exists(method.GetCustomAttributes(inherit: true), attribute =>
+                    _nunitTestAttributeNames.Contains(attribute.GetType().Name)
                 )
             )
             .OrderBy(method => method.Name, StringComparer.Ordinal);

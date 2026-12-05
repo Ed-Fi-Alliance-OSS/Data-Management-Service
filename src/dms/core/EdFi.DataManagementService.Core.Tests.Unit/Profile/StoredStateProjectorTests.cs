@@ -124,10 +124,7 @@ internal abstract class StoredStateProjectorTests
         public void It_should_produce_visible_stored_body()
         {
             // IncludeAll keeps all fields — verify entryDate is present
-            _context.VisibleStoredBody["entryDate"]!
-                .GetValue<string>()
-                .Should()
-                .Be("2024-08-01");
+            _context.VisibleStoredBody["entryDate"]!.GetValue<string>().Should().Be("2024-08-01");
         }
 
         [Test]

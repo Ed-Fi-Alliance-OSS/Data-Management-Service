@@ -28,8 +28,7 @@ public sealed class ValidateJsonSchemaStep : IRelationalModelBuilderStep
     {
         ArgumentNullException.ThrowIfNull(context);
 
-        var jsonSchemaForInsert =
-            context.JsonSchemaForInsert
+        var jsonSchemaForInsert = context.JsonSchemaForInsert
             ?? throw new InvalidOperationException("JsonSchemaForInsert must be provided before validation.");
 
         if (jsonSchemaForInsert is not JsonObject rootSchema)

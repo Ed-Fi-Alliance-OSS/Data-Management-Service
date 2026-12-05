@@ -35,8 +35,8 @@ public interface IRelationalWriteTargetLookupService
 internal sealed class RelationalWriteTargetLookupService(IRelationalCommandExecutor commandExecutor)
     : IRelationalWriteTargetLookupService
 {
-    private readonly IRelationalCommandExecutor _commandExecutor =
-        commandExecutor ?? throw new ArgumentNullException(nameof(commandExecutor));
+    private readonly IRelationalCommandExecutor _commandExecutor = commandExecutor
+        ?? throw new ArgumentNullException(nameof(commandExecutor));
 
     public Task<RelationalWriteTargetLookupResult> ResolveDescriptorForPostAsync(
         MappingSet mappingSet,

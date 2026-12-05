@@ -16,13 +16,9 @@ public class Given_Profile_Aware_Authorization_Provider_When_Requesting_Client_C
     [SetUp]
     public void Setup()
     {
-        var createClientCredentialsMethod =
-            typeof(ProfileAwareAuthorizationProvider).GetMethod(
-                nameof(ProfileAwareAuthorizationProvider.CreateClientCredentialsWithProfiles)
-            )
-            ?? throw new InvalidOperationException(
-                "CreateClientCredentialsWithProfiles method was not found."
-            );
+        var createClientCredentialsMethod = typeof(ProfileAwareAuthorizationProvider).GetMethod(
+            nameof(ProfileAwareAuthorizationProvider.CreateClientCredentialsWithProfiles)
+        ) ?? throw new InvalidOperationException("CreateClientCredentialsWithProfiles method was not found.");
 
         _defaultClaimSetName = (string)(
             createClientCredentialsMethod

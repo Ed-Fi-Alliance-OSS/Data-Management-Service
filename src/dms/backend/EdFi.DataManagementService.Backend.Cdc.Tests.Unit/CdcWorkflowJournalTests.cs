@@ -664,17 +664,13 @@ public class Given_CdcWorkflowJournal
     )
     {
         await _session.DisposeAsync();
-        _store = new(
-            _root,
-            TimeProvider.System,
-            step =>
+        _store = new(_root, TimeProvider.System, step =>
+        {
+            if (step.ToString() == boundary)
             {
-                if (step.ToString() == boundary)
-                {
-                    throw new IOException("Password=super-secret;" + _root);
-                }
+                throw new IOException("Password=super-secret;" + _root);
             }
-        );
+        });
         _session = await AcquireAsync(_store);
         Func<Task> act = () => IntentAsync(Guid.NewGuid(), CdcWorkflowEffect.CreateDatabase);
         var error = (await act.Should().ThrowAsync<CdcWorkflowStateException>()).Which;

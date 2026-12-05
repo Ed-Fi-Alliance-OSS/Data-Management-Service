@@ -231,12 +231,9 @@ internal static class IdentityCmsStubHost
             };
 
         private TaskCompletionSource<ServerOutcome> SourceFor(string caller) =>
-            _outcomes.GetOrAdd(
-                caller,
-                _ => new TaskCompletionSource<ServerOutcome>(
-                    TaskCreationOptions.RunContinuationsAsynchronously
-                )
-            );
+            _outcomes.GetOrAdd(caller, _ => new TaskCompletionSource<ServerOutcome>(
+                TaskCreationOptions.RunContinuationsAsynchronously
+            ));
     }
 
     public static HttpRequestMessage IdentityGet(string uniqueId, string? caller = null)

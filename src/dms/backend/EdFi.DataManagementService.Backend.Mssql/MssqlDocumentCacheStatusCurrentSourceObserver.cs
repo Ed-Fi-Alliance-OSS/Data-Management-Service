@@ -89,10 +89,10 @@ internal sealed class MssqlDocumentCacheStatusCurrentSourceObserver(
         LEFT JOIN oldest_work ON 1 = 1;
         """;
 
-    private readonly IDocumentCacheProviderCommandTimeoutClassifier _timeoutClassifier =
-        timeoutClassifier ?? throw new ArgumentNullException(nameof(timeoutClassifier));
-    private readonly ILogger<MssqlDocumentCacheStatusCurrentSourceObserver> _logger =
-        logger ?? throw new ArgumentNullException(nameof(logger));
+    private readonly IDocumentCacheProviderCommandTimeoutClassifier _timeoutClassifier = timeoutClassifier
+        ?? throw new ArgumentNullException(nameof(timeoutClassifier));
+    private readonly ILogger<MssqlDocumentCacheStatusCurrentSourceObserver> _logger = logger
+        ?? throw new ArgumentNullException(nameof(logger));
 
     public RelationalProviderToken ProviderToken => RelationalProviderToken.SqlServer;
 

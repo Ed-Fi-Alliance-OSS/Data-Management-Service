@@ -57,10 +57,10 @@ public class DbHealthCheck(
         $"{dataStoreCount} data store(s) are loaded, but none has a connection string. "
         + "Check the data store configuration in the Configuration Service.";
 
-    private readonly IConnectionStringProvider _connectionStringProvider =
-        connectionStringProvider ?? throw new ArgumentNullException(nameof(connectionStringProvider));
-    private readonly ILogger<DbHealthCheck> _logger =
-        logger ?? throw new ArgumentNullException(nameof(logger));
+    private readonly IConnectionStringProvider _connectionStringProvider = connectionStringProvider
+        ?? throw new ArgumentNullException(nameof(connectionStringProvider));
+    private readonly ILogger<DbHealthCheck> _logger = logger
+        ?? throw new ArgumentNullException(nameof(logger));
 
     // Validated here rather than on first connection: with no data store loaded the check never
     // reaches CreateConnection, so an unsupported value would otherwise stay hidden until one loads.

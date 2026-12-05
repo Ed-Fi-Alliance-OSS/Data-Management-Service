@@ -228,12 +228,9 @@ public class Given_The_Contract_Example_Pages_Served_Over_Http
         );
         _emptyBody = JsonNode.Parse(await empty.Content.ReadAsStringAsync())!;
 
-        _oneSchool = Create(
-            PostgresqlStore(3788),
-            _ => new FixedSetReader([
-                new(900001, "Ed-Fi:School", "Independent Academy", null, null, null, null, null),
-            ])
-        );
+        _oneSchool = Create(PostgresqlStore(3788), _ => new FixedSetReader([
+            new(900001, "Ed-Fi:School", "Independent Academy", null, null, null, null, null),
+        ]));
         using HttpResponseMessage oneSchool = await EducationOrganizationProjectionHttp.Get(
             _oneSchool,
             "?dataStoreId=3788&limit=2"
@@ -300,12 +297,9 @@ public class Given_Projection_Requests_That_Fail_Before_Reading_Served_Over_Http
 
     [OneTimeSetUp]
     public void Setup() =>
-        _factory = Create(
-            PostgresqlStore(3788),
-            _ => new FixedSetReader([
-                new(900001, "Ed-Fi:School", "Independent Academy", null, null, null, null, null),
-            ])
-        );
+        _factory = Create(PostgresqlStore(3788), _ => new FixedSetReader([
+            new(900001, "Ed-Fi:School", "Independent Academy", null, null, null, null, null),
+        ]));
 
     [OneTimeTearDown]
     public async Task TearDown() => await _factory.DisposeAsync();

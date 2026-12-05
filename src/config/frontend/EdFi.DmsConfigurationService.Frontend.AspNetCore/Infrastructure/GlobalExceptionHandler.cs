@@ -213,18 +213,16 @@ public sealed class GlobalExceptionHandler : IExceptionHandler
             )
         )
         {
-            ParameterInfo? handlerParameter = Array.Find(
-                handlerParameters,
-                parameter =>
-                    string.Equals(parameter.Name, routeParameterName, StringComparison.OrdinalIgnoreCase)
+            ParameterInfo? handlerParameter = Array.Find(handlerParameters, parameter =>
+                string.Equals(parameter.Name, routeParameterName, StringComparison.OrdinalIgnoreCase)
             );
             if (handlerParameter is null)
             {
                 continue;
             }
 
-            Type targetType =
-                Nullable.GetUnderlyingType(handlerParameter.ParameterType) ?? handlerParameter.ParameterType;
+            Type targetType = Nullable.GetUnderlyingType(handlerParameter.ParameterType)
+                ?? handlerParameter.ParameterType;
             if (targetType == typeof(string))
             {
                 continue;

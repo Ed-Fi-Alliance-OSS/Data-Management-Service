@@ -36,8 +36,7 @@ internal static class SmallFixtureEffectiveSchemaSetLoader
     private static ApiSchemaDocumentNodes LoadSchemaNodes(FixtureConfig config, string inputsDirectory)
     {
         var corePath = Path.Combine(inputsDirectory, config.ApiSchemaFiles[0]);
-        var coreNode =
-            JsonNode.Parse(File.ReadAllText(corePath))
+        var coreNode = JsonNode.Parse(File.ReadAllText(corePath))
             ?? throw new InvalidOperationException($"Core schema parsed to null: {corePath}");
 
         var extensionNodes = config

@@ -22,8 +22,9 @@ internal sealed class NaturalKeyCapturePredicateBuilder
     private const string RootAlias = "root";
     private const string ParameterPrefix = "@nk";
 
-    private static readonly string MssqlIdentityCollation =
-        IdentityEqualityContract.SqlServer.IdentityTextCollation
+    private static readonly string MssqlIdentityCollation = IdentityEqualityContract
+        .SqlServer
+        .IdentityTextCollation
         ?? throw new InvalidOperationException("The SQL Server identity text collation is not defined.");
 
     private readonly MappingSet _mappingSet;
@@ -139,10 +140,9 @@ internal sealed class NaturalKeyCapturePredicateBuilder
 
         foreach (var keyColumn in target.KeyColumns)
         {
-            var identityBinding =
-                binding.IdentityBindings.FirstOrDefault(identityBinding =>
-                    identityBinding.IdentityJsonPath.Canonical == keyColumn.IdentityJsonPath.Canonical
-                )
+            var identityBinding = binding.IdentityBindings.FirstOrDefault(identityBinding =>
+                identityBinding.IdentityJsonPath.Canonical == keyColumn.IdentityJsonPath.Canonical
+            )
                 ?? throw new InvalidOperationException(
                     $"Reference '{binding.ReferenceObjectPath.Canonical}' of "
                         + $"'{RelationalWriteSupport.FormatResource(_probe.Resource)}' has no identity binding for "

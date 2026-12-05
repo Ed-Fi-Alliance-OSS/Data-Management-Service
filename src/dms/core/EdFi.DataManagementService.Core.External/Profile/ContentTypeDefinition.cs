@@ -124,18 +124,18 @@ public record ObjectRule(
 
     /// <summary>Pre-computed dictionary of nested object rules by name.</summary>
     public IReadOnlyDictionary<string, ObjectRule> NestedObjectRulesByName =>
-        _nestedObjectRulesByName ??=
-            NestedObjects?.ToDictionary(o => o.Name, o => o) ?? new Dictionary<string, ObjectRule>();
+        _nestedObjectRulesByName ??= NestedObjects?.ToDictionary(o => o.Name, o => o)
+            ?? new Dictionary<string, ObjectRule>();
 
     /// <summary>Pre-computed dictionary of collection rules by name.</summary>
     public IReadOnlyDictionary<string, CollectionRule> CollectionRulesByName =>
-        _collectionRulesByName ??=
-            Collections?.ToDictionary(c => c.Name, c => c) ?? new Dictionary<string, CollectionRule>();
+        _collectionRulesByName ??= Collections?.ToDictionary(c => c.Name, c => c)
+            ?? new Dictionary<string, CollectionRule>();
 
     /// <summary>Pre-computed dictionary of extension rules by name.</summary>
     public IReadOnlyDictionary<string, ExtensionRule> ExtensionRulesByName =>
-        _extensionRulesByName ??=
-            Extensions?.ToDictionary(e => e.Name, e => e) ?? new Dictionary<string, ExtensionRule>();
+        _extensionRulesByName ??= Extensions?.ToDictionary(e => e.Name, e => e)
+            ?? new Dictionary<string, ExtensionRule>();
 }
 
 /// <summary>
@@ -179,18 +179,18 @@ public record CollectionRule(
 
     /// <summary>Pre-computed dictionary of nested object rules by name.</summary>
     public IReadOnlyDictionary<string, ObjectRule> NestedObjectRulesByName =>
-        _nestedObjectRulesByName ??=
-            NestedObjects?.ToDictionary(o => o.Name, o => o) ?? new Dictionary<string, ObjectRule>();
+        _nestedObjectRulesByName ??= NestedObjects?.ToDictionary(o => o.Name, o => o)
+            ?? new Dictionary<string, ObjectRule>();
 
     /// <summary>Pre-computed dictionary of nested collection rules by name.</summary>
     public IReadOnlyDictionary<string, CollectionRule> NestedCollectionRulesByName =>
-        _nestedCollectionRulesByName ??=
-            NestedCollections?.ToDictionary(c => c.Name, c => c) ?? new Dictionary<string, CollectionRule>();
+        _nestedCollectionRulesByName ??= NestedCollections?.ToDictionary(c => c.Name, c => c)
+            ?? new Dictionary<string, CollectionRule>();
 
     /// <summary>Pre-computed dictionary of extension rules by name.</summary>
     public IReadOnlyDictionary<string, ExtensionRule> ExtensionRulesByName =>
-        _extensionRulesByName ??=
-            Extensions?.ToDictionary(e => e.Name, e => e) ?? new Dictionary<string, ExtensionRule>();
+        _extensionRulesByName ??= Extensions?.ToDictionary(e => e.Name, e => e)
+            ?? new Dictionary<string, ExtensionRule>();
 }
 
 /// <summary>
@@ -221,13 +221,13 @@ public record ExtensionRule(
 
     /// <summary>Pre-computed dictionary of object rules by name.</summary>
     public IReadOnlyDictionary<string, ObjectRule> ObjectRulesByName =>
-        _objectRulesByName ??=
-            Objects?.ToDictionary(o => o.Name, o => o) ?? new Dictionary<string, ObjectRule>();
+        _objectRulesByName ??= Objects?.ToDictionary(o => o.Name, o => o)
+            ?? new Dictionary<string, ObjectRule>();
 
     /// <summary>Pre-computed dictionary of collection rules by name.</summary>
     public IReadOnlyDictionary<string, CollectionRule> CollectionRulesByName =>
-        _collectionRulesByName ??=
-            Collections?.ToDictionary(c => c.Name, c => c) ?? new Dictionary<string, CollectionRule>();
+        _collectionRulesByName ??= Collections?.ToDictionary(c => c.Name, c => c)
+            ?? new Dictionary<string, CollectionRule>();
 }
 
 /// <summary>

@@ -92,9 +92,9 @@ internal sealed class MessageContractProviderObserver(
                 command.CommandText =
                     binding.Provider == CoreCdc.CdcProvider.Postgresql
                         ? """
-                        UPDATE "dms"."CdcHeartbeat" SET "HeartbeatSequence" = "HeartbeatSequence" + 1,
-                            "HeartbeatAt" = clock_timestamp() WHERE "HeartbeatId" = 1;
-                        """
+                            UPDATE "dms"."CdcHeartbeat" SET "HeartbeatSequence" = "HeartbeatSequence" + 1,
+                                "HeartbeatAt" = clock_timestamp() WHERE "HeartbeatId" = 1;
+                            """
                         : "UPDATE [dms].[CdcHeartbeat] SET [HeartbeatSequence] = [HeartbeatSequence] + 1, [HeartbeatAt] = SYSUTCDATETIME() WHERE [HeartbeatId] = 1;";
                 (await command.ExecuteNonQueryAsync(token)).Should().Be(1);
             },
@@ -192,9 +192,10 @@ internal sealed class MessageContractProviderObserver(
                     parameter.Value = publication;
                     command.Parameters.Add(parameter);
                 }
-                value =
-                    Convert.ToString(await command.ExecuteScalarAsync(token), CultureInfo.InvariantCulture)
-                    ?? "";
+                value = Convert.ToString(
+                    await command.ExecuteScalarAsync(token),
+                    CultureInfo.InvariantCulture
+                ) ?? "";
             },
             token
         );

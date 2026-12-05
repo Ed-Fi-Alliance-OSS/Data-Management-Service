@@ -3322,10 +3322,7 @@ public class OAuthManagerTests
         {
             // An empty string reads as a logging defect; the marker says the body genuinely
             // carried nothing beyond the OAuth contract.
-            _logged.Properties["OtherFieldNames"]!
-                .ToString()
-                .Should()
-                .Be(ExpectedNoFieldsMarker);
+            _logged.Properties["OtherFieldNames"]!.ToString().Should().Be(ExpectedNoFieldsMarker);
         }
     }
 
@@ -3564,10 +3561,7 @@ public class OAuthManagerTests
         {
             // The malformed member is contained: a sibling that did arrive as a string is still
             // forwarded, so the fix costs nothing on the fields that are well formed.
-            JsonNode.Parse(_rawResponseBody)!["error"]!
-                .GetValue<string>()
-                .Should()
-                .Be("invalid_client");
+            JsonNode.Parse(_rawResponseBody)!["error"]!.GetValue<string>().Should().Be("invalid_client");
         }
     }
 
@@ -3839,18 +3833,17 @@ public class OAuthManagerTests
             $"Too many access tokens have been requested (limit is {limit}). Access tokens should "
             + "be reused until they expire.";
 
-        public static string BodyWithMessage(string message, string type) =>
-            $$"""
-                {
-                  "detail": "The caller has authenticated too many times in too short of a time period.",
-                  "type": "{{type}}",
-                  "title": "Too Many Tokens",
-                  "status": 429,
-                  "correlationId": "upstream-correlation-id",
-                  "validationErrors": {},
-                  "errors": [{{System.Text.Json.JsonSerializer.Serialize(message)}}]
-                }
-                """;
+        public static string BodyWithMessage(string message, string type) => $$"""
+            {
+              "detail": "The caller has authenticated too many times in too short of a time period.",
+              "type": "{{type}}",
+              "title": "Too Many Tokens",
+              "status": 429,
+              "correlationId": "upstream-correlation-id",
+              "validationErrors": {},
+              "errors": [{{System.Text.Json.JsonSerializer.Serialize(message)}}]
+            }
+            """;
 
         public static string BodyWithLimit(string limit, string type) =>
             BodyWithMessage(MessageWithLimit(limit), type);
@@ -4346,36 +4339,33 @@ public class OAuthManagerTests
 
         // The minimal body the parser accepts, with "type" supplied as raw JSON so that a
         // non-string type can be expressed.
-        private static string BodyWithTypeJson(string typeJson) =>
-            $$"""
-                {
-                  "type": {{typeJson}},
-                  "title": "Too Many Tokens",
-                  "status": 429,
-                  "errors": ["{{CanonicalMessage}}"]
-                }
-                """;
+        private static string BodyWithTypeJson(string typeJson) => $$"""
+            {
+              "type": {{typeJson}},
+              "title": "Too Many Tokens",
+              "status": 429,
+              "errors": ["{{CanonicalMessage}}"]
+            }
+            """;
 
         private static string BodyOfType(string type) =>
             BodyWithTypeJson(System.Text.Json.JsonSerializer.Serialize(type));
 
-        private static string BodyWithStatus(string statusJson, string type) =>
-            $$"""
-                {
-                  "type": "{{type}}",
-                  "status": {{statusJson}},
-                  "errors": ["{{CanonicalMessage}}"]
-                }
-                """;
+        private static string BodyWithStatus(string statusJson, string type) => $$"""
+            {
+              "type": "{{type}}",
+              "status": {{statusJson}},
+              "errors": ["{{CanonicalMessage}}"]
+            }
+            """;
 
-        private static string BodyWithErrors(string errorsJson, string type) =>
-            $$"""
-                {
-                  "type": "{{type}}",
-                  "status": 429,
-                  "errors": {{errorsJson}}
-                }
-                """;
+        private static string BodyWithErrors(string errorsJson, string type) => $$"""
+            {
+              "type": "{{type}}",
+              "status": 429,
+              "errors": {{errorsJson}}
+            }
+            """;
 
         // The canonical body of the given type with one top-level member removed.
         private static string BodyWithout(string member, string type)

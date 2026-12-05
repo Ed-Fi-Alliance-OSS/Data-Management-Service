@@ -45,8 +45,7 @@ internal static class IdentityOpenApiDocument
         using StreamReader reader = new(stream);
         string json = reader.ReadToEnd();
 
-        JsonNode document =
-            JsonNode.Parse(json)
+        JsonNode document = JsonNode.Parse(json)
             ?? throw new InvalidOperationException(
                 "The embedded identity OpenAPI document is not valid JSON."
             );

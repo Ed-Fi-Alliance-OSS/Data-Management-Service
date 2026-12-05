@@ -704,7 +704,7 @@ public static partial class ParityScenarioCatalog
             PgsqlCoverage = EngineCoverage.NotApplicable,
             MssqlCoverage = EngineCoverage.NotApplicable,
             Classification = ParityClassification.Na,
-            ProviderSpecificEntryPointRationale =
-                providerSpecificRationale ?? ProfileNaProviderSpecificRationale,
+            ProviderSpecificEntryPointRationale = providerSpecificRationale
+                ?? ProfileNaProviderSpecificRationale,
         };
 }

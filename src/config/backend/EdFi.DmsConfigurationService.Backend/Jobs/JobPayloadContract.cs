@@ -82,19 +82,16 @@ public static class JobPayloadContract
 
     /// <summary>The contract violations of <paramref name="payloadType"/>; empty when it is a valid payload type.</summary>
     public static IReadOnlyList<string> Violations(Type payloadType) =>
-        _violations.GetOrAdd(
-            payloadType,
-            type =>
+        _violations.GetOrAdd(payloadType, type =>
+        {
+            List<string> violations = [];
+            VerifyType(type, type.Name, [], violations, depth: 1);
+            if (violations.Count == 0)
             {
-                List<string> violations = [];
-                VerifyType(type, type.Name, [], violations, depth: 1);
-                if (violations.Count == 0)
-                {
-                    VerifySerializerContract(type, type.Name, violations, []);
-                }
-                return violations;
+                VerifySerializerContract(type, type.Name, violations, []);
             }
-        );
+            return violations;
+        });
 
     /// <summary>Throws when <paramref name="payloadType"/> breaks the contract, naming every violation.</summary>
     public static void EnsureValid(Type payloadType)

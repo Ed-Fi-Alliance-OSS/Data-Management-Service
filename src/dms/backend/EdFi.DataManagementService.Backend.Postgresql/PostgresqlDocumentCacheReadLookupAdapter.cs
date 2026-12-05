@@ -31,10 +31,9 @@ internal sealed class PostgresqlDocumentCacheReadLookupAdapter : DocumentCacheRe
         : base(servedEtagComposer, responseShaper)
     {
         _openConnectionAsync = OpenConnectionFromCacheAsync(dataSourceCache);
-        _writeExceptionClassifier =
-            writeExceptionClassifier ?? throw new ArgumentNullException(nameof(writeExceptionClassifier));
-        _providerCommandTimeoutClassifier =
-            providerCommandTimeoutClassifier
+        _writeExceptionClassifier = writeExceptionClassifier
+            ?? throw new ArgumentNullException(nameof(writeExceptionClassifier));
+        _providerCommandTimeoutClassifier = providerCommandTimeoutClassifier
             ?? throw new ArgumentNullException(nameof(providerCommandTimeoutClassifier));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
@@ -49,12 +48,11 @@ internal sealed class PostgresqlDocumentCacheReadLookupAdapter : DocumentCacheRe
     )
         : base(servedEtagComposer, responseShaper)
     {
-        _openConnectionAsync =
-            openConnectionAsync ?? throw new ArgumentNullException(nameof(openConnectionAsync));
-        _writeExceptionClassifier =
-            writeExceptionClassifier ?? throw new ArgumentNullException(nameof(writeExceptionClassifier));
-        _providerCommandTimeoutClassifier =
-            providerCommandTimeoutClassifier
+        _openConnectionAsync = openConnectionAsync
+            ?? throw new ArgumentNullException(nameof(openConnectionAsync));
+        _writeExceptionClassifier = writeExceptionClassifier
+            ?? throw new ArgumentNullException(nameof(writeExceptionClassifier));
+        _providerCommandTimeoutClassifier = providerCommandTimeoutClassifier
             ?? throw new ArgumentNullException(nameof(providerCommandTimeoutClassifier));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }

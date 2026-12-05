@@ -237,8 +237,7 @@ internal sealed class CmsProfileHttpDouble : HttpMessageHandler
             _requests.Add(new CapturedRequest(request.Method, path, tenant, request.Headers.Authorization));
             _requestCounts[(tenant, path)] = _requestCounts.GetValueOrDefault((tenant, path)) + 1;
 
-            Route route =
-                _routes.GetValueOrDefault((tenant, path))
+            Route route = _routes.GetValueOrDefault((tenant, path))
                 ?? _routes.GetValueOrDefault((null, path))
                 ?? throw new InvalidOperationException($"No CMS route scripted for {path}");
 
@@ -253,8 +252,7 @@ internal sealed class CmsProfileHttpDouble : HttpMessageHandler
             else
             {
                 // A tenant route that only scripts failures falls back to the shared healthy reply.
-                reply =
-                    route.Healthy
+                reply = route.Healthy
                     ?? _routes.GetValueOrDefault((null, path))?.Healthy
                     ?? throw new InvalidOperationException($"No healthy CMS reply scripted for {path}");
             }

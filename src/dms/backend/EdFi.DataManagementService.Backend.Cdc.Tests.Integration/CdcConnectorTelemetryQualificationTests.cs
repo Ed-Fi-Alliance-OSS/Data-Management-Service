@@ -304,18 +304,16 @@ internal sealed partial class CdcConnectorTemplatePinnedImageFixture
 internal static class CdcTelemetryQualification
 {
     public static bool HasCurrentLag(string text, string connector) =>
-        Array.Exists(
-            text.Split('\n'),
-            line =>
-                line.StartsWith("edfi_cdc_source_lag_current_milliseconds{", StringComparison.Ordinal)
-                && line.Contains($"connector=\"{connector}\"", StringComparison.Ordinal)
-                && double.TryParse(
-                    line[(line.LastIndexOf('}') + 1)..],
-                    CultureInfo.InvariantCulture,
-                    out double value
-                )
-                && double.IsFinite(value)
-                && value >= 0
+        Array.Exists(text.Split('\n'), line =>
+            line.StartsWith("edfi_cdc_source_lag_current_milliseconds{", StringComparison.Ordinal)
+            && line.Contains($"connector=\"{connector}\"", StringComparison.Ordinal)
+            && double.TryParse(
+                line[(line.LastIndexOf('}') + 1)..],
+                CultureInfo.InvariantCulture,
+                out double value
+            )
+            && double.IsFinite(value)
+            && value >= 0
         );
 
     public static bool HasConnector(string text, string connector) =>

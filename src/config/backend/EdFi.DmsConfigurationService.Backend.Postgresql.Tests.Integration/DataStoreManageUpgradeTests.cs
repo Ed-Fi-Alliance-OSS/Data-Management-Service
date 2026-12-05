@@ -136,7 +136,9 @@ public class Given_the_managed_DataStore_migration
                 """,
                 new { Managed = managed, Ordinary = ordinary }
             )
-        ).Should().Be(1);
+        )
+            .Should()
+            .Be(1);
         await UpdateAsync(connection, managed, "Name", "Updated");
         await connection.ExecuteAsync(
             """UPDATE dmscs."DataStore" SET "Name" = 'UPDATED' WHERE "Id" = @Id;""",
@@ -151,7 +153,9 @@ public class Given_the_managed_DataStore_migration
                 """,
                 new { Managed = managed, Ordinary = ordinary }
             )
-        ).Should().Be(1);
+        )
+            .Should()
+            .Be(1);
     }
 
     [Test]
@@ -613,10 +617,7 @@ public class Given_the_managed_DataStore_migration
             .Should()
             .Be(schema);
         // A backslash in the descriptor exercises the literal bytea conversion.
-        ManagedDataStoreEndpoint endpoint = Endpoint with
-        {
-            Host = "db\\instance",
-        };
+        ManagedDataStoreEndpoint endpoint = Endpoint with { Host = "db\\instance" };
         endpoint.CanonicalEncoding.Should().Contain("\\");
         await InsertAsync(
             connection,
@@ -634,7 +635,9 @@ public class Given_the_managed_DataStore_migration
                 FROM dmscs."DataStoreManage";
                 """
             )
-        ).Should().BeTrue("the built-in digest must match pgcrypto's");
+        )
+            .Should()
+            .BeTrue("the built-in digest must match pgcrypto's");
         DmsTargetDatabaseName
             .TryCreate("TARGET_DIGEST", ProtectedDatabaseNames.Create("cms", []), out var target)
             .Should()

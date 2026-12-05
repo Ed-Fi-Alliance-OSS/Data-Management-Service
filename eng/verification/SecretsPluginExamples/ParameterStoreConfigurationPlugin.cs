@@ -29,8 +29,7 @@ public sealed class ParameterStoreConfigurationPlugin : EdFiApiPlugin
     )
     {
         // The parameter path is ordinary operator configuration, read from what is already layered.
-        string path =
-            bootstrapConfiguration["Acme:ParameterStore:ConfigurationPath"]
+        string path = bootstrapConfiguration["Acme:ParameterStore:ConfigurationPath"]
             ?? throw new InvalidOperationException(
                 "Set Acme:ParameterStore:ConfigurationPath to the parameter path to load, such as /edfi/cms."
             );

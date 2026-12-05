@@ -242,22 +242,18 @@ internal sealed class CdcControllerFixtureHooks
     }
 
     public LocalCdcWorkflowJournalStore CreateJournalStore(string stateRoot) =>
-        new(
-            stateRoot,
-            TimeProvider.System,
-            boundary =>
-                Hit(
-                    CdcControllerBoundary.JournalWrite,
-                    boundary switch
-                    {
-                        CdcWorkflowWriteBoundary.BeforeTemporaryWrite =>
-                            CdcControllerEdge.BeforeTemporaryWrite,
-                        CdcWorkflowWriteBoundary.AfterTemporaryFlush => CdcControllerEdge.AfterTemporaryFlush,
-                        CdcWorkflowWriteBoundary.AfterAtomicReplacement =>
-                            CdcControllerEdge.AfterAtomicReplacement,
-                        _ => throw new ArgumentOutOfRangeException(nameof(boundary)),
-                    }
-                )
+        new(stateRoot, TimeProvider.System, boundary =>
+            Hit(
+                CdcControllerBoundary.JournalWrite,
+                boundary switch
+                {
+                    CdcWorkflowWriteBoundary.BeforeTemporaryWrite => CdcControllerEdge.BeforeTemporaryWrite,
+                    CdcWorkflowWriteBoundary.AfterTemporaryFlush => CdcControllerEdge.AfterTemporaryFlush,
+                    CdcWorkflowWriteBoundary.AfterAtomicReplacement =>
+                        CdcControllerEdge.AfterAtomicReplacement,
+                    _ => throw new ArgumentOutOfRangeException(nameof(boundary)),
+                }
+            )
         );
 
     public string SerializeTrace() => JsonSerializer.Serialize(Trace, TraceOptions);

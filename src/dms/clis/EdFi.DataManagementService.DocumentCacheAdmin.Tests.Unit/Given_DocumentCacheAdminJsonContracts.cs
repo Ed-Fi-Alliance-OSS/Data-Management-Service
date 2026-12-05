@@ -54,8 +54,7 @@ public sealed class Given_DocumentCacheAdminJsonContracts
 
         bool parsed = DocumentCacheAdminInvocationTargetParser.TryParse(
             parseResult,
-            _ =>
-                $$"""
+            _ => $$"""
                 {
                   "targetKey": { "tenantKey": "TenantA", "dataStoreId": 7 },
                   "confirmation": "onlineCacheRebuild",
@@ -87,8 +86,7 @@ public sealed class Given_DocumentCacheAdminJsonContracts
 
         bool parsed = DocumentCacheAdminInvocationTargetParser.TryParse(
             parseResult,
-            _ =>
-                $$"""
+            _ => $$"""
                 {
                   "targetKey": { "tenantKey": "", "dataStoreId": 1 },
                   "offlineWriterAdmission": "closedAndDrained",
@@ -121,8 +119,7 @@ public sealed class Given_DocumentCacheAdminJsonContracts
 
         bool parsed = DocumentCacheAdminInvocationTargetParser.TryParse(
             parseResult,
-            _ =>
-                """
+            _ => """
                 {
                   "targetKey": { "tenantKey": "", "dataStoreId": 1 },
                   "offlineWriterAdmission": "closedAndDrained",
@@ -154,8 +151,7 @@ public sealed class Given_DocumentCacheAdminJsonContracts
 
         bool parsed = DocumentCacheAdminInvocationTargetParser.TryParse(
             parseResult,
-            _ =>
-                $$"""
+            _ => $$"""
                 {
                   "targetKey": { "tenantKey": "", "dataStoreId": 1 },
                   "offlineWriterAdmission": "closedAndDrained",
@@ -184,8 +180,7 @@ public sealed class Given_DocumentCacheAdminJsonContracts
 
         bool parsed = DocumentCacheAdminInvocationTargetParser.TryParse(
             parseResult,
-            _ =>
-                """
+            _ => """
                 {
                   "targetKey": { "tenantKey": "", "dataStoreId": 1 },
                   "operationId": "11111111-1111-1111-1111-111111111111",
@@ -287,8 +282,7 @@ public sealed class Given_DocumentCacheAdminJsonContracts
 
         bool parsed = DocumentCacheAdminInvocationTargetParser.TryParse(
             parseResult,
-            _ =>
-                $$"""
+            _ => $$"""
                 {
                   "targetKey": { "tenantKey": "", "dataStoreId": 1 },
                   "confirmation": "{{confirmation}}",
@@ -325,8 +319,7 @@ public sealed class Given_DocumentCacheAdminJsonContracts
 
         bool parsed = DocumentCacheAdminInvocationTargetParser.TryParse(
             parseResult,
-            _ =>
-                $$"""
+            _ => $$"""
                 {
                   "targetKey": { "tenantKey": "", "dataStoreId": 1 },
                   "confirmation": "onlineCacheRebuild",
@@ -355,8 +348,7 @@ public sealed class Given_DocumentCacheAdminJsonContracts
 
         bool parsed = DocumentCacheAdminInvocationTargetParser.TryParse(
             parseResult,
-            _ =>
-                """
+            _ => """
                 {
                   "targetKey": { "tenantKey": "", "dataStoreId": 1 },
                   "confirmation": "offlineActivation",
@@ -444,65 +436,65 @@ public sealed class Given_DocumentCacheAdminJsonContracts
 
     [TestCase(
         """
-            {
-              "targetKey": { "tenantKey": "", "dataStoreId": 1 },
-              "confirmation": "offlineActivation"
-            }
-            """,
+        {
+          "targetKey": { "tenantKey": "", "dataStoreId": 1 },
+          "confirmation": "offlineActivation"
+        }
+        """,
         "required"
     )]
     [TestCase(
         """
-            {
-              "targetKey": { "tenantKey": "", "dataStoreId": 1 },
-              "confirmation": "offlineActivation",
-              "offlineWriterAdmission": true
-            }
-            """,
+        {
+          "targetKey": { "tenantKey": "", "dataStoreId": 1 },
+          "confirmation": "offlineActivation",
+          "offlineWriterAdmission": true
+        }
+        """,
         "closedAndDrained"
     )]
     [TestCase(
         """
-            {
-              "targetKey": { "tenantKey": "", "dataStoreId": 1 },
-              "confirmation": "offlineActivation",
-              "offlineWriterAdmission": "ClosedAndDrained"
-            }
-            """,
+        {
+          "targetKey": { "tenantKey": "", "dataStoreId": 1 },
+          "confirmation": "offlineActivation",
+          "offlineWriterAdmission": "ClosedAndDrained"
+        }
+        """,
         "closedAndDrained"
     )]
     [TestCase(
         """
-            {
-              "targetKey": { "tenantKey": "", "dataStoreId": 1 },
-              "confirmation": "offlineActivation",
-              "offlineWriterAdmission": "writersStopped"
-            }
-            """,
+        {
+          "targetKey": { "tenantKey": "", "dataStoreId": 1 },
+          "confirmation": "offlineActivation",
+          "offlineWriterAdmission": "writersStopped"
+        }
+        """,
         "closedAndDrained"
     )]
     [TestCase(
         """
-            {
-              "targetKey": { "tenantKey": "", "dataStoreId": 1 },
-              "confirmation": "offlineActivation",
-              "offlineWriterAdmission": {
-                "confirmed": true,
-                "confirmation": "offlineActivationWritersClosedAndDrained"
-              }
-            }
-            """,
+        {
+          "targetKey": { "tenantKey": "", "dataStoreId": 1 },
+          "confirmation": "offlineActivation",
+          "offlineWriterAdmission": {
+            "confirmed": true,
+            "confirmation": "offlineActivationWritersClosedAndDrained"
+          }
+        }
+        """,
         "closedAndDrained"
     )]
     [TestCase(
         """
-            {
-              "targetKey": { "tenantKey": "", "dataStoreId": 1 },
-              "confirmation": "offlineActivation",
-              "offlineWriterAdmission": "closedAndDrained",
-              "offlineWriterAdmission": "closedAndDrained"
-            }
-            """,
+        {
+          "targetKey": { "tenantKey": "", "dataStoreId": 1 },
+          "confirmation": "offlineActivation",
+          "offlineWriterAdmission": "closedAndDrained",
+          "offlineWriterAdmission": "closedAndDrained"
+        }
+        """,
         "duplicated"
     )]
     public void It_rejects_invalid_json_offline_writer_admission_for_writer_fenced_commands(
@@ -539,8 +531,7 @@ public sealed class Given_DocumentCacheAdminJsonContracts
 
         bool parsed = DocumentCacheAdminInvocationTargetParser.TryParse(
             parseResult,
-            _ =>
-                """
+            _ => """
                 {
                   "targetKey": { "tenantKey": "", "dataStoreId": 1 },
                   "confirmation": "onlineCacheRebuild",

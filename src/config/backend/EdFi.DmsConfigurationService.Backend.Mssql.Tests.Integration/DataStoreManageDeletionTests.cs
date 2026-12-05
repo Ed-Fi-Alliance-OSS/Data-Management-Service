@@ -552,37 +552,34 @@ public partial class Given_data_store_namespace_reservations
         string before = await DeleteAcceptanceSnapshot();
         using CancellationTokenSource cancellation = new();
         bool observed = false;
-        var fence = new PublicationFenceDecorator(
-            seed.Execution.Fence,
-            async (transaction, token) =>
-            {
-                (
-                    await transaction.Connection!.ExecuteScalarAsync<string>(
-                        new CommandDefinition(
-                            """SELECT "Status" FROM dmscs."DataStoreManage" WHERE "Id" = @Id;""",
-                            new { seed.Command.Id },
-                            transaction,
-                            cancellationToken: token
-                        )
+        var fence = new PublicationFenceDecorator(seed.Execution.Fence, async (transaction, token) =>
+        {
+            (
+                await transaction.Connection!.ExecuteScalarAsync<string>(
+                    new CommandDefinition(
+                        """SELECT "Status" FROM dmscs."DataStoreManage" WHERE "Id" = @Id;""",
+                        new { seed.Command.Id },
+                        transaction,
+                        cancellationToken: token
                     )
                 )
-                    .Should()
-                    .Be("Deleted");
-                await AssertDeletionDependents(
-                    transaction.Connection!,
-                    seed.Command.HistoricalDataStoreId,
-                    0,
-                    transaction
-                );
-                observed = true;
-                if (cancel)
-                {
-                    await cancellation.CancelAsync();
-                    cancellation.Token.ThrowIfCancellationRequested();
-                }
-                throw new InvalidOperationException("before-deletion-commit");
+            )
+                .Should()
+                .Be("Deleted");
+            await AssertDeletionDependents(
+                transaction.Connection!,
+                seed.Command.HistoricalDataStoreId,
+                0,
+                transaction
+            );
+            observed = true;
+            if (cancel)
+            {
+                await cancellation.CancelAsync();
+                cancellation.Token.ThrowIfCancellationRequested();
             }
-        );
+            throw new InvalidOperationException("before-deletion-commit");
+        });
         var action = () =>
             PublicationRepository()
                 .CompleteDeleteAsync(seed.Command, seed.Execution with { Fence = fence }, cancellation.Token);
@@ -772,21 +769,18 @@ public partial class Given_data_store_namespace_reservations
                 client
             );
             TaskCompletionSource<int> session = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            var fence = new BeforeDeletionFence(
-                seed.Execution.Fence,
-                async (transaction, token) =>
-                {
-                    session.TrySetResult(
-                        await transaction.Connection!.ExecuteScalarAsync<int>(
-                            new CommandDefinition(
-                                "SELECT @@SPID;",
-                                transaction: transaction,
-                                cancellationToken: token
-                            )
+            var fence = new BeforeDeletionFence(seed.Execution.Fence, async (transaction, token) =>
+            {
+                session.TrySetResult(
+                    await transaction.Connection!.ExecuteScalarAsync<int>(
+                        new CommandDefinition(
+                            "SELECT @@SPID;",
+                            transaction: transaction,
+                            cancellationToken: token
                         )
-                    );
-                }
-            );
+                    )
+                );
+            });
             var deletion = PublicationRepository()
                 .CompleteDeleteAsync(seed.Command, seed.Execution with { Fence = fence }, default);
             bool observed = false;
@@ -816,18 +810,15 @@ public partial class Given_data_store_namespace_reservations
         {
             TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
             TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
-            var fence = new PublicationFenceDecorator(
-                seed.Execution.Fence,
-                async (_, token) =>
+            var fence = new PublicationFenceDecorator(seed.Execution.Fence, async (_, token) =>
+            {
+                entered.TrySetResult();
+                await release.Task.WaitAsync(TimeSpan.FromSeconds(15), token);
+                if (rollbackFirst)
                 {
-                    entered.TrySetResult();
-                    await release.Task.WaitAsync(TimeSpan.FromSeconds(15), token);
-                    if (rollbackFirst)
-                    {
-                        throw new InvalidOperationException("deletion-contender-rollback");
-                    }
+                    throw new InvalidOperationException("deletion-contender-rollback");
                 }
-            );
+            });
             var deletion = PublicationRepository()
                 .CompleteDeleteAsync(seed.Command, seed.Execution with { Fence = fence }, default);
             Task? insertion = null;

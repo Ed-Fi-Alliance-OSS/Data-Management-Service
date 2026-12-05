@@ -96,9 +96,8 @@ public sealed partial class DmsDataStoreProvisioningService
                     // Advisory; the rename is the authoritative check. A database that took the
                     // name meanwhile is reconciled, never renamed over; the staging database is dropped by
                     // cleanup after the lock is released.
-                    DmsLiveTargetState late = await scope.ReadAsync(
-                        InspectTargetStep,
-                        token => engine.InspectAsync(request.TargetName, token)
+                    DmsLiveTargetState late = await scope.ReadAsync(InspectTargetStep, token =>
+                        engine.InspectAsync(request.TargetName, token)
                     );
                     if (late is not DmsLiveTargetState.Absent)
                     {
@@ -190,9 +189,8 @@ public sealed partial class DmsDataStoreProvisioningService
                 // D-6: any database holding the name refuses the rename and is left untouched; the staging
                 // database is ours and dropped by cleanup. What holds the name is inspected afresh and
                 // reconciled.
-                DmsLiveTargetState colliding = await scope.ReadAsync(
-                    ReconcileInspectStep,
-                    token => engine.InspectAsync(target, token)
+                DmsLiveTargetState colliding = await scope.ReadAsync(ReconcileInspectStep, token =>
+                    engine.InspectAsync(target, token)
                 );
                 return await ReconcileAsync(scope, request, artifact, colliding, ReconcileInspectStep);
             case DmsCommandOutcome<DmsInstanceIdentity>.Failed failed:
@@ -334,9 +332,8 @@ public sealed partial class DmsDataStoreProvisioningService
         Guid packageIdentity
     )
     {
-        DmsIdentityRead identity = await scope.ReadAsync(
-            VerifyRenamedTargetStep,
-            token => engine.ReadIdentityAsync(session, token)
+        DmsIdentityRead identity = await scope.ReadAsync(VerifyRenamedTargetStep, token =>
+            engine.ReadIdentityAsync(session, token)
         );
         ThrowIfAccessDenied(
             identity,

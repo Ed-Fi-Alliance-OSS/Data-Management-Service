@@ -279,8 +279,7 @@ internal static class NamespaceAuthorizationProblemDetailsScenario
         // The payload was rewritten only after SQL Server itself raised the conversion failure that the
         // production compiler's AUTH1 cast provokes, so the sanitized response is proved to come from a real
         // provider exception rather than a stubbed one.
-        var providerFailures =
-            harness.ProviderFailureRecorder?.ProviderFailures
+        var providerFailures = harness.ProviderFailureRecorder?.ProviderFailures
             ?? throw new InvalidOperationException(
                 "The provider failure recorder must be enabled for this scenario."
             );
@@ -325,8 +324,7 @@ internal static class NamespaceAuthorizationProblemDetailsScenario
         // The payload was rewritten only after SQL Server itself raised the conversion failure that the
         // production compiler's AUTH1 cast provokes, so the sanitized response is proved to come from a real
         // provider exception rather than a stubbed one.
-        var providerFailures =
-            harness.ProviderFailureRecorder?.ProviderFailures
+        var providerFailures = harness.ProviderFailureRecorder?.ProviderFailures
             ?? throw new InvalidOperationException(
                 "The provider failure recorder must be enabled for this scenario."
             );
@@ -346,23 +344,17 @@ internal static class NamespaceAuthorizationProblemDetailsScenario
         IReadOnlyList<string> update,
         IReadOnlyList<string> delete
     ) =>
-        new ConfigurableClaimSetProvider(
-            fixture,
-            (resource, action) =>
-                !string.Equals(
-                    resource.ResourceName,
-                    "AuthorizationNamespaceResource",
-                    StringComparison.Ordinal
-                )
-                    ? _noFurtherAuthorizationRequiredStrategy
-                    : action switch
-                    {
-                        "Create" => create,
-                        "Read" => read,
-                        "Update" => update,
-                        "Delete" => delete,
-                        _ => _noFurtherAuthorizationRequiredStrategy,
-                    }
+        new ConfigurableClaimSetProvider(fixture, (resource, action) =>
+            !string.Equals(resource.ResourceName, "AuthorizationNamespaceResource", StringComparison.Ordinal)
+                ? _noFurtherAuthorizationRequiredStrategy
+                : action switch
+                {
+                    "Create" => create,
+                    "Read" => read,
+                    "Update" => update,
+                    "Delete" => delete,
+                    _ => _noFurtherAuthorizationRequiredStrategy,
+                }
         );
 
     internal static async Task SeedReferenceDataAsync(ApiIntegrationHarness harness)

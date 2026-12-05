@@ -55,8 +55,7 @@ public static class PostgresqlServiceExtensions
                 .GetRequiredService<IOptions<DmsDataStoreProvisioningOptions>>()
                 .Value;
             IDmsAdminConnectionSource source = provider.GetRequiredService<IDmsAdminConnectionSource>();
-            DmsDataStoreProvisioningOptions.PostgresqlOptions postgresql =
-                options.Postgresql
+            DmsDataStoreProvisioningOptions.PostgresqlOptions postgresql = options.Postgresql
                 ?? throw new InvalidOperationException(
                     "DmsDataStoreProvisioning:Postgresql is missing; static validation should have refused it."
                 );

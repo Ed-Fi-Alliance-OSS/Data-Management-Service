@@ -354,23 +354,19 @@ public partial class DmsDataStoreProvisioningStartupTests
         public async Task Act()
         {
             _logs = new CapturingLoggerProvider();
-            _factory = CreateFactory(
-                EnabledSettings("mssql", datastore),
-                _logs,
-                services =>
+            _factory = CreateFactory(EnabledSettings("mssql", datastore), _logs, services =>
+            {
+                ServiceDescriptor registered = services.Single(descriptor =>
+                    descriptor.ServiceType == typeof(IDmsTargetEngine)
+                );
+                services.Remove(registered);
+                services.AddSingleton<IDmsTargetEngine>(provider =>
                 {
-                    ServiceDescriptor registered = services.Single(descriptor =>
-                        descriptor.ServiceType == typeof(IDmsTargetEngine)
-                    );
-                    services.Remove(registered);
-                    services.AddSingleton<IDmsTargetEngine>(provider =>
-                    {
-                        _realEngine = (IDmsTargetEngine)registered.ImplementationFactory!(provider);
-                        _recordingEngine = A.Fake<IDmsTargetEngine>(options => options.Wrapping(_realEngine));
-                        return _recordingEngine;
-                    });
-                }
-            );
+                    _realEngine = (IDmsTargetEngine)registered.ImplementationFactory!(provider);
+                    _recordingEngine = A.Fake<IDmsTargetEngine>(options => options.Wrapping(_realEngine));
+                    return _recordingEngine;
+                });
+            });
             _exception = StartupExceptionFor(_factory);
             _readiness = _factory.Services.GetRequiredService<IDmsDataStoreProvisionerReadiness>().Current;
             _provisioner = _factory.Services.GetRequiredService<IDmsDataStoreProvisioner>();
@@ -501,22 +497,19 @@ public partial class DmsDataStoreProvisioningStartupTests
         [SetUp]
         public async Task Act()
         {
-            _factory = CreateFactory(
-                EnabledSettings("postgresql", datastore),
-                configureServices: services =>
+            _factory = CreateFactory(EnabledSettings("postgresql", datastore), configureServices: services =>
+            {
+                ServiceDescriptor registered = services.Single(descriptor =>
+                    descriptor.ServiceType == typeof(IDmsTargetEngine)
+                );
+                services.Remove(registered);
+                services.AddSingleton<IDmsTargetEngine>(provider =>
                 {
-                    ServiceDescriptor registered = services.Single(descriptor =>
-                        descriptor.ServiceType == typeof(IDmsTargetEngine)
-                    );
-                    services.Remove(registered);
-                    services.AddSingleton<IDmsTargetEngine>(provider =>
-                    {
-                        _realEngine = (IDmsTargetEngine)registered.ImplementationFactory!(provider);
-                        _recordingEngine = A.Fake<IDmsTargetEngine>(options => options.Wrapping(_realEngine));
-                        return _recordingEngine;
-                    });
-                }
-            );
+                    _realEngine = (IDmsTargetEngine)registered.ImplementationFactory!(provider);
+                    _recordingEngine = A.Fake<IDmsTargetEngine>(options => options.Wrapping(_realEngine));
+                    return _recordingEngine;
+                });
+            });
             _exception = StartupExceptionFor(_factory);
             _readiness = _factory.Services.GetRequiredService<IDmsDataStoreProvisionerReadiness>().Current;
             _provisioner = _factory.Services.GetRequiredService<IDmsDataStoreProvisioner>();
@@ -644,14 +637,11 @@ public partial class DmsDataStoreProvisioningStartupTests
             Dictionary<string, string> settings = EnabledSettings("postgresql", "postgresql");
             settings[$"{Section}:TrustPolicyPath"] = policyPath;
             settings[$"{Section}:ArtifactDirectory"] = artifactDirectory;
-            _factory = CreateFactory(
-                settings,
-                configureServices: services =>
-                {
-                    services.RemoveAll<IDmsTargetEngine>();
-                    services.AddSingleton(engine);
-                }
-            );
+            _factory = CreateFactory(settings, configureServices: services =>
+            {
+                services.RemoveAll<IDmsTargetEngine>();
+                services.AddSingleton(engine);
+            });
             _exception = StartupExceptionFor(_factory);
             _readiness = _factory.Services.GetRequiredService<IDmsDataStoreProvisionerReadiness>().Current;
         }
@@ -704,17 +694,13 @@ public partial class DmsDataStoreProvisioningStartupTests
 
             Dictionary<string, string> settings = EnabledSettings("postgresql", "postgresql");
             settings[$"{Section}:AdditionalProtectedDatabaseNames:0"] = "edfi_identity";
-            _factory = CreateFactory(
-                settings,
-                _logs,
-                services =>
-                {
-                    services.RemoveAll<IDmsTargetEngine>();
-                    services.AddSingleton(engine);
-                    services.RemoveAll<ITemplateArtifactCatalog>();
-                    services.AddSingleton(catalog);
-                }
-            );
+            _factory = CreateFactory(settings, _logs, services =>
+            {
+                services.RemoveAll<IDmsTargetEngine>();
+                services.AddSingleton(engine);
+                services.RemoveAll<ITemplateArtifactCatalog>();
+                services.AddSingleton(catalog);
+            });
             _exception = StartupExceptionFor(_factory);
             _readiness = _factory.Services.GetRequiredService<IDmsDataStoreProvisionerReadiness>().Current;
             _protectedNamesEntries = [.. _logs.Entries.Where(entry => entry.EventId.Id == 1438_04)];
@@ -829,18 +815,15 @@ public partial class DmsDataStoreProvisioningStartupTests
             Dictionary<string, string> settings = EnabledSettings("postgresql", "postgresql");
             settings[$"{Section}:AdminConnectionString"] =
                 "Host=127.0.0.1;Port=1;Username=none;Password=${secret:pg-admin}";
-            _factory = CreateFactory(
-                settings,
-                configureServices: services =>
-                {
-                    services.RemoveAll<ISecretResolver>();
-                    services.AddSingleton(resolver);
-                    services.RemoveAll<IDmsTargetEngine>();
-                    services.AddSingleton(_engine);
-                    services.RemoveAll<ITemplateArtifactCatalog>();
-                    services.AddSingleton(catalog);
-                }
-            );
+            _factory = CreateFactory(settings, configureServices: services =>
+            {
+                services.RemoveAll<ISecretResolver>();
+                services.AddSingleton(resolver);
+                services.RemoveAll<IDmsTargetEngine>();
+                services.AddSingleton(_engine);
+                services.RemoveAll<ITemplateArtifactCatalog>();
+                services.AddSingleton(catalog);
+            });
             _exception = StartupExceptionFor(_factory);
             _readiness = _factory.Services.GetRequiredService<IDmsDataStoreProvisionerReadiness>().Current;
         }
@@ -965,16 +948,13 @@ public partial class DmsDataStoreProvisioningStartupTests
                 new TemplateEngineRequirement(DmsDatabaseTemplate.Minimal, "17.0.900.7"),
                 new TemplateEngineRequirement(DmsDatabaseTemplate.Sample, "17.0.900.7")
             );
-            _factory = CreateFactory(
-                EnabledSettings("mssql", "mssql"),
-                configureServices: services =>
-                {
-                    services.RemoveAll<IDmsTargetEngine>();
-                    services.AddSingleton(engine);
-                    services.RemoveAll<ITemplateArtifactCatalog>();
-                    services.AddSingleton(catalog);
-                }
-            );
+            _factory = CreateFactory(EnabledSettings("mssql", "mssql"), configureServices: services =>
+            {
+                services.RemoveAll<IDmsTargetEngine>();
+                services.AddSingleton(engine);
+                services.RemoveAll<ITemplateArtifactCatalog>();
+                services.AddSingleton(catalog);
+            });
             _exception = StartupExceptionFor(_factory);
             _readiness = _factory.Services.GetRequiredService<IDmsDataStoreProvisionerReadiness>().Current;
             if (!compatible)

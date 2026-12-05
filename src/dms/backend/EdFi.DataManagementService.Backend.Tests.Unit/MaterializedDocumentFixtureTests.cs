@@ -372,9 +372,8 @@ public class Given_MaterializedDocumentFixtureCatalog_Creation_Timestamp_Validat
     public void It_rejects_an_expected_cache_row_whose_creation_timestamp_differs_from_its_source_document()
     {
         // A cache row that kept the last-modified value instead of the owner's creation value.
-        EditJson(
-            "expected-cache-row.json",
-            root => root["contentCreatedAt"] = root["lastModifiedAt"]!.DeepClone()
+        EditJson("expected-cache-row.json", root =>
+            root["contentCreatedAt"] = root["lastModifiedAt"]!.DeepClone()
         );
 
         var act = () => MaterializedDocumentFixtureCatalog.LoadFromCaseDirectory(_caseDirectory);

@@ -79,8 +79,8 @@ public class IdentityOpenApiDocumentTests
 
     private static string ExtractRefName(JsonNode? node)
     {
-        string reference =
-            node?["$ref"]?.GetValue<string>() ?? throw new InvalidOperationException("Expected a $ref node.");
+        string reference = node?["$ref"]?.GetValue<string>()
+            ?? throw new InvalidOperationException("Expected a $ref node.");
         const string prefix = "#/components/schemas/";
         reference.Should().StartWith(prefix);
         return reference[prefix.Length..];

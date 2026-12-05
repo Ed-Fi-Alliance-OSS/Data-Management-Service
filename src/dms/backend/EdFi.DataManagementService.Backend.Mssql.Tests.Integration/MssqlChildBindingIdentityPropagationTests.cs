@@ -608,9 +608,7 @@ public class Given_A_Provisioned_Mssql_Database_With_A_ClassPeriod_To_BellSchedu
 
         // After ROLLBACK, every source/binding/document/mirror/tracked-change baseline is restored
         // (verified through fresh connections). Sequence values are intentionally NOT asserted to roll back.
-        (await QueryClassPeriodNameAsync(classPeriodDocumentId))
-            .Should()
-            .Be(OldClassPeriodName);
+        (await QueryClassPeriodNameAsync(classPeriodDocumentId)).Should().Be(OldClassPeriodName);
         var restoredChildRow = await QuerySingleBellScheduleClassPeriodAsync(bellScheduleDocumentId);
         Convert
             .ToString(restoredChildRow["ClassPeriod_ClassPeriodName"], CultureInfo.InvariantCulture)

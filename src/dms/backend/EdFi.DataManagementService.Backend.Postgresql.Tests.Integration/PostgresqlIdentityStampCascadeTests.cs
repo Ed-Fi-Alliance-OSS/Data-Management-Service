@@ -637,9 +637,7 @@ public class PostgresqlIdentityStampCascadeTests
         ex.SqlState.Should().Be(PostgresErrorCodes.UniqueViolation);
 
         // Assert — the rejected statement left both original students unchanged
-        (await ReadStudentKeysAsync())
-            .Should()
-            .Equal($"{documentIdA}|STU-A", $"{documentIdB}|STU-B");
+        (await ReadStudentKeysAsync()).Should().Equal($"{documentIdA}|STU-A", $"{documentIdB}|STU-B");
     }
 
     [Test]
@@ -671,9 +669,7 @@ public class PostgresqlIdentityStampCascadeTests
         ex.SqlState.Should().Be(PostgresErrorCodes.UniqueViolation);
 
         // Assert — the rejected bulk insert added no Student row; only A remains
-        (await ReadStudentKeysAsync())
-            .Should()
-            .Equal($"{documentIdA}|STU-EXISTING");
+        (await ReadStudentKeysAsync()).Should().Equal($"{documentIdA}|STU-EXISTING");
     }
 
     private async Task<short> GetResourceKeyIdAsync(string projectName, string resourceName)

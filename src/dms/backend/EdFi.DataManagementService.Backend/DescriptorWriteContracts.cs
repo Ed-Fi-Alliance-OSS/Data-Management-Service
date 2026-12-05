@@ -33,8 +33,8 @@ public sealed record DescriptorWriteRequest
         TraceId = traceId;
         TenantKey = tenantKey ?? throw new ArgumentNullException(nameof(tenantKey));
         AuthorizationStrategyEvaluators = authorizationStrategyEvaluators ?? [];
-        RelationalAuthorizationContext =
-            relationalAuthorizationContext ?? new RelationalAuthorizationContext([]);
+        RelationalAuthorizationContext = relationalAuthorizationContext
+            ?? new RelationalAuthorizationContext([]);
     }
 
     /// <summary>
@@ -121,8 +121,8 @@ public sealed record DescriptorDeleteRequest
         DocumentUuid = documentUuid;
         TraceId = traceId;
         AuthorizationStrategyEvaluators = authorizationStrategyEvaluators ?? [];
-        RelationalAuthorizationContext =
-            relationalAuthorizationContext ?? new RelationalAuthorizationContext([]);
+        RelationalAuthorizationContext = relationalAuthorizationContext
+            ?? new RelationalAuthorizationContext([]);
     }
 
     /// <summary>

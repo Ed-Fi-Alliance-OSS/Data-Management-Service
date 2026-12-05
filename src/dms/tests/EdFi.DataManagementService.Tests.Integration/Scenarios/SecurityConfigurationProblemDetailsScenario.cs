@@ -51,34 +51,28 @@ internal static class SecurityConfigurationProblemDetailsScenario
         ]);
 
     public static IClaimSetProvider CreateNoStrategiesWriteClaimSetProvider(FixtureContext fixture) =>
-        new ConfigurableClaimSetProvider(
-            fixture,
-            static (resource, action) =>
-                IsResourceAction(resource, "Authz", "AuthorizationNullableResource", action, "Create")
-                    ? []
-                    : _noFurtherAuthorizationRequiredStrategy
+        new ConfigurableClaimSetProvider(fixture, static (resource, action) =>
+            IsResourceAction(resource, "Authz", "AuthorizationNullableResource", action, "Create")
+                ? []
+                : _noFurtherAuthorizationRequiredStrategy
         );
 
     public static IClaimSetProvider CreateUnknownStrategyResourceReadClaimSetProvider(
         FixtureContext fixture
     ) =>
-        new ConfigurableClaimSetProvider(
-            fixture,
-            static (resource, action) =>
-                IsResourceAction(resource, "Authz", "AuthorizationRootChildResource", action, "Read")
-                    ? [UnknownStrategyName]
-                    : _noFurtherAuthorizationRequiredStrategy
+        new ConfigurableClaimSetProvider(fixture, static (resource, action) =>
+            IsResourceAction(resource, "Authz", "AuthorizationRootChildResource", action, "Read")
+                ? [UnknownStrategyName]
+                : _noFurtherAuthorizationRequiredStrategy
         );
 
     public static IClaimSetProvider CreateUnknownStrategyDescriptorReadClaimSetProvider(
         FixtureContext fixture
     ) =>
-        new ConfigurableClaimSetProvider(
-            fixture,
-            static (resource, action) =>
-                IsResourceAction(resource, "Ed-Fi", "SchoolTypeDescriptor", action, "Read")
-                    ? [UnknownStrategyName]
-                    : _noFurtherAuthorizationRequiredStrategy
+        new ConfigurableClaimSetProvider(fixture, static (resource, action) =>
+            IsResourceAction(resource, "Ed-Fi", "SchoolTypeDescriptor", action, "Read")
+                ? [UnknownStrategyName]
+                : _noFurtherAuthorizationRequiredStrategy
         );
 
     public static async Task It_returns_missing_metadata_problem_details_for_resource_read(

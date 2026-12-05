@@ -38,8 +38,7 @@ internal class UpsertHandler(ILogger _logger, ResiliencePipeline _resiliencePipe
             requestInfo.ScopedServiceProvider.GetRequiredService<IDocumentStoreRepository>();
 
         var mappingSet = RequireMappingSet(requestInfo, "upsert");
-        var actionAuthorization =
-            requestInfo.UpsertActionAuthorization
+        var actionAuthorization = requestInfo.UpsertActionAuthorization
             ?? throw new InvalidOperationException(
                 "A POST reached the upsert handler without its Create and Update authorization policies. "
                     + "Ensure ResourceActionAuthorizationMiddleware and ProvideAuthorizationFiltersMiddleware run first."

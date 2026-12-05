@@ -99,13 +99,11 @@ public class Given_The_Cms_Pipeline_Response_Cache_Policy
                         .Get<IdentitySettings>()!;
                     collection.AddAuthorization(options =>
                     {
-                        options.AddPolicy(
-                            SecurityConstants.ServicePolicy,
-                            policy =>
-                                policy.RequireClaim(
-                                    identitySettings.RoleClaimType,
-                                    identitySettings.ConfigServiceRole
-                                )
+                        options.AddPolicy(SecurityConstants.ServicePolicy, policy =>
+                            policy.RequireClaim(
+                                identitySettings.RoleClaimType,
+                                identitySettings.ConfigServiceRole
+                            )
                         );
                         AuthorizationScopePolicies.Add(options);
                     });

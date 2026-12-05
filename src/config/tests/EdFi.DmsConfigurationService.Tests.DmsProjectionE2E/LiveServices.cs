@@ -123,9 +123,8 @@ public sealed class LiveServices : IDisposable
             payload
         );
         int claimSetId = await CreatedIdAsync(imported, $"importing claim set {claimSetName}");
-        _cleanup.Add(
-            $"claim set {claimSetId} in {tenant}",
-            () => CmsDeleteAsync(tenant, $"v3/claimSets/{claimSetId}")
+        _cleanup.Add($"claim set {claimSetId} in {tenant}", () =>
+            CmsDeleteAsync(tenant, $"v3/claimSets/{claimSetId}")
         );
 
         using HttpResponseMessage exported = await CmsSendAsync(
@@ -189,9 +188,8 @@ public sealed class LiveServices : IDisposable
             $"creating application {name}"
         );
         int applicationId = application["id"]!.GetValue<int>();
-        _cleanup.Add(
-            $"application {applicationId} in {tenant}",
-            () => CmsDeleteAsync(tenant, $"v3/applications/{applicationId}")
+        _cleanup.Add($"application {applicationId} in {tenant}", () =>
+            CmsDeleteAsync(tenant, $"v3/applications/{applicationId}")
         );
 
         return new ClientCredentials(
@@ -218,9 +216,8 @@ public sealed class LiveServices : IDisposable
             }
         );
         int vendorId = await CreatedIdAsync(response, $"creating vendor {company}");
-        _cleanup.Add(
-            $"vendor {vendorId} in {tenant}",
-            () => CmsDeleteAsync(tenant, $"v3/vendors/{vendorId}")
+        _cleanup.Add($"vendor {vendorId} in {tenant}", () =>
+            CmsDeleteAsync(tenant, $"v3/vendors/{vendorId}")
         );
         return vendorId;
     }
@@ -254,9 +251,8 @@ public sealed class LiveServices : IDisposable
             $"registering data store {name}"
         );
         int dataStoreId = dataStore["id"]!.GetValue<int>();
-        _cleanup.Add(
-            $"data store {dataStoreId} in {tenant}",
-            () => CmsDeleteAsync(tenant, $"v3/dataStores/{dataStoreId}")
+        _cleanup.Add($"data store {dataStoreId} in {tenant}", () =>
+            CmsDeleteAsync(tenant, $"v3/dataStores/{dataStoreId}")
         );
 
         foreach ((string key, string value) in contexts)
@@ -353,8 +349,7 @@ public sealed class LiveServices : IDisposable
 
         if (response.StatusCode == HttpStatusCode.Created)
         {
-            Uri location =
-                response.Headers.Location
+            Uri location = response.Headers.Location
                 ?? throw new InvalidOperationException(
                     $"Setup failed: writing {resource} to {route.Tenant}/{route.Qualifier} returned no Location."
                 );

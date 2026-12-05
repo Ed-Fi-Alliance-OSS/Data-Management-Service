@@ -236,8 +236,7 @@ namespace EdFi.DataManagementService.Tests.E2E.StepDefinitions
             }
 
             var payloadJson = Encoding.UTF8.GetString(Base64UrlDecode(segments[1]));
-            var payload =
-                JsonNode.Parse(payloadJson)?.AsObject()
+            var payload = JsonNode.Parse(payloadJson)?.AsObject()
                 ?? throw new InvalidOperationException("Token payload is not valid JSON.");
 
             payload["exp"] = DateTimeOffset.UtcNow.AddMinutes(-5).ToUnixTimeSeconds();
@@ -1812,8 +1811,7 @@ namespace EdFi.DataManagementService.Tests.E2E.StepDefinitions
             string replacedBody = "";
             if (body.TrimStart().StartsWith('['))
             {
-                var responseAsArray =
-                    responseJson.AsArray()
+                var responseAsArray = responseJson.AsArray()
                     ?? throw new AssertionException(
                         "Expected a JSON array response, but it was not an array."
                     );
@@ -1824,27 +1822,21 @@ namespace EdFi.DataManagementService.Tests.E2E.StepDefinitions
 
                 int index = 0;
 
-                replacedBody = _findIds.Replace(
-                    body,
-                    match =>
-                    {
-                        var idValue = responseJson[index]?["id"]?.ToString();
-                        index++;
-                        return idValue ?? match.ToString();
-                    }
-                );
+                replacedBody = _findIds.Replace(body, match =>
+                {
+                    var idValue = responseJson[index]?["id"]?.ToString();
+                    index++;
+                    return idValue ?? match.ToString();
+                });
             }
             else
             {
-                replacedBody = _findIds.Replace(
-                    body,
-                    match =>
-                    {
-                        var idValue = responseJson["id"]?.ToString();
+                replacedBody = _findIds.Replace(body, match =>
+                {
+                    var idValue = responseJson["id"]?.ToString();
 
-                        return idValue ?? match.ToString();
-                    }
-                );
+                    return idValue ?? match.ToString();
+                });
             }
             replacedBody = replacedBody
                 .Replace("{BASE_URL}/", _playwrightContext.ApiUrl)

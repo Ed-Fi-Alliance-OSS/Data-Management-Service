@@ -137,13 +137,10 @@ public sealed class ReadPlanCompiler(SqlDialect dialect)
             DocumentReferenceLookup: documentReferenceLookupPlan
         );
 
-        ReadPlanProjectionContractValidator.ValidateOrThrow(
-            readPlan,
-            reason => new InvalidOperationException(
-                $"Cannot compile read plan for resource '{resourceModel.Resource.ProjectName}.{resourceModel.Resource.ResourceName}': "
-                    + $"compiled projection metadata is invalid. {reason}. This indicates a read-plan compiler bug."
-            )
-        );
+        ReadPlanProjectionContractValidator.ValidateOrThrow(readPlan, reason => new InvalidOperationException(
+            $"Cannot compile read plan for resource '{resourceModel.Resource.ProjectName}.{resourceModel.Resource.ResourceName}': "
+                + $"compiled projection metadata is invalid. {reason}. This indicates a read-plan compiler bug."
+        ));
 
         ReadPlanSingleDocumentSqlValidator.ValidateOrThrow(
             readPlan,

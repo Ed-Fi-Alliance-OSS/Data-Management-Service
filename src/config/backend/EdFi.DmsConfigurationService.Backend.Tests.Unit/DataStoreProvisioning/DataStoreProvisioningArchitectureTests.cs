@@ -66,9 +66,8 @@ public class DataStoreProvisioningArchitectureTests
 
         private static bool IsForbidden(Type type) =>
             type.Namespace is not null
-            && Array.Exists(
-                _forbiddenNamespacePrefixes,
-                prefix => type.Namespace.StartsWith(prefix, StringComparison.Ordinal)
+            && Array.Exists(_forbiddenNamespacePrefixes, prefix =>
+                type.Namespace.StartsWith(prefix, StringComparison.Ordinal)
             );
 
         private static IEnumerable<Type> ReferencedTypes(Type type)

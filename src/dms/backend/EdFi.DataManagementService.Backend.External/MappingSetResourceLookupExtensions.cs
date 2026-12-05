@@ -31,11 +31,9 @@ public static class MappingSetResourceLookupExtensions
     {
         ArgumentNullException.ThrowIfNull(modelSet);
 
-        return ConcreteResourceModelsByResourceByModelSet.GetValue(
-            modelSet,
-            static staticModelSet =>
-                BuildConcreteResourceModelsByResource(staticModelSet.ConcreteResourcesInNameOrder)
-                    .ToFrozenDictionary()
+        return ConcreteResourceModelsByResourceByModelSet.GetValue(modelSet, static staticModelSet =>
+            BuildConcreteResourceModelsByResource(staticModelSet.ConcreteResourcesInNameOrder)
+                .ToFrozenDictionary()
         );
     }
 

@@ -713,23 +713,20 @@ public class EducationOrganizationRefreshJobHandlerTests
                 (2, StoreScript.ReadFails(FailureCode.TargetSchemaIncompatible)),
                 (3, StoreScript.Refreshes)
             );
-            _executor = new ExecutorHarness(
-                multiTenancy,
-                configure: services =>
+            _executor = new ExecutorHarness(multiTenancy, configure: services =>
+            {
+                services.AddLogging();
+                services.AddSingleton(Options.Create(_refresh.JobSettings));
+                services.AddEducationOrganizationRefresh(new ConfigurationBuilder().Build());
+                services.AddTransient(provider =>
                 {
-                    services.AddLogging();
-                    services.AddSingleton(Options.Create(_refresh.JobSettings));
-                    services.AddEducationOrganizationRefresh(new ConfigurationBuilder().Build());
-                    services.AddTransient(provider =>
-                    {
-                        _tenantsAtResolution.Enqueue(
-                            provider.GetRequiredService<ITenantContextProvider>().Context
-                        );
-                        return _refresh.Repository;
-                    });
-                    services.AddTransient(_ => _refresh.Reader);
-                }
-            );
+                    _tenantsAtResolution.Enqueue(
+                        provider.GetRequiredService<ITenantContextProvider>().Context
+                    );
+                    return _refresh.Repository;
+                });
+                services.AddTransient(_ => _refresh.Reader);
+            });
             _executor.Tenants.Tenants[7] = "Tenant_7";
 
             _result = await _executor.Executor.ExecuteAsync(

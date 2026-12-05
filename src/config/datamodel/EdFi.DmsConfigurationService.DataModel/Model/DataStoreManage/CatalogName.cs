@@ -16,19 +16,13 @@ public static class CatalogName
     public static string Canonicalize(string value) => FoldAscii(Trim(value));
 
     public static string FoldAscii(string value) =>
-        string.Create(
-            value.Length,
-            value,
-            (destination, source) =>
+        string.Create(value.Length, value, (destination, source) =>
+        {
+            for (int i = 0; i < source.Length; i++)
             {
-                for (int i = 0; i < source.Length; i++)
-                {
-                    destination[i] = source[i] is >= 'A' and <= 'Z'
-                        ? (char)(source[i] + ('a' - 'A'))
-                        : source[i];
-                }
+                destination[i] = source[i] is >= 'A' and <= 'Z' ? (char)(source[i] + ('a' - 'A')) : source[i];
             }
-        );
+        });
 
     public static bool IsValidManagedName(string? value) =>
         value is not null

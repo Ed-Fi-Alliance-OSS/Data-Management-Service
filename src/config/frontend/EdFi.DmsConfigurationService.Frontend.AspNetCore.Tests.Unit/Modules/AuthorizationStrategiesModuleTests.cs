@@ -88,13 +88,11 @@ public class AuthorizationStrategiesModuleTests
                             .Get<IdentitySettings>()!;
                         collection.AddAuthorization(options =>
                         {
-                            options.AddPolicy(
-                                SecurityConstants.ServicePolicy,
-                                policy =>
-                                    policy.RequireClaim(
-                                        identitySettings.RoleClaimType,
-                                        identitySettings.ConfigServiceRole
-                                    )
+                            options.AddPolicy(SecurityConstants.ServicePolicy, policy =>
+                                policy.RequireClaim(
+                                    identitySettings.RoleClaimType,
+                                    identitySettings.ConfigServiceRole
+                                )
                             );
                             AuthorizationScopePolicies.Add(options);
                         });
@@ -153,9 +151,8 @@ public class AuthorizationStrategiesModuleTests
                             .Get<IdentitySettings>()!;
                         collection.AddAuthorization(options =>
                         {
-                            options.AddPolicy(
-                                SecurityConstants.ServicePolicy,
-                                policy => policy.RequireClaim(identitySettings.RoleClaimType, "invalid-role")
+                            options.AddPolicy(SecurityConstants.ServicePolicy, policy =>
+                                policy.RequireClaim(identitySettings.RoleClaimType, "invalid-role")
                             );
                             AuthorizationScopePolicies.Add(options);
                         });
@@ -228,13 +225,11 @@ public class AuthorizationStrategiesModuleTests
                             .Get<IdentitySettings>()!;
                         collection.AddAuthorization(options =>
                         {
-                            options.AddPolicy(
-                                SecurityConstants.ServicePolicy,
-                                policy =>
-                                    policy.RequireClaim(
-                                        identitySettings.RoleClaimType,
-                                        identitySettings.ConfigServiceRole
-                                    )
+                            options.AddPolicy(SecurityConstants.ServicePolicy, policy =>
+                                policy.RequireClaim(
+                                    identitySettings.RoleClaimType,
+                                    identitySettings.ConfigServiceRole
+                                )
                             );
                             AuthorizationScopePolicies.Add(options);
                         });

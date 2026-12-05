@@ -383,9 +383,7 @@ public class ClaimsHierarchyManager : IClaimsHierarchyManager
     }
 
     private static ClaimSet? FindClaimSetExact(Claim claim, string claimSetName) =>
-        claim.ClaimSets.Find(claimSet =>
-            claimSet.Name.Equals(claimSetName, StringComparison.Ordinal)
-        );
+        claim.ClaimSets.Find(claimSet => claimSet.Name.Equals(claimSetName, StringComparison.Ordinal));
 
     private static IEnumerable<ResourceClaim> Flatten(IEnumerable<ResourceClaim> resourceClaims)
     {

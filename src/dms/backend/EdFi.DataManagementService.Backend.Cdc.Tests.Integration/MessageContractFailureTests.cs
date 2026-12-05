@@ -328,8 +328,8 @@ public sealed class Given_MessageContractFailure(CdcProvider provider)
         string[] path = mutation.GetProperty("path").EnumerateArray().Select(p => p.GetString()!).ToArray();
         foreach (string segment in path[..^1])
         {
-            target =
-                target[segment] ?? throw new InvalidOperationException("Missing failure mutation parent.");
+            target = target[segment]
+                ?? throw new InvalidOperationException("Missing failure mutation parent.");
         }
         if (mutation.TryGetProperty("remove", out JsonElement remove) && remove.GetBoolean())
         {

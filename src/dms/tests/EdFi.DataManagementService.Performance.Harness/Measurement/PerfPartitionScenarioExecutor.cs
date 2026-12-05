@@ -113,8 +113,7 @@ public static class PerfPartitionScenarioExecutor
         int measuredIterations
     )
     {
-        ApiIntegrationQueryRecorder recorder =
-            harness.QueryRecorder
+        ApiIntegrationQueryRecorder recorder = harness.QueryRecorder
             ?? throw new PerfObservationException(
                 "Query recording must be enabled (CaptureQueryPlans) for measured runs."
             );
@@ -224,8 +223,8 @@ public static class PerfPartitionScenarioExecutor
             );
         }
 
-        string boundaryText =
-            boundarySql ?? throw new PerfObservationException($"{at}: no boundary SQL was observed.");
+        string boundaryText = boundarySql
+            ?? throw new PerfObservationException($"{at}: no boundary SQL was observed.");
         if (relationalCommands.Any(command => command.CommandText != boundaryText))
         {
             throw new PerfObservationException(

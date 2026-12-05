@@ -16,8 +16,8 @@ internal static class TokenErrorResponseWriter
     )
     {
         context.Response.StatusCode = (int)response.StatusCode;
-        context.Response.ContentType =
-            response.Content.Headers.ContentType?.ToString() ?? "application/json; charset=utf-8";
+        context.Response.ContentType = response.Content.Headers.ContentType?.ToString()
+            ?? "application/json; charset=utf-8";
 
         if (
             !response.IsSuccessStatusCode

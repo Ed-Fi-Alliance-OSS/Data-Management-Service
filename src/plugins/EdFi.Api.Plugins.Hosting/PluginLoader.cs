@@ -844,9 +844,7 @@ public static class PluginLoader
                 + string.Join(", ", ignored.Select(directory => $"'{PluginDiagnosticText.Quote(directory)}'"))
         );
 
-        return PluginLoadWarning.UnallowlistedDirectories(
-            [.. ignored.Select(PluginDiagnosticText.Quote)]
-        );
+        return PluginLoadWarning.UnallowlistedDirectories([.. ignored.Select(PluginDiagnosticText.Quote)]);
     }
 
     /// <summary>

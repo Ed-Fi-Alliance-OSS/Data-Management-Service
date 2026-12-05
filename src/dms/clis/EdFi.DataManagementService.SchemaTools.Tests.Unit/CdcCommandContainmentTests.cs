@@ -1417,26 +1417,23 @@ internal partial class Given_Cdc_command_managed_start(Ddl.CdcProvider provider)
         using var caller = new CancellationTokenSource();
         var clock = new FakeTimeProvider();
         var client = A.Fake<IAdminClient>();
-        var runner = CreateCommandRunner(
-            clock,
-            (_, authorization, _) =>
+        var runner = CreateCommandRunner(clock, (_, authorization, _) =>
+        {
+            clock.Advance(TimeSpan.FromDays(1));
+            if (cancelCaller)
             {
-                clock.Advance(TimeSpan.FromDays(1));
-                if (cancelCaller)
-                {
-                    caller.Cancel();
-                }
-                return creationFailed
-                    ? new CdcTransportResult<CdcKafkaAdminAdapter>.Unavailable(
-                        CdcKafkaAdminAdapter.ClassifyException(
-                            new KafkaException(new Error(ErrorCode.SaslAuthenticationFailed))
-                        )
-                    )
-                    : new CdcTransportResult<CdcKafkaAdminAdapter>.Observed(
-                        new(client, authorization, ownsClient: true)
-                    );
+                caller.Cancel();
             }
-        );
+            return creationFailed
+                ? new CdcTransportResult<CdcKafkaAdminAdapter>.Unavailable(
+                    CdcKafkaAdminAdapter.ClassifyException(
+                        new KafkaException(new Error(ErrorCode.SaslAuthenticationFailed))
+                    )
+                )
+                : new CdcTransportResult<CdcKafkaAdminAdapter>.Observed(
+                    new(client, authorization, ownsClient: true)
+                );
+        });
         using var output = new StringWriter();
         int code = await InvokeRetireJsonAsync(runner, output, caller.Token);
         code.Should().Be(cancelCaller ? 130 : 1);
@@ -1464,14 +1461,11 @@ internal partial class Given_Cdc_command_managed_start(Ddl.CdcProvider provider)
     public async Task It_returns_target_status_when_the_deadline_expires_during_Kafka_initialization()
     {
         var clock = new FakeTimeProvider();
-        var runner = CreateCommandRunner(
-            clock,
-            (_, authorization, _) =>
-            {
-                clock.Advance(TimeSpan.FromDays(1));
-                return Observed(new CdcKafkaAdminAdapter(A.Fake<IAdminClient>(), authorization));
-            }
-        );
+        var runner = CreateCommandRunner(clock, (_, authorization, _) =>
+        {
+            clock.Advance(TimeSpan.FromDays(1));
+            return Observed(new CdcKafkaAdminAdapter(A.Fake<IAdminClient>(), authorization));
+        });
         using var output = new StringWriter();
         int code = await CdcCommandHost.InvokeAsync(
             ["cdc", "status", "--settings", _settingsPath, "--state-path", _root, "--json"],

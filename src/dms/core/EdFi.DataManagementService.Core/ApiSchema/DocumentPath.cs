@@ -75,8 +75,7 @@ internal class DocumentPath(JsonNode _documentPathsNode)
 
     private readonly Lazy<JsonPath> _path = new(() =>
     {
-        string jsonPathString =
-            (_documentPathsNode["path"]?.GetValue<string>())
+        string jsonPathString = (_documentPathsNode["path"]?.GetValue<string>())
             ?? throw new InvalidOperationException(
                 "Expected path to be on DocumentPath, this is a non-descriptor reference, or invalid ApiSchema"
             );
@@ -90,8 +89,7 @@ internal class DocumentPath(JsonNode _documentPathsNode)
 
     private readonly Lazy<ProjectName> _projectName = new(() =>
     {
-        string projectNameString =
-            (_documentPathsNode["projectName"]?.GetValue<string>())
+        string projectNameString = (_documentPathsNode["projectName"]?.GetValue<string>())
             ?? throw new InvalidOperationException(
                 "Expected projectName to be on DocumentPath, not a reference, or invalid ApiSchema"
             );
@@ -105,8 +103,7 @@ internal class DocumentPath(JsonNode _documentPathsNode)
 
     private readonly Lazy<ResourceName> _resourceName = new(() =>
     {
-        string resourceNameString =
-            (_documentPathsNode["resourceName"]?.GetValue<string>())
+        string resourceNameString = (_documentPathsNode["resourceName"]?.GetValue<string>())
             ?? throw new InvalidOperationException(
                 "Expected resourceName to be on DocumentPath, not a reference, or invalid ApiSchema"
             );
@@ -120,8 +117,7 @@ internal class DocumentPath(JsonNode _documentPathsNode)
 
     private readonly Lazy<IEnumerable<ReferenceJsonPathsElement>> _referenceJsonPathsElements = new(() =>
     {
-        JsonArray referenceJsonPathsArray =
-            _documentPathsNode["referenceJsonPaths"]?.AsArray()
+        JsonArray referenceJsonPathsArray = _documentPathsNode["referenceJsonPaths"]?.AsArray()
             ?? throw new InvalidOperationException(
                 "Expected referenceJsonPaths to be on ResourceSchema, not a reference, or invalid ApiSchema"
             );

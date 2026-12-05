@@ -97,8 +97,7 @@ internal static class DocumentReferenceMappingsExtractor
     {
         var mappingObject = RequireDocumentPathsMappingEntryObject(mappingNode);
 
-        var isReference =
-            mappingObject["isReference"]?.GetValue<bool>()
+        var isReference = mappingObject["isReference"]?.GetValue<bool>()
             ?? throw new InvalidOperationException(
                 "Expected isReference to be on documentPathsMapping entry, invalid ApiSchema."
             );
@@ -109,8 +108,7 @@ internal static class DocumentReferenceMappingsExtractor
             return;
         }
 
-        var isDescriptor =
-            mappingObject["isDescriptor"]?.GetValue<bool>()
+        var isDescriptor = mappingObject["isDescriptor"]?.GetValue<bool>()
             ?? throw new InvalidOperationException(
                 "Expected isDescriptor to be on documentPathsMapping entry, invalid ApiSchema."
             );
@@ -222,12 +220,11 @@ internal static class DocumentReferenceMappingsExtractor
 
         if (referenceIsPartOfIdentity && !effectiveIsRequired)
         {
-            var identityPath =
-                referenceJsonPaths
-                    .Select(binding => binding.ReferenceJsonPath.Canonical)
-                    .Where(identityJsonPaths.Contains)
-                    .OrderBy(path => path, StringComparer.Ordinal)
-                    .FirstOrDefault()
+            var identityPath = referenceJsonPaths
+                .Select(binding => binding.ReferenceJsonPath.Canonical)
+                .Where(identityJsonPaths.Contains)
+                .OrderBy(path => path, StringComparer.Ordinal)
+                .FirstOrDefault()
                 ?? throw new InvalidOperationException(
                     $"documentPathsMapping entry '{mappingKey}' on resource '{projectName}:{resourceName}' "
                         + $"was marked as part of identity for reference path "
@@ -395,8 +392,7 @@ internal static class DocumentReferenceMappingsExtractor
             referenceJsonPaths.Add(new ReferenceJsonPathBinding(identityPath, referencePath));
         }
 
-        referenceObjectPath =
-            referencePrefix
+        referenceObjectPath = referencePrefix
             ?? throw new InvalidOperationException(
                 $"documentPathsMapping entry '{mappingKey}' on resource '{projectName}:{resourceName}' "
                     + "has no referenceJsonPaths entries."

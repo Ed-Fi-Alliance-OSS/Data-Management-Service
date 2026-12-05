@@ -144,8 +144,8 @@ public class JobApiIntegrationTests
         protected async Task<string> EnqueueAsync(TenantContext? tenant = null, bool commit = true)
         {
             using IServiceScope scope = Services.CreateScope();
-            scope.ServiceProvider.GetRequiredService<ITenantContextProvider>().Context =
-                tenant ?? new TenantContext.NotMultitenant();
+            scope.ServiceProvider.GetRequiredService<ITenantContextProvider>().Context = tenant
+                ?? new TenantContext.NotMultitenant();
 
             await using ICmsTransaction transaction = await scope
                 .ServiceProvider.GetRequiredService<ICmsTransactionFactory>()

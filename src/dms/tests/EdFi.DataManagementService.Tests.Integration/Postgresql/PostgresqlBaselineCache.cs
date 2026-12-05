@@ -39,9 +39,8 @@ internal static class PostgresqlBaselineCache
     {
         ArgumentNullException.ThrowIfNull(fixture);
 
-        Lazy<Task<PostgresqlGeneratedDdlBaselineDatabase>> lazy = _cache.GetOrAdd(
-            fixture.Key,
-            _ => new(() => BuildBaselineAsync(fixture), LazyThreadSafetyMode.ExecutionAndPublication)
+        Lazy<Task<PostgresqlGeneratedDdlBaselineDatabase>> lazy = _cache.GetOrAdd(fixture.Key, _ =>
+            new(() => BuildBaselineAsync(fixture), LazyThreadSafetyMode.ExecutionAndPublication)
         );
 
         try

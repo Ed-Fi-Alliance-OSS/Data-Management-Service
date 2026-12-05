@@ -438,8 +438,7 @@ public class SnapshotOpenApiPackagePayloadTests
         downloader.ExtractApiSchemaFiles(family.PackageId, packagePath, packageWorkspace);
 
         string apiSchemaPath = Path.Combine(packageWorkspace, "Packages", family.PackageId, "ApiSchema.json");
-        JsonNode root =
-            JsonNode.Parse(await File.ReadAllTextAsync(apiSchemaPath))
+        JsonNode root = JsonNode.Parse(await File.ReadAllTextAsync(apiSchemaPath))
             ?? throw new InvalidOperationException($"{family.PackageId} ApiSchema.json parsed to null.");
 
         PackagePayload payload = Analyze(root, coreComponents);

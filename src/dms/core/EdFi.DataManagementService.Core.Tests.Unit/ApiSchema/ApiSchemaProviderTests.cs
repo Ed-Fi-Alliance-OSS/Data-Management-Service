@@ -1248,8 +1248,7 @@ internal static class PackagedApiSchemaContract
 
             foreach (JsonNode? pathNode in namespacePaths)
             {
-                string path =
-                    pathNode?.GetValue<string>()
+                string path = pathNode?.GetValue<string>()
                     ?? throw new InvalidOperationException(
                         $"Resource '{resourceName}' has a null securableElements.Namespace entry."
                     );

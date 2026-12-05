@@ -898,8 +898,7 @@ public class Given_A_Postgresql_DocumentCacheProjector
             {
                 source = _sources[(request.TargetContext.TargetKey.ToString(), request.DocumentId)];
             }
-            long contentVersion =
-                request.SelectedRequiredContentVersion
+            long contentVersion = request.SelectedRequiredContentVersion
                 ?? throw new InvalidOperationException(
                     "Projector materialization requests must carry the selected work content version."
                 );

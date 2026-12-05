@@ -91,13 +91,11 @@ public class Given_MultiHop_Person_Auth_Path_Enumeration(SqlDialect dialect)
                 var joinSteps = resolvedPath
                     .Steps.Select(step =>
                     {
-                        var targetTable =
-                            step.TargetTable
+                        var targetTable = step.TargetTable
                             ?? throw new InvalidOperationException(
                                 $"Multi-hop step for {resource.ResourceName} has null TargetTable"
                             );
-                        var targetColumn =
-                            step.TargetColumnName
+                        var targetColumn = step.TargetColumnName
                             ?? throw new InvalidOperationException(
                                 $"Multi-hop step for {resource.ResourceName} has null TargetColumnName"
                             );

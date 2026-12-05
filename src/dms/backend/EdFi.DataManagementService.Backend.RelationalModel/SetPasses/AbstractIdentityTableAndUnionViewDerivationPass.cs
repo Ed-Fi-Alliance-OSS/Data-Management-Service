@@ -963,8 +963,9 @@ public sealed class AbstractIdentityTableAndUnionViewDerivationPass : IRelationa
 
                 // Look up the source column's scalar type from the concrete member table
                 // so the emitter can emit an explicit CAST when it differs from the canonical type.
-                var sourceColumnModel =
-                    member.Model.Root.Columns.FirstOrDefault(c => c.ColumnName == sourceColumnName)
+                var sourceColumnModel = member.Model.Root.Columns.FirstOrDefault(c =>
+                    c.ColumnName == sourceColumnName
+                )
                     ?? throw new InvalidOperationException(
                         $"Column '{sourceColumnName}' not found in root table of member "
                             + $"'{FormatResource(member.Resource)}' during abstract union view derivation."

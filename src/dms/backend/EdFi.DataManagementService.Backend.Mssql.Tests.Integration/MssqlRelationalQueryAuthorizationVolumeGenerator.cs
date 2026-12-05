@@ -760,36 +760,34 @@ internal static class MssqlRelationalQueryAuthorizationVolumeGenerator
     /// row set is built from it in a second statement of the same batch. <c>OUTPUT ... INTO</c> is what makes
     /// this legal on a table carrying triggers.
     /// </summary>
-    private static string SingletonDocumentSql(string documentUuid, string resourceName) =>
-        $"""
-            DECLARE @docs TABLE ([DocumentId] bigint NOT NULL PRIMARY KEY);
+    private static string SingletonDocumentSql(string documentUuid, string resourceName) => $"""
+        DECLARE @docs TABLE ([DocumentId] bigint NOT NULL PRIMARY KEY);
 
-            INSERT INTO [dms].[Document] ([DocumentUuid], [ResourceKeyId])
-            OUTPUT INSERTED.[DocumentId] INTO @docs ([DocumentId])
-            VALUES (CONVERT(uniqueidentifier, '{documentUuid}'), {ResourceKeyIdSql(resourceName)});
-            """;
+        INSERT INTO [dms].[Document] ([DocumentUuid], [ResourceKeyId])
+        OUTPUT INSERTED.[DocumentId] INTO @docs ([DocumentId])
+        VALUES (CONVERT(uniqueidentifier, '{documentUuid}'), {ResourceKeyIdSql(resourceName)});
+        """;
 
-    private static string VolumeDocumentsSql(string documentUuidPrefix, string resourceName) =>
-        $"""
-            DECLARE @docs TABLE ([DocumentId] bigint NOT NULL PRIMARY KEY);
+    private static string VolumeDocumentsSql(string documentUuidPrefix, string resourceName) => $"""
+        DECLARE @docs TABLE ([DocumentId] bigint NOT NULL PRIMARY KEY);
 
-            WITH numbers AS (
-                SELECT TOP (@totalRows)
-                    ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS [Number]
-                FROM sys.all_objects AS firstSource
-                CROSS JOIN sys.all_objects AS secondSource
-            )
-            INSERT INTO [dms].[Document] ([DocumentUuid], [ResourceKeyId])
-            OUTPUT INSERTED.[DocumentId] INTO @docs ([DocumentId])
-            SELECT
-                CONVERT(
-                    uniqueidentifier,
-                    '{documentUuidPrefix}-0000-4000-8000-'
-                        + RIGHT('000000000000' + CAST(numbers.[Number] AS varchar(12)), 12)
-                ),
-                {ResourceKeyIdSql(resourceName)}
-            FROM numbers;
-            """;
+        WITH numbers AS (
+            SELECT TOP (@totalRows)
+                ROW_NUMBER() OVER (ORDER BY (SELECT NULL)) AS [Number]
+            FROM sys.all_objects AS firstSource
+            CROSS JOIN sys.all_objects AS secondSource
+        )
+        INSERT INTO [dms].[Document] ([DocumentUuid], [ResourceKeyId])
+        OUTPUT INSERTED.[DocumentId] INTO @docs ([DocumentId])
+        SELECT
+            CONVERT(
+                uniqueidentifier,
+                '{documentUuidPrefix}-0000-4000-8000-'
+                    + RIGHT('000000000000' + CAST(numbers.[Number] AS varchar(12)), 12)
+            ),
+            {ResourceKeyIdSql(resourceName)}
+        FROM numbers;
+        """;
 
     private static string NumberedDocumentsSql() =>
         "SELECT [DocumentId], ROW_NUMBER() OVER (ORDER BY [DocumentId]) AS ordinal FROM @docs";

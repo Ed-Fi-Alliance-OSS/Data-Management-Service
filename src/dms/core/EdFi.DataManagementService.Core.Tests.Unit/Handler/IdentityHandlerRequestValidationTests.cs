@@ -196,17 +196,12 @@ public class IdentityHandlerRequestValidationTests
         );
         var handler = CreateHandler();
 
-        await contentType.Execute(
-            requestInfo,
-            async () =>
-                await parseBody.Execute(
-                    requestInfo,
-                    async () =>
-                        await duplicateProperties.Execute(
-                            requestInfo,
-                            async () => await handler.Execute(requestInfo, TestHelper.NullNext)
-                        )
+        await contentType.Execute(requestInfo, async () =>
+            await parseBody.Execute(requestInfo, async () =>
+                await duplicateProperties.Execute(requestInfo, async () =>
+                    await handler.Execute(requestInfo, TestHelper.NullNext)
                 )
+            )
         );
     }
 

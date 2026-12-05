@@ -54,8 +54,8 @@ public static class CompactDescriptorCatalogAssertions
         {
             start.ArgumentList.Add(argument);
         }
-        using var process =
-            Process.Start(start) ?? throw new InvalidOperationException("Unable to start pwsh.");
+        using var process = Process.Start(start)
+            ?? throw new InvalidOperationException("Unable to start pwsh.");
         var output = process.StandardOutput.ReadToEndAsync();
         var error = process.StandardError.ReadToEndAsync();
         using CancellationTokenSource timeout = new(TimeSpan.FromMinutes(1));

@@ -167,14 +167,12 @@ internal sealed class TrackedChangeQueryRequestHandler(
 
     private static ITrackedChangeQueryRequest? CreateQueryRequestOrNull(RequestInfo requestInfo)
     {
-        ChangeQueryEndpointOperation operation =
-            requestInfo.ChangeQueryOperation
+        ChangeQueryEndpointOperation operation = requestInfo.ChangeQueryOperation
             ?? throw new InvalidOperationException(
                 "Tracked Change Query operation was not parsed before handler execution."
             );
 
-        MappingSet mappingSet =
-            requestInfo.MappingSet
+        MappingSet mappingSet = requestInfo.MappingSet
             ?? throw new InvalidOperationException(
                 "Tracked Change Queries require a resolved relational mapping set."
             );

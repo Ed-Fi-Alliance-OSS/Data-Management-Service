@@ -301,18 +301,17 @@ public sealed class TestTemplatePackageBuilder
         target.Write(bytes);
     }
 
-    private static string Nuspec(string id, string version) =>
-        $"""
-            <?xml version="1.0" encoding="utf-8"?>
-            <package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd">
-              <metadata>
-                <id>{id}</id>
-                <version>{version}</version>
-                <authors>Ed-Fi Alliance</authors>
-                <description>Test template package.</description>
-              </metadata>
-            </package>
-            """;
+    private static string Nuspec(string id, string version) => $"""
+        <?xml version="1.0" encoding="utf-8"?>
+        <package xmlns="http://schemas.microsoft.com/packaging/2013/05/nuspec.xsd">
+          <metadata>
+            <id>{id}</id>
+            <version>{version}</version>
+            <authors>Ed-Fi Alliance</authors>
+            <description>Test template package.</description>
+          </metadata>
+        </package>
+        """;
 
     private const string Rels = """
         <?xml version="1.0" encoding="utf-8"?>

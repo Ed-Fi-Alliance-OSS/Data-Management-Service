@@ -20,8 +20,8 @@ internal sealed class RelationalWriteExecutionStateResolver(
     ILogger<RelationalWriteExecutionStateResolver> logger
 )
 {
-    private readonly ILogger<RelationalWriteExecutionStateResolver> _logger =
-        logger ?? throw new ArgumentNullException(nameof(logger));
+    private readonly ILogger<RelationalWriteExecutionStateResolver> _logger = logger
+        ?? throw new ArgumentNullException(nameof(logger));
 
     /// <summary>
     /// True when the request carries an HTTP conditional write precondition (If-Match) whose current

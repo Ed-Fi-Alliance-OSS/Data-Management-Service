@@ -962,8 +962,8 @@ public sealed class DocumentCacheProjectionScheduler(
 {
     private readonly object _rotationSync = new();
     private readonly SemaphoreSlim _workerGate = new(options.Value.Projector.MaxConcurrentTargets);
-    private readonly IDocumentCacheProjectionTelemetry _telemetry =
-        telemetry ?? NoOpDocumentCacheProjectionTelemetry.Instance;
+    private readonly IDocumentCacheProjectionTelemetry _telemetry = telemetry
+        ?? NoOpDocumentCacheProjectionTelemetry.Instance;
     private ImmutableArray<DocumentCacheProjectionTargetContextKey> _rotation = [];
 
     public async Task<

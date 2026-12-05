@@ -116,10 +116,8 @@ public class Given_MssqlDocumentCacheMaterializationDataStore
         var connection = new RecordingDbConnection(new RecordingDbCommand(CreateReader()));
         var poolClearing = new GatedSqlServerPoolClearing();
         var sut = new MssqlDocumentCacheMaterializationDataStore(
-            new MssqlConnectionAcquisition(
-                poolClearing,
-                NullLogger<MssqlConnectionAcquisition>.Instance,
-                _ => connection
+            new MssqlConnectionAcquisition(poolClearing, NullLogger<MssqlConnectionAcquisition>.Instance, _ =>
+                connection
             ),
             NullLogger<MssqlDocumentCacheMaterializationDataStore>.Instance
         );

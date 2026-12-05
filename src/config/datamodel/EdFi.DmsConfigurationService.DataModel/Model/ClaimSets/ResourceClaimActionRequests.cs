@@ -58,7 +58,9 @@ public sealed class OverrideAuthStategyOnClaimSetRequest
                 )
                 .WithMessage("Authorization strategy names must not be duplicated.");
             RuleFor(request => request.AuthStrategyIds)
-                .Must(strategyIds => strategyIds is null || strategyIds.Distinct().Count() == strategyIds.Count)
+                .Must(strategyIds =>
+                    strategyIds is null || strategyIds.Distinct().Count() == strategyIds.Count
+                )
                 .WithMessage("Authorization strategy IDs must not be duplicated.");
         }
     }
@@ -79,9 +81,7 @@ public abstract class ResourceClaimActionsOnClaimSetRequestValidator<T> : Abstra
         RuleFor(request => request.ResourceClaimActions)
             .Must(actions =>
                 actions is not null
-                && actions.TrueForAll(action =>
-                    action is not null && !string.IsNullOrWhiteSpace(action.Name)
-                )
+                && actions.TrueForAll(action => action is not null && !string.IsNullOrWhiteSpace(action.Name))
             )
             .WithMessage("Every resource claim action must have a name.");
         RuleFor(request => request.ResourceClaimActions)
@@ -91,7 +91,8 @@ public abstract class ResourceClaimActionsOnClaimSetRequestValidator<T> : Abstra
                     .Where(action => action is not null && !string.IsNullOrWhiteSpace(action.Name))
                     .Select(action => action.Name!)
                     .Distinct(StringComparer.OrdinalIgnoreCase)
-                    .Count() == actions.Count(action => action is not null && !string.IsNullOrWhiteSpace(action.Name))
+                    .Count()
+                    == actions.Count(action => action is not null && !string.IsNullOrWhiteSpace(action.Name))
             )
             .WithMessage("Resource claim action names must not be duplicated.");
     }

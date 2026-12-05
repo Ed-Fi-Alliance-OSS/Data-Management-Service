@@ -424,8 +424,7 @@ public static class DocumentCacheStatusClassifier
 
         if (targetObservation.ResolutionState != DocumentCacheTargetResolutionState.Resolved)
         {
-            string? message =
-                LatestDiagnosticMessage(targetObservation)
+            string? message = LatestDiagnosticMessage(targetObservation)
                 ?? targetObservation.RetryState?.LastFailureMessage
                 ?? "DocumentCache target is not currently resolved.";
 

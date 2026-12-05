@@ -126,10 +126,7 @@ public sealed class UniqueIdValidator : ICustomResourceValidator
     // The submitted value is deliberately not quoted back: a failure message reaches the 400
     // body, and keeping submitted data out of it is what lets a deployment log these messages if
     // it chooses to.
-    private static IReadOnlyList<CustomValidationFailure> NotFound(
-        string resourceName,
-        string member
-    ) =>
+    private static IReadOnlyList<CustomValidationFailure> NotFound(string resourceName, string member) =>
         [
             new CustomValidationFailure.OnPath(
                 $"$.{member}",

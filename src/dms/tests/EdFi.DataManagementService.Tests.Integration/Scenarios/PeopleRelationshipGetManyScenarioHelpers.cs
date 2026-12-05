@@ -43,23 +43,20 @@ internal static class PeopleRelationshipGetManyScenarioHelpers
             StringComparer.OrdinalIgnoreCase
         );
 
-        return new ConfigurableClaimSetProvider(
-            fixture,
-            (resource, action) =>
-            {
-                if (
-                    string.Equals(action, "Read", StringComparison.Ordinal)
-                    && relationshipReadResourceKeys.Contains(
-                        CreateRelationshipReadResourceKey(resource.ProjectName, resource.ResourceName)
-                    )
+        return new ConfigurableClaimSetProvider(fixture, (resource, action) =>
+        {
+            if (
+                string.Equals(action, "Read", StringComparison.Ordinal)
+                && relationshipReadResourceKeys.Contains(
+                    CreateRelationshipReadResourceKey(resource.ProjectName, resource.ResourceName)
                 )
-                {
-                    return readRelationshipStrategies;
-                }
-
-                return _noFurtherAuthorizationRequiredStrategy;
+            )
+            {
+                return readRelationshipStrategies;
             }
-        );
+
+            return _noFurtherAuthorizationRequiredStrategy;
+        });
     }
 
     public static async Task CreateDescriptorAsync(

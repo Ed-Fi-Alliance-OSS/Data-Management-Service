@@ -427,10 +427,9 @@ public class ClaimsFragmentComposerTests
     private const string AcademicWeekClaim = "http://ed-fi.org/identity/claims/ed-fi/academicWeek";
 
     private static ClaimsDocument BaseDocument(
-        string claimSetsJson =
+        string claimSetsJson = """
+            [{ "claimSetName": "Base", "isSystemReserved": true }]
             """
-                [{ "claimSetName": "Base", "isSystemReserved": true }]
-                """
     ) =>
         new(
             JsonNode.Parse(claimSetsJson)!,
@@ -537,8 +536,7 @@ public class ClaimsFragmentComposerTests
         Assembly assembly = typeof(BundledClaimsProvider).Assembly;
         string resourceName = $"{assembly.GetName().Name}.Claims.Standards.{standardFolder}.Claims.json";
 
-        using Stream stream =
-            assembly.GetManifestResourceStream(resourceName)
+        using Stream stream = assembly.GetManifestResourceStream(resourceName)
             ?? throw new InvalidOperationException($"Could not load embedded resource '{resourceName}'.");
         using StreamReader reader = new(stream);
 

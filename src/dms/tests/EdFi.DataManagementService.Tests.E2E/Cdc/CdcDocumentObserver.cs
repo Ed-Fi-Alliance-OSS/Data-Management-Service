@@ -102,8 +102,7 @@ internal sealed class CdcDocumentObserver(CdcProvider provider, Func<DbConnectio
             provider == CdcProvider.Postgresql
                 ? "SELECT last_value FROM dms.\"ChangeVersionSequence\";"
                 : "SELECT CAST(current_value AS bigint) FROM sys.sequences WHERE object_id = OBJECT_ID(N'dms.ChangeVersionSequence');";
-        object value =
-            await command.ExecuteScalarAsync(deadline.Token)
+        object value = await command.ExecuteScalarAsync(deadline.Token)
             ?? throw new InvalidOperationException("CDC_API_VERSION_SEQUENCE_MISSING");
         return Convert.ToInt64(value, CultureInfo.InvariantCulture);
     }
@@ -119,8 +118,7 @@ internal sealed class CdcDocumentObserver(CdcProvider provider, Func<DbConnectio
         command.CommandTimeout = 30;
         command.CommandText =
             provider == CdcProvider.Postgresql ? "SELECT now();" : "SELECT SYSUTCDATETIME();";
-        object value =
-            await command.ExecuteScalarAsync(deadline.Token)
+        object value = await command.ExecuteScalarAsync(deadline.Token)
             ?? throw new InvalidOperationException("CDC_API_DATABASE_CLOCK_MISSING");
         return ReadTimestamp(value);
     }

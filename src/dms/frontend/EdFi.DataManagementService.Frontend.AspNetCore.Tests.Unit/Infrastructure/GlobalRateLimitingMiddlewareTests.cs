@@ -218,15 +218,12 @@ public class GlobalRateLimitingMiddlewareTests
         public async Task It_returns_without_admitting_or_writing_a_response()
         {
             using CancellationTokenSource requestAborted = new();
-            ScriptedLimiter limiter = new(
-                ThrowsDisposed(),
-                cancellationToken =>
-                {
-                    // The client goes away while the retry waits for a permit.
-                    requestAborted.Cancel();
-                    return ValueTask.FromCanceled<RateLimitLease>(cancellationToken);
-                }
-            );
+            ScriptedLimiter limiter = new(ThrowsDisposed(), cancellationToken =>
+            {
+                // The client goes away while the retry waits for a permit.
+                requestAborted.Cancel();
+                return ValueTask.FromCanceled<RateLimitLease>(cancellationToken);
+            });
 
             Run run = await InvokeAsync(limiter, requestAborted: requestAborted.Token);
 

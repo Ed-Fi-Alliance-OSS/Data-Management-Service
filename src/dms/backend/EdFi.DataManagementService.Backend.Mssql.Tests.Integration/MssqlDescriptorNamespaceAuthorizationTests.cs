@@ -615,7 +615,9 @@ public class Given_A_Mssql_Descriptor_Namespace_Authorization_With_The_Authorita
                 """,
                 new SqlParameter("@uri", descriptorUri)
             )
-        ).Should().Be(0, "no dms.Descriptor row may remain for the descriptor uri");
+        )
+            .Should()
+            .Be(0, "no dms.Descriptor row may remain for the descriptor uri");
 
         if (previousDocumentId is not { } documentId)
         {
@@ -629,7 +631,9 @@ public class Given_A_Mssql_Descriptor_Namespace_Authorization_With_The_Authorita
                 """,
                 new SqlParameter("@documentId", documentId)
             )
-        ).Should().Be(0, "no dms.Descriptor row may remain for the deleted document id");
+        )
+            .Should()
+            .Be(0, "no dms.Descriptor row may remain for the deleted document id");
     }
 
     private async Task<IReadOnlyDictionary<string, object?>> ReadFullRowAsync(

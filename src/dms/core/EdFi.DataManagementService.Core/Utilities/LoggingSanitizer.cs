@@ -166,21 +166,17 @@ public static class LoggingSanitizer
         }
 
 #pragma warning disable S3267 // Loop intentionally avoids LINQ for performance - no intermediate allocations
-        return string.Create(
-            printableCount,
-            input,
-            static (span, source) =>
+        return string.Create(printableCount, input, static (span, source) =>
+        {
+            int index = 0;
+            foreach (char c in source)
             {
-                int index = 0;
-                foreach (char c in source)
+                if (!char.IsControl(c) || c == '\n' || c == '\r')
                 {
-                    if (!char.IsControl(c) || c == '\n' || c == '\r')
-                    {
-                        span[index++] = c;
-                    }
+                    span[index++] = c;
                 }
             }
-        );
+        });
 #pragma warning restore S3267
     }
 }

@@ -22,8 +22,8 @@ public sealed class PostgresqlTokenInfoEducationOrganizationLookup(IRelationalCo
         (int)NpgsqlDbType.Array | (int)NpgsqlDbType.Bigint
     );
 
-    private readonly IRelationalCommandExecutor _commandExecutor =
-        commandExecutor ?? throw new ArgumentNullException(nameof(commandExecutor));
+    private readonly IRelationalCommandExecutor _commandExecutor = commandExecutor
+        ?? throw new ArgumentNullException(nameof(commandExecutor));
 
     public async Task<IEnumerable<TokenInfoEducationOrganization>> GetEducationOrganizations(
         IReadOnlyCollection<EducationOrganizationId> educationOrganizationIds,

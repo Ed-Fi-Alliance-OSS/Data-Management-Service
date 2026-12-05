@@ -46,8 +46,7 @@ internal static class BadRequestProblemDetails
             .MediaType.Should()
             .Be(StandardJsonContentType, "a bad request is answered in the current DMS response media type");
 
-        JsonNode body =
-            JsonNode.Parse(content)
+        JsonNode body = JsonNode.Parse(content)
             ?? throw new InvalidOperationException($"A bad request returned no JSON body: '{content}'.");
 
         body["detail"]!.GetValue<string>().Should().Be(ProblemDetail);

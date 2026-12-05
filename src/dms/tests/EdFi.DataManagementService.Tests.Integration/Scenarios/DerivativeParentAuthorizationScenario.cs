@@ -122,8 +122,7 @@ internal static class DerivativeParentAuthorizationScenario
         IReadOnlyDictionary<RouteQualifierName, RouteQualifierValue> expectedRouteContext
     )
     {
-        DataStore parent =
-            provider.GetById(dataStoreId)
+        DataStore parent = provider.GetById(dataStoreId)
             ?? throw new InvalidOperationException("The parent data store is not published.");
 
         parent.RouteContext.Should().BeEquivalentTo(expectedRouteContext);

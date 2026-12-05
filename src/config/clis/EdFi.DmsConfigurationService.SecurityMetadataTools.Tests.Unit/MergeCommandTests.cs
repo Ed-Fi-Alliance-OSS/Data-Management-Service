@@ -68,11 +68,8 @@ public abstract class MergeCommandTests
         using var error = new StringWriter();
         using var output = new StringWriter();
         string[] args = ["merge", "--fragments", Fragments, "--output", Destination, .. extra];
-        ExitCode = await CommandHost.InvokeAsync(
-            force ? [.. args, "--force"] : args,
-            output,
-            error,
-            () => throw new AssertionException("Merge must not create an HTTP client.")
+        ExitCode = await CommandHost.InvokeAsync(force ? [.. args, "--force"] : args, output, error, () =>
+            throw new AssertionException("Merge must not create an HTTP client.")
         );
         Error = error.ToString();
         Output = output.ToString();
@@ -536,13 +533,11 @@ public class Given_MergeCommand_failed_filesystem_boundary(ClaimsCompositionDiag
     public async Task Setup()
     {
         await File.WriteAllTextAsync(Destination, Sentinel);
-        await RunFixture(
-            Path.Combine(Fixtures, "base.json"),
-            compose: (document, path) =>
-                new(
-                    new(document, []),
-                    [new(code, path + "\n\u2028", "claim\r", "set\u001b", "$.resourceClaims[0]")]
-                )
+        await RunFixture(Path.Combine(Fixtures, "base.json"), compose: (document, path) =>
+            new(
+                new(document, []),
+                [new(code, path + "\n\u2028", "claim\r", "set\u001b", "$.resourceClaims[0]")]
+            )
         );
     }
 

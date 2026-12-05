@@ -151,8 +151,7 @@ public partial class Given_data_store_namespace_reservations
             .BeOfType<JobClaimResult.Claimed>()
             .Subject.Job;
         claim.JobId.Should().Be(accepted.JobId);
-        DmsTrustedArtifactPin pin =
-            physical?.PinnedArtifact
+        DmsTrustedArtifactPin pin = physical?.PinnedArtifact
             ?? new()
             {
                 ContractVersion = 1,
@@ -366,26 +365,23 @@ public partial class Given_data_store_namespace_reservations
         string before = await DeleteAcceptanceSnapshot();
         using CancellationTokenSource cancellation = new();
         bool observedBothWrites = false;
-        var fence = new PublicationFenceDecorator(
-            seed.Execution.Fence,
-            async (transaction, token) =>
+        var fence = new PublicationFenceDecorator(seed.Execution.Fence, async (transaction, token) =>
+        {
+            int count = await transaction.Connection!.ExecuteScalarAsync<int>(
+                new CommandDefinition(
+                    """SELECT COUNT(*) FROM dmscs."DataStoreManage" m JOIN dmscs."DataStore" d ON m."DataStoreId" = d."Id" WHERE m."Status" = 'Created';""",
+                    transaction: transaction,
+                    cancellationToken: token
+                )
+            );
+            observedBothWrites = count == 1;
+            if (cancel)
             {
-                int count = await transaction.Connection!.ExecuteScalarAsync<int>(
-                    new CommandDefinition(
-                        """SELECT COUNT(*) FROM dmscs."DataStoreManage" m JOIN dmscs."DataStore" d ON m."DataStoreId" = d."Id" WHERE m."Status" = 'Created';""",
-                        transaction: transaction,
-                        cancellationToken: token
-                    )
-                );
-                observedBothWrites = count == 1;
-                if (cancel)
-                {
-                    await cancellation.CancelAsync();
-                    cancellation.Token.ThrowIfCancellationRequested();
-                }
-                throw new InvalidOperationException("after-publication-test");
+                await cancellation.CancelAsync();
+                cancellation.Token.ThrowIfCancellationRequested();
             }
-        );
+            throw new InvalidOperationException("after-publication-test");
+        });
         var action = () =>
             PublicationRepository()
                 .PublishCreateAsync(seed.Command, seed.Execution with { Fence = fence }, cancellation.Token);
@@ -688,14 +684,11 @@ public partial class Given_data_store_namespace_reservations
         var seed = await SeedPublication(tenant);
         TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
         TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        var fence = new PublicationFenceDecorator(
-            seed.Execution.Fence,
-            async (_, token) =>
-            {
-                entered.TrySetResult();
-                await release.Task.WaitAsync(TimeSpan.FromSeconds(15), token);
-            }
-        );
+        var fence = new PublicationFenceDecorator(seed.Execution.Fence, async (_, token) =>
+        {
+            entered.TrySetResult();
+            await release.Task.WaitAsync(TimeSpan.FromSeconds(15), token);
+        });
         var publication = PublicationRepository(tenant)
             .PublishCreateAsync(seed.Command, seed.Execution with { Fence = fence }, default);
         Task<object>? ordinary = null;

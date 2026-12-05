@@ -188,8 +188,8 @@ internal class ApiService : IApiService
         IdentityTenantSnapshot identityTenantSnapshot
     )
     {
-        _circuitBreakerSettings =
-            circuitBreakerSettings ?? throw new ArgumentNullException(nameof(circuitBreakerSettings));
+        _circuitBreakerSettings = circuitBreakerSettings
+            ?? throw new ArgumentNullException(nameof(circuitBreakerSettings));
         _apiSchemaProvider = apiSchemaProvider;
         _effectiveApiSchemaProvider = effectiveApiSchemaProvider;
         _claimSetProvider = claimSetProvider;

@@ -517,7 +517,9 @@ public class EducationOrganizationSnapshotWriteTests
                     """,
                     new { Id = id }
                 )
-            ).Should().Be(("short", 1_049_999L));
+            )
+                .Should()
+                .Be(("short", 1_049_999L));
             (
                 await Connection!.QuerySingleAsync<(string?, long?)>(
                     """
@@ -526,7 +528,9 @@ public class EducationOrganizationSnapshotWriteTests
                     """,
                     new { Id = id }
                 )
-            ).Should().Be(((string?)null, 1_050_000L));
+            )
+                .Should()
+                .Be(((string?)null, 1_050_000L));
         }
 
         internal static EducationOrganizationProjectionItem[] LargeSet(int count) =>
@@ -1304,9 +1308,7 @@ public class EducationOrganizationSnapshotWriteTests
                 .Should()
                 .Be(new SnapshotTargetResult.Success(3));
             // The reclaim removed generation 1.
-            (await GenerationsAsync(id))
-                .Should()
-                .Equal(2, 3);
+            (await GenerationsAsync(id)).Should().Equal(2, 3);
             List<string> rowsBeforePrune = (await StateAsync(id)).Rows;
 
             (await Repository().PruneAsync(id, CancellationToken.None))
@@ -1655,9 +1657,8 @@ public class EducationOrganizationSnapshotWriteTests
             await SetLeaseExpiryAsync(id, -1);
             TargetState before = await TargetAsync(id);
 
-            SnapshotAcquireResult result = await WhileTargetIsHeldAsync(
-                id,
-                () => Repository().AcquireAsync(id, NewOwner(), CancellationToken.None)
+            SnapshotAcquireResult result = await WhileTargetIsHeldAsync(id, () =>
+                Repository().AcquireAsync(id, NewOwner(), CancellationToken.None)
             );
 
             AssertLockTimeout(
@@ -1673,9 +1674,8 @@ public class EducationOrganizationSnapshotWriteTests
             int id = await InsertDataStoreAsync("stage-lock-timeout");
             EducationOrganizationSnapshotLease lease = await AcquiredAsync(Repository(), id);
 
-            SnapshotTargetResult result = await WhileTargetIsHeldAsync(
-                id,
-                () => Repository().StageAsync(lease, [Item(1)], ContractVersion, CancellationToken.None)
+            SnapshotTargetResult result = await WhileTargetIsHeldAsync(id, () =>
+                Repository().StageAsync(lease, [Item(1)], ContractVersion, CancellationToken.None)
             );
 
             AssertLockTimeout(

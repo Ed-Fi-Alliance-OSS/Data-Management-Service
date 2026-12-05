@@ -171,8 +171,7 @@ internal static class ManagedJobRetryOutcome
     )
     {
         // Retain only bounded infrastructure/provisioner taxonomy values, never provider messages.
-        var failure =
-            managedFailure
+        var failure = managedFailure
             ?? (
                 terminalError is null
                     ? ManagedDataStoreFailure.RetryableJobFailure()
@@ -307,14 +306,12 @@ internal static class ManagedJobRetryOutcome
             throw new InvalidOperationException("The managed job has multiple matching aggregates.");
         }
         if (
-            Array.Exists(
-                aggregates,
-                aggregate =>
-                    managedJobs[aggregate.JobId].AttemptCount <= 0
-                    || (
-                        IsOwnPhase(managedJobs[aggregate.JobId].JobType, aggregate.Status)
-                        && managedJobs[aggregate.JobId].AttemptCount < aggregate.LastAttempt
-                    )
+            Array.Exists(aggregates, aggregate =>
+                managedJobs[aggregate.JobId].AttemptCount <= 0
+                || (
+                    IsOwnPhase(managedJobs[aggregate.JobId].JobType, aggregate.Status)
+                    && managedJobs[aggregate.JobId].AttemptCount < aggregate.LastAttempt
+                )
             )
         )
         {

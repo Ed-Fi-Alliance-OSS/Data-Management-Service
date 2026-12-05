@@ -1405,8 +1405,7 @@ internal sealed class DocumentCacheAdminCliPostgresqlDocumentCacheLockTransactio
                 new NpgsqlParameter("documentId", NpgsqlDbType.Bigint) { Value = documentId }
             );
 
-            object result =
-                await command.ExecuteScalarAsync()
+            object result = await command.ExecuteScalarAsync()
                 ?? throw new InvalidOperationException("Expected a DocumentCache row to lock.");
             if (result is DBNull)
             {
@@ -2567,18 +2566,15 @@ internal sealed class DocumentCacheAdminCliFixture
         AddIfMissing(resourceSchema, "authorizationPathways", () => new JsonArray());
         AddIfMissing(resourceSchema, "decimalPropertyValidationInfos", () => new JsonArray());
         AddIfMissing(resourceSchema, "queryFieldMapping", () => new JsonObject());
-        AddIfMissing(
-            resourceSchema,
-            "securableElements",
-            () =>
-                new JsonObject
-                {
-                    ["Namespace"] = new JsonArray(),
-                    ["EducationOrganization"] = new JsonArray(),
-                    ["Student"] = new JsonArray(),
-                    ["Contact"] = new JsonArray(),
-                    ["Staff"] = new JsonArray(),
-                }
+        AddIfMissing(resourceSchema, "securableElements", () =>
+            new JsonObject
+            {
+                ["Namespace"] = new JsonArray(),
+                ["EducationOrganization"] = new JsonArray(),
+                ["Student"] = new JsonArray(),
+                ["Contact"] = new JsonArray(),
+                ["Staff"] = new JsonArray(),
+            }
         );
     }
 

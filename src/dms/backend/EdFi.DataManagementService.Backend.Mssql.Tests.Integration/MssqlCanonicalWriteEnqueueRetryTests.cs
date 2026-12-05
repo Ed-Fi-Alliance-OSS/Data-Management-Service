@@ -297,11 +297,11 @@ public class Given_Mssql_Canonical_Write_Enqueue_Retry
         string setLockTimeoutCommandText
     ) : IRelationalWriteSessionFactory
     {
-        private readonly IRelationalWriteSessionFactory _inner =
-            inner ?? throw new ArgumentNullException(nameof(inner));
+        private readonly IRelationalWriteSessionFactory _inner = inner
+            ?? throw new ArgumentNullException(nameof(inner));
 
-        private readonly string _setLockTimeoutCommandText =
-            setLockTimeoutCommandText ?? throw new ArgumentNullException(nameof(setLockTimeoutCommandText));
+        private readonly string _setLockTimeoutCommandText = setLockTimeoutCommandText
+            ?? throw new ArgumentNullException(nameof(setLockTimeoutCommandText));
 
         public async Task<IRelationalWriteSession> CreateAsync(CancellationToken cancellationToken = default)
         {

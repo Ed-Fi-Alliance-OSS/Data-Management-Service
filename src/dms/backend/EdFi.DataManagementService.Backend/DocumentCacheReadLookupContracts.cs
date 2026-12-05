@@ -180,10 +180,9 @@ internal sealed record DocumentCacheReadBatchLookupResult
             return EmptyFresh();
         }
 
-        DocumentCacheReadDocumentLookupResult? firstFallback =
-            documents.FirstOrDefault(static document =>
-                document.Outcome == DocumentCacheReadLookupOutcome.DeterministicInvariantFailure
-            ) ?? documents.FirstOrDefault(static document => !document.IsFreshHit);
+        DocumentCacheReadDocumentLookupResult? firstFallback = documents.FirstOrDefault(static document =>
+            document.Outcome == DocumentCacheReadLookupOutcome.DeterministicInvariantFailure
+        ) ?? documents.FirstOrDefault(static document => !document.IsFreshHit);
 
         string? invariantDiagnosticMessage = null;
         if (
@@ -256,8 +255,8 @@ internal abstract class DocumentCacheReadLookupAdapterBase : IDocumentCacheReadL
         IDocumentCacheReadResponseShaper responseShaper
     )
     {
-        _servedEtagComposer =
-            servedEtagComposer ?? throw new ArgumentNullException(nameof(servedEtagComposer));
+        _servedEtagComposer = servedEtagComposer
+            ?? throw new ArgumentNullException(nameof(servedEtagComposer));
         _responseShaper = responseShaper ?? throw new ArgumentNullException(nameof(responseShaper));
     }
 

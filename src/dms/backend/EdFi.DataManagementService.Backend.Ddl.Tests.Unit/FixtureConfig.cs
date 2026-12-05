@@ -69,8 +69,7 @@ public static class FixtureConfigReader
             json = obj.ToJsonString();
         }
 
-        var config =
-            JsonSerializer.Deserialize<FixtureConfig>(json, _jsonOptions)
+        var config = JsonSerializer.Deserialize<FixtureConfig>(json, _jsonOptions)
             ?? throw new InvalidOperationException($"Failed to deserialize fixture.json: {fixturePath}");
 
         Validate(config, fixtureDirectory, repositoryRoot);
@@ -78,10 +77,7 @@ public static class FixtureConfigReader
         // Normalize dialect names to lowercase so consumers don't have to worry about case.
         // FixtureRunner writes files using DialectLabel() which always returns lowercase,
         // so assertions must also use lowercase dialect names.
-        config = config with
-        {
-            Dialects = config.Dialects.Select(d => d.ToLowerInvariant()).ToArray(),
-        };
+        config = config with { Dialects = config.Dialects.Select(d => d.ToLowerInvariant()).ToArray() };
 
         return config;
     }

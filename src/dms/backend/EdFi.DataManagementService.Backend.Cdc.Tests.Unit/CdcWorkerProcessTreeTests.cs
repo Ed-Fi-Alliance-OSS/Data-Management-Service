@@ -65,10 +65,8 @@ public sealed class Given_CdcWorkerProcessTree
             ? new UnauthorizedAccessException("stat access denied")
             : new IOException("stat I/O failure", 5); // Linux EIO, not ESRCH.
         Func<Task> act = () =>
-            CdcWorkerProcessTree.WaitForDescendantExitAsync(
-                process,
-                CancellationToken.None,
-                (_, _) => Task.FromException<string>(readFailure)
+            CdcWorkerProcessTree.WaitForDescendantExitAsync(process, CancellationToken.None, (_, _) =>
+                Task.FromException<string>(readFailure)
             );
 
         var thrown = await act.Should().ThrowAsync<Exception>();

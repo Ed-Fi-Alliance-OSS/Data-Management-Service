@@ -359,10 +359,9 @@ public static class MaterializedDocumentFixtureCatalog
             );
         }
 
-        var sourceDocument =
-            sourceSetup.Documents.SingleOrDefault(document =>
-                document.DocumentId == expectedCacheRow.DocumentId
-            )
+        var sourceDocument = sourceSetup.Documents.SingleOrDefault(document =>
+            document.DocumentId == expectedCacheRow.DocumentId
+        )
             ?? throw new InvalidOperationException(
                 $"Expected cache row '{path}' has no source document with DocumentId {expectedCacheRow.DocumentId}."
             );
@@ -527,8 +526,7 @@ public static class MaterializedDocumentFixtureCatalog
         where T : notnull
     {
         var content = File.ReadAllText(path);
-        var root =
-            JsonNode.Parse(content)
+        var root = JsonNode.Parse(content)
             ?? throw new InvalidOperationException($"Fixture JSON file '{path}' parsed to null.");
 
         if (root is not JsonObject && root is not JsonArray)

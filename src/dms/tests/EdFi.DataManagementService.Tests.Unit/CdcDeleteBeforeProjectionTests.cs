@@ -157,9 +157,7 @@ public partial class Given_CdcProjectionGate
         try
         {
             // An early Release fails this checkpoint even if its processor continuation has not run.
-            (await _gate.WaitUntilPausedAsync())
-                .Should()
-                .Be(_observation);
+            (await _gate.WaitUntilPausedAsync()).Should().Be(_observation);
             _writer.Calls.Should().BeEmpty();
             resume.IsCompleted.Should().BeFalse();
             // The source fence and complete Kafka scan may legitimately outlive the old five-minute hold.

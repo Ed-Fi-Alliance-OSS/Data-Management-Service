@@ -288,9 +288,8 @@ internal sealed record AbstractIdentityDocumentResourceInvariantBuild(
     internal static AbstractIdentityDocumentResourceInvariantBuild Get(string fixtureName, SqlDialect dialect)
     {
         return _builds
-            .GetOrAdd(
-                (fixtureName, dialect),
-                key => new Lazy<AbstractIdentityDocumentResourceInvariantBuild>(() =>
+            .GetOrAdd((fixtureName, dialect), key => new Lazy<AbstractIdentityDocumentResourceInvariantBuild>(
+                () =>
                 {
                     var fixtureDirectory = Path.GetFullPath(
                         Path.Combine(
@@ -325,8 +324,8 @@ internal sealed record AbstractIdentityDocumentResourceInvariantBuild(
                         sql,
                         manifest
                     );
-                })
-            )
+                }
+            ))
             .Value;
     }
 }

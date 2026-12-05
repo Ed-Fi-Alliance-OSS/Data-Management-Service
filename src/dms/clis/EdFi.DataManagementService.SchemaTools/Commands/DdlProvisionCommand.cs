@@ -242,136 +242,127 @@ public static class DdlProvisionCommand
             return LoadResultErrorHandler.Handle(logger, loadResult);
         }
 
-        return CommandErrorHandler.Execute(
-            logger,
-            "DDL provisioning",
-            () =>
+        return CommandErrorHandler.Execute(logger, "DDL provisioning", () =>
+        {
+            var result = DdlCommandHelpers.BuildDdl(
+                logger,
+                schemaSetBuilder,
+                success.NormalizedNodes,
+                dialect
+            );
+            var effectiveSchemaInfo = result.EffectiveSchemaSet.EffectiveSchema;
+
+            // Create the appropriate provisioner
+            var provisioner = provisionerFactory(dialect, logger);
+
+            if (managed)
             {
-                var result = DdlCommandHelpers.BuildDdl(
-                    logger,
-                    schemaSetBuilder,
-                    success.NormalizedNodes,
-                    dialect
-                );
-                var effectiveSchemaInfo = result.EffectiveSchemaSet.EffectiveSchema;
-
-                // Create the appropriate provisioner
-                var provisioner = provisionerFactory(dialect, logger);
-
-                if (managed)
+                try
                 {
-                    try
-                    {
-                        IDocumentCachePhysicalSourceFingerprintReader reader =
-                            dialect == SqlDialect.Pgsql
-                                ? new PostgresqlDocumentCachePhysicalSourceFingerprintReader(
-                                    NullLogger<PostgresqlDocumentCachePhysicalSourceFingerprintReader>.Instance
-                                )
-                                : new MssqlDocumentCachePhysicalSourceFingerprintReader(
-                                    NullLogger<MssqlDocumentCachePhysicalSourceFingerprintReader>.Instance
-                                );
-                        var controller = new CdcManagedDatabaseProvisioning(
-                            new LocalCdcWorkflowJournalStore(managedStatePath)
-                        );
-                        var adapter = new ManagedDatabaseProvisioner(
-                            provisioner,
-                            reader,
-                            connectionString,
-                            effectiveSchemaInfo,
-                            result.CombinedSql,
-                            commandTimeoutSeconds,
-                            projectionPrerequisites
-                        );
-                        var receipt = controller
-                            .ProvisionAsync(
-                                managedTarget,
-                                adapter,
-                                cancellationToken,
-                                purpose: workflowPurpose
+                    IDocumentCachePhysicalSourceFingerprintReader reader =
+                        dialect == SqlDialect.Pgsql
+                            ? new PostgresqlDocumentCachePhysicalSourceFingerprintReader(
+                                NullLogger<PostgresqlDocumentCachePhysicalSourceFingerprintReader>.Instance
                             )
-                            .GetAwaiter()
-                            .GetResult();
-                        Console.WriteLine(
-                            JsonSerializer.Serialize(
-                                receipt,
-                                new JsonSerializerOptions(JsonSerializerDefaults.Web)
-                                {
-                                    Converters = { new JsonStringEnumConverter() },
-                                }
-                            )
-                        );
-                        return 0;
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        Console.Error.WriteLine("Managed provisioning cancelled.");
-                        return 130;
-                    }
-                    catch (CdcManagedProvisioningRecoveryException exception)
-                    {
-                        Console.Error.WriteLine(exception.Message);
-                        return 1;
-                    }
-                    catch (InvalidOperationException exception)
-                        when (exception
-                                is PostgresqlPlatformCompatibilityException
-                                    or MssqlPhysicalSchemaCompatibilityException
+                            : new MssqlDocumentCachePhysicalSourceFingerprintReader(
+                                NullLogger<MssqlDocumentCachePhysicalSourceFingerprintReader>.Instance
+                            );
+                    var controller = new CdcManagedDatabaseProvisioning(
+                        new LocalCdcWorkflowJournalStore(managedStatePath)
+                    );
+                    var adapter = new ManagedDatabaseProvisioner(
+                        provisioner,
+                        reader,
+                        connectionString,
+                        effectiveSchemaInfo,
+                        result.CombinedSql,
+                        commandTimeoutSeconds,
+                        projectionPrerequisites
+                    );
+                    var receipt = controller
+                        .ProvisionAsync(managedTarget, adapter, cancellationToken, purpose: workflowPurpose)
+                        .GetAwaiter()
+                        .GetResult();
+                    Console.WriteLine(
+                        JsonSerializer.Serialize(
+                            receipt,
+                            new JsonSerializerOptions(JsonSerializerDefaults.Web)
+                            {
+                                Converters = { new JsonStringEnumConverter() },
+                            }
                         )
-                    {
-                        // These compatibility diagnostics do not include a target name or credentials.
-                        Console.Error.WriteLine(exception.Message);
-                        return 1;
-                    }
-                    catch (Exception exception)
-                    {
-                        Console.Error.WriteLine(
-                            $"Managed provisioning failed. Inspect trusted workflow evidence; interrupted creation requires cleanup/reprovisioning. ({exception.GetType().Name})"
-                        );
-                        return 1;
-                    }
+                    );
+                    return 0;
                 }
-
-                var databaseName = provisioner.GetDatabaseName(connectionString);
-
-                // Optional: create database if requested
-                var databaseWasCreated = false;
-                if (createDatabase)
+                catch (OperationCanceledException)
                 {
-                    // Check the server first: an incompatible server must not be left with an empty database.
-                    provisioner.CheckPlatformPreconditions(connectionString);
-                    databaseWasCreated = provisioner.CreateDatabaseIfNotExists(connectionString);
+                    Console.Error.WriteLine("Managed provisioning cancelled.");
+                    return 130;
                 }
-
-                // Check/configure MVCC (SQL Server only; no-op for PostgreSQL).
-                // Runs before DDL so a post-DDL MVCC failure cannot turn a successful
-                // provision into exit code 1. Safe because ALTER DATABASE runs on
-                // master independently of the target DB connection.
-                provisioner.CheckOrConfigureMvcc(connectionString, databaseWasCreated);
-
-                // Fail-fast preflight: run bounded create-only provisioning guards,
-                // including schema hash, seed data, singleton state, legacy artifact,
-                // and provider-prerequisite validation before executing any DDL.
-                //
-                // Defense-in-depth: the in-SQL validation in SeedDmlEmitter also checks
-                // the hash inside the DDL transaction as an ultimate safety net.
-                provisioner.PreflightSeedValidation(connectionString, effectiveSchemaInfo);
-
-                // Execute DDL in a transaction
-                provisioner.ExecuteInTransaction(connectionString, result.CombinedSql, commandTimeoutSeconds);
-
-                // Print summary
-                Console.WriteLine(
-                    $"Provisioning complete for database: {LoggingSanitizer.SanitizeForConsole(databaseName)}"
-                );
-                Console.WriteLine(
-                    $"Effective schema hash: {LoggingSanitizer.SanitizeForConsole(effectiveSchemaInfo.EffectiveSchemaHash)}"
-                );
-                Console.WriteLine($"Resource key count: {effectiveSchemaInfo.ResourceKeyCount}");
-                Console.WriteLine($"Dialect: {LoggingSanitizer.SanitizeForConsole(dialectName)}");
-
-                return 0;
+                catch (CdcManagedProvisioningRecoveryException exception)
+                {
+                    Console.Error.WriteLine(exception.Message);
+                    return 1;
+                }
+                catch (InvalidOperationException exception)
+                    when (exception
+                            is PostgresqlPlatformCompatibilityException
+                                or MssqlPhysicalSchemaCompatibilityException
+                    )
+                {
+                    // These compatibility diagnostics do not include a target name or credentials.
+                    Console.Error.WriteLine(exception.Message);
+                    return 1;
+                }
+                catch (Exception exception)
+                {
+                    Console.Error.WriteLine(
+                        $"Managed provisioning failed. Inspect trusted workflow evidence; interrupted creation requires cleanup/reprovisioning. ({exception.GetType().Name})"
+                    );
+                    return 1;
+                }
             }
-        );
+
+            var databaseName = provisioner.GetDatabaseName(connectionString);
+
+            // Optional: create database if requested
+            var databaseWasCreated = false;
+            if (createDatabase)
+            {
+                // Check the server first: an incompatible server must not be left with an empty database.
+                provisioner.CheckPlatformPreconditions(connectionString);
+                databaseWasCreated = provisioner.CreateDatabaseIfNotExists(connectionString);
+            }
+
+            // Check/configure MVCC (SQL Server only; no-op for PostgreSQL).
+            // Runs before DDL so a post-DDL MVCC failure cannot turn a successful
+            // provision into exit code 1. Safe because ALTER DATABASE runs on
+            // master independently of the target DB connection.
+            provisioner.CheckOrConfigureMvcc(connectionString, databaseWasCreated);
+
+            // Fail-fast preflight: run bounded create-only provisioning guards,
+            // including schema hash, seed data, singleton state, legacy artifact,
+            // and provider-prerequisite validation before executing any DDL.
+            //
+            // Defense-in-depth: the in-SQL validation in SeedDmlEmitter also checks
+            // the hash inside the DDL transaction as an ultimate safety net.
+            provisioner.PreflightSeedValidation(connectionString, effectiveSchemaInfo);
+
+            // Execute DDL in a transaction
+            provisioner.ExecuteInTransaction(connectionString, result.CombinedSql, commandTimeoutSeconds);
+
+            // Print summary
+            Console.WriteLine(
+                $"Provisioning complete for database: {LoggingSanitizer.SanitizeForConsole(databaseName)}"
+            );
+            Console.WriteLine(
+                $"Effective schema hash: {LoggingSanitizer.SanitizeForConsole(effectiveSchemaInfo.EffectiveSchemaHash)}"
+            );
+            Console.WriteLine($"Resource key count: {effectiveSchemaInfo.ResourceKeyCount}");
+            Console.WriteLine($"Dialect: {LoggingSanitizer.SanitizeForConsole(dialectName)}");
+
+            return 0;
+        });
     }
 
     private static SqlDialect ParseDialect(string dialectName)

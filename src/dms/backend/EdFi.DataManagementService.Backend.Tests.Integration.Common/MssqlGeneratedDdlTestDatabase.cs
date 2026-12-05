@@ -829,10 +829,8 @@ public sealed partial class MssqlGeneratedDdlTestDatabase : IAsyncDisposable
                         provisioningAtStart.AdmittedCount,
                         provisioningAtTimeout.AdmittedCount
                     );
-                    MssqlGeneratedDdlProvisioningDiagnostics.TryReport(
-                        exception,
-                        diagnosticWriter,
-                        () => MssqlGeneratedDdlProvisioningDiagnostics.Format(diagnostic)
+                    MssqlGeneratedDdlProvisioningDiagnostics.TryReport(exception, diagnosticWriter, () =>
+                        MssqlGeneratedDdlProvisioningDiagnostics.Format(diagnostic)
                     );
                 }
                 catch

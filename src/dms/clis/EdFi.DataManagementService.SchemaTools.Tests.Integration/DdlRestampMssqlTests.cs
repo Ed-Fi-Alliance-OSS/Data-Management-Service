@@ -92,19 +92,19 @@ public class Given_SchemaRestamp_Mssql_Compatible_Transition
             [
                 "CREATE TABLE [dms].[RestampRowCountAudit] ([Mutation] varchar(16) NOT NULL);",
                 """
-                    CREATE TRIGGER [dms].[audit_restamp_parent] ON [dms].[EffectiveSchema] AFTER UPDATE AS
-                    BEGIN
-                        SET NOCOUNT OFF;
-                        INSERT INTO [dms].[RestampRowCountAudit] ([Mutation]) VALUES ('parent'), ('parent');
-                    END;
-                    """,
+                CREATE TRIGGER [dms].[audit_restamp_parent] ON [dms].[EffectiveSchema] AFTER UPDATE AS
+                BEGIN
+                    SET NOCOUNT OFF;
+                    INSERT INTO [dms].[RestampRowCountAudit] ([Mutation]) VALUES ('parent'), ('parent');
+                END;
+                """,
                 """
-                    CREATE TRIGGER [dms].[audit_restamp_components] ON [dms].[SchemaComponent] AFTER INSERT, DELETE AS
-                    BEGIN
-                        SET NOCOUNT OFF;
-                        INSERT INTO [dms].[RestampRowCountAudit] ([Mutation]) VALUES ('component'), ('component');
-                    END;
-                    """,
+                CREATE TRIGGER [dms].[audit_restamp_components] ON [dms].[SchemaComponent] AFTER INSERT, DELETE AS
+                BEGIN
+                    SET NOCOUNT OFF;
+                    INSERT INTO [dms].[RestampRowCountAudit] ([Mutation]) VALUES ('component'), ('component');
+                END;
+                """,
             ];
             foreach (var statement in statements)
             {
@@ -114,25 +114,22 @@ public class Given_SchemaRestamp_Mssql_Compatible_Transition
             }
         }
 
-        var restamper = new SchemaRestamper(
-            NullLogger.Instance,
-            (_, connectionString) =>
+        var restamper = new SchemaRestamper(NullLogger.Instance, (_, connectionString) =>
+        {
+            var restampConnection = new SqlConnection(connectionString);
+            restampConnection.StateChange += (_, state) =>
             {
-                var restampConnection = new SqlConnection(connectionString);
-                restampConnection.StateChange += (_, state) =>
+                if (state.CurrentState == ConnectionState.Open)
                 {
-                    if (state.CurrentState == ConnectionState.Open)
-                    {
-                        using var command = restampConnection.CreateCommand();
-                        command.CommandText = noCountEnabled
-                            ? "SET NOCOUNT ON; SELECT @@OPTIONS & 512;"
-                            : "SET NOCOUNT OFF; SELECT @@OPTIONS & 512;";
-                        command.ExecuteScalar().Should().Be(noCountEnabled ? 512 : 0);
-                    }
-                };
-                return restampConnection;
-            }
-        );
+                    using var command = restampConnection.CreateCommand();
+                    command.CommandText = noCountEnabled
+                        ? "SET NOCOUNT ON; SELECT @@OPTIONS & 512;"
+                        : "SET NOCOUNT OFF; SELECT @@OPTIONS & 512;";
+                    command.ExecuteScalar().Should().Be(noCountEnabled ? 512 : 0);
+                }
+            };
+            return restampConnection;
+        });
         var result = await restamper.RestampAsync(
             SqlDialect.Mssql,
             _connectionString,

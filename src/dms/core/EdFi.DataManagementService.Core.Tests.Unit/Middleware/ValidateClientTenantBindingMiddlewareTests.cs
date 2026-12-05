@@ -150,20 +150,14 @@ public class ValidateClientTenantBindingMiddlewareTests
             );
 
             await CreateMiddleware()
-                .Execute(
-                    _requestInfo,
-                    async () =>
+                .Execute(_requestInfo, async () =>
+                {
+                    await serviceClaimAuthorizationMiddleware.Execute(_requestInfo, () =>
                     {
-                        await serviceClaimAuthorizationMiddleware.Execute(
-                            _requestInfo,
-                            () =>
-                            {
-                                _serviceClaimAuthorizationReached = true;
-                                return Task.CompletedTask;
-                            }
-                        );
-                    }
-                );
+                        _serviceClaimAuthorizationReached = true;
+                        return Task.CompletedTask;
+                    });
+                });
         }
 
         [Test]
@@ -289,14 +283,11 @@ public class ValidateClientTenantBindingMiddlewareTests
             );
 
             await CreateMiddleware()
-                .Execute(
-                    _requestInfo,
-                    () =>
-                    {
-                        _nextCalled = true;
-                        return Task.CompletedTask;
-                    }
-                );
+                .Execute(_requestInfo, () =>
+                {
+                    _nextCalled = true;
+                    return Task.CompletedTask;
+                });
         }
 
         [Test]

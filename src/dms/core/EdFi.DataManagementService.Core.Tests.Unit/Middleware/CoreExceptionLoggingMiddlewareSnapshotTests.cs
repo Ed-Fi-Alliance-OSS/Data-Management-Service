@@ -195,9 +195,8 @@ public class CoreExceptionLoggingMiddlewareSnapshotTests
         var middleware = new CoreExceptionLoggingMiddleware(logger, null);
 
         Func<Task> act = async () =>
-            await middleware.Execute(
-                requestInfo,
-                () => throw new OperationCanceledException(cancellationSource.Token)
+            await middleware.Execute(requestInfo, () =>
+                throw new OperationCanceledException(cancellationSource.Token)
             );
 
         await act.Should().ThrowAsync<OperationCanceledException>();

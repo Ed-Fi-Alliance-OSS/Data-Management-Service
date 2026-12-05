@@ -768,8 +768,7 @@ internal static class ExtensionProjectKeyFixture
 
         foreach (var project in projects)
         {
-            var projectSchema =
-                project.ProjectSchema
+            var projectSchema = project.ProjectSchema
                 ?? throw new InvalidOperationException("ProjectSchema must be provided.");
 
             if (projectSchema["resourceSchemas"] is not JsonObject resourceSchemas)
@@ -791,8 +790,8 @@ internal static class ExtensionProjectKeyFixture
                     continue;
                 }
 
-                var resourceName =
-                    resourceSchema["resourceName"]?.GetValue<string>() ?? resourceSchemaEntry.Key;
+                var resourceName = resourceSchema["resourceName"]?.GetValue<string>()
+                    ?? resourceSchemaEntry.Key;
 
                 extensionResources.Add(new QualifiedResourceName(project.ProjectName, resourceName));
             }

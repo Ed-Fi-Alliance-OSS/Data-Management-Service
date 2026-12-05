@@ -415,12 +415,11 @@ public class ClaimSetRepository(
                     )
                     .Build();
 
-            ClaimsHierarchySaveResult nameChangeResult =
-                (
-                    await retryPipeline.ExecuteAsync(async _ =>
-                        await ApplyNameChangeToClaimsHierarchy(oldClaimSetName, newClaimSetName)
-                    )
+            ClaimsHierarchySaveResult nameChangeResult = (
+                await retryPipeline.ExecuteAsync(async _ =>
+                    await ApplyNameChangeToClaimsHierarchy(oldClaimSetName, newClaimSetName)
                 )
+            )
                 ?? new ClaimsHierarchySaveResult.FailureUnknown(
                     "No claim set name change result was returned."
                 );
@@ -1182,23 +1181,20 @@ public class ClaimSetRepository(
                                 Enabled = true,
                             })
                             .ToList(),
-                        DefaultAuthorizationStrategies =
-                            claim
-                                .DefaultAuthorization?.Actions.Select(
-                                    defaultAction => new ClaimSetResourceClaimActionAuthStrategies
-                                    {
-                                        ActionName = defaultAction.Name,
-                                        AuthorizationStrategies = defaultAction
-                                            .AuthorizationStrategies.Select(
-                                                strategy => new AuthorizationStrategy
-                                                {
-                                                    AuthorizationStrategyName = strategy.Name,
-                                                }
-                                            )
-                                            .ToList(),
-                                    }
-                                )
-                                .ToList()
+                        DefaultAuthorizationStrategies = claim
+                            .DefaultAuthorization?.Actions.Select(
+                                defaultAction => new ClaimSetResourceClaimActionAuthStrategies
+                                {
+                                    ActionName = defaultAction.Name,
+                                    AuthorizationStrategies = defaultAction
+                                        .AuthorizationStrategies.Select(strategy => new AuthorizationStrategy
+                                        {
+                                            AuthorizationStrategyName = strategy.Name,
+                                        })
+                                        .ToList(),
+                                }
+                            )
+                            .ToList()
                             ?? [],
                         AuthorizationStrategyOverrides = matchingClaimSet
                             .Actions.Where(action =>

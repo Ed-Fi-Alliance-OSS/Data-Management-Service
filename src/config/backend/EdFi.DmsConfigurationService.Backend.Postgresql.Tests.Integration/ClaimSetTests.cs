@@ -440,7 +440,9 @@ public class ClaimSetTests : DatabaseTest
                         },
                         new() { ClientId = Guid.NewGuid().ToString(), ClientUuid = Guid.NewGuid() }
                     )
-                ).Should().BeOfType<ApplicationInsertResult.Success>();
+                )
+                    .Should()
+                    .BeOfType<ApplicationInsertResult.Success>();
             }
 
             await Connection!.ExecuteAsync(

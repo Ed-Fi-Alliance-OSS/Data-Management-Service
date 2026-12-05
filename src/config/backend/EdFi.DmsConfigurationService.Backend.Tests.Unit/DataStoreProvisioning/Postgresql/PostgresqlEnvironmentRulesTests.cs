@@ -461,11 +461,8 @@ public class PostgresqlEnvironmentRulesTests
             string? home,
             bool defaultCertificateExists
         ) =>
-            PostgresqlEnvironment.EvaluateClientCertificate(
-                sslMode,
-                sslCertificateVariable,
-                home,
-                path => defaultCertificateExists && path == _defaultCertificate
+            PostgresqlEnvironment.EvaluateClientCertificate(sslMode, sslCertificateVariable, home, path =>
+                defaultCertificateExists && path == _defaultCertificate
             );
 
         [Test]

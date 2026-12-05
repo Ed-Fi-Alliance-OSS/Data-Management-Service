@@ -353,15 +353,12 @@ public class MssqlRestoreTests
                     return plan.RestoreStatement(serverPath);
                 },
             };
-            _outcome = await run.RestoreAsync(
-                engine,
-                await ShapedBackup.CreateAsync(),
-                restoreStarting: () =>
-                    _events.Add(
-                        ShapedBackup.StagedFilesOf(run.Operation).Length == 1
-                            ? "started with the backup staged"
-                            : "started without a staged backup"
-                    )
+            _outcome = await run.RestoreAsync(engine, await ShapedBackup.CreateAsync(), restoreStarting: () =>
+                _events.Add(
+                    ShapedBackup.StagedFilesOf(run.Operation).Length == 1
+                        ? "started with the backup staged"
+                        : "started without a staged backup"
+                )
             );
 
             _refusedRun = new RestoreRun();

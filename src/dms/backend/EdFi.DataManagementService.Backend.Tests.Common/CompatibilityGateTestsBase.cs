@@ -127,10 +127,9 @@ public abstract class CompatibilityGateTestsBase
         await ProvisionDatabaseAsync(combinedSql);
 
         var fingerprintReader = CreateDatabaseFingerprintReader();
-        _databaseFingerprint =
-            await fingerprintReader.ReadFingerprintAsync(
-                EffectiveDataStoreTarget.Primary(GetConnectionString())
-            )
+        _databaseFingerprint = await fingerprintReader.ReadFingerprintAsync(
+            EffectiveDataStoreTarget.Primary(GetConnectionString())
+        )
             ?? throw new InvalidOperationException(
                 "Database fingerprint could not be read after provisioning. "
                     + "Ensure ProvisionDatabaseAsync wrote the dms.EffectiveSchema singleton row."

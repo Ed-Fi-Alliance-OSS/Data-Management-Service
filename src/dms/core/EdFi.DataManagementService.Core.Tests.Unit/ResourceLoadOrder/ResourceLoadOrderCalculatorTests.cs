@@ -85,9 +85,8 @@ public class ResourceLoadOrderCalculatorTests
 
             loadOrder
                 .Should()
-                .BeEquivalentTo(
-                    _expectedResourceLoadOrder,
-                    options => options.WithoutStrictOrdering().IgnoringCyclicReferences()
+                .BeEquivalentTo(_expectedResourceLoadOrder, options =>
+                    options.WithoutStrictOrdering().IgnoringCyclicReferences()
                 );
         }
     }
@@ -213,9 +212,8 @@ public class ResourceLoadOrderCalculatorTests
 
             loadOrder
                 .Should()
-                .BeEquivalentTo(
-                    _expectedResourceLoadOrder,
-                    options => options.WithoutStrictOrdering().IgnoringCyclicReferences()
+                .BeEquivalentTo(_expectedResourceLoadOrder, options =>
+                    options.WithoutStrictOrdering().IgnoringCyclicReferences()
                 );
         }
     }
@@ -264,9 +262,8 @@ public class ResourceLoadOrderCalculatorTests
 
             loadOrder
                 .Should()
-                .BeEquivalentTo(
-                    _expectedResourceLoadOrder,
-                    options => options.WithoutStrictOrdering().IgnoringCyclicReferences()
+                .BeEquivalentTo(_expectedResourceLoadOrder, options =>
+                    options.WithoutStrictOrdering().IgnoringCyclicReferences()
                 );
         }
     }
@@ -316,9 +313,8 @@ public class ResourceLoadOrderCalculatorTests
 
             loadOrder
                 .Should()
-                .BeEquivalentTo(
-                    _expectedResourceLoadOrder,
-                    options => options.WithoutStrictOrdering().IgnoringCyclicReferences()
+                .BeEquivalentTo(_expectedResourceLoadOrder, options =>
+                    options.WithoutStrictOrdering().IgnoringCyclicReferences()
                 );
         }
     }
@@ -364,9 +360,8 @@ public class ResourceLoadOrderCalculatorTests
 
             loadOrder
                 .Should()
-                .BeEquivalentTo(
-                    _expectedResourceLoadOrder,
-                    options => options.WithoutStrictOrdering().IgnoringCyclicReferences()
+                .BeEquivalentTo(_expectedResourceLoadOrder, options =>
+                    options.WithoutStrictOrdering().IgnoringCyclicReferences()
                 );
         }
     }

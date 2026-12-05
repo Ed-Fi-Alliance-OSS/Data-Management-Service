@@ -416,10 +416,8 @@ public class PostgresqlDispatchBoundaryTests
             DmsInstanceIdentity fenceInstance = await fenceDatabase.CatalogInstanceAsync();
             IDmsTargetLockHolder fenceHolder = await AcquireAsync(engine, fenceTarget, DmsOperationId.New());
             _holders.Add(fenceHolder);
-            (bool waited, _fenceByDeadline) = await StopWaitingCheckAsync(
-                fenceHolder,
-                clock,
-                async token => await engine.FenceAsync(fenceHolder, fenceTarget, fenceInstance, null, token)
+            (bool waited, _fenceByDeadline) = await StopWaitingCheckAsync(fenceHolder, clock, async token =>
+                await engine.FenceAsync(fenceHolder, fenceTarget, fenceInstance, null, token)
             );
             _waited.Add(waited);
             _fenceTargetAfter = await CatalogOfAsync(fenceDatabase.Name);
@@ -434,17 +432,14 @@ public class PostgresqlDispatchBoundaryTests
             (await engine.FenceAsync(dropHolder, dropTarget, dropInstance, null, default))
                 .Should()
                 .BeOfType<DmsCommandOutcome.Succeeded>();
-            (waited, _dropByCaller) = await StopWaitingCheckAsync(
-                dropHolder,
-                null,
-                async token =>
-                    await engine.DropInstanceAsync(
-                        dropHolder,
-                        dropTarget,
-                        dropInstance,
-                        DmsDropReason.Delete,
-                        token
-                    )
+            (waited, _dropByCaller) = await StopWaitingCheckAsync(dropHolder, null, async token =>
+                await engine.DropInstanceAsync(
+                    dropHolder,
+                    dropTarget,
+                    dropInstance,
+                    DmsDropReason.Delete,
+                    token
+                )
             );
             _waited.Add(waited);
             _dropTargetAfter = await CatalogOfAsync(dropDatabase.Name);

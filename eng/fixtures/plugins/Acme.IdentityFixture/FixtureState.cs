@@ -107,10 +107,9 @@ public sealed class FixtureState
     }
 
     private ConcurrentDictionary<string, JsonObject> StoreForUnseeded(string namespaceName) =>
-        _persons.GetOrAdd(
-            namespaceName,
-            _ => new ConcurrentDictionary<string, JsonObject>(StringComparer.OrdinalIgnoreCase)
-        );
+        _persons.GetOrAdd(namespaceName, _ => new ConcurrentDictionary<string, JsonObject>(
+            StringComparer.OrdinalIgnoreCase
+        ));
 
     // Places the configured persons under their explicit ids, so a test can make two independent
     // namespaces hold the same id.

@@ -434,12 +434,11 @@ public class Given_A_Postgresql_Descriptor_Only_Resource_Page
         }
     }
 
-    private static string CleanupRowsSql =>
-        $"""
-            DELETE FROM dms."Document" WHERE "DocumentId" IN (901, 902);
-            DELETE FROM dms."Descriptor" WHERE "DocumentId" = {GradeLevelDescriptorDocumentId};
-            DELETE FROM dms."Document" WHERE "DocumentId" = {GradeLevelDescriptorDocumentId};
-            """;
+    private static string CleanupRowsSql => $"""
+        DELETE FROM dms."Document" WHERE "DocumentId" IN (901, 902);
+        DELETE FROM dms."Descriptor" WHERE "DocumentId" = {GradeLevelDescriptorDocumentId};
+        DELETE FROM dms."Document" WHERE "DocumentId" = {GradeLevelDescriptorDocumentId};
+        """;
 
     [Test]
     public void It_compiles_no_document_reference_lookup_plan()

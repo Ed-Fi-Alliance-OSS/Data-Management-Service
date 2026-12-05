@@ -176,8 +176,9 @@ internal static class DocumentCacheAdminMutatingCommandRequestBuilder
         string? resource = parseResult.GetValue<string?>(
             DocumentCacheAdminCommandSurface.ResourceNameOptionName
         );
-        string[] uuids =
-            parseResult.GetValue<string[]>(DocumentCacheAdminCommandSurface.DocumentUuidOptionName) ?? [];
+        string[] uuids = parseResult.GetValue<string[]>(
+            DocumentCacheAdminCommandSurface.DocumentUuidOptionName
+        ) ?? [];
         DocumentCacheRepresentationRestampScope scope;
         if (!string.IsNullOrWhiteSpace(project) && !string.IsNullOrWhiteSpace(resource) && uuids.Length == 0)
         {

@@ -118,10 +118,8 @@ internal sealed class IdentityHandler(
             () => provider.CreateAsync(body, context, requestInfo.RequestCancellationToken),
             requestInfo
         );
-        return MapInvocation(
-            requestInfo,
-            invocation,
-            result => MapResult(requestInfo, result.Status, result.Payload, requestToken: null, result.Errors)
+        return MapInvocation(requestInfo, invocation, result =>
+            MapResult(requestInfo, result.Status, result.Payload, requestToken: null, result.Errors)
         );
     }
 
@@ -140,10 +138,8 @@ internal sealed class IdentityHandler(
                 ),
             requestInfo
         );
-        return MapInvocation(
-            requestInfo,
-            invocation,
-            result => MapResult(requestInfo, result.Status, result.Payload, requestToken: null, result.Errors)
+        return MapInvocation(requestInfo, invocation, result =>
+            MapResult(requestInfo, result.Status, result.Payload, requestToken: null, result.Errors)
         );
     }
 
@@ -160,11 +156,8 @@ internal sealed class IdentityHandler(
             () => provider.FindAsync(uniqueIds, context, requestInfo.RequestCancellationToken),
             requestInfo
         );
-        return MapInvocation(
-            requestInfo,
-            invocation,
-            result =>
-                MapResult(requestInfo, result.Status, result.Payload, result.RequestToken, result.Errors)
+        return MapInvocation(requestInfo, invocation, result =>
+            MapResult(requestInfo, result.Status, result.Payload, result.RequestToken, result.Errors)
         );
     }
 
@@ -181,11 +174,8 @@ internal sealed class IdentityHandler(
             () => provider.SearchAsync(requests, context, requestInfo.RequestCancellationToken),
             requestInfo
         );
-        return MapInvocation(
-            requestInfo,
-            invocation,
-            result =>
-                MapResult(requestInfo, result.Status, result.Payload, result.RequestToken, result.Errors)
+        return MapInvocation(requestInfo, invocation, result =>
+            MapResult(requestInfo, result.Status, result.Payload, result.RequestToken, result.Errors)
         );
     }
 
@@ -204,10 +194,8 @@ internal sealed class IdentityHandler(
                 ),
             requestInfo
         );
-        return MapInvocation(
-            requestInfo,
-            invocation,
-            result => MapResult(requestInfo, result.Status, result.Payload, requestToken: null, result.Errors)
+        return MapInvocation(requestInfo, invocation, result =>
+            MapResult(requestInfo, result.Status, result.Payload, requestToken: null, result.Errors)
         );
     }
 

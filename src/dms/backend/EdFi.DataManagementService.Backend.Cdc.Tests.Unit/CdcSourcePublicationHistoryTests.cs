@@ -541,17 +541,13 @@ public class Given_CdcSourcePublicationHistory(CdcProvider provider)
     public async Task It_keeps_exposure_before_reservation_across_write_failures(int boundaryIndex)
     {
         int calls = 0;
-        _store = new(
-            _root,
-            TimeProvider.System,
-            _ =>
+        _store = new(_root, TimeProvider.System, _ =>
+        {
+            if (calls++ == boundaryIndex)
             {
-                if (calls++ == boundaryIndex)
-                {
-                    throw new IOException("sentinel-secret");
-                }
+                throw new IOException("sentinel-secret");
             }
-        );
+        });
         await FluentActions
             .Awaiting(() => IntentAsync(CdcWorkflowEffect.ReserveBinding))
             .Should()
@@ -593,17 +589,13 @@ public class Given_CdcSourcePublicationHistory(CdcProvider provider)
         A.CallTo(() => _provisioner.ReadSourceFingerprintAsync(A<CancellationToken>._))
             .Invokes(() => associating = true)
             .Returns(Fingerprint);
-        _store = new(
-            _root,
-            TimeProvider.System,
-            _ =>
+        _store = new(_root, TimeProvider.System, _ =>
+        {
+            if (associating && calls++ == boundaryIndex)
             {
-                if (associating && calls++ == boundaryIndex)
-                {
-                    throw new IOException("sentinel-secret");
-                }
+                throw new IOException("sentinel-secret");
             }
-        );
+        });
         await FluentActions
             .Awaiting(() =>
                 new CdcManagedDatabaseProvisioning(_store).ProvisionAsync(

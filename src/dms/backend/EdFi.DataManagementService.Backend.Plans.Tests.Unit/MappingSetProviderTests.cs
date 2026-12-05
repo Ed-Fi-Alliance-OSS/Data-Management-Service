@@ -177,14 +177,11 @@ public class Given_MappingSetProvider
             var expectedMappingSet = CreateTestMappingSet(_testKey);
             var compileCount = 0;
             var logger = new CapturingLogger<MappingSetProvider>();
-            var compiler = new TestRuntimeCompiler(
-                _testKey,
-                () =>
-                {
-                    Interlocked.Increment(ref compileCount);
-                    return Task.FromResult(expectedMappingSet);
-                }
-            );
+            var compiler = new TestRuntimeCompiler(_testKey, () =>
+            {
+                Interlocked.Increment(ref compileCount);
+                return Task.FromResult(expectedMappingSet);
+            });
 
             var provider = CreateProvider(
                 options: new MappingSetProviderOptions { Enabled = false },
@@ -375,14 +372,11 @@ public class Given_MappingSetProvider
         {
             var expectedMappingSet = CreateTestMappingSet(_testKey);
             var compileCount = 0;
-            var compiler = new TestRuntimeCompiler(
-                _testKey,
-                () =>
-                {
-                    Interlocked.Increment(ref compileCount);
-                    return Task.FromResult(expectedMappingSet);
-                }
-            );
+            var compiler = new TestRuntimeCompiler(_testKey, () =>
+            {
+                Interlocked.Increment(ref compileCount);
+                return Task.FromResult(expectedMappingSet);
+            });
 
             var provider = CreateProvider(compiler: compiler);
 
@@ -426,9 +420,8 @@ public class Given_MappingSetProvider
         [Test]
         public async Task It_includes_key_diagnostics_when_compilation_fails()
         {
-            var compiler = new TestRuntimeCompiler(
-                _testKey,
-                () => throw new InvalidOperationException("simulated compile error")
+            var compiler = new TestRuntimeCompiler(_testKey, () =>
+                throw new InvalidOperationException("simulated compile error")
             );
             var provider = CreateProvider(compiler: compiler);
 
@@ -536,14 +529,11 @@ public class Given_MappingSetProvider
         public async Task It_returns_cached_failure_within_cooldown_period()
         {
             var compileCount = 0;
-            var compiler = new TestRuntimeCompiler(
-                _testKey,
-                () =>
-                {
-                    Interlocked.Increment(ref compileCount);
-                    throw new InvalidOperationException("simulated compile error");
-                }
-            );
+            var compiler = new TestRuntimeCompiler(_testKey, () =>
+            {
+                Interlocked.Increment(ref compileCount);
+                throw new InvalidOperationException("simulated compile error");
+            });
 
             var provider = CreateProvider(
                 options: new MappingSetProviderOptions { FailureCooldownSeconds = 30 },

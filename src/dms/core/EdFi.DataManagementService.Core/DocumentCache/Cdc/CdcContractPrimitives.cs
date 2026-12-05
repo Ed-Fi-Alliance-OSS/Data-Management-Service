@@ -269,9 +269,8 @@ internal static class CdcSensitiveText
     private static bool ContainsDirectFragment(string value)
     {
         string lower = value.ToLowerInvariant();
-        return Array.Exists(
-            DirectSensitiveFragments,
-            fragment => lower.Contains(fragment, StringComparison.Ordinal)
+        return Array.Exists(DirectSensitiveFragments, fragment =>
+            lower.Contains(fragment, StringComparison.Ordinal)
         );
     }
 
@@ -283,15 +282,13 @@ internal static class CdcSensitiveText
             return false;
         }
 
-        return Array.Exists(
-                CompactSensitiveFragments,
-                fragment => compact.Contains(fragment, StringComparison.Ordinal)
+        return Array.Exists(CompactSensitiveFragments, fragment =>
+                compact.Contains(fragment, StringComparison.Ordinal)
             )
             || (
                 allowPrefixMatch
-                && Array.Exists(
-                    CompactSensitivePrefixes,
-                    prefix => compact.StartsWith(prefix, StringComparison.Ordinal)
+                && Array.Exists(CompactSensitivePrefixes, prefix =>
+                    compact.StartsWith(prefix, StringComparison.Ordinal)
                 )
             );
     }

@@ -181,8 +181,7 @@ public static class CdcSourceHistoryContinuityClassifier
             return offsetEvaluation.Result;
         }
 
-        CdcCommittedSourcePosition committedPosition =
-            offsetEvaluation.Position
+        CdcCommittedSourcePosition committedPosition = offsetEvaluation.Position
             ?? throw new InvalidOperationException("CDC connector offset parsing must produce a position.");
 
         if (
@@ -383,8 +382,7 @@ public static class CdcSourceHistoryContinuityClassifier
             return null;
         }
 
-        CdcProviderSourceHistoryEvidence providerHistory =
-            input.ProviderHistory
+        CdcProviderSourceHistoryEvidence providerHistory = input.ProviderHistory
             ?? throw new InvalidOperationException(
                 "Terminal provider history cannot be detected without provider history evidence."
             );
@@ -1033,8 +1031,7 @@ public static class CdcSourceHistoryContinuityClassifier
             return null;
         }
 
-        CdcSqlServerCdcJobEvidence sqlServerJobs =
-            input.ProviderHistory?.SqlServerJobs
+        CdcSqlServerCdcJobEvidence sqlServerJobs = input.ProviderHistory?.SqlServerJobs
             ?? throw new InvalidOperationException("SQL Server job evidence must be validated first.");
 
         if (sqlServerJobs.IsHealthy)

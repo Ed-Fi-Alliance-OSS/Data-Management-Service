@@ -64,8 +64,7 @@ internal static class AuthoritativeApiSchemaContractHelpers
 
             foreach (var pathNode in namespacePaths)
             {
-                var path =
-                    pathNode?.GetValue<string>()
+                var path = pathNode?.GetValue<string>()
                     ?? throw new InvalidOperationException(
                         $"Resource '{resourceName}' has a null securableElements.Namespace entry."
                     );

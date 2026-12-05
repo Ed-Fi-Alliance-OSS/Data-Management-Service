@@ -74,14 +74,11 @@ public class CustomResourceValidationMiddlewareTests
         var nextCalled = false;
 
         await Middleware()
-            .Execute(
-                requestInfo,
-                () =>
-                {
-                    nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            .Execute(requestInfo, () =>
+            {
+                nextCalled = true;
+                return Task.CompletedTask;
+            });
 
         return nextCalled;
     }

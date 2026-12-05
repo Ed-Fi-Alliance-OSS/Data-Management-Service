@@ -349,10 +349,8 @@ public abstract class ApiClientEducationOrganizationRepositoryTests : DatabaseTe
     ) =>
         actual
             .Should()
-            .BeEquivalentTo(
-                expected,
-                options =>
-                    options.ComparingByMembers<ApiClientEducationOrganizationState>().WithStrictOrdering()
+            .BeEquivalentTo(expected, options =>
+                options.ComparingByMembers<ApiClientEducationOrganizationState>().WithStrictOrdering()
             );
 
     protected static readonly DateTime PendingSince = new(2030, 4, 5, 6, 7, 8, DateTimeKind.Utc);
@@ -560,17 +558,14 @@ public abstract class ApiClientEducationOrganizationRepositoryTests : DatabaseTe
             ApplicationRepository failingRepository = new(
                 MssqlTestConfiguration.DatabaseOptions,
                 NullLogger<ApplicationRepository>.Instance,
-                new CallbackAuditContext(
-                    userLookupCallingBack: 2,
-                    () =>
-                    {
-                        _removalInProgressAtCallback = RemovedRowIsLocked();
-                        Connection!.Execute(
-                            """DELETE FROM dmscs.Profile WHERE Id = @Id;""",
-                            new { Id = profileId }
-                        );
-                    }
-                ),
+                new CallbackAuditContext(userLookupCallingBack: 2, () =>
+                {
+                    _removalInProgressAtCallback = RemovedRowIsLocked();
+                    Connection!.Execute(
+                        """DELETE FROM dmscs.Profile WHERE Id = @Id;""",
+                        new { Id = profileId }
+                    );
+                }),
                 new TenantContextProvider()
             );
             _result = await SaveRenamedScopedApplicationAsync([1002, 1004], [profileId], failingRepository);

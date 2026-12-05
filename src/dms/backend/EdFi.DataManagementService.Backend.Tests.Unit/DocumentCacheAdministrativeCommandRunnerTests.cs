@@ -2505,24 +2505,18 @@ public class Given_DocumentCacheAdministrativeCommandRunner
     private static RecordingWriteSession NormalSession() => new(RelationalProviderToken.Postgresql);
 
     private static RecordingWriteSession SessionLosingCommit() =>
-        new(
-            RelationalProviderToken.Postgresql,
-            commitAsync: static (session, _) =>
-            {
-                session.LoseMutexSession();
-                throw new InvalidOperationException("Administrative mutex session closed during commit.");
-            }
-        );
+        new(RelationalProviderToken.Postgresql, commitAsync: static (session, _) =>
+        {
+            session.LoseMutexSession();
+            throw new InvalidOperationException("Administrative mutex session closed during commit.");
+        });
 
     private static RecordingWriteSession SessionLosingRollback() =>
-        new(
-            RelationalProviderToken.Postgresql,
-            rollbackAsync: static (session, _) =>
-            {
-                session.LoseMutexSession();
-                throw new InvalidOperationException("Administrative mutex session closed during rollback.");
-            }
-        );
+        new(RelationalProviderToken.Postgresql, rollbackAsync: static (session, _) =>
+        {
+            session.LoseMutexSession();
+            throw new InvalidOperationException("Administrative mutex session closed during rollback.");
+        });
 
     private static DocumentCacheAdministrativeWorkHighWaterObservationResult HighWaterBelow() =>
         new(highWaterMark: 1000, observedWorkRows: 0, diagnosticDocumentIds: [], "below high-water");

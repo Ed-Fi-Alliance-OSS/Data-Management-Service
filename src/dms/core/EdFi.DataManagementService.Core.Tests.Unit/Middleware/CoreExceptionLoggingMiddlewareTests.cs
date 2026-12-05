@@ -31,9 +31,8 @@ public class CoreExceptionLoggingMiddlewareTests
         var middleware = new CoreExceptionLoggingMiddleware(NullLogger.Instance, null);
 
         Func<Task> act = async () =>
-            await middleware.Execute(
-                requestInfo,
-                () => throw new OperationCanceledException(cancellationSource.Token)
+            await middleware.Execute(requestInfo, () =>
+                throw new OperationCanceledException(cancellationSource.Token)
             );
 
         await act.Should().ThrowAsync<OperationCanceledException>();
@@ -55,9 +54,8 @@ public class CoreExceptionLoggingMiddlewareTests
             var requestInfo = No.RequestInfo("traceId");
             var middleware = new CoreExceptionLoggingMiddleware(NullLogger.Instance, breakDuration);
 
-            await middleware.Execute(
-                requestInfo,
-                () => throw new BrokenCircuitException("The circuit is now open and is not allowing calls.")
+            await middleware.Execute(requestInfo, () =>
+                throw new BrokenCircuitException("The circuit is now open and is not allowing calls.")
             );
 
             return requestInfo.FrontendResponse;
@@ -130,13 +128,11 @@ public class CoreExceptionLoggingMiddlewareTests
                 TimeSpan.FromSeconds(30)
             );
 
-            await middleware.Execute(
-                _requestInfo,
-                () =>
-                    throw new ProfileDataUnavailableException(
-                        "Profile catalog fetch failed",
-                        new HttpRequestException("Response status code does not indicate success: 500")
-                    )
+            await middleware.Execute(_requestInfo, () =>
+                throw new ProfileDataUnavailableException(
+                    "Profile catalog fetch failed",
+                    new HttpRequestException("Response status code does not indicate success: 500")
+                )
             );
         }
 
@@ -208,9 +204,8 @@ public class CoreExceptionLoggingMiddlewareTests
             var requestInfo = No.RequestInfo("traceId");
             var middleware = new CoreExceptionLoggingMiddleware(NullLogger.Instance, null);
 
-            await middleware.Execute(
-                requestInfo,
-                () => throw new InvalidOperationException("simulated failure")
+            await middleware.Execute(requestInfo, () =>
+                throw new InvalidOperationException("simulated failure")
             );
 
             _response = (FrontendResponse)requestInfo.FrontendResponse;
@@ -239,9 +234,8 @@ public class CoreExceptionLoggingMiddlewareTests
             var requestInfo = No.RequestInfo("custom-view-trace-id");
             var middleware = new CoreExceptionLoggingMiddleware(NullLogger.Instance, null);
 
-            await middleware.Execute(
-                requestInfo,
-                () => throw new CustomViewAuthorizationValidationException(new InvalidOperationException())
+            await middleware.Execute(requestInfo, () =>
+                throw new CustomViewAuthorizationValidationException(new InvalidOperationException())
             );
 
             _response = (FrontendResponse)requestInfo.FrontendResponse;

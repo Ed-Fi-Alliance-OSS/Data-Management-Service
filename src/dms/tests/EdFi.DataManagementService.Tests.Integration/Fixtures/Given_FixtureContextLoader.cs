@@ -103,8 +103,7 @@ public sealed class Given_FixtureContextLoader
 
     private static JsonObject ReadJsonObject(string path)
     {
-        JsonNode node =
-            JsonNode.Parse(File.ReadAllText(path))
+        JsonNode node = JsonNode.Parse(File.ReadAllText(path))
             ?? throw new InvalidOperationException($"JSON document at '{path}' parsed to null.");
 
         return node.AsObject();

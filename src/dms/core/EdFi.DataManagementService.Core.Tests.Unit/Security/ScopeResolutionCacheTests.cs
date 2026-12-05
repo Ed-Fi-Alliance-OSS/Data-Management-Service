@@ -185,21 +185,15 @@ public class ScopeResolutionCacheTests
             );
             int continuations = 0;
 
-            await authentication.Execute(
-                requestInfo,
-                async () =>
+            await authentication.Execute(requestInfo, async () =>
+            {
+                _authorizationsSeenByConsumer.Add(requestInfo.ClientAuthorizations);
+                await authorization.Execute(requestInfo, () =>
                 {
-                    _authorizationsSeenByConsumer.Add(requestInfo.ClientAuthorizations);
-                    await authorization.Execute(
-                        requestInfo,
-                        () =>
-                        {
-                            continuations++;
-                            return Task.CompletedTask;
-                        }
-                    );
-                }
-            );
+                    continuations++;
+                    return Task.CompletedTask;
+                });
+            });
 
             return (requestInfo, continuations);
         }

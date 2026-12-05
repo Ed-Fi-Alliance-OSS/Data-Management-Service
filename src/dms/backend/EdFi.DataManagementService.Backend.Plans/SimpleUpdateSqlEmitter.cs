@@ -94,16 +94,13 @@ public sealed class SimpleUpdateSqlEmitter(SqlDialect dialect)
             }
         }
 
-        writer.AppendWhereClause(
-            orderedKeyColumns.Count,
-            (predicateWriter, index) =>
-            {
-                predicateWriter
-                    .AppendQuoted(orderedKeyColumns[index].Value)
-                    .Append(" = ")
-                    .AppendParameter(orderedKeyParameterNames[index]);
-            }
-        );
+        writer.AppendWhereClause(orderedKeyColumns.Count, (predicateWriter, index) =>
+        {
+            predicateWriter
+                .AppendQuoted(orderedKeyColumns[index].Value)
+                .Append(" = ")
+                .AppendParameter(orderedKeyParameterNames[index]);
+        });
         writer.AppendLine(";");
 
         return writer.ToString();

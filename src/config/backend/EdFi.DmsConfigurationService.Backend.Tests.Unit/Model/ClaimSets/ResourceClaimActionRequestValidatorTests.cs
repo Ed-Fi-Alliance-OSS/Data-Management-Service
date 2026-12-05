@@ -24,10 +24,13 @@ public class ResourceClaimActionRequestValidatorTests
         public async Task It_rejects_null_action_elements_on_grant()
         {
             var request = JsonSerializer.Deserialize<AddResourceClaimActionsOnClaimSetRequest>(
-                ActionsJson, JsonSerializerOptions.Web
+                ActionsJson,
+                JsonSerializerOptions.Web
             )!;
 
-            var result = await new AddResourceClaimActionsOnClaimSetRequest.Validator().ValidateAsync(request);
+            var result = await new AddResourceClaimActionsOnClaimSetRequest.Validator().ValidateAsync(
+                request
+            );
 
             result.Errors.Should().Contain(error => error.PropertyName == "ResourceClaimActions[0]");
         }
@@ -36,10 +39,13 @@ public class ResourceClaimActionRequestValidatorTests
         public async Task It_rejects_null_action_elements_on_modify()
         {
             var request = JsonSerializer.Deserialize<EditResourceClaimActionsOnClaimSetRequest>(
-                ActionsJson, JsonSerializerOptions.Web
+                ActionsJson,
+                JsonSerializerOptions.Web
             )!;
 
-            var result = await new EditResourceClaimActionsOnClaimSetRequest.Validator().ValidateAsync(request);
+            var result = await new EditResourceClaimActionsOnClaimSetRequest.Validator().ValidateAsync(
+                request
+            );
 
             result.Errors.Should().Contain(error => error.PropertyName == "ResourceClaimActions[0]");
         }
@@ -51,7 +57,8 @@ public class ResourceClaimActionRequestValidatorTests
                 """
                 { "claimSetId": 1, "resourceClaimId": 2, "actionName": "Read",
                   "authorizationStrategies": [null, "NamespaceBased"] }
-                """, JsonSerializerOptions.Web
+                """,
+                JsonSerializerOptions.Web
             )!;
 
             var result = await new OverrideAuthStategyOnClaimSetRequest.Validator().ValidateAsync(request);

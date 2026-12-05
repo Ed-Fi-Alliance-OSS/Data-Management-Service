@@ -21,8 +21,7 @@ internal sealed class CdcPostgresqlHeartbeatPublicationProvider : ICdcProviderSe
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        var postgresqlNames =
-            request.ArtifactNames.Postgresql
+        var postgresqlNames = request.ArtifactNames.Postgresql
             ?? throw new InvalidOperationException("PostgreSQL artifact names were not supplied.");
         var heartbeatTable = SourceTable(request, CdcSourceTableKind.CdcHeartbeat);
         var documentTable = SourceTable(request, CdcSourceTableKind.Document);
@@ -1288,38 +1287,36 @@ internal sealed class CdcPostgresqlHeartbeatPublicationProvider : ICdcProviderSe
             """;
     }
 
-    private static string PublicationTablesSql(CdcSafeName publicationName) =>
-        $"""
-            /* cdc:postgresql:publication-tables */
-            SELECT
-                namespace_info.nspname AS schema_name,
-                table_info.relname AS table_name,
-                (publication_table.prattrs IS NULL)::text AS publishes_all_columns,
-                (publication_table.prqual IS NULL)::text AS row_filter_absent
-            FROM pg_catalog.pg_publication_rel publication_table
-            INNER JOIN pg_catalog.pg_publication publication
-                ON publication.oid = publication_table.prpubid
-            INNER JOIN pg_catalog.pg_class table_info
-                ON table_info.oid = publication_table.prrelid
-            INNER JOIN pg_catalog.pg_namespace namespace_info
-                ON namespace_info.oid = table_info.relnamespace
-            WHERE publication.pubname = '{EscapeSqlLiteral(publicationName.Value)}'
-            ORDER BY namespace_info.nspname, table_info.relname;
-            """;
+    private static string PublicationTablesSql(CdcSafeName publicationName) => $"""
+        /* cdc:postgresql:publication-tables */
+        SELECT
+            namespace_info.nspname AS schema_name,
+            table_info.relname AS table_name,
+            (publication_table.prattrs IS NULL)::text AS publishes_all_columns,
+            (publication_table.prqual IS NULL)::text AS row_filter_absent
+        FROM pg_catalog.pg_publication_rel publication_table
+        INNER JOIN pg_catalog.pg_publication publication
+            ON publication.oid = publication_table.prpubid
+        INNER JOIN pg_catalog.pg_class table_info
+            ON table_info.oid = publication_table.prrelid
+        INNER JOIN pg_catalog.pg_namespace namespace_info
+            ON namespace_info.oid = table_info.relnamespace
+        WHERE publication.pubname = '{EscapeSqlLiteral(publicationName.Value)}'
+        ORDER BY namespace_info.nspname, table_info.relname;
+        """;
 
-    private static string PublicationSchemasSql(CdcSafeName publicationName) =>
-        $"""
-            /* cdc:postgresql:publication-schemas */
-            SELECT
-                namespace_info.nspname AS schema_name
-            FROM pg_catalog.pg_publication_namespace publication_schema
-            INNER JOIN pg_catalog.pg_publication publication
-                ON publication.oid = publication_schema.pnpubid
-            INNER JOIN pg_catalog.pg_namespace namespace_info
-                ON namespace_info.oid = publication_schema.pnnspid
-            WHERE publication.pubname = '{EscapeSqlLiteral(publicationName.Value)}'
-            ORDER BY namespace_info.nspname;
-            """;
+    private static string PublicationSchemasSql(CdcSafeName publicationName) => $"""
+        /* cdc:postgresql:publication-schemas */
+        SELECT
+            namespace_info.nspname AS schema_name
+        FROM pg_catalog.pg_publication_namespace publication_schema
+        INNER JOIN pg_catalog.pg_publication publication
+            ON publication.oid = publication_schema.pnpubid
+        INNER JOIN pg_catalog.pg_namespace namespace_info
+            ON namespace_info.oid = publication_schema.pnnspid
+        WHERE publication.pubname = '{EscapeSqlLiteral(publicationName.Value)}'
+        ORDER BY namespace_info.nspname;
+        """;
 
     private static async Task<ReplicationSlotInspection> InspectReplicationSlotAsync(
         ICdcProviderDatabaseExecutor executor,
@@ -1403,13 +1400,12 @@ internal sealed class CdcPostgresqlHeartbeatPublicationProvider : ICdcProviderSe
             observedValues
         );
 
-        var classification =
-            diagnostics
-                .FirstOrDefault(diagnostic =>
-                    diagnostic.Category == CdcProviderDiagnosticCategory.ProviderHistoryLossEvidence
-                    || diagnostic.Category == CdcProviderDiagnosticCategory.ProviderHistoryUnavailable
-                )
-                ?.Classification
+        var classification = diagnostics
+            .FirstOrDefault(diagnostic =>
+                diagnostic.Category == CdcProviderDiagnosticCategory.ProviderHistoryLossEvidence
+                || diagnostic.Category == CdcProviderDiagnosticCategory.ProviderHistoryUnavailable
+            )
+            ?.Classification
             ?? CdcProviderRetryContinuityClassification.None;
 
         return new ReplicationSlotInspection(
@@ -1424,26 +1420,25 @@ internal sealed class CdcPostgresqlHeartbeatPublicationProvider : ICdcProviderSe
         );
     }
 
-    private static string ReplicationSlotSql(CdcSafeName replicationSlotName) =>
-        $"""
-            /* cdc:postgresql:replication-slot */
-            SELECT
-                slot.slot_name AS slot_name,
-                COALESCE(slot.plugin, '') AS plugin,
-                slot.slot_type AS slot_type,
-                COALESCE(slot.database, '') AS database,
-                current_database() AS expected_database,
-                slot.temporary::text AS temporary,
-                slot.active::text AS active,
-                COALESCE(to_jsonb(slot)->>'two_phase', 'unsupported') AS two_phase,
-                COALESCE(slot.restart_lsn::text, '') AS restart_lsn,
-                COALESCE(slot.confirmed_flush_lsn::text, '') AS confirmed_flush_lsn,
-                pg_catalog.pg_current_wal_lsn()::text AS current_wal_lsn,
-                COALESCE(to_jsonb(slot)->>'wal_status', 'unavailable') AS wal_status,
-                COALESCE(to_jsonb(slot)->>'invalidation_reason', '') AS invalidation_reason
-            FROM pg_catalog.pg_replication_slots slot
-            WHERE slot.slot_name = '{EscapeSqlLiteral(replicationSlotName.Value)}';
-            """;
+    private static string ReplicationSlotSql(CdcSafeName replicationSlotName) => $"""
+        /* cdc:postgresql:replication-slot */
+        SELECT
+            slot.slot_name AS slot_name,
+            COALESCE(slot.plugin, '') AS plugin,
+            slot.slot_type AS slot_type,
+            COALESCE(slot.database, '') AS database,
+            current_database() AS expected_database,
+            slot.temporary::text AS temporary,
+            slot.active::text AS active,
+            COALESCE(to_jsonb(slot)->>'two_phase', 'unsupported') AS two_phase,
+            COALESCE(slot.restart_lsn::text, '') AS restart_lsn,
+            COALESCE(slot.confirmed_flush_lsn::text, '') AS confirmed_flush_lsn,
+            pg_catalog.pg_current_wal_lsn()::text AS current_wal_lsn,
+            COALESCE(to_jsonb(slot)->>'wal_status', 'unavailable') AS wal_status,
+            COALESCE(to_jsonb(slot)->>'invalidation_reason', '') AS invalidation_reason
+        FROM pg_catalog.pg_replication_slots slot
+        WHERE slot.slot_name = '{EscapeSqlLiteral(replicationSlotName.Value)}';
+        """;
 
     private static async Task<ConnectorPrincipalAccessInspection> InspectConnectorPrincipalAccessAsync(
         ICdcProviderDatabaseExecutor executor,
@@ -1864,8 +1859,7 @@ internal sealed class CdcPostgresqlHeartbeatPublicationProvider : ICdcProviderSe
 
         return string.Join(
             "\n                            OR ",
-            allowedTables.Select(table =>
-                $"""
+            allowedTables.Select(table => $"""
                 (
                                 {tableAlias}.table_schema = '{EscapeSqlLiteral(table.Schema.Value)}'
                                 AND {tableAlias}.table_name = '{EscapeSqlLiteral(table.Name)}'

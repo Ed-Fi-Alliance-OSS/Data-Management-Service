@@ -18,10 +18,10 @@ public sealed class MssqlTokenInfoEducationOrganizationLookup(
 {
     private const string ClaimEducationOrganizationIdsParameterName = "ClaimEducationOrganizationIds";
 
-    private readonly IRelationalCommandExecutor _commandExecutor =
-        commandExecutor ?? throw new ArgumentNullException(nameof(commandExecutor));
-    private readonly IRelationalParameterConfigurator _parameterConfigurator =
-        parameterConfigurator ?? throw new ArgumentNullException(nameof(parameterConfigurator));
+    private readonly IRelationalCommandExecutor _commandExecutor = commandExecutor
+        ?? throw new ArgumentNullException(nameof(commandExecutor));
+    private readonly IRelationalParameterConfigurator _parameterConfigurator = parameterConfigurator
+        ?? throw new ArgumentNullException(nameof(parameterConfigurator));
 
     public async Task<IEnumerable<TokenInfoEducationOrganization>> GetEducationOrganizations(
         IReadOnlyCollection<EducationOrganizationId> educationOrganizationIds,

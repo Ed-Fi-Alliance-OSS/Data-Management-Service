@@ -47,14 +47,11 @@ public class ParseTrackedChangePathMiddlewareTests
             var sut = new ParseTrackedChangePathMiddleware(A.Fake<ILogger>());
             _requestInfo = CreateRequestInfo("/ed-fi/schools/deletes");
 
-            await sut.Execute(
-                _requestInfo,
-                () =>
-                {
-                    _nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await sut.Execute(_requestInfo, () =>
+            {
+                _nextCalled = true;
+                return Task.CompletedTask;
+            });
         }
 
         [Test]
@@ -92,14 +89,11 @@ public class ParseTrackedChangePathMiddlewareTests
             var sut = new ParseTrackedChangePathMiddleware(A.Fake<ILogger>());
             _requestInfo = CreateRequestInfo("/ed-fi/schools/keyChanges");
 
-            await sut.Execute(
-                _requestInfo,
-                () =>
-                {
-                    _nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await sut.Execute(_requestInfo, () =>
+            {
+                _nextCalled = true;
+                return Task.CompletedTask;
+            });
         }
 
         [Test]
@@ -137,14 +131,11 @@ public class ParseTrackedChangePathMiddlewareTests
             var sut = new ParseTrackedChangePathMiddleware(A.Fake<ILogger>());
             _requestInfo = CreateRequestInfo("/ED-FI/schools/KEYCHANGES");
 
-            await sut.Execute(
-                _requestInfo,
-                () =>
-                {
-                    _nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await sut.Execute(_requestInfo, () =>
+            {
+                _nextCalled = true;
+                return Task.CompletedTask;
+            });
         }
 
         [Test]
@@ -205,14 +196,11 @@ public class ParseTrackedChangePathMiddlewareTests
         RequestInfo requestInfo = CreateRequestInfo(path);
         var nextCalled = false;
 
-        await sut.Execute(
-            requestInfo,
-            () =>
-            {
-                nextCalled = true;
-                return Task.CompletedTask;
-            }
-        );
+        await sut.Execute(requestInfo, () =>
+        {
+            nextCalled = true;
+            return Task.CompletedTask;
+        });
 
         nextCalled.Should().BeFalse();
         requestInfo.FrontendResponse.StatusCode.Should().Be(404);

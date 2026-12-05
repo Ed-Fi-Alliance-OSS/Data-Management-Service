@@ -67,28 +67,25 @@ public partial class Given_data_store_namespace_reservations
             .Should()
             .BeOfType<DataStoreInsertResult.Success>()
             .Subject.Id;
-        await AtCompatibilityLevel(
-            compatibilityLevel,
-            async () =>
+        await AtCompatibilityLevel(compatibilityLevel, async () =>
+        {
+            if (operation == "insert")
             {
-                if (operation == "insert")
-                {
-                    (await repository.InsertDataStore(Insert("Inserted")))
-                        .Should()
-                        .BeOfType<DataStoreInsertResult.Success>();
-                }
-                else if (operation == "update")
-                {
-                    (await repository.UpdateDataStore(Rename(id, "Renamed")))
-                        .Should()
-                        .BeOfType<DataStoreUpdateResult.Success>();
-                }
-                else
-                {
-                    (await repository.DeleteDataStore(id)).Should().BeOfType<DataStoreDeleteResult.Success>();
-                }
+                (await repository.InsertDataStore(Insert("Inserted")))
+                    .Should()
+                    .BeOfType<DataStoreInsertResult.Success>();
             }
-        );
+            else if (operation == "update")
+            {
+                (await repository.UpdateDataStore(Rename(id, "Renamed")))
+                    .Should()
+                    .BeOfType<DataStoreUpdateResult.Success>();
+            }
+            else
+            {
+                (await repository.DeleteDataStore(id)).Should().BeOfType<DataStoreDeleteResult.Success>();
+            }
+        });
     }
 
     [Test, Category("DataStoreCompatibility")]
@@ -96,13 +93,11 @@ public partial class Given_data_store_namespace_reservations
         [Values(100, 120)] int compatibilityLevel,
         [Values(false, true)] bool cancelBetweenBatches
     ) =>
-        AtCompatibilityLevel(
-            compatibilityLevel,
-            () =>
-                It_commits_full_managed_exhaust_batches_with_latency_and_honors_cancellation_between_batches(
-                    cancelBetweenBatches,
-                    1000
-                )
+        AtCompatibilityLevel(compatibilityLevel, () =>
+            It_commits_full_managed_exhaust_batches_with_latency_and_honors_cancellation_between_batches(
+                cancelBetweenBatches,
+                1000
+            )
         );
 
     [Test, Category("DataStoreCompatibility")]
@@ -131,35 +126,32 @@ public partial class Given_data_store_namespace_reservations
             }
         );
         await ExpireTerminalClaim(connection, seed.Claim);
-        await AtCompatibilityLevel(
-            compatibilityLevel,
-            async () =>
-            {
-                (
-                    await new JobLeaseRepository(PublicationOptions, PublicationTimings).Exhaust(
-                        1,
-                        JobErrorCode.AttemptsExhausted,
-                        default
-                    )
+        await AtCompatibilityLevel(compatibilityLevel, async () =>
+        {
+            (
+                await new JobLeaseRepository(PublicationOptions, PublicationTimings).Exhaust(
+                    1,
+                    JobErrorCode.AttemptsExhausted,
+                    default
                 )
-                    .Should()
-                    .BeOfType<JobExhaustResult.Success>()
-                    .Which.ExhaustedCount.Should()
-                    .Be(1);
-                var aggregate = await DeleteRow(connection, seed.Id);
-                aggregate["Status"].Should().Be(delete ? "DeleteError" : "CreateError");
-                aggregate["LastFailureJobCode"].Should().Be("AttemptsExhausted");
-                aggregate[delete ? "DeleteJobId" : "CreateJobId"].Should().Be(jobId);
-                var job = await connection.QuerySingleAsync<RetryJobRow>(
-                    "SELECT Status, LeaseOwner, LeaseExpiresAt, FinishedAt, NextAttemptAt, LastModifiedAt FROM dmscs.Job WHERE Id = @Id;",
-                    new { seed.Claim.Id }
-                );
-                job.Status.Should().Be("Error");
-                job.FinishedAt.Should().Be(job.LastModifiedAt);
-                aggregate["UpdatedAt"].Should().Be(job.LastModifiedAt);
-                aggregate["LastModifiedDate"].Should().Be(job.LastModifiedAt);
-                aggregate["LastRefreshed"].Should().Be(job.LastModifiedAt);
-            }
-        );
+            )
+                .Should()
+                .BeOfType<JobExhaustResult.Success>()
+                .Which.ExhaustedCount.Should()
+                .Be(1);
+            var aggregate = await DeleteRow(connection, seed.Id);
+            aggregate["Status"].Should().Be(delete ? "DeleteError" : "CreateError");
+            aggregate["LastFailureJobCode"].Should().Be("AttemptsExhausted");
+            aggregate[delete ? "DeleteJobId" : "CreateJobId"].Should().Be(jobId);
+            var job = await connection.QuerySingleAsync<RetryJobRow>(
+                "SELECT Status, LeaseOwner, LeaseExpiresAt, FinishedAt, NextAttemptAt, LastModifiedAt FROM dmscs.Job WHERE Id = @Id;",
+                new { seed.Claim.Id }
+            );
+            job.Status.Should().Be("Error");
+            job.FinishedAt.Should().Be(job.LastModifiedAt);
+            aggregate["UpdatedAt"].Should().Be(job.LastModifiedAt);
+            aggregate["LastModifiedDate"].Should().Be(job.LastModifiedAt);
+            aggregate["LastRefreshed"].Should().Be(job.LastModifiedAt);
+        });
     }
 }

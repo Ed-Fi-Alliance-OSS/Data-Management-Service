@@ -876,9 +876,8 @@ public partial class MetadataEndpointModule(
         string rootUrl = httpContext.Request.RootUrl();
         string oAuthUrl = GetPublicOAuthTokenUrl(httpContext, options);
         if (
-            Array.Exists(
-                _sections,
-                x => x.name.ToLowerInvariant().Equals(section, StringComparison.InvariantCultureIgnoreCase)
+            Array.Exists(_sections, x =>
+                x.name.ToLowerInvariant().Equals(section, StringComparison.InvariantCultureIgnoreCase)
             )
         )
         {

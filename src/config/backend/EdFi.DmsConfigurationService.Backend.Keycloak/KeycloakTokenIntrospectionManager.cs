@@ -289,9 +289,8 @@ public sealed class KeycloakTokenIntrospectionManager(
         }
 
         if (
-            Array.Find(
-                _accessTokenTypes,
-                type => string.Equals(type, tokenType, StringComparison.OrdinalIgnoreCase)
+            Array.Find(_accessTokenTypes, type =>
+                string.Equals(type, tokenType, StringComparison.OrdinalIgnoreCase)
             )
             is not { } accessTokenType
         )

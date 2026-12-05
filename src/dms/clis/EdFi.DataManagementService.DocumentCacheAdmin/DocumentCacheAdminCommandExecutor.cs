@@ -190,8 +190,7 @@ internal static class DocumentCacheAdminCommandExecutor
                 );
             }
 
-            DocumentCacheAdminMutatingCommandRequest mutatingCommandRequest =
-                commandRequest
+            DocumentCacheAdminMutatingCommandRequest mutatingCommandRequest = commandRequest
                 ?? throw new InvalidOperationException(
                     "DocumentCache mutating command request builder succeeded without a request."
                 );

@@ -476,8 +476,7 @@ internal sealed class RelationalWriteNoProfileMergeSynthesizer : IRelationalWrit
             IReadOnlyList<FlattenedWriteValue> values
         )
         {
-            var mergePlan =
-                tableWritePlan.CollectionMergePlan
+            var mergePlan = tableWritePlan.CollectionMergePlan
                 ?? throw new InvalidOperationException(
                     $"Collection table '{FormatTable(tableWritePlan)}' does not have a compiled collection merge plan."
                 );

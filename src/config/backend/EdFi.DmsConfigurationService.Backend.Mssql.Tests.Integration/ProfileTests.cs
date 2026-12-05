@@ -51,16 +51,15 @@ public class ProfileTests : DatabaseTest
         "~~~DMS1074-Bravo",
     ];
 
-    private static string CreateDefinition(string name) =>
-        $"""
-            <Profile name="{name}">
-              <Resource name="School">
-                <ReadContentType memberSelection="IncludeOnly">
-                  <Property name="NameOfInstitution" />
-                </ReadContentType>
-              </Resource>
-            </Profile>
-            """;
+    private static string CreateDefinition(string name) => $"""
+        <Profile name="{name}">
+          <Resource name="School">
+            <ReadContentType memberSelection="IncludeOnly">
+              <Property name="NameOfInstitution" />
+            </ReadContentType>
+          </Resource>
+        </Profile>
+        """;
 
     [TestFixture]
     public class QueryPagingTests : ProfileTests

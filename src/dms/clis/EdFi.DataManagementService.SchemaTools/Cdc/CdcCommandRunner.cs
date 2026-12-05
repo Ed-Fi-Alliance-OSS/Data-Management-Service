@@ -531,8 +531,7 @@ public sealed class CdcCommandRunner(IApiSchemaFileLoader loader, EffectiveSchem
                 RespectRequiredConstructorParameters = true,
                 AllowDuplicateProperties = false,
             };
-            var input =
-                await JsonSerializer.DeserializeAsync<CdcCommandAcknowledgement>(file, options, token)
+            var input = await JsonSerializer.DeserializeAsync<CdcCommandAcknowledgement>(file, options, token)
                 ?? throw new ArgumentException("CDC command input is invalid.");
             if (
                 input.BindingIdentity != request.Binding.ToCompleteBindingIdentity()

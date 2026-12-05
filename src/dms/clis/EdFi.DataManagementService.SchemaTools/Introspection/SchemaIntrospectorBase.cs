@@ -632,32 +632,24 @@ public abstract class SchemaIntrospectorBase : ISchemaIntrospector
     }
 
     private List<SchemaComponentEntry> ReadSchemaComponents(DbConnection connection) =>
-        ExecuteQuery(
-                connection,
-                Dialect.SchemaComponentsSql,
-                r => new SchemaComponentEntry(
-                    r.GetString(r.GetOrdinal("effective_schema_hash")),
-                    r.GetString(r.GetOrdinal("project_endpoint_name")),
-                    r.GetString(r.GetOrdinal("project_name")),
-                    r.GetString(r.GetOrdinal("project_version")),
-                    r.GetBoolean(r.GetOrdinal("is_extension_project"))
-                )
-            )
+        ExecuteQuery(connection, Dialect.SchemaComponentsSql, r => new SchemaComponentEntry(
+                r.GetString(r.GetOrdinal("effective_schema_hash")),
+                r.GetString(r.GetOrdinal("project_endpoint_name")),
+                r.GetString(r.GetOrdinal("project_name")),
+                r.GetString(r.GetOrdinal("project_version")),
+                r.GetBoolean(r.GetOrdinal("is_extension_project"))
+            ))
             .OrderBy(x => x.EffectiveSchemaHash, StringComparer.Ordinal)
             .ThenBy(x => x.ProjectEndpointName, StringComparer.Ordinal)
             .ToList();
 
     private List<ResourceKeyEntry> ReadResourceKeys(DbConnection connection) =>
-        ExecuteQuery(
-                connection,
-                Dialect.ResourceKeysSql,
-                r => new ResourceKeyEntry(
-                    r.GetInt16(r.GetOrdinal("resource_key_id")),
-                    r.GetString(r.GetOrdinal("project_name")),
-                    r.GetString(r.GetOrdinal("resource_name")),
-                    r.GetString(r.GetOrdinal("resource_version"))
-                )
-            )
+        ExecuteQuery(connection, Dialect.ResourceKeysSql, r => new ResourceKeyEntry(
+                r.GetInt16(r.GetOrdinal("resource_key_id")),
+                r.GetString(r.GetOrdinal("project_name")),
+                r.GetString(r.GetOrdinal("resource_name")),
+                r.GetString(r.GetOrdinal("resource_version"))
+            ))
             .OrderBy(x => x.ResourceKeyId)
             .ToList();
 }

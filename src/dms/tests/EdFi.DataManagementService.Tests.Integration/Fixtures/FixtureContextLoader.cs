@@ -37,13 +37,10 @@ internal static class FixtureContextLoader
 
     public static FixtureContext Load(FixtureKey key) =>
         _cache
-            .GetOrAdd(
-                key,
-                k => new Lazy<FixtureContext>(
-                    () => BuildContext(k),
-                    LazyThreadSafetyMode.ExecutionAndPublication
-                )
-            )
+            .GetOrAdd(key, k => new Lazy<FixtureContext>(
+                () => BuildContext(k),
+                LazyThreadSafetyMode.ExecutionAndPublication
+            ))
             .Value;
 
     private static FixtureContext BuildContext(FixtureKey key)
@@ -183,8 +180,7 @@ internal static class FixtureContextLoader
             string targetPath = Path.Combine(inputsDirectory, targetName);
 
             string sourceJson = File.ReadAllText(sourcePath);
-            JsonNode parsedRoot =
-                JsonNode.Parse(sourceJson)
+            JsonNode parsedRoot = JsonNode.Parse(sourceJson)
                 ?? throw new InvalidOperationException(
                     $"ApiSchema file '{sourcePath}' parsed to a null JSON document."
                 );
@@ -255,18 +251,15 @@ internal static class FixtureContextLoader
         AddIfMissing(resourceSchema, "authorizationPathways", () => new JsonArray());
         AddIfMissing(resourceSchema, "decimalPropertyValidationInfos", () => new JsonArray());
         AddIfMissing(resourceSchema, "queryFieldMapping", () => new JsonObject());
-        AddIfMissing(
-            resourceSchema,
-            "securableElements",
-            () =>
-                new JsonObject
-                {
-                    ["Namespace"] = new JsonArray(),
-                    ["EducationOrganization"] = new JsonArray(),
-                    ["Student"] = new JsonArray(),
-                    ["Contact"] = new JsonArray(),
-                    ["Staff"] = new JsonArray(),
-                }
+        AddIfMissing(resourceSchema, "securableElements", () =>
+            new JsonObject
+            {
+                ["Namespace"] = new JsonArray(),
+                ["EducationOrganization"] = new JsonArray(),
+                ["Student"] = new JsonArray(),
+                ["Contact"] = new JsonArray(),
+                ["Staff"] = new JsonArray(),
+            }
         );
     }
 

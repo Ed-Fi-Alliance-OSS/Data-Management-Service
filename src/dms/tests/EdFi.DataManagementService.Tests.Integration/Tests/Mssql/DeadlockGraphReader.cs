@@ -184,8 +184,8 @@ public static class DeadlockGraphReader
         List<string> signatures = [];
         foreach (XElement resource in deadlock.Element("resource-list")?.Elements() ?? [])
         {
-            string objectName =
-                StripDatabaseQualifier(resource.Attribute("objectname")?.Value) ?? NoObjectName;
+            string objectName = StripDatabaseQualifier(resource.Attribute("objectname")?.Value)
+                ?? NoObjectName;
             string indexName = resource.Attribute("indexname")?.Value ?? NoIndexName;
 
             IEnumerable<XElement> participants = resource

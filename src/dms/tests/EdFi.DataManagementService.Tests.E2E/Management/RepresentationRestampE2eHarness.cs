@@ -396,168 +396,165 @@ internal static class RepresentationRestampE2EHarness
         );
         Directory.CreateDirectory(schemaCopyDirectory);
 
-        await RunWithDirectoryCleanupAsync(
-            schemaCopyDirectory,
-            async () =>
-            {
-                var projectionExpected = false;
-                // Cleanup undoes only what actually happened: the container is restarted only after a
-                // stop that succeeded, and DocumentCacheState is restored only after it was observed,
-                // which happens before any mutation. A wrong container name fails on the copy below,
-                // before DMS is touched; an unreadable state row fails before the lifecycle is changed.
-                var dmsStopped = false;
-                RepresentationRestampE2EDocumentCacheStateObservation? observedState = null;
-                IRepresentationRestampE2EProviderOperations providerOperations = ProviderOperationsFor(
-                    ProviderFor(AppSettings.DatabaseEngine)
-                );
-                string connectionString = AppSettings.DataStoreAdminConnectionString;
+        await RunWithDirectoryCleanupAsync(schemaCopyDirectory, async () =>
+        {
+            var projectionExpected = false;
+            // Cleanup undoes only what actually happened: the container is restarted only after a
+            // stop that succeeded, and DocumentCacheState is restored only after it was observed,
+            // which happens before any mutation. A wrong container name fails on the copy below,
+            // before DMS is touched; an unreadable state row fails before the lifecycle is changed.
+            var dmsStopped = false;
+            RepresentationRestampE2EDocumentCacheStateObservation? observedState = null;
+            IRepresentationRestampE2EProviderOperations providerOperations = ProviderOperationsFor(
+                ProviderFor(AppSettings.DatabaseEngine)
+            );
+            string connectionString = AppSettings.DataStoreAdminConnectionString;
 
-                await RunWithCleanupAsync(
-                    $"representation restamp ({mode}) for document {documentUuid} against DMS container '{containerName}'",
-                    async () =>
-                    {
-                        await RunDockerAsync(
-                            "cp",
-                            containerName,
-                            ["cp", $"{containerName}:/app/ApiSchema", schemaCopyDirectory]
-                        );
-                        await RunDockerAsync("stop", containerName, ["stop", containerName]);
-                        dmsStopped = true;
+            await RunWithCleanupAsync(
+                $"representation restamp ({mode}) for document {documentUuid} against DMS container '{containerName}'",
+                async () =>
+                {
+                    await RunDockerAsync(
+                        "cp",
+                        containerName,
+                        ["cp", $"{containerName}:/app/ApiSchema", schemaCopyDirectory]
+                    );
+                    await RunDockerAsync("stop", containerName, ["stop", containerName]);
+                    dmsStopped = true;
 
-                        await using DocumentCacheAdminCliTarget target = CreateExternalTarget(
-                            schemaCopyDirectory
+                    await using DocumentCacheAdminCliTarget target = CreateExternalTarget(
+                        schemaCopyDirectory
+                    );
+                    providerOperations = ProviderOperationsFor(target.ProviderToken);
+                    connectionString = target.ConnectionString;
+                    // Capture the pre-scenario state before the first mutation so cleanup can put the
+                    // shared E2E database back exactly. Without this the first restamp scenario left
+                    // the database in Tracking for the rest of the run, every later write enqueued
+                    // work nobody drained, and a later Disabled restamp orphaned a work row that kept
+                    // the next Tracking drain spinning (DMS-1528).
+                    observedState = await ReadDocumentCacheStateAsync(
+                        providerOperations,
+                        connectionString,
+                        TargetDescription(target),
+                        CancellationToken.None
+                    );
+                    await SetLifecycleAsync(
+                        providerOperations,
+                        connectionString,
+                        mode == DocumentCacheRepresentationRestampMode.Tracking
+                            ? DocumentCacheLifecycleState.Tracking
+                            : DocumentCacheLifecycleState.Disabled,
+                        CancellationToken.None
+                    );
+                    await using DocumentCacheAdminTestConfigurationService configurationService =
+                        DocumentCacheAdminTestConfigurationService.Start(
+                            target,
+                            ConfigurationServiceEncryptionKey
                         );
-                        providerOperations = ProviderOperationsFor(target.ProviderToken);
-                        connectionString = target.ConnectionString;
-                        // Capture the pre-scenario state before the first mutation so cleanup can put the
-                        // shared E2E database back exactly. Without this the first restamp scenario left
-                        // the database in Tracking for the rest of the run, every later write enqueued
-                        // work nobody drained, and a later Disabled restamp orphaned a work row that kept
-                        // the next Tracking drain spinning (DMS-1528).
-                        observedState = await ReadDocumentCacheStateAsync(
-                            providerOperations,
-                            connectionString,
-                            TargetDescription(target),
-                            CancellationToken.None
-                        );
-                        await SetLifecycleAsync(
-                            providerOperations,
-                            connectionString,
-                            mode == DocumentCacheRepresentationRestampMode.Tracking
-                                ? DocumentCacheLifecycleState.Tracking
-                                : DocumentCacheLifecycleState.Disabled,
-                            CancellationToken.None
-                        );
-                        await using DocumentCacheAdminTestConfigurationService configurationService =
-                            DocumentCacheAdminTestConfigurationService.Start(
-                                target,
-                                ConfigurationServiceEncryptionKey
+                    long originalContentVersion = await ReadCanonicalContentVersionAsync(
+                        providerOperations,
+                        connectionString,
+                        documentUuid,
+                        CancellationToken.None
+                    );
+                    long? originalRequiredWorkVersion = await ReadRequiredWorkVersionAsync(
+                        providerOperations,
+                        connectionString,
+                        documentUuid,
+                        CancellationToken.None
+                    );
+                    await ExecuteRestampCommandsAsync(
+                        documentUuid,
+                        mode,
+                        (command, arguments) =>
+                            RunCliAsync(
+                                command,
+                                target.DataStoreId,
+                                configurationService.BaseUri,
+                                target.AppSettingsDatastore,
+                                target.ApiSchemaDirectory,
+                                arguments
+                            ),
+                        async () =>
+                        {
+                            long restampedContentVersion = await ReadCanonicalContentVersionAsync(
+                                providerOperations,
+                                connectionString,
+                                documentUuid,
+                                CancellationToken.None
                             );
-                        long originalContentVersion = await ReadCanonicalContentVersionAsync(
-                            providerOperations,
-                            connectionString,
-                            documentUuid,
-                            CancellationToken.None
-                        );
-                        long? originalRequiredWorkVersion = await ReadRequiredWorkVersionAsync(
-                            providerOperations,
-                            connectionString,
-                            documentUuid,
-                            CancellationToken.None
-                        );
-                        await ExecuteRestampCommandsAsync(
-                            documentUuid,
-                            mode,
-                            (command, arguments) =>
-                                RunCliAsync(
-                                    command,
-                                    target.DataStoreId,
-                                    configurationService.BaseUri,
-                                    target.AppSettingsDatastore,
-                                    target.ApiSchemaDirectory,
-                                    arguments
-                                ),
-                            async () =>
+                            restampedContentVersion.Should().BeGreaterThan(originalContentVersion);
+                            if (mode == DocumentCacheRepresentationRestampMode.Tracking)
                             {
-                                long restampedContentVersion = await ReadCanonicalContentVersionAsync(
+                                long? restampedRequiredWorkVersion = await ReadRequiredWorkVersionAsync(
                                     providerOperations,
                                     connectionString,
                                     documentUuid,
                                     CancellationToken.None
                                 );
-                                restampedContentVersion.Should().BeGreaterThan(originalContentVersion);
-                                if (mode == DocumentCacheRepresentationRestampMode.Tracking)
-                                {
-                                    long? restampedRequiredWorkVersion = await ReadRequiredWorkVersionAsync(
-                                        providerOperations,
-                                        connectionString,
-                                        documentUuid,
-                                        CancellationToken.None
-                                    );
-                                    restampedRequiredWorkVersion.Should().Be(restampedContentVersion);
-                                }
-                                else
-                                {
-                                    long? restampedRequiredWorkVersion = await ReadRequiredWorkVersionAsync(
-                                        providerOperations,
-                                        connectionString,
-                                        documentUuid,
-                                        CancellationToken.None
-                                    );
-                                    restampedRequiredWorkVersion
-                                        .Should()
-                                        .Be(
-                                            originalRequiredWorkVersion,
-                                            "Disabled restamp must not enqueue or update projection work"
-                                        );
-                                }
-                            },
-                            async () =>
-                            {
-                                await DrainOrdinaryProjectorAsync(target, documentUuid);
-                                projectionExpected = true;
+                                restampedRequiredWorkVersion.Should().Be(restampedContentVersion);
                             }
-                        );
-                    },
-                    // Nested so a failed state restore cannot skip the restart: the restore is the
-                    // inner action and the restart is its cleanup, which runs either way.
-                    () =>
-                        RunWithCleanupAsync(
-                            $"cleanup after representation restamp ({mode}) for DMS container '{containerName}'",
-                            () =>
-                                RestoreDocumentCacheStateAsync(
-                                    observedState,
-                                    (lifecycleState, cacheAheadRecoveryRequired) =>
-                                        SetLifecycleAsync(
-                                            providerOperations,
-                                            connectionString,
-                                            lifecycleState,
-                                            CancellationToken.None,
-                                            cacheAheadRecoveryRequired
-                                        )
-                                ),
-                            async () =>
+                            else
                             {
-                                if (!dmsStopped)
-                                {
-                                    return;
-                                }
+                                long? restampedRequiredWorkVersion = await ReadRequiredWorkVersionAsync(
+                                    providerOperations,
+                                    connectionString,
+                                    documentUuid,
+                                    CancellationToken.None
+                                );
+                                restampedRequiredWorkVersion
+                                    .Should()
+                                    .Be(
+                                        originalRequiredWorkVersion,
+                                        "Disabled restamp must not enqueue or update projection work"
+                                    );
+                            }
+                        },
+                        async () =>
+                        {
+                            await DrainOrdinaryProjectorAsync(target, documentUuid);
+                            projectionExpected = true;
+                        }
+                    );
+                },
+                // Nested so a failed state restore cannot skip the restart: the restore is the
+                // inner action and the restart is its cleanup, which runs either way.
+                () =>
+                    RunWithCleanupAsync(
+                        $"cleanup after representation restamp ({mode}) for DMS container '{containerName}'",
+                        () =>
+                            RestoreDocumentCacheStateAsync(
+                                observedState,
+                                (lifecycleState, cacheAheadRecoveryRequired) =>
+                                    SetLifecycleAsync(
+                                        providerOperations,
+                                        connectionString,
+                                        lifecycleState,
+                                        CancellationToken.None,
+                                        cacheAheadRecoveryRequired
+                                    )
+                            ),
+                        async () =>
+                        {
+                            if (!dmsStopped)
+                            {
+                                return;
+                            }
 
-                                await RunDockerAsync("start", containerName, ["start", containerName]);
-                                await WaitForDmsAsync();
-                                if (projectionExpected)
-                                {
-                                    await WaitForProjectedCacheAsync(
-                                        providerOperations,
-                                        connectionString,
-                                        documentUuid
-                                    );
-                                }
+                            await RunDockerAsync("start", containerName, ["start", containerName]);
+                            await WaitForDmsAsync();
+                            if (projectionExpected)
+                            {
+                                await WaitForProjectedCacheAsync(
+                                    providerOperations,
+                                    connectionString,
+                                    documentUuid
+                                );
                             }
-                        )
-                );
-            }
-        );
+                        }
+                    )
+            );
+        });
     }
 
     internal static async Task ExecuteRestampCommandsAsync(

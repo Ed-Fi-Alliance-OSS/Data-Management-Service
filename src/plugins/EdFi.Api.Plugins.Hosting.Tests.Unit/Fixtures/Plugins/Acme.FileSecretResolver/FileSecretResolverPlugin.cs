@@ -20,8 +20,7 @@ public sealed class FileSecretResolverPlugin : EdFiApiPlugin
 
     public override void ContributeServices(IServiceCollection services, IConfiguration configuration)
     {
-        string path =
-            configuration[PathKey]
+        string path = configuration[PathKey]
             ?? throw new InvalidOperationException($"{PathKey} must name the secrets file.");
         services.AddSingleton<ISecretResolver>(new FileSecretResolver(path));
     }
@@ -40,11 +39,9 @@ public sealed class FileSecretResolver(string path) : ISecretResolver
     )
     {
         await using FileStream stream = File.OpenRead(path);
-        Dictionary<string, string> secrets =
-            await JsonSerializer.DeserializeAsync<Dictionary<string, string>>(
-                stream,
-                cancellationToken: cancellationToken
-            ) ?? [];
+        Dictionary<string, string> secrets = await JsonSerializer.DeserializeAsync<
+            Dictionary<string, string>
+        >(stream, cancellationToken: cancellationToken) ?? [];
 
         string key = reference.Tenant is null ? reference.Name : $"{reference.Tenant}/{reference.Name}";
         return secrets.TryGetValue(key, out string? value)

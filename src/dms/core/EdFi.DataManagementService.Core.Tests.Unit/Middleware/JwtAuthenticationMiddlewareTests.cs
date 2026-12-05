@@ -136,14 +136,11 @@ public class JwtAuthenticationMiddlewareTests
                     )
                 );
 
-            await middleware.Execute(
-                _requestInfo,
-                () =>
-                {
-                    _nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(_requestInfo, () =>
+            {
+                _nextCalled = true;
+                return Task.CompletedTask;
+            });
         }
 
         [Test]
@@ -199,14 +196,11 @@ public class JwtAuthenticationMiddlewareTests
                 )
                 .Returns(Task.FromResult<(ClaimsPrincipal?, ClientAuthorizations?)>((null, null)));
 
-            await middleware.Execute(
-                _requestInfo,
-                () =>
-                {
-                    _nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(_requestInfo, () =>
+            {
+                _nextCalled = true;
+                return Task.CompletedTask;
+            });
         }
 
         [Test]
@@ -274,14 +268,11 @@ public class JwtAuthenticationMiddlewareTests
 
             var (middleware, _) = CreateMiddleware();
 
-            await middleware.Execute(
-                _requestInfo,
-                () =>
-                {
-                    _nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(_requestInfo, () =>
+            {
+                _nextCalled = true;
+                return Task.CompletedTask;
+            });
         }
 
         [Test]
@@ -332,14 +323,11 @@ public class JwtAuthenticationMiddlewareTests
 
             var (middleware, _) = CreateMiddleware();
 
-            await middleware.Execute(
-                _requestInfo,
-                () =>
-                {
-                    _nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(_requestInfo, () =>
+            {
+                _nextCalled = true;
+                return Task.CompletedTask;
+            });
         }
 
         [Test]
@@ -397,14 +385,11 @@ public class JwtAuthenticationMiddlewareTests
 
             var (middleware, _) = CreateMiddleware();
 
-            await middleware.Execute(
-                _requestInfo,
-                () =>
-                {
-                    _nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(_requestInfo, () =>
+            {
+                _nextCalled = true;
+                return Task.CompletedTask;
+            });
         }
 
         [Test]
@@ -475,14 +460,11 @@ public class JwtAuthenticationMiddlewareTests
                     )
                 );
 
-            await middleware.Execute(
-                _requestInfo,
-                () =>
-                {
-                    _nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            await middleware.Execute(_requestInfo, () =>
+            {
+                _nextCalled = true;
+                return Task.CompletedTask;
+            });
         }
 
         [Test]

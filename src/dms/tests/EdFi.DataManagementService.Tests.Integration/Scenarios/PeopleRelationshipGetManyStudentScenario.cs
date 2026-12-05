@@ -107,9 +107,8 @@ internal static class PeopleRelationshipGetManyStudentScenario
             $"{StudentSchoolAssociationsEndpoint}?totalCount=true",
             1
         );
-        ExtractValues(
-                studentSchoolAssociations,
-                static item => item["studentReference"]!["studentUniqueId"]!.GetValue<string>()
+        ExtractValues(studentSchoolAssociations, static item =>
+                item["studentReference"]!["studentUniqueId"]!.GetValue<string>()
             )
             .Should()
             .Equal(AuthorizedStudentUniqueId);
@@ -143,9 +142,8 @@ internal static class PeopleRelationshipGetManyStudentScenario
             $"{AuthorizationStudentAcademicRecordResourcesEndpoint}?totalCount=true",
             1
         );
-        ExtractValues(
-                resources,
-                static item => item["studentAcademicRecordReference"]!["studentUniqueId"]!.GetValue<string>()
+        ExtractValues(resources, static item =>
+                item["studentAcademicRecordReference"]!["studentUniqueId"]!.GetValue<string>()
             )
             .Should()
             .Equal(AuthorizedStudentUniqueId);
@@ -354,8 +352,8 @@ internal static class PeopleRelationshipGetManyStudentScenario
         );
 
         long documentId = await InsertDocumentAsync(harness.DbConnection, resourceKeyId);
-        long resolvedStudentAcademicRecordDocumentId =
-            studentAcademicRecordDocumentId ?? documentId + 100_000;
+        long resolvedStudentAcademicRecordDocumentId = studentAcademicRecordDocumentId
+            ?? documentId + 100_000;
 
         if (studentAcademicRecordDocumentId is null)
         {

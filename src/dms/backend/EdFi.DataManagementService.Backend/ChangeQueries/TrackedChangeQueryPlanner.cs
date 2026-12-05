@@ -484,8 +484,7 @@ internal sealed class TrackedChangeQueryPlanner(SqlDialect dialect)
         string resourceKeyIdParameterName
     )
     {
-        TrackedChangeColumnInfo codeValueColumn =
-            field.OldDescriptorCodeValueColumn
+        TrackedChangeColumnInfo codeValueColumn = field.OldDescriptorCodeValueColumn
             ?? throw new InvalidOperationException(
                 $"Descriptor Change Query response field '{field.QueryFieldName}' must include an old code value column."
             );
@@ -802,8 +801,7 @@ internal sealed class TrackedChangeQueryPlanner(SqlDialect dialect)
 
         if (field.Kind is ChangeQueryResponseFieldKind.Descriptor)
         {
-            TrackedChangeColumnInfo codeValueColumn =
-                field.OldDescriptorCodeValueColumn
+            TrackedChangeColumnInfo codeValueColumn = field.OldDescriptorCodeValueColumn
                 ?? throw new InvalidOperationException(
                     $"Descriptor Change Query response field '{field.QueryFieldName}' must include an old code value column."
                 );
@@ -818,13 +816,11 @@ internal sealed class TrackedChangeQueryPlanner(SqlDialect dialect)
 
         if (field.Kind is ChangeQueryResponseFieldKind.Descriptor)
         {
-            TrackedChangeColumnInfo oldCodeValueColumn =
-                field.OldDescriptorCodeValueColumn
+            TrackedChangeColumnInfo oldCodeValueColumn = field.OldDescriptorCodeValueColumn
                 ?? throw new InvalidOperationException(
                     $"Descriptor Change Query response field '{field.QueryFieldName}' must include an old code value column."
                 );
-            TrackedChangeColumnInfo newCodeValueColumn =
-                field.NewDescriptorCodeValueColumn
+            TrackedChangeColumnInfo newCodeValueColumn = field.NewDescriptorCodeValueColumn
                 ?? throw new InvalidOperationException(
                     $"Descriptor Change Query response field '{field.QueryFieldName}' must include a new code value column."
                 );

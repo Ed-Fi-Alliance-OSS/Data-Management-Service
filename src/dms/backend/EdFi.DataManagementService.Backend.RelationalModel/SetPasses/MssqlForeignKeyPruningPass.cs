@@ -278,8 +278,7 @@ public sealed class MssqlForeignKeyPruningPass : IRelationalModelSetPass
                     break;
                 }
 
-                failure =
-                    EvaluateIntermediateCoverage(cut, survivor, convergence, origin, mutableOrigins)
+                failure = EvaluateIntermediateCoverage(cut, survivor, convergence, origin, mutableOrigins)
                     ?? (
                         waiveOriginRename
                             ? null

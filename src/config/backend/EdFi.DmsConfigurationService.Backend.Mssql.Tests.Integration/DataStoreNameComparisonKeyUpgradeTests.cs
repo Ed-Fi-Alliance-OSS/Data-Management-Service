@@ -125,9 +125,7 @@ public class Given_a_DataStore_name_comparison_key_migration(bool upgrade)
         _database.DeployThrough(39);
 
         // The recovered row is journaled again after the other 0039 script, so compare entries, not order.
-        (await _database.JournalAsync())
-            .Should()
-            .BeEquivalentTo(_after);
+        (await _database.JournalAsync()).Should().BeEquivalentTo(_after);
         (await _database.JournalAsync()).Count(name => name == script).Should().Be(1);
         var after = await connection.QuerySingleAsync<(int Id, string Name, byte[] Key)>(
             "SELECT Id, Name, NameComparisonKey FROM dmscs.DataStore WHERE Id = @Id;",

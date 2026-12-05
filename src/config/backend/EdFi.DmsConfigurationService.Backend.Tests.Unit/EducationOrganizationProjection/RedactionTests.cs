@@ -94,18 +94,11 @@ public partial class RedactionTests
 
     public static IEnumerable<FailureScenario> FailureScenarios() =>
         [
-            new(
-                "Discovery transport failure",
-                Stage.Discovery,
-                Code.NetworkError,
-                Discovery: _ => throw new HttpRequestException(ExceptionText + Forgery)
+            new("Discovery transport failure", Stage.Discovery, Code.NetworkError, Discovery: _ =>
+                throw new HttpRequestException(ExceptionText + Forgery)
             ),
-            new(
-                "Discovery redirect",
-                Stage.Discovery,
-                Code.DiscoveryInvalid,
-                Discovery: _ =>
-                    WithHostileHeaders(DmsResponses.Text(HttpStatusCode.Found, BodyText + Forgery))
+            new("Discovery redirect", Stage.Discovery, Code.DiscoveryInvalid, Discovery: _ =>
+                WithHostileHeaders(DmsResponses.Text(HttpStatusCode.Found, BodyText + Forgery))
             ),
             new(
                 "Discovery problem",
@@ -115,15 +108,11 @@ public partial class RedactionTests
                 ProblemType: SanitizedProblemType,
                 CorrelationId: SanitizedCorrelationId
             ),
-            new(
-                "Discovery URL outside the base URL",
-                Stage.Discovery,
-                Code.DiscoveryInvalid,
-                Discovery: _ =>
-                    DiscoveryDocument(
-                        $"https://evil.example.org/{DiscoveryText}/oauth/token?secret={ClientSecret}",
-                        "https://dms.example.org/api/{districtId}/management/education-organizations"
-                    )
+            new("Discovery URL outside the base URL", Stage.Discovery, Code.DiscoveryInvalid, Discovery: _ =>
+                DiscoveryDocument(
+                    $"https://evil.example.org/{DiscoveryText}/oauth/token?secret={ClientSecret}",
+                    "https://dms.example.org/api/{districtId}/management/education-organizations"
+                )
             ),
             new(
                 "Discovery placeholder no context fills",
@@ -179,21 +168,17 @@ public partial class RedactionTests
                         $"{ExceptionText} {request.Headers.Authorization} {ClientSecret}{Forgery}"
                     )
             ),
-            new(
-                "Token non-problem 500",
-                Stage.Token,
-                Code.ServiceUnavailable,
-                Token: _ =>
-                    WithHostileHeaders(
-                        DmsResponses.Text(
-                            HttpStatusCode.InternalServerError,
-                            new JsonObject
-                            {
-                                ["message"] = $"{BodyText} {ClientSecret}{Forgery}",
-                                ["traceId"] = BodyText,
-                            }.ToJsonString()
-                        )
+            new("Token non-problem 500", Stage.Token, Code.ServiceUnavailable, Token: _ =>
+                WithHostileHeaders(
+                    DmsResponses.Text(
+                        HttpStatusCode.InternalServerError,
+                        new JsonObject
+                        {
+                            ["message"] = $"{BodyText} {ClientSecret}{Forgery}",
+                            ["traceId"] = BodyText,
+                        }.ToJsonString()
                     )
+                )
             ),
             new(
                 "Page refused twice with an echoing problem and challenge",
@@ -235,17 +220,12 @@ public partial class RedactionTests
                         ),
                 PagesRead: 1
             ),
-            new(
-                "Page with an unknown member",
-                Stage.Page,
-                Code.MalformedResponse,
-                Page: _ =>
-                {
-                    JsonObject page = JsonNode.Parse(PageJson(null, [Item(1)]))!.AsObject();
-                    page[BodyText] = Cursor + Forgery;
-                    return DmsResponses.Text(HttpStatusCode.OK, page.ToJsonString());
-                }
-            ),
+            new("Page with an unknown member", Stage.Page, Code.MalformedResponse, Page: _ =>
+            {
+                JsonObject page = JsonNode.Parse(PageJson(null, [Item(1)]))!.AsObject();
+                page[BodyText] = Cursor + Forgery;
+                return DmsResponses.Text(HttpStatusCode.OK, page.ToJsonString());
+            }),
             new(
                 "Page with an invalid item",
                 Stage.Page,
@@ -583,18 +563,15 @@ public partial class RedactionTests
     public class Given_a_successful_read_with_hostile_names : HostileReadFixture
     {
         protected override ProductionReader Arrange() =>
-            new(
-                null,
-                null,
-                (call, _) =>
-                    Task.FromResult(
-                        call == 1
-                            ? FirstPage()
-                            : DmsResponses.Text(
-                                HttpStatusCode.OK,
-                                PageJson(null, [Item(2, name: NameText + Forgery, shortName: NameText)])
-                            )
-                    )
+            new(null, null, (call, _) =>
+                Task.FromResult(
+                    call == 1
+                        ? FirstPage()
+                        : DmsResponses.Text(
+                            HttpStatusCode.OK,
+                            PageJson(null, [Item(2, name: NameText + Forgery, shortName: NameText)])
+                        )
+                )
             );
 
         [Test]
@@ -617,21 +594,16 @@ public partial class RedactionTests
     [TestFixture]
     public class Given_a_read_cancelled_while_a_page_after_a_cursor_is_outstanding : HostileReadFixture
     {
-        protected override ProductionReader Arrange() =>
-            new(
-                null,
-                null,
-                async (call, cancellationToken) =>
+        protected override ProductionReader Arrange() => new(null, null, async (call, cancellationToken) =>
+            {
+                if (call == 1)
                 {
-                    if (call == 1)
-                    {
-                        return FirstPage();
-                    }
-                    await Caller.CancelAsync();
-                    await Task.Delay(Timeout.Infinite, cancellationToken);
-                    throw new InvalidOperationException(ExceptionText);
+                    return FirstPage();
                 }
-            );
+                await Caller.CancelAsync();
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+                throw new InvalidOperationException(ExceptionText);
+            });
 
         [Test]
         public void It_throws_with_the_callers_token() =>

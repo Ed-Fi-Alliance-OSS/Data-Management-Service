@@ -139,8 +139,7 @@ public sealed class PerfSlowdownInjection : IStartupFilter
             return;
         }
 
-        IHttpResponseBodyFeature original =
-            context.Features.Get<IHttpResponseBodyFeature>()
+        IHttpResponseBodyFeature original = context.Features.Get<IHttpResponseBodyFeature>()
             ?? throw new InvalidOperationException("The response has no body feature.");
         using MemoryStream buffer = new();
         StreamResponseBodyFeature buffering = new(buffer);

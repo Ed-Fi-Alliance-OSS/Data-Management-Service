@@ -217,8 +217,8 @@ internal class ValidatePartitionQueryMiddleware(
                 .GetEffectiveTarget()
                 .Kind
         );
-        requestInfo.RequestedPartitionCount =
-            partitionResult.RequestedPartitionCount ?? _defaultPartitionCount;
+        requestInfo.RequestedPartitionCount = partitionResult.RequestedPartitionCount
+            ?? _defaultPartitionCount;
 
         await next();
     }

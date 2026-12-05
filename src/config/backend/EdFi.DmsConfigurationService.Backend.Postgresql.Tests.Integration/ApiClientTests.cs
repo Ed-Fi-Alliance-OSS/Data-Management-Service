@@ -1347,7 +1347,9 @@ public class ApiClientTests : DatabaseTest
                     },
                     new ApiClientCommand { ClientId = _takenClientId, ClientUuid = _takenClientUuid }
                 )
-            ).Should().BeOfType<ApplicationInsertResult.Success>();
+            )
+                .Should()
+                .BeOfType<ApplicationInsertResult.Success>();
             var secondApplication = await _applicationRepository.InsertApplication(
                 new ApplicationInsertCommand
                 {
@@ -1679,9 +1681,9 @@ public class ApiClientTests : DatabaseTest
                 Configuration.DatabaseOptions.Value.DatabaseConnection
             );
             return await connection.ExecuteScalarAsync<string>(
-                    """SELECT "CreatedBy" FROM "dmscs"."ApiClient" WHERE "Id" = @Id;""",
-                    new { Id = apiClientId }
-                ) ?? string.Empty;
+                """SELECT "CreatedBy" FROM "dmscs"."ApiClient" WHERE "Id" = @Id;""",
+                new { Id = apiClientId }
+            ) ?? string.Empty;
         }
     }
 

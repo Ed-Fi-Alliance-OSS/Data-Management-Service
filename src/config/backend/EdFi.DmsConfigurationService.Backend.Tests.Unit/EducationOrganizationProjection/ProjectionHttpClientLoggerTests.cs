@@ -82,10 +82,12 @@ public class ProjectionHttpClientLoggerTests
         [SetUp]
         public async Task Setup()
         {
-            (_records, _) = await SendThroughClientAsync(
-                RequestUrl,
-                _ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(Cursor) }
-            );
+            (_records, _) = await SendThroughClientAsync(RequestUrl, _ => new HttpResponseMessage(
+                HttpStatusCode.OK
+            )
+            {
+                Content = new StringContent(Cursor),
+            });
             _projectionRecord = _records.Single(record =>
                 record.Category == typeof(ProjectionHttpClientLogger).FullName
             );
@@ -136,9 +138,8 @@ public class ProjectionHttpClientLoggerTests
         [SetUp]
         public async Task Setup()
         {
-            (_records, _exception) = await SendThroughClientAsync(
-                RequestUrl,
-                _ => throw new HttpRequestException(HostileMessage, new SocketException(10061))
+            (_records, _exception) = await SendThroughClientAsync(RequestUrl, _ =>
+                throw new HttpRequestException(HostileMessage, new SocketException(10061))
             );
             _projectionRecord = _records.Single(record =>
                 record.Category == typeof(ProjectionHttpClientLogger).FullName

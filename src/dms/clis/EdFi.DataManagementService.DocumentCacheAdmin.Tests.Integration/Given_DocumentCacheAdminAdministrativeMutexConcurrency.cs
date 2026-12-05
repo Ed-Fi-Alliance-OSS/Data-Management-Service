@@ -283,58 +283,54 @@ public sealed class Given_DocumentCacheAdminMssqlRetryableIncompleteWorkflows
         await using DocumentCacheAdminCliTarget target =
             await Given_DocumentCacheAdminMssqlRebuildOnline.CreateReadyMssqlTargetAsync();
 
-        await Given_DocumentCacheAdminMssqlStatus.WithNestedTriggersAsync(
-            target,
-            enabled: true,
-            async () =>
-            {
-                DocumentCacheAdminCliSeededDocument document =
-                    await target.State.InsertMssqlDescriptorDocumentAsync(
-                        "MssqlRetryableIncomplete",
-                        contentVersion: 31
-                    );
-                await target.State.InsertMssqlDocumentCacheAsync(
-                    document,
-                    documentJson: """{"value":"stale-cache-before-timeout"}"""
+        await Given_DocumentCacheAdminMssqlStatus.WithNestedTriggersAsync(target, enabled: true, async () =>
+        {
+            DocumentCacheAdminCliSeededDocument document =
+                await target.State.InsertMssqlDescriptorDocumentAsync(
+                    "MssqlRetryableIncomplete",
+                    contentVersion: 31
                 );
-                await target.State.InsertMssqlProjectionWorkAsync(document);
-                await target.State.SetLifecycleAsync("Tracking", cacheAheadRecoveryRequired: false);
+            await target.State.InsertMssqlDocumentCacheAsync(
+                document,
+                documentJson: """{"value":"stale-cache-before-timeout"}"""
+            );
+            await target.State.InsertMssqlProjectionWorkAsync(document);
+            await target.State.SetLifecycleAsync("Tracking", cacheAheadRecoveryRequired: false);
 
-                await using DocumentCacheAdminCliProcessHarness harness =
-                    await DocumentCacheAdminCliProcessHarness.CreateAsync(target);
-                await AssertRetryableIncompleteRebuildProviderTimeoutAsync(harness, target);
+            await using DocumentCacheAdminCliProcessHarness harness =
+                await DocumentCacheAdminCliProcessHarness.CreateAsync(target);
+            await AssertRetryableIncompleteRebuildProviderTimeoutAsync(harness, target);
 
-                DocumentCacheAdminCliLifecycleState interruptedLifecycle =
-                    await target.State.ReadLifecycleAsync();
-                interruptedLifecycle.ProjectionLifecycleState.Should().Be("Resetting");
-                interruptedLifecycle.CacheAheadRecoveryRequired.Should().BeFalse();
-                DocumentCacheAdminCliMutableCounts interruptedCounts =
-                    await target.State.ReadMutableCountsAsync();
-                interruptedCounts.DocumentCacheRows.Should().Be(1);
-                interruptedCounts.WorkRows.Should().Be(1);
+            DocumentCacheAdminCliLifecycleState interruptedLifecycle =
+                await target.State.ReadLifecycleAsync();
+            interruptedLifecycle.ProjectionLifecycleState.Should().Be("Resetting");
+            interruptedLifecycle.CacheAheadRecoveryRequired.Should().BeFalse();
+            DocumentCacheAdminCliMutableCounts interruptedCounts =
+                await target.State.ReadMutableCountsAsync();
+            interruptedCounts.DocumentCacheRows.Should().Be(1);
+            interruptedCounts.WorkRows.Should().Be(1);
 
-                JsonObject interruptedStatus = await RunStatusAndReadTargetAsync(harness, target);
-                AssertRetryableIncompleteRebuildStatus(interruptedStatus);
+            JsonObject interruptedStatus = await RunStatusAndReadTargetAsync(harness, target);
+            AssertRetryableIncompleteRebuildStatus(interruptedStatus);
 
-                DocumentCacheAdminCliProcessResult retryResult = await RunRebuildOnlineAsync(harness, target);
-                JsonObject completedResult = DocumentCacheAdminCliCommandResultAssertions.AssertCommandResult(
-                    retryResult,
-                    target,
-                    DocumentCacheAdminExitCodes.Success
-                );
-                completedResult["status"]!.GetValue<string>().Should().Be("completed");
-                completedResult["classification"]!.GetValue<string>().Should().Be("succeeded");
-                completedResult["mutated"]!.GetValue<bool>().Should().BeTrue();
-                completedResult["lifecycle"]!.GetValue<string>().Should().Be("tracking");
+            DocumentCacheAdminCliProcessResult retryResult = await RunRebuildOnlineAsync(harness, target);
+            JsonObject completedResult = DocumentCacheAdminCliCommandResultAssertions.AssertCommandResult(
+                retryResult,
+                target,
+                DocumentCacheAdminExitCodes.Success
+            );
+            completedResult["status"]!.GetValue<string>().Should().Be("completed");
+            completedResult["classification"]!.GetValue<string>().Should().Be("succeeded");
+            completedResult["mutated"]!.GetValue<bool>().Should().BeTrue();
+            completedResult["lifecycle"]!.GetValue<string>().Should().Be("tracking");
 
-                DocumentCacheAdminCliLifecycleState lifecycle = await target.State.ReadLifecycleAsync();
-                lifecycle.ProjectionLifecycleState.Should().Be("Tracking");
-                lifecycle.CacheAheadRecoveryRequired.Should().BeFalse();
-                DocumentCacheAdminCliMutableCounts counts = await target.State.ReadMutableCountsAsync();
-                counts.DocumentCacheRows.Should().Be(1);
-                counts.WorkRows.Should().Be(0);
-            }
-        );
+            DocumentCacheAdminCliLifecycleState lifecycle = await target.State.ReadLifecycleAsync();
+            lifecycle.ProjectionLifecycleState.Should().Be("Tracking");
+            lifecycle.CacheAheadRecoveryRequired.Should().BeFalse();
+            DocumentCacheAdminCliMutableCounts counts = await target.State.ReadMutableCountsAsync();
+            counts.DocumentCacheRows.Should().Be(1);
+            counts.WorkRows.Should().Be(0);
+        });
     }
 }
 
@@ -355,60 +351,56 @@ public sealed class Given_DocumentCacheAdminMssqlAdministrativeMutex
             MssqlAliasConnectionString(target.ConnectionString)
         );
 
-        await Given_DocumentCacheAdminMssqlStatus.WithNestedTriggersAsync(
-            target,
-            enabled: true,
-            async () =>
+        await Given_DocumentCacheAdminMssqlStatus.WithNestedTriggersAsync(target, enabled: true, async () =>
+        {
+            DocumentCacheAdminCliMssqlInsertTransaction? blockingInsert =
+                await target.State.BeginMssqlCanonicalInsertTransactionAsync();
+
+            try
             {
-                DocumentCacheAdminCliMssqlInsertTransaction? blockingInsert =
-                    await target.State.BeginMssqlCanonicalInsertTransactionAsync();
+                await using DocumentCacheAdminCliProcessHarness ownerHarness =
+                    await DocumentCacheAdminCliProcessHarness.CreateAsync(target);
+                await using DocumentCacheAdminCliProcessHarness contenderHarness =
+                    await DocumentCacheAdminCliProcessHarness.CreateAsync(aliasTarget);
 
-                try
+                await using DocumentCacheAdminCliRunningProcess ownerProcess = StartActivateNewEmpty(
+                    ownerHarness,
+                    target
+                );
+                await WaitForAdministrativeMutexOwnerAsync(target, ownerProcess);
+
+                await using DocumentCacheAdminCliRunningProcess contenderProcess = StartScrub(
+                    contenderHarness,
+                    aliasTarget
+                );
+                await WaitForAdministrativeMutexWaiterAsync(target, contenderProcess);
+                await AssertStillRunningAsync(
+                    contenderProcess,
+                    "aliases of the same SQL Server database must wait on the shared mutex"
+                );
+
+                (await target.State.ReadAdministrativeMutexGrantedCountAsync()).Should().Be(1);
+
+                await blockingInsert.DisposeAsync();
+                blockingInsert = null;
+
+                AssertActivationSucceeded(
+                    await ownerProcess.WaitForExitAsync(TimeSpan.FromSeconds(60)),
+                    target
+                );
+                AssertScrubSucceeded(
+                    await contenderProcess.WaitForExitAsync(TimeSpan.FromSeconds(60)),
+                    aliasTarget
+                );
+            }
+            finally
+            {
+                if (blockingInsert is not null)
                 {
-                    await using DocumentCacheAdminCliProcessHarness ownerHarness =
-                        await DocumentCacheAdminCliProcessHarness.CreateAsync(target);
-                    await using DocumentCacheAdminCliProcessHarness contenderHarness =
-                        await DocumentCacheAdminCliProcessHarness.CreateAsync(aliasTarget);
-
-                    await using DocumentCacheAdminCliRunningProcess ownerProcess = StartActivateNewEmpty(
-                        ownerHarness,
-                        target
-                    );
-                    await WaitForAdministrativeMutexOwnerAsync(target, ownerProcess);
-
-                    await using DocumentCacheAdminCliRunningProcess contenderProcess = StartScrub(
-                        contenderHarness,
-                        aliasTarget
-                    );
-                    await WaitForAdministrativeMutexWaiterAsync(target, contenderProcess);
-                    await AssertStillRunningAsync(
-                        contenderProcess,
-                        "aliases of the same SQL Server database must wait on the shared mutex"
-                    );
-
-                    (await target.State.ReadAdministrativeMutexGrantedCountAsync()).Should().Be(1);
-
                     await blockingInsert.DisposeAsync();
-                    blockingInsert = null;
-
-                    AssertActivationSucceeded(
-                        await ownerProcess.WaitForExitAsync(TimeSpan.FromSeconds(60)),
-                        target
-                    );
-                    AssertScrubSucceeded(
-                        await contenderProcess.WaitForExitAsync(TimeSpan.FromSeconds(60)),
-                        aliasTarget
-                    );
-                }
-                finally
-                {
-                    if (blockingInsert is not null)
-                    {
-                        await blockingInsert.DisposeAsync();
-                    }
                 }
             }
-        );
+        });
     }
 
     [Test]

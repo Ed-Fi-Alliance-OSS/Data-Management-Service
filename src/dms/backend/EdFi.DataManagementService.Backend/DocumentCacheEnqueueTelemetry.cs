@@ -427,10 +427,10 @@ internal sealed class DocumentCacheEnqueueTelemetry(
         1,
         (options ?? throw new ArgumentNullException(nameof(options))).Value.Projector.PageSize
     );
-    private readonly TimeProvider _timeProvider =
-        timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
-    private readonly ILogger<DocumentCacheEnqueueTelemetry> _logger =
-        logger ?? NullLogger<DocumentCacheEnqueueTelemetry>.Instance;
+    private readonly TimeProvider _timeProvider = timeProvider
+        ?? throw new ArgumentNullException(nameof(timeProvider));
+    private readonly ILogger<DocumentCacheEnqueueTelemetry> _logger = logger
+        ?? NullLogger<DocumentCacheEnqueueTelemetry>.Instance;
     private readonly IDocumentCacheTargetRegistry? _targetRegistry = targetRegistry;
     private readonly ConcurrentDictionary<DocumentCacheTargetKey, RetainedFailureWindow> _failureWindows =
         new();

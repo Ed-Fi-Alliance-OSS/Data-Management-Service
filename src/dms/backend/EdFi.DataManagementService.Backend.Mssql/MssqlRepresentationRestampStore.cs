@@ -36,10 +36,10 @@ public sealed class MssqlRepresentationRestampStore(
 
     private static readonly JsonSerializerOptions _jsonOptions = new(JsonSerializerDefaults.Web);
 
-    private readonly IMappingSetProvider _mappingSetProvider =
-        mappingSetProvider ?? throw new ArgumentNullException(nameof(mappingSetProvider));
-    private readonly IRuntimeMappingSetCompiler _runtimeMappingSetCompiler =
-        runtimeMappingSetCompiler ?? throw new ArgumentNullException(nameof(runtimeMappingSetCompiler));
+    private readonly IMappingSetProvider _mappingSetProvider = mappingSetProvider
+        ?? throw new ArgumentNullException(nameof(mappingSetProvider));
+    private readonly IRuntimeMappingSetCompiler _runtimeMappingSetCompiler = runtimeMappingSetCompiler
+        ?? throw new ArgumentNullException(nameof(runtimeMappingSetCompiler));
 
     public async Task<long> GetMaxChangeVersionAsync(
         IRelationalWriteSession session,
@@ -799,28 +799,20 @@ public sealed class MssqlRepresentationRestampStore(
         new(name, value, parameter => ((SqlParameter)parameter).SqlDbType = dbType);
 
     private static RelationalParameter NVarCharMaxParameter(string name, string value) =>
-        new(
-            name,
-            value,
-            parameter =>
-            {
-                var sqlParameter = (SqlParameter)parameter;
-                sqlParameter.SqlDbType = SqlDbType.NVarChar;
-                sqlParameter.Size = -1;
-            }
-        );
+        new(name, value, parameter =>
+        {
+            var sqlParameter = (SqlParameter)parameter;
+            sqlParameter.SqlDbType = SqlDbType.NVarChar;
+            sqlParameter.Size = -1;
+        });
 
     private static RelationalParameter StructuredParameter(string name, DataTable table, string typeName) =>
-        new(
-            name,
-            table,
-            parameter =>
-            {
-                var sqlParameter = (SqlParameter)parameter;
-                sqlParameter.SqlDbType = SqlDbType.Structured;
-                sqlParameter.TypeName = typeName;
-            }
-        );
+        new(name, table, parameter =>
+        {
+            var sqlParameter = (SqlParameter)parameter;
+            sqlParameter.SqlDbType = SqlDbType.Structured;
+            sqlParameter.TypeName = typeName;
+        });
 
     private static async Task<int> ExecuteNonQueryAsync(
         IRelationalWriteSession session,

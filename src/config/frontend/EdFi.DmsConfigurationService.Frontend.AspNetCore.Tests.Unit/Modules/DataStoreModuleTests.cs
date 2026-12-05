@@ -68,13 +68,11 @@ public class DataStoreModuleTests
                         .Get<IdentitySettings>()!;
                     collection.AddAuthorization(options =>
                     {
-                        options.AddPolicy(
-                            SecurityConstants.ServicePolicy,
-                            policy =>
-                                policy.RequireClaim(
-                                    identitySettings.RoleClaimType,
-                                    identitySettings.ConfigServiceRole
-                                )
+                        options.AddPolicy(SecurityConstants.ServicePolicy, policy =>
+                            policy.RequireClaim(
+                                identitySettings.RoleClaimType,
+                                identitySettings.ConfigServiceRole
+                            )
                         );
 
                         AuthorizationScopePolicies.Add(options);

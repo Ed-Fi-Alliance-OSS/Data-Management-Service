@@ -1183,9 +1183,8 @@ public static class CdcProviderSetupObservationValidator
 
         if (
             observation.SetupOutcome == CdcProviderSetupOutcome.Satisfied
-            && Array.Exists(
-                states,
-                state => state is not (CdcProviderSetupState.Matched or CdcProviderSetupState.NotApplicable)
+            && Array.Exists(states, state =>
+                state is not (CdcProviderSetupState.Matched or CdcProviderSetupState.NotApplicable)
             )
         )
         {
@@ -1569,10 +1568,8 @@ public static class CdcKafkaPolicyObservationValidator
 
         if (
             observation.PolicyState == CdcKafkaPolicyState.Satisfied
-            && Array.Exists(
-                states,
-                state =>
-                    state is not (CdcKafkaPolicyItemState.Satisfied or CdcKafkaPolicyItemState.NotApplicable)
+            && Array.Exists(states, state =>
+                state is not (CdcKafkaPolicyItemState.Satisfied or CdcKafkaPolicyItemState.NotApplicable)
             )
         )
         {
@@ -2118,14 +2115,12 @@ public static class CdcConnectorConfigurationObservationValidator
             observation.ConfigurationState == CdcConnectorConfigurationState.Matched
             && (
                 observation.TaskCount != 1
-                || Array.Exists(
-                    states,
-                    state =>
-                        state
-                            is not (
-                                CdcConnectorConfigurationItemState.Matched
-                                or CdcConnectorConfigurationItemState.NotApplicable
-                            )
+                || Array.Exists(states, state =>
+                    state
+                        is not (
+                            CdcConnectorConfigurationItemState.Matched
+                            or CdcConnectorConfigurationItemState.NotApplicable
+                        )
                 )
             )
         )

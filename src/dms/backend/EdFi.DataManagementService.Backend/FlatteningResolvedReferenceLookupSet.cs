@@ -40,21 +40,19 @@ internal sealed class FlatteningResolvedReferenceLookupSet
         Dictionary<DescriptorUriLookupKey, int> descriptorIdByUri
     )
     {
-        _documentReferenceBindings =
-            documentReferenceBindings ?? throw new ArgumentNullException(nameof(documentReferenceBindings));
-        _documentReferenceMapsByBindingIndex =
-            documentReferenceMapsByBindingIndex
+        _documentReferenceBindings = documentReferenceBindings
+            ?? throw new ArgumentNullException(nameof(documentReferenceBindings));
+        _documentReferenceMapsByBindingIndex = documentReferenceMapsByBindingIndex
             ?? throw new ArgumentNullException(nameof(documentReferenceMapsByBindingIndex));
         _deferredMissingDocumentReferenceMapsByBindingIndex =
             deferredMissingDocumentReferenceMapsByBindingIndex
             ?? throw new ArgumentNullException(nameof(deferredMissingDocumentReferenceMapsByBindingIndex));
-        _identityBindingByColumnByBindingIndex =
-            identityBindingByColumnByBindingIndex
+        _identityBindingByColumnByBindingIndex = identityBindingByColumnByBindingIndex
             ?? throw new ArgumentNullException(nameof(identityBindingByColumnByBindingIndex));
-        _descriptorIdMapsByKey =
-            descriptorIdMapsByKey ?? throw new ArgumentNullException(nameof(descriptorIdMapsByKey));
-        _descriptorResourceByPath =
-            descriptorResourceByPath ?? throw new ArgumentNullException(nameof(descriptorResourceByPath));
+        _descriptorIdMapsByKey = descriptorIdMapsByKey
+            ?? throw new ArgumentNullException(nameof(descriptorIdMapsByKey));
+        _descriptorResourceByPath = descriptorResourceByPath
+            ?? throw new ArgumentNullException(nameof(descriptorResourceByPath));
         _descriptorIdByUri = descriptorIdByUri ?? throw new ArgumentNullException(nameof(descriptorIdByUri));
     }
 

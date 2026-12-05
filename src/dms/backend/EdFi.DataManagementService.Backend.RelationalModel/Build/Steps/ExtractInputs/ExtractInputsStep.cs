@@ -24,8 +24,8 @@ public sealed class ExtractInputsStep : IRelationalModelBuilderStep
     {
         ArgumentNullException.ThrowIfNull(context);
 
-        var apiSchemaRoot =
-            context.ApiSchemaRoot ?? throw new InvalidOperationException("ApiSchema root must be provided.");
+        var apiSchemaRoot = context.ApiSchemaRoot
+            ?? throw new InvalidOperationException("ApiSchema root must be provided.");
 
         var projectSchema = RequireObject(apiSchemaRoot["projectSchema"], "projectSchema");
         var projectName = RequireString(projectSchema, "projectName");
@@ -61,8 +61,7 @@ public sealed class ExtractInputsStep : IRelationalModelBuilderStep
         }
 
         var resourceName = RequireString(resourceSchema, "resourceName");
-        var isDescriptor =
-            resourceSchema["isDescriptor"]?.GetValue<bool>()
+        var isDescriptor = resourceSchema["isDescriptor"]?.GetValue<bool>()
             ?? throw new InvalidOperationException(
                 "Expected isDescriptor to be on ResourceSchema, invalid ApiSchema."
             );
@@ -75,8 +74,7 @@ public sealed class ExtractInputsStep : IRelationalModelBuilderStep
             resourceSchema,
             "superclassResourceName"
         );
-        var jsonSchemaForInsert =
-            resourceSchema["jsonSchemaForInsert"]
+        var jsonSchemaForInsert = resourceSchema["jsonSchemaForInsert"]
             ?? throw new InvalidOperationException(
                 "Expected jsonSchemaForInsert to be on ResourceSchema, invalid ApiSchema."
             );

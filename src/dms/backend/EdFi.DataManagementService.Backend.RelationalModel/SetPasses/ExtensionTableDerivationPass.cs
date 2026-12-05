@@ -176,8 +176,7 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
         ProjectSchemaInfo extensionProject
     )
     {
-        var jsonSchemaForInsert =
-            extensionContext.JsonSchemaForInsert
+        var jsonSchemaForInsert = extensionContext.JsonSchemaForInsert
             ?? throw new InvalidOperationException(
                 "JsonSchemaForInsert must be provided before deriving extension tables."
             );

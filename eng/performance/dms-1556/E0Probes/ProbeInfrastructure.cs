@@ -214,77 +214,74 @@ public static class ProbeHost
                 options.DefaultAuthenticateScheme = JwtBearerDefaults.AuthenticationScheme;
                 options.DefaultChallengeScheme = JwtBearerDefaults.AuthenticationScheme;
             })
-            .AddJwtBearer(
-                JwtBearerDefaults.AuthenticationScheme,
-                options =>
+            .AddJwtBearer(JwtBearerDefaults.AuthenticationScheme, options =>
+            {
+                options.Authority = authority;
+                options.MetadataAddress = $"{authority}/.well-known/openid-configuration";
+                options.SaveToken = true;
+                options.Audience = Audience;
+                options.RequireHttpsMetadata = false;
+                options.TokenValidationParameters = new TokenValidationParameters
                 {
-                    options.Authority = authority;
-                    options.MetadataAddress = $"{authority}/.well-known/openid-configuration";
-                    options.SaveToken = true;
-                    options.Audience = Audience;
-                    options.RequireHttpsMetadata = false;
-                    options.TokenValidationParameters = new TokenValidationParameters
-                    {
-                        ValidateAudience = true,
-                        ValidateIssuer = true,
-                        ValidateIssuerSigningKey = true,
-                        ValidIssuer = authority,
-                        RoleClaimType = RoleClaimType,
-                    };
+                    ValidateAudience = true,
+                    ValidateIssuer = true,
+                    ValidateIssuerSigningKey = true,
+                    ValidIssuer = authority,
+                    RoleClaimType = RoleClaimType,
+                };
 
-                    // The probe difference vs. today's CMS: a plain IConfigurationManager
-                    // instead of the blocking IssuerSigningKeyResolver.
-                    options.ConfigurationManager = manager;
+                // The probe difference vs. today's CMS: a plain IConfigurationManager
+                // instead of the blocking IssuerSigningKeyResolver.
+                options.ConfigurationManager = manager;
 
-                    if (useRecordingTokenHandler)
-                    {
-                        options.TokenHandlers.Clear();
-                        options.TokenHandlers.Add(new RecordingTokenHandler(capture));
-                    }
-
-                    options.Events = new JwtBearerEvents
-                    {
-                        OnMessageReceived = async context =>
-                        {
-                            if (boundaryProviderCheck && manager.State != ScratchProviderState.Usable)
-                            {
-                                // Boundary prototype (D-3 shape): classify unavailability
-                                // via context.Fail(exception) before any retrieval.
-                                context.Fail(
-                                    new ScratchKeysUnavailableException(
-                                        $"scratch provider state: {manager.State}"
-                                    )
-                                );
-                                return;
-                            }
-                            if (onMessageReceived is not null)
-                            {
-                                await onMessageReceived(context);
-                            }
-                        },
-                        OnAuthenticationFailed = context =>
-                        {
-                            capture.AuthenticationFailures.Enqueue(context.Exception);
-                            if (translateOnAuthenticationFailed)
-                            {
-                                context.Fail(context.Exception);
-                            }
-                            return Task.CompletedTask;
-                        },
-                        OnChallenge = context =>
-                        {
-                            capture.ChallengeFailures.Enqueue(context.AuthenticateFailure);
-                            if (context.AuthenticateFailure is ScratchKeysUnavailableException)
-                            {
-                                context.HandleResponse();
-                                context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
-                                context.Response.Headers.RetryAfter = "30";
-                            }
-                            return Task.CompletedTask;
-                        },
-                    };
+                if (useRecordingTokenHandler)
+                {
+                    options.TokenHandlers.Clear();
+                    options.TokenHandlers.Add(new RecordingTokenHandler(capture));
                 }
-            );
+
+                options.Events = new JwtBearerEvents
+                {
+                    OnMessageReceived = async context =>
+                    {
+                        if (boundaryProviderCheck && manager.State != ScratchProviderState.Usable)
+                        {
+                            // Boundary prototype (D-3 shape): classify unavailability
+                            // via context.Fail(exception) before any retrieval.
+                            context.Fail(
+                                new ScratchKeysUnavailableException(
+                                    $"scratch provider state: {manager.State}"
+                                )
+                            );
+                            return;
+                        }
+                        if (onMessageReceived is not null)
+                        {
+                            await onMessageReceived(context);
+                        }
+                    },
+                    OnAuthenticationFailed = context =>
+                    {
+                        capture.AuthenticationFailures.Enqueue(context.Exception);
+                        if (translateOnAuthenticationFailed)
+                        {
+                            context.Fail(context.Exception);
+                        }
+                        return Task.CompletedTask;
+                    },
+                    OnChallenge = context =>
+                    {
+                        capture.ChallengeFailures.Enqueue(context.AuthenticateFailure);
+                        if (context.AuthenticateFailure is ScratchKeysUnavailableException)
+                        {
+                            context.HandleResponse();
+                            context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+                            context.Response.Headers.RetryAfter = "30";
+                        }
+                        return Task.CompletedTask;
+                    },
+                };
+            });
         builder.Services.AddAuthorization();
 
         WebApplication app = builder.Build();

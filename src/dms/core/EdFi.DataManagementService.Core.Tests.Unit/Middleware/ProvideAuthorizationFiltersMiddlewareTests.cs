@@ -62,14 +62,11 @@ public class ProvideAuthorizationFiltersMiddlewareTests
     {
         var middleware = new ProvideAuthorizationFiltersMiddleware(NullLogger.Instance);
 
-        await middleware.Execute(
-            requestInfo,
-            () =>
-            {
-                onNext();
-                return Task.CompletedTask;
-            }
-        );
+        await middleware.Execute(requestInfo, () =>
+        {
+            onNext();
+            return Task.CompletedTask;
+        });
     }
 
     private static void AssertRawStrategyEvaluators(RequestInfo requestInfo)

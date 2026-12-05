@@ -69,8 +69,8 @@ internal sealed class FakeReadPath(PerfExecutedCell cell)
             _commands.Add(new ObservedDbCommand("SELECT hydration batch", 0.5));
         }
 
-        string body =
-            BodyAt?.Invoke(request) ?? ReadPageSamples.Page(cell.Offset, cell.PageSize).ToJsonString();
+        string body = BodyAt?.Invoke(request)
+            ?? ReadPageSamples.Page(cell.Offset, cell.PageSize).ToJsonString();
         return Task.FromResult((HttpStatusCode.OK, body));
     }
 
@@ -473,11 +473,8 @@ public class Given_A_Verification_Failure_At_Measured_Iteration_7
     [SetUp]
     public async Task Setup()
     {
-        _observer = new PerfBenchmarkReadObserver(
-            ReadPageSamples.DeepOffset,
-            Warmup,
-            60,
-            () => ReadPageSamples.Stamp(0)
+        _observer = new PerfBenchmarkReadObserver(ReadPageSamples.DeepOffset, Warmup, 60, () =>
+            ReadPageSamples.Stamp(0)
         );
         FakeReadPath path = new(ReadPageSamples.ZeroSmall)
         {
@@ -540,11 +537,8 @@ public class Given_Every_Planned_Read_Completes
     public async Task Setup()
     {
         _second = 0;
-        _observer = new PerfBenchmarkReadObserver(
-            ReadPageSamples.DeepOffset,
-            2,
-            5,
-            () => ReadPageSamples.Stamp(++_second)
+        _observer = new PerfBenchmarkReadObserver(ReadPageSamples.DeepOffset, 2, 5, () =>
+            ReadPageSamples.Stamp(++_second)
         );
 
         foreach (

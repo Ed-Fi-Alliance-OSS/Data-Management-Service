@@ -362,18 +362,15 @@ public class MssqlSchemaIntrospector : SchemaIntrospectorBase
         }
         var inClause = $"IN ({string.Join(", ", paramNames)})";
 
-        return (
-            inClause,
-            command =>
+        return (inClause, command =>
+        {
+            for (int i = 0; i < allowlist.Count; i++)
             {
-                for (int i = 0; i < allowlist.Count; i++)
-                {
-                    var param = command.CreateParameter();
-                    param.ParameterName = $"@s{i}";
-                    param.Value = allowlist[i];
-                    command.Parameters.Add(param);
-                }
+                var param = command.CreateParameter();
+                param.ParameterName = $"@s{i}";
+                param.Value = allowlist[i];
+                command.Parameters.Add(param);
             }
-        );
+        });
     }
 }

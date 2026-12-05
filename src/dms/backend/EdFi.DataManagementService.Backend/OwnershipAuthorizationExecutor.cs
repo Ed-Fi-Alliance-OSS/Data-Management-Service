@@ -69,8 +69,8 @@ internal sealed class OwnershipAuthorizationExecutor(
     IRelationshipAuthorizationProviderFailureExtractor? providerFailureExtractor = null
 ) : IOwnershipAuthorizationExecutor
 {
-    private readonly IRelationalCommandExecutor _commandExecutor =
-        commandExecutor ?? throw new ArgumentNullException(nameof(commandExecutor));
+    private readonly IRelationalCommandExecutor _commandExecutor = commandExecutor
+        ?? throw new ArgumentNullException(nameof(commandExecutor));
     private readonly IRelationshipAuthorizationProviderFailureExtractor _providerFailureExtractor =
         providerFailureExtractor ?? DefaultRelationshipAuthorizationProviderFailureExtractor.Instance;
 

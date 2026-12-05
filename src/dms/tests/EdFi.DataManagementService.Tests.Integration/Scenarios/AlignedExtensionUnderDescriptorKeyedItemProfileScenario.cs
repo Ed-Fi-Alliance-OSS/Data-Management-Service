@@ -196,8 +196,7 @@ internal static class AlignedExtensionUnderDescriptorKeyedItemProfileScenario
 
     private static void AssertStoredExtension(JsonObject address, HttpMethod method, string? expectedComplex)
     {
-        JsonObject sample =
-            address["_ext"]?["sample"]?.AsObject()
+        JsonObject sample = address["_ext"]?["sample"]?.AsObject()
             ?? throw new InvalidOperationException(
                 $"{method}: the address has no Sample extension: {address}"
             );

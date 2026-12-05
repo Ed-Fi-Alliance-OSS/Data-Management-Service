@@ -166,10 +166,7 @@ public sealed class UniqueIdValidator : ICustomResourceValidator
     // The submitted value is deliberately not quoted back: a failure message reaches the 400
     // body, and keeping submitted data out of it is what lets a deployment log these messages if
     // it chooses to.
-    private static IReadOnlyList<CustomValidationFailure> NotFound(
-        string resourceName,
-        string member
-    ) =>
+    private static IReadOnlyList<CustomValidationFailure> NotFound(string resourceName, string member) =>
         [
             new CustomValidationFailure.OnPath(
                 $"$.{member}",
@@ -207,19 +204,14 @@ public sealed class UniqueIdValidationPlugin : EdFiApiPlugin
     // Plugins:Allowed. The host treats a mismatch as fatal.
     public override string Name => "Acme.UniqueIdValidation";
 
-    public override void ContributeServices(
-        IServiceCollection services,
-        IConfiguration configuration
-    )
+    public override void ContributeServices(IServiceCollection services, IConfiguration configuration)
     {
         // The section-binding overload, from Microsoft.Extensions.Options.ConfigurationExtensions.
         // There is no Action<TOptions> default registered ahead of it, unlike the sample in
         // CUSTOM-VALIDATION.md: every default here already lives on the options type itself
         // (Timeout), and BaseAddress deliberately has none, so a deployment that configures nothing
         // fails clearly rather than silently calling an address nobody chose.
-        services.Configure<UniqueIdValidationOptions>(
-            configuration.GetSection("UniqueIdValidation")
-        );
+        services.Configure<UniqueIdValidationOptions>(configuration.GetSection("UniqueIdValidation"));
 
         services
             .AddHttpClient(UniqueIdValidator.HttpClientName)
@@ -269,9 +261,7 @@ public sealed class UniqueIdValidationPlugin : EdFiApiPlugin
             // is redirected to a sign-in or landing page answering 200 would then read as "this
             // UniqueId exists". With this off, a redirect is an answer outside the contract and
             // faults like any other.
-            .ConfigurePrimaryHttpMessageHandler(() =>
-                new SocketsHttpHandler { AllowAutoRedirect = false }
-            )
+            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false })
             // The factory's default logging writes each request URI at Information, and the
             // UniqueId is in that URI's path, which its redaction leaves intact. A UniqueId is
             // student or staff data taken from the request body, so it must not reach the host's
@@ -282,9 +272,7 @@ public sealed class UniqueIdValidationPlugin : EdFiApiPlugin
         // unkeyed, and an implementation type. TryAddEnumerable is required because it adds to the
         // collection rather than replacing it, so an earlier plugin's validator survives this call
         // and this one survives a later plugin's.
-        services.TryAddEnumerable(
-            ServiceDescriptor.Transient<ICustomResourceValidator, UniqueIdValidator>()
-        );
+        services.TryAddEnumerable(ServiceDescriptor.Transient<ICustomResourceValidator, UniqueIdValidator>());
     }
 }
 ```

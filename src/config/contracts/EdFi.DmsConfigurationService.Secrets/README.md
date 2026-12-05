@@ -242,8 +242,7 @@ public sealed class KeyVaultConfigurationPlugin : EdFiApiPlugin
         // The vault address is ordinary operator configuration, read from what is already layered.
         // Throwing here fails startup naming this plugin, which is the right outcome for a plugin
         // allowlisted without the one setting it needs.
-        string vaultUri =
-            bootstrapConfiguration["Acme:KeyVault:VaultUri"]
+        string vaultUri = bootstrapConfiguration["Acme:KeyVault:VaultUri"]
             ?? throw new InvalidOperationException(
                 "Set Acme:KeyVault:VaultUri to the vault's address, such as https://my-vault.vault.azure.net/."
             );
@@ -295,8 +294,7 @@ public sealed class ParameterStoreConfigurationPlugin : EdFiApiPlugin
     )
     {
         // The parameter path is ordinary operator configuration, read from what is already layered.
-        string path =
-            bootstrapConfiguration["Acme:ParameterStore:ConfigurationPath"]
+        string path = bootstrapConfiguration["Acme:ParameterStore:ConfigurationPath"]
             ?? throw new InvalidOperationException(
                 "Set Acme:ParameterStore:ConfigurationPath to the parameter path to load, such as /edfi/cms."
             );
@@ -354,8 +352,7 @@ public sealed class ParameterStoreSecretsPlugin : EdFiApiPlugin
 
     public override void ContributeServices(IServiceCollection services, IConfiguration configuration)
     {
-        string root =
-            configuration["Acme:ParameterStore:SecretsRoot"]
+        string root = configuration["Acme:ParameterStore:SecretsRoot"]
             ?? throw new InvalidOperationException(
                 "Set Acme:ParameterStore:SecretsRoot to the path secret references resolve under, such as /edfi/cms/secrets."
             );

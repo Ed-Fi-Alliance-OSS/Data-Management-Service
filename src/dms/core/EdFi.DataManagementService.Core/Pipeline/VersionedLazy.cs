@@ -15,10 +15,10 @@ namespace EdFi.DataManagementService.Core.Pipeline;
 /// <param name="versionProvider">The delegate to invoke to get the current version.</param>
 internal class VersionedLazy<T>(Func<T> valueFactory, Func<Guid> versionProvider)
 {
-    private readonly Func<T> _valueFactory =
-        valueFactory ?? throw new ArgumentNullException(nameof(valueFactory));
-    private readonly Func<Guid> _versionProvider =
-        versionProvider ?? throw new ArgumentNullException(nameof(versionProvider));
+    private readonly Func<T> _valueFactory = valueFactory
+        ?? throw new ArgumentNullException(nameof(valueFactory));
+    private readonly Func<Guid> _versionProvider = versionProvider
+        ?? throw new ArgumentNullException(nameof(versionProvider));
     private readonly object _lock = new();
     private T? _cachedValue;
     private Guid _cachedVersion;

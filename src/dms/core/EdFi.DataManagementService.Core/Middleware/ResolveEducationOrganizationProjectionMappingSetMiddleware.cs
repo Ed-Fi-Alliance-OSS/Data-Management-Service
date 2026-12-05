@@ -41,15 +41,13 @@ internal class ResolveEducationOrganizationProjectionMappingSetMiddleware(
 
         // Both are composition defects rather than request outcomes: the schema step always sets the
         // fingerprint before this step runs, and target resolution has already required a compiler.
-        string effectiveSchemaHash =
-            requestInfo.DatabaseFingerprint?.EffectiveSchemaHash
+        string effectiveSchemaHash = requestInfo.DatabaseFingerprint?.EffectiveSchemaHash
             ?? throw new InvalidOperationException(
                 "The database fingerprint was not resolved before projection mapping set resolution. "
                     + "ValidateEducationOrganizationProjectionTargetSchemaMiddleware must run first."
             );
 
-        SqlDialect dialect =
-            _dialect
+        SqlDialect dialect = _dialect
             ?? throw new InvalidOperationException(
                 "No runtime mapping set compiler is registered, so the deployment's dialect is unknown."
             );

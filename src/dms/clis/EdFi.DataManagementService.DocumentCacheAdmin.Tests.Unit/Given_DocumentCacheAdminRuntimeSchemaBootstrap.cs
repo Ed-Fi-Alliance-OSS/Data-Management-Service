@@ -110,14 +110,11 @@ public sealed class Given_DocumentCacheAdminRuntimeSchemaBootstrap
         ThrowingMappingSetProvider mappingSetProvider = new(
             "Common CLI runtime initialization must not compile a mapping set."
         );
-        await using ServiceProvider serviceProvider = CreateServiceProvider(
-            datastore,
-            services =>
-            {
-                services.RemoveAll<IRuntimeMappingSetCompiler>();
-                services.Replace(ServiceDescriptor.Singleton<IMappingSetProvider>(mappingSetProvider));
-            }
-        );
+        await using ServiceProvider serviceProvider = CreateServiceProvider(datastore, services =>
+        {
+            services.RemoveAll<IRuntimeMappingSetCompiler>();
+            services.Replace(ServiceDescriptor.Singleton<IMappingSetProvider>(mappingSetProvider));
+        });
 
         await DocumentCacheAdminRuntimeInitializer.InitializeAsync(serviceProvider);
 

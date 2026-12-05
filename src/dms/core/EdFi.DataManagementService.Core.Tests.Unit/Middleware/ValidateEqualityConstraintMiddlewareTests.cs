@@ -189,14 +189,11 @@ public class ValidateEqualityConstraintMiddlewareTests
 
             _nextCalls = 0;
             await Middleware()
-                .Execute(
-                    _requestInfo,
-                    () =>
-                    {
-                        _nextCalls++;
-                        return Task.CompletedTask;
-                    }
-                );
+                .Execute(_requestInfo, () =>
+                {
+                    _nextCalls++;
+                    return Task.CompletedTask;
+                });
         }
 
         [Test]
@@ -311,14 +308,11 @@ public class ValidateEqualityConstraintMiddlewareTests
             );
 
             await Middleware()
-                .Execute(
-                    _requestInfo,
-                    () =>
-                    {
-                        _nextCalled = true;
-                        return Task.CompletedTask;
-                    }
-                );
+                .Execute(_requestInfo, () =>
+                {
+                    _nextCalled = true;
+                    return Task.CompletedTask;
+                });
         }
 
         [Test]

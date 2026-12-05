@@ -119,8 +119,9 @@ RunBootstrapPhase(
             options.Limits.MaxRequestBodySize = maxRequestBodySizeBytes;
         });
 
-        var reverseProxySettings =
-            builder.Configuration.GetSection("AppSettings:ReverseProxy").Get<ReverseProxySettings>()
+        var reverseProxySettings = builder
+            .Configuration.GetSection("AppSettings:ReverseProxy")
+            .Get<ReverseProxySettings>()
             ?? new ReverseProxySettings();
         useReverseProxyHeaders = reverseProxySettings.UseForwardedHeaders;
 
@@ -132,31 +133,24 @@ RunBootstrapPhase(
         }
 
         // Add CORS policy to allow Swagger UI to access the API
-        string swaggerUiOrigin =
-            builder.Configuration.GetValue<string>("Cors:SwaggerUIOrigin") ?? "http://localhost:8082";
+        string swaggerUiOrigin = builder.Configuration.GetValue<string>("Cors:SwaggerUIOrigin")
+            ?? "http://localhost:8082";
         builder.Services.AddCors(options =>
         {
-            options.AddPolicy(
-                "AllowSwaggerUI",
-                policy =>
-                {
-                    policy.WithOrigins(swaggerUiOrigin).AllowAnyHeader().AllowAnyMethod();
+            options.AddPolicy("AllowSwaggerUI", policy =>
+            {
+                policy.WithOrigins(swaggerUiOrigin).AllowAnyHeader().AllowAnyMethod();
 
-                    // Any query can be answered with the ignored-parameter warning, so it is always
-                    // readable. The identity surface's async 202 and incomplete results 200 carry a
-                    // Location the Swagger UI must read; with the surface off, Location is not exposed.
-                    List<string> exposedHeaders = ["X-EdFi-Warning", "X-Correlation-ID", "WWW-Authenticate"];
-                    if (
-                        builder.Configuration.GetValue<bool>(
-                            $"{IdentityManagementOptions.SectionName}:Enabled"
-                        )
-                    )
-                    {
-                        exposedHeaders.Add("Location");
-                    }
-                    policy.WithExposedHeaders([.. exposedHeaders]);
+                // Any query can be answered with the ignored-parameter warning, so it is always
+                // readable. The identity surface's async 202 and incomplete results 200 carry a
+                // Location the Swagger UI must read; with the surface off, Location is not exposed.
+                List<string> exposedHeaders = ["X-EdFi-Warning", "X-Correlation-ID", "WWW-Authenticate"];
+                if (builder.Configuration.GetValue<bool>($"{IdentityManagementOptions.SectionName}:Enabled"))
+                {
+                    exposedHeaders.Add("Location");
                 }
-            );
+                policy.WithExposedHeaders([.. exposedHeaders]);
+            });
         });
     }
 );

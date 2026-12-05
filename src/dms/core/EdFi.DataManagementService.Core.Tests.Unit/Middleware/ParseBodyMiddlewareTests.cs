@@ -249,14 +249,11 @@ public class ParseBodyMiddlewareTests
             );
             _requestInfo = new(frontEndRequest, RequestMethod.POST, No.ServiceProvider);
             await Middleware()
-                .Execute(
-                    _requestInfo,
-                    () =>
-                    {
-                        _nextWasCalled = true;
-                        return Task.CompletedTask;
-                    }
-                );
+                .Execute(_requestInfo, () =>
+                {
+                    _nextWasCalled = true;
+                    return Task.CompletedTask;
+                });
         }
 
         [Test]
@@ -444,14 +441,11 @@ public class ParseBodyMiddlewareTests
         {
             _requestInfo = new(Request(), RequestMethod.POST, No.ServiceProvider);
             await ProblemJsonMiddleware()
-                .Execute(
-                    _requestInfo,
-                    () =>
-                    {
-                        _nextWasCalled = true;
-                        return Task.CompletedTask;
-                    }
-                );
+                .Execute(_requestInfo, () =>
+                {
+                    _nextWasCalled = true;
+                    return Task.CompletedTask;
+                });
 
             _defaultRequestInfo = new(Request(), RequestMethod.POST, No.ServiceProvider);
             await Middleware().Execute(_defaultRequestInfo, NullNext);
@@ -511,14 +505,11 @@ public class ParseBodyMiddlewareTests
             );
             _requestInfo = new(frontEndRequest, RequestMethod.POST, No.ServiceProvider);
             await ProblemJsonMiddleware()
-                .Execute(
-                    _requestInfo,
-                    () =>
-                    {
-                        _nextWasCalled = true;
-                        return Task.CompletedTask;
-                    }
-                );
+                .Execute(_requestInfo, () =>
+                {
+                    _nextWasCalled = true;
+                    return Task.CompletedTask;
+                });
         }
 
         [Test]
@@ -592,14 +583,11 @@ public class ParseBodyMiddlewareTests
         {
             _requestInfo = RequestFor(body, frontendParsed);
             await Middleware()
-                .Execute(
-                    _requestInfo,
-                    () =>
-                    {
-                        _nextWasCalled = true;
-                        return Task.CompletedTask;
-                    }
-                );
+                .Execute(_requestInfo, () =>
+                {
+                    _nextWasCalled = true;
+                    return Task.CompletedTask;
+                });
         }
 
         [Test]
@@ -697,14 +685,11 @@ public class ParseBodyMiddlewareTests
         {
             _requestInfo = RequestFor(body, frontendParsed: false);
             await Middleware()
-                .Execute(
-                    _requestInfo,
-                    () =>
-                    {
-                        _nextWasCalled = true;
-                        return Task.CompletedTask;
-                    }
-                );
+                .Execute(_requestInfo, () =>
+                {
+                    _nextWasCalled = true;
+                    return Task.CompletedTask;
+                });
         }
 
         [Test]
@@ -741,14 +726,11 @@ public class ParseBodyMiddlewareTests
                 frontendParsed
             );
             await Middleware()
-                .Execute(
-                    _requestInfo,
-                    () =>
-                    {
-                        _nextWasCalled = true;
-                        return Task.CompletedTask;
-                    }
-                );
+                .Execute(_requestInfo, () =>
+                {
+                    _nextWasCalled = true;
+                    return Task.CompletedTask;
+                });
         }
 
         [Test]
@@ -791,17 +773,12 @@ public class ParseBodyMiddlewareTests
             _requestInfo = RequestFor(body, frontendParsed, frontendParsed ? duplicatePath : null);
             var duplicateDetection = DuplicatePropertiesMiddlewareTest.Middleware();
             await Middleware()
-                .Execute(
-                    _requestInfo,
-                    () =>
-                        duplicateDetection.Execute(
-                            _requestInfo,
-                            () =>
-                            {
-                                _nextWasCalled = true;
-                                return Task.CompletedTask;
-                            }
-                        )
+                .Execute(_requestInfo, () =>
+                    duplicateDetection.Execute(_requestInfo, () =>
+                    {
+                        _nextWasCalled = true;
+                        return Task.CompletedTask;
+                    })
                 );
         }
 

@@ -303,52 +303,49 @@ internal sealed class PostgresqlCdcStateProviderOperations()
 
     public override IEnumerable<string> SplitDdlBatches(string ddl) => [ddl];
 
-    public override string SetTrackingLifecycleSql =>
-        """
-            UPDATE "dms"."DocumentCacheState"
-            SET "ProjectionLifecycleState" = 'Tracking',
-                "CacheAheadRecoveryRequired" = false
-            WHERE "StateId" = 1;
-            """;
+    public override string SetTrackingLifecycleSql => """
+        UPDATE "dms"."DocumentCacheState"
+        SET "ProjectionLifecycleState" = 'Tracking',
+            "CacheAheadRecoveryRequired" = false
+        WHERE "StateId" = 1;
+        """;
 
-    public override string UpsertSourceIdentitySql =>
-        $$"""
-            INSERT INTO "dms"."DataStoreIdentity" ("DataStoreIdentitySingletonId", "SourceIdentity")
-            VALUES (1, '{{CdcConnectorTemplatePinnedImageTestData.SourceIdentity}}')
-            ON CONFLICT ("DataStoreIdentitySingletonId") DO UPDATE
-            SET "SourceIdentity" = EXCLUDED."SourceIdentity";
-            """;
+    public override string UpsertSourceIdentitySql => $$"""
+        INSERT INTO "dms"."DataStoreIdentity" ("DataStoreIdentitySingletonId", "SourceIdentity")
+        VALUES (1, '{{CdcConnectorTemplatePinnedImageTestData.SourceIdentity}}')
+        ON CONFLICT ("DataStoreIdentitySingletonId") DO UPDATE
+        SET "SourceIdentity" = EXCLUDED."SourceIdentity";
+        """;
 
     public override string PrepareDescriptorSeedSql =>
         CompactDescriptorSeedSupport.PostgresqlSeparateDocumentIdsSql;
 
-    public override string SeedCanonicalDescriptorSql =>
-        """
-            WITH resource_key AS (
-                SELECT "ResourceKeyId"
-                FROM "dms"."ResourceKey"
-                WHERE "ProjectName" = 'Ed-Fi'
-                  AND "ResourceName" = @resourceName
-            ),
-            inserted_document AS (
-                INSERT INTO "dms"."Document" (
-                    "DocumentUuid", "ResourceKeyId"
-                )
-                SELECT @documentUuid, resource_key."ResourceKeyId"
-                FROM resource_key
-                RETURNING "DocumentId", "ResourceKeyId", "ContentVersion"
+    public override string SeedCanonicalDescriptorSql => """
+        WITH resource_key AS (
+            SELECT "ResourceKeyId"
+            FROM "dms"."ResourceKey"
+            WHERE "ProjectName" = 'Ed-Fi'
+              AND "ResourceName" = @resourceName
+        ),
+        inserted_document AS (
+            INSERT INTO "dms"."Document" (
+                "DocumentUuid", "ResourceKeyId"
             )
-            INSERT INTO "dms"."Descriptor" (
-                "DocumentId", "ResourceKeyId", "Namespace", "CodeValue", "ShortDescription",
-                "ContentVersion", "ContentLastModifiedAt"
-            )
-            SELECT
-                inserted_document."DocumentId", inserted_document."ResourceKeyId", @namespace,
-                @codeValue, @shortDescription,
-                inserted_document."ContentVersion", @observedAt
-            FROM inserted_document
-            RETURNING "DocumentId", "DescriptorId";
-            """;
+            SELECT @documentUuid, resource_key."ResourceKeyId"
+            FROM resource_key
+            RETURNING "DocumentId", "ResourceKeyId", "ContentVersion"
+        )
+        INSERT INTO "dms"."Descriptor" (
+            "DocumentId", "ResourceKeyId", "Namespace", "CodeValue", "ShortDescription",
+            "ContentVersion", "ContentLastModifiedAt"
+        )
+        SELECT
+            inserted_document."DocumentId", inserted_document."ResourceKeyId", @namespace,
+            @codeValue, @shortDescription,
+            inserted_document."ContentVersion", @observedAt
+        FROM inserted_document
+        RETURNING "DocumentId", "DescriptorId";
+        """;
 
     public override string ReadCanonicalContentVersionSql =>
         """SELECT "ContentVersion" FROM "dms"."Document" WHERE "DocumentId" = @documentId;""";
@@ -471,60 +468,57 @@ internal sealed class SqlServerCdcStateProviderOperations()
         return batches;
     }
 
-    public override string SetTrackingLifecycleSql =>
-        """
-            UPDATE [dms].[DocumentCacheState]
-            SET [ProjectionLifecycleState] = 'Tracking',
-                [CacheAheadRecoveryRequired] = 0
-            WHERE [StateId] = 1;
-            """;
+    public override string SetTrackingLifecycleSql => """
+        UPDATE [dms].[DocumentCacheState]
+        SET [ProjectionLifecycleState] = 'Tracking',
+            [CacheAheadRecoveryRequired] = 0
+        WHERE [StateId] = 1;
+        """;
 
-    public override string UpsertSourceIdentitySql =>
-        $$"""
-            UPDATE [dms].[DataStoreIdentity]
-            SET [SourceIdentity] = '{{CdcConnectorTemplatePinnedImageTestData.SourceIdentity}}'
-            WHERE [DataStoreIdentitySingletonId] = 1;
-            """;
+    public override string UpsertSourceIdentitySql => $$"""
+        UPDATE [dms].[DataStoreIdentity]
+        SET [SourceIdentity] = '{{CdcConnectorTemplatePinnedImageTestData.SourceIdentity}}'
+        WHERE [DataStoreIdentitySingletonId] = 1;
+        """;
 
     public override string PrepareDescriptorSeedSql =>
         CompactDescriptorSeedSupport.MssqlSeparateDocumentIdsSql;
 
-    public override string SeedCanonicalDescriptorSql =>
-        """
-            DECLARE @inserted_document TABLE
-            (
-                [DocumentId] bigint NOT NULL,
-                [ResourceKeyId] smallint NOT NULL,
-                [ContentVersion] bigint NOT NULL
-            );
+    public override string SeedCanonicalDescriptorSql => """
+        DECLARE @inserted_document TABLE
+        (
+            [DocumentId] bigint NOT NULL,
+            [ResourceKeyId] smallint NOT NULL,
+            [ContentVersion] bigint NOT NULL
+        );
 
-            WITH [resource_key] AS (
-                SELECT [ResourceKeyId]
-                FROM [dms].[ResourceKey]
-                WHERE [ProjectName] = N'Ed-Fi'
-                  AND [ResourceName] = @resourceName
-            )
-            INSERT INTO [dms].[Document] (
-                [DocumentUuid], [ResourceKeyId]
-            )
-            OUTPUT inserted.[DocumentId], inserted.[ResourceKeyId], inserted.[ContentVersion]
-            INTO @inserted_document
-            SELECT @documentUuid, [resource_key].[ResourceKeyId]
-            FROM [resource_key];
+        WITH [resource_key] AS (
+            SELECT [ResourceKeyId]
+            FROM [dms].[ResourceKey]
+            WHERE [ProjectName] = N'Ed-Fi'
+              AND [ResourceName] = @resourceName
+        )
+        INSERT INTO [dms].[Document] (
+            [DocumentUuid], [ResourceKeyId]
+        )
+        OUTPUT inserted.[DocumentId], inserted.[ResourceKeyId], inserted.[ContentVersion]
+        INTO @inserted_document
+        SELECT @documentUuid, [resource_key].[ResourceKeyId]
+        FROM [resource_key];
 
-            INSERT INTO [dms].[Descriptor] (
-                [DocumentId], [ResourceKeyId], [Namespace], [CodeValue], [ShortDescription],
-                [ContentVersion], [ContentLastModifiedAt]
-            )
-            SELECT
-                [DocumentId], [ResourceKeyId], @namespace, @codeValue, @shortDescription,
-                [ContentVersion], @observedAt
-            FROM @inserted_document;
+        INSERT INTO [dms].[Descriptor] (
+            [DocumentId], [ResourceKeyId], [Namespace], [CodeValue], [ShortDescription],
+            [ContentVersion], [ContentLastModifiedAt]
+        )
+        SELECT
+            [DocumentId], [ResourceKeyId], @namespace, @codeValue, @shortDescription,
+            [ContentVersion], @observedAt
+        FROM @inserted_document;
 
-            SELECT descriptor.[DocumentId], descriptor.[DescriptorId]
-            FROM [dms].[Descriptor] descriptor
-            JOIN @inserted_document document ON document.[DocumentId] = descriptor.[DocumentId];
-            """;
+        SELECT descriptor.[DocumentId], descriptor.[DescriptorId]
+        FROM [dms].[Descriptor] descriptor
+        JOIN @inserted_document document ON document.[DocumentId] = descriptor.[DocumentId];
+        """;
 
     public override string ReadCanonicalContentVersionSql =>
         """SELECT [ContentVersion] FROM [dms].[Document] WHERE [DocumentId] = @documentId;""";

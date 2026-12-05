@@ -330,8 +330,7 @@ public abstract class SnapshotOpenApiHashNeutralityTests
         bool isCore
     )
     {
-        JsonObject projectSchema =
-            rootNode["projectSchema"]?.AsObject()
+        JsonObject projectSchema = rootNode["projectSchema"]?.AsObject()
             ?? throw new InvalidOperationException(
                 $"Packaged ApiSchema '{packageId}' is missing projectSchema."
             );

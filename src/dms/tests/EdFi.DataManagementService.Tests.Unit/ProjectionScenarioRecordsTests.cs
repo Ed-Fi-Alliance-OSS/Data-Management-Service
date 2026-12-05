@@ -294,10 +294,8 @@ public class ProjectionScenarioRecordsTests
             _service = new FakeConfigurationService();
 
             // Cancelled, but not a TaskCanceledException; its message carries a secret.
-            _service.Throw(
-                HttpMethod.Delete,
-                "v3/applications/102",
-                () => new OperationCanceledException($"cancelled {SecretInMessage}")
+            _service.Throw(HttpMethod.Delete, "v3/applications/102", () =>
+                new OperationCanceledException($"cancelled {SecretInMessage}")
             );
             ProjectionScenarioRecords records = new(_service.CallAsync);
 

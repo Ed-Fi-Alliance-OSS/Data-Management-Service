@@ -1507,9 +1507,8 @@ public class Given_DocumentCacheReadLookup
     private static DocumentCacheReadAccelerationQuerySelectionResult.CandidatePage QuerySelection(
         DocumentCacheReadAccelerationCandidatePage candidatePage
     ) =>
-        new(
-            candidatePage,
-            _ => Task.FromResult<QueryResult>(new QueryResult.QueryFailureKnownError("fallback"))
+        new(candidatePage, _ =>
+            Task.FromResult<QueryResult>(new QueryResult.QueryFailureKnownError("fallback"))
         );
 
     private static DocumentCacheReadAccelerationGetByIdRequest GetByIdRequest(

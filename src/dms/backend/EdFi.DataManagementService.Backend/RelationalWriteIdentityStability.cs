@@ -198,14 +198,12 @@ internal static class RelationalWriteIdentityStability
             .. GetIdentityProjectionBindingIndexesOrThrow(mappingSet, rootTableWritePlan),
         ];
 
-        return _reducedRootUpdateByPlan.GetValue(
-            rootTableWritePlan,
-            plan =>
-                RelationalWriteReducedRootUpdate.Create(
-                    plan,
-                    mappingSet.Key.Dialect,
-                    identityProjectionBindingIndexes
-                )
+        return _reducedRootUpdateByPlan.GetValue(rootTableWritePlan, plan =>
+            RelationalWriteReducedRootUpdate.Create(
+                plan,
+                mappingSet.Key.Dialect,
+                identityProjectionBindingIndexes
+            )
         );
     }
 

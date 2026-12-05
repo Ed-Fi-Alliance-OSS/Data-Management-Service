@@ -148,8 +148,8 @@ public sealed class MssqlConnectionAcquisition : IMssqlConnectionAcquisition, ID
 
         _poolClearing = poolClearing;
         _logger = logger;
-        _createConnection =
-            createConnection ?? (effectiveConnectionString => new SqlConnection(effectiveConnectionString));
+        _createConnection = createConnection
+            ?? (effectiveConnectionString => new SqlConnection(effectiveConnectionString));
         _observer = observer;
 
         // The lock object stays private; a test seam gets a probe of it, never the lock itself.

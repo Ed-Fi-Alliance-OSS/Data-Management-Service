@@ -30,16 +30,16 @@ internal sealed class DocumentCacheReadResponseShaper(
     private const string EtagPropertyName = "_etag";
     private const string LastModifiedDatePropertyName = "_lastModifiedDate";
 
-    private readonly IRelationalReadMaterializer _readMaterializer =
-        readMaterializer ?? throw new ArgumentNullException(nameof(readMaterializer));
-    private readonly IReadableProfileProjector _readableProfileProjector =
-        readableProfileProjector ?? throw new ArgumentNullException(nameof(readableProfileProjector));
-    private readonly IServedEtagComposer _servedEtagComposer =
-        servedEtagComposer ?? throw new ArgumentNullException(nameof(servedEtagComposer));
-    private readonly ResourceLinksOptions _linksOptions =
-        linksOptions?.Value ?? throw new ArgumentNullException(nameof(linksOptions));
-    private readonly ILogger<DocumentCacheReadResponseShaper> _logger =
-        logger ?? NullLogger<DocumentCacheReadResponseShaper>.Instance;
+    private readonly IRelationalReadMaterializer _readMaterializer = readMaterializer
+        ?? throw new ArgumentNullException(nameof(readMaterializer));
+    private readonly IReadableProfileProjector _readableProfileProjector = readableProfileProjector
+        ?? throw new ArgumentNullException(nameof(readableProfileProjector));
+    private readonly IServedEtagComposer _servedEtagComposer = servedEtagComposer
+        ?? throw new ArgumentNullException(nameof(servedEtagComposer));
+    private readonly ResourceLinksOptions _linksOptions = linksOptions?.Value
+        ?? throw new ArgumentNullException(nameof(linksOptions));
+    private readonly ILogger<DocumentCacheReadResponseShaper> _logger = logger
+        ?? NullLogger<DocumentCacheReadResponseShaper>.Instance;
 
     public DocumentCacheReadLookupResult<GetResult> ShapeGetById(
         DocumentCacheReadAccelerationGetByIdRequest request,

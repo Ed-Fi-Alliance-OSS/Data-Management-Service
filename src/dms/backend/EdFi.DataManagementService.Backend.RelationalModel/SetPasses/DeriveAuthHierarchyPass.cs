@@ -128,10 +128,9 @@ public sealed class DeriveAuthHierarchyPass : IRelationalModelSetPass
 
         // Step 3: Determine the abstract identity column (for the union view projection). Identity columns
         // are the ones bound to a JSON path; the ResourceKeyId and Discriminator payload columns have none.
-        var abstractIdentityTable =
-            context.AbstractIdentityTablesInNameOrder.Find(t =>
-                t.AbstractResourceKey.Resource == abstractEdOrgResource
-            )
+        var abstractIdentityTable = context.AbstractIdentityTablesInNameOrder.Find(t =>
+            t.AbstractResourceKey.Resource == abstractEdOrgResource
+        )
             ?? throw new InvalidOperationException(
                 $"No abstract identity table found for '{abstractEdOrgResource.ResourceName}'."
             );

@@ -280,9 +280,8 @@ public static class CanonicalJsonSerializer
             return JsonEncodedText.Encode(propertyName, JsonEncoder);
         }
 
-        return EncodedPropertyNameCache.GetOrAdd(
-            propertyName,
-            static name => JsonEncodedText.Encode(name, JsonEncoder)
+        return EncodedPropertyNameCache.GetOrAdd(propertyName, static name =>
+            JsonEncodedText.Encode(name, JsonEncoder)
         );
     }
 

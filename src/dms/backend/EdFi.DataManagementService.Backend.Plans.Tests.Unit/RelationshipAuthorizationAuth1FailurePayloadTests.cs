@@ -2716,8 +2716,7 @@ public class Given_RelationshipAuthorizationFailureMapper
         RelationshipAuthorizationSubject subject
     )
     {
-        var proposedAnchor =
-            subject.PersonMetadata?.ProposedAnchor
+        var proposedAnchor = subject.PersonMetadata?.ProposedAnchor
             ?? throw new ArgumentException(
                 "People proposed check specs require a person subject with proposed anchor metadata.",
                 nameof(subject)
@@ -2772,8 +2771,7 @@ public class Given_RelationshipAuthorizationFailureMapper
         var personTable = new DbTableName(new DbSchemaName("edfi"), personKind.ToString());
         var authObject = RelationshipAuthorizationAuthObject.CreatePerson(authViewKind);
         var documentIdColumn = new DbColumnName("DocumentId");
-        var subjectPathSteps =
-            pathSteps
+        var subjectPathSteps = pathSteps
             ?? [new ColumnPathStep(subjectRootTable, personDocumentIdColumn, personTable, documentIdColumn)];
         var subjectTable =
             pathKind is RelationshipAuthorizationPersonSubjectPathKind.TransitiveJoinPath
@@ -4023,8 +4021,7 @@ public class Given_SingleRecordRelationshipAuthorizationSqlCompiler
             AuthNames.StudentDocumentId,
             rootTable
         );
-        var personMetadata =
-            subject.PersonMetadata
+        var personMetadata = subject.PersonMetadata
             ?? throw new InvalidOperationException("Expected a person authorization subject.");
         var mismatchedSubject = subject with
         {
@@ -4109,8 +4106,7 @@ public class Given_SingleRecordRelationshipAuthorizationSqlCompiler
             AuthNames.StudentDocumentId,
             rootTable
         );
-        var personMetadata =
-            subject.PersonMetadata
+        var personMetadata = subject.PersonMetadata
             ?? throw new InvalidOperationException("Expected a person authorization subject.");
         var mismatchedSubject = subject with
         {

@@ -825,123 +825,123 @@ public class Given_A_Postgresql_Compiled_Candidate_Relation
             "CREATE SCHEMA IF NOT EXISTS auth;",
             "CREATE SCHEMA IF NOT EXISTS dms;",
             $"""
-                CREATE TABLE {Quote(_rootTable)} (
-                    "DocumentId" bigint PRIMARY KEY,
-                    "SchoolId" bigint NOT NULL,
-                    "Namespace" varchar(255) NOT NULL,
-                    "ContentVersion" bigint NOT NULL
-                );
-                """,
+            CREATE TABLE {Quote(_rootTable)} (
+                "DocumentId" bigint PRIMARY KEY,
+                "SchoolId" bigint NOT NULL,
+                "Namespace" varchar(255) NOT NULL,
+                "ContentVersion" bigint NOT NULL
+            );
+            """,
             $"""
-                CREATE TABLE {Quote(_childTable)} (
-                    "DocumentId" bigint NOT NULL,
-                    "Student_DocumentId" bigint NOT NULL
-                );
-                """,
+            CREATE TABLE {Quote(_childTable)} (
+                "DocumentId" bigint NOT NULL,
+                "Student_DocumentId" bigint NOT NULL
+            );
+            """,
             $"CREATE TABLE {Quote(_customViewTable)} (\"DocumentId\" bigint NOT NULL);",
             $"CREATE TABLE {Quote(_descriptorCustomViewTable)} (\"DocumentId\" bigint NOT NULL);",
-                // The descriptor consumer's real root, carrying the columns its discriminator, filters,
-                // change-version window, and namespace authorization read.
-                $"""
-                CREATE TABLE {Quote(_descriptorTable)} (
-                    "DocumentId" bigint PRIMARY KEY,
-                    "ResourceKeyId" smallint NOT NULL,
-                    "Namespace" varchar(255) NOT NULL,
-                    "CodeValue" varchar(50) NOT NULL,
-                    "ContentVersion" bigint NOT NULL
-                );
-                """,
-                // The production authorization hierarchy table, with the composite primary key the generated
-                // DDL declares. Fan-out must come from distinct legal tuples, never from a duplicate this
-                // constraint forbids.
-                $"""
-                CREATE TABLE {Quote(edOrgAuthObject.Name)} (
-                    "SourceEducationOrganizationId" bigint NOT NULL,
-                    "TargetEducationOrganizationId" bigint NOT NULL,
-                    CONSTRAINT "PK_EducationOrganizationIdToEducationOrganizationId"
-                        PRIMARY KEY ("SourceEducationOrganizationId", "TargetEducationOrganizationId")
-                );
-                """,
-                // The person auth object is a view over this association in production, so the probe supplies
-                // the association rather than standing the view up as a base table.
-                $"""
-                CREATE TABLE {Quote(_studentSchoolAssociationTable)} (
-                    "Student_DocumentId" bigint NOT NULL,
-                    "SchoolId_Unified" bigint NOT NULL
-                );
-                """,
+            // The descriptor consumer's real root, carrying the columns its discriminator, filters,
+            // change-version window, and namespace authorization read.
             $"""
-                INSERT INTO {Quote(_rootTable)} ("DocumentId", "SchoolId", "Namespace", "ContentVersion")
-                SELECT id, {DirectClaimEducationOrganizationId}, '{AuthorizedNamespace}', id
-                FROM (VALUES (10),(20),(30),(40),(50)) AS seed(id);
-                """,
+            CREATE TABLE {Quote(_descriptorTable)} (
+                "DocumentId" bigint PRIMARY KEY,
+                "ResourceKeyId" smallint NOT NULL,
+                "Namespace" varchar(255) NOT NULL,
+                "CodeValue" varchar(50) NOT NULL,
+                "ContentVersion" bigint NOT NULL
+            );
+            """,
+            // The production authorization hierarchy table, with the composite primary key the generated
+            // DDL declares. Fan-out must come from distinct legal tuples, never from a duplicate this
+            // constraint forbids.
             $"""
-                INSERT INTO {Quote(_descriptorTable)} (
-                    "DocumentId", "ResourceKeyId", "Namespace", "CodeValue", "ContentVersion"
-                )
-                VALUES
-                    (110, {CandidateProbePlannerInputs.DescriptorResourceKeyId}, '{AuthorizedNamespace}', '{MatchingDescriptorCodeValue}', 110),
-                    (120, {CandidateProbePlannerInputs.DescriptorResourceKeyId}, '{AuthorizedNamespace}', '{MatchingDescriptorCodeValue}', 120),
-                    (130, {CandidateProbePlannerInputs.DescriptorResourceKeyId}, '{AuthorizedNamespace}', '{MatchingDescriptorCodeValue}', 130),
-                    (140, {CandidateProbePlannerInputs.DescriptorResourceKeyId}, '{AuthorizedNamespace}', '{MatchingDescriptorCodeValue}', 140),
-                    (150, {CandidateProbePlannerInputs.DescriptorResourceKeyId}, '{AuthorizedNamespace}', '{MatchingDescriptorCodeValue}', 150),
-                    ({UnrelatedResourceKeyDescriptorDocumentId}, {CandidateProbePlannerInputs.UnrelatedDescriptorResourceKeyId}, '{AuthorizedNamespace}', '{MatchingDescriptorCodeValue}', {UnrelatedResourceKeyDescriptorDocumentId}),
-                    ({UnauthorizedNamespaceDescriptorDocumentId}, {CandidateProbePlannerInputs.DescriptorResourceKeyId}, '{UnauthorizedNamespace}', '{MatchingDescriptorCodeValue}', {UnauthorizedNamespaceDescriptorDocumentId}),
-                    ({NonMatchingCodeValueDescriptorDocumentId}, {CandidateProbePlannerInputs.DescriptorResourceKeyId}, '{AuthorizedNamespace}', '{NonMatchingDescriptorCodeValue}', {NonMatchingCodeValueDescriptorDocumentId});
-                """,
+            CREATE TABLE {Quote(edOrgAuthObject.Name)} (
+                "SourceEducationOrganizationId" bigint NOT NULL,
+                "TargetEducationOrganizationId" bigint NOT NULL,
+                CONSTRAINT "PK_EducationOrganizationIdToEducationOrganizationId"
+                    PRIMARY KEY ("SourceEducationOrganizationId", "TargetEducationOrganizationId")
+            );
+            """,
+            // The person auth object is a view over this association in production, so the probe supplies
+            // the association rather than standing the view up as a base table.
             $"""
-                INSERT INTO {Quote(_childTable)} ("DocumentId", "Student_DocumentId")
-                SELECT r."DocumentId", r."DocumentId"
-                FROM {Quote(_rootTable)} r
-                CROSS JOIN (VALUES (1),(2)) AS duplicate(n);
-                """,
+            CREATE TABLE {Quote(_studentSchoolAssociationTable)} (
+                "Student_DocumentId" bigint NOT NULL,
+                "SchoolId_Unified" bigint NOT NULL
+            );
+            """,
             $"""
-                INSERT INTO {Quote(_customViewTable)} ("DocumentId")
-                SELECT r."DocumentId"
-                FROM {Quote(_rootTable)} r
-                CROSS JOIN (VALUES (1),(2)) AS duplicate(n);
-                """,
-                // Two rows per authorized descriptor, and deliberately no row for the unauthorized-namespace
-                // descriptor. The duplication proves a join-based implementation would multiply a descriptor
-                // candidate; the omission makes the custom-view case exclude a row that passes both the
-                // ResourceKeyId discriminator and the CodeValue filter, so the check demonstrably restricts.
-                $"""
-                INSERT INTO {Quote(_descriptorCustomViewTable)} ("DocumentId")
-                SELECT d."DocumentId"
-                FROM {Quote(_descriptorTable)} d
-                CROSS JOIN (VALUES (1),(2)) AS duplicate(n)
-                WHERE d."DocumentId" IN ({AuthorizedDescriptorDocumentIdList});
-                """,
-                // Three distinct production-legal tuples, all admitted by the composite primary key. The
-                // normal direction reads Target as its subject, so the first two fan into the subject
-                // value the roots carry; the inverted direction reads Source, so the first and third do.
-                // Each direction needs its own pair: one direction's fan-out is not the other's.
-                $"""
-                INSERT INTO {Quote(edOrgAuthObject.Name)} (
-                    "SourceEducationOrganizationId", "TargetEducationOrganizationId"
-                )
-                VALUES
-                    ({DirectClaimEducationOrganizationId}, {DirectClaimEducationOrganizationId}),
-                    ({IndirectClaimEducationOrganizationId}, {DirectClaimEducationOrganizationId}),
-                    ({DirectClaimEducationOrganizationId}, {IndirectClaimEducationOrganizationId});
-                """,
+            INSERT INTO {Quote(_rootTable)} ("DocumentId", "SchoolId", "Namespace", "ContentVersion")
+            SELECT id, {DirectClaimEducationOrganizationId}, '{AuthorizedNamespace}', id
+            FROM (VALUES (10),(20),(30),(40),(50)) AS seed(id);
+            """,
             $"""
-                INSERT INTO {Quote(_studentSchoolAssociationTable)} ("Student_DocumentId", "SchoolId_Unified")
-                SELECT r."DocumentId", {DirectClaimEducationOrganizationId}
-                FROM {Quote(_rootTable)} r;
-                """,
-                // The production person auth view, verbatim in shape: DISTINCT over the hierarchy joined to
-                // the association. Its two hierarchy sources still expose two rows per person, so the fan-out
-                // survives the DISTINCT exactly as production would produce it.
-                $"""
-                CREATE VIEW {Quote(personAuthObject.Name)} AS
-                SELECT DISTINCT
-                    edOrg."SourceEducationOrganizationId",
-                    ssa."Student_DocumentId"
-                FROM {Quote(edOrgAuthObject.Name)} edOrg
-                INNER JOIN {Quote(_studentSchoolAssociationTable)} ssa
-                    ON edOrg."TargetEducationOrganizationId" = ssa."SchoolId_Unified";
-                """,
+            INSERT INTO {Quote(_descriptorTable)} (
+                "DocumentId", "ResourceKeyId", "Namespace", "CodeValue", "ContentVersion"
+            )
+            VALUES
+                (110, {CandidateProbePlannerInputs.DescriptorResourceKeyId}, '{AuthorizedNamespace}', '{MatchingDescriptorCodeValue}', 110),
+                (120, {CandidateProbePlannerInputs.DescriptorResourceKeyId}, '{AuthorizedNamespace}', '{MatchingDescriptorCodeValue}', 120),
+                (130, {CandidateProbePlannerInputs.DescriptorResourceKeyId}, '{AuthorizedNamespace}', '{MatchingDescriptorCodeValue}', 130),
+                (140, {CandidateProbePlannerInputs.DescriptorResourceKeyId}, '{AuthorizedNamespace}', '{MatchingDescriptorCodeValue}', 140),
+                (150, {CandidateProbePlannerInputs.DescriptorResourceKeyId}, '{AuthorizedNamespace}', '{MatchingDescriptorCodeValue}', 150),
+                ({UnrelatedResourceKeyDescriptorDocumentId}, {CandidateProbePlannerInputs.UnrelatedDescriptorResourceKeyId}, '{AuthorizedNamespace}', '{MatchingDescriptorCodeValue}', {UnrelatedResourceKeyDescriptorDocumentId}),
+                ({UnauthorizedNamespaceDescriptorDocumentId}, {CandidateProbePlannerInputs.DescriptorResourceKeyId}, '{UnauthorizedNamespace}', '{MatchingDescriptorCodeValue}', {UnauthorizedNamespaceDescriptorDocumentId}),
+                ({NonMatchingCodeValueDescriptorDocumentId}, {CandidateProbePlannerInputs.DescriptorResourceKeyId}, '{AuthorizedNamespace}', '{NonMatchingDescriptorCodeValue}', {NonMatchingCodeValueDescriptorDocumentId});
+            """,
+            $"""
+            INSERT INTO {Quote(_childTable)} ("DocumentId", "Student_DocumentId")
+            SELECT r."DocumentId", r."DocumentId"
+            FROM {Quote(_rootTable)} r
+            CROSS JOIN (VALUES (1),(2)) AS duplicate(n);
+            """,
+            $"""
+            INSERT INTO {Quote(_customViewTable)} ("DocumentId")
+            SELECT r."DocumentId"
+            FROM {Quote(_rootTable)} r
+            CROSS JOIN (VALUES (1),(2)) AS duplicate(n);
+            """,
+            // Two rows per authorized descriptor, and deliberately no row for the unauthorized-namespace
+            // descriptor. The duplication proves a join-based implementation would multiply a descriptor
+            // candidate; the omission makes the custom-view case exclude a row that passes both the
+            // ResourceKeyId discriminator and the CodeValue filter, so the check demonstrably restricts.
+            $"""
+            INSERT INTO {Quote(_descriptorCustomViewTable)} ("DocumentId")
+            SELECT d."DocumentId"
+            FROM {Quote(_descriptorTable)} d
+            CROSS JOIN (VALUES (1),(2)) AS duplicate(n)
+            WHERE d."DocumentId" IN ({AuthorizedDescriptorDocumentIdList});
+            """,
+            // Three distinct production-legal tuples, all admitted by the composite primary key. The
+            // normal direction reads Target as its subject, so the first two fan into the subject
+            // value the roots carry; the inverted direction reads Source, so the first and third do.
+            // Each direction needs its own pair: one direction's fan-out is not the other's.
+            $"""
+            INSERT INTO {Quote(edOrgAuthObject.Name)} (
+                "SourceEducationOrganizationId", "TargetEducationOrganizationId"
+            )
+            VALUES
+                ({DirectClaimEducationOrganizationId}, {DirectClaimEducationOrganizationId}),
+                ({IndirectClaimEducationOrganizationId}, {DirectClaimEducationOrganizationId}),
+                ({DirectClaimEducationOrganizationId}, {IndirectClaimEducationOrganizationId});
+            """,
+            $"""
+            INSERT INTO {Quote(_studentSchoolAssociationTable)} ("Student_DocumentId", "SchoolId_Unified")
+            SELECT r."DocumentId", {DirectClaimEducationOrganizationId}
+            FROM {Quote(_rootTable)} r;
+            """,
+            // The production person auth view, verbatim in shape: DISTINCT over the hierarchy joined to
+            // the association. Its two hierarchy sources still expose two rows per person, so the fan-out
+            // survives the DISTINCT exactly as production would produce it.
+            $"""
+            CREATE VIEW {Quote(personAuthObject.Name)} AS
+            SELECT DISTINCT
+                edOrg."SourceEducationOrganizationId",
+                ssa."Student_DocumentId"
+            FROM {Quote(edOrgAuthObject.Name)} edOrg
+            INNER JOIN {Quote(_studentSchoolAssociationTable)} ssa
+                ON edOrg."TargetEducationOrganizationId" = ssa."SchoolId_Unified";
+            """,
         ];
     }
 

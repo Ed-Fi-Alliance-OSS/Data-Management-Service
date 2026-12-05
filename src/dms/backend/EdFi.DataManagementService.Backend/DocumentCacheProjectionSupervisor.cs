@@ -573,8 +573,8 @@ public sealed class DocumentCacheProjectionTargetRuntimeContext : IAsyncDisposab
         Func<ValueTask>? disposeScopeAsync = null
     )
     {
-        TargetExecutionContext =
-            targetExecutionContext ?? throw new ArgumentNullException(nameof(targetExecutionContext));
+        TargetExecutionContext = targetExecutionContext
+            ?? throw new ArgumentNullException(nameof(targetExecutionContext));
         ProviderAdapters = providerAdapters ?? throw new ArgumentNullException(nameof(providerAdapters));
         ObservationSink = observationSink ?? throw new ArgumentNullException(nameof(observationSink));
         Cursor = new DocumentCacheProjectionCursorState();
@@ -1112,10 +1112,9 @@ public sealed class DocumentCacheProjectionTargetRuntimeContextFactory(
     )
     {
         IMappingSetProvider mappingSetProvider = serviceProvider.GetRequiredService<IMappingSetProvider>();
-        IRuntimeMappingSetCompiler runtimeCompiler =
-            serviceProvider
-                .GetServices<IRuntimeMappingSetCompiler>()
-                .SingleOrDefault(compiler => compiler.Dialect == ToSqlDialect(executionContext.ProviderToken))
+        IRuntimeMappingSetCompiler runtimeCompiler = serviceProvider
+            .GetServices<IRuntimeMappingSetCompiler>()
+            .SingleOrDefault(compiler => compiler.Dialect == ToSqlDialect(executionContext.ProviderToken))
             ?? throw new InvalidOperationException(
                 "DocumentCache projection target context creation requires one runtime mapping set "
                     + $"compiler for provider '{executionContext.ProviderToken}'."

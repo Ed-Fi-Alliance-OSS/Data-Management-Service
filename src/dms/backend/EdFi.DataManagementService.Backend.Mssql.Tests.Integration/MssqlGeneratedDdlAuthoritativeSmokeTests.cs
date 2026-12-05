@@ -1110,10 +1110,8 @@ public class Given_A_Mssql_Generated_Ddl_Apply_Harness_With_The_Authoritative_DS
             Guid.Parse("23232323-2323-2323-2323-232323232323"),
             schoolResourceKeyId
         );
-        await ExecuteWithTriggersTemporarilyDisabledAsync(
-            "edfi",
-            "School",
-            async () => await InsertSchoolAsync(schoolDocumentId, 101, "North Ridge High")
+        await ExecuteWithTriggersTemporarilyDisabledAsync("edfi", "School", async () =>
+            await InsertSchoolAsync(schoolDocumentId, 101, "North Ridge High")
         );
 
         var before = await GetDocumentStampStateAsync(schoolDocumentId);
@@ -2828,9 +2826,7 @@ public class Given_A_Mssql_Generated_Ddl_Apply_Harness_With_The_Authoritative_DS
 
         // The tombstone must be the final visible root delete stamp. Cascaded child trigger
         // activity must not advance the document extraction watermark past the tombstone.
-        (await CountDocumentRowsAsync(associationDocumentId))
-            .Should()
-            .Be(1);
+        (await CountDocumentRowsAsync(associationDocumentId)).Should().Be(1);
         var afterResourceDeleteVersion = await GetDocumentVersionAsync(associationDocumentId);
         afterResourceDeleteVersion.Should().Be(tombstoneChangeVersion);
         await AssertMaxTrackedChangeVersionAsync(
@@ -2974,9 +2970,7 @@ public class Given_A_Mssql_Generated_Ddl_Apply_Harness_With_The_Authoritative_DS
 
         // The tombstone must be the final visible root delete stamp. Cascaded extension trigger
         // activity must not advance the document extraction watermark past the tombstone.
-        (await CountDocumentRowsAsync(schoolDocumentId))
-            .Should()
-            .Be(1);
+        (await CountDocumentRowsAsync(schoolDocumentId)).Should().Be(1);
         var afterResourceDeleteVersion = await GetDocumentVersionAsync(schoolDocumentId);
         afterResourceDeleteVersion.Should().Be(tombstoneChangeVersion);
         await AssertMaxTrackedChangeVersionAsync(
@@ -3113,10 +3107,8 @@ public class Given_A_Mssql_Generated_Ddl_Apply_Harness_With_The_Authoritative_DS
             Guid.Parse("bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"),
             schoolResourceKeyId
         );
-        await ExecuteWithTriggersTemporarilyDisabledAsync(
-            "edfi",
-            "School",
-            async () => await InsertSchoolAsync(schoolDocumentId, 100, "Sample High School")
+        await ExecuteWithTriggersTemporarilyDisabledAsync("edfi", "School", async () =>
+            await InsertSchoolAsync(schoolDocumentId, 100, "Sample High School")
         );
 
         var sessionDocumentId = await InsertDocumentAsync(

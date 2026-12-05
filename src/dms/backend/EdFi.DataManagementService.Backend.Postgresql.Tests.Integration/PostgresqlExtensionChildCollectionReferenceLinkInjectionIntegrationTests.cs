@@ -99,9 +99,7 @@ public class Given_A_Postgresql_School_With_Extension_Child_Collection_Bus_Refer
 
         // Bus must be POSTed first — the School body references it through
         // _ext.sample.directlyOwnedBuses[*].directlyOwnedBusReference.
-        (await UpsertBusAsync())
-            .Should()
-            .BeOfType<UpsertResult.InsertSuccess>();
+        (await UpsertBusAsync()).Should().BeOfType<UpsertResult.InsertSuccess>();
         (await UpsertSchoolAsync()).Should().BeOfType<UpsertResult.InsertSuccess>();
     }
 
@@ -199,8 +197,9 @@ public class Given_A_Postgresql_School_With_Extension_Child_Collection_Bus_Refer
         );
 
         ProjectSchema projectSchema = new(effectiveProjectSchema.ProjectSchema, NullLogger.Instance);
-        JsonNode resourceSchemaNode =
-            projectSchema.FindResourceSchemaNodeByResourceName(new ResourceName(resourceName))
+        JsonNode resourceSchemaNode = projectSchema.FindResourceSchemaNodeByResourceName(
+            new ResourceName(resourceName)
+        )
             ?? projectSchema
                 .GetAllResourceSchemaNodes()
                 .SingleOrDefault(node =>

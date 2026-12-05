@@ -41,8 +41,7 @@ internal static class DescriptorQueryRequestPreprocessor
 
         for (var index = 0; index < queryElements.Count; index++)
         {
-            var queryElement =
-                queryElements[index]
+            var queryElement = queryElements[index]
                 ?? throw new ArgumentException(
                     "Query elements must not contain null entries.",
                     nameof(queryElements)

@@ -213,17 +213,11 @@ public sealed class SimulatedJobTable : IJobLeaseRepository
         long fencingToken,
         JobErrorCode errorCode,
         CancellationToken cancellationToken
-    ) =>
-        Write(
-            id,
-            owner,
-            fencingToken,
-            row =>
-            {
-                row.Status = JobStatuses.Error;
-                row.ErrorCode = errorCode.Code;
-            }
-        );
+    ) => Write(id, owner, fencingToken, row =>
+        {
+            row.Status = JobStatuses.Error;
+            row.ErrorCode = errorCode.Code;
+        });
 
     public Task<JobWriteResult> ReleaseToPending(
         long id,

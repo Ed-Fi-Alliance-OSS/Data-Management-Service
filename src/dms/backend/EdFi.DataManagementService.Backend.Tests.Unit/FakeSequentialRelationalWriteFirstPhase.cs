@@ -98,8 +98,7 @@ internal sealed class FakeSequentialRelationalWriteFirstPhase(
             );
         }
 
-        var targetContext =
-            RelationalWriteSupport.TryTranslateTargetContext(lookupResult)
+        var targetContext = RelationalWriteSupport.TryTranslateTargetContext(lookupResult)
             ?? throw new InvalidOperationException(
                 $"Unsupported target lookup result type '{lookupResult.GetType().Name}'."
             );
@@ -166,16 +165,15 @@ internal sealed class FakeSequentialRelationalWriteFirstPhase(
                 || RelationalWriteExecutionStateResolver.GetEtagPreconditionEvaluation(input)
                     is EtagPreconditionEvaluation.DeferredUntilAfterProposedAuthorization;
 
-            currentState =
-                await currentStateLoader.LoadAsync(
-                    new RelationalWriteCurrentStateLoadRequest(
-                        executionRequest.ExistingDocumentReadPlan!,
-                        existingTarget,
-                        includeDescriptorProjection
-                    ),
-                    writeSession,
-                    cancellationToken
-                )
+            currentState = await currentStateLoader.LoadAsync(
+                new RelationalWriteCurrentStateLoadRequest(
+                    executionRequest.ExistingDocumentReadPlan!,
+                    existingTarget,
+                    includeDescriptorProjection
+                ),
+                writeSession,
+                cancellationToken
+            )
                 ?? throw new InvalidOperationException(
                     $"Current-state hydration returned no metadata for locked document id {existingTarget.DocumentId}."
                 );

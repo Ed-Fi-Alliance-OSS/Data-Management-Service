@@ -32,9 +32,8 @@ internal static class CandidateSqlRegions
         ArgumentNullException.ThrowIfNull(mode);
 
         var lines = sql.Split('\n');
-        var fromIndex = Array.FindIndex(
-            lines,
-            static line => line.StartsWith("FROM ", StringComparison.Ordinal)
+        var fromIndex = Array.FindIndex(lines, static line =>
+            line.StartsWith("FROM ", StringComparison.Ordinal)
         );
 
         if (fromIndex < 0)
@@ -42,12 +41,9 @@ internal static class CandidateSqlRegions
             throw new InvalidOperationException($"Compiled page SQL has no FROM clause:\n{sql}");
         }
 
-        var endExclusiveIndex = Array.FindIndex(
-            lines,
-            fromIndex,
-            static line =>
-                line.StartsWith("ORDER BY ", StringComparison.Ordinal)
-                || string.Equals(line, ";", StringComparison.Ordinal)
+        var endExclusiveIndex = Array.FindIndex(lines, fromIndex, static line =>
+            line.StartsWith("ORDER BY ", StringComparison.Ordinal)
+            || string.Equals(line, ";", StringComparison.Ordinal)
         );
 
         if (endExclusiveIndex < 0)

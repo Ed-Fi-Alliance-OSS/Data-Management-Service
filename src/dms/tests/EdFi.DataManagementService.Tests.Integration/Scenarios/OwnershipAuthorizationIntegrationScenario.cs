@@ -111,12 +111,10 @@ internal static class OwnershipAuthorizationIntegrationScenario
     /// client with no creator token. Its reads and deletes keep <c>OwnershipBased</c>.
     /// </remarks>
     public static IClaimSetProvider CreateClaimSetProvider(FixtureContext fixture) =>
-        new ConfigurableClaimSetProvider(
-            fixture,
-            static (resource, action) =>
-                resource.ResourceName == SeedableDescriptorResourceName && action is "Create" or "Update"
-                    ? [AuthorizationStrategyNameConstants.NoFurtherAuthorizationRequired]
-                    : [AuthorizationStrategyNameConstants.OwnershipBased]
+        new ConfigurableClaimSetProvider(fixture, static (resource, action) =>
+            resource.ResourceName == SeedableDescriptorResourceName && action is "Create" or "Update"
+                ? [AuthorizationStrategyNameConstants.NoFurtherAuthorizationRequired]
+                : [AuthorizationStrategyNameConstants.OwnershipBased]
         );
 
     /// <summary>

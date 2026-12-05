@@ -198,8 +198,7 @@ internal sealed class RelationalQueryPageKeysetPlanner(SqlDialect dialect)
 
         for (var index = 0; index < preprocessingResult.QueryElementsInOrder.Count; index++)
         {
-            var queryElement =
-                preprocessingResult.QueryElementsInOrder[index]
+            var queryElement = preprocessingResult.QueryElementsInOrder[index]
                 ?? throw new ArgumentException(
                     "Query elements must not contain null entries.",
                     nameof(preprocessingResult)
@@ -223,8 +222,7 @@ internal sealed class RelationalQueryPageKeysetPlanner(SqlDialect dialect)
 
                 if (plannedCollectionPredicate is null)
                 {
-                    emptyPageReason =
-                        collectionEmptyPageReason
+                    emptyPageReason = collectionEmptyPageReason
                         ?? "Relational query planning determined this query has no matches.";
                     return null;
                 }
@@ -249,8 +247,7 @@ internal sealed class RelationalQueryPageKeysetPlanner(SqlDialect dialect)
 
             if (plannedPredicate is null)
             {
-                emptyPageReason =
-                    predicateEmptyPageReason
+                emptyPageReason = predicateEmptyPageReason
                     ?? "Relational query planning determined this query has no matches.";
                 return null;
             }
@@ -378,8 +375,7 @@ internal sealed class RelationalQueryPageKeysetPlanner(SqlDialect dialect)
         }
 
         var rootColumn = GetRootColumnOrThrow(rootTable, rootColumnsByName, column);
-        var scalarType =
-            rootColumn.ScalarType
+        var scalarType = rootColumn.ScalarType
             ?? throw new InvalidOperationException(
                 $"Relational query planning requires root column '{column.Value}' on table '{rootTable.Table}' "
                     + $"to expose scalar type metadata for query field '{queryElement.SupportedField.QueryFieldName}'."
@@ -501,14 +497,14 @@ internal sealed class RelationalQueryPageKeysetPlanner(SqlDialect dialect)
 
         ValidateSinglePathOrThrow(queryElement);
 
-        var collectionTable =
-            resourceTables?.FirstOrDefault(table => table.Table == target.CollectionTable)
+        var collectionTable = resourceTables?.FirstOrDefault(table => table.Table == target.CollectionTable)
             ?? throw new InvalidOperationException(
                 $"Relational query planning requires the table model of collection table '{target.CollectionTable}' "
                     + $"for query field '{queryFieldName}', but it was not supplied."
             );
-        var column =
-            collectionTable.Columns.FirstOrDefault(candidate => candidate.ColumnName == target.Column)
+        var column = collectionTable.Columns.FirstOrDefault(candidate =>
+            candidate.ColumnName == target.Column
+        )
             ?? throw new InvalidOperationException(
                 $"Relational query planning could not find column '{target.Column.Value}' on collection table "
                     + $"'{target.CollectionTable}' for query field '{queryFieldName}'."
@@ -546,8 +542,7 @@ internal sealed class RelationalQueryPageKeysetPlanner(SqlDialect dialect)
             );
         }
 
-        var scalarType =
-            column.ScalarType
+        var scalarType = column.ScalarType
             ?? throw new InvalidOperationException(
                 $"Relational query planning requires column '{target.Column.Value}' on collection table "
                     + $"'{target.CollectionTable}' to expose scalar type metadata for query field '{queryFieldName}'."

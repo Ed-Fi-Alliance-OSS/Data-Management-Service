@@ -307,33 +307,33 @@ public class DocumentCacheAdministrativeContractsTests
 
         [TestCase(
             """
-                {
-                  "targetKey": { "tenantKey": "", "dataStoreId": 1 },
-                  "expectedPhysicalSourceFingerprint": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-                  "offlineWriterAdmission": false
-                }
-                """
+            {
+              "targetKey": { "tenantKey": "", "dataStoreId": 1 },
+              "expectedPhysicalSourceFingerprint": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+              "offlineWriterAdmission": false
+            }
+            """
         )]
         [TestCase(
             """
-                {
-                  "targetKey": { "tenantKey": "", "dataStoreId": 1 },
-                  "expectedPhysicalSourceFingerprint": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-                  "offlineWriterAdmission": "ClosedAndDrained"
-                }
-                """
+            {
+              "targetKey": { "tenantKey": "", "dataStoreId": 1 },
+              "expectedPhysicalSourceFingerprint": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+              "offlineWriterAdmission": "ClosedAndDrained"
+            }
+            """
         )]
         [TestCase(
             """
-                {
-                  "targetKey": { "tenantKey": "", "dataStoreId": 1 },
-                  "expectedPhysicalSourceFingerprint": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-                  "offlineWriterAdmission": {
-                    "confirmed": false,
-                    "confirmation": "offlineActivationWritersClosedAndDrained"
-                  }
-                }
-                """
+            {
+              "targetKey": { "tenantKey": "", "dataStoreId": 1 },
+              "expectedPhysicalSourceFingerprint": "sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+              "offlineWriterAdmission": {
+                "confirmed": false,
+                "confirmation": "offlineActivationWritersClosedAndDrained"
+              }
+            }
+            """
         )]
         public void It_should_reject_non_token_offline_admission_json_contracts(string json)
         {

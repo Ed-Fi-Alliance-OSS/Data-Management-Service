@@ -506,9 +506,8 @@ public class DiscoveryModuleTests
     [Test]
     public async Task When_MultiTenancy_Enabled_And_Tenant_Is_Cached_Returns_Ok_Without_Asking_The_Configuration_Service()
     {
-        (HttpResponseMessage response, _) = await GetDiscoveryForTenant(
-            cached: true,
-            () => throw new InvalidOperationException("The tenant list must not be requested.")
+        (HttpResponseMessage response, _) = await GetDiscoveryForTenant(cached: true, () =>
+            throw new InvalidOperationException("The tenant list must not be requested.")
         );
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
@@ -517,9 +516,8 @@ public class DiscoveryModuleTests
     [Test]
     public async Task When_MultiTenancy_Enabled_And_Tenant_List_Lacks_The_Tenant_Returns_NotFound()
     {
-        (HttpResponseMessage response, string content) = await GetDiscoveryForTenant(
-            cached: false,
-            () => ["Tenant_255902"]
+        (HttpResponseMessage response, string content) = await GetDiscoveryForTenant(cached: false, () =>
+            ["Tenant_255902"]
         );
 
         response.StatusCode.Should().Be(HttpStatusCode.NotFound);
@@ -529,9 +527,8 @@ public class DiscoveryModuleTests
     [Test]
     public async Task When_MultiTenancy_Enabled_And_Tenant_List_Has_The_Tenant_Returns_Ok_Although_Its_Data_Stores_Failed()
     {
-        (HttpResponseMessage response, _) = await GetDiscoveryForTenant(
-            cached: false,
-            () => ["tenant_255901"]
+        (HttpResponseMessage response, _) = await GetDiscoveryForTenant(cached: false, () =>
+            ["tenant_255901"]
         );
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
@@ -545,13 +542,11 @@ public class DiscoveryModuleTests
     [Test]
     public async Task When_MultiTenancy_Enabled_And_Tenant_Existence_Cannot_Be_Determined_Returns_ServiceUnavailable()
     {
-        (HttpResponseMessage response, string content) = await GetDiscoveryForTenant(
-            cached: false,
-            () =>
-                throw new InvalidOperationException(
-                    "Unable to connect to Configuration Service at https://cms.example.org/.",
-                    new HttpRequestException("connection refused")
-                )
+        (HttpResponseMessage response, string content) = await GetDiscoveryForTenant(cached: false, () =>
+            throw new InvalidOperationException(
+                "Unable to connect to Configuration Service at https://cms.example.org/.",
+                new HttpRequestException("connection refused")
+            )
         );
 
         response.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);

@@ -92,12 +92,12 @@ file sealed class RecordingMssqlRelationalWriteSessionFactory(
     MultiBatchCommandRecorder commandRecorder
 ) : IRelationalWriteSessionFactory
 {
-    private readonly IDataStoreSelection _dataStoreSelection =
-        dataStoreSelection ?? throw new ArgumentNullException(nameof(dataStoreSelection));
-    private readonly IsolationLevel _isolationLevel =
-        databaseOptions?.Value.IsolationLevel ?? throw new ArgumentNullException(nameof(databaseOptions));
-    private readonly MultiBatchCommandRecorder _commandRecorder =
-        commandRecorder ?? throw new ArgumentNullException(nameof(commandRecorder));
+    private readonly IDataStoreSelection _dataStoreSelection = dataStoreSelection
+        ?? throw new ArgumentNullException(nameof(dataStoreSelection));
+    private readonly IsolationLevel _isolationLevel = databaseOptions?.Value.IsolationLevel
+        ?? throw new ArgumentNullException(nameof(databaseOptions));
+    private readonly MultiBatchCommandRecorder _commandRecorder = commandRecorder
+        ?? throw new ArgumentNullException(nameof(commandRecorder));
 
     public async Task<IRelationalWriteSession> CreateAsync(CancellationToken cancellationToken = default)
     {
@@ -137,10 +137,10 @@ file sealed class RecordingRelationalWriteSession(
     MultiBatchCommandRecorder commandRecorder
 ) : IRelationalWriteSession
 {
-    private readonly IRelationalWriteSession _innerSession =
-        innerSession ?? throw new ArgumentNullException(nameof(innerSession));
-    private readonly MultiBatchCommandRecorder _commandRecorder =
-        commandRecorder ?? throw new ArgumentNullException(nameof(commandRecorder));
+    private readonly IRelationalWriteSession _innerSession = innerSession
+        ?? throw new ArgumentNullException(nameof(innerSession));
+    private readonly MultiBatchCommandRecorder _commandRecorder = commandRecorder
+        ?? throw new ArgumentNullException(nameof(commandRecorder));
 
     public DbConnection Connection => _innerSession.Connection;
 

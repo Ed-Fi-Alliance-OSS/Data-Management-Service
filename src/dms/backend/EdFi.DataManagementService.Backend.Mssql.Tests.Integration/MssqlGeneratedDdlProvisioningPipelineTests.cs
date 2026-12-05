@@ -254,14 +254,13 @@ internal static class MssqlGeneratedDdlProvisioningProbe
             1
         );
 
-    public static string BuildBlockedBatch(string resource) =>
-        $"""
-            USE [master];
-            DECLARE @lockResult int;
-            EXEC @lockResult = sys.sp_getapplock @Resource = N'{resource}', @LockMode = N'Exclusive',
-                @LockOwner = N'Session', @LockTimeout = -1, @DbPrincipal = N'public';
-            IF @lockResult < 0 THROW 50001, 'application lock request failed', 1;
-            """;
+    public static string BuildBlockedBatch(string resource) => $"""
+        USE [master];
+        DECLARE @lockResult int;
+        EXEC @lockResult = sys.sp_getapplock @Resource = N'{resource}', @LockMode = N'Exclusive',
+            @LockOwner = N'Session', @LockTimeout = -1, @DbPrincipal = N'public';
+        IF @lockResult < 0 THROW 50001, 'application lock request failed', 1;
+        """;
 
     public static async Task<SqlConnection> AcquireBlockerAsync(string resource)
     {

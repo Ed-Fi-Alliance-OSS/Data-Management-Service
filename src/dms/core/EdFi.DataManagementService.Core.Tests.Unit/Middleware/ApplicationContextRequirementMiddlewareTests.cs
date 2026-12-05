@@ -44,14 +44,11 @@ public class ApplicationContextRequirementMiddlewareTests
         var nextCalled = false;
 
         await CreateMiddleware()
-            .Execute(
-                requestInfo,
-                () =>
-                {
-                    nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            .Execute(requestInfo, () =>
+            {
+                nextCalled = true;
+                return Task.CompletedTask;
+            });
 
         nextCalled.Should().BeTrue();
         requestInfo.ApplicationContext.Should().BeSameAs(_applicationContext);
@@ -71,14 +68,11 @@ public class ApplicationContextRequirementMiddlewareTests
         var nextCalled = false;
 
         await CreateMiddleware()
-            .Execute(
-                requestInfo,
-                () =>
-                {
-                    nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            .Execute(requestInfo, () =>
+            {
+                nextCalled = true;
+                return Task.CompletedTask;
+            });
 
         nextCalled.Should().BeTrue();
         requestInfo.ApplicationContext.Should().BeSameAs(_applicationContext);
@@ -98,14 +92,11 @@ public class ApplicationContextRequirementMiddlewareTests
         var nextCalled = false;
 
         await CreateMiddleware()
-            .Execute(
-                requestInfo,
-                () =>
-                {
-                    nextCalled = true;
-                    return Task.CompletedTask;
-                }
-            );
+            .Execute(requestInfo, () =>
+            {
+                nextCalled = true;
+                return Task.CompletedTask;
+            });
 
         nextCalled.Should().BeTrue();
         requestInfo.ApplicationContext.Should().BeNull();
@@ -245,22 +236,16 @@ public class ApplicationContextRequirementMiddlewareTests
             NullLogger<ProfileResolutionMiddleware>.Instance
         );
 
-        await profileMiddleware.Execute(
-            requestInfo,
-            async () =>
-            {
-                requestInfo.ResourceActionAuthStrategies = ["OwnershipBased"];
-                await CreateMiddleware()
-                    .Execute(
-                        requestInfo,
-                        () =>
-                        {
-                            handlerCalled = true;
-                            return Task.CompletedTask;
-                        }
-                    );
-            }
-        );
+        await profileMiddleware.Execute(requestInfo, async () =>
+        {
+            requestInfo.ResourceActionAuthStrategies = ["OwnershipBased"];
+            await CreateMiddleware()
+                .Execute(requestInfo, () =>
+                {
+                    handlerCalled = true;
+                    return Task.CompletedTask;
+                });
+        });
 
         handlerCalled.Should().BeFalse();
         TestHelper.AssertUnauthorizedProblemDetails(
@@ -316,17 +301,14 @@ public class ApplicationContextRequirementMiddlewareTests
             NullLogger<ProfileResolutionMiddleware>.Instance
         );
 
-        await profileMiddleware.Execute(
-            requestInfo,
-            async () =>
-            {
-                requestInfo.ResourceActionAuthStrategies =
-                [
-                    AuthorizationStrategyNameConstants.NoFurtherAuthorizationRequired,
-                ];
-                await CreateMiddleware().Execute(requestInfo, TestHelper.NullNext);
-            }
-        );
+        await profileMiddleware.Execute(requestInfo, async () =>
+        {
+            requestInfo.ResourceActionAuthStrategies =
+            [
+                AuthorizationStrategyNameConstants.NoFurtherAuthorizationRequired,
+            ];
+            await CreateMiddleware().Execute(requestInfo, TestHelper.NullNext);
+        });
     }
 
     private static Dictionary<string, string> CreateProfileHeaders(RequestMethod method) =>

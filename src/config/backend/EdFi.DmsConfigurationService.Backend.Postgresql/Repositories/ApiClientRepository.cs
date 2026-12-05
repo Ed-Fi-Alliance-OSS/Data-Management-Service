@@ -47,14 +47,13 @@ public class ApiClientRepository(
             """;
     }
 
-    private string ApplicationInTenantExistsCondition =>
-        $"""
-            EXISTS (
-                SELECT 1 FROM "dmscs"."Application" a
-                JOIN "dmscs"."Vendor" v ON a."VendorId" = v."Id"
-                WHERE a."Id" = @ApplicationId AND {TenantContext.TenantWhereClause("v")}
-            )
-            """;
+    private string ApplicationInTenantExistsCondition => $"""
+        EXISTS (
+            SELECT 1 FROM "dmscs"."Application" a
+            JOIN "dmscs"."Vendor" v ON a."VendorId" = v."Id"
+            WHERE a."Id" = @ApplicationId AND {TenantContext.TenantWhereClause("v")}
+        )
+        """;
 
     private async Task<bool> AllDataStoresInTenant(
         NpgsqlConnection connection,
@@ -120,8 +119,8 @@ public class ApiClientRepository(
         await using var transaction = await connection.BeginTransactionAsync();
         try
         {
-            ApiClientEducationOrganizationScope scope =
-                command.EducationOrganizationScope ?? new ApiClientEducationOrganizationScope.Inherit();
+            ApiClientEducationOrganizationScope scope = command.EducationOrganizationScope
+                ?? new ApiClientEducationOrganizationScope.Inherit();
 
             string sql = $"""
                 INSERT INTO "dmscs"."ApiClient" ("ApplicationId", "ClientId", "ClientUuid", "Name", "IsApproved", "InheritsApplicationEducationOrganizations", "CreatedBy")
@@ -599,8 +598,7 @@ public class ApiClientRepository(
             // scope or a move: a moved inheriting client takes the destination list, and a moved narrowed
             // client keeps its list, which must fit the destination
             bool rewritesScope = command.EducationOrganizationScope is not null || isMove;
-            ApiClientEducationOrganizationScope scope =
-                command.EducationOrganizationScope
+            ApiClientEducationOrganizationScope scope = command.EducationOrganizationScope
                 ?? (
                     existing.Value.InheritsApplicationEducationOrganizations
                         ? new ApiClientEducationOrganizationScope.Inherit()

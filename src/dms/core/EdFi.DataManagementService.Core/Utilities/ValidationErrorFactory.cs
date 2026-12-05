@@ -99,8 +99,7 @@ internal static class ValidationErrorFactory
 
     private static string BuildInvalidDescriptorMessage(DescriptorReferenceFailure failure)
     {
-        var descriptorIdentity =
-            failure.DocumentIdentity.DocumentIdentityElements.SingleOrDefault()
+        var descriptorIdentity = failure.DocumentIdentity.DocumentIdentityElements.SingleOrDefault()
             ?? throw new InvalidOperationException(
                 $"Descriptor failure at path '{failure.Path.Value}' is missing its descriptor identity value."
             );

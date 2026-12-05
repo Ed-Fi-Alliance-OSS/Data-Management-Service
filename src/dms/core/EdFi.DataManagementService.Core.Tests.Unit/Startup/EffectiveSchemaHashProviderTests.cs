@@ -354,8 +354,7 @@ public class EffectiveSchemaHashProviderTests
 
             // Load the checked-in fixture file
             var fixtureJson = File.ReadAllText(FixturePath);
-            var coreSchema =
-                JsonNode.Parse(fixtureJson)
+            var coreSchema = JsonNode.Parse(fixtureJson)
                 ?? throw new InvalidOperationException($"Failed to parse fixture file: {FixturePath}");
 
             var nodes = new ApiSchemaDocumentNodes(coreSchema, []);

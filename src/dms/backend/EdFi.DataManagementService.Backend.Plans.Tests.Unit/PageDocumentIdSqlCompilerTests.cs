@@ -3452,8 +3452,8 @@ public class Given_PageDocumentIdSqlCompiler
         DbTableName? rootTable = null
     )
     {
-        var resolvedRootTable =
-            rootTable ?? new DbTableName(new DbSchemaName("edfi"), "StudentSchoolAssociation");
+        var resolvedRootTable = rootTable
+            ?? new DbTableName(new DbSchemaName("edfi"), "StudentSchoolAssociation");
         var documentIdColumn = new DbColumnName("DocumentId");
         IReadOnlyList<ColumnPathStep> pathSteps = pathKind switch
         {

@@ -373,10 +373,7 @@ public class Given_A_Supporting_Smoke_Deferring_Outside_Any_Canonical_Family
     {
         var scenarios = ParityInvariantSamples.Valid();
         // Same layer, same boundary, direct entry point — but the id belongs to no canonical family.
-        var strayTarget = ParityInvariantSamples.KnownGapNoProfile() with
-        {
-            Id = "SomethingElse/Variant",
-        };
+        var strayTarget = ParityInvariantSamples.KnownGapNoProfile() with { Id = "SomethingElse/Variant" };
         scenarios.Add(strayTarget);
         scenarios[2] = scenarios[2] with { CoveredByScenarioId = strayTarget.Id };
         _violations = ParityInvariantSamples.Validate(scenarios);
@@ -737,10 +734,7 @@ public class Given_A_Row_Without_A_Direct_Inherited_Or_Provider_Specific_Entry_P
         var scenarios = ParityInvariantSamples.Valid();
         // Remove the direct shared entry point without recording a provider-specific rationale, so the row no
         // longer resolves to any effective entry point.
-        scenarios[0] = scenarios[0] with
-        {
-            SharedEntryPoint = "",
-        };
+        scenarios[0] = scenarios[0] with { SharedEntryPoint = "" };
         _violations = ParityInvariantSamples.Validate(scenarios);
     }
 

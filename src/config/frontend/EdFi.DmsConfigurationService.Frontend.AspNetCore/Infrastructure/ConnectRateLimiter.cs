@@ -130,16 +130,13 @@ public sealed class ConnectRateLimiter : IDisposable
         PartitionedRateLimiter.Create<string, string>(
             key =>
                 settings.Enabled
-                    ? RateLimitPartition.GetFixedWindowLimiter(
-                        key,
-                        _ => new FixedWindowRateLimiterOptions
-                        {
-                            PermitLimit = permitLimit,
-                            Window = TimeSpan.FromSeconds(settings.WindowSeconds),
-                            QueueLimit = 0,
-                            AutoReplenishment = true,
-                        }
-                    )
+                    ? RateLimitPartition.GetFixedWindowLimiter(key, _ => new FixedWindowRateLimiterOptions
+                    {
+                        PermitLimit = permitLimit,
+                        Window = TimeSpan.FromSeconds(settings.WindowSeconds),
+                        QueueLimit = 0,
+                        AutoReplenishment = true,
+                    })
                     // No-op partitions never expire. Reuse one key so disabled mode does not retain
                     // state proportional to the number of source addresses or client ids seen.
                     : RateLimitPartition.GetNoLimiter(string.Empty),

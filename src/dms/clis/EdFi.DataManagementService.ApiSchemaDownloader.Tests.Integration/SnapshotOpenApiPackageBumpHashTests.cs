@@ -240,8 +240,7 @@ public abstract class SnapshotOpenApiPackageBumpHashTests
         downloader.ExtractApiSchemaFiles(packageId, packagePath, packageWorkspace);
 
         string apiSchemaPath = Path.Combine(packageWorkspace, "Packages", packageId, "ApiSchema.json");
-        JsonNode root =
-            JsonNode.Parse(await File.ReadAllTextAsync(apiSchemaPath))
+        JsonNode root = JsonNode.Parse(await File.ReadAllTextAsync(apiSchemaPath))
             ?? throw new InvalidOperationException($"{packageId} {version} ApiSchema.json parsed to null.");
 
         // The extracted copy is the largest thing on disk here and the parsed document has replaced it.
@@ -273,8 +272,7 @@ public abstract class SnapshotOpenApiPackageBumpHashTests
 
     private static PackagedDocumentFacts DocumentFactsOf(string packageId, JsonNode rootNode)
     {
-        JsonObject projectSchema =
-            rootNode["projectSchema"]?.AsObject()
+        JsonObject projectSchema = rootNode["projectSchema"]?.AsObject()
             ?? throw new InvalidOperationException(
                 $"Packaged ApiSchema '{packageId}' is missing projectSchema."
             );

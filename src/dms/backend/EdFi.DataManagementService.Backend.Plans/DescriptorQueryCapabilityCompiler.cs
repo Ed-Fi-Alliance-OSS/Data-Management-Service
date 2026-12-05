@@ -44,8 +44,7 @@ internal sealed class DescriptorQueryCapabilityCompiler
             );
         }
 
-        var descriptorMetadata =
-            concreteResourceModel.DescriptorMetadata
+        var descriptorMetadata = concreteResourceModel.DescriptorMetadata
             ?? throw new InvalidOperationException(
                 $"Cannot compile {DescriptorQueryCapabilityPlanKind}: resource '{resource.ProjectName}.{resource.ResourceName}' "
                     + $"uses storage kind '{ResourceStorageKind.SharedDescriptorTable}' but descriptor metadata is missing."

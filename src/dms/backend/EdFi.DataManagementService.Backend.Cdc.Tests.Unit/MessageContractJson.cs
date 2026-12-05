@@ -33,9 +33,8 @@ public static class MessageContractJson
                         == leftProperties.Length
                     && rightProperties.Select(p => p.Name).Distinct(StringComparer.Ordinal).Count()
                         == rightProperties.Length
-                    && Array.TrueForAll(
-                        leftProperties,
-                        p => right.TryGetProperty(p.Name, out JsonElement value) && Equivalent(p.Value, value)
+                    && Array.TrueForAll(leftProperties, p =>
+                        right.TryGetProperty(p.Name, out JsonElement value) && Equivalent(p.Value, value)
                     );
             case JsonValueKind.Array:
                 return left.GetArrayLength() == right.GetArrayLength()

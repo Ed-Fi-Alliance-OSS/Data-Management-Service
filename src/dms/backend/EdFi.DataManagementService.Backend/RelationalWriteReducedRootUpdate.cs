@@ -48,9 +48,8 @@ internal sealed class RelationalWriteReducedRootUpdate
     {
         ArgumentNullException.ThrowIfNull(rootTableWritePlan);
 
-        return new RelationalWriteReducedRootUpdate(
-            omittedBindingIndexes,
-            () => new WritePlanBatchSqlEmitter(dialect).EmitUpdate(rootTableWritePlan, omittedBindingIndexes)
+        return new RelationalWriteReducedRootUpdate(omittedBindingIndexes, () =>
+            new WritePlanBatchSqlEmitter(dialect).EmitUpdate(rootTableWritePlan, omittedBindingIndexes)
         );
     }
 }

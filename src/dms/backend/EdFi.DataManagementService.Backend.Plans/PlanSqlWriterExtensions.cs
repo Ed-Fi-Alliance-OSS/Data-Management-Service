@@ -109,9 +109,8 @@ public static partial class PlanSqlWriterExtensions
         ArgumentNullException.ThrowIfNull(writer);
         ArgumentNullException.ThrowIfNull(predicates);
 
-        return writer.AppendWhereClause(
-            predicates.Count,
-            (predicateWriter, index) => predicateWriter.Append(ValidateAndTrimPredicate(predicates, index))
+        return writer.AppendWhereClause(predicates.Count, (predicateWriter, index) =>
+            predicateWriter.Append(ValidateAndTrimPredicate(predicates, index))
         );
     }
 

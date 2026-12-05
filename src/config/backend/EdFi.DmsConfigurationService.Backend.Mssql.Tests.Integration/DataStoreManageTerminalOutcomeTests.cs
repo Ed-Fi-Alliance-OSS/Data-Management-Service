@@ -667,8 +667,7 @@ public partial class Given_data_store_namespace_reservations
             }
         );
         var before = await DeleteRow(connection, seed.Id);
-        var error =
-            JobErrorCode.Infrastructure.FirstOrDefault(x => x.Code == code)
+        var error = JobErrorCode.Infrastructure.FirstOrDefault(x => x.Code == code)
             ?? new JobErrorCode(code, "The consumer rejected the job.");
         (
             await new JobLeaseRepository(PublicationOptions, PublicationTimings).FailTerminal(

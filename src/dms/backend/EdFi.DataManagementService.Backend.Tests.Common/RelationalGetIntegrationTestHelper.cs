@@ -39,8 +39,7 @@ public static class RelationalGetIntegrationTestHelper
         DateTimeOffset lastModifiedAt
     )
     {
-        var expectedDocument =
-            JsonNode.Parse(requestBodyJson)?.AsObject()
+        var expectedDocument = JsonNode.Parse(requestBodyJson)?.AsObject()
             ?? throw new InvalidOperationException("Expected request body JSON to parse into a JSON object.");
 
         expectedDocument["id"] = documentUuid.ToString();

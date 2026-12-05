@@ -36,13 +36,13 @@ internal sealed record RelationalWriteProfileMergeRequest
     {
         WritePlan = writePlan ?? throw new ArgumentNullException(nameof(writePlan));
         FlattenedWriteSet = flattenedWriteSet ?? throw new ArgumentNullException(nameof(flattenedWriteSet));
-        WritableRequestBody =
-            writableRequestBody ?? throw new ArgumentNullException(nameof(writableRequestBody));
+        WritableRequestBody = writableRequestBody
+            ?? throw new ArgumentNullException(nameof(writableRequestBody));
         CurrentState = currentState;
         ProfileRequest = profileRequest ?? throw new ArgumentNullException(nameof(profileRequest));
         ProfileAppliedContext = profileAppliedContext;
-        ResolvedReferences =
-            resolvedReferences ?? throw new ArgumentNullException(nameof(resolvedReferences));
+        ResolvedReferences = resolvedReferences
+            ?? throw new ArgumentNullException(nameof(resolvedReferences));
         AllowMissingDocumentReferencesForPrecedence = allowMissingDocumentReferencesForPrecedence;
 
         if (
@@ -153,16 +153,16 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
     IProfileSeparateTableMergeDecider separateTableDecider
 ) : IRelationalWriteProfileMergeSynthesizer
 {
-    private readonly IProfileRootTableBindingClassifier _classifier =
-        classifier ?? throw new ArgumentNullException(nameof(classifier));
-    private readonly IProfileRootKeyUnificationResolver _resolver =
-        resolver ?? throw new ArgumentNullException(nameof(resolver));
-    private readonly IProfileSeparateTableBindingClassifier _separateTableClassifier =
-        separateTableClassifier ?? throw new ArgumentNullException(nameof(separateTableClassifier));
+    private readonly IProfileRootTableBindingClassifier _classifier = classifier
+        ?? throw new ArgumentNullException(nameof(classifier));
+    private readonly IProfileRootKeyUnificationResolver _resolver = resolver
+        ?? throw new ArgumentNullException(nameof(resolver));
+    private readonly IProfileSeparateTableBindingClassifier _separateTableClassifier = separateTableClassifier
+        ?? throw new ArgumentNullException(nameof(separateTableClassifier));
     private readonly IProfileSeparateTableKeyUnificationResolver _separateTableResolver =
         separateTableResolver ?? throw new ArgumentNullException(nameof(separateTableResolver));
-    private readonly IProfileSeparateTableMergeDecider _separateTableDecider =
-        separateTableDecider ?? throw new ArgumentNullException(nameof(separateTableDecider));
+    private readonly IProfileSeparateTableMergeDecider _separateTableDecider = separateTableDecider
+        ?? throw new ArgumentNullException(nameof(separateTableDecider));
 
     public ProfileMergeOutcome Synthesize(RelationalWriteProfileMergeRequest request)
     {
@@ -994,8 +994,7 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
             return null;
         }
 
-        var tableState =
-            separateTableResult.TableState
+        var tableState = separateTableResult.TableState
             ?? throw new InvalidOperationException(
                 $"Root-extension separate-scope outcome '{separateTableResult.Outcome}' for table "
                     + $"'{ProfileBindingClassificationCore.FormatTable(tablePlan)}' returned no table state."

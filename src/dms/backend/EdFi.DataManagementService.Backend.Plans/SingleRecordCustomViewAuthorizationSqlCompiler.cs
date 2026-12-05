@@ -372,13 +372,11 @@ public sealed class SingleRecordCustomViewAuthorizationSqlCompiler(SqlDialect di
     {
         var steps = check.PathToBasisResource;
         var firstStep = steps[0];
-        var firstHopTable =
-            firstStep.TargetTable
+        var firstHopTable = firstStep.TargetTable
             ?? throw new InvalidOperationException(
                 "Transitive custom view authorization path steps must carry a target table."
             );
-        var firstHopColumn =
-            firstStep.TargetColumnName
+        var firstHopColumn = firstStep.TargetColumnName
             ?? throw new InvalidOperationException(
                 "Transitive custom view authorization path steps must carry a target column."
             );
@@ -411,13 +409,11 @@ public sealed class SingleRecordCustomViewAuthorizationSqlCompiler(SqlDialect di
         for (var stepIndex = firstStepIndex; stepIndex < steps.Count - 1; stepIndex++)
         {
             var step = steps[stepIndex];
-            var targetTable =
-                step.TargetTable
+            var targetTable = step.TargetTable
                 ?? throw new InvalidOperationException(
                     "Transitive custom view authorization path steps must carry a target table."
                 );
-            var targetColumn =
-                step.TargetColumnName
+            var targetColumn = step.TargetColumnName
                 ?? throw new InvalidOperationException(
                     "Transitive custom view authorization path steps must carry a target column."
                 );

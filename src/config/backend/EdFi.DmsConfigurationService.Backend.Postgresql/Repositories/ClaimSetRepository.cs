@@ -422,12 +422,11 @@ public class ClaimSetRepository(
                     )
                     .Build();
 
-            ClaimsHierarchySaveResult nameChangeResult =
-                (
-                    await retryPipeline.ExecuteAsync(async _ =>
-                        await ApplyNameChangeToClaimsHierarchy(oldClaimSetName, newClaimSetName)
-                    )
+            ClaimsHierarchySaveResult nameChangeResult = (
+                await retryPipeline.ExecuteAsync(async _ =>
+                    await ApplyNameChangeToClaimsHierarchy(oldClaimSetName, newClaimSetName)
                 )
+            )
                 ?? new ClaimsHierarchySaveResult.FailureUnknown(
                     "No claim set name change result was returned."
                 );
@@ -1092,7 +1091,9 @@ public class ClaimSetRepository(
     public async Task<ClaimSetResourceActionMutationResult> ResetAuthorizationStrategies(
         int claimSetId,
         int resourceClaimId
-    ) => await CreateResourceActionMutationWorkflow().ResetAuthorizationStrategies(claimSetId, resourceClaimId);
+    ) =>
+        await CreateResourceActionMutationWorkflow()
+            .ResetAuthorizationStrategies(claimSetId, resourceClaimId);
 
     private ClaimSetResourceActionMutationWorkflow CreateResourceActionMutationWorkflow() =>
         new(
@@ -1120,15 +1121,13 @@ public class ClaimSetRepository(
     )
     {
         string claimSetSql = $"""
-                SELECT "ClaimSetName", "IsSystemReserved"
-                FROM "dmscs"."ClaimSet"
-                WHERE "Id" = @ClaimSetId AND {ClaimSetWhereClause()}
-                FOR UPDATE;
-                """;
+            SELECT "ClaimSetName", "IsSystemReserved"
+            FROM "dmscs"."ClaimSet"
+            WHERE "Id" = @ClaimSetId AND {ClaimSetWhereClause()}
+            FOR UPDATE;
+            """;
 
-        return await connection.QuerySingleOrDefaultAsync<
-            ClaimSetResourceActionMutationWorkflow.ClaimSetMutationLookupResult
-        >(
+        return await connection.QuerySingleOrDefaultAsync<ClaimSetResourceActionMutationWorkflow.ClaimSetMutationLookupResult>(
             claimSetSql,
             new { ClaimSetId = claimSetId, TenantId },
             transaction
@@ -1147,7 +1146,6 @@ public class ClaimSetRepository(
             await connection.QueryAsync<ResourceClaimMetadataRow>(sql, transaction: transaction)
         ).ToList();
     }
-
 
     private static ClaimSetResponse CreateClaimSetResponse(dynamic row, List<Claim> hierarchy)
     {
@@ -1200,23 +1198,20 @@ public class ClaimSetRepository(
                                 Enabled = true,
                             })
                             .ToList(),
-                        DefaultAuthorizationStrategies =
-                            claim
-                                .DefaultAuthorization?.Actions.Select(
-                                    defaultAction => new ClaimSetResourceClaimActionAuthStrategies
-                                    {
-                                        ActionName = defaultAction.Name,
-                                        AuthorizationStrategies = defaultAction
-                                            .AuthorizationStrategies.Select(
-                                                strategy => new AuthorizationStrategy
-                                                {
-                                                    AuthorizationStrategyName = strategy.Name,
-                                                }
-                                            )
-                                            .ToList(),
-                                    }
-                                )
-                                .ToList()
+                        DefaultAuthorizationStrategies = claim
+                            .DefaultAuthorization?.Actions.Select(
+                                defaultAction => new ClaimSetResourceClaimActionAuthStrategies
+                                {
+                                    ActionName = defaultAction.Name,
+                                    AuthorizationStrategies = defaultAction
+                                        .AuthorizationStrategies.Select(strategy => new AuthorizationStrategy
+                                        {
+                                            AuthorizationStrategyName = strategy.Name,
+                                        })
+                                        .ToList(),
+                                }
+                            )
+                            .ToList()
                             ?? [],
                         AuthorizationStrategyOverrides = matchingClaimSet
                             .Actions.Where(action =>

@@ -224,8 +224,7 @@ public static partial class PerfBenchmarkProfileLoader
         PerfBenchmarkProfile profile;
         try
         {
-            profile =
-                JsonSerializer.Deserialize<PerfBenchmarkProfile>(utf8Json, _options)
+            profile = JsonSerializer.Deserialize<PerfBenchmarkProfile>(utf8Json, _options)
                 ?? throw new JsonException("The profile is null.");
         }
         catch (JsonException exception)

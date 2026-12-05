@@ -87,14 +87,11 @@ public abstract class ParseEducationOrganizationProjectionRequestMiddlewareTests
             Logger
         );
 
-        await middleware.Execute(
-            RequestInfo,
-            () =>
-            {
-                NextCalled = true;
-                return Task.CompletedTask;
-            }
-        );
+        await middleware.Execute(RequestInfo, () =>
+        {
+            NextCalled = true;
+            return Task.CompletedTask;
+        });
     }
 
     protected JsonNode Body => RequestInfo.FrontendResponse.Body!;

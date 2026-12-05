@@ -226,12 +226,10 @@ internal static partial class CdcWorkflowJournalValidation
                     .ToArray();
                 Require(provider.Artifacts.Length == identities.Length);
                 Require(
-                    Array.TrueForAll(
-                        identities,
-                        expected =>
-                            provider.Artifacts.Any(actual =>
-                                actual.Kind == expected.Kind && actual.Name == expected.Name
-                            )
+                    Array.TrueForAll(identities, expected =>
+                        provider.Artifacts.Any(actual =>
+                            actual.Kind == expected.Kind && actual.Name == expected.Name
+                        )
                     )
                 );
                 Require(

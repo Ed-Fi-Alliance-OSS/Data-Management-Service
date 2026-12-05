@@ -320,6 +320,36 @@ jobs:
               throw "Bootstrap Pester lane failed: $($result.FailedCount) test(s), $($result.FailedContainersCount) container(s), $($result.FailedBlocksCount) block(s)."
           }
 
+  check-csharpier:
+    name: Check C# formatting
+    needs: detect-fresh-build-changes
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet tool restore
+      - name: Verify both services resolve the repository formatter
+        run: |
+          root_version=$(dotnet csharpier --version)
+          for service in src/dms src/config; do
+            version=$(cd "$service" && dotnet csharpier --version)
+            if [[ "$version" != "$root_version" ]]; then
+              echo "$service resolves CSharpier $version. The repository pins $root_version."
+              exit 1
+            fi
+          done
+      - name: Check tracked C# files
+        run: git ls-files -z -- '*.cs' | xargs -0 -r dotnet csharpier check
+
   verify-document-embeds:
     name: Verify Document Embeds
     needs: detect-fresh-build-changes
@@ -4325,6 +4355,7 @@ jobs:
       - detect-fresh-build-changes
       - scan-actions-bidi
       - run-bootstrap-pester-tests
+      - check-csharpier
       - verify-document-embeds
       - verify-lock-files
       - verify-dms-packages

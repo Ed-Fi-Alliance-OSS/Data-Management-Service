@@ -146,9 +146,7 @@ public class Given_A_Relational_Composite_Command_Execution
 
         // The existing classifier, constraint resolver, and AUTH1 dispatcher all read the provider
         // exception directly, so it must arrive unchanged.
-        (await act.Should().ThrowAsync<FakeDbException>())
-            .Which.Should()
-            .BeSameAs(providerException);
+        (await act.Should().ThrowAsync<FakeDbException>()).Which.Should().BeSameAs(providerException);
     }
 
     [Test]

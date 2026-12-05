@@ -56,8 +56,7 @@ internal static class SchemaRestampMigrationScenario
             );
             string responseBody = await created.Content.ReadAsStringAsync();
             created.StatusCode.Should().Be(HttpStatusCode.Created, responseBody);
-            resourceLocation =
-                created.Headers.Location?.ToString()
+            resourceLocation = created.Headers.Location?.ToString()
                 ?? throw new InvalidOperationException("Widget POST did not return a Location header.");
             using HttpResponseMessage initialRead = await sourceClient.Client.GetAsync(resourceLocation);
             string initialBody = await initialRead.Content.ReadAsStringAsync();
@@ -290,8 +289,8 @@ internal static class SchemaRestampMigrationScenario
         string testAssemblyDirectory = Path.GetDirectoryName(
             typeof(SchemaRestampMigrationScenario).Assembly.Location
         )!;
-        string configuredAssemblyPath =
-            Environment.GetEnvironmentVariable("SCHEMATOOLS_ASSEMBLY_PATH") ?? string.Empty;
+        string configuredAssemblyPath = Environment.GetEnvironmentVariable("SCHEMATOOLS_ASSEMBLY_PATH")
+            ?? string.Empty;
         string assemblyPath = ResolveSchemaToolsAssemblyPath(testAssemblyDirectory, configuredAssemblyPath);
         var startInfo = new ProcessStartInfo("dotnet")
         {
@@ -305,8 +304,7 @@ internal static class SchemaRestampMigrationScenario
         {
             startInfo.ArgumentList.Add(argument);
         }
-        using Process process =
-            Process.Start(startInfo)
+        using Process process = Process.Start(startInfo)
             ?? throw new InvalidOperationException("Could not start api-schema-tools.");
         Task<string> outputTask = process.StandardOutput.ReadToEndAsync();
         Task<string> errorTask = process.StandardError.ReadToEndAsync();
@@ -360,8 +358,7 @@ internal static class SchemaRestampMigrationScenario
         {
             // Like the CLI suite, use the configuration/framework of the actual test assembly.
             var frameworkDirectory = new DirectoryInfo(testAssemblyDirectory);
-            var configurationDirectory =
-                frameworkDirectory.Parent
+            var configurationDirectory = frameworkDirectory.Parent
                 ?? throw new DirectoryNotFoundException("The test assembly has no configuration directory.");
             assemblyPath = FixturePathResolver.ResolveRepositoryRelativePath(
                 testAssemblyDirectory,

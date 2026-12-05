@@ -95,8 +95,7 @@ public static class PerfCursorScenarioExecutor
             );
         }
 
-        ApiIntegrationQueryRecorder recorder =
-            harness.QueryRecorder
+        ApiIntegrationQueryRecorder recorder = harness.QueryRecorder
             ?? throw new PerfObservationException(
                 "Query recording must be enabled (CaptureQueryPlans) for measured runs."
             );
@@ -183,8 +182,8 @@ public static class PerfCursorScenarioExecutor
         }
 
         int expectedRequests = warmupIterations + measuredIterations;
-        string observedCommandSql =
-            hydrationBatchSql ?? throw new PerfObservationException($"{at}: no command SQL was observed.");
+        string observedCommandSql = hydrationBatchSql
+            ?? throw new PerfObservationException($"{at}: no command SQL was observed.");
         PageSelectionQueryCapture capture = ExtractPageSelection(
             cell,
             recorder,

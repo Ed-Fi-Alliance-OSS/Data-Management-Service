@@ -48,15 +48,13 @@ public static class DescriptorWriteBodyExtractor
     {
         ArgumentNullException.ThrowIfNull(requestBody);
 
-        var ns =
-            requestBody["namespace"]?.GetValue<string>()
+        var ns = requestBody["namespace"]?.GetValue<string>()
             ?? throw new InvalidOperationException(
                 "Descriptor request body is missing required field 'namespace'. "
                     + "This indicates JSON schema validation did not run."
             );
 
-        var codeValue =
-            requestBody["codeValue"]?.GetValue<string>()
+        var codeValue = requestBody["codeValue"]?.GetValue<string>()
             ?? throw new InvalidOperationException(
                 "Descriptor request body is missing required field 'codeValue'. "
                     + "This indicates JSON schema validation did not run."

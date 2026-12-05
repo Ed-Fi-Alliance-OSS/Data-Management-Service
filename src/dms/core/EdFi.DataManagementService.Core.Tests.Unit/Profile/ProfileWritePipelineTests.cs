@@ -353,10 +353,7 @@ public abstract class ProfileWritePipelineTests
         public void It_should_have_visible_stored_body_with_all_fields()
         {
             // IncludeAll profile: stored body includes everything
-            _result.Context!.VisibleStoredBody["entryDate"]!
-                .GetValue<string>()
-                .Should()
-                .Be("2024-08-01");
+            _result.Context!.VisibleStoredBody["entryDate"]!.GetValue<string>().Should().Be("2024-08-01");
         }
 
         [Test]

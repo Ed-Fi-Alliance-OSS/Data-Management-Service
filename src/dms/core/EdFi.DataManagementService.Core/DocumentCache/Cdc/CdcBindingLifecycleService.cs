@@ -8,10 +8,10 @@ namespace EdFi.DataManagementService.Core.DocumentCache.Cdc;
 internal sealed class CdcBindingLifecycleService(ICdcBindingStateStore stateStore, TimeProvider timeProvider)
     : ICdcBindingLifecycleService
 {
-    private readonly ICdcBindingStateStore _stateStore =
-        stateStore ?? throw new ArgumentNullException(nameof(stateStore));
-    private readonly TimeProvider _timeProvider =
-        timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
+    private readonly ICdcBindingStateStore _stateStore = stateStore
+        ?? throw new ArgumentNullException(nameof(stateStore));
+    private readonly TimeProvider _timeProvider = timeProvider
+        ?? throw new ArgumentNullException(nameof(timeProvider));
 
     public async Task<CdcBindingLifecycleResult> CreateBindingIfAbsentAsync(
         CdcBinding binding,

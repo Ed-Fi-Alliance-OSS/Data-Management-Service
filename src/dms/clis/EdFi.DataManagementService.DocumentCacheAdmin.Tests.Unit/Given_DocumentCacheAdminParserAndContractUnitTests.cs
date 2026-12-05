@@ -208,8 +208,7 @@ public sealed class Given_DocumentCacheAdminParserAndContractUnitTests
 
         bool parsed = DocumentCacheAdminInvocationTargetParser.TryParse(
             parseResult,
-            _ =>
-                """
+            _ => """
                 {
                   "targetKey": { "tenantKey": "", "dataStoreId": 1 },
                   "confirmation": 1

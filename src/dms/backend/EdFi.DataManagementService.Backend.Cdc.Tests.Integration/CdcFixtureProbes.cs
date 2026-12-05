@@ -226,9 +226,8 @@ internal sealed class CdcFixtureProbes(
                 // The caller must receive the known drain failure now. The continuation owns
                 // the remaining dependencies until the child has actually finished using them.
                 var remaining = steps[(index + 1)..];
-                Task deferred = CleanupAfterExitAsync(
-                    pending.Completion,
-                    () => DisposeInOrderAsync(remaining)
+                Task deferred = CleanupAfterExitAsync(pending.Completion, () =>
+                    DisposeInOrderAsync(remaining)
                 );
                 throw new CdcProbeDrainException(pending, deferred);
             }

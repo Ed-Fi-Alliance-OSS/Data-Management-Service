@@ -90,9 +90,8 @@ public class ConfigurationServiceProfileProvider(
             response.EnsureSuccessStatusCode();
 
             CmsApplicationResponse? applicationResponse =
-                await ConfigurationServiceApiClient.ReadResponseAsync(
-                    response,
-                    body => JsonSerializer.Deserialize<CmsApplicationResponse>(body, _jsonOptions)
+                await ConfigurationServiceApiClient.ReadResponseAsync(response, body =>
+                    JsonSerializer.Deserialize<CmsApplicationResponse>(body, _jsonOptions)
                 );
 
             if (applicationResponse is null)
@@ -173,9 +172,8 @@ public class ConfigurationServiceProfileProvider(
             response.EnsureSuccessStatusCode();
 
             CmsProfileResponseInternal? profileResponse =
-                await ConfigurationServiceApiClient.ReadResponseAsync(
-                    response,
-                    body => JsonSerializer.Deserialize<CmsProfileResponseInternal>(body, _jsonOptions)
+                await ConfigurationServiceApiClient.ReadResponseAsync(response, body =>
+                    JsonSerializer.Deserialize<CmsProfileResponseInternal>(body, _jsonOptions)
                 );
 
             if (profileResponse is null)
@@ -247,9 +245,8 @@ public class ConfigurationServiceProfileProvider(
             response.EnsureSuccessStatusCode();
 
             CmsProfileResponseInternal[]? profileResponses =
-                await ConfigurationServiceApiClient.ReadResponseAsync(
-                    response,
-                    body => JsonSerializer.Deserialize<CmsProfileResponseInternal[]>(body, _jsonOptions)
+                await ConfigurationServiceApiClient.ReadResponseAsync(response, body =>
+                    JsonSerializer.Deserialize<CmsProfileResponseInternal[]>(body, _jsonOptions)
                 );
 
             if (profileResponses is null)

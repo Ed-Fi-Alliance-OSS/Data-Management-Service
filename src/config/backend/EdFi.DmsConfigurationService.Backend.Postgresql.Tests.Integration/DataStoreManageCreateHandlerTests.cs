@@ -184,20 +184,14 @@ public partial class Given_data_store_namespace_reservations
         if (rollbackPublication)
         {
             int fences = 0;
-            var failed = execution with
-            {
-                Fence = new PublicationFenceDecorator(
-                    execution.Fence,
-                    (_, _) =>
+            var failed = execution with { Fence = new PublicationFenceDecorator(execution.Fence, (_, _) =>
+                {
+                    if (++fences == 4)
                     {
-                        if (++fences == 4)
-                        {
-                            throw new IOException("test publication rollback");
-                        }
-                        return Task.CompletedTask;
+                        throw new IOException("test publication rollback");
                     }
-                ),
-            };
+                    return Task.CompletedTask;
+                }) };
             var action = () => handler.ExecuteAsync(failed, new(seed.Command.Id), default);
             await action.Should().ThrowAsync<IOException>();
             await using var connection = await Open();
@@ -235,9 +229,8 @@ public partial class Given_data_store_namespace_reservations
         string before = await DeleteAcceptanceSnapshot();
         var execution = seed.Execution with
         {
-            Fence = new PublicationFenceDecorator(
-                seed.Execution.Fence,
-                (_, _) => throw new JobLeaseLostException()
+            Fence = new PublicationFenceDecorator(seed.Execution.Fence, (_, _) =>
+                throw new JobLeaseLostException()
             ),
         };
         Func<Task> action = pin

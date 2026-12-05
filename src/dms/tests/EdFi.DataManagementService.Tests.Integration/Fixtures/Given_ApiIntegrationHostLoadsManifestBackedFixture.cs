@@ -121,12 +121,10 @@ public sealed class Given_ApiIntegrationHostLoadsManifestBackedFixture
     private static void WriteLooseStaleCoreApiSchema(string workspace)
     {
         string selectedSchemaPath = Path.Combine(workspace, "inputs", "ApiSchema.json");
-        JsonNode staleRoot =
-            JsonNode.Parse(File.ReadAllText(selectedSchemaPath))
+        JsonNode staleRoot = JsonNode.Parse(File.ReadAllText(selectedSchemaPath))
             ?? throw new InvalidOperationException($"ApiSchema file '{selectedSchemaPath}' parsed to null.");
 
-        JsonObject staleProjectSchema =
-            staleRoot["projectSchema"]?.AsObject()
+        JsonObject staleProjectSchema = staleRoot["projectSchema"]?.AsObject()
             ?? throw new InvalidOperationException(
                 $"ApiSchema file '{selectedSchemaPath}' is missing projectSchema."
             );
@@ -140,8 +138,7 @@ public sealed class Given_ApiIntegrationHostLoadsManifestBackedFixture
 
     private static JsonObject ReadJsonObject(string path)
     {
-        JsonNode node =
-            JsonNode.Parse(File.ReadAllText(path))
+        JsonNode node = JsonNode.Parse(File.ReadAllText(path))
             ?? throw new InvalidOperationException($"JSON document at '{path}' parsed to null.");
 
         return node.AsObject();

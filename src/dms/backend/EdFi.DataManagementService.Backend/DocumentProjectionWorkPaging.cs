@@ -28,8 +28,8 @@ internal sealed record DocumentProjectionWorkPageRequest
         DocumentCacheProjectionCursorState cursor
     )
     {
-        TargetExecutionContext =
-            targetExecutionContext ?? throw new ArgumentNullException(nameof(targetExecutionContext));
+        TargetExecutionContext = targetExecutionContext
+            ?? throw new ArgumentNullException(nameof(targetExecutionContext));
         Cursor = cursor ?? throw new ArgumentNullException(nameof(cursor));
     }
 
@@ -111,14 +111,14 @@ internal sealed class DocumentCacheProjectionDrainPageProcessor(
     TimeProvider timeProvider
 ) : IDocumentCacheProjectionDrainPageProcessor
 {
-    private readonly IDocumentProjectionWorkPager _workPager =
-        workPager ?? throw new ArgumentNullException(nameof(workPager));
-    private readonly IDocumentCacheProjectionItemProcessor _itemProcessor =
-        itemProcessor ?? throw new ArgumentNullException(nameof(itemProcessor));
-    private readonly ILogger<DocumentCacheProjectionDrainPageProcessor> _logger =
-        logger ?? throw new ArgumentNullException(nameof(logger));
-    private readonly TimeProvider _timeProvider =
-        timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
+    private readonly IDocumentProjectionWorkPager _workPager = workPager
+        ?? throw new ArgumentNullException(nameof(workPager));
+    private readonly IDocumentCacheProjectionItemProcessor _itemProcessor = itemProcessor
+        ?? throw new ArgumentNullException(nameof(itemProcessor));
+    private readonly ILogger<DocumentCacheProjectionDrainPageProcessor> _logger = logger
+        ?? throw new ArgumentNullException(nameof(logger));
+    private readonly TimeProvider _timeProvider = timeProvider
+        ?? throw new ArgumentNullException(nameof(timeProvider));
 
     public async Task<DocumentCacheProjectionDrainPageResult> ProcessPageAsync(
         DocumentCacheProjectionDrainPageRequest request,

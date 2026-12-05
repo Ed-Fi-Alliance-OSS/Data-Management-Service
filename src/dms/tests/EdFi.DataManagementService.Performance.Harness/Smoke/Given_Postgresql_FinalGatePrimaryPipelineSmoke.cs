@@ -106,10 +106,8 @@ public class Given_Postgresql_FinalGatePrimaryPipelineSmoke : PostgresqlApiInteg
     {
         _accumulator.Should().NotBeNull("the pristine phase must have completed first");
 
-        await PerfFinalGateRunPipeline.RunAuthorizedPhaseAsync(
-            _accumulator!,
-            Harness,
-            () => OpenAssertionConnectionAsync(_sharedConnectionString!)
+        await PerfFinalGateRunPipeline.RunAuthorizedPhaseAsync(_accumulator!, Harness, () =>
+            OpenAssertionConnectionAsync(_sharedConnectionString!)
         );
     }
 

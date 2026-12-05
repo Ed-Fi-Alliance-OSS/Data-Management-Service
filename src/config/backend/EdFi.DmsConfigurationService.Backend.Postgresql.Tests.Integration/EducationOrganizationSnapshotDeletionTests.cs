@@ -38,7 +38,8 @@ public class EducationOrganizationSnapshotDeletionTests
                 new TenantContextProvider { Context = new TenantContext.NotMultitenant() }
             );
 
-        private static async Task<int> InsertDataStoreAsync(string name) => (
+        private static async Task<int> InsertDataStoreAsync(string name) =>
+            (
                 await Repository()
                     .InsertDataStore(
                         new DataStoreInsertCommand
@@ -49,7 +50,10 @@ public class EducationOrganizationSnapshotDeletionTests
                             ConnectionString = "Server=localhost;Database=snapshot-test;",
                         }
                     )
-            ).Should().BeOfType<DataStoreInsertResult.Success>().Subject.Id;
+            )
+                .Should()
+                .BeOfType<DataStoreInsertResult.Success>()
+                .Subject.Id;
 
         private Task SeedSnapshotAsync(int dataStoreId) =>
             Connection!.ExecuteAsync(

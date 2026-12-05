@@ -167,8 +167,7 @@ public class Given_A_Mssql_CompactDescriptor_Uri_Index_On_Independent_Sessions
                         (SELECT [compatibility_level] FROM sys.databases WHERE [name] = DB_NAME()) >= 90))
                 THEN 1 ELSE 0 END;
             """;
-        var result =
-            await command.ExecuteScalarAsync()
+        var result = await command.ExecuteScalarAsync()
             ?? throw new InvalidOperationException("The SQL Server session option probe returned no result.");
         result.Should().Be(1, "ANSI_WARNINGS enables effective ARITHABORT at supported compatibility levels");
     }

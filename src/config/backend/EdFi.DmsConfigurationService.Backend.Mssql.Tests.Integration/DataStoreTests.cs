@@ -1497,8 +1497,8 @@ public class DataStoreTests : DatabaseTest
             var getResult = await _repository.GetDataStore(id);
             getResult.Should().BeOfType<DataStoreGetResult.Success>();
 
-            string storedValue =
-                ((DataStoreGetResult.Success)getResult).DataStoreResponse.ConnectionString ?? string.Empty;
+            string storedValue = ((DataStoreGetResult.Success)getResult).DataStoreResponse.ConnectionString
+                ?? string.Empty;
             storedValue.Should().NotBeEmpty("a get returns the stored connection string");
             return storedValue;
         }

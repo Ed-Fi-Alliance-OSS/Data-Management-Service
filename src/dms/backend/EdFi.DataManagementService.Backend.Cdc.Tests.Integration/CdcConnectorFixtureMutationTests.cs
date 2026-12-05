@@ -303,9 +303,7 @@ public sealed class Given_CdcConnectorFixtureMutation
             {
                 var failure = (await finish.Should().ThrowAsync<OperationCanceledException>()).Which;
                 // HttpClient may wrap handler cancellation, but evidence must never replace it.
-                (failure == mutationFailure || failure.InnerException == mutationFailure)
-                    .Should()
-                    .BeTrue();
+                (failure == mutationFailure || failure.InnerException == mutationFailure).Should().BeTrue();
             }
             else
             {

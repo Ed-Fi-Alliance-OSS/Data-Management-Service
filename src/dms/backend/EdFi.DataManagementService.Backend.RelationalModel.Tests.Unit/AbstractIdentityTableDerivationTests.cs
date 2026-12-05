@@ -2580,8 +2580,8 @@ internal static class AbstractIdentityTableTestSchemaBuilder
         bool localEducationAgencyEducationOrganizationIdIsInt64 = true
     )
     {
-        var identityJsonPaths =
-            abstractIdentityJsonPaths ?? new JsonArray { "$.educationOrganizationId", "$.organizationName" };
+        var identityJsonPaths = abstractIdentityJsonPaths
+            ?? new JsonArray { "$.educationOrganizationId", "$.organizationName" };
         var abstractResources = new JsonObject
         {
             ["EducationOrganization"] = new JsonObject

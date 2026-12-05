@@ -128,10 +128,8 @@ internal static class MssqlEnvironment
     [
         (CreateDatabasePrivilegeProbe, CreateDatabaseRoleOperation, facts => facts.IsSysadmin),
         (AlterAnyDatabasePrivilegeProbe, AlterAnyDatabasePrivilegeProbe, facts => facts.HasAlterAnyDatabase),
-        (
-            AlterAnyConnectionPrivilegeProbe,
-            AlterAnyConnectionPrivilegeProbe,
-            facts => facts.HasAlterAnyConnection
+        (AlterAnyConnectionPrivilegeProbe, AlterAnyConnectionPrivilegeProbe, facts =>
+            facts.HasAlterAnyConnection
         ),
         (ViewServerStatePrivilegeProbe, ViewServerStatePrivilegeProbe, facts => facts.SeesAllSessions),
         (FileCatalogVisibilityProbe, FileCatalogVisibilityProbe, facts => facts.SeesFileCatalog),

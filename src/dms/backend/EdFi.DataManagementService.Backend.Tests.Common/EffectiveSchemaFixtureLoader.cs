@@ -89,13 +89,8 @@ public static class EffectiveSchemaFixtureLoader
     {
         ArgumentNullException.ThrowIfNull(descriptor);
 
-        var lazyEffectiveSchemaSet = _cache.GetOrAdd(
-            descriptor.CacheKey,
-            _ =>
-                new(
-                    () => LoadEffectiveSchemaSetCore(descriptor),
-                    LazyThreadSafetyMode.ExecutionAndPublication
-                )
+        var lazyEffectiveSchemaSet = _cache.GetOrAdd(descriptor.CacheKey, _ =>
+            new(() => LoadEffectiveSchemaSetCore(descriptor), LazyThreadSafetyMode.ExecutionAndPublication)
         );
 
         try
@@ -216,11 +211,10 @@ public static class EffectiveSchemaFixtureLoader
         string fixtureManifestContent
     )
     {
-        var config =
-            JsonSerializer.Deserialize<GeneratedDdlFixtureConfig>(fixtureManifestContent, _jsonOptions)
-            ?? throw new InvalidOperationException(
-                $"Failed to deserialize fixture manifest '{fixturePath}'."
-            );
+        var config = JsonSerializer.Deserialize<GeneratedDdlFixtureConfig>(
+            fixtureManifestContent,
+            _jsonOptions
+        ) ?? throw new InvalidOperationException($"Failed to deserialize fixture manifest '{fixturePath}'.");
 
         if (config.ApiSchemaFiles is null || config.ApiSchemaFiles.Length == 0)
         {

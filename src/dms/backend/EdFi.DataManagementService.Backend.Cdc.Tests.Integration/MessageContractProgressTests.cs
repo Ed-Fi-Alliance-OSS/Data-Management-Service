@@ -65,20 +65,19 @@ public sealed class Given_MessageContractProgress(CdcProvider provider)
         _fixture = MessageContractFixtureCatalog
             .LoadAll(AppContext.BaseDirectory)
             .Single(f => f.ScenarioId == $"MC-FIX-{prefix}-ORDINARY-LINK-BEARING-STUDENT-SCHOOL-ASSOCIATION");
-        _artifacts =
-            CoreCdc
-                .CdcArtifactNameGenerator.Render(
-                    new(
-                        "contract",
-                        "edfi",
-                        "progress",
-                        1,
-                        provider == CdcProvider.Postgresql
-                            ? CoreCdc.CdcProvider.Postgresql
-                            : CoreCdc.CdcProvider.SqlServer
-                    )
+        _artifacts = CoreCdc
+            .CdcArtifactNameGenerator.Render(
+                new(
+                    "contract",
+                    "edfi",
+                    "progress",
+                    1,
+                    provider == CdcProvider.Postgresql
+                        ? CoreCdc.CdcProvider.Postgresql
+                        : CoreCdc.CdcProvider.SqlServer
                 )
-                .Inventory
+            )
+            .Inventory
             ?? throw new InvalidOperationException("Invalid message contract artifact input.");
         foreach (TestCaseData testCase in ProgressCases())
         {

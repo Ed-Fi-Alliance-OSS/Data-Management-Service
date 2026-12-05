@@ -125,8 +125,7 @@ internal sealed class FakePsql : IDisposable, IAsyncDisposable
     /// </summary>
     public static async Task WaitForFileAsync(string path, TimeSpan bound)
     {
-        string directory =
-            Path.GetDirectoryName(path)
+        string directory = Path.GetDirectoryName(path)
             ?? throw new ArgumentException("The signal path has no directory.", nameof(path));
         TaskCompletionSource arrived = new(TaskCreationOptions.RunContinuationsAsynchronously);
         using FileSystemWatcher watcher = new(directory, Path.GetFileName(path))

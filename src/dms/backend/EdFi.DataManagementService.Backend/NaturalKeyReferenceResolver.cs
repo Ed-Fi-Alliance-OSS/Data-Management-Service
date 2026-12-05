@@ -44,10 +44,10 @@ internal sealed class NaturalKeyReferenceResolver(
     IRelationalCommandExecutor? executor = null
 ) : IReferenceResolver
 {
-    private readonly INaturalKeyLookupCommandBuilder _commandBuilder =
-        commandBuilder ?? throw new ArgumentNullException(nameof(commandBuilder));
-    private readonly IResolvedDocumentReferenceMapFactory _mapFactory =
-        mapFactory ?? throw new ArgumentNullException(nameof(mapFactory));
+    private readonly INaturalKeyLookupCommandBuilder _commandBuilder = commandBuilder
+        ?? throw new ArgumentNullException(nameof(commandBuilder));
+    private readonly IResolvedDocumentReferenceMapFactory _mapFactory = mapFactory
+        ?? throw new ArgumentNullException(nameof(mapFactory));
     private readonly Dictionary<ReferenceLookupKey, NaturalKeyLookupMatch?> _matches = new(
         ReferenceLookupKeyComparer.Instance
     );
@@ -91,15 +91,11 @@ internal sealed class NaturalKeyReferenceResolver(
                 continue;
             }
 
-            GetGroup(
-                    groupsByTarget,
-                    groups,
-                    target,
-                    () =>
-                        NaturalKeyLookupTarget.ForProbe(
-                            probe,
-                            RelationalWriteSupport.GetResourceKeyIdOrThrow(mappingSet, target)
-                        )
+            GetGroup(groupsByTarget, groups, target, () =>
+                    NaturalKeyLookupTarget.ForProbe(
+                        probe,
+                        RelationalWriteSupport.GetResourceKeyIdOrThrow(mappingSet, target)
+                    )
                 )
                 .Add(key, keyValues);
         }
@@ -122,15 +118,11 @@ internal sealed class NaturalKeyReferenceResolver(
                 continue;
             }
 
-            GetGroup(
-                    groupsByTarget,
-                    groups,
-                    target,
-                    () =>
-                        NaturalKeyLookupTarget.ForDescriptor(
-                            target,
-                            RelationalWriteSupport.GetResourceKeyIdOrThrow(mappingSet, target)
-                        )
+            GetGroup(groupsByTarget, groups, target, () =>
+                    NaturalKeyLookupTarget.ForDescriptor(
+                        target,
+                        RelationalWriteSupport.GetResourceKeyIdOrThrow(mappingSet, target)
+                    )
                 )
                 .Add(key, [uri]);
         }
@@ -327,8 +319,7 @@ internal sealed class NaturalKeyReferenceResolver(
                 continue;
             }
 
-            var descriptorId =
-                match.DescriptorId
+            var descriptorId = match.DescriptorId
                 ?? throw new InvalidOperationException(
                     $"Descriptor reference at path '{reference.Path.Value}' resolved without a compact descriptor id."
                 );

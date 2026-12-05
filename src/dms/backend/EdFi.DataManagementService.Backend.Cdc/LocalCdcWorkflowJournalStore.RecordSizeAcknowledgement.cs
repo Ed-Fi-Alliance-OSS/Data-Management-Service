@@ -40,9 +40,8 @@ public sealed partial class LocalCdcWorkflowJournalStore
                         workflowId,
                         cancellationToken
                     );
-                    int index = Array.FindIndex(
-                        journal.Operations.ToArray(),
-                        operation => operation.OperationId == scope.OperationId
+                    int index = Array.FindIndex(journal.Operations.ToArray(), operation =>
+                        operation.OperationId == scope.OperationId
                     );
                     CdcWorkflowJournal next;
                     if (index < 0)

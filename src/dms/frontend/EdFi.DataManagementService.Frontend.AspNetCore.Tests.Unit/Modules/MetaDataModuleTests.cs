@@ -1699,8 +1699,8 @@ public class MetadataModuleTests
 
             // Act
             await MetadataEndpointModule.GetMetadata(_httpContext);
-            _jsonContent =
-                await ReadJsonResponseAsync(_httpContext) ?? throw new Exception("JSON parsing failed");
+            _jsonContent = await ReadJsonResponseAsync(_httpContext)
+                ?? throw new Exception("JSON parsing failed");
         }
 
         [Test]

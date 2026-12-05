@@ -40,8 +40,8 @@ internal static class ProposedAuthorizationReferenceProvenance
         {
             case WriteValueSource.ReferenceDerived referenceDerived
                 when deferredPaths.Contains(referenceDerived.ReferenceSource.ReferenceObjectPath.Canonical):
-                bodyPath =
-                    binding.Column.SourceJsonPath ?? referenceDerived.ReferenceSource.ReferenceJsonPath;
+                bodyPath = binding.Column.SourceJsonPath
+                    ?? referenceDerived.ReferenceSource.ReferenceJsonPath;
                 return true;
 
             case WriteValueSource.Precomputed:

@@ -130,9 +130,8 @@ public sealed partial class DocumentCacheHostedHappyPathTests
         );
         await AssertCanonicalSchoolNameAsync(schoolUuid, expectedNameOfInstitution: "Cache Profile School");
 
-        DocumentCacheSentinel sentinel = await ApplyDocumentCacheSentinelAsync(
-            schoolUuid,
-            documentJson => documentJson["nameOfInstitution"] = CacheOnlySchoolNameSentinel
+        DocumentCacheSentinel sentinel = await ApplyDocumentCacheSentinelAsync(schoolUuid, documentJson =>
+            documentJson["nameOfInstitution"] = CacheOnlySchoolNameSentinel
         );
         try
         {
@@ -451,8 +450,7 @@ public sealed partial class DocumentCacheHostedHappyPathTests
         response.StatusCode.Should().Be(HttpStatusCode.OK, $"GET profiled school by id failed: {body}");
         AssertProfiledSchoolContentType(response);
 
-        JsonObject school =
-            JsonNode.Parse(body)?.AsObject()
+        JsonObject school = JsonNode.Parse(body)?.AsObject()
             ?? throw new AssertionException($"GET profiled school by id returned non-object JSON: {body}");
         AssertProfiledSchoolShape(school, schoolUuid, schoolId, expectedNameOfInstitution);
         AssertProfiledEtag(response, school, projection);
@@ -474,12 +472,11 @@ public sealed partial class DocumentCacheHostedHappyPathTests
         response.StatusCode.Should().Be(HttpStatusCode.OK, $"GET profiled school query failed: {body}");
         AssertProfiledSchoolContentType(response);
 
-        JsonArray schools =
-            JsonNode.Parse(body)?.AsArray()
+        JsonArray schools = JsonNode.Parse(body)?.AsArray()
             ?? throw new AssertionException($"GET profiled school query returned non-array JSON: {body}");
         schools.Should().ContainSingle();
-        JsonObject school =
-            schools[0]?.AsObject() ?? throw new AssertionException("School query row was null.");
+        JsonObject school = schools[0]?.AsObject()
+            ?? throw new AssertionException("School query row was null.");
         AssertProfiledSchoolShape(school, null, schoolId, expectedNameOfInstitution);
         AssertProfiledBodyEtag(school, projection);
     }
@@ -503,8 +500,7 @@ public sealed partial class DocumentCacheHostedHappyPathTests
             .Be(HttpStatusCode.OK, $"GET profiled bell schedule by id failed: {body}");
         AssertProfiledBellScheduleContentType(response);
 
-        JsonObject bellSchedule =
-            JsonNode.Parse(body)?.AsObject()
+        JsonObject bellSchedule = JsonNode.Parse(body)?.AsObject()
             ?? throw new AssertionException(
                 $"GET profiled bell schedule by id returned non-object JSON: {body}"
             );
@@ -528,8 +524,7 @@ public sealed partial class DocumentCacheHostedHappyPathTests
             .StatusCode.Should()
             .Be(HttpStatusCode.Forbidden, $"GET should be authorization denied: {body}");
 
-        JsonObject problem =
-            JsonNode.Parse(body)?.AsObject()
+        JsonObject problem = JsonNode.Parse(body)?.AsObject()
             ?? throw new AssertionException($"Authorization failure returned non-object JSON: {body}");
         problem["type"]!.GetValue<string>().Should().Be("urn:ed-fi:api:security:authorization");
         body.Should().NotContain(BellScheduleName);
@@ -618,12 +613,11 @@ public sealed partial class DocumentCacheHostedHappyPathTests
         bellSchedule.Should().NotContainKey("dates");
         bellSchedule.Should().NotContainKey("gradeLevels");
 
-        JsonArray classPeriods =
-            bellSchedule["classPeriods"]?.AsArray()
+        JsonArray classPeriods = bellSchedule["classPeriods"]?.AsArray()
             ?? throw new AssertionException("Profiled bell schedule omitted classPeriods.");
         classPeriods.Should().ContainSingle();
-        JsonObject classPeriod =
-            classPeriods[0]?.AsObject() ?? throw new AssertionException("Class period row was null.");
+        JsonObject classPeriod = classPeriods[0]?.AsObject()
+            ?? throw new AssertionException("Class period row was null.");
         classPeriod["classPeriodReference"]!["schoolId"]!.GetValue<long>().Should().Be(schoolId);
         classPeriod["classPeriodReference"]!["classPeriodName"]!
             .GetValue<string>()
@@ -633,14 +627,12 @@ public sealed partial class DocumentCacheHostedHappyPathTests
 
     private static void ApplyBellScheduleClassPeriodNameSentinel(JsonObject documentJson)
     {
-        JsonArray classPeriods =
-            documentJson["classPeriods"]?.AsArray()
+        JsonArray classPeriods = documentJson["classPeriods"]?.AsArray()
             ?? throw new AssertionException("Cached bell schedule omitted classPeriods.");
         classPeriods.Should().ContainSingle();
-        JsonObject classPeriod =
-            classPeriods[0]?.AsObject() ?? throw new AssertionException("Cached class period row was null.");
-        JsonObject classPeriodReference =
-            classPeriod["classPeriodReference"]?.AsObject()
+        JsonObject classPeriod = classPeriods[0]?.AsObject()
+            ?? throw new AssertionException("Cached class period row was null.");
+        JsonObject classPeriodReference = classPeriod["classPeriodReference"]?.AsObject()
             ?? throw new AssertionException("Cached class period row omitted classPeriodReference.");
         classPeriodReference["classPeriodName"] = CacheOnlyBellScheduleClassPeriodNameSentinel;
     }

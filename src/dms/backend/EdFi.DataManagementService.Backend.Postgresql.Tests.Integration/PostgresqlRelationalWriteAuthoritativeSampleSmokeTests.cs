@@ -63,8 +63,9 @@ file static class AuthoritativeSampleWriteIntegrationTestSupport
         );
 
         var projectSchema = new ProjectSchema(effectiveProjectSchema.ProjectSchema, NullLogger.Instance);
-        var resourceSchemaNode =
-            projectSchema.FindResourceSchemaNodeByResourceName(new ResourceName(resourceName))
+        var resourceSchemaNode = projectSchema.FindResourceSchemaNodeByResourceName(
+            new ResourceName(resourceName)
+        )
             ?? projectSchema
                 .GetAllResourceSchemaNodes()
                 .SingleOrDefault(node =>
@@ -1790,8 +1791,7 @@ public class Given_A_Postgresql_Relational_Write_Propagated_Reference_Identity_C
 
         var successAfterCreate = (GetResult.GetSuccess)_getResultAfterCreate;
         var successAfterCascade = (GetResult.GetSuccess)getResultAfterCascade;
-        var expectedDocument =
-            JsonNode.Parse(CreateRequestBodyJson)?.AsObject()
+        var expectedDocument = JsonNode.Parse(CreateRequestBodyJson)?.AsObject()
             ?? throw new InvalidOperationException("Expected create request body to parse.");
         var expectedEducationOrganizationReference =
             expectedDocument["educationOrganizationReference"] as JsonObject

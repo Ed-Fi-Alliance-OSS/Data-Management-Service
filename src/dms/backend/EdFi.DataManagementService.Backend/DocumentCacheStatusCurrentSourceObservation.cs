@@ -25,8 +25,8 @@ internal sealed record DocumentCacheStatusCurrentSourceObservationRequest
         DocumentCacheTargetExecutionContext targetExecutionContext
     )
     {
-        TargetExecutionContext =
-            targetExecutionContext ?? throw new ArgumentNullException(nameof(targetExecutionContext));
+        TargetExecutionContext = targetExecutionContext
+            ?? throw new ArgumentNullException(nameof(targetExecutionContext));
     }
 
     public DocumentCacheTargetExecutionContext TargetExecutionContext { get; }

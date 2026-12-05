@@ -32,19 +32,16 @@ public class Given_A_Relational_Model_Manifest_Emitter
             new QualifiedResourceName("Ed-Fi", "SchoolTypeDescriptor")
         );
 
-        _buildResult = RelationalModelManifestEmitterTestContext.BuildResult(
-            schema,
-            context =>
+        _buildResult = RelationalModelManifestEmitterTestContext.BuildResult(schema, context =>
+        {
+            context.DescriptorPathsByJsonPath = new Dictionary<string, DescriptorPathInfo>(
+                StringComparer.Ordinal
+            )
             {
-                context.DescriptorPathsByJsonPath = new Dictionary<string, DescriptorPathInfo>(
-                    StringComparer.Ordinal
-                )
-                {
-                    [descriptorPath.Canonical] = descriptorInfo,
-                };
-                context.IdentityJsonPaths = new[] { descriptorPath };
-            }
-        );
+                [descriptorPath.Canonical] = descriptorInfo,
+            };
+            context.IdentityJsonPaths = new[] { descriptorPath };
+        });
 
         _manifest = RelationalModelManifestEmitter.Emit(_buildResult);
     }
@@ -128,14 +125,11 @@ public class Given_A_Relational_Model_Manifest_Emitter
     public void It_should_emit_descriptor_storage_kind()
     {
         var descriptorSchema = CreateDescriptorSchema();
-        var buildResult = RelationalModelManifestEmitterTestContext.BuildResult(
-            descriptorSchema,
-            context =>
-            {
-                context.ResourceName = "AcademicSubjectDescriptor";
-                context.IsDescriptorResource = true;
-            }
-        );
+        var buildResult = RelationalModelManifestEmitterTestContext.BuildResult(descriptorSchema, context =>
+        {
+            context.ResourceName = "AcademicSubjectDescriptor";
+            context.IsDescriptorResource = true;
+        });
 
         var manifest = RelationalModelManifestEmitter.Emit(buildResult);
 
@@ -1012,10 +1006,10 @@ public class Given_A_Relational_Model_Manifest_Emitter
     private static JsonObject GetTableNode(JsonArray tables, string tableName)
     {
         return tables
-                .Select(tableNode => tableNode as JsonObject)
-                .Single(tableNode =>
-                    string.Equals(tableNode?["name"]?.GetValue<string>(), tableName, StringComparison.Ordinal)
-                )
+            .Select(tableNode => tableNode as JsonObject)
+            .Single(tableNode =>
+                string.Equals(tableNode?["name"]?.GetValue<string>(), tableName, StringComparison.Ordinal)
+            )
             ?? throw new InvalidOperationException($"Expected table '{tableName}'.");
     }
 

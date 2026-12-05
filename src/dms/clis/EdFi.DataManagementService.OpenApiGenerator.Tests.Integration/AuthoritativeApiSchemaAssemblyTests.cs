@@ -38,9 +38,9 @@ public class AuthoritativeApiSchemaAssemblyTests
     [OneTimeSetUp]
     public void Assemble()
     {
-        JsonNode apiSchemaRootNode =
-            JsonNode.Parse(File.ReadAllText(LocateAuthoritativeApiSchema(), Encoding.UTF8))
-            ?? throw new InvalidOperationException("The authoritative ApiSchema did not parse.");
+        JsonNode apiSchemaRootNode = JsonNode.Parse(
+            File.ReadAllText(LocateAuthoritativeApiSchema(), Encoding.UTF8)
+        ) ?? throw new InvalidOperationException("The authoritative ApiSchema did not parse.");
 
         // Both documents are assembled from one parse, as the service assembles them: ApiService passes
         // the provider's cached nodes to each. Assembling from separate parses here would hide a mutation

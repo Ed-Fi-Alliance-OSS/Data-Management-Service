@@ -172,11 +172,11 @@ public sealed class RecordingRelationalWriteSessionFactory(
     RelationalWriteSessionCommandRecorder recorder
 ) : IRelationalWriteSessionFactory
 {
-    private readonly IRelationalWriteSessionFactory _innerFactory =
-        innerFactory ?? throw new ArgumentNullException(nameof(innerFactory));
+    private readonly IRelationalWriteSessionFactory _innerFactory = innerFactory
+        ?? throw new ArgumentNullException(nameof(innerFactory));
 
-    private readonly RelationalWriteSessionCommandRecorder _recorder =
-        recorder ?? throw new ArgumentNullException(nameof(recorder));
+    private readonly RelationalWriteSessionCommandRecorder _recorder = recorder
+        ?? throw new ArgumentNullException(nameof(recorder));
 
     public async Task<IRelationalWriteSession> CreateAsync(CancellationToken cancellationToken = default)
     {
@@ -197,11 +197,11 @@ public sealed class RecordingRelationalWriteSession(
     RelationalWriteSessionCommandRecorder recorder
 ) : IRelationalWriteSession
 {
-    private readonly IRelationalWriteSession _innerSession =
-        innerSession ?? throw new ArgumentNullException(nameof(innerSession));
+    private readonly IRelationalWriteSession _innerSession = innerSession
+        ?? throw new ArgumentNullException(nameof(innerSession));
 
-    private readonly RelationalWriteSessionCommandRecorder _recorder =
-        recorder ?? throw new ArgumentNullException(nameof(recorder));
+    private readonly RelationalWriteSessionCommandRecorder _recorder = recorder
+        ?? throw new ArgumentNullException(nameof(recorder));
 
     public DbConnection Connection => _innerSession.Connection;
 

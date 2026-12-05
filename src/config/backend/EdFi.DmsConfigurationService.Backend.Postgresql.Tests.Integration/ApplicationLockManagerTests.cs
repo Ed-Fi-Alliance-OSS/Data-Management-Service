@@ -74,19 +74,15 @@ public abstract class ApplicationLockManagerTestBase : DatabaseTestBase
     private protected static PostgresqlApplicationLockManager CreateRecordingManager(
         List<(int ProcessId, long Key)> releases,
         TimeSpan? acquireTimeout = null
-    ) =>
-        CreateManager(
-            acquireTimeout,
-            async (connection, key) =>
+    ) => CreateManager(acquireTimeout, async (connection, key) =>
+        {
+            lock (releases)
             {
-                lock (releases)
-                {
-                    releases.Add((connection.ProcessID, key));
-                }
-
-                await PostgresqlApplicationLockManager.UnlockAsync(connection, key);
+                releases.Add((connection.ProcessID, key));
             }
-        );
+
+            await PostgresqlApplicationLockManager.UnlockAsync(connection, key);
+        });
 
     private protected static async Task<NpgsqlConnection> OpenIndependentSessionAsync()
     {

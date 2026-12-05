@@ -124,8 +124,8 @@ public static class WebApplicationBuilderExtensions
         webAppBuilder.Services.AddSingleton<DbHealthCheck>(serviceProvider =>
         {
             var connectionStringProvider = serviceProvider.GetRequiredService<IConnectionStringProvider>();
-            var datastore =
-                webAppBuilder.Configuration.GetSection("AppSettings:Datastore").Value ?? string.Empty;
+            var datastore = webAppBuilder.Configuration.GetSection("AppSettings:Datastore").Value
+                ?? string.Empty;
             var logger = serviceProvider.GetRequiredService<ILogger<DbHealthCheck>>();
 
             return new DbHealthCheck(connectionStringProvider, datastore, logger);

@@ -175,8 +175,8 @@ public sealed record FlatteningInput
         TargetContext = targetContext ?? throw new ArgumentNullException(nameof(targetContext));
         WritePlan = writePlan ?? throw new ArgumentNullException(nameof(writePlan));
         SelectedBody = selectedBody ?? throw new ArgumentNullException(nameof(selectedBody));
-        ResolvedReferences =
-            resolvedReferences ?? throw new ArgumentNullException(nameof(resolvedReferences));
+        ResolvedReferences = resolvedReferences
+            ?? throw new ArgumentNullException(nameof(resolvedReferences));
         EmitEmptyExtensionBuffers = emitEmptyExtensionBuffers;
         ValidateStorageCollapsedCollectionIdentityUniqueness =
             validateStorageCollapsedCollectionIdentityUniqueness;
@@ -697,8 +697,8 @@ public sealed record RelationalWriteExecutorRequest
         AllowIdentityUpdates = allowIdentityUpdates;
         TraceId = traceId;
         TenantKey = tenantKey ?? throw new ArgumentNullException(nameof(tenantKey));
-        ReferenceResolutionRequest =
-            referenceResolutionRequest ?? throw new ArgumentNullException(nameof(referenceResolutionRequest));
+        ReferenceResolutionRequest = referenceResolutionRequest
+            ?? throw new ArgumentNullException(nameof(referenceResolutionRequest));
         TargetContext = targetContext ?? throw new ArgumentNullException(nameof(targetContext));
 
         RelationalWriteInputValidation.ValidateOperationTargetPairing(OperationKind, TargetRequest);
@@ -952,8 +952,8 @@ public sealed record RelationalWriteExecutorInput
         AllowIdentityUpdates = allowIdentityUpdates;
         TraceId = traceId;
         TenantKey = tenantKey ?? throw new ArgumentNullException(nameof(tenantKey));
-        ReferenceResolutionRequest =
-            referenceResolutionRequest ?? throw new ArgumentNullException(nameof(referenceResolutionRequest));
+        ReferenceResolutionRequest = referenceResolutionRequest
+            ?? throw new ArgumentNullException(nameof(referenceResolutionRequest));
 
         // Every invariant that does not need a resolved target is enforced here, so an invalid input
         // cannot open a write session or issue a target lookup before failing.

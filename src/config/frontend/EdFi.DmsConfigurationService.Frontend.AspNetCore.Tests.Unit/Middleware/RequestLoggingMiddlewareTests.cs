@@ -599,9 +599,7 @@ internal class Given_RequestLoggingMiddleware
             .Contain("Configuration Service request completed");
         // JsonFormatter omits the Exception field when no exception is attached; the
         // docs/LOGGING.md collector contract documents the field as absent, not null.
-        (json?.AsObject().ContainsKey("Exception"))
-            .Should()
-            .BeFalse();
+        (json?.AsObject().ContainsKey("Exception")).Should().BeFalse();
     }
 
     [Test]
@@ -699,9 +697,7 @@ internal class Given_RequestLoggingMiddleware
             .Contain("Configuration Service request completed");
         // JsonFormatter omits the Exception field when no exception is attached; the
         // docs/LOGGING.md collector contract documents the field as absent, not null.
-        (json?.AsObject().ContainsKey("Exception"))
-            .Should()
-            .BeFalse();
+        (json?.AsObject().ContainsKey("Exception")).Should().BeFalse();
     }
 
     private static IConfiguration BuildConfigurationWithRedirectedFileSink(string appsettingsPath)

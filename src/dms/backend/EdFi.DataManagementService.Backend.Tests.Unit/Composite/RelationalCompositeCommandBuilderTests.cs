@@ -60,12 +60,8 @@ public class Given_A_Relational_Composite_Command_Builder
         var builder = CreateBuilder();
 
         var act = () =>
-            builder.Append(
-                "scalar",
-                "SELECT 1;",
-                [],
-                RelationalCompositeResultShape.Scalar,
-                (_, _) => Task.FromResult<object?>(null)
+            builder.Append("scalar", "SELECT 1;", [], RelationalCompositeResultShape.Scalar, (_, _) =>
+                Task.FromResult<object?>(null)
             );
 
         act.Should().Throw<ArgumentException>().WithMessage("*declared shape*");

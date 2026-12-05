@@ -78,25 +78,22 @@ public partial class Given_data_store_namespace_reservations
         public bool Fired { get; private set; }
 
         public IJobFence Create(ClaimedJob job, JobExecutionOwnership ownership) =>
-            new PublicationFenceDecorator(
-                inner.Create(job, ownership),
-                async (transaction, token) =>
+            new PublicationFenceDecorator(inner.Create(job, ownership), async (transaction, token) =>
+            {
+                var status = await transaction.Connection!.ExecuteScalarAsync<string>(
+                    new CommandDefinition(
+                        """SELECT "Status" FROM dmscs."DataStoreManage" WHERE "Id" = @Id;""",
+                        new { Id = id },
+                        transaction,
+                        cancellationToken: token
+                    )
+                );
+                if (status == finalStatus)
                 {
-                    var status = await transaction.Connection!.ExecuteScalarAsync<string>(
-                        new CommandDefinition(
-                            """SELECT "Status" FROM dmscs."DataStoreManage" WHERE "Id" = @Id;""",
-                            new { Id = id },
-                            transaction,
-                            cancellationToken: token
-                        )
-                    );
-                    if (status == finalStatus)
-                    {
-                        Fired = true;
-                        throw new IOException("Injected managed finalization rollback.");
-                    }
+                    Fired = true;
+                    throw new IOException("Injected managed finalization rollback.");
                 }
-            );
+            });
     }
 
     private async Task<ManagedDataStoreRow> LiveRow(int id)
@@ -371,9 +368,7 @@ public partial class Given_data_store_namespace_reservations
                 )!;
                 ordinary.Provider.Should().Be("sqlserver");
                 // Boolean checks avoid rendering a connection string/password on assertion failure.
-                (ordinary.ConnectionString is not null)
-                    .Should()
-                    .BeTrue();
+                (ordinary.ConnectionString is not null).Should().BeTrue();
                 await discovery.RefreshInstancesIfExpiredAsync();
                 discovery.GetAll().Count.Should().Be(0);
                 clock.Advance(TimeSpan.FromSeconds(11));

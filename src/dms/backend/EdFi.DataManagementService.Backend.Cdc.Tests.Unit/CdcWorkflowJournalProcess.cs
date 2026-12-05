@@ -10,18 +10,14 @@ internal static class CdcWorkflowJournalProcess
 {
     public static async Task Main(string[] args)
     {
-        LocalCdcWorkflowJournalStore store = new(
-            args[0],
-            TimeProvider.System,
-            boundary =>
+        LocalCdcWorkflowJournalStore store = new(args[0], TimeProvider.System, boundary =>
+        {
+            if (args[1] == boundary.ToString())
             {
-                if (args[1] == boundary.ToString())
-                {
-                    Console.WriteLine("boundary");
-                    Console.ReadLine(); // Parent kills this process without unwinding finally/disposal.
-                }
+                Console.WriteLine("boundary");
+                Console.ReadLine(); // Parent kills this process without unwinding finally/disposal.
             }
-        );
+        });
         await using var session = await store.AcquireAsync(
             TimeSpan.FromSeconds(10),
             TimeSpan.FromMilliseconds(20),

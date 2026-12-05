@@ -108,11 +108,11 @@ internal sealed record DocumentCacheWriterClassificationRequest
         DocumentCacheWriterCandidateObservation candidateObservation
     )
     {
-        LifecycleReadResult =
-            lifecycleReadResult ?? throw new ArgumentNullException(nameof(lifecycleReadResult));
+        LifecycleReadResult = lifecycleReadResult
+            ?? throw new ArgumentNullException(nameof(lifecycleReadResult));
         CurrentState = currentState ?? throw new ArgumentNullException(nameof(currentState));
-        CandidateObservation =
-            candidateObservation ?? throw new ArgumentNullException(nameof(candidateObservation));
+        CandidateObservation = candidateObservation
+            ?? throw new ArgumentNullException(nameof(candidateObservation));
     }
 
     public DocumentCacheLifecycleReadResult LifecycleReadResult { get; }

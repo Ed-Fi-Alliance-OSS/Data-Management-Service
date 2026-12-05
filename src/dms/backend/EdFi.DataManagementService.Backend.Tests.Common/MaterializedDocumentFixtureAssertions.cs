@@ -17,8 +17,7 @@ public static class MaterializedDocumentFixtureAssertions
         ArgumentNullException.ThrowIfNull(candidate);
         ArgumentNullException.ThrowIfNull(fixture);
 
-        var expected =
-            fixture.ExpectedCacheRow
+        var expected = fixture.ExpectedCacheRow
             ?? throw new InvalidOperationException(
                 $"Fixture '{fixture.CaseName}' does not declare an expected cache row."
             );
@@ -57,8 +56,7 @@ public static class MaterializedDocumentFixtureAssertions
         ArgumentNullException.ThrowIfNull(failure);
         ArgumentNullException.ThrowIfNull(fixture);
 
-        var expected =
-            fixture.ExpectedProjectionFailure
+        var expected = fixture.ExpectedProjectionFailure
             ?? throw new InvalidOperationException(
                 $"Fixture '{fixture.CaseName}' does not declare an expected projection failure."
             );

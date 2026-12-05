@@ -52,11 +52,8 @@ internal sealed class VerifyCommandFixture : IDisposable
             Http.VariableName,
             .. additionalArgs,
         ];
-        ExitCode = await CommandHost.InvokeAsync(
-            args,
-            output,
-            error,
-            () => new(Http.Handler, disposeHandler: false)
+        ExitCode = await CommandHost.InvokeAsync(args, output, error, () =>
+            new(Http.Handler, disposeHandler: false)
         );
         Output = output.ToString();
         Error = error.ToString();

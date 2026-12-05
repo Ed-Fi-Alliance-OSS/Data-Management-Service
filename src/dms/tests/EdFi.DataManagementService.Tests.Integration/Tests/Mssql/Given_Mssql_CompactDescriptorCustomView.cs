@@ -18,12 +18,10 @@ public sealed class Given_Mssql_CompactDescriptorCustomView : MssqlApiIntegratio
     protected override bool BypassAuthorization => false;
 
     protected override IClaimSetProvider CreateClaimSetProvider(FixtureContext fixture) =>
-        new ConfigurableClaimSetProvider(
-            fixture,
-            static (resource, _) =>
-                resource.ResourceName.StartsWith("CompactDescriptor", StringComparison.Ordinal)
-                    ? [CompactDescriptorResourceScenario.CustomViewStrategy]
-                    : [AuthorizationStrategyNameConstants.NoFurtherAuthorizationRequired]
+        new ConfigurableClaimSetProvider(fixture, static (resource, _) =>
+            resource.ResourceName.StartsWith("CompactDescriptor", StringComparison.Ordinal)
+                ? [CompactDescriptorResourceScenario.CustomViewStrategy]
+                : [AuthorizationStrategyNameConstants.NoFurtherAuthorizationRequired]
         );
 
     [Test]

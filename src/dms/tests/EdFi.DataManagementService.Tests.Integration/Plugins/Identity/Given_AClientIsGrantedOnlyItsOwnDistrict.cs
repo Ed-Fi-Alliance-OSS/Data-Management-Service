@@ -207,9 +207,7 @@ public sealed class Given_AClientIsGrantedOnlyItsOwnDistrict
     public void It_still_invoked_the_provider_for_each_denied_request()
     {
         // Pins that the zero counts below are about the grant check, not about a request that never arrived.
-        (_afterCross.Invocations - _beforeCross.Invocations)
-            .Should()
-            .Be(4);
+        (_afterCross.Invocations - _beforeCross.Invocations).Should().Be(4);
     }
 
     [Test]

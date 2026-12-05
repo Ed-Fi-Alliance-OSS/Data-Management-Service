@@ -342,8 +342,7 @@ public sealed partial class CdcControllerStatus
             token.ThrowIfCancellationRequested();
             diagnostics.Add(Diagnostic(component, exception));
         }
-        var status =
-            progress.CompletedStatus
+        var status = progress.CompletedStatus
             ?? CdcTargetStatusEvaluator.EvaluatePostAdmission(progress.Input with { Lag = null });
         if (
             progress.HasPendingRecordSizeIncrease

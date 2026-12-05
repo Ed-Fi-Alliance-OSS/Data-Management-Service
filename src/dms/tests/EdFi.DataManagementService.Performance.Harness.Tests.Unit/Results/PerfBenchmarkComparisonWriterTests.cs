@@ -431,15 +431,17 @@ public class Given_An_Invalid_Comparison
     {
         ComparisonBuilder builder = new();
         builder
-            .EditSide(
-                1,
-                PerfBenchmarkSideResult.BaselineRole,
-                side => side with { Side = side.Side with { EffectiveLogLevel = "Information" } }
+            .EditSide(1, PerfBenchmarkSideResult.BaselineRole, side =>
+                side with
+                {
+                    Side = side.Side with { EffectiveLogLevel = "Information" },
+                }
             )
-            .EditSide(
-                2,
-                PerfBenchmarkSideResult.CandidateRole,
-                side => side with { Environment = side.Environment with { CompetingHarnessProcess = true } }
+            .EditSide(2, PerfBenchmarkSideResult.CandidateRole, side =>
+                side with
+                {
+                    Environment = side.Environment with { CompetingHarnessProcess = true },
+                }
             );
         PerfBenchmarkComparisonInput input = builder.Build();
         PerfBenchmarkComparisonResult result = PerfBenchmarkComparison.Compare(input);
@@ -464,10 +466,11 @@ public class Given_An_Invalid_Comparison
         // and every other scenario read acceptable.
         ComparisonBuilder builder = new();
         builder.CandidateRatios[ComparisonBuilder.Write] = [1.2m, 1.2m, 1.2m, 1.2m, 1.2m];
-        builder.EditSide(
-            2,
-            PerfBenchmarkSideResult.CandidateRole,
-            side => side with { Environment = side.Environment with { CompetingHarnessProcess = true } }
+        builder.EditSide(2, PerfBenchmarkSideResult.CandidateRole, side =>
+            side with
+            {
+                Environment = side.Environment with { CompetingHarnessProcess = true },
+            }
         );
         PerfBenchmarkComparisonInput input = builder.Build();
         PerfBenchmarkComparisonResult result = PerfBenchmarkComparison.Compare(input);
@@ -533,10 +536,11 @@ public class Given_The_Compatibility_Section
     {
         (PerfBenchmarkComparisonResult result, string compatibility, string conformance) = Render(
             SameBuild()
-                .EditSide(
-                    2,
-                    PerfBenchmarkSideResult.CandidateRole,
-                    side => side with { Environment = side.Environment with { DockerVmCpus = 4 } }
+                .EditSide(2, PerfBenchmarkSideResult.CandidateRole, side =>
+                    side with
+                    {
+                        Environment = side.Environment with { DockerVmCpus = 4 },
+                    }
                 )
         );
 
@@ -554,10 +558,11 @@ public class Given_The_Compatibility_Section
     {
         (PerfBenchmarkComparisonResult result, string compatibility, _) = Render(
             SameBuild()
-                .EditSide(
-                    2,
-                    PerfBenchmarkSideResult.CandidateRole,
-                    side => side with { Environment = side.Environment with { OsBuild = "10.0.26301.0" } }
+                .EditSide(2, PerfBenchmarkSideResult.CandidateRole, side =>
+                    side with
+                    {
+                        Environment = side.Environment with { OsBuild = "10.0.26301.0" },
+                    }
                 )
         );
 
@@ -584,9 +589,8 @@ public class Given_An_Unqualified_Comparison
             Provider = provider,
             Purpose = PerfBenchmarkComparison.Candidate,
         };
-        builder.Profile = ComparisonProfiles.FrozenFor(
-            builder,
-            profile => profile["detection"]!["qualifiedProviders"] = new JsonArray("postgresql")
+        builder.Profile = ComparisonProfiles.FrozenFor(builder, profile =>
+            profile["detection"]!["qualifiedProviders"] = new JsonArray("postgresql")
         );
         builder.CandidateRatios[ComparisonBuilder.ZeroSmall] = [.. Enumerable.Repeat(1.5m, builder.Pairs)];
         PerfBenchmarkComparisonInput input = builder.Build();

@@ -17,11 +17,11 @@ internal sealed class RelationalWriteMergeOrchestrator(
     IRelationalWriteProfileMergeSynthesizer profileMergeSynthesizer
 )
 {
-    private readonly IRelationalWriteFlattener _writeFlattener =
-        writeFlattener ?? throw new ArgumentNullException(nameof(writeFlattener));
+    private readonly IRelationalWriteFlattener _writeFlattener = writeFlattener
+        ?? throw new ArgumentNullException(nameof(writeFlattener));
 
-    private readonly IRelationalReadMaterializer _readMaterializer =
-        readMaterializer ?? throw new ArgumentNullException(nameof(readMaterializer));
+    private readonly IRelationalReadMaterializer _readMaterializer = readMaterializer
+        ?? throw new ArgumentNullException(nameof(readMaterializer));
 
     private readonly IRelationalWriteNoProfileMergeSynthesizer _noProfileMergeSynthesizer =
         noProfileMergeSynthesizer ?? throw new ArgumentNullException(nameof(noProfileMergeSynthesizer));

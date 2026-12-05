@@ -159,9 +159,8 @@ public class ValidationCacheRemediationTests
     public class Given_A_Malformed_Fingerprint : ValidationCacheRemediationTests
     {
         private static Task<IFrontendResponse> ResponseAsync(EffectiveDataStoreTarget target) =>
-            FingerprintResponseAsync(
-                target,
-                () => throw new DatabaseFingerprintValidationException(["malformed"])
+            FingerprintResponseAsync(target, () =>
+                throw new DatabaseFingerprintValidationException(["malformed"])
             );
 
         [Test]

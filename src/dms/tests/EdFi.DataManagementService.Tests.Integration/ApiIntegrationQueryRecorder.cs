@@ -105,8 +105,8 @@ internal sealed class RecordingDocumentHydrator(IDocumentHydrator inner, ApiInte
     : IDocumentHydrator
 {
     private readonly IDocumentHydrator _inner = inner ?? throw new ArgumentNullException(nameof(inner));
-    private readonly ApiIntegrationQueryRecorder _recorder =
-        recorder ?? throw new ArgumentNullException(nameof(recorder));
+    private readonly ApiIntegrationQueryRecorder _recorder = recorder
+        ?? throw new ArgumentNullException(nameof(recorder));
 
     public async Task<HydratedPage> HydrateAsync(
         ResourceReadPlan plan,
@@ -126,10 +126,10 @@ internal sealed class RecordingRelationalCommandExecutor(
     ApiIntegrationQueryRecorder recorder
 ) : IRelationalCommandExecutor
 {
-    private readonly IRelationalCommandExecutor _inner =
-        inner ?? throw new ArgumentNullException(nameof(inner));
-    private readonly ApiIntegrationQueryRecorder _recorder =
-        recorder ?? throw new ArgumentNullException(nameof(recorder));
+    private readonly IRelationalCommandExecutor _inner = inner
+        ?? throw new ArgumentNullException(nameof(inner));
+    private readonly ApiIntegrationQueryRecorder _recorder = recorder
+        ?? throw new ArgumentNullException(nameof(recorder));
 
     public SqlDialect Dialect => _inner.Dialect;
 
@@ -167,8 +167,7 @@ internal static class ApiIntegrationQueryRecordingServiceCollectionExtensions
     )
         where TService : class
     {
-        var descriptor =
-            services.LastOrDefault(static service => service.ServiceType == typeof(TService))
+        var descriptor = services.LastOrDefault(static service => service.ServiceType == typeof(TService))
             ?? throw new InvalidOperationException(
                 $"{typeof(TService).Name} must be registered before query recording can wrap it."
             );

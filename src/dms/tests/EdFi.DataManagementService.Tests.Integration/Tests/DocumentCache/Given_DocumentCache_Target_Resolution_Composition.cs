@@ -713,8 +713,9 @@ public class Given_DocumentCache_Target_Resolution_Composition
         )
         {
             cancellationToken.ThrowIfCancellationRequested();
-            DocumentCacheLifecycleObservation lifecycle =
-                GetObservation(connectionString).LifecycleResult.Lifecycle
+            DocumentCacheLifecycleObservation lifecycle = GetObservation(
+                connectionString
+            ).LifecycleResult.Lifecycle
                 ?? new DocumentCacheLifecycleObservation(
                     DocumentCacheLifecycleState.Disabled,
                     CacheAheadRecoveryRequired: false

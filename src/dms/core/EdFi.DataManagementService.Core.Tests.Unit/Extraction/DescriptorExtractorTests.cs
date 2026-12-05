@@ -713,9 +713,8 @@ public class DescriptorExtractorTests
         [Test]
         public void It_preserves_the_COURSEGPAApplicabilityDescriptor_casing()
         {
-            var courseGpaDescriptor = Array.Find(
-                descriptorReferences,
-                r => r.ResourceInfo.ResourceName.Value == "COURSEGPAApplicabilityDescriptor"
+            var courseGpaDescriptor = Array.Find(descriptorReferences, r =>
+                r.ResourceInfo.ResourceName.Value == "COURSEGPAApplicabilityDescriptor"
             );
 
             courseGpaDescriptor.Should().NotBeNull();
@@ -728,9 +727,8 @@ public class DescriptorExtractorTests
         [Test]
         public void It_preserves_the_academicSUBJECTDescriptor_casing()
         {
-            var academicSubjectDescriptor = Array.Find(
-                descriptorReferences,
-                r => r.ResourceInfo.ResourceName.Value == "AcademicSUBJECTDescriptor"
+            var academicSubjectDescriptor = Array.Find(descriptorReferences, r =>
+                r.ResourceInfo.ResourceName.Value == "AcademicSUBJECTDescriptor"
             );
 
             academicSubjectDescriptor.Should().NotBeNull();
@@ -743,9 +741,8 @@ public class DescriptorExtractorTests
         [Test]
         public void It_preserves_the_MixedCASEDescriptor_casing()
         {
-            var mixedCaseDescriptor = Array.Find(
-                descriptorReferences,
-                r => r.ResourceInfo.ResourceName.Value == "MixedCASEDescriptor"
+            var mixedCaseDescriptor = Array.Find(descriptorReferences, r =>
+                r.ResourceInfo.ResourceName.Value == "MixedCASEDescriptor"
             );
 
             mixedCaseDescriptor.Should().NotBeNull();

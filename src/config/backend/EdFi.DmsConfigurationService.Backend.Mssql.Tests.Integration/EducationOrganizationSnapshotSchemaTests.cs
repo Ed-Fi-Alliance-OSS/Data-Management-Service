@@ -201,15 +201,14 @@ public class Given_the_education_organization_snapshot_tables : EducationOrganiz
     [Test]
     public async Task It_uses_a_binary_collation_for_the_lease_owner()
     {
-        string collation =
-            await Connection!.ExecuteScalarAsync<string>(
-                """
-                SELECT COLLATION_NAME
-                FROM INFORMATION_SCHEMA.COLUMNS
-                WHERE TABLE_SCHEMA = 'dmscs' AND TABLE_NAME = 'EducationOrganizationSnapshotTarget'
-                  AND COLUMN_NAME = 'LeaseOwner';
-                """
-            ) ?? "";
+        string collation = await Connection!.ExecuteScalarAsync<string>(
+            """
+            SELECT COLLATION_NAME
+            FROM INFORMATION_SCHEMA.COLUMNS
+            WHERE TABLE_SCHEMA = 'dmscs' AND TABLE_NAME = 'EducationOrganizationSnapshotTarget'
+              AND COLUMN_NAME = 'LeaseOwner';
+            """
+        ) ?? "";
 
         collation.Should().Be("Latin1_General_BIN2");
     }
@@ -389,10 +388,9 @@ public class Given_snapshot_organization_rows : EducationOrganizationSnapshotSch
             """,
             new { DataStoreId = dataStoreId, Id = BeyondDoublePrecision }
         );
-        _storedLongestName =
-            await Connection!.ExecuteScalarAsync<string>(
-                "SELECT NameOfInstitution FROM dmscs.EducationOrganizationSnapshot WHERE EducationOrganizationId = 255901004;"
-            ) ?? "";
+        _storedLongestName = await Connection!.ExecuteScalarAsync<string>(
+            "SELECT NameOfInstitution FROM dmscs.EducationOrganizationSnapshot WHERE EducationOrganizationId = 255901004;"
+        ) ?? "";
     }
 
     [Test]

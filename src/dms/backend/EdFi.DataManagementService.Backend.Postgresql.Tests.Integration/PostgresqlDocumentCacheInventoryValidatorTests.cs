@@ -613,13 +613,13 @@ public class Given_A_Postgresql_DocumentCacheInventory_Validator
 
     [TestCase(
         """
-            "FirstEnqueuedAt", "DocumentId", ("RequiredContentVersion" + 1)
-            """
+        "FirstEnqueuedAt", "DocumentId", ("RequiredContentVersion" + 1)
+        """
     )]
     [TestCase(
         """
-            "FirstEnqueuedAt", ("RequiredContentVersion" + 1), "DocumentId"
-            """
+        "FirstEnqueuedAt", ("RequiredContentVersion" + 1), "DocumentId"
+        """
     )]
     public async Task It_rejects_a_work_paging_index_with_expression_keys(string indexKeySql)
     {

@@ -60,8 +60,9 @@ file static class MssqlSurveyRuntimeIntegrationTestSupport
         );
 
         var projectSchema = new ProjectSchema(effectiveProjectSchema.ProjectSchema, NullLogger.Instance);
-        var resourceSchemaNode =
-            projectSchema.FindResourceSchemaNodeByResourceName(new ResourceName(resourceName))
+        var resourceSchemaNode = projectSchema.FindResourceSchemaNodeByResourceName(
+            new ResourceName(resourceName)
+        )
             ?? projectSchema
                 .GetAllResourceSchemaNodes()
                 .SingleOrDefault(node =>
@@ -371,8 +372,7 @@ public class Given_A_Mssql_Relational_Write_Propagated_Reference_Identity_Runtim
 
         var successBeforeCascade = (GetResult.GetSuccess)getResultBeforeCascade;
         var successAfterCascade = (GetResult.GetSuccess)getResultAfterCascade;
-        var expectedDocument =
-            JsonNode.Parse(ChangedUpdateRequestBodyJson)?.AsObject()
+        var expectedDocument = JsonNode.Parse(ChangedUpdateRequestBodyJson)?.AsObject()
             ?? throw new InvalidOperationException("Expected changed update request body to parse.");
         var expectedSessionReference =
             expectedDocument["sessionReference"] as JsonObject
@@ -548,10 +548,8 @@ public class Given_A_Mssql_Relational_Write_Propagated_Reference_Identity_Runtim
             Guid.Parse("aaaaaaaa-0000-0000-0000-000000000001"),
             schoolResourceKeyId
         );
-        await ExecuteWithTriggersTemporarilyDisabledAsync(
-            "edfi",
-            "School",
-            async () => await InsertSchoolAsync(schoolDocumentId, SchoolId, "Sample High School")
+        await ExecuteWithTriggersTemporarilyDisabledAsync("edfi", "School", async () =>
+            await InsertSchoolAsync(schoolDocumentId, SchoolId, "Sample High School")
         );
 
         var fallSessionDocumentId = await InsertDocumentAsync(

@@ -208,8 +208,7 @@ internal sealed class RelationalWriteFlattener : IRelationalWriteFlattener
         )
         {
             var alignedScopeCanonical = tableWritePlan.TableModel.JsonScope.Canonical;
-            var alignedShape =
-                AlignedExtensionScopeSupport.Classify(alignedScopeCanonical)
+            var alignedShape = AlignedExtensionScopeSupport.Classify(alignedScopeCanonical)
                 ?? throw new InvalidOperationException(
                     $"Collection-aligned extension table '{FormatTable(tableWritePlan)}' does not have a canonical aligned scope."
                 );
@@ -437,8 +436,7 @@ internal sealed class RelationalWriteFlattener : IRelationalWriteFlattener
 
                 if (isDuplicate)
                 {
-                    var matchedEntry =
-                        firstSeen
+                    var matchedEntry = firstSeen
                         ?? throw new InvalidOperationException(
                             "Collection semantic identity tracker reported a duplicate without a matched entry."
                         );
@@ -1243,8 +1241,7 @@ internal sealed class RelationalWriteFlattener : IRelationalWriteFlattener
         IReadOnlyList<FlattenedWriteValue> values
     )
     {
-        var collectionMergePlan =
-            tableWritePlan.CollectionMergePlan
+        var collectionMergePlan = tableWritePlan.CollectionMergePlan
             ?? throw new InvalidOperationException(
                 $"Collection table '{FormatTable(tableWritePlan)}' does not have a compiled collection merge plan."
             );
@@ -1286,8 +1283,7 @@ internal sealed class RelationalWriteFlattener : IRelationalWriteFlattener
         IReadOnlyList<bool> valueHasDeferredMissingReference
     )
     {
-        var collectionMergePlan =
-            tableWritePlan.CollectionMergePlan
+        var collectionMergePlan = tableWritePlan.CollectionMergePlan
             ?? throw new InvalidOperationException(
                 $"Collection table '{FormatTable(tableWritePlan)}' does not have a compiled collection merge plan."
             );
@@ -1758,12 +1754,8 @@ internal sealed class RelationalWriteFlattener : IRelationalWriteFlattener
             conversionContext
         );
 
-        return ConvertRequestDerivedScalarLiteral(
-            scalarLiteral,
-            scalarType,
-            conversionContext,
-            _ =>
-                $"encountered JSON value kind '{jsonValue.GetValueKind()}' with raw value {jsonValue.ToJsonString()}"
+        return ConvertRequestDerivedScalarLiteral(scalarLiteral, scalarType, conversionContext, _ =>
+            $"encountered JSON value kind '{jsonValue.GetValueKind()}' with raw value {jsonValue.ToJsonString()}"
         );
     }
 

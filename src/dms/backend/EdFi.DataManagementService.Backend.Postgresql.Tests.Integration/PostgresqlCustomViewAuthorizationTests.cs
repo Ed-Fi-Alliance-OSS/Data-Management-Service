@@ -519,9 +519,7 @@ public class Given_A_Postgresql_Relational_Query_Authorization_With_A_Custom_Vie
             .Which.CustomViewFailure.StrategyName.Should()
             .Be(CustomViewStrategyName);
         // The check runs inside the locked-target boundary before the delete, so a denial must leave the row.
-        (await _context.CountDocumentRowsAsync(_schoolSeeds[1].DocumentUuid))
-            .Should()
-            .Be(1);
+        (await _context.CountDocumentRowsAsync(_schoolSeeds[1].DocumentUuid)).Should().Be(1);
     }
 
     [Test]

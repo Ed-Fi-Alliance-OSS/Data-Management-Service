@@ -173,8 +173,7 @@ public sealed class Given_DocumentCacheAdminMutatingCommandRequests
         DocumentCacheAdminInvocationTargetParser
             .TryParse(
                 parseResult,
-                _ =>
-                    $$"""
+                _ => $$"""
                     {
                       "targetKey": { "tenantKey": "", "dataStoreId": 1 },
                       "confirmation": "onlineCacheRebuild",

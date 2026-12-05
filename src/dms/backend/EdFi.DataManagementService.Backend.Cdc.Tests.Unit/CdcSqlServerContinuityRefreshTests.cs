@@ -669,9 +669,7 @@ file sealed class ContinuityRefreshClock(TimeSpan pollInterval) : FakeTimeProvid
     {
         Task<ITimer> poll = _polls.Reader.ReadAsync().AsTask();
         // Fail promptly if the refresh behavior is removed, instead of waiting for a signal forever.
-        (await Task.WhenAny(poll, observation))
-            .Should()
-            .BeSameAs(poll);
+        (await Task.WhenAny(poll, observation)).Should().BeSameAs(poll);
         return await poll;
     }
 

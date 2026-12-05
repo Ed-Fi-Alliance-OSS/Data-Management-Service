@@ -363,9 +363,8 @@ public class DmsDiscoveryClientTests
         [SetUp]
         public async Task Setup()
         {
-            _harness = new Harness(
-                FakeDmsHandler.Answering(() => Ok(Document())),
-                settings => settings.DmsBaseUrl = baseUrl
+            _harness = new Harness(FakeDmsHandler.Answering(() => Ok(Document())), settings =>
+                settings.DmsBaseUrl = baseUrl
             );
             await _harness.ResolveAsync(tenant);
         }
@@ -410,9 +409,8 @@ public class DmsDiscoveryClientTests
         [SetUp]
         public async Task Setup()
         {
-            _harness = new Harness(
-                FakeDmsHandler.Answering(() => Ok(Document())),
-                settings => settings.DmsBaseUrl = null
+            _harness = new Harness(FakeDmsHandler.Answering(() => Ok(Document())), settings =>
+                settings.DmsBaseUrl = null
             );
             _resolution = await _harness.ResolveAsync();
         }
@@ -656,9 +654,8 @@ public class DmsDiscoveryClientTests
         // here so the "offered by this service" half of the choice is pinned while only one version exists.
         [SetUp]
         public async Task Setup() =>
-            _resolution = await new Harness(
-                FakeDmsHandler.Answering(() => Ok(Document())),
-                settings => settings.ContractVersions = ["educationOrganizationProjection.v9"]
+            _resolution = await new Harness(FakeDmsHandler.Answering(() => Ok(Document())), settings =>
+                settings.ContractVersions = ["educationOrganizationProjection.v9"]
             ).ResolveAsync();
 
         [Test]
@@ -921,9 +918,8 @@ public class DmsDiscoveryClientTests
         [SetUp]
         public async Task Setup()
         {
-            Harness harness = new(
-                FakeDmsHandler.NeverAnswering(),
-                settings => settings.DiscoveryTimeoutSeconds = 10
+            Harness harness = new(FakeDmsHandler.NeverAnswering(), settings =>
+                settings.DiscoveryTimeoutSeconds = 10
             );
             Task<DmsDiscoveryResolution> pending = harness.ResolveAsync();
             await harness.Handler.RequestReceived.Task.WaitAsync(_hangGuard);
@@ -950,9 +946,8 @@ public class DmsDiscoveryClientTests
         [SetUp]
         public async Task Setup()
         {
-            Harness harness = new(
-                FakeDmsHandler.NeverAnswering(),
-                settings => settings.DiscoveryTimeoutSeconds = 10
+            Harness harness = new(FakeDmsHandler.NeverAnswering(), settings =>
+                settings.DiscoveryTimeoutSeconds = 10
             );
             Task<DmsDiscoveryResolution> pending = harness.ResolveAsync(
                 deadline: harness.Time.GetUtcNow().AddSeconds(3)
@@ -1233,19 +1228,14 @@ public class DmsDiscoveryClientTests
             int calls = 0;
             _harness = new Harness(
                 FakeDmsHandler.Answering(() =>
-                    Interlocked.Increment(ref calls) == 1
-                        ? EndingResponse(
-                            body,
-                            () =>
+                    Interlocked.Increment(ref calls) == 1 ? EndingResponse(body, () =>
+                        {
+                            _caller.Cancel();
+                            if (timeoutToo)
                             {
-                                _caller.Cancel();
-                                if (timeoutToo)
-                                {
-                                    _harness.Time.Advance(TimeSpan.FromSeconds(10));
-                                }
+                                _harness.Time.Advance(TimeSpan.FromSeconds(10));
                             }
-                        )
-                        : Ok(Document())
+                        }) : Ok(Document())
                 )
             );
             try
@@ -1294,9 +1284,8 @@ public class DmsDiscoveryClientTests
             _harness = new Harness(
                 FakeDmsHandler.Answering(() =>
                     Interlocked.Increment(ref calls) == 1
-                        ? EndingResponse(
-                            body,
-                            () => _harness.Time.Advance(TimeSpan.FromSeconds(readDeadline ? 3 : 10))
+                        ? EndingResponse(body, () =>
+                            _harness.Time.Advance(TimeSpan.FromSeconds(readDeadline ? 3 : 10))
                         )
                         : Ok(Document())
                 ),
@@ -1348,9 +1337,8 @@ public class DmsDiscoveryClientTests
                     FakeDmsHandler.Answering(() =>
                         DmsResponses.Stream(
                             HttpStatusCode.OK,
-                            new StalledStream(
-                                new IOException("reset"),
-                                () => harness!.Time.Advance(TimeSpan.FromSeconds(10))
+                            new StalledStream(new IOException("reset"), () =>
+                                harness!.Time.Advance(TimeSpan.FromSeconds(10))
                             )
                         )
                     )
@@ -1473,9 +1461,8 @@ public class DmsDiscoveryClientTests
         [SetUp]
         public async Task Setup()
         {
-            _harness = new Harness(
-                FakeDmsHandler.Answering(() => Ok(Document())),
-                settings => settings.DiscoveryCacheSeconds = 0
+            _harness = new Harness(FakeDmsHandler.Answering(() => Ok(Document())), settings =>
+                settings.DiscoveryCacheSeconds = 0
             );
             ShouldBeResolved(await _harness.ResolveAsync());
             ShouldBeResolved(await _harness.ResolveAsync());

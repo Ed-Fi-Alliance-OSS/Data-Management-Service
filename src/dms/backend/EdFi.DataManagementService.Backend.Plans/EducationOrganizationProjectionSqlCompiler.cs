@@ -210,10 +210,9 @@ public sealed class EducationOrganizationProjectionSqlCompiler(SqlDialect dialec
             _ => throw Incompatible(Reason.ArmAmbiguous, definition.ResourceName),
         };
 
-        var concreteResource =
-            mappingSet.Model.ConcreteResourcesInNameOrder.FirstOrDefault(concrete =>
-                concrete.ResourceKey.Resource == resource
-            ) ?? throw Incompatible(Reason.ConcreteResourceMissing, definition.ResourceName);
+        var concreteResource = mappingSet.Model.ConcreteResourcesInNameOrder.FirstOrDefault(concrete =>
+            concrete.ResourceKey.Resource == resource
+        ) ?? throw Incompatible(Reason.ConcreteResourceMissing, definition.ResourceName);
 
         if (concreteResource.StorageKind != ResourceStorageKind.RelationalTables)
         {
@@ -286,8 +285,7 @@ public sealed class EducationOrganizationProjectionSqlCompiler(SqlDialect dialec
             throw Incompatible(Reason.IdentityColumnUnresolved, definition.ResourceName);
         }
 
-        var column =
-            root.Columns.FirstOrDefault(candidate => candidate.ColumnName == columnName)
+        var column = root.Columns.FirstOrDefault(candidate => candidate.ColumnName == columnName)
             ?? throw Incompatible(Reason.ColumnMissing, definition.ResourceName);
 
         RequireType(column, ScalarKind.Int64, isNullable: false, definition);
@@ -354,8 +352,7 @@ public sealed class EducationOrganizationProjectionSqlCompiler(SqlDialect dialec
         }
 
         var columnName = referenceBinding.IdentityBindings[0].Column;
-        var column =
-            model.Root.Columns.FirstOrDefault(candidate => candidate.ColumnName == columnName)
+        var column = model.Root.Columns.FirstOrDefault(candidate => candidate.ColumnName == columnName)
             ?? throw Incompatible(Reason.ColumnMissing, definition.ResourceName);
 
         RequireType(column, ScalarKind.Int64, isNullable: true, definition);

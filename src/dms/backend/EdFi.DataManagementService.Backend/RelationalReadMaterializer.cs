@@ -122,12 +122,12 @@ internal sealed class RelationalReadMaterializer(
     private const string EtagPropertyName = "_etag";
     private const string LastModifiedDatePropertyName = "_lastModifiedDate";
 
-    private readonly IDocumentLinkSlugResolver _slugResolver =
-        slugResolver ?? throw new ArgumentNullException(nameof(slugResolver));
-    private readonly ResourceLinksOptions _linksOptions =
-        linksOptions?.Value ?? throw new ArgumentNullException(nameof(linksOptions));
-    private readonly IServedEtagComposer _servedEtagComposer =
-        servedEtagComposer ?? throw new ArgumentNullException(nameof(servedEtagComposer));
+    private readonly IDocumentLinkSlugResolver _slugResolver = slugResolver
+        ?? throw new ArgumentNullException(nameof(slugResolver));
+    private readonly ResourceLinksOptions _linksOptions = linksOptions?.Value
+        ?? throw new ArgumentNullException(nameof(linksOptions));
+    private readonly IServedEtagComposer _servedEtagComposer = servedEtagComposer
+        ?? throw new ArgumentNullException(nameof(servedEtagComposer));
 
     public JsonNode Materialize(RelationalReadMaterializationRequest request)
     {

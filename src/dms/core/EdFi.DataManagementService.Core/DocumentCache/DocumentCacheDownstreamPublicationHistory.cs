@@ -79,8 +79,8 @@ public interface IDocumentCacheDownstreamPublicationHistoryProvider
 public sealed class DocumentCacheUnknownDownstreamPublicationHistoryProvider(TimeProvider timeProvider)
     : IDocumentCacheDownstreamPublicationHistoryProvider
 {
-    private readonly TimeProvider _timeProvider =
-        timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
+    private readonly TimeProvider _timeProvider = timeProvider
+        ?? throw new ArgumentNullException(nameof(timeProvider));
 
     public Task<DocumentCacheDownstreamPublicationHistoryObservation> ObserveAsync(
         DocumentCacheTargetKey targetKey,

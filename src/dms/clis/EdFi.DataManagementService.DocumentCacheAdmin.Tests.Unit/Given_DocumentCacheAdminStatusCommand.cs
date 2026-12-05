@@ -358,8 +358,8 @@ public sealed class Given_DocumentCacheAdminStatusCommand
         string statusMessage = isDurableTimeout
             ? "DocumentCache status evaluation timed out."
             : "Current-generation DocumentCache projection runtime has not been observed.";
-        DocumentCacheStatusReason healthReason =
-            durableTimeoutReason ?? DocumentCacheStatusReason.RuntimeNotObserved;
+        DocumentCacheStatusReason healthReason = durableTimeoutReason
+            ?? DocumentCacheStatusReason.RuntimeNotObserved;
 
         return new(
             ObservedAt,

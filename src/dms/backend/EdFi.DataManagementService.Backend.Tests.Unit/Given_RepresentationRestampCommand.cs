@@ -832,11 +832,10 @@ public class Given_RepresentationRestampCommand
 
     private static T FixtureHelper<T>(string name, params object?[] arguments)
     {
-        MethodInfo method =
-            typeof(Given_DocumentCacheAdministrativeCommandRunner).GetMethod(
-                name,
-                BindingFlags.NonPublic | BindingFlags.Static
-            ) ?? throw new InvalidOperationException($"Fixture helper '{name}' was not found.");
+        MethodInfo method = typeof(Given_DocumentCacheAdministrativeCommandRunner).GetMethod(
+            name,
+            BindingFlags.NonPublic | BindingFlags.Static
+        ) ?? throw new InvalidOperationException($"Fixture helper '{name}' was not found.");
         try
         {
             return (T)(
