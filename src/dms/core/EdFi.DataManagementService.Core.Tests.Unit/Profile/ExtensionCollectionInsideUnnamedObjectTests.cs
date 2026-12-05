@@ -139,6 +139,7 @@ public abstract class ExtensionCollectionInsideUnnamedObjectTests
 {
     private const string ProfileName = "TestProfile";
     private const string ResourceName = "Widget";
+    private const string ExtensionScope = "$.box._ext.sample";
     private const string RowsScope = "$.box._ext.sample.detail.rows[*]";
     private const long DocumentId = 345L;
     private const long StoredRowItemId = 1001L;
@@ -605,8 +606,6 @@ public abstract class ExtensionCollectionInsideUnnamedObjectTests
     public class Given_A_Put_That_Empties_The_Collection_Then_A_Put_That_Adds_A_Row
         : ExtensionCollectionInsideUnnamedObjectTests
     {
-        private const string ExtensionScope = "$.box._ext.sample";
-
         private RelationalWriteMergeResult _emptyingPut = null!;
         private RelationalWriteMergeResult _addingPut = null!;
 
@@ -748,7 +747,7 @@ public abstract class ExtensionCollectionInsideUnnamedObjectTests
     /// A root ExcludeOnly rule that excludes a property named box keeps box out of the catalog,
     /// as it keeps out an object below such an exclusion elsewhere, and the walkers report no row
     /// below it. The shaped request drops box, and neither side reaches the extension, so the
-    /// merge leaves the rows table out: the write issues no statement for it, and the stored row
+    /// merge leaves the rows table out and issues no statement for the extension: the stored row
     /// stays as it is.
     /// </summary>
     [TestFixture]
@@ -777,11 +776,21 @@ public abstract class ExtensionCollectionInsideUnnamedObjectTests
             StoredRows().Should().BeEmpty();
         }
 
+        /// <summary>
+        /// A merge that deleted the extension row would also skip the rows below it, leaving
+        /// the rows table out, while the row's foreign key cascaded the delete to R1. So the
+        /// merge must leave the rows table out and issue no statement for the extension.
+        /// </summary>
         [Test]
-        public void It_leaves_the_rows_table_out_of_the_merge()
+        public void It_leaves_the_rows_table_out_of_the_merge_and_the_extension_row_unchanged()
         {
             Context.Request.WritableRequestBody.AsObject().ContainsKey("box").Should().BeFalse();
-            MergedRows().Should().BeNull();
+            RelationalWriteMergeResult merge = Merge();
+            merge
+                .TablesInDependencyOrder.Select(table => table.TableWritePlan.TableModel.JsonScope.Canonical)
+                .Should()
+                .NotContain(RowsScope);
+            Statements(merge).Should().NotContain(statement => statement.JsonScope == ExtensionScope);
         }
     }
 }
