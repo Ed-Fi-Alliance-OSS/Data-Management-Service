@@ -235,25 +235,44 @@ public class Given_DdlPipelineHelpers_With_Focused_Stable_Key_Fixture
         "Fixtures/focused-stable-key/positive/extension-child-collections/fixture.manifest.json";
     private static readonly StableKeyForeignKeyIndexExpectation[] _stableKeyForeignKeyIndexExpectations =
     [
-        new("edfi", "SchoolAddressPeriod", ["ParentCollectionItemId", "School_DocumentId"]),
+        new(
+            "edfi",
+            "SchoolAddressPeriod",
+            ["ParentCollectionItemId", "School_DocumentId"],
+            ["School_DocumentId", "ParentCollectionItemId"]
+        ),
         new(
             "sample",
-            "SchoolExtensionAddressSponsorReference",
-            ["BaseCollectionItemId", "School_DocumentId"]
+            "SchoolExtensionAddress",
+            ["BaseCollectionItemId", "School_DocumentId"],
+            ["School_DocumentId", "BaseCollectionItemId"]
         ),
         new(
             "sample",
             "SchoolExtensionAddressSponsorReference",
+            ["Program_ProgramName", "Program_DocumentId"],
             ["Program_ProgramName", "Program_DocumentId"]
         ),
-        new("sample", "SchoolExtensionInterventionVisit", ["ParentCollectionItemId", "School_DocumentId"]),
+        new(
+            "sample",
+            "SchoolExtensionAddressSponsorReference",
+            ["BaseCollectionItemId", "School_DocumentId"],
+            ["School_DocumentId", "BaseCollectionItemId"]
+        ),
+        new(
+            "sample",
+            "SchoolExtensionInterventionVisit",
+            ["ParentCollectionItemId", "School_DocumentId"],
+            ["School_DocumentId", "ParentCollectionItemId"]
+        ),
     ];
     private static readonly string[] _expectedStableKeyFkSupportIndexSignatures =
     [
-        "edfi.SchoolAddressPeriod|ParentCollectionItemId|School_DocumentId",
-        "sample.SchoolExtensionAddressSponsorReference|BaseCollectionItemId|School_DocumentId",
+        "edfi.SchoolAddressPeriod|School_DocumentId|ParentCollectionItemId",
+        "sample.SchoolExtensionAddress|School_DocumentId|BaseCollectionItemId",
         "sample.SchoolExtensionAddressSponsorReference|Program_ProgramName|Program_DocumentId",
-        "sample.SchoolExtensionInterventionVisit|ParentCollectionItemId|School_DocumentId",
+        "sample.SchoolExtensionAddressSponsorReference|School_DocumentId|BaseCollectionItemId",
+        "sample.SchoolExtensionInterventionVisit|School_DocumentId|ParentCollectionItemId",
     ];
 
     [TestCase(SqlDialect.Pgsql)]
@@ -428,7 +447,7 @@ public class Given_DdlPipelineHelpers_With_Focused_Stable_Key_Fixture
                 modelSet,
                 expectation.Schema,
                 expectation.TableName,
-                expectation.Columns
+                expectation.IndexColumns
             );
             var foreignKeyPosition = combinedSql.IndexOf(foreignKey.Name, StringComparison.Ordinal);
             var indexPosition = combinedSql.IndexOf(index.Name.Value, StringComparison.Ordinal);
@@ -463,5 +482,6 @@ public class Given_DdlPipelineHelpers_With_Focused_Stable_Key_Fixture
 internal readonly record struct StableKeyForeignKeyIndexExpectation(
     string Schema,
     string TableName,
-    string[] Columns
+    string[] Columns,
+    string[] IndexColumns
 );

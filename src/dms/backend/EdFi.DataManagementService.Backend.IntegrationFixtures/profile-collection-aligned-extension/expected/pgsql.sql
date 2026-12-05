@@ -1118,9 +1118,11 @@ BEGIN
     END IF;
 END $$;
 
-CREATE INDEX IF NOT EXISTS "IX_ParentResourceExtensionParentChildren_BaseCollect_984953c4a5" ON "aligned"."ParentResourceExtensionParentChildren" ("BaseCollectionItemId", "ParentResource_DocumentId");
+CREATE INDEX IF NOT EXISTS "IX_ParentResourceExtensionParent_ParentResource_Docu_9df3710f99" ON "aligned"."ParentResourceExtensionParent" ("ParentResource_DocumentId", "BaseCollectionItemId");
 
-CREATE INDEX IF NOT EXISTS "IX_ParentResourceExtensionParentChildrenExtensionChi_372c0cacd4" ON "aligned"."ParentResourceExtensionParentChildrenExtensionChildren" ("ParentCollectionItemId", "ParentResource_DocumentId");
+CREATE INDEX IF NOT EXISTS "IX_ParentResourceExtensionParentChildren_ParentResou_9c1cdfed60" ON "aligned"."ParentResourceExtensionParentChildren" ("ParentResource_DocumentId", "BaseCollectionItemId");
+
+CREATE INDEX IF NOT EXISTS "IX_ParentResourceExtensionParentChildrenExtensionChi_ff719cc4dd" ON "aligned"."ParentResourceExtensionParentChildrenExtensionChildren" ("ParentResource_DocumentId", "ParentCollectionItemId");
 
 CREATE INDEX IF NOT EXISTS "IX_ParentResource_ContentVersion" ON "edfi"."ParentResource" ("ContentVersion");
 

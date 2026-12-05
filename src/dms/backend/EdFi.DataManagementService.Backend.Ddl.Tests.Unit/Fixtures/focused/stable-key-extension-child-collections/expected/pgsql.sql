@@ -1258,13 +1258,15 @@ CREATE INDEX IF NOT EXISTS "IX_Program_ContentVersion" ON "edfi"."Program" ("Con
 
 CREATE INDEX IF NOT EXISTS "IX_School_ContentVersion" ON "edfi"."School" ("ContentVersion");
 
-CREATE INDEX IF NOT EXISTS "IX_SchoolAddressPeriod_ParentCollectionItemId_School_DocumentId" ON "edfi"."SchoolAddressPeriod" ("ParentCollectionItemId", "School_DocumentId");
+CREATE INDEX IF NOT EXISTS "IX_SchoolAddressPeriod_School_DocumentId_ParentCollectionItemId" ON "edfi"."SchoolAddressPeriod" ("School_DocumentId", "ParentCollectionItemId");
 
-CREATE INDEX IF NOT EXISTS "IX_SchoolExtensionAddressSponsorReference_BaseCollec_246d3bdfd0" ON "sample"."SchoolExtensionAddressSponsorReference" ("BaseCollectionItemId", "School_DocumentId");
+CREATE INDEX IF NOT EXISTS "IX_SchoolExtensionAddress_School_DocumentId_BaseColl_b651d1ff47" ON "sample"."SchoolExtensionAddress" ("School_DocumentId", "BaseCollectionItemId");
 
 CREATE INDEX IF NOT EXISTS "IX_SchoolExtensionAddressSponsorReference_Program_Pr_21c7ea0af9" ON "sample"."SchoolExtensionAddressSponsorReference" ("Program_ProgramName", "Program_DocumentId");
 
-CREATE INDEX IF NOT EXISTS "IX_SchoolExtensionInterventionVisit_ParentCollection_03f54ece78" ON "sample"."SchoolExtensionInterventionVisit" ("ParentCollectionItemId", "School_DocumentId");
+CREATE INDEX IF NOT EXISTS "IX_SchoolExtensionAddressSponsorReference_School_Doc_eac85b1655" ON "sample"."SchoolExtensionAddressSponsorReference" ("School_DocumentId", "BaseCollectionItemId");
+
+CREATE INDEX IF NOT EXISTS "IX_SchoolExtensionInterventionVisit_School_DocumentI_f92ea3d80d" ON "sample"."SchoolExtensionInterventionVisit" ("School_DocumentId", "ParentCollectionItemId");
 
 CREATE OR REPLACE FUNCTION "edfi"."TF_TR_Program_Stamp"()
 RETURNS TRIGGER AS $func$

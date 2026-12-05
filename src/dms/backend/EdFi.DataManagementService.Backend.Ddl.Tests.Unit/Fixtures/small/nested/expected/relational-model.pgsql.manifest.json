@@ -117,7 +117,7 @@
       ]
     },
     {
-      "name": "IX_SchoolAddressPhoneNumber_ParentCollectionItemId_S_9002c7691c",
+      "name": "IX_SchoolAddressPhoneNumber_School_DocumentId_Parent_5f4025549c",
       "table": {
         "schema": "edfi",
         "name": "SchoolAddressPhoneNumber"
@@ -125,8 +125,8 @@
       "kind": "ForeignKeySupport",
       "is_unique": false,
       "key_columns": [
-        "ParentCollectionItemId",
-        "School_DocumentId"
+        "School_DocumentId",
+        "ParentCollectionItemId"
       ]
     },
     {

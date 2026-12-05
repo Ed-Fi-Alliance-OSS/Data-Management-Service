@@ -382,6 +382,125 @@ SELECT 1 FROM sys.columns
 WHERE object_id = OBJECT_ID(N'dms.DocumentCache') AND name = N'ContentCreatedAt';
 ```
 
+### Root-leading FK support indexes (8.1.1)
+
+Release 8.1.1 changes the generated foreign-key support index of nested collection tables and
+collection-aligned extension scope tables so it leads with the owning document's root locator
+column (see [FK index policy](../reference/design/backend-redesign/design-docs/ddl-generation.md#fk-index-policy-v1)).
+Single-document reads filter those tables by the root locator alone, which the previous
+parent-first column order could not seek. The index keeps the same column set; foreign keys,
+primary keys and unique keys do not change.
+
+| Dialect | Previous index (8.1.0) | Current index (8.1.1) |
+| --- | --- | --- |
+| PostgreSQL | `"IX_SchoolAddressPeriod_ParentCollectionItemId_School_DocumentId"` on `("ParentCollectionItemId", "School_DocumentId")` | `"IX_SchoolAddressPeriod_School_DocumentId_ParentCollectionItemId"` on `("School_DocumentId", "ParentCollectionItemId")` |
+| SQL Server | `[IX_SchoolAddressPeriod_ParentCollectionItemId_School_DocumentId]` | `[IX_SchoolAddressPeriod_School_DocumentId_ParentCollectionItemId]` |
+
+Authoritative schemas change by 35 reordered indexes (DS 5.2), 38 (DS 5.2 plus TPDM) and 41
+reordered plus 3 added (sample extension: `ContactExtensionAddress`,
+`StudentEducationOrganizationAssociationExtensionAddress` and
+`StudentEducationOrganizationAssociationExtensionStudentCharacteristic`) per dialect. The
+three added indexes have no previous index to drop, because a parent-first unique key stood in
+for them; they add index storage and maintenance work to writes on those tables. Long PostgreSQL
+names are shortened with a hash suffix, so take exact old and new
+names from generated output rather than composing them by hand.
+
+**This does not change `EffectiveSchemaHash` or `RelationalMappingVersion` (`v3`).** DMS starts
+normally against a database provisioned by an earlier 8.1 build and cannot tell the indexes
+apart. The emitted DDL creates each index by name, so rerunning provisioning against an existing
+database creates the new index next to the old one and drops nothing. Choose one path:
+
+1. **Fresh database or rebuilt template (preferred).** Provision a new database from the 8.1.1
+   DDL, or restore a Minimal or Populated template built for 8.1.1. Do not reuse an 8.1.0
+   template, and do not infer index freshness from a matching hash.
+2. **In-place replacement of an existing database.**
+   1. Run `ddl emit` for the database's exact core and extension schema set with the 8.1.1 tool
+      and with the build that provisioned it, and compare the `CREATE INDEX` statements. Each
+      reordered index appears as a removed statement and an added one over the same table and the
+      same column set; the three additions appear only as added statements.
+   2. Create the new indexes (the emitted `CREATE INDEX IF NOT EXISTS` on PostgreSQL or the
+      guarded `CREATE INDEX` on SQL Server). On a live PostgreSQL database use
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS` with the same name and columns to avoid blocking
+      writes; on SQL Server add `WITH (ONLINE = ON)` where the edition supports it. Building an
+      index scans the table, takes locks as described by your engine for the chosen option, and
+      needs temporary space, so schedule it for a low-traffic period. PostgreSQL concurrent index
+      creation and dropping must run outside a transaction block; `ddl provision` runs in a
+      transaction and cannot execute these concurrent statements.
+   3. Verify the new index exists with the expected key order (catalog queries below). On
+      PostgreSQL, also require `indisvalid` to be true. A failed concurrent build can leave an
+      invalid index that `IF NOT EXISTS` skips; drop that invalid index and recreate it before
+      proceeding.
+   4. Drop each superseded index only after its replacement is verified. PostgreSQL:
+      `DROP INDEX CONCURRENTLY IF EXISTS "edfi"."IX_SchoolAddressPeriod_ParentCollectionItemId_School_DocumentId";`
+      SQL Server:
+      `DROP INDEX [IX_SchoolAddressPeriod_ParentCollectionItemId_School_DocumentId] ON [edfi].[SchoolAddressPeriod];`
+      Never drop a primary key or unique constraint, and do not drop anything for the three
+      added indexes.
+
+   Validate this sequence on a copy first; the statements are standard engine syntax and are not
+   run by DMS.
+
+Verify key order in the catalog. PostgreSQL:
+
+```sql
+SELECT i.relname AS index_name,
+       ix.indisvalid,
+       string_agg(a.attname, ', ' ORDER BY k.ord) AS key_columns
+FROM pg_index ix
+JOIN pg_class i ON i.oid = ix.indexrelid
+JOIN pg_class t ON t.oid = ix.indrelid
+JOIN pg_namespace n ON n.oid = t.relnamespace
+CROSS JOIN LATERAL unnest(ix.indkey) WITH ORDINALITY AS k(attnum, ord)
+JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum
+WHERE n.nspname = 'edfi' AND t.relname = 'SchoolAddressPeriod'
+GROUP BY i.relname, ix.indisvalid;
+```
+
+SQL Server:
+
+```sql
+SELECT i.name AS index_name,
+       STRING_AGG(c.name, ', ') WITHIN GROUP (ORDER BY ic.key_ordinal) AS key_columns
+FROM sys.indexes i
+JOIN sys.tables t ON t.object_id = i.object_id
+JOIN sys.schemas s ON s.schema_id = t.schema_id
+JOIN sys.index_columns ic
+  ON ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.is_included_column = 0
+JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+WHERE s.name = 'edfi' AND t.name = 'SchoolAddressPeriod'
+GROUP BY i.name;
+```
+
+The root-leading index should list the root locator (`School_DocumentId`) first, and the
+superseded parent-first index should be absent once step 4 is complete.
+
+#### Template release handoff
+
+The [DMS-1722](https://edfi.atlassian.net/browse/DMS-1722) assignee owns completion of the
+template rebuild and consumer-pin update before story/release closure. A successful PR template
+build does not complete this step: those builds do not publish packages. If
+[DMS-1723](https://edfi.atlassian.net/browse/DMS-1723) ships in the same release, the stories
+allow a shared rebuild, but that allocation must be recorded explicitly in both delivery
+handoffs. Until then, this remains a DMS-1722 release dependency.
+
+Complete the following against the final release revision:
+
+1. Build, restore-verify and publish Minimal and Populated packages for PostgreSQL and SQL
+   Server for every supported Data Standard. For a shared rebuild, the revision must include
+   both stories' DDL changes. Record the revision, package IDs, published versions and SHA-256
+   values from the actual packages.
+2. In both PostgreSQL provisioning jobs in
+   [on-config-pullrequest.yml](../.github/workflows/on-config-pullrequest.yml), update
+   `POSTGRESQL_TEMPLATE_PACKAGE_VERSION` together with the shared download step's checksum map
+   for `EdFi.Api.Minimal.Template.PostgreSql.5.2.0` and
+   `EdFi.Api.Populated.Template.PostgreSql.5.2.0`. These consumers currently select 8.1.0;
+   retain those valid pins until the replacement packages are published. Update other release
+   consumers to the corresponding rebuilt packages as well.
+3. Restore the selected packages and verify the root-leading key order and index validity
+   with the catalog checks above, using each package's generated schema. Require the affected
+   PostgreSQL-only and cross-engine provisioning CI lanes to pass with the new version/checksum
+   selections. A matching schema hash alone does not verify this physical layout.
+
 ### Descriptor catalog checks and template handoff
 
 Use the reusable [compact descriptor catalog assertions](../eng/DatabaseTemplates/Compact-Descriptor.md)

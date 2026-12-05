@@ -415,7 +415,7 @@
       ]
     },
     {
-      "name": "IX_ProfileRootOnlyMergeItemItemNested_ParentCollecti_50d7b53dad",
+      "name": "IX_ProfileRootOnlyMergeItemItemNested_ProfileRootOnl_7672574a55",
       "table": {
         "schema": "edfi",
         "name": "ProfileRootOnlyMergeItemItemNested"
@@ -423,8 +423,8 @@
       "kind": "ForeignKeySupport",
       "is_unique": false,
       "key_columns": [
-        "ParentCollectionItemId",
-        "ProfileRootOnlyMergeItem_DocumentId"
+        "ProfileRootOnlyMergeItem_DocumentId",
+        "ParentCollectionItemId"
       ]
     },
     {

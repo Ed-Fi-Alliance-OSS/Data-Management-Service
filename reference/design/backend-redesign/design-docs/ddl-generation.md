@@ -449,6 +449,44 @@ This policy applies to:
 - descriptor-reference FKs (`..._DescriptorId`),
 - core-table FKs (e.g., `dms.Document(ResourceKeyId) → dms.ResourceKey`).
 
+### Root-leading key for nested and collection-aligned FKs (DMS-1722)
+
+The columns of a FK support index are normally the FK's columns in FK order. For a table whose
+`IdentityMetadata.RootScopeLocatorColumns` are all part of the FK, the support index instead uses the
+locator columns first, in metadata order, followed by the remaining FK columns in their original relative
+order:
+
+- nested collection FK `(ParentCollectionItemId, School_DocumentId)` → index key `(School_DocumentId, ParentCollectionItemId)`;
+- collection-aligned extension scope FK `(BaseCollectionItemId, Contact_DocumentId)` → index key `(Contact_DocumentId, BaseCollectionItemId)`.
+
+Single-document hydration filters every table by its root locator column alone, so the index must lead
+with it. The rule changes only the support index: the FK constraint keeps its original column order,
+target, and actions, and no primary key, unique constraint, or semantic identity changes. The FK keeps
+its full column set in the index, so parent-row deletes and root cascades still address the child rows
+through an index with full FK equality (or through another index that leads with the parent key, with
+the remaining FK columns applied as a residual filter).
+
+The existing coverage rules apply to the new key, not the original FK order: a support index is
+suppressed only when its **new** key is a leftmost prefix of an existing PK, UK, or earlier support index,
+and the narrow `(DocumentId, ResourceKeyId)` invariant exception and root-level collection coverage are
+unchanged. When a parent-first unique key previously covered an aligned extension scope FK, that unique
+key is kept and exactly one root-leading nonunique support index is added. Longer FKs are processed
+first so an overlapping shorter FK is covered by the longer index.
+
+Naming and shortening are unchanged: the index name is built from the new column order, then shortened
+for the dialect. For example, in the DS 5.2 schema:
+
+| Dialect | Previous index | Current index |
+| --- | --- | --- |
+| PostgreSQL | `"IX_SchoolAddressPeriod_ParentCollectionItemId_School_DocumentId"` | `"IX_SchoolAddressPeriod_School_DocumentId_ParentCollectionItemId"` |
+| SQL Server | `[IX_SchoolAddressPeriod_ParentCollectionItemId_School_DocumentId]` | `[IX_SchoolAddressPeriod_School_DocumentId_ParentCollectionItemId]` |
+
+The expected authoritative change is 35 reordered indexes (DS 5.2), 38 (DS 5.2 plus TPDM) and 41
+reordered plus 3 added (sample extension) per dialect. `RelationalMappingVersion` stays `v3` and
+`EffectiveSchemaHash` does not change; see
+[Root-leading FK support indexes](../../../../docs/RELATIONAL-BACKEND.md#root-leading-fk-support-indexes-811)
+for how existing databases adopt the new index.
+
 Exception: the descriptor and abstract identity document/resource invariant FKs
 `(DocumentId, ResourceKeyId) → dms.Document(DocumentId, ResourceKeyId)` do not get duplicate
 child-side helper indexes when the child table already has `DocumentId` as its primary key. That

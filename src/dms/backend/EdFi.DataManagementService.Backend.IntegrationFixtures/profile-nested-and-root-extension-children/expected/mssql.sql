@@ -959,9 +959,9 @@ IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     JOIN sys.tables t ON i.object_id = t.object_id
     JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'edfi' AND t.name = N'ParentResourceParentChildren' AND i.name = N'IX_ParentResourceParentChildren_ParentCollectionItemId_ParentResource_DocumentId'
+    WHERE s.name = N'edfi' AND t.name = N'ParentResourceParentChildren' AND i.name = N'IX_ParentResourceParentChildren_ParentResource_DocumentId_ParentCollectionItemId'
 )
-CREATE INDEX [IX_ParentResourceParentChildren_ParentCollectionItemId_ParentResource_DocumentId] ON [edfi].[ParentResourceParentChildren] ([ParentCollectionItemId], [ParentResource_DocumentId]);
+CREATE INDEX [IX_ParentResourceParentChildren_ParentResource_DocumentId_ParentCollectionItemId] ON [edfi].[ParentResourceParentChildren] ([ParentResource_DocumentId], [ParentCollectionItemId]);
 
 GO
 CREATE OR ALTER TRIGGER [edfi].[TR_ParentResource_Stamp]

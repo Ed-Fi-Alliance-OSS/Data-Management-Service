@@ -144,7 +144,9 @@ public sealed class DeriveIndexInventoryPass : IRelationalModelSetPass
 
         foreach (var foreignKey in orderedFks)
         {
-            var columns = foreignKey.Columns;
+            // Lead with the root-scope locator so single-document (root-bound) reads can seek the helper.
+            // The FK constraint itself keeps its original column order; only the support key changes.
+            var columns = GetForeignKeySupportIndexColumns(table, foreignKey.Columns);
 
             if (
                 IsLeftmostPrefixCovered(columns, tableIndexes)
@@ -189,6 +191,30 @@ public sealed class DeriveIndexInventoryPass : IRelationalModelSetPass
         }
 
         inventory.AddRange(tableIndexes);
+    }
+
+    /// <summary>
+    /// Returns the support-index key for a foreign key: the table's root-scope locator columns in metadata order
+    /// followed by the remaining FK columns in their original relative order. The original order is retained when
+    /// the locator is empty, is not fully contained in the FK, or already leads the FK.
+    /// </summary>
+    private static IReadOnlyList<DbColumnName> GetForeignKeySupportIndexColumns(
+        DbTableModel table,
+        IReadOnlyList<DbColumnName> foreignKeyColumns
+    )
+    {
+        var locator = table.IdentityMetadata.RootScopeLocatorColumns;
+
+        if (
+            locator.Count == 0
+            || locator.Any(column => !foreignKeyColumns.Contains(column))
+            || foreignKeyColumns.Take(locator.Count).SequenceEqual(locator)
+        )
+        {
+            return foreignKeyColumns;
+        }
+
+        return [.. locator, .. foreignKeyColumns.Where(column => !locator.Contains(column))];
     }
 
     /// <summary>
