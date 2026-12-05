@@ -433,6 +433,45 @@ internal static class AdapterFactoryTestFixtures
         return new ResourceWritePlan(model, [rootPlan]);
     }
 
+    /// <summary>
+    /// Builds a ResourceWritePlan whose root table also has a column for each source path in
+    /// <paramref name="sourceJsonPaths"/>. The factory reads only the table model, so the added
+    /// columns have no bindings.
+    /// </summary>
+    public static ResourceWritePlan BuildRootPlanWithColumnsAt(params string[] sourceJsonPaths)
+    {
+        var baseTableModel = BuildRootTableModel();
+        var rootTableModel = baseTableModel with
+        {
+            Columns =
+            [
+                .. baseTableModel.Columns,
+                .. sourceJsonPaths.Select(
+                    (path, index) =>
+                        Column(
+                            $"Column{index}",
+                            ColumnKind.Scalar,
+                            new RelationalScalarType(ScalarKind.String, MaxLength: 30),
+                            isNullable: true,
+                            sourceJsonPath: Path(path)
+                        )
+                ),
+            ],
+        };
+
+        var model = new RelationalResourceModel(
+            Resource: _resource,
+            PhysicalSchema: _schema,
+            StorageKind: ResourceStorageKind.RelationalTables,
+            Root: rootTableModel,
+            TablesInDependencyOrder: [rootTableModel],
+            DocumentReferenceBindings: [],
+            DescriptorEdgeSources: []
+        );
+
+        return new ResourceWritePlan(model, [BuildRootTableWritePlan(rootTableModel)]);
+    }
+
     // ── Helpers ───────────────────────────────────────────────────────────
 
     private static JsonPathExpression Path(string canonical, params JsonPathSegment[] segments) =>

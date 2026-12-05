@@ -588,6 +588,16 @@ public static partial class ParityScenarioCatalog
             "It_keeps_on_post_a_collection_inside_an_object_an_IncludeOnly_rule_does_not_name"
         ),
         ListedMembers(
+            "IncludeOnlyObjectRuleInlinedObjectUpdateByPut",
+            "A PUT through an IncludeOnly rule that names an object stored in its parent's table with an Object rule updates the object and keeps the members the rule leaves out as stored.",
+            "It_updates_by_put_through_an_IncludeOnly_rule_that_names_an_inlined_object"
+        ),
+        ListedMembers(
+            "IncludeOnlyObjectRuleInlinedObjectUpdateByPost",
+            "A POST that updates through an IncludeOnly rule that names an object stored in its parent's table with an Object rule updates the object and keeps the members the rule leaves out as stored.",
+            "It_updates_by_post_through_an_IncludeOnly_rule_that_names_an_inlined_object"
+        ),
+        ListedMembers(
             "ListedExtensionCreate",
             "A create through the profile does not write the listed extension.",
             "It_creates_a_school_without_the_listed_extension"

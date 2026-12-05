@@ -137,6 +137,8 @@ public class Given_The_Parity_Scenario_Catalog
         "Api/ExcludeOnlyListedMembersProfile/UnnamedObjectCollectionUpdateByPost",
         "Api/ExcludeOnlyListedMembersProfile/IncludeOnlyHiddenObjectCollectionKeptOnPut",
         "Api/ExcludeOnlyListedMembersProfile/IncludeOnlyHiddenObjectCollectionKeptOnPost",
+        "Api/ExcludeOnlyListedMembersProfile/IncludeOnlyObjectRuleInlinedObjectUpdateByPut",
+        "Api/ExcludeOnlyListedMembersProfile/IncludeOnlyObjectRuleInlinedObjectUpdateByPost",
         "Api/ExcludeOnlyListedMembersProfile/ListedExtensionCreate",
         "Api/ExcludeOnlyListedMembersProfile/ListedObjectInCollectionItem",
         "Api/ExcludeOnlyListedMembersProfile/AnotherKindKeptAsStored",

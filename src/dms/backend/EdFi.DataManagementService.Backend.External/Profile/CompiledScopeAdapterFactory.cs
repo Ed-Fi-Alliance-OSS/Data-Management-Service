@@ -15,6 +15,12 @@ namespace EdFi.DataManagementService.Backend.External.Profile;
 /// When additional scopes are provided (e.g. inlined scopes discovered from a profile's content
 /// type tree), synthesizes descriptors for them as well.
 /// </summary>
+/// <remarks>
+/// Each column's source path is a member path of exactly one scope: the longest scope that
+/// contains it at a segment boundary, the scope the backend assigns the column's binding to.
+/// So when a profile rule names <c>$.contentStandard</c>, an object stored in the root table,
+/// <c>contentStandard.title</c> is a member path of that scope, not of <c>$</c>.
+/// </remarks>
 public static class CompiledScopeAdapterFactory
 {
     /// <summary>
@@ -48,22 +54,23 @@ public static class CompiledScopeAdapterFactory
             }
         }
 
+        var memberPathsByScope = PartitionMemberPaths(plan, scopeKindByCanonical);
+
         // Build descriptors for table-backed scopes (existing behavior)
         var descriptors = new List<CompiledScopeDescriptor>(
-            plan.TablePlansInDependencyOrder.Select(tp => BuildDescriptor(tp, scopeKindByCanonical))
+            plan.TablePlansInDependencyOrder.Select(tp =>
+                BuildDescriptor(tp, scopeKindByCanonical, memberPathsByScope)
+            )
         );
 
         // Build descriptors for additional (inlined) scopes
         if (additionalScopes is { Count: > 0 })
         {
-            var tableByScope = plan.TablePlansInDependencyOrder.ToDictionary(
-                tp => tp.TableModel.JsonScope.Canonical,
-                tp => tp.TableModel
-            );
-
             foreach (var (jsonScope, kind) in additionalScopes)
             {
-                descriptors.Add(BuildInlinedDescriptor(jsonScope, kind, scopeKindByCanonical, tableByScope));
+                descriptors.Add(
+                    BuildInlinedDescriptor(jsonScope, kind, scopeKindByCanonical, memberPathsByScope)
+                );
             }
         }
 
@@ -71,12 +78,80 @@ public static class CompiledScopeAdapterFactory
     }
 
     // ───────────────────────────────────────────────────────────────────────
+    //  Member path partitioning
+    // ───────────────────────────────────────────────────────────────────────
+
+    /// <summary>
+    /// Assigns the source path of every column with one to the scope that owns it, the longest
+    /// scope that equals the path or contains it at a segment boundary, as a path relative to that
+    /// scope. A path equal to its scope, such as a reference FK column's when a rule names the
+    /// reference, is owned by that scope but is not a member path of it.
+    /// </summary>
+    private static Dictionary<string, List<string>> PartitionMemberPaths(
+        ResourceWritePlan plan,
+        IReadOnlyDictionary<string, ScopeKind> scopeKindByCanonical
+    )
+    {
+        var memberPathsByScope = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach (var tableModel in plan.TablePlansInDependencyOrder.Select(tp => tp.TableModel))
+        {
+            var tableScope = tableModel.JsonScope.Canonical;
+            foreach (var column in tableModel.Columns.Where(c => c.SourceJsonPath.HasValue))
+            {
+                var path =
+                    $"{tableScope}.{ToScopeRelativePath(column.SourceJsonPath!.Value.Canonical, tableScope)}";
+                var owner = OwningScope(path, tableScope, scopeKindByCanonical);
+                if (path.Length == owner.Length)
+                {
+                    continue;
+                }
+
+                if (!memberPathsByScope.TryGetValue(owner, out var memberPaths))
+                {
+                    memberPaths = [];
+                    memberPathsByScope[owner] = memberPaths;
+                }
+                memberPaths.Add(path[(owner.Length + 1)..]);
+            }
+        }
+
+        return memberPathsByScope;
+    }
+
+    /// <summary>
+    /// Returns the longest scope below or at <paramref name="tableScope"/> that equals
+    /// <paramref name="path"/> or contains it at a segment boundary.
+    /// </summary>
+    private static string OwningScope(
+        string path,
+        string tableScope,
+        IReadOnlyDictionary<string, ScopeKind> scopeKindByCanonical
+    )
+    {
+        for (var end = path.Length; end > tableScope.Length; end = path.LastIndexOf('.', end - 1))
+        {
+            if (scopeKindByCanonical.ContainsKey(path[..end]))
+            {
+                return path[..end];
+            }
+        }
+
+        return tableScope;
+    }
+
+    private static ImmutableArray<string> MemberPathsOf(
+        string jsonScope,
+        IReadOnlyDictionary<string, List<string>> memberPathsByScope
+    ) => memberPathsByScope.TryGetValue(jsonScope, out var memberPaths) ? [.. memberPaths.Distinct()] : [];
+
+    // ───────────────────────────────────────────────────────────────────────
     //  Table-backed descriptor building
     // ───────────────────────────────────────────────────────────────────────
 
     private static CompiledScopeDescriptor BuildDescriptor(
         TableWritePlan tablePlan,
-        IReadOnlyDictionary<string, ScopeKind> scopeKindByCanonical
+        IReadOnlyDictionary<string, ScopeKind> scopeKindByCanonical,
+        IReadOnlyDictionary<string, List<string>> memberPathsByScope
     )
     {
         var tableModel = tablePlan.TableModel;
@@ -98,7 +173,7 @@ public static class CompiledScopeAdapterFactory
             jsonScopeCanonical
         );
 
-        var canonicalMemberPaths = BuildCanonicalMemberPaths(tableModel);
+        var canonicalMemberPaths = MemberPathsOf(jsonScopeCanonical, memberPathsByScope);
 
         return new CompiledScopeDescriptor(
             JsonScope: jsonScopeCanonical,
@@ -116,14 +191,15 @@ public static class CompiledScopeAdapterFactory
 
     /// <summary>
     /// Builds a <see cref="CompiledScopeDescriptor"/> for an inlined scope that has
-    /// no backing table. Member paths are derived from the closest ancestor table's
-    /// columns whose <c>SourceJsonPath</c> falls under this scope.
+    /// no backing table. Its member paths are those of the closest ancestor table's
+    /// columns that it owns (see <see cref="PartitionMemberPaths"/>), including the members of
+    /// a reference or of an object nested in it that has no scope of its own.
     /// </summary>
     private static CompiledScopeDescriptor BuildInlinedDescriptor(
         string jsonScope,
         ScopeKind scopeKind,
         IReadOnlyDictionary<string, ScopeKind> scopeKindByCanonical,
-        Dictionary<string, DbTableModel> tableByScope
+        IReadOnlyDictionary<string, List<string>> memberPathsByScope
     )
     {
         var immediateParentJsonScope = ResolveImmediateParentJsonScope(jsonScope, scopeKindByCanonical);
@@ -133,7 +209,7 @@ public static class CompiledScopeAdapterFactory
             scopeKindByCanonical
         );
 
-        var canonicalMemberPaths = BuildInlinedMemberPaths(jsonScope, tableByScope);
+        var canonicalMemberPaths = MemberPathsOf(jsonScope, memberPathsByScope);
 
         return new CompiledScopeDescriptor(
             JsonScope: jsonScope,
@@ -143,60 +219,6 @@ public static class CompiledScopeAdapterFactory
             SemanticIdentityRelativePathsInOrder: [],
             CanonicalScopeRelativeMemberPaths: canonicalMemberPaths
         );
-    }
-
-    /// <summary>
-    /// Derives canonical member paths for an inlined scope by scanning the closest
-    /// ancestor table's columns for <c>SourceJsonPath</c> values under this scope.
-    /// Only direct child members are included — deeper nested paths belong to their
-    /// own scope entries and are excluded by the <c>!Contains('.')</c> filter.
-    /// </summary>
-    private static ImmutableArray<string> BuildInlinedMemberPaths(
-        string jsonScope,
-        Dictionary<string, DbTableModel> tableByScope
-    )
-    {
-        var parentTableScope = FindClosestTableAncestor(jsonScope, tableByScope);
-        if (parentTableScope is null)
-        {
-            return [];
-        }
-
-        var parentTable = tableByScope[parentTableScope];
-        var scopePrefix = jsonScope + ".";
-
-        return
-        [
-            .. parentTable
-                .Columns.Where(c =>
-                    c.SourceJsonPath.HasValue
-                    && c.SourceJsonPath.Value.Canonical.StartsWith(scopePrefix, StringComparison.Ordinal)
-                )
-                .Select(c => ToScopeRelativePath(c.SourceJsonPath!.Value.Canonical, jsonScope))
-                .Where(p => !p.Contains('.'))
-                .Distinct(),
-        ];
-    }
-
-    /// <summary>
-    /// Walks up the scope path to find the closest ancestor that has a backing table.
-    /// </summary>
-    private static string? FindClosestTableAncestor(
-        string jsonScope,
-        Dictionary<string, DbTableModel> tableByScope
-    )
-    {
-        var segments = jsonScope.Split('.');
-        for (var len = segments.Length - 1; len >= 1; len--)
-        {
-            var candidate = string.Join(".", segments[..len]);
-            if (tableByScope.ContainsKey(candidate))
-            {
-                return candidate;
-            }
-        }
-
-        return tableByScope.ContainsKey("$") ? "$" : null;
     }
 
     // ───────────────────────────────────────────────────────────────────────
@@ -299,21 +321,6 @@ public static class CompiledScopeAdapterFactory
             .. collectionMergePlan.SemanticIdentityBindings.Select(b =>
                 ToScopeRelativePath(b.RelativePath.Canonical, scopeCanonical)
             ),
-        ];
-    }
-
-    /// <summary>
-    /// Extracts canonical scope-relative member paths from the table's columns
-    /// where <see cref="DbColumnModel.SourceJsonPath"/> is non-null.
-    /// </summary>
-    private static ImmutableArray<string> BuildCanonicalMemberPaths(DbTableModel tableModel)
-    {
-        var scopeCanonical = tableModel.JsonScope.Canonical;
-        return
-        [
-            .. tableModel
-                .Columns.Where(c => c.SourceJsonPath.HasValue)
-                .Select(c => ToScopeRelativePath(c.SourceJsonPath!.Value.Canonical, scopeCanonical)),
         ];
     }
 

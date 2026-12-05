@@ -268,6 +268,56 @@ public class Given_a_root_plan_with_an_inlined_object_scope_via_additionalScopes
     }
 }
 
+/// <summary>
+/// The root table stores period, which a rule names, and the members of an object nested in
+/// period that no rule names. A rule also names period.sessionReference, whose FK column's path
+/// is the scope's own. periodName shares period's name as a prefix, and contact has no scope.
+/// </summary>
+[TestFixture]
+public class Given_a_root_plan_whose_columns_fall_under_nested_inlined_scopes
+{
+    private CompiledScopeDescriptor[] _result = null!;
+
+    [SetUp]
+    public void Setup()
+    {
+        var plan = AdapterFactoryTestFixtures.BuildRootPlanWithColumnsAt(
+            "$.periodName",
+            "$.contact.email",
+            "$.period.note",
+            "$.period.detail.beginDate",
+            "$.period.sessionReference",
+            "$.period.sessionReference.sessionName"
+        );
+
+        _result = CompiledScopeAdapterFactory.BuildFromWritePlan(
+            plan,
+            [("$.period", ScopeKind.NonCollection), ("$.period.sessionReference", ScopeKind.NonCollection)]
+        );
+    }
+
+    private string[] MemberPathsOf(string jsonScope) =>
+        [.. _result.Single(scope => scope.JsonScope == jsonScope).CanonicalScopeRelativeMemberPaths];
+
+    [Test]
+    public void It_gives_the_root_only_the_paths_no_inlined_scope_contains()
+    {
+        MemberPathsOf("$").Should().Equal("schoolId", "periodName", "contact.email");
+    }
+
+    [Test]
+    public void It_gives_the_inlined_object_its_members_and_those_of_its_unnamed_object()
+    {
+        MemberPathsOf("$.period").Should().Equal("note", "detail.beginDate");
+    }
+
+    [Test]
+    public void It_gives_the_named_reference_its_members_but_not_its_own_path()
+    {
+        MemberPathsOf("$.period.sessionReference").Should().Equal("sessionName");
+    }
+}
+
 [TestFixture]
 public class Given_no_additionalScopes_the_factory_behaves_as_before
 {

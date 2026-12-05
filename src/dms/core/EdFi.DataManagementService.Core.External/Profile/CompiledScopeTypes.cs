@@ -59,11 +59,14 @@ public enum ScopeKind
 /// Collection scopes from root-most to immediate parent collection ancestor.
 /// </param>
 /// <param name="SemanticIdentityRelativePathsInOrder">
-/// Non-empty compiled semantic identity member paths for persisted multi-item
-/// collection scopes. Empty for non-collection scopes.
+/// Ordered row key for persisted multi-item collection scopes: the non-empty compiled
+/// semantic identity member paths, used for SemanticIdentityPart.RelativePath. A path can
+/// name a member that a child scope owns, such as assessmentReference.assessmentIdentifier
+/// when a rule names assessmentReference. Empty for non-collection scopes.
 /// </param>
 /// <param name="CanonicalScopeRelativeMemberPaths">
-/// Canonical vocabulary for SemanticIdentityPart.RelativePath and HiddenMemberPaths.
+/// Paths of the members this scope owns: the canonical vocabulary for the scope's
+/// HiddenMemberPaths. A member that a child scope owns is listed by that scope instead.
 /// </param>
 public sealed record CompiledScopeDescriptor(
     string JsonScope,
