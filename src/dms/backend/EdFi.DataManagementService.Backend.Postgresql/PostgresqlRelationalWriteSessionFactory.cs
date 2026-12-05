@@ -7,6 +7,7 @@ using System.Data;
 using System.Data.Common;
 using EdFi.DataManagementService.Backend;
 using EdFi.DataManagementService.Backend.Postgresql;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
 namespace EdFi.DataManagementService.Backend.Postgresql;
@@ -15,44 +16,104 @@ internal sealed class PostgresqlRelationalWriteSessionFactory : IRelationalWrite
 {
     private readonly Func<CancellationToken, Task<DbConnection>> _openConnectionAsync;
     private readonly IsolationLevel _isolationLevel;
+    private readonly ICanonicalWriteTelemetry _telemetry;
+    private readonly TimeProvider _timeProvider;
 
     public PostgresqlRelationalWriteSessionFactory(
         NpgsqlDataSourceProvider dataSourceProvider,
-        IOptions<DatabaseOptions> databaseOptions
+        IOptions<DatabaseOptions> databaseOptions,
+        ICanonicalWriteTelemetry telemetry,
+        TimeProvider timeProvider
     )
     {
         ArgumentNullException.ThrowIfNull(dataSourceProvider);
         ArgumentNullException.ThrowIfNull(databaseOptions);
 
         _isolationLevel = databaseOptions.Value.IsolationLevel;
+        _telemetry = telemetry;
+        _timeProvider = timeProvider;
         _openConnectionAsync = async cancellationToken =>
             await dataSourceProvider.DataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
     }
 
     internal PostgresqlRelationalWriteSessionFactory(
         Func<CancellationToken, Task<DbConnection>> openConnectionAsync,
-        IsolationLevel isolationLevel
+        IsolationLevel isolationLevel,
+        ICanonicalWriteTelemetry? telemetry = null,
+        TimeProvider? timeProvider = null
     )
     {
         _openConnectionAsync =
             openConnectionAsync ?? throw new ArgumentNullException(nameof(openConnectionAsync));
         _isolationLevel = isolationLevel;
+        _telemetry = telemetry ?? new CanonicalWriteTelemetry(NullLogger<CanonicalWriteTelemetry>.Instance);
+        _timeProvider = timeProvider ?? TimeProvider.System;
     }
 
-    public async Task<IRelationalWriteSession> CreateAsync(CancellationToken cancellationToken = default)
+    public Task<IRelationalWriteSession> CreateAsync(CancellationToken cancellationToken = default) =>
+        CreateSessionAsync(null, cancellationToken);
+
+    public Task<IRelationalWriteSession> CreateAsync(
+        CanonicalWriteContext context,
+        CancellationToken cancellationToken = default
+    )
     {
-        var connection = await _openConnectionAsync(cancellationToken).ConfigureAwait(false);
+        ArgumentNullException.ThrowIfNull(context);
+        return CreateSessionAsync(context, cancellationToken);
+    }
+
+    private async Task<IRelationalWriteSession> CreateSessionAsync(
+        CanonicalWriteContext? context,
+        CancellationToken cancellationToken
+    )
+    {
+        DbConnection connection = await _openConnectionAsync(cancellationToken).ConfigureAwait(false);
+        var observer =
+            context is not null && _telemetry.IsCountCollectionEnabled
+                ? new PostgresqlCanonicalWriteCountObserver(context.MappingSet.Model)
+                : null;
+        var attempt = context is null ? null : new CanonicalWriteAttempt(context, _telemetry, _timeProvider);
+        RelationalWriteSession? session = null;
 
         try
         {
-            var transaction = await connection
+            attempt?.BeginStarting();
+            DbTransaction transaction = await connection
                 .BeginTransactionAsync(_isolationLevel, cancellationToken)
                 .ConfigureAwait(false);
-            return new RelationalWriteSession(connection, transaction);
+            session = new RelationalWriteSession(
+                connection,
+                transaction,
+                canonicalWriteAttempt: attempt,
+                canonicalWriteCountObserver: observer
+            );
+            if (observer is not null)
+            {
+                await observer.PrepareAsync(session, cancellationToken).ConfigureAwait(false);
+            }
+            return session;
         }
         catch
         {
-            await connection.DisposeAsync().ConfigureAwait(false);
+            attempt?.Complete(
+                session is null ? CanonicalWriteOutcome.BeginFailed : CanonicalWriteOutcome.CompletionFailed,
+                null
+            );
+            try
+            {
+                if (session is not null)
+                {
+                    await session.DisposeAsync().ConfigureAwait(false);
+                }
+                else
+                {
+                    await connection.DisposeAsync().ConfigureAwait(false);
+                }
+            }
+            catch
+            {
+                // Preserve the begin or observation setup error.
+            }
             throw;
         }
     }

@@ -3017,6 +3017,15 @@ public class Given_CoreDdlEmitter_With_SharedDescriptor_TrackedChange_Mssql
     }
 
     [Test]
+    public void It_should_capture_descriptor_stamp_and_history_rows_and_emit_initialization_observations()
+    {
+        _ddl.Should().Contain("SET @dmsCanonicalStampRows += ROWCOUNT_BIG();");
+        _ddl.Should().Contain("SET @dmsCanonicalHistoryRows += ROWCOUNT_BIG();");
+        _ddl.Should().Contain("RAISERROR(N'DMS1017|1|%s|%I64d|%I64d', 10, 1,");
+        _ddl.Should().Contain("OR (EXISTS (SELECT 1 FROM inserted) AND NOT EXISTS (SELECT 1 FROM deleted))");
+    }
+
+    [Test]
     public void It_should_contain_insert_into_tracked_changes_descriptor()
     {
         _ddl.Should().Contain("INSERT INTO [tracked_changes_edfi].[Descriptor]");

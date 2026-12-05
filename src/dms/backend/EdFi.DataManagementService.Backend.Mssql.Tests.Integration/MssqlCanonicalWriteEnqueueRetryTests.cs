@@ -303,12 +303,30 @@ public class Given_Mssql_Canonical_Write_Enqueue_Retry
         private readonly string _setLockTimeoutCommandText =
             setLockTimeoutCommandText ?? throw new ArgumentNullException(nameof(setLockTimeoutCommandText));
 
-        public async Task<IRelationalWriteSession> CreateAsync(CancellationToken cancellationToken = default)
-        {
-            IRelationalWriteSession session = await _inner
-                .CreateAsync(cancellationToken)
+        public async Task<IRelationalWriteSession> CreateAsync(
+            CancellationToken cancellationToken = default
+        ) =>
+            await ConfigureSessionAsync(
+                    await _inner.CreateAsync(cancellationToken).ConfigureAwait(false),
+                    cancellationToken
+                )
                 .ConfigureAwait(false);
 
+        public async Task<IRelationalWriteSession> CreateAsync(
+            CanonicalWriteContext context,
+            CancellationToken cancellationToken = default
+        ) =>
+            await ConfigureSessionAsync(
+                    await _inner.CreateAsync(context, cancellationToken).ConfigureAwait(false),
+                    cancellationToken
+                )
+                .ConfigureAwait(false);
+
+        private async Task<IRelationalWriteSession> ConfigureSessionAsync(
+            IRelationalWriteSession session,
+            CancellationToken cancellationToken
+        )
+        {
             try
             {
                 await using DbCommand command = session.Connection.CreateCommand();

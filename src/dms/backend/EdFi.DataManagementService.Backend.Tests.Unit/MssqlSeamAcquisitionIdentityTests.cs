@@ -136,7 +136,11 @@ public class MssqlSeamAcquisitionIdentityTests
             selection,
             acquisition,
             Options.Create(new DatabaseOptions { IsolationLevel = IsolationLevel.ReadCommitted }),
-            NullLogger<MssqlRelationalWriteSessionFactory>.Instance
+            NullLogger<MssqlRelationalWriteSessionFactory>.Instance,
+            new MssqlCanonicalWriteCapabilityCache(),
+            new SqlClientPoolClearing(),
+            new CanonicalWriteTelemetry(NullLogger<CanonicalWriteTelemetry>.Instance),
+            TimeProvider.System
         ).CreateAsync();
 
     private static Task ExerciseDocumentHydrator(
@@ -252,7 +256,11 @@ public class MssqlSeamAcquisitionIdentityTests
                     _ => connection
                 ),
                 Options.Create(new DatabaseOptions { IsolationLevel = IsolationLevel.ReadCommitted }),
-                NullLogger<MssqlRelationalWriteSessionFactory>.Instance
+                NullLogger<MssqlRelationalWriteSessionFactory>.Instance,
+                new MssqlCanonicalWriteCapabilityCache(),
+                new SqlClientPoolClearing(),
+                new CanonicalWriteTelemetry(NullLogger<CanonicalWriteTelemetry>.Instance),
+                TimeProvider.System
             );
 
         [Test]

@@ -58,6 +58,15 @@ public class Given_DescriptorWriteHandler_DocumentCacheEnqueueTelemetry
 
         result.Should().BeOfType<UpsertResult.InsertSuccess>();
         sessionFactory.Session.CommitCallCount.Should().Be(1);
+        CanonicalWriteContext canonicalWriteContext = sessionFactory
+            .ObservedContexts.Should()
+            .ContainSingle()
+            .Which;
+        canonicalWriteContext.Resource.Should().Be(DescriptorResource);
+        canonicalWriteContext.Operation.Should().Be(CanonicalWriteOperation.Post);
+        canonicalWriteContext.MappingSet.Key.Dialect.Should().Be(SqlDialect.Pgsql);
+        canonicalWriteContext.TargetKey.Should().Be(TargetKey);
+        sessionFactory.Session.CanonicalWriteKind.Should().Be(CanonicalWriteKind.Applied);
         telemetry.Successes.Should().ContainSingle();
         telemetry.Successes[0].CommitCallCountAtRecord.Should().Be(1);
         telemetry.Successes[0].Context.TargetKey.Should().Be(TargetKey);
@@ -280,6 +289,7 @@ public class Given_DescriptorWriteHandler_DocumentCacheEnqueueTelemetry
 
         sessionFactory.Session.CommitCallCount.Should().Be(0);
         sessionFactory.Session.RollbackCallCount.Should().Be(1);
+        sessionFactory.Session.CanonicalWriteKind.Should().Be(CanonicalWriteKind.NoOp);
         telemetry.Successes.Should().BeEmpty();
         telemetry.Failures.Should().BeEmpty();
     }
@@ -1251,10 +1261,21 @@ public class Given_DescriptorWriteHandler_DocumentCacheEnqueueTelemetry
     {
         public RecordingRelationalWriteSession Session { get; } = new(dialect);
 
+        public List<CanonicalWriteContext> ObservedContexts { get; } = [];
+
         public Task<IRelationalWriteSession> CreateAsync(CancellationToken cancellationToken = default)
         {
             cancellationToken.ThrowIfCancellationRequested();
             return Task.FromResult<IRelationalWriteSession>(Session);
+        }
+
+        public Task<IRelationalWriteSession> CreateAsync(
+            CanonicalWriteContext context,
+            CancellationToken cancellationToken = default
+        )
+        {
+            ObservedContexts.Add(context);
+            return CreateAsync(cancellationToken);
         }
     }
 
@@ -1282,6 +1303,8 @@ public class Given_DescriptorWriteHandler_DocumentCacheEnqueueTelemetry
         public int CommitCallCount { get; private set; }
 
         public int RollbackCallCount { get; private set; }
+
+        public CanonicalWriteKind CanonicalWriteKind { get; private set; }
 
         public DbException? CommitExceptionToThrow { get; set; }
 
@@ -1327,6 +1350,8 @@ public class Given_DescriptorWriteHandler_DocumentCacheEnqueueTelemetry
         }
 
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+
+        public void SetCanonicalWriteKind(CanonicalWriteKind kind) => CanonicalWriteKind = kind;
     }
 
     private sealed class StubRelationalWriteTargetLookupService : IRelationalWriteTargetLookupService

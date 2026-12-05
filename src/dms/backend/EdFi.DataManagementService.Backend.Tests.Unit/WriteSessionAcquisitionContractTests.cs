@@ -109,7 +109,11 @@ public class WriteSessionAcquisitionContractTests
             SelectionOf(EffectiveTargetKind.Primary),
             AcquisitionOpening(connection),
             Options.Create(new DatabaseOptions { IsolationLevel = IsolationLevel.ReadCommitted }),
-            NullLogger<MssqlRelationalWriteSessionFactory>.Instance
+            NullLogger<MssqlRelationalWriteSessionFactory>.Instance,
+            new MssqlCanonicalWriteCapabilityCache(),
+            new SqlClientPoolClearing(),
+            new CanonicalWriteTelemetry(NullLogger<CanonicalWriteTelemetry>.Instance),
+            TimeProvider.System
         );
 
         Func<Task> create = () => factory.CreateAsync();

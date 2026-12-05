@@ -185,6 +185,16 @@ public sealed class RecordingRelationalWriteSessionFactory(
 
         return new RecordingRelationalWriteSession(innerSession, _recorder);
     }
+
+    public async Task<IRelationalWriteSession> CreateAsync(
+        CanonicalWriteContext context,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var innerSession = await _innerFactory.CreateAsync(context, cancellationToken).ConfigureAwait(false);
+        _recorder.RecordBegin();
+        return new RecordingRelationalWriteSession(innerSession, _recorder);
+    }
 }
 
 /// <summary>
@@ -231,6 +241,8 @@ public sealed class RecordingRelationalWriteSession(
     /// </summary>
     public void ReportDatabaseFailure(DbException exception) =>
         _innerSession.ReportDatabaseFailure(exception);
+
+    public void SetCanonicalWriteKind(CanonicalWriteKind kind) => _innerSession.SetCanonicalWriteKind(kind);
 
     public ValueTask DisposeAsync() => _innerSession.DisposeAsync();
 }

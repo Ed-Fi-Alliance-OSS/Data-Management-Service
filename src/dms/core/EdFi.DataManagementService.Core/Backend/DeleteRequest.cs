@@ -27,6 +27,8 @@ internal record DeleteRequest(
     MappingSet MappingSet
 ) : IDeleteRequest
 {
+    public string TenantKey { get; init; } = string.Empty;
+
     public WritePrecondition WritePrecondition { get; init; } = WritePreconditionFactory.Create(Headers);
 
     public RelationalAuthorizationContext AuthorizationContext { get; init; } =
