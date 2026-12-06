@@ -21,22 +21,20 @@ namespace EdFi.DataManagementService.Frontend.AspNetCore.Tests.Unit;
 /// bytes nobody is looking at. So the rules are run rather than read.
 /// </para>
 /// <para>
-/// Only the prune target is run, never the publish, so these cases cost an MSBuild evaluation rather
-/// than a fixture publish. The output and intermediate directories are pointed at a temporary tree, so
-/// nothing here touches the real staged fixture or the real freshness record.
+/// The freshness tests run only the prune target. The publish test stages a temporary fixture.
+/// Both the output and intermediate directories belong to the probe.
 /// </para>
 /// </remarks>
 internal sealed class FrontendStagingProbe : IDisposable
 {
     private static readonly TimeSpan _deadline = TimeSpan.FromMinutes(3);
 
-    private readonly string _base;
     private readonly string _projectFile;
     private readonly string _reportFile;
 
     private FrontendStagingProbe(string basePath)
     {
-        _base = basePath;
+        RootDirectory = basePath;
         _projectFile = Path.Combine(basePath, "FrontendStagingProbe.proj");
         _reportFile = Path.Combine(basePath, "report.txt");
         OutputDirectory = Path.Combine(basePath, "out");
@@ -48,6 +46,8 @@ internal sealed class FrontendStagingProbe : IDisposable
     internal sealed record Report(bool Stale, string Fingerprint, IReadOnlyList<string> Inputs);
 
     private string OutputDirectory { get; }
+
+    internal string RootDirectory { get; }
 
     /// <summary>Where the rules stage the fixture plugin.</summary>
     internal string StageRoot { get; }
@@ -66,7 +66,7 @@ internal sealed class FrontendStagingProbe : IDisposable
     internal static string RepositoryRoot { get; } =
         Path.GetFullPath(Path.Combine(Path.GetDirectoryName(TargetsFile)!, "..", "..", ".."));
 
-    internal static FrontendStagingProbe Create()
+    internal static FrontendStagingProbe Create(string additionalTargets = "")
     {
         string basePath = Path.Combine(
             Path.GetTempPath(),
@@ -79,9 +79,10 @@ internal sealed class FrontendStagingProbe : IDisposable
 
         File.WriteAllText(
             probe._projectFile,
-            """
+            $$"""
             <Project>
                 <Import Project="$(PluginFrontendFixtureTargetsFile)" />
+                {{additionalTargets}}
                 <Target Name="ReportStaging" DependsOnTargets="PrunePluginFixtureStaging">
                     <WriteLinesToFile
                         File="$(PluginFrontendFixtureStagingReportFile)"
@@ -118,7 +119,7 @@ internal sealed class FrontendStagingProbe : IDisposable
         start.ArgumentList.Add("-property:Configuration=Debug");
         start.ArgumentList.Add($"-property:OutDir={OutputDirectory}{Path.DirectorySeparatorChar}");
         start.ArgumentList.Add(
-            $"-property:IntermediateOutputPath={Path.Combine(_base, "obj")}{Path.DirectorySeparatorChar}"
+            $"-property:IntermediateOutputPath={Path.Combine(RootDirectory, "obj")}{Path.DirectorySeparatorChar}"
         );
 
         using Process process = Process.Start(start)
@@ -195,7 +196,7 @@ internal sealed class FrontendStagingProbe : IDisposable
     {
         try
         {
-            Directory.Delete(_base, recursive: true);
+            Directory.Delete(RootDirectory, recursive: true);
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -386,6 +387,43 @@ public class Given_the_frontend_fixture_staging_rules
         report.Fingerprint.Should().Contain("Acme.DmsContributor");
         report.Fingerprint.Should().Contain("Acme.RealHelpers");
         report.Fingerprint.Should().Contain("Acme.ConfigContributor");
+    }
+
+    [Test]
+    public void It_builds_the_plugin_in_the_consumers_intermediate_directory()
+    {
+        using FrontendStagingProbe probe = FrontendStagingProbe.Create(
+            """
+            <ItemGroup>
+                <PluginStagedFixture Remove="@(PluginStagedFixture)" />
+                <PluginStagedFixture Include="Fixture/Fixture.csproj" StagedName="Fixture" />
+            </ItemGroup>
+            <Target Name="StageFixture" BeforeTargets="ReportStaging" DependsOnTargets="PublishPluginFixtures" />
+            """
+        );
+        string consumerIntermediate = Path.GetDirectoryName(probe.FingerprintFile)!;
+        string fixtureDirectory = Path.Combine(probe.RootDirectory, "Fixture");
+        Directory.CreateDirectory(fixtureDirectory);
+        File.WriteAllText(
+            Path.Combine(fixtureDirectory, "Fixture.csproj"),
+            """
+            <Project Sdk="Microsoft.NET.Sdk">
+                <PropertyGroup>
+                    <TargetFramework>net10.0</TargetFramework>
+                    <RestoreSources>$(MSBuildProjectDirectory)</RestoreSources>
+                </PropertyGroup>
+            </Project>
+            """
+        );
+
+        probe.Run();
+
+        File.Exists(Path.Combine(probe.StageRoot, "Fixture", "Fixture.dll")).Should().BeTrue();
+        Directory
+            .GetFiles(consumerIntermediate, "Fixture.dll", SearchOption.AllDirectories)
+            .Should()
+            .NotBeEmpty();
+        Directory.Exists(Path.Combine(fixtureDirectory, "obj")).Should().BeFalse();
     }
 
     [Test]
