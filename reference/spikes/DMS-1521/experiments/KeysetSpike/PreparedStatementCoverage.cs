@@ -80,6 +80,9 @@ public sealed record PreparedCoverageVerdict(
 /// Expected and observed statements are matched on text, never on counts, so a substituted reader
 /// fails even when the counts agree. The converter mirrors Npgsql 8's named-parameter rewrite; if it
 /// diverged, the expected texts would match nothing and the window would fail, never pass.
+/// Each observed entry keeps its raw identity: an expected reader matches exactly one entry, and
+/// entries that differ only in text the normalization trims are a split, never one statement whose
+/// plan counts add up.
 /// </remarks>
 public static class PreparedStatementCoverage
 {
@@ -121,24 +124,18 @@ public static class PreparedStatementCoverage
             );
         }
 
-        List<ObservedGroup> groups =
+        List<(PreparedEntry Entry, string Text)> observed =
         [
-            .. entries
-                .GroupBy(entry =>
-                    (Text: Normalize(entry.Statement), Types: string.Join('\u001f', entry.ParameterTypes))
-                )
-                .Select(group => new ObservedGroup(
-                    group.Key.Text,
-                    group.First().ParameterTypes,
-                    group.Sum(entry => entry.GenericPlans)
-                )),
+            .. entries.Select(entry => (entry, Normalize(entry.Statement))),
         ];
 
         foreach (ExpectedReader reader in expected)
         {
-            List<ObservedGroup> matches =
+            List<PreparedEntry> matches =
             [
-                .. groups.Where(group => string.Equals(group.Text, reader.Text, StringComparison.Ordinal)),
+                .. observed
+                    .Where(item => string.Equals(item.Text, reader.Text, StringComparison.Ordinal))
+                    .Select(item => item.Entry),
             ];
             string name = $"reader (statement {reader.Statement}, {Preview(reader.Text)})";
             if (matches.Count == 0)
@@ -149,15 +146,11 @@ public static class PreparedStatementCoverage
 
             if (matches.Count > 1)
             {
-                reasons.Add(
-                    $"Prepared-statement split for {name}: prepared under {matches.Count} parameter-type lists "
-                        + string.Join(" and ", matches.Select(match => Types(match.ParameterTypes)))
-                        + "."
-                );
+                reasons.Add(SplitReason(name, matches));
                 continue;
             }
 
-            ObservedGroup found = matches[0];
+            PreparedEntry found = matches[0];
             if (!TypesMatch(reader.ParameterTypes, found.ParameterTypes))
             {
                 reasons.Add(
@@ -174,14 +167,14 @@ public static class PreparedStatementCoverage
 
         HashSet<string> expectedTexts = [.. expected.Select(reader => reader.Text)];
         foreach (
-            ObservedGroup group in groups.Where(group =>
-                group.Text.Contains(CarrierMarker, StringComparison.Ordinal)
-                && !expectedTexts.Contains(group.Text)
+            (PreparedEntry entry, string text) in observed.Where(item =>
+                item.Text.Contains(CarrierMarker, StringComparison.Ordinal)
+                && !expectedTexts.Contains(item.Text)
             )
         )
         {
             reasons.Add(
-                $"Unexpected keyset reader prepared under {Types(group.ParameterTypes)}: {Preview(group.Text)}."
+                $"Unexpected keyset reader prepared under {Types(entry.ParameterTypes)}: {Preview(text)}."
             );
         }
 
@@ -319,6 +312,43 @@ public static class PreparedStatementCoverage
         return trimmed.EndsWith(';') ? trimmed[..^1].TrimEnd() : trimmed;
     }
 
+    /// <summary>
+    /// Why several prepared entries matching one reader reject it: distinct raw texts, distinct
+    /// parameter-type lists, or repeated identical entries. Each names every entry it rejects.
+    /// </summary>
+    private static string SplitReason(string name, IReadOnlyList<PreparedEntry> matches)
+    {
+        int rawTexts = matches.Select(match => match.Statement).Distinct(StringComparer.Ordinal).Count();
+        int typeLists = matches
+            .Select(match => string.Join('\u001f', match.ParameterTypes))
+            .Distinct(StringComparer.Ordinal)
+            .Count();
+
+        if (rawTexts > 1)
+        {
+            return $"Prepared-statement split for {name}: {matches.Count} prepared statements with "
+                + $"{rawTexts} distinct raw texts normalize to it: "
+                + string.Join(
+                    " and ",
+                    matches.Select(match =>
+                        $"{KeysetSpikeRunner.Sha256(match.Statement)[..12]} {Types(match.ParameterTypes)} "
+                        + $"generic {match.GenericPlans}"
+                    )
+                )
+                + "; their plan counts are not combined.";
+        }
+
+        if (typeLists > 1)
+        {
+            return $"Prepared-statement split for {name}: prepared under {matches.Count} parameter-type lists "
+                + string.Join(" and ", matches.Select(match => Types(match.ParameterTypes)))
+                + ".";
+        }
+
+        return $"Prepared-statement split for {name}: {matches.Count} entries share its raw text and "
+            + $"parameter types {Types(matches[0].ParameterTypes)}; their plan counts are not combined.";
+    }
+
     private static string ExpectedType(
         int statement,
         string parameterName,
@@ -393,6 +423,4 @@ public static class PreparedStatementCoverage
         new(
             $"The statement contains {construct}, which the prepared-text converter refuses rather than misconvert."
         );
-
-    private sealed record ObservedGroup(string Text, IReadOnlyList<string> ParameterTypes, long GenericPlans);
 }

@@ -28,6 +28,9 @@ namespace KeysetSpike;
 /// separately authorized campaign setup, before R1. It starts no container; the integration base
 /// leases a database on the server the environment already configures. Plan choice is not its
 /// subject: generic-plan counts are reported, not asserted.
+/// Before asserting anything it writes <see cref="PreparedProbeArtifact" /> for the case, to
+/// <c>DMS1694_PROBE_ARTIFACTS</c> when set and to the test work directory otherwise, attaches it to
+/// the test result, and first asserts that the file reproduces every observed text and hash.
 /// </remarks>
 [TestFixture]
 [Explicit("DMS-1694 converter-fidelity probe; run only during the authorized campaign setup, before R1")]
@@ -36,6 +39,8 @@ public class Given_Postgresql_Prepared_Statement_Converter_Fidelity : Postgresql
 {
     /// <summary>Enough executions for AutoPrepareMinUsages (3) to prepare every statement.</summary>
     private const int Executions = 5;
+
+    private const string ArtifactDirectoryVariable = "DMS1694_PROBE_ARTIFACTS";
 
     private string _leased = null!;
 
@@ -77,9 +82,46 @@ public class Given_Postgresql_Prepared_Statement_Converter_Fidelity : Postgresql
             );
         }
 
-        (System.Text.Json.Nodes.JsonArray recorded, IReadOnlyList<PreparedEntry> entries, int inspectingPid) =
+        (_, IReadOnlyList<PreparedEntry> entries, int inspectingPid) =
             await KeysetSpikeRunner.PreparedStatementsAsync(target);
-        await TestContext.Out.WriteLineAsync($"{kind} prepared statements: {recorded.ToJsonString()}");
+
+        PreparedCoverageVerdict? verdict = null;
+        InvalidOperationException? evaluationError = null;
+        try
+        {
+            verdict = PreparedStatementCoverage.Evaluate(batch, parameters, entries, inspectingPid);
+        }
+        catch (InvalidOperationException exception)
+        {
+            evaluationError = exception;
+        }
+
+        string artifactPath = Path.Combine(
+            Environment.GetEnvironmentVariable(ArtifactDirectoryVariable) is { Length: > 0 } directory
+                ? directory
+                : Path.Combine(TestContext.CurrentContext.WorkDirectory, "dms1694-probe"),
+            $"prepared-probe-{kind}.json"
+        );
+        PreparedProbeArtifact.Write(
+            artifactPath,
+            PreparedProbeArtifact.Create(
+                kind,
+                batch,
+                replayPids,
+                inspectingPid,
+                entries,
+                verdict,
+                evaluationError?.Message
+            )
+        );
+        TestContext.AddTestAttachment(artifactPath, $"{kind} prepared entries and coverage verdict");
+        await TestContext.Out.WriteLineAsync($"{kind} probe artifact: {artifactPath}");
+
+        PreparedProbeArtifact
+            .Verify(artifactPath, batch, entries)
+            .Should()
+            .BeEmpty("the artifact reproduces every observed statement text and hash");
+        evaluationError.Should().BeNull("the converter accepts every statement of a production batch");
 
         executed
             .Should()
@@ -124,14 +166,7 @@ public class Given_Postgresql_Prepared_Statement_Converter_Fidelity : Postgresql
                 );
         }
 
-        PreparedCoverageVerdict verdict = PreparedStatementCoverage.Evaluate(
-            batch,
-            parameters,
-            entries,
-            inspectingPid
-        );
-        await TestContext.Out.WriteLineAsync($"{kind} coverage verdict: {verdict.ToJson().ToJsonString()}");
-        verdict
+        verdict!
             .Reasons.Where(reason => !reason.StartsWith("No generic plan", StringComparison.Ordinal))
             .Should()
             .BeEmpty(

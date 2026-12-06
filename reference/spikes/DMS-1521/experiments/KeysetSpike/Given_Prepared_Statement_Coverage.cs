@@ -344,6 +344,85 @@ public class Given_Prepared_Statement_Coverage
             .And.EndWith("prepared under 2 parameter-type lists (bigint[]) and (text[]).");
     }
 
+    /// <summary>
+    /// The selected-page probe's failure shape: the leading fence prepared as a newline plus the
+    /// trailing fence's text, so two server statements normalize to one expected reader. Whatever
+    /// their generic-plan counts, the split rejects the reader, and no count is combined.
+    /// </summary>
+    [TestCase(5L, 5L)]
+    [TestCase(0L, 5L)]
+    [TestCase(5L, 0L)]
+    public void It_rejects_a_fence_prepared_as_two_raw_texts_that_normalize_alike(
+        long newlineVariantGenericPlans,
+        long fenceGenericPlans
+    )
+    {
+        (string batch, IReadOnlyList<SpikeParameterSpec> parameters) = CoverageSamples.SelectedPage();
+        List<PreparedEntry> inventory = CoverageSamples.Inventory(batch, parameters);
+        PreparedEntry fence = CoverageSamples.Reader(
+            inventory,
+            "SELECT d.\"DocumentId\", d.\"ContentVersion\" FROM \"dms\".\"Document\" d INNER JOIN "
+        );
+        PreparedEntry newlineVariant = fence with
+        {
+            Statement = "\n" + fence.Statement,
+            GenericPlans = newlineVariantGenericPlans,
+        };
+        List<PreparedEntry> entries =
+        [
+            newlineVariant,
+            .. inventory.Select(entry =>
+                entry == fence ? entry with { GenericPlans = fenceGenericPlans } : entry
+            ),
+        ];
+
+        PreparedStatementCoverage
+            .Normalize(newlineVariant.Statement)
+            .Should()
+            .Be(PreparedStatementCoverage.Normalize(fence.Statement), "only trimmed text differs");
+        newlineVariant.Statement.Should().NotBe(fence.Statement);
+
+        PreparedCoverageVerdict verdict = PreparedStatementCoverage.Evaluate(
+            batch,
+            parameters,
+            entries,
+            CoverageSamples.Pid
+        );
+
+        verdict.Counts.Should().BeFalse();
+        verdict
+            .Reasons.Should()
+            .ContainSingle()
+            .Which.Should()
+            .StartWith("Prepared-statement split for reader (statement ")
+            .And.Contain("2 prepared statements with 2 distinct raw texts normalize to it: ")
+            .And.Contain(
+                $"{KeysetSpikeRunner.Sha256(newlineVariant.Statement)[..12]} (bigint[]) generic {newlineVariantGenericPlans}"
+            )
+            .And.Contain(
+                $"{KeysetSpikeRunner.Sha256(fence.Statement)[..12]} (bigint[]) generic {fenceGenericPlans}"
+            )
+            .And.EndWith("; their plan counts are not combined.");
+    }
+
+    [Test]
+    public void It_rejects_a_reader_prepared_twice_under_one_raw_identity()
+    {
+        PreparedEntry reader = CoverageSamples.Reader(_inventory, CoverageSamples.DescriptorTable);
+
+        PreparedCoverageVerdict verdict = Evaluate([.. _inventory, reader]);
+
+        verdict.Counts.Should().BeFalse();
+        verdict
+            .Reasons.Should()
+            .ContainSingle()
+            .Which.Should()
+            .StartWith("Prepared-statement split for reader (statement ")
+            .And.EndWith(
+                "2 entries share its raw text and parameter types (bigint[]); their plan counts are not combined."
+            );
+    }
+
     [Test]
     public void It_fails_a_reader_whose_keyset_position_is_not_bigint_array()
     {
