@@ -517,7 +517,15 @@ public static class HydrationBatchBuilder
 
         if (includeVersionFences)
         {
-            AppendDocumentVersions(writer, readerKeyset, singleDocument: false);
+            // A selected page emits nothing ahead of the leading fence, so the fence opens the batch. It
+            // starts at its first token, as the trailing fence does after the preceding ";", so both
+            // fences are one statement text and PostgreSQL prepares one statement for the pair.
+            AppendDocumentVersions(
+                writer,
+                readerKeyset,
+                singleDocument: false,
+                leadingBlankLine: keyset is not PageKeysetSpec.SelectedPage
+            );
         }
 
         // 3. Document metadata select
@@ -925,16 +933,29 @@ public static class HydrationBatchBuilder
         return writer.ToString();
     }
 
+    /// <summary>
+    /// Appends a version fence: the selected documents' ids and content versions.
+    /// </summary>
+    /// <param name="leadingBlankLine">
+    /// Whether the fence opens with a blank line. Only the PostgreSQL selected-page batch, where the
+    /// fence is the batch's first statement, omits it; every other batch keeps its text unchanged.
+    /// </param>
     private static void AppendDocumentVersions(
         SqlWriter writer,
         KeysetTableContract keysetTable,
-        bool singleDocument
+        bool singleDocument,
+        bool leadingBlankLine = true
     )
     {
         string id = writer.Dialect.QuoteIdentifier("DocumentId");
         string version = writer.Dialect.QuoteIdentifier("ContentVersion");
+
+        if (leadingBlankLine)
+        {
+            writer.AppendLine();
+        }
+
         writer
-            .AppendLine()
             .Append($"SELECT d.{id}, d.{version} FROM ")
             .AppendTable(new(new("dms"), "Document"))
             .Append(" d");

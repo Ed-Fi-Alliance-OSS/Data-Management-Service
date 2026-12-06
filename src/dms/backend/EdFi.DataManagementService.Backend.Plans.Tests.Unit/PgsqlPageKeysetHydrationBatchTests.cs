@@ -34,6 +34,9 @@ public class Given_Postgresql_Hydration_Batches_Without_A_Keyset_Temp_Table
     private const string SelectedKeysFromAggregate =
         "unnest(CAST(string_to_array(c.keyset, ',') AS bigint[])";
 
+    private const string FencePrefix =
+        "SELECT d.\"DocumentId\", d.\"ContentVersion\" FROM \"dms\".\"Document\" d";
+
     private static readonly QualifiedResourceName _resource = new("Ed-Fi", "StudentSchoolAssociation");
 
     private static readonly Regex _arrayToken = new(
@@ -189,6 +192,77 @@ public class Given_Postgresql_Hydration_Batches_Without_A_Keyset_Temp_Table
         }
 
         checkedBatches.Should().BeGreaterThan(100);
+    }
+
+    // ---------- selected-page version fences ----------
+
+    [TestCaseSource(nameof(FencedSelectedPages))]
+    public void It_opens_a_fenced_selected_page_batch_with_the_trailing_fence_text(
+        long[] documentIds,
+        HydrationExecutionOptions options
+    )
+    {
+        var batch = HydrationBatchBuilder.BuildConsistent(
+            _plan,
+            new PageKeysetSpec.SelectedPage(documentIds),
+            SqlDialect.Pgsql,
+            options
+        );
+
+        char.IsWhiteSpace(batch[0]).Should().BeFalse("the leading fence is the batch's first statement");
+        batch.Should().StartWith(FencePrefix);
+        LeadingStatementText(batch)
+            .Should()
+            .Be(
+                TrailingStatementText(batch),
+                "PostgreSQL prepares one statement for both fences only when their texts are identical"
+            );
+    }
+
+    [TestCaseSource(nameof(FencedSelectedPages))]
+    public void It_keeps_the_result_sets_of_a_fenced_selected_page_batch(
+        long[] documentIds,
+        HydrationExecutionOptions options
+    )
+    {
+        var keyset = new PageKeysetSpec.SelectedPage(documentIds);
+        var fenced = Statements(
+            HydrationBatchBuilder.BuildConsistent(_plan, keyset, SqlDialect.Pgsql, options)
+        );
+        var unfenced = Statements(HydrationBatchBuilder.Build(_plan, keyset, SqlDialect.Pgsql, options));
+        var fence = $"{FencePrefix} INNER JOIN {_pageRelation} k ON d.\"DocumentId\" = k.\"DocumentId\"";
+
+        string[] expected = [fence, .. unfenced, fence];
+
+        fenced.Should().Equal(expected);
+        fenced.Should().HaveCount(HydrationExecutor.GetResultSetCount(_plan, keyset, options) + 2);
+        HydrationBatchBuilder
+            .BuildConsistent(_plan, new PageKeysetSpec.SelectedPage([]), SqlDialect.Pgsql, options)
+            .Should()
+            .Be(
+                HydrationBatchBuilder.BuildConsistent(_plan, keyset, SqlDialect.Pgsql, options),
+                "the page's ids are bound, never rendered"
+            );
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void It_keeps_the_blank_line_ahead_of_a_single_document_batch_that_opens_with_a_fence(
+        bool fastPath
+    )
+    {
+        var batch = HydrationBatchBuilder.BuildConsistent(
+            _plan,
+            new PageKeysetSpec.Single(42L),
+            SqlDialect.Pgsql,
+            new HydrationExecutionOptions(
+                IncludeDescriptorProjection: true,
+                IncludeDocumentReferenceLookup: true,
+                UseSingleDocumentFastPath: fastPath
+            )
+        );
+
+        batch.Should().StartWith($"\n{FencePrefix}", "only the selected-page batch omits the blank line");
     }
 
     // ---------- single document without the fast path ----------
@@ -517,6 +591,55 @@ public class Given_Postgresql_Hydration_Batches_Without_A_Keyset_Temp_Table
             IncludeDocumentReferenceLookup: true,
             UseSingleDocumentFastPath: false
         );
+
+    private static IEnumerable<TestCaseData> FencedSelectedPages()
+    {
+        long[][] pages =
+        [
+            [],
+            [30L, 10L, 20L],
+        ];
+
+        foreach (var documentIds in pages)
+        {
+            foreach (var descriptors in new[] { false, true })
+            {
+                foreach (var references in new[] { false, true })
+                {
+                    yield return new TestCaseData(
+                        documentIds,
+                        new HydrationExecutionOptions(
+                            descriptors,
+                            references,
+                            UseSingleDocumentFastPath: false
+                        )
+                    ).SetArgDisplayNames(
+                        $"ids-{documentIds.Length}",
+                        $"descriptors-{descriptors}",
+                        $"references-{references}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// The batch's first statement exactly as written, through its terminating semicolon.
+    /// </summary>
+    private static string LeadingStatementText(string batch) =>
+        batch[..(batch.IndexOf(';', StringComparison.Ordinal) + 1)];
+
+    /// <summary>
+    /// The batch's last statement from its first token through its terminating semicolon: the text a
+    /// statement after a <c>;</c> is prepared with.
+    /// </summary>
+    private static string TrailingStatementText(string batch)
+    {
+        var end = batch.LastIndexOf(';');
+        var start = batch.LastIndexOf(';', end - 1) + 1;
+
+        return batch[start..(end + 1)].TrimStart();
+    }
 
     private static List<string> Statements(string batch) =>
         [
