@@ -113,9 +113,12 @@
             project. No runtime identifier, deliberately: a runtime-specific publish restores its
             project references with that identifier too, and NuGet then rewrites their committed lock
             files.
+
+            Each consumer needs its own build artifacts because test projects can publish the same
+            fixture concurrently. The output argument alone only sets the final publish directory.
         -->
         <Exec
-            Command="&quot;$(DOTNET_HOST_PATH)&quot; publish &quot;%(PluginStagedFixture.FullPath)&quot; --configuration $(Configuration) --no-self-contained --output &quot;$(PluginStagedFixtureStageRoot)%(PluginStagedFixture.StagedName)&quot; -p:BuildingPluginFixtures=true --nologo --verbosity quiet"
+            Command="&quot;$(DOTNET_HOST_PATH)&quot; publish &quot;%(PluginStagedFixture.FullPath)&quot; --configuration $(Configuration) --no-self-contained --artifacts-path &quot;$(PluginStagedFixtureStampDir)artifacts&quot; --output &quot;$(PluginStagedFixtureStageRoot)%(PluginStagedFixture.StagedName)&quot; -p:BuildingPluginFixtures=true --nologo --verbosity quiet"
             EnvironmentVariables="DOTNET_CLI_DO_NOT_USE_MSBUILD_SERVER=1;MSBUILDDISABLENODEREUSE=1"
             WorkingDirectory="$(MSBuildProjectDirectory)"
         />
