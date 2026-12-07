@@ -31,7 +31,11 @@ internal static class ExtensionCollectionInsideUnnamedObjectFixture
 {
     public static readonly QualifiedResourceName Widget = new("Ed-Fi", "Widget");
 
-    private const string CoreProjectSchema = """
+    /// <summary>
+    /// The core project schema, with <paramref name="boxRequiredMembers"/>, such as
+    /// <c>, "required": ["label"]</c>, following the members of box.
+    /// </summary>
+    private static string CoreProjectSchema(string boxRequiredMembers) => $$"""
         {
           "apiSchemaVersion": "1.0.0",
           "projectSchema": {
@@ -61,7 +65,7 @@ internal static class ExtensionCollectionInsideUnnamedObjectFixture
                   "properties": {
                     "widgetId": { "type": "integer" },
                     "box": { "type": "object", "properties": {
-                      "label": { "type": "string", "maxLength": 20 } } }
+                      "label": { "type": "string", "maxLength": 20 } }{{boxRequiredMembers}} }
                   },
                   "required": ["widgetId"]
                 }
@@ -71,7 +75,11 @@ internal static class ExtensionCollectionInsideUnnamedObjectFixture
         }
         """;
 
-    private const string SampleProjectSchema = """
+    /// <summary>
+    /// The Sample extension project schema, with <paramref name="sampleScalars"/>, such as
+    /// <c>"code": { "type": "string" }, </c>, before the detail object of the extension.
+    /// </summary>
+    private static string SampleProjectSchema(string sampleScalars) => $$"""
         {
           "apiSchemaVersion": "1.0.0",
           "projectSchema": {
@@ -99,7 +107,7 @@ internal static class ExtensionCollectionInsideUnnamedObjectFixture
                   { "insertionLocations": ["$.properties.box"],
                     "schemaFragment": { "type": "object", "properties": {
                       "sample": { "type": "object", "properties": {
-                        "detail": { "type": "object", "properties": {
+                        {{sampleScalars}}"detail": { "type": "object", "properties": {
                           "rows": { "type": "array", "items": { "type": "object", "properties": {
                             "rowCode": { "type": "string", "maxLength": 20 },
                             "note": { "type": "string", "maxLength": 20 } },
@@ -111,7 +119,7 @@ internal static class ExtensionCollectionInsideUnnamedObjectFixture
                     "box": { "type": "object", "properties": {
                       "_ext": { "type": "object", "properties": {
                         "sample": { "type": "object", "properties": {
-                          "detail": { "type": "object", "properties": {
+                          {{sampleScalars}}"detail": { "type": "object", "properties": {
                             "rows": { "type": "array", "items": { "type": "object", "properties": {
                               "rowCode": { "type": "string", "maxLength": 20 },
                               "note": { "type": "string", "maxLength": 20 } },
@@ -124,7 +132,16 @@ internal static class ExtensionCollectionInsideUnnamedObjectFixture
         }
         """;
 
-    public static readonly CompiledProfileSchema Schema = new(CoreProjectSchema, SampleProjectSchema);
+    public static readonly CompiledProfileSchema Schema = new(CoreProjectSchema(""), SampleProjectSchema(""));
+
+    /// <summary>
+    /// The Widget with a box whose schema requires label, and a Sample extension that also holds
+    /// the scalar <c>code</c>, so the extension can hold data without a row of the collection.
+    /// </summary>
+    public static readonly CompiledProfileSchema SchemaRequiringLabel = new(
+        CoreProjectSchema(", \"required\": [\"label\"]"),
+        SampleProjectSchema("\"code\": { \"type\": \"string\", \"maxLength\": 20 }, ")
+    );
 }
 
 /// <summary>
@@ -157,42 +174,58 @@ public abstract class ExtensionCollectionInsideUnnamedObjectTests
     private ResourceReadPlan _readPlan = null!;
     private ContentTypeDefinition _writeContentType = null!;
     private IReadOnlyDictionary<string, IReadOnlyList<string>> _requiredMembersByScope = null!;
+    private IReadOnlyDictionary<string, IReadOnlySet<string>> _requiredMemberPathsByTableScope = null!;
     private RelationalWriteCurrentState _storedState = null!;
 
     protected IReadOnlyList<CompiledScopeDescriptor> Catalog { get; private set; } = null!;
     protected ProfileAppliedWriteContext Context { get; private set; } = null!;
     protected JsonNode StoredDocument { get; private set; } = null!;
 
-    protected async Task ShapeThrough(
+    /// <summary>
+    /// Compiles <paramref name="schema"/>, by default the reproduction's schema, stores the Widget's
+    /// rows (see <see cref="StoredState"/>), and shapes <paramref name="requestBody"/> against them.
+    /// </summary>
+    private protected async Task ShapeThrough(
         ContentTypeDefinition writeContentType,
         string? storedBoxLabel = "Box",
-        string requestBody = RequestBody
+        string requestBody = RequestBody,
+        CompiledProfileSchema? schema = null,
+        string? storedExtensionCode = null,
+        bool storesRow = true
     )
     {
-        var compiler = ExtensionCollectionInsideUnnamedObjectFixture.Schema.CreateRuntimeCompiler();
+        schema ??= ExtensionCollectionInsideUnnamedObjectFixture.Schema;
+        var compiler = schema.CreateRuntimeCompiler();
         MappingSet mappingSet = await compiler.CompileAsync(compiler.GetCurrentKey(), CancellationToken.None);
         _dialect = mappingSet.Key.Dialect;
         _plan = mappingSet.GetWritePlanOrThrow(ExtensionCollectionInsideUnnamedObjectFixture.Widget);
         _readPlan = mappingSet.GetReadPlanOrThrow(ExtensionCollectionInsideUnnamedObjectFixture.Widget);
         _writeContentType = writeContentType;
-        _storedState = StoredState(_readPlan, storedBoxLabel);
-        JsonNode insertSchema = ExtensionCollectionInsideUnnamedObjectFixture
-            .Schema.CreateEffectiveApiSchemaProvider()
+        _storedState = StoredState(_readPlan, storedBoxLabel, storedExtensionCode, storesRow);
+        JsonNode insertSchema = schema
+            .CreateEffectiveApiSchemaProvider()
             .Documents.GetCoreProjectSchema()
             .FindResourceSchemaNodeByResourceName(new ResourceName(ResourceName))!["jsonSchemaForInsert"]!;
 
+        HashSet<string> tableScopes =
+        [
+            .. _plan.TablePlansInDependencyOrder.Select(table => table.TableModel.JsonScope.Canonical),
+        ];
         Catalog = CompiledScopeAdapterFactory.BuildFromWritePlan(
             _plan,
             ContentTypeScopeDiscovery.DiscoverInlinedScopes(
                 writeContentType,
-                _plan
-                    .TablePlansInDependencyOrder.Select(table => table.TableModel.JsonScope.Canonical)
-                    .ToHashSet(),
+                tableScopes,
                 insertSchema,
                 _identityJsonPaths
             )
         );
         _requiredMembersByScope = EffectiveSchemaRequiredMembersBuilder.Build(insertSchema, Catalog);
+        _requiredMemberPathsByTableScope =
+            EffectiveSchemaRequiredMembersBuilder.BuildRequiredMemberPathsByTableScope(
+                insertSchema,
+                tableScopes
+            );
         Shape(requestBody);
     }
 
@@ -203,14 +236,34 @@ public abstract class ExtensionCollectionInsideUnnamedObjectTests
     /// </summary>
     private protected void ShapeNextPut(RelationalWriteMergeResult previousPut, string requestBody)
     {
+        StoreRowsAfter(previousPut);
+        Shape(requestBody);
+    }
+
+    /// <summary>
+    /// Stores the rows <paramref name="put"/> leaves, then returns the document an unprofiled GET
+    /// reads from them: the stored document the compiled read plan materializes, without the API
+    /// metadata.
+    /// </summary>
+    private protected JsonNode ReadBack(RelationalWriteMergeResult put)
+    {
+        StoreRowsAfter(put);
+        return MaterializeStoredDocument(_readPlan);
+    }
+
+    /// <summary>
+    /// Replaces <see cref="_storedState"/> with the rows <paramref name="put"/> leaves, as the
+    /// write persists them and the next read hydrates them.
+    /// </summary>
+    private void StoreRowsAfter(RelationalWriteMergeResult put)
+    {
         _storedState = _storedState with
         {
             TableRowsInDependencyOrder =
             [
-                .. _storedState.TableRowsInDependencyOrder.Select(stored => RowsAfter(stored, previousPut)),
+                .. _storedState.TableRowsInDependencyOrder.Select(stored => RowsAfter(stored, put)),
             ],
         };
-        Shape(requestBody);
     }
 
     /// <summary>
@@ -354,6 +407,9 @@ public abstract class ExtensionCollectionInsideUnnamedObjectTests
                 Context,
                 resolvedReferences
             )
+            {
+                RequiredMemberPathsByTableScope = _requiredMemberPathsByTableScope,
+            }
         );
 
         outcome.IsRejection.Should().BeFalse();
@@ -376,6 +432,14 @@ public abstract class ExtensionCollectionInsideUnnamedObjectTests
                     )
                 ),
         ];
+
+    /// <summary>
+    /// The number of stored rows of the table at <paramref name="jsonScope"/>.
+    /// </summary>
+    private protected int StoredRowCount(string jsonScope) =>
+        _storedState
+            .TableRowsInDependencyOrder.Single(stored => stored.TableModel.JsonScope.Canonical == jsonScope)
+            .Rows.Count;
 
     private static object? LiteralOf(
         TableWritePlan tablePlan,
@@ -433,9 +497,15 @@ public abstract class ExtensionCollectionInsideUnnamedObjectTests
 
     /// <summary>
     /// The stored rows of the Widget, hydrated with the compiled read plan: its root row with
-    /// <paramref name="boxLabel"/>, its Sample extension row, and row R1 with the stored note.
+    /// <paramref name="boxLabel"/>, its Sample extension row, with <paramref name="extensionCode"/>
+    /// when it is not null, and, when <paramref name="storesRow"/>, row R1 with the stored note.
     /// </summary>
-    private static RelationalWriteCurrentState StoredState(ResourceReadPlan readPlan, string? boxLabel) =>
+    private static RelationalWriteCurrentState StoredState(
+        ResourceReadPlan readPlan,
+        string? boxLabel,
+        string? extensionCode,
+        bool storesRow
+    ) =>
         new(
             new DocumentMetadataRow(
                 DocumentId: DocumentId,
@@ -452,16 +522,24 @@ public abstract class ExtensionCollectionInsideUnnamedObjectTests
                     ("BoxLabel", boxLabel),
                     ("WidgetId", 1)
                 ),
-                StoredTableRow(readPlan, "$.box._ext.sample", ("DocumentId", DocumentId)),
                 StoredTableRow(
                     readPlan,
-                    RowsScope,
-                    ("CollectionItemId", StoredRowItemId),
-                    ("Ordinal", 1),
-                    ("Widget_DocumentId", DocumentId),
-                    ("Note", "Stored"),
-                    ("RowCode", "R1")
+                    ExtensionScope,
+                    extensionCode is null
+                        ? [("DocumentId", DocumentId)]
+                        : [("DocumentId", DocumentId), ("Code", extensionCode)]
                 ),
+                storesRow
+                    ? StoredTableRow(
+                        readPlan,
+                        RowsScope,
+                        ("CollectionItemId", StoredRowItemId),
+                        ("Ordinal", 1),
+                        ("Widget_DocumentId", DocumentId),
+                        ("Note", "Stored"),
+                        ("RowCode", "R1")
+                    )
+                    : new HydratedTableRows(TableModel(readPlan, RowsScope), []),
             ],
             []
         );
@@ -477,11 +555,7 @@ public abstract class ExtensionCollectionInsideUnnamedObjectTests
         params (string Column, object? Value)[] values
     )
     {
-        DbTableModel table = readPlan
-            .TablePlansInDependencyOrder.Single(tablePlan =>
-                tablePlan.TableModel.JsonScope.Canonical == jsonScope
-            )
-            .TableModel;
+        DbTableModel table = TableModel(readPlan, jsonScope);
         List<string> columnNames = [.. table.Columns.Select(column => column.ColumnName.Value)];
         var row = new object?[columnNames.Count];
         foreach ((string column, object? value) in values)
@@ -491,6 +565,13 @@ public abstract class ExtensionCollectionInsideUnnamedObjectTests
 
         return new HydratedTableRows(table, [row]);
     }
+
+    private static DbTableModel TableModel(ResourceReadPlan readPlan, string jsonScope) =>
+        readPlan
+            .TablePlansInDependencyOrder.Single(tablePlan =>
+                tablePlan.TableModel.JsonScope.Canonical == jsonScope
+            )
+            .TableModel;
 
     /// <summary>
     /// The IncludeAll profile of the reproduction, and the ExcludeOnly profile that lists no
@@ -791,6 +872,207 @@ public abstract class ExtensionCollectionInsideUnnamedObjectTests
                 .Should()
                 .NotContain(RowsScope);
             Statements(merge).Should().NotContain(statement => statement.JsonScope == ExtensionScope);
+        }
+    }
+
+    /// <summary>
+    /// The stored data of the Sample extension inside box that the profile of
+    /// <see cref="ShapeOmittedObject"/> hides: the whole extension, only its code, or nothing.
+    /// </summary>
+    public enum HiddenExtensionData
+    {
+        WholeExtension,
+        Code,
+        None,
+    }
+
+    /// <summary>
+    /// Shapes a PUT that omits box, of the Widget whose box requires label, under a box rule
+    /// that shows only label and hides <paramref name="hiddenData"/>. The Sample extension row
+    /// stores <paramref name="storedExtensionCode"/> and no row of its collection.
+    /// </summary>
+    private protected Task ShapeOmittedObject(HiddenExtensionData hiddenData, string? storedExtensionCode) =>
+        ShapeThrough(
+            new ContentTypeDefinition(
+                MemberSelection.IncludeAll,
+                [],
+                [
+                    new ObjectRule(
+                        "box",
+                        MemberSelection.IncludeOnly,
+                        null,
+                        [new PropertyRule("label")],
+                        null,
+                        null,
+                        hiddenData switch
+                        {
+                            HiddenExtensionData.Code =>
+                            [
+                                new ExtensionRule(
+                                    "sample",
+                                    MemberSelection.ExcludeOnly,
+                                    null,
+                                    [new PropertyRule("code")],
+                                    null,
+                                    null
+                                ),
+                            ],
+                            HiddenExtensionData.None =>
+                            [
+                                new ExtensionRule(
+                                    "sample",
+                                    MemberSelection.IncludeAll,
+                                    null,
+                                    null,
+                                    null,
+                                    null
+                                ),
+                            ],
+                            _ => null,
+                        }
+                    ),
+                ],
+                [],
+                []
+            ),
+            requestBody: """{ "widgetId": 1 }""",
+            schema: ExtensionCollectionInsideUnnamedObjectFixture.SchemaRequiringLabel,
+            storedExtensionCode: storedExtensionCode,
+            storesRow: false
+        );
+
+    /// <summary>
+    /// A box whose schema requires label, under a profile that shows label and hides the code
+    /// stored in the Sample extension inside box, by hiding the extension or only its code. The
+    /// collection under the extension has no row. A PUT that omits box clears what the profile
+    /// shows of it, but the merge keeps the hidden code, so readback still builds box around the
+    /// extension, and box must keep the label its schema requires.
+    /// </summary>
+    [TestFixture(HiddenExtensionData.WholeExtension)]
+    [TestFixture(HiddenExtensionData.Code)]
+    public class Given_A_Put_That_Omits_An_Object_Whose_Extension_Keeps_Hidden_Data(
+        HiddenExtensionData hiddenData
+    ) : ExtensionCollectionInsideUnnamedObjectTests
+    {
+        [SetUp]
+        public Task Setup() => ShapeOmittedObject(hiddenData, storedExtensionCode: "Kept");
+
+        [Test]
+        public void It_reports_the_object_omitted_and_the_stored_code_hidden()
+        {
+            JsonNode
+                .DeepEquals(
+                    StoredDocument,
+                    JsonNode.Parse(
+                        """{ "widgetId": 1, "box": { "label": "Box", "_ext": { "sample": { "code": "Kept" } } } }"""
+                    )
+                )
+                .Should()
+                .BeTrue(StoredDocument.ToJsonString());
+            Context
+                .Request.RequestScopeStates.Single(state => state.Address.JsonScope == "$.box")
+                .Visibility.Should()
+                .Be(ProfileVisibilityKind.VisibleAbsent);
+            Context
+                .StoredScopeStates.Single(state => state.Address.JsonScope == "$.box")
+                .Visibility.Should()
+                .Be(ProfileVisibilityKind.VisiblePresent);
+            StoredScopeState extension = Context.StoredScopeStates.Single(state =>
+                state.Address.JsonScope == ExtensionScope
+            );
+            if (hiddenData is HiddenExtensionData.WholeExtension)
+            {
+                extension.Visibility.Should().Be(ProfileVisibilityKind.Hidden);
+            }
+            else
+            {
+                extension.Visibility.Should().Be(ProfileVisibilityKind.VisiblePresent);
+                extension.HiddenMemberPaths.Should().Equal("code");
+            }
+        }
+
+        [Test]
+        public void It_reads_back_the_object_with_its_label_and_the_extension_code()
+        {
+            JsonNode document = ReadBack(Merge());
+
+            JsonNode
+                .DeepEquals(
+                    document,
+                    JsonNode.Parse(
+                        """{ "widgetId": 1, "box": { "label": "Box", "_ext": { "sample": { "code": "Kept" } } } }"""
+                    )
+                )
+                .Should()
+                .BeTrue(document.ToJsonString());
+        }
+    }
+
+    /// <summary>
+    /// The same PUT against a Sample extension row that holds only the Widget's key, so the
+    /// stored document leaves the extension out of box. Nothing hidden keeps box, so the merge
+    /// clears label, and readback leaves box out although the extension row remains.
+    /// </summary>
+    [TestFixture(HiddenExtensionData.WholeExtension)]
+    [TestFixture(HiddenExtensionData.Code)]
+    public class Given_A_Put_That_Omits_An_Object_Whose_Extension_Row_Holds_Only_Its_Key(
+        HiddenExtensionData hiddenData
+    ) : ExtensionCollectionInsideUnnamedObjectTests
+    {
+        [SetUp]
+        public Task Setup() => ShapeOmittedObject(hiddenData, storedExtensionCode: null);
+
+        [Test]
+        public void It_reads_back_the_document_without_the_object()
+        {
+            JsonNode
+                .DeepEquals(
+                    StoredDocument,
+                    JsonNode.Parse("""{ "widgetId": 1, "box": { "label": "Box" } }""")
+                )
+                .Should()
+                .BeTrue(StoredDocument.ToJsonString());
+
+            JsonNode document = ReadBack(Merge());
+
+            StoredRowCount(ExtensionScope).Should().Be(1);
+            JsonNode
+                .DeepEquals(document, JsonNode.Parse("""{ "widgetId": 1 }"""))
+                .Should()
+                .BeTrue(document.ToJsonString());
+        }
+    }
+
+    /// <summary>
+    /// The same PUT under a profile that shows all of the Sample extension, whose row stores a
+    /// code. Nothing hidden keeps the extension or box, so the merge deletes the extension row
+    /// and clears label, and readback leaves box out.
+    /// </summary>
+    [TestFixture]
+    public class Given_A_Put_That_Omits_An_Object_Whose_Extension_Holds_Only_Visible_Data
+        : ExtensionCollectionInsideUnnamedObjectTests
+    {
+        [SetUp]
+        public Task Setup() => ShapeOmittedObject(HiddenExtensionData.None, storedExtensionCode: "Shown");
+
+        [Test]
+        public void It_deletes_the_extension_row_and_reads_back_the_document_without_the_object()
+        {
+            Context
+                .StoredScopeStates.Single(state => state.Address.JsonScope == ExtensionScope)
+                .Should()
+                .Match<StoredScopeState>(state =>
+                    state.Visibility == ProfileVisibilityKind.VisiblePresent
+                    && state.HiddenMemberPaths.IsEmpty
+                );
+
+            JsonNode document = ReadBack(Merge());
+
+            StoredRowCount(ExtensionScope).Should().Be(0);
+            JsonNode
+                .DeepEquals(document, JsonNode.Parse("""{ "widgetId": 1 }"""))
+                .Should()
+                .BeTrue(document.ToJsonString());
         }
     }
 }
