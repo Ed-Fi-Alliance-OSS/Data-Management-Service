@@ -270,8 +270,9 @@ public class Given_PlanSqlWriterExtensions_Keyset_Relations
     }
 
     [TestCase(" ")]
-    [TestCase("a = 1\nOR b = 1")]
-    public void It_should_reject_a_blank_or_multi_line_guard_predicate(string guardPredicateSql)
+    [TestCase("\n")]
+    [TestCase("\r\n")]
+    public void It_should_reject_a_blank_guard_predicate(string guardPredicateSql)
     {
         var act = () =>
             Render(
@@ -280,6 +281,20 @@ public class Given_PlanSqlWriterExtensions_Keyset_Relations
             );
 
         act.Should().Throw<ArgumentException>();
+    }
+
+    [Test]
+    public void It_should_keep_a_multi_line_guard_predicate_verbatim()
+    {
+        const string MultiLineGuard = "a = 1\n    OR b = 1";
+
+        Render(SqlDialect.Pgsql, new SqlRelationRef.PgsqlSingleDocumentKeyset("DocumentId", MultiLineGuard))
+            .Should()
+            .Be(
+                "(SELECT CAST(@DocumentId AS bigint) AS \"DocumentId\", CAST(NULL AS int) AS \"Ordinal\" WHERE "
+                    + MultiLineGuard
+                    + ")"
+            );
     }
 
     [Test]

@@ -94,9 +94,11 @@ public static partial class PlanSqlWriterExtensions
     }
 
     /// <summary>
-    /// Renders a PostgreSQL single-document keyset as a one-line, one-row derived table with the keyset
-    /// table's columns. The row is filtered by the guard predicate when one is supplied, so a false guard
-    /// yields no row; no array parameter and no carrier are read.
+    /// Renders a PostgreSQL single-document keyset as a one-row derived table with the keyset table's
+    /// columns. The row is filtered by the guard predicate when one is supplied, so a false guard yields
+    /// no row; no array parameter and no carrier are read. The relation is one line unless the guard
+    /// spans lines: the guard is written as supplied, as it was before this relation replaced the
+    /// guarded keyset-table insert.
     /// </summary>
     private static SqlWriter AppendPgsqlSingleDocumentKeyset(
         SqlWriter writer,
@@ -106,15 +108,9 @@ public static partial class PlanSqlWriterExtensions
         RequireRelationDialect(writer, relation, SqlDialect.Pgsql);
         ValidateBareParameterName(relation.DocumentIdParameterName, nameof(relation));
 
-        if (
-            relation.GuardPredicateSql is { } guard
-            && (string.IsNullOrWhiteSpace(guard) || guard.IndexOfAny('\r', '\n') >= 0)
-        )
+        if (relation.GuardPredicateSql is { } guard && string.IsNullOrWhiteSpace(guard))
         {
-            throw new ArgumentException(
-                "Guard predicate cannot be whitespace or contain carriage return or newline characters.",
-                nameof(relation)
-            );
+            throw new ArgumentException("Guard predicate cannot be empty or whitespace.", nameof(relation));
         }
 
         var documentId = writer.Dialect.QuoteIdentifier(KeysetDocumentIdColumnName);

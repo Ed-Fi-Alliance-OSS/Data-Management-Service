@@ -331,15 +331,25 @@ public class Given_Postgresql_Hydration_Batches_Without_A_Keyset_Temp_Table
             .HaveCount(HydrationExecutor.GetResultSetCount(_plan, new PageKeysetSpec.Single(42L), options));
     }
 
-    [Test]
-    public void It_keeps_the_guarded_batch_rewritable_with_the_postgresql_composite_carrier()
+    [TestCaseSource(nameof(CompositeGuards))]
+    public void It_keeps_the_guarded_batch_rewritable_with_the_postgresql_composite_carrier(string guard)
     {
         var carrier = PgsqlCompositeTargetCarrier.Instance;
+        var options = Options();
         var batch = HydrationBatchBuilder.BuildGuardedSingleDocumentBatch(
             _plan,
             SqlDialect.Pgsql,
-            Options(),
-            carrier.CapturedTargetPresentPredicate
+            options,
+            guard
+        );
+        var singleRelation =
+            $"(SELECT CAST(@DocumentId AS bigint) AS \"DocumentId\", CAST(NULL AS int) AS \"Ordinal\" WHERE {guard})";
+        var substitutedRelation =
+            $"(SELECT CAST({carrier.CapturedTargetIdExpression} AS bigint) AS \"DocumentId\", CAST(NULL AS int) AS \"Ordinal\" WHERE {guard})";
+        var resultSetCount = HydrationExecutor.GetResultSetCount(
+            _plan,
+            new PageKeysetSpec.Single(0),
+            options
         );
 
         var rewritten = RelationalCompositeStatementRewriter.Rewrite(
@@ -355,13 +365,30 @@ public class Given_Postgresql_Hydration_Batches_Without_A_Keyset_Temp_Table
             )
         );
 
+        CountOf(batch, singleRelation).Should().BeGreaterThan(1);
+        batch.Should().NotContain(_pageRelation);
+        Statements(batch).Should().HaveCount(resultSetCount);
+
         rewritten.Parameters.Should().BeEmpty();
         rewritten.Sql.Should().NotContain("@");
-        rewritten
-            .Sql.Should()
-            .Contain(
-                $"(SELECT CAST({carrier.CapturedTargetIdExpression} AS bigint) AS \"DocumentId\", CAST(NULL AS int) AS \"Ordinal\" WHERE {carrier.CapturedTargetPresentPredicate})"
-            );
+        rewritten.Sql.Should().NotContain("page_document_ids").And.NotContain("set_config");
+        rewritten.Sql.Should().NotContain("dms.page_keyset");
+        CountOf(rewritten.Sql, substitutedRelation).Should().Be(CountOf(batch, singleRelation));
+        Statements(rewritten.Sql).Should().HaveCount(resultSetCount);
+    }
+
+    private static IEnumerable<TestCaseData> CompositeGuards()
+    {
+        var guard = PgsqlCompositeTargetCarrier.Instance.CapturedTargetPresentPredicate;
+        var multilineGuard = guard.Replace(" <> ", "\n    <> ", StringComparison.Ordinal);
+
+        if (!multilineGuard.Contains('\n'))
+        {
+            throw new InvalidOperationException("The composite guard no longer has a ' <> ' to split.");
+        }
+
+        yield return new TestCaseData(guard).SetArgDisplayNames("single-line guard");
+        yield return new TestCaseData(multilineGuard).SetArgDisplayNames("multiline guard");
     }
 
     [Test]
