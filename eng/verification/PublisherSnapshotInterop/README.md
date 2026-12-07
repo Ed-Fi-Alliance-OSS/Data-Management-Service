@@ -119,6 +119,11 @@ Other parameters:
 
 Abridged output of the PostgreSQL run in the 8.1.0 record, with the repository path shortened:
 
+The recorded run below copied 47 school-year rows (1991–2037). A fresh source seeded with the
+DMS-1633 defaults contains 60 rows (1991–2050), so a run against it would report
+`Copied 60 schoolYearTypes from the source to the target.` The count reflects the source's
+contents; existing packages and databases retain their original year set.
+
 ```text
 [interop] Starting the postgresql stack with bootstrap-published-dms.ps1 (seed template Minimal).
 [interop] Raising PostgreSQL max_connections to 300.
