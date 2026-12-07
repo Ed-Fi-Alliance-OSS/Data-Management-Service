@@ -21,7 +21,7 @@ A standalone PowerShell script that provides a command-line interface for loadin
 The simplest way to load school years is using the standalone script:
 
 ```powershell
-# Load default school years (1991-2037)
+# Load default school years (1991-2050, inclusive); the current school year is calculated from today's date
 .\eng\Load-SchoolYears.ps1
 
 # Load custom range of school years
@@ -57,7 +57,7 @@ Invoke-SchoolYearLoader -StartYear 2020 -EndYear 2037 -CurrentSchoolYear 2024 -D
 | Parameter | Type | Default | Description |
 |-----------|------|---------|-------------|
 | `StartYear` | int | 1991 | The first school year to load |
-| `EndYear` | int | 2037 | The last school year to load |
+| `EndYear` | int | 2050 | The last school year to load (inclusive) |
 | `CurrentSchoolYear` | int | 0 | The school year to mark as current. If 0, automatically calculated based on current date: if after June, uses next year; otherwise uses current year. |
 | `DmsUrl` | string | "http://localhost:8080" | Ed-Fi API URL |
 | `CmsUrl` | string | "http://localhost:8081" | Configuration Service URL |
@@ -70,7 +70,7 @@ The `Invoke-SchoolYearLoader` function accepts:
 | Parameter | Type | Required | Default | Description |
 |-----------|------|----------|---------|-------------|
 | `StartYear` | int | No | 1991 | The first school year to load |
-| `EndYear` | int | No | 2037 | The last school year to load |
+| `EndYear` | int | No | 2050 | The last school year to load (inclusive) |
 | `CurrentSchoolYear` | int | No | 0 (auto-calculate) | The school year to mark as current. If 0, automatically calculated based on current date: if after June, uses next year; otherwise uses current year |
 | `DmsUrl` | string | Yes | - | Ed-Fi API URL |
 | `DmsToken` | string | Yes | - | DMS authentication token |
