@@ -109,7 +109,7 @@ internal sealed class MssqlCanonicalWriteCapabilityCache
     }
 
     private bool HasFailureCooldownElapsed(CacheEntry entry) =>
-        entry.FailedAt is { } failedAt && _timeProvider.GetUtcNow() - failedAt >= FailureCooldown;
+        entry.FailedAtTimestamp is { } failedAt && _timeProvider.GetElapsedTime(failedAt) >= FailureCooldown;
 
     private void MarkFailed(CacheKey key, Lazy<Task<CanonicalWriteCapability>> value)
     {
@@ -120,7 +120,7 @@ internal sealed class MssqlCanonicalWriteCapabilityCache
                 && ReferenceEquals(node.Value.Validation, value)
             )
             {
-                node.Value.FailedAt ??= _timeProvider.GetUtcNow();
+                node.Value.FailedAtTimestamp ??= _timeProvider.GetTimestamp();
             }
         }
     }
@@ -142,7 +142,7 @@ internal sealed class MssqlCanonicalWriteCapabilityCache
 
     private sealed record CacheEntry(CacheKey Key, Lazy<Task<CanonicalWriteCapability>> Validation)
     {
-        public DateTimeOffset? FailedAt { get; set; }
+        public long? FailedAtTimestamp { get; set; }
     }
 
     private static string CreateInventoryFingerprint(DerivedRelationalModelSet model)

@@ -16,6 +16,7 @@ internal sealed class MssqlCanonicalWriteCountObserver : ICanonicalWriteCountObs
     private readonly ISqlServerPoolClearing? _poolClearing;
     private readonly Action<CanonicalWriteUnavailableReason>? _reportUnavailable;
     private readonly string _token;
+    private readonly bool _openWhenPrepared;
     private readonly object _gate = new();
     private readonly SqlInfoMessageEventHandler? _handler;
     private long _stampUpdates;
@@ -47,6 +48,7 @@ internal sealed class MssqlCanonicalWriteCountObserver : ICanonicalWriteCountObs
         : this(token)
     {
         _connection = connection;
+        _openWhenPrepared = connection.State == ConnectionState.Open;
         _poolClearing = poolClearing;
         _reportUnavailable = reportUnavailable;
         _handler = OnInfoMessage;
@@ -296,7 +298,13 @@ internal sealed class MssqlCanonicalWriteCountObserver : ICanonicalWriteCountObs
         {
             try
             {
-                if (_poolClearing is not null)
+                if (IsSessionDiscarded(_openWhenPrepared, _connection.State))
+                {
+                    // SqlClient already closed the broken physical session, so the token cannot reach
+                    // another request and retiring the pool would only evict healthy connections.
+                    _armed = false;
+                }
+                else if (_poolClearing is not null)
                 {
                     _poolClearing.ClearPool(_connection);
                     _armed = false;
@@ -310,6 +318,13 @@ internal sealed class MssqlCanonicalWriteCountObserver : ICanonicalWriteCountObs
             LogUnavailable(reason);
         }
     }
+
+    /// <summary>
+    /// A connection that was open when the observer was prepared and is no longer open has had its
+    /// physical session discarded. A connection that was never open gives no such evidence.
+    /// </summary>
+    internal static bool IsSessionDiscarded(bool openWhenPrepared, ConnectionState currentState) =>
+        openWhenPrepared && currentState != ConnectionState.Open;
 
     private void LogUnavailable(CanonicalWriteUnavailableReason reason)
     {

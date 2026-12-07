@@ -73,7 +73,6 @@ internal sealed class PostgresqlRelationalWriteSessionFactory : IRelationalWrite
                 ? new PostgresqlCanonicalWriteCountObserver(context.MappingSet.Model)
                 : null;
         var attempt = context is null ? null : new CanonicalWriteAttempt(context, _telemetry, _timeProvider);
-        RelationalWriteSession? session = null;
 
         try
         {
@@ -85,30 +84,19 @@ internal sealed class PostgresqlRelationalWriteSessionFactory : IRelationalWrite
             DbTransaction transaction = await connection
                 .BeginTransactionAsync(_isolationLevel, cancellationToken)
                 .ConfigureAwait(false);
-            session = new RelationalWriteSession(
+            return new RelationalWriteSession(
                 connection,
                 transaction,
                 canonicalWriteAttempt: attempt,
                 canonicalWriteCountObserver: observer
             );
-            return session;
         }
         catch
         {
-            attempt?.Complete(
-                session is null ? CanonicalWriteOutcome.BeginFailed : CanonicalWriteOutcome.CompletionFailed,
-                null
-            );
+            attempt?.Complete(CanonicalWriteOutcome.BeginFailed, null);
             try
             {
-                if (session is not null)
-                {
-                    await session.DisposeAsync().ConfigureAwait(false);
-                }
-                else
-                {
-                    await connection.DisposeAsync().ConfigureAwait(false);
-                }
+                await connection.DisposeAsync().ConfigureAwait(false);
             }
             catch
             {

@@ -367,6 +367,8 @@ public class DeadlockRetryPolicyTests
     {
         public List<(LogLevel Level, string Message)> Entries { get; } = [];
 
+        public List<(LogLevel Level, Dictionary<string, object?> Fields)> StructuredEntries { get; } = [];
+
         public IDisposable? BeginScope<TState>(TState state)
             where TState : notnull => null;
 
@@ -381,6 +383,14 @@ public class DeadlockRetryPolicyTests
         )
         {
             Entries.Add((logLevel, formatter(state, exception)));
+            StructuredEntries.Add(
+                (
+                    logLevel,
+                    state is IEnumerable<KeyValuePair<string, object?>> fields
+                        ? fields.ToDictionary(field => field.Key, field => field.Value)
+                        : []
+                )
+            );
         }
     }
 
@@ -699,19 +709,23 @@ public class DeadlockRetryPolicyTests
         public void It_reports_the_cause_on_each_retry_log()
         {
             _retryLogger
-                .Entries.Should()
-                .ContainSingle(e => e.Level == LogLevel.Warning && e.Message.Contains("LockTimeout"));
+                .StructuredEntries.Should()
+                .ContainSingle(e =>
+                    e.Level == LogLevel.Warning
+                    && e.Fields.GetValueOrDefault("ConflictCause") as WriteConflictCause?
+                        == WriteConflictCause.LockTimeout
+                );
         }
 
         [Test]
         public void It_reports_the_cause_when_retries_are_exhausted()
         {
             _exhaustionLogger
-                .Entries.Should()
+                .StructuredEntries.Should()
                 .ContainSingle(e =>
                     e.Level == LogLevel.Error
-                    && e.Message.Contains("exhausted")
-                    && e.Message.Contains("LockTimeout")
+                    && e.Fields.GetValueOrDefault("ConflictCause") as WriteConflictCause?
+                        == WriteConflictCause.LockTimeout
                 );
         }
 

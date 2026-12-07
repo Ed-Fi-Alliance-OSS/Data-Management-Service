@@ -3,6 +3,7 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
+using System.Data;
 using EdFi.DataManagementService.Backend.External;
 using EdFi.DataManagementService.Backend.Mssql;
 using EdFi.DataManagementService.Backend.Tests.Common;
@@ -55,7 +56,9 @@ public class Given_Mssql_CanonicalWriteObservation
         retirements.Should().Be(1, "failed arming must attempt cleanup before returning");
 
         await observer.DisposeAsync();
+#pragma warning disable S3966 // Repeated disposal is deliberate: idempotence is the assertion.
         await observer.DisposeAsync();
+#pragma warning restore S3966
 
         retirements.Should().Be(failFirstRetirement ? 2 : 1);
         CanonicalWriteCountObservation result = await observer.CompleteAsync(
@@ -65,6 +68,22 @@ public class Given_Mssql_CanonicalWriteObservation
         );
         result.Counts.Should().BeNull();
         result.Reason.Should().Be(CanonicalWriteUnavailableReason.ObservationFailed);
+    }
+
+    [TestCase(true, ConnectionState.Closed, true)]
+    [TestCase(true, ConnectionState.Broken, true)]
+    [TestCase(true, ConnectionState.Open, false)]
+    [TestCase(false, ConnectionState.Closed, false)]
+    public void It_skips_pool_retirement_only_when_an_opened_session_was_discarded(
+        bool openWhenPrepared,
+        ConnectionState currentState,
+        bool expectedDiscarded
+    )
+    {
+        MssqlCanonicalWriteCountObserver
+            .IsSessionDiscarded(openWhenPrepared, currentState)
+            .Should()
+            .Be(expectedDiscarded);
     }
 
     [TestCase("MissingInventory")]

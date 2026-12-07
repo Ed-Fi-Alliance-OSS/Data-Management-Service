@@ -6,6 +6,7 @@
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using EdFi.DataManagementService.Backend.Mssql;
+using EdFi.DataManagementService.Core.External.Backend;
 using FluentAssertions;
 using Microsoft.Data.SqlClient;
 using NUnit.Framework;
@@ -69,6 +70,27 @@ public class Given_Mssql_DocumentCacheEnqueueTelemetry
             .And.NotContain("TR_Document_EnqueueProjectionWork")
             .And.NotContain("edfi")
             .And.NotContain("permission was denied");
+    }
+
+    [TestCase(1205, WriteConflictCause.Deadlock)]
+    [TestCase(1222, WriteConflictCause.LockTimeout)]
+    [TestCase(3960, WriteConflictCause.SerializationFailure)]
+    [TestCase(41301, WriteConflictCause.SerializationFailure)]
+    [TestCase(41302, WriteConflictCause.SerializationFailure)]
+    [TestCase(41305, WriteConflictCause.SerializationFailure)]
+    [TestCase(41325, WriteConflictCause.SerializationFailure)]
+    [TestCase(547, WriteConflictCause.Unspecified)]
+    public void It_maps_provider_failures_to_a_bounded_write_conflict_cause(
+        int errorNumber,
+        WriteConflictCause expectedCause
+    )
+    {
+        SqlException exception = CreateSqlException(errorNumber, "provider failure.");
+
+        new MssqlRelationalWriteExceptionClassifier()
+            .GetTransientFailureCause(exception)
+            .Should()
+            .Be(expectedCause);
     }
 
     [TestCase(1205)]

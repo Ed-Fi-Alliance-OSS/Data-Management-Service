@@ -201,6 +201,59 @@ public class Given_Mssql_CanonicalWriteObservation
     }
 
     [Test]
+    public async Task It_acknowledges_an_applied_update_that_changes_no_stored_value_with_zero_counts()
+    {
+        long schoolDocumentId = await SeedSchoolWithAddressAsync();
+        await using SqlConnection connection = new(_database.ConnectionString);
+        await connection.OpenAsync();
+
+        await using MssqlCanonicalWriteCountObserver observer =
+            await MssqlCanonicalWriteCountObserver.PrepareAsync(
+                connection,
+                new CanonicalWriteContext(
+                    new QualifiedResourceName("Ed-Fi", "School"),
+                    CanonicalWriteOperation.Put,
+                    _fixture.MappingSet,
+                    null
+                ),
+                new CanonicalWriteCapability(true, null),
+                new SqlClientPoolClearing(),
+                new CanonicalWriteTelemetry(NullLogger<CanonicalWriteTelemetry>.Instance),
+                CancellationToken.None
+            );
+
+        await using SqlTransaction transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+        var session = new RelationalWriteSession(
+            connection,
+            transaction,
+            canonicalWriteCountObserver: observer
+        );
+        session.SetCanonicalWriteKind(CanonicalWriteKind.Applied);
+        await using (SqlCommand command = connection.CreateCommand())
+        {
+            // The statement touches the row, so the trigger fires, but no stored value differs.
+            command.Transaction = transaction;
+            command.CommandText = """
+                UPDATE [edfi].[SchoolAddress]
+                SET [City] = [City]
+                WHERE [School_DocumentId] = @schoolDocumentId;
+                """;
+            command.Parameters.AddWithValue("@schoolDocumentId", schoolDocumentId);
+            (await command.ExecuteNonQueryAsync()).Should().Be(1);
+        }
+
+        CanonicalWriteCountObservation result = await observer.CompleteAsync(
+            session,
+            CanonicalWriteKind.Applied,
+            CancellationToken.None
+        );
+
+        result.Counts.Should().Be(new CanonicalWriteCounts(0, 0));
+        result.Reason.Should().BeNull();
+        await transaction.RollbackAsync();
+    }
+
+    [Test]
     public async Task It_clears_the_live_connections_exact_pool_when_disarming_fails()
     {
         var settings = new SqlConnectionStringBuilder(_database.ConnectionString)
