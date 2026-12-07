@@ -58,7 +58,10 @@ public class IdentificationCodeQueryValidationTests
             ),
             TraceId: new TraceId(""),
             RouteQualifiers: []
-        );
+        )
+        {
+            QueryString = BuildQueryString(queryParameters),
+        };
 
         RequestInfo requestInfo = new(
             frontendRequest,

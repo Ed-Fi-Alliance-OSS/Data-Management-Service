@@ -138,7 +138,7 @@ Feature: Live resource endpoints filter by change version.
              When a GET request is made to "/changeQueries/v1/availableChangeVersions"
              Then it should respond with 200
               And the response body path "newestChangeVersion" is stored in request variable "liveProgramBVersion"
-             When a GET request is made to "/ed-fi/programs?minChangeVersion={liveProgramBVersion}&totalCount=true"
+             When a GET request is made to "/ed-fi/programs?minChangeVersion=bad&MINCHANGEVERSION={liveProgramBVersion}&totalCount=true"
              Then it should respond with 200
               And total of records should be 1
               And the response body path "0.programName" should have value "Live Filter Program B"

@@ -106,9 +106,7 @@ internal static class CursorRequestValidator
     /// Validates the cursor parameters of a request.
     /// </summary>
     /// <param name="queryParameters">
-    /// The request's query parameters, already canonicalized at the HTTP boundary. Lookups here are
-    /// ordinal on the canonical spelling: matching case-insensitively a second time would duplicate
-    /// the boundary's job and hide a canonicalization regression rather than fail a test.
+    /// Core's ordinal-ignore-case lookup of the final value supplied for each query name.
     /// </param>
     /// <param name="maximumPageSize">The configured maximum page size.</param>
     /// <param name="orderingMode">

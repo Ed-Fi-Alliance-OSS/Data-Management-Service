@@ -66,9 +66,7 @@ internal class ValidatePartitionQueryMiddleware(
     );
 
     /// <summary>
-    /// The parameter names this operation owns, matched case-sensitively. The five reserved paging
-    /// names are matched the way <see cref="ValidateQueryMiddleware" /> parses them, and the count is
-    /// matched the way <see cref="PartitionRequestValidator" /> looks it up.
+    /// The parameter names this operation excludes from resource filters and ignored-name warnings.
     /// </summary>
     /// <remarks>
     /// A name listed here is removed from filter matching, so it cannot also be filtered on. That is
@@ -76,10 +74,11 @@ internal class ValidatePartitionQueryMiddleware(
     /// stays filterable on the collection GET, which is the recorded consequence of serving the
     /// published count-parameter name. Nothing outside this list is reserved.
     /// </remarks>
-    private static readonly string[] _ordinalOwnedParameters =
+    private static readonly string[] _ownedParameters =
     [
         .. PartitionRequestValidator.ReservedParameters,
         PartitionRequestValidator.NumberParameter,
+        .. ChangeVersionParameterValidator.ReservedParameterNames,
     ];
 
     public async Task Execute(RequestInfo requestInfo, Func<Task> next)
@@ -99,9 +98,8 @@ internal class ValidatePartitionQueryMiddleware(
         await IgnoredQueryParameterWarning.ReportAround(
             requestInfo,
             IgnoredQueryParameterWarning.IgnoredNames(
-                requestInfo.FrontendRequest.QueryParameters,
-                _ordinalOwnedParameters,
-                ChangeVersionParameterValidator.ReservedParameterNames,
+                requestInfo.FrontendRequest.QueryParameters.Keys,
+                _ownedParameters,
                 queryFields
             ),
             _logger,
@@ -147,8 +145,7 @@ internal class ValidatePartitionQueryMiddleware(
         ResourceQueryFilterResult filterResult = ResourceQueryFilterValidator.Validate(
             requestInfo.FrontendRequest.QueryParameters,
             queryFields.Value,
-            ordinalExcludedNames: _ordinalOwnedParameters,
-            ignoreCaseExcludedNames: ChangeVersionParameterValidator.ReservedParameterNames
+            _ownedParameters
         );
 
         switch (filterResult)

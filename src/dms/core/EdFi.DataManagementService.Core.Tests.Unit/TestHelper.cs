@@ -40,6 +40,15 @@ public static class TestHelper
     internal static MemoryStream? JsonBodyStream(string? json) =>
         json is null ? null : new MemoryStream(Encoding.UTF8.GetBytes(json), writable: false);
 
+    internal static string BuildQueryString(params (string Key, string Value)[] parameters) =>
+        parameters.Length == 0
+            ? string.Empty
+            : "?"
+                + string.Join(
+                    "&",
+                    parameters.Select(p => $"{Uri.EscapeDataString(p.Key)}={Uri.EscapeDataString(p.Value)}")
+                );
+
     internal static RequestInfo RequestInfoWithRelationalMappingSet(
         string traceId = "",
         IServiceProvider? serviceProvider = null

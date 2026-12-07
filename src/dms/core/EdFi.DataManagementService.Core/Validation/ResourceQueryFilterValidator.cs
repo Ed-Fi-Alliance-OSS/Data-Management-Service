@@ -57,31 +57,24 @@ internal static class ResourceQueryFilterValidator
     /// <summary>
     /// Validates the resource-property filters of a request.
     /// </summary>
-    /// <param name="queryParameters">The request's query parameters.</param>
+    /// <param name="queryParameters">The final decoded spelling and value of each query parameter.</param>
     /// <param name="possibleQueryFields">The query fields this resource exposes.</param>
-    /// <param name="ordinalExcludedNames">
-    /// Parameter names this operation owns, matched case-sensitively, consistent with how the operation
-    /// parses them.
-    /// </param>
-    /// <param name="ignoreCaseExcludedNames">
-    /// Parameter names this operation owns, matched case-insensitively, consistent with how the
-    /// operation looks them up.
-    /// </param>
+    /// <param name="excludedNames">The parameter names this operation owns, matched case-insensitively.</param>
     internal static ResourceQueryFilterResult Validate(
         IReadOnlyDictionary<string, string> queryParameters,
         QueryField[] possibleQueryFields,
-        IReadOnlyList<string> ordinalExcludedNames,
-        IReadOnlyList<string> ignoreCaseExcludedNames
+        IReadOnlyList<string> excludedNames
     )
     {
         ArgumentNullException.ThrowIfNull(queryParameters);
         ArgumentNullException.ThrowIfNull(possibleQueryFields);
-        ArgumentNullException.ThrowIfNull(ordinalExcludedNames);
-        ArgumentNullException.ThrowIfNull(ignoreCaseExcludedNames);
+        ArgumentNullException.ThrowIfNull(excludedNames);
 
-        IEnumerable<KeyValuePair<string, string>> filterQueryTerms = queryParameters
-            .ExceptBy(ordinalExcludedNames, (term) => term.Key)
-            .ExceptBy(ignoreCaseExcludedNames, (term) => term.Key, StringComparer.OrdinalIgnoreCase);
+        IEnumerable<KeyValuePair<string, string>> filterQueryTerms = queryParameters.ExceptBy(
+            excludedNames,
+            term => term.Key,
+            StringComparer.OrdinalIgnoreCase
+        );
 
         List<QueryElement> queryElements = [];
 

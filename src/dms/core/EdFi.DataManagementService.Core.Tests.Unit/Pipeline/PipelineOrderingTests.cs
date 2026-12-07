@@ -759,10 +759,13 @@ public class PipelineOrderingTests
                 Path: "/ed-fi/academicWeeks",
                 Form: null,
                 Headers: [],
-                QueryParameters: new Dictionary<string, string>(StringComparer.Ordinal) { ["limit"] = "-1" },
+                QueryParameters: [],
                 TraceId: new TraceId("pipeline-composition"),
                 RouteQualifiers: []
-            );
+            )
+            {
+                QueryString = "?limit=-1",
+            };
             RequestInfo requestInfo = new(
                 frontendRequest,
                 RequestMethod.GET,
