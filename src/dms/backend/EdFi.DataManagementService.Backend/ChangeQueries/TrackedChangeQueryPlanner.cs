@@ -535,7 +535,10 @@ internal sealed class TrackedChangeQueryPlanner(SqlDialect dialect)
                 + $"live.{Quote(_descriptorProbe.ResourceKeyIdColumn)} = {ResourceKeyIdParameterName} "
                 + $"AND {BuildLiveDescriptorUriMatch("live", namespaceColumn.OldColumnName, codeValueColumn.OldColumnName)}"
         );
-        predicates.Add($"live.{Quote(_documentIdColumn)} IS NULL");
+        // Test the clustered key, which UX_Descriptor_UriLowered_ResourceKeyId carries, so the probe is
+        // answered from the index it seeks. DocumentId is not in that index, and SQL Server compatibility
+        // level 160 fetched it with a key lookup per recreated descriptor.
+        predicates.Add($"live.{Quote(_descriptorProbe.DescriptorIdColumn)} IS NULL");
     }
 
     private string BuildLiveDescriptorUriMatch(
