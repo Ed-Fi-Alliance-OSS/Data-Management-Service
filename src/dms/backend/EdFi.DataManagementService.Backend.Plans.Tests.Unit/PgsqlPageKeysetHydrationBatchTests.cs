@@ -369,13 +369,51 @@ public class Given_Postgresql_Hydration_Batches_Without_A_Keyset_Temp_Table
         batch.Should().NotContain(_pageRelation);
         Statements(batch).Should().HaveCount(resultSetCount);
 
+        // A guard may name the keyset parameter inside a string literal. Only those exact literals are
+        // masked, so an executable reference anywhere else in the guard would still be caught.
+        var executableSql = rewritten
+            .Sql.Replace(QuotedKeysetParameterLiteral, "''", StringComparison.Ordinal)
+            .Replace(DollarQuotedKeysetParameterLiteral, "''", StringComparison.Ordinal);
+
         rewritten.Parameters.Should().BeEmpty();
-        rewritten.Sql.Should().NotContain("@");
-        rewritten.Sql.Should().NotContain("page_document_ids").And.NotContain("set_config");
+        executableSql.Should().NotContain("@");
+        executableSql.Should().NotContain("page_document_ids").And.NotContain("set_config");
         rewritten.Sql.Should().NotContain("dms.page_keyset");
         CountOf(rewritten.Sql, substitutedRelation).Should().Be(CountOf(batch, singleRelation));
         Statements(rewritten.Sql).Should().HaveCount(resultSetCount);
     }
+
+    [TestCaseSource(nameof(KeysetReadingGuardSuffixes))]
+    public void It_rejects_a_guard_that_reads_the_page_keyset_array(string guardSuffix)
+    {
+        var act = () =>
+            HydrationBatchBuilder.BuildGuardedSingleDocumentBatch(
+                _plan,
+                SqlDialect.Pgsql,
+                Options(),
+                $"{_guard} {guardSuffix}"
+            );
+
+        act.Should()
+            .Throw<InvalidOperationException>()
+            .WithMessage("*still reads the page keyset array parameter '@page_document_ids'*");
+    }
+
+    private static IEnumerable<TestCaseData> KeysetReadingGuardSuffixes()
+    {
+        yield return new TestCaseData("AND cardinality(@page_document_ids) > 0").SetArgDisplayNames(
+            "direct reference"
+        );
+
+        // PostgreSQL reads "a$t$" as one identifier, so neither "$t$" opens a dollar-quoted string.
+        yield return new TestCaseData(
+            "AND EXISTS (\n    SELECT 1 AS a$t$\n    WHERE cardinality(@page_document_ids) > 0\n    ORDER BY a$t$\n)"
+        ).SetArgDisplayNames("reference between identifiers ending in a dollar-quote tag");
+    }
+
+    private const string QuotedKeysetParameterLiteral = "'@page_document_ids'";
+
+    private const string DollarQuotedKeysetParameterLiteral = "$t$@page_document_ids$t$";
 
     private static IEnumerable<TestCaseData> CompositeGuards()
     {
@@ -389,6 +427,12 @@ public class Given_Postgresql_Hydration_Batches_Without_A_Keyset_Temp_Table
 
         yield return new TestCaseData(guard).SetArgDisplayNames("single-line guard");
         yield return new TestCaseData(multilineGuard).SetArgDisplayNames("multiline guard");
+        yield return new TestCaseData(
+            $"{guard} AND length({QuotedKeysetParameterLiteral}) > 0"
+        ).SetArgDisplayNames("guard quoting the keyset parameter name");
+        yield return new TestCaseData(
+            $"{guard} AND length({DollarQuotedKeysetParameterLiteral}) > 0"
+        ).SetArgDisplayNames("guard dollar-quoting the keyset parameter name");
     }
 
     [Test]

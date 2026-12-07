@@ -7,7 +7,6 @@ using System.Collections.Concurrent;
 using System.Data;
 using System.Data.Common;
 using System.Runtime.CompilerServices;
-using System.Text.RegularExpressions;
 using EdFi.DataManagementService.Backend.Ddl;
 using EdFi.DataManagementService.Backend.External;
 using EdFi.DataManagementService.Backend.External.Plans;
@@ -671,14 +670,146 @@ public static class HydrationBatchBuilder
     }
 
     /// <summary>
-    /// Whether <paramref name="sql"/> reads the page keyset array parameter, matched as a whole token.
+    /// Whether <paramref name="sql"/> executes the page keyset array parameter, matched as a whole token.
     /// </summary>
-    private static bool ReadsPgsqlKeysetArray(string sql, SqlRelationRef.PgsqlPageKeyset pageKeyset) =>
-        Regex.IsMatch(
-            sql,
-            $"@{Regex.Escape(pageKeyset.DocumentIdsParameterName)}(?![A-Za-z0-9_])",
-            RegexOptions.CultureInvariant
-        );
+    /// <remarks>
+    /// The guard predicate is caller-supplied SQL, so the parameter's name can appear there as inert text.
+    /// As the composite statement rewriter does, this skips string literals, quoted identifiers, line and
+    /// block comments, and dollar-quoted strings, and reports only an executable bind marker.
+    /// </remarks>
+    private static bool ReadsPgsqlKeysetArray(string sql, SqlRelationRef.PgsqlPageKeyset pageKeyset)
+    {
+        var marker = $"@{pageKeyset.DocumentIdsParameterName}";
+        var index = 0;
+
+        while (index < sql.Length)
+        {
+            var current = sql[index];
+            var next = index + 1 < sql.Length ? sql[index + 1] : '\0';
+
+            if (current is '\'' or '"')
+            {
+                index = SkipDelimited(sql, index, current);
+            }
+            else if (current == '-' && next == '-')
+            {
+                var lineEnd = sql.IndexOfAny(['\r', '\n'], index);
+                index = lineEnd < 0 ? sql.Length : lineEnd;
+            }
+            else if (current == '/' && next == '*')
+            {
+                index = SkipBlockComment(sql, index);
+            }
+            else if (current == '$' && TryGetDollarQuoteDelimiter(sql, index, out var delimiter))
+            {
+                var closing = sql.IndexOf(delimiter, index + delimiter.Length, StringComparison.Ordinal);
+                index = closing < 0 ? sql.Length : closing + delimiter.Length;
+            }
+            else if (
+                current == '@'
+                && string.CompareOrdinal(sql, index, marker, 0, marker.Length) == 0
+                && (index + marker.Length == sql.Length || !IsSqlNamePart(sql[index + marker.Length]))
+            )
+            {
+                return true;
+            }
+            else
+            {
+                index++;
+            }
+        }
+
+        return false;
+
+        static int SkipDelimited(string sql, int start, char delimiter)
+        {
+            var index = start + 1;
+
+            while (index < sql.Length)
+            {
+                if (sql[index] != delimiter)
+                {
+                    index++;
+                }
+                else if (index + 1 < sql.Length && sql[index + 1] == delimiter)
+                {
+                    index += 2;
+                }
+                else
+                {
+                    return index + 1;
+                }
+            }
+
+            return sql.Length;
+        }
+
+        static int SkipBlockComment(string sql, int start)
+        {
+            var index = start;
+            var depth = 0;
+
+            while (index < sql.Length)
+            {
+                if (index + 1 < sql.Length && sql[index] == '/' && sql[index + 1] == '*')
+                {
+                    depth++;
+                    index += 2;
+                }
+                else if (index + 1 < sql.Length && sql[index] == '*' && sql[index + 1] == '/')
+                {
+                    depth--;
+                    index += 2;
+
+                    if (depth == 0)
+                    {
+                        return index;
+                    }
+                }
+                else
+                {
+                    index++;
+                }
+            }
+
+            return sql.Length;
+        }
+
+        static bool TryGetDollarQuoteDelimiter(string sql, int start, out string delimiter)
+        {
+            delimiter = string.Empty;
+
+            // A "$" that continues an identifier or a positional parameter ("a$t$", "$1") is part of
+            // that token, so it cannot open a dollar-quoted string.
+            if (start > 0 && (IsSqlNamePart(sql[start - 1]) || sql[start - 1] == '$'))
+            {
+                return false;
+            }
+
+            // The tag follows unquoted-identifier rules without "$": it may be empty, but cannot
+            // start with a digit.
+            if (start + 1 < sql.Length && char.IsDigit(sql[start + 1]))
+            {
+                return false;
+            }
+
+            var end = start + 1;
+
+            while (end < sql.Length && IsSqlNamePart(sql[end]))
+            {
+                end++;
+            }
+
+            if (end < sql.Length && sql[end] == '$')
+            {
+                delimiter = sql[start..(end + 1)];
+            }
+
+            return delimiter.Length > 0;
+        }
+
+        static bool IsSqlNamePart(char value) => char.IsLetterOrDigit(value) || value == '_';
+    }
 
     private static SqlRelationRef.PgsqlPageKeyset RequirePgsqlPageKeyset(KeysetTableContract keyset)
     {
