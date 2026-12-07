@@ -7,10 +7,8 @@ using System.Data.Common;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
-using EdFi.DataManagementService.Backend.External;
-using EdFi.DataManagementService.Backend.External.Plans;
-using EdFi.DataManagementService.Backend.Plans;
-using EdFi.DataManagementService.Core.External.Model;
+using Npgsql;
+using NpgsqlTypes;
 
 namespace EdFi.DataManagementService.Performance.Harness.Measurement;
 
@@ -38,8 +36,8 @@ public sealed record PgsqlExplainedStatement(PgsqlBatchStatement Statement, stri
 
 /// <summary>
 /// One parameter a replayed statement binds: its name, its value, and, for the page keyset array
-/// only, the production configuration that types it. Captured values carry no configuration, so
-/// the provider infers their type exactly as it did before replay modes existed.
+/// only, the configuration that types it as production does. Captured values carry no
+/// configuration, so the provider infers their type exactly as it did before replay modes existed.
 /// </summary>
 public sealed record PgsqlReplayParameter(
     string Name,
@@ -80,27 +78,44 @@ public static class PgsqlPlanCapture
 
     private const string SelectingStatementPrefix = "WITH page_ids AS (";
 
-    private const string KeysetParameterName = KeysetTableConventions.PgsqlDocumentIdsParameterName;
+    /// <summary>
+    /// The PostgreSQL page keyset array parameter, without its <c>@</c>. It equals production's
+    /// <c>KeysetTableConventions.PgsqlDocumentIdsParameterName</c>, which the harness cannot name: the
+    /// traditional baseline overlays this harness onto a subject that predates it.
+    /// </summary>
+    public const string KeysetParameterName = "page_document_ids";
 
-    private const string SetCarrier = $"set_config('{KeysetTableConventions.PgsqlCarrierSettingName}'";
+    /// <summary>
+    /// The transaction-local setting that carries a query keyset's selected ids. It equals production's
+    /// <c>KeysetTableConventions.PgsqlCarrierSettingName</c>, for the reason given on
+    /// <see cref="KeysetParameterName" />.
+    /// </summary>
+    public const string CarrierSettingName = "dms.page_keyset";
+
+    /// <summary>
+    /// The keyset temp table of a subject that predates the carrier.
+    /// </summary>
+    public const string LegacyKeysetTableName = "page";
+
+    private const string CarrierLiteral = $"'{CarrierSettingName}'";
+
+    private const string SetCarrier = $"set_config({CarrierLiteral}";
 
     private const string SetCarrierCall = SetCarrier + ", ";
 
+    private const string LegacyDropStatement = $"DROP TABLE IF EXISTS \"{LegacyKeysetTableName}\"";
+
+    private const string LegacyCreatePrefix = $"CREATE TEMP TABLE \"{LegacyKeysetTableName}\" (";
+
+    private const string LegacyFillPrefix = $"INSERT INTO \"{LegacyKeysetTableName}\" (";
+
     /// <summary>
-    /// The query keyset the replay hands to the production binder.
-    /// <see cref="HydrationBatchBuilder.CreatePgsqlKeysetBinding" /> binds every query keyset alike, as
-    /// a typed <c>NULL</c>, whatever its plan; the replay holds only the captured SQL and values, so it
-    /// asks with this placeholder and takes the name, value and typing from production.
+    /// The <c>bigint[]</c> type production gives the page keyset array.
+    /// <see cref="NpgsqlDbType.Array" /> combines with an element type by design, though the enum
+    /// carries no <c>[Flags]</c> attribute.
     /// </summary>
-    private static readonly PageKeysetSpec.Query _bindingQueryKeyset = new(
-        new PageDocumentIdSqlPlan(
-            string.Empty,
-            TotalCountSql: null,
-            PageParametersInOrder: [],
-            TotalCountParametersInOrder: null
-        ),
-        new Dictionary<string, object?>(),
-        PageOrderingMode.DocumentId
+    private static readonly NpgsqlDbType _bigintArrayDbType = (NpgsqlDbType)(
+        (int)NpgsqlDbType.Array | (int)NpgsqlDbType.Bigint
     );
 
     public static string ExplainSql(string statementSql) =>
@@ -261,7 +276,11 @@ public static class PgsqlPlanCapture
     /// <list type="bullet">
     /// <item>The hydration modes refuse a captured <c>page_document_ids</c> value (PostgreSQL paging
     /// plans reserve the name for the keyset), require the batch shape of their keyset kind, and bind
-    /// the production keyset parameter on exactly the statements that reference it.</item>
+    /// the keyset parameter, typed as production types it, on exactly the statements that reference
+    /// it.</item>
+    /// <item><see cref="PgsqlReplayMode.LegacyTempTableQuery" /> requires the legacy temp-table batch,
+    /// executes its setup statements as-is, and binds every reference from the captured values; it
+    /// injects nothing.</item>
     /// <item><see cref="PgsqlReplayMode.NoKeyset" /> binds every reference, <c>page_document_ids</c>
     /// included, from the captured values and injects nothing.</item>
     /// <item>In every mode, a reference with no source fails before execution, naming the statement
@@ -287,19 +306,20 @@ public static class PgsqlPlanCapture
             .. statements.Select(statement => ParameterReferences(statement.Sql)),
         ];
 
-        PgsqlKeysetParameterBinding? keysetBinding = mode switch
+        PgsqlReplayParameter? keysetBinding = mode switch
         {
-            PgsqlReplayMode.ResourceQuery => HydrationBatchBuilder.CreatePgsqlKeysetBinding(
-                _bindingQueryKeyset
-            ),
-            PgsqlReplayMode.SelectedPage selectedPage => HydrationBatchBuilder.CreatePgsqlKeysetBinding(
-                new PageKeysetSpec.SelectedPage(selectedPage.DocumentIds)
-            ),
+            PgsqlReplayMode.ResourceQuery => KeysetBinding(DBNull.Value),
+            PgsqlReplayMode.SelectedPage selectedPage => KeysetBinding(selectedPage.DocumentIds.ToArray()),
+            PgsqlReplayMode.LegacyTempTableQuery => null,
             PgsqlReplayMode.NoKeyset => null,
             _ => throw new ArgumentOutOfRangeException(nameof(mode), mode, "Unexpected replay mode."),
         };
 
-        if (keysetBinding is not null)
+        if (mode is PgsqlReplayMode.LegacyTempTableQuery)
+        {
+            EnsureLegacyTempTableBatch(statements);
+        }
+        else if (keysetBinding is not null)
         {
             EnsureHydrationBatchMatchesMode(statements, references, parameterValues, mode);
         }
@@ -313,6 +333,77 @@ public static class PgsqlPlanCapture
         ];
     }
 
+    /// <summary>
+    /// The page keyset array binding production makes: the <c>@page_document_ids</c> parameter typed
+    /// <c>bigint[]</c>, holding <c>NULL</c> for a query keyset (the readers then read the carrier) or the
+    /// selected ids in caller order.
+    /// </summary>
+    private static PgsqlReplayParameter KeysetBinding(object value) =>
+        new($"@{KeysetParameterName}", value, ConfigureKeysetParameter);
+
+    private static void ConfigureKeysetParameter(DbParameter parameter)
+    {
+        if (parameter is not NpgsqlParameter npgsqlParameter)
+        {
+            throw new PerfObservationException(
+                "The PostgreSQL page keyset binding requires an NpgsqlParameter instance."
+            );
+        }
+
+        npgsqlParameter.NpgsqlDbType = _bigintArrayDbType;
+    }
+
+    /// <summary>
+    /// The legacy query keyset batch drops and creates the <c>"page"</c> temp table, fills it from the
+    /// page selection, and joins it in every reader. It never touches the carrier, so a batch that
+    /// does, or that lacks the table's setup and fill, is not the batch this mode replays.
+    /// </summary>
+    private static void EnsureLegacyTempTableBatch(IReadOnlyList<PgsqlBatchStatement> statements)
+    {
+        const string ModeName = nameof(PgsqlReplayMode.LegacyTempTableQuery);
+
+        PgsqlBatchStatement? carrierStatement = statements.FirstOrDefault(statement =>
+            statement.Sql.Contains(CarrierLiteral, StringComparison.Ordinal)
+        );
+        if (carrierStatement is not null)
+        {
+            throw new PerfObservationException(
+                $"The {ModeName} replay requires a batch that never touches the '{CarrierSettingName}' "
+                    + $"carrier; statement {carrierStatement.StatementNumber} does."
+            );
+        }
+
+        if (
+            statements.Count < 2
+            || statements[0].Kind != PgsqlStatementKind.Setup
+            || !statements[0].Sql.Equals(LegacyDropStatement, StringComparison.Ordinal)
+            || statements[1].Kind != PgsqlStatementKind.Setup
+            || !statements[1].Sql.StartsWith(LegacyCreatePrefix, StringComparison.Ordinal)
+        )
+        {
+            throw new PerfObservationException(
+                $"The {ModeName} replay requires statements 1 and 2 to drop and create the "
+                    + $"\"{LegacyKeysetTableName}\" keyset temp table; statement 1 is "
+                    + $"'{Preview(statements[0].Sql)}'."
+            );
+        }
+
+        if (
+            !statements
+                .Skip(2)
+                .Any(statement =>
+                    statement.Kind == PgsqlStatementKind.Explained
+                    && statement.Sql.Contains(LegacyFillPrefix, StringComparison.Ordinal)
+                )
+        )
+        {
+            throw new PerfObservationException(
+                $"The {ModeName} replay requires a statement that fills the \"{LegacyKeysetTableName}\" "
+                    + "keyset temp table; no statement does."
+            );
+        }
+    }
+
     private static void EnsureHydrationBatchMatchesMode(
         IReadOnlyList<PgsqlBatchStatement> statements,
         IReadOnlyList<IReadOnlyList<string>> references,
@@ -321,6 +412,17 @@ public static class PgsqlPlanCapture
     )
     {
         string modeName = mode.GetType().Name;
+
+        PgsqlBatchStatement? setupStatement = statements.FirstOrDefault(statement =>
+            statement.Kind == PgsqlStatementKind.Setup
+        );
+        if (setupStatement is not null)
+        {
+            throw new PerfObservationException(
+                $"The {modeName} replay requires a batch that creates no table; statement "
+                    + $"{setupStatement.StatementNumber} is '{Preview(setupStatement.Sql)}'."
+            );
+        }
 
         foreach (string capturedName in parameterValues.Keys)
         {
@@ -345,7 +447,7 @@ public static class PgsqlPlanCapture
             {
                 throw new PerfObservationException(
                     "The ResourceQuery replay requires statement 1 to select the page and set the "
-                        + $"'{KeysetTableConventions.PgsqlCarrierSettingName}' carrier; statement 1 is "
+                        + $"'{CarrierSettingName}' carrier; statement 1 is "
                         + $"'{Preview(first.Sql)}'."
                 );
             }
@@ -359,7 +461,7 @@ public static class PgsqlPlanCapture
             {
                 throw new PerfObservationException(
                     $"The {modeName} replay requires a batch that sets no "
-                        + $"'{KeysetTableConventions.PgsqlCarrierSettingName}' carrier; statement "
+                        + $"'{CarrierSettingName}' carrier; statement "
                         + $"{setting.StatementNumber} sets it."
                 );
             }
@@ -378,7 +480,7 @@ public static class PgsqlPlanCapture
         PgsqlBatchStatement statement,
         IReadOnlyList<string> references,
         IReadOnlyDictionary<string, object?> parameterValues,
-        PgsqlKeysetParameterBinding? keysetBinding
+        PgsqlReplayParameter? keysetBinding
     )
     {
         bool bindsKeyset = false;
@@ -425,13 +527,7 @@ public static class PgsqlPlanCapture
         ];
         if (bindsKeyset)
         {
-            parameters.Add(
-                new PgsqlReplayParameter(
-                    keysetBinding!.ParameterName,
-                    keysetBinding.Value,
-                    keysetBinding.ConfigureParameter
-                )
-            );
+            parameters.Add(keysetBinding!);
         }
 
         return new PgsqlReplayStatement(statement, parameters);

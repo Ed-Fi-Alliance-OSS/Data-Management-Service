@@ -50,6 +50,41 @@ internal static class PgsqlReplaySamples
 
     public static ResourceReadPlan Plan => _plan.Value;
 
+    /// <summary>
+    /// A query keyset batch as the traditional baseline subject (<c>5656477957eb</c>) emits it, before the
+    /// carrier existed. Statements 1 to 4 are verbatim from that commit's
+    /// <c>Given_HydrationBatchBuilder_With_Query_Keyset.It_should_emit_query_keyset_batch_with_terminated_statement_boundaries</c>
+    /// pin, and the reader is verbatim from its
+    /// <c>PgsqlPlanDialectTests.It_should_emit_canonical_document_metadata_select</c> pin.
+    /// </summary>
+    public const string LegacyQueryKeysetBatch = """
+        DROP TABLE IF EXISTS "page";
+        CREATE TEMP TABLE "page" ("DocumentId" bigint PRIMARY KEY) ON COMMIT DROP;
+
+        WITH page_ids AS (
+        SELECT r."DocumentId" FROM "edfi"."School" r ORDER BY r."DocumentId" LIMIT @limit OFFSET @offset
+        )
+        INSERT INTO "page" ("DocumentId")
+        SELECT "DocumentId" FROM page_ids;
+
+        SELECT COUNT(*) AS TotalCount FROM "edfi"."School" r;
+
+        SELECT
+            d."DocumentId",
+            d."DocumentUuid",
+            d."ContentVersion",
+            d."IdentityVersion",
+            d."ContentLastModifiedAt",
+            d."IdentityLastModifiedAt"
+        FROM "dms"."Document" d
+        INNER JOIN "page" k ON d."DocumentId" = k."DocumentId"
+        ORDER BY d."DocumentId";
+
+        """;
+
+    public static IReadOnlyDictionary<string, object?> LegacyQueryKeysetValues =>
+        new Dictionary<string, object?> { ["offset"] = 0L, ["limit"] = 25L };
+
     public static PageKeysetSpec.Query QueryKeyset(string? filterParameterName = null)
     {
         Dictionary<string, object?> values = new()
@@ -402,6 +437,230 @@ public class Given_A_Compiled_Pgsql_Selected_Page_Batch
             replayed.Value.Should().BeOfType<long[]>().Which.Should().Equal(ids);
         }
     }
+
+    [TestCase(1)]
+    [TestCase(25)]
+    [TestCase(500)]
+    public void It_binds_a_selected_page_of_each_tested_size_exactly_as_production_does(int size)
+    {
+        long[] ids = [.. Enumerable.Range(1, size).Select(index => (long)(size - index + 1) * 10L)];
+        IReadOnlyList<PgsqlReplayStatement> plan = PgsqlPlanCapture.PlanReplay(
+            _batch,
+            new Dictionary<string, object?>(),
+            new PgsqlReplayMode.SelectedPage(ids)
+        );
+        NpgsqlParameter production = PgsqlReplaySamples.ProductionKeysetParameter(
+            new PageKeysetSpec.SelectedPage(ids)
+        );
+
+        NpgsqlParameter replayed = PgsqlReplaySamples.Materialize(
+            plan.SelectMany(replay => replay.Parameters).First(PgsqlReplaySamples.IsKeyset)
+        );
+
+        replayed.ParameterName.Should().Be(production.ParameterName);
+        replayed.NpgsqlDbType.Should().Be(production.NpgsqlDbType);
+        replayed.Value.Should().BeOfType<long[]>().Which.Should().Equal((long[])production.Value!);
+    }
+}
+
+[TestFixture]
+public class Given_The_Replay_Keyset_Names
+{
+    [Test]
+    public void It_uses_the_production_keyset_parameter_and_carrier_names()
+    {
+        PgsqlPlanCapture
+            .KeysetParameterName.Should()
+            .Be(KeysetTableConventions.PgsqlDocumentIdsParameterName);
+        PgsqlPlanCapture.CarrierSettingName.Should().Be(KeysetTableConventions.PgsqlCarrierSettingName);
+    }
+}
+
+[TestFixture]
+public class Given_A_Legacy_Temp_Table_Query_Batch
+{
+    private IReadOnlyList<PgsqlReplayStatement> _plan = null!;
+
+    [OneTimeSetUp]
+    public void OneTimeSetUp()
+    {
+        _plan = PgsqlPlanCapture.PlanReplay(
+            PgsqlReplaySamples.LegacyQueryKeysetBatch,
+            PgsqlReplaySamples.LegacyQueryKeysetValues,
+            new PgsqlReplayMode.LegacyTempTableQuery()
+        );
+    }
+
+    [Test]
+    public void It_executes_the_drop_and_create_as_setup_and_explains_the_rest()
+    {
+        _plan
+            .Select(replay => replay.Statement.Kind)
+            .Should()
+            .Equal(
+                PgsqlStatementKind.Setup,
+                PgsqlStatementKind.Setup,
+                PgsqlStatementKind.Explained,
+                PgsqlStatementKind.Explained,
+                PgsqlStatementKind.Explained
+            );
+    }
+
+    [Test]
+    public void It_binds_the_captured_paging_values_on_the_filling_statement_and_injects_no_keyset()
+    {
+        _plan[2]
+            .Parameters.Should()
+            .Equal(
+                new PgsqlReplayParameter("offset", 0L, null),
+                new PgsqlReplayParameter("limit", 25L, null)
+            );
+        _plan.Where((_, index) => index != 2).SelectMany(replay => replay.Parameters).Should().BeEmpty();
+    }
+
+    [Test]
+    public void It_binds_exactly_what_the_pre_mode_replay_bound()
+    {
+        _plan
+            .Select(replay =>
+                replay.Parameters.Select(parameter => (parameter.Name, parameter.Value)).ToList()
+            )
+            .Should()
+            .BeEquivalentTo(
+                PgsqlReplaySamples.PreModeBinding(
+                    PgsqlReplaySamples.LegacyQueryKeysetBatch,
+                    PgsqlReplaySamples.LegacyQueryKeysetValues
+                ),
+                options => options.WithStrictOrdering()
+            );
+    }
+
+    [Test]
+    public void It_rejects_the_carrier_resource_query_batch()
+    {
+        PageKeysetSpec.Query keyset = PgsqlReplaySamples.QueryKeyset();
+
+        FluentActions
+            .Invoking(() =>
+                PgsqlPlanCapture.PlanReplay(
+                    PgsqlReplaySamples.ResourceQueryBatch(keyset),
+                    keyset.ParameterValues,
+                    new PgsqlReplayMode.LegacyTempTableQuery()
+                )
+            )
+            .Should()
+            .Throw<PerfObservationException>()
+            .WithMessage(
+                "The LegacyTempTableQuery replay requires a batch that never touches the 'dms.page_keyset' "
+                    + "carrier; statement 1 does."
+            );
+    }
+
+    [Test]
+    public void It_rejects_the_carrier_selected_page_batch()
+    {
+        FluentActions
+            .Invoking(() =>
+                PgsqlPlanCapture.PlanReplay(
+                    PgsqlReplaySamples.SelectedPageBatch(),
+                    new Dictionary<string, object?>(),
+                    new PgsqlReplayMode.LegacyTempTableQuery()
+                )
+            )
+            .Should()
+            .Throw<PerfObservationException>()
+            .WithMessage("The LegacyTempTableQuery replay requires *");
+    }
+
+    [Test]
+    public void It_rejects_a_batch_whose_setup_creates_another_table()
+    {
+        string otherTable = PgsqlReplaySamples.LegacyQueryKeysetBatch.Replace(
+            "CREATE TEMP TABLE \"page\"",
+            "CREATE TEMP TABLE \"other\"",
+            StringComparison.Ordinal
+        );
+
+        FluentActions
+            .Invoking(() =>
+                PgsqlPlanCapture.PlanReplay(
+                    otherTable,
+                    PgsqlReplaySamples.LegacyQueryKeysetValues,
+                    new PgsqlReplayMode.LegacyTempTableQuery()
+                )
+            )
+            .Should()
+            .Throw<PerfObservationException>()
+            .WithMessage(
+                "The LegacyTempTableQuery replay requires statements 1 and 2 to drop and create the \"page\" "
+                    + "keyset temp table; statement 1 is 'DROP TABLE IF EXISTS \"page\"'."
+            );
+    }
+
+    [Test]
+    public void It_rejects_a_batch_that_never_fills_the_table()
+    {
+        string unfilled = string.Join(
+            ";\n",
+            PgsqlPlanCapture
+                .SplitHydrationBatch(PgsqlReplaySamples.LegacyQueryKeysetBatch)
+                .Where(statement => statement.StatementNumber != 3)
+                .Select(statement => statement.Sql)
+        );
+
+        FluentActions
+            .Invoking(() =>
+                PgsqlPlanCapture.PlanReplay(
+                    unfilled,
+                    PgsqlReplaySamples.LegacyQueryKeysetValues,
+                    new PgsqlReplayMode.LegacyTempTableQuery()
+                )
+            )
+            .Should()
+            .Throw<PerfObservationException>()
+            .WithMessage(
+                "The LegacyTempTableQuery replay requires a statement that fills the \"page\" keyset temp "
+                    + "table; no statement does."
+            );
+    }
+
+    [Test]
+    public void It_is_rejected_by_resource_query()
+    {
+        FluentActions
+            .Invoking(() =>
+                PgsqlPlanCapture.PlanReplay(
+                    PgsqlReplaySamples.LegacyQueryKeysetBatch,
+                    PgsqlReplaySamples.LegacyQueryKeysetValues,
+                    new PgsqlReplayMode.ResourceQuery()
+                )
+            )
+            .Should()
+            .Throw<PerfObservationException>()
+            .WithMessage(
+                "The ResourceQuery replay requires a batch that creates no table; statement 1 is "
+                    + "'DROP TABLE IF EXISTS \"page\"'."
+            );
+    }
+
+    [Test]
+    public void It_is_rejected_by_selected_page()
+    {
+        FluentActions
+            .Invoking(() =>
+                PgsqlPlanCapture.PlanReplay(
+                    PgsqlReplaySamples.LegacyQueryKeysetBatch,
+                    new Dictionary<string, object?>(),
+                    new PgsqlReplayMode.SelectedPage([1L])
+                )
+            )
+            .Should()
+            .Throw<PerfObservationException>()
+            .WithMessage(
+                "The SelectedPage replay requires a batch that creates no table; statement 1 is "
+                    + "'DROP TABLE IF EXISTS \"page\"'."
+            );
+    }
 }
 
 [TestFixture]
@@ -474,6 +733,30 @@ public class Given_A_Replay_Mode_That_Does_Not_Match_The_Batch
             .Throw<PerfObservationException>()
             .WithMessage(
                 "The SelectedPage replay requires a batch that sets no 'dms.page_keyset' carrier; statement 1 sets it."
+            );
+    }
+
+    [Test]
+    public void It_rejects_resource_query_over_a_carrier_batch_that_also_creates_the_legacy_table()
+    {
+        string withSetup =
+            "DROP TABLE IF EXISTS \"page\";\n"
+            + "CREATE TEMP TABLE \"page\" (\"DocumentId\" bigint PRIMARY KEY) ON COMMIT DROP;\n"
+            + _resourceQueryBatch;
+
+        FluentActions
+            .Invoking(() =>
+                PgsqlPlanCapture.PlanReplay(
+                    withSetup,
+                    _keyset.ParameterValues,
+                    new PgsqlReplayMode.ResourceQuery()
+                )
+            )
+            .Should()
+            .Throw<PerfObservationException>()
+            .WithMessage(
+                "The ResourceQuery replay requires a batch that creates no table; statement 1 is "
+                    + "'DROP TABLE IF EXISTS \"page\"'."
             );
     }
 
@@ -767,6 +1050,39 @@ public class Given_The_Pgsql_Replay_Mode_Sources
     }
 
     [Test]
+    public void It_replays_hydration_keyset_captures_from_a_legacy_page_table_subject_as_legacy()
+    {
+        PgsqlReplayMode
+            .ForReplaySource(PerfFinalGateReplaySources.HydrationKeyset, LegacyContract("page"))
+            .Should()
+            .BeOfType<PgsqlReplayMode.LegacyTempTableQuery>();
+    }
+
+    [Test]
+    public void It_replays_relational_command_captures_from_a_legacy_subject_without_a_keyset()
+    {
+        PgsqlReplayMode
+            .ForReplaySource(PerfFinalGateReplaySources.RelationalCommand, LegacyContract("page"))
+            .Should()
+            .BeOfType<PgsqlReplayMode.NoKeyset>();
+    }
+
+    [Test]
+    public void It_rejects_a_subject_keyset_temp_table_it_does_not_know()
+    {
+        FluentActions
+            .Invoking(() =>
+                PgsqlReplayMode.ForReplaySource(
+                    PerfFinalGateReplaySources.HydrationKeyset,
+                    LegacyContract("#page")
+                )
+            )
+            .Should()
+            .Throw<PerfObservationException>()
+            .WithMessage("*keyset is the temp table '#page', which no replay mode replays*");
+    }
+
+    [Test]
     public void It_rejects_an_unknown_source()
     {
         FluentActions
@@ -775,4 +1091,7 @@ public class Given_The_Pgsql_Replay_Mode_Sources
             .Throw<PerfObservationException>()
             .WithMessage("*'selected-page' establishes no PostgreSQL replay mode*");
     }
+
+    private static KeysetTableContract LegacyContract(string tableName) =>
+        new(new SqlRelationRef.TempTable(tableName), new DbColumnName("DocumentId"));
 }
