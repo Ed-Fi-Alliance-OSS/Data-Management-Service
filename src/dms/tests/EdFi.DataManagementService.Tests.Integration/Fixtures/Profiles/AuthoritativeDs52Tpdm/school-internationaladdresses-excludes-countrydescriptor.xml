@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    An internationalAddresses rule that excludes the required countryDescriptor of each item. As in
+    the ODS/API, an item that matches a stored one may omit it and keeps the stored country, and a
+    new item is refused.
+-->
+<Profile name="School-InternationalAddresses-Excludes-CountryDescriptor">
+    <Resource name="School">
+        <WriteContentType memberSelection="IncludeAll">
+            <Collection name="internationalAddresses" memberSelection="ExcludeOnly">
+                <Property name="countryDescriptor" />
+            </Collection>
+        </WriteContentType>
+    </Resource>
+</Profile>

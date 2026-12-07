@@ -11,7 +11,9 @@ using EdFi.DataManagementService.Core.External.Model;
 using EdFi.DataManagementService.Core.Model;
 using EdFi.DataManagementService.Core.Pipeline;
 using EdFi.DataManagementService.Core.Profile;
+using EdFi.DataManagementService.Core.Tests.Unit.Profile;
 using EdFi.DataManagementService.Core.Validation;
+using FakeItEasy;
 using FluentAssertions;
 using Json.Schema;
 using NUnit.Framework;
@@ -90,6 +92,16 @@ public class DocumentValidatorTests
             "properties": {
                 "schoolId": { "type": "integer" },
                 "nameOfInstitution": { "type": "string" },
+                "webSite": { "type": "string" },
+                "sessionReference": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "sessionName": { "type": "string" },
+                        "schoolYear": { "type": "integer" }
+                    },
+                    "required": ["sessionName", "schoolYear"]
+                },
                 "gradeLevels": {
                     "type": "array",
                     "minItems": 1,
@@ -171,6 +183,15 @@ public class DocumentValidatorTests
             .WithStartResource("School")
             .WithIdentityJsonPaths(["$.schoolId", "$.localEducationAgencyReference.localEducationAgencyId"])
             .WithJsonSchemaForInsert(JsonSchema.FromText(schema))
+            .WithStartDocumentPathsMapping()
+            .WithDocumentPathReference(
+                "Session",
+                [
+                    new("$.sessionName", "$.sessionReference.sessionName"),
+                    new("$.schoolYear", "$.sessionReference.schoolYear"),
+                ]
+            )
+            .WithEndDocumentPathsMapping()
             .WithEndResource()
             .WithEndProject()
             .ToApiSchemaDocuments();
@@ -511,14 +532,17 @@ public class DocumentValidatorTests
             );
         }
 
+        // The loaded profile moves each element to the kind the schema declares (see
+        // ProfileMemberKindCanonicalizer), so a write through it may omit both members. These rules
+        // are not moved, and request validation ignores an element whose kind does not match.
         [Test]
-        public void It_still_requires_the_scalar_named_by_a_collection_element()
+        public void It_ignores_the_collection_element_that_names_a_scalar()
         {
             _errors.Keys.Should().Contain("$.nameOfInstitution");
         }
 
         [Test]
-        public void It_still_requires_the_collection_named_by_an_object_element()
+        public void It_ignores_the_object_element_that_names_a_collection()
         {
             _errors.Keys.Should().Contain("$.gradeLevels");
         }
@@ -718,6 +742,497 @@ public class DocumentValidatorTests
         {
             // The unprofiled schema, then one per profile; a repeated profile reuses its schema.
             _cache.FactoryInvocationCount.Should().Be(3);
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // Writable profiles that hide required scalars
+    // ---------------------------------------------------------------------------------------------
+
+    private const string BodyWithoutSchoolIdOrName = """
+        {
+            "gradeLevels": [{ "gradeLevelDescriptor": "First grade" }],
+            "contentStandard": { "title": "Standard" },
+            "localEducationAgencyReference": { "localEducationAgencyId": 2 }
+        }
+        """;
+
+    private static CollectionRule IncludeAllCollection(string name) =>
+        new(
+            Name: name,
+            MemberSelection: MemberSelection.IncludeAll,
+            LogicalSchema: null,
+            Properties: null,
+            NestedObjects: null,
+            NestedCollections: null,
+            Extensions: null,
+            ItemFilter: null
+        );
+
+    /// <summary>
+    /// A root rule that hides the required nameOfInstitution scalar: an ExcludeOnly rule that lists
+    /// it, or an IncludeOnly rule that leaves it and the schoolId identity scalar out.
+    /// </summary>
+    private static ContentTypeDefinition HidingNameOfInstitution(string memberSelection) =>
+        memberSelection switch
+        {
+            "ExcludeOnly" => new(
+                MemberSelection: MemberSelection.ExcludeOnly,
+                Properties: [new PropertyRule("nameOfInstitution")],
+                Objects: [],
+                Collections: [],
+                Extensions: []
+            ),
+            "IncludeOnly" => new(
+                MemberSelection: MemberSelection.IncludeOnly,
+                Properties: [],
+                Objects: [IncludeAllObject("contentStandard")],
+                Collections: [IncludeAllCollection("gradeLevels")],
+                Extensions: []
+            ),
+            _ => throw new ArgumentOutOfRangeException(nameof(memberSelection)),
+        };
+
+    [TestFixture]
+    public class Given_Profiles_That_Hide_A_Required_Scalar
+    {
+        private static Dictionary<string, string[]> Validate(
+            string body,
+            ContentTypeDefinition? writeContentType
+        ) =>
+            new DocumentValidator(new CompiledSchemaCache())
+                .Validate(CreateProfiledRequestInfo(body, writeContentType))
+                .Item2;
+
+        [TestCase("ExcludeOnly")]
+        [TestCase("IncludeOnly")]
+        public void It_does_not_require_the_hidden_scalar(string memberSelection)
+        {
+            Validate(BodyWithoutSchoolIdOrName, HidingNameOfInstitution(memberSelection))
+                .Keys.Should()
+                .NotContain("$.nameOfInstitution");
+        }
+
+        [TestCase("ExcludeOnly")]
+        [TestCase("IncludeOnly")]
+        public void It_still_requires_the_scalar_that_identifies_the_resource(string memberSelection)
+        {
+            Validate(BodyWithoutSchoolIdOrName, HidingNameOfInstitution(memberSelection))
+                .Keys.Should()
+                .Contain("$.schoolId");
+        }
+
+        [Test]
+        public void It_requires_the_scalar_without_the_profile()
+        {
+            Validate(BodyWithoutSchoolIdOrName, writeContentType: null)
+                .Keys.Should()
+                .Contain("$.nameOfInstitution");
+        }
+
+        [Test]
+        public void It_still_requires_the_collections_and_objects_an_IncludeOnly_rule_leaves_out()
+        {
+            var listsNothing = new ContentTypeDefinition(
+                MemberSelection: MemberSelection.IncludeOnly,
+                Properties: [],
+                Objects: [],
+                Collections: [],
+                Extensions: []
+            );
+
+            Validate("""{ "schoolId": 1 }""", listsNothing)
+                .Keys.Should()
+                .BeEquivalentTo(
+                    ["$.gradeLevels", "$.contentStandard", "$.localEducationAgencyReference"],
+                    "only the hidden nameOfInstitution scalar stops being required"
+                );
+        }
+
+        [TestCase("ExcludeOnly")]
+        [TestCase("IncludeOnly")]
+        public void It_still_validates_and_keeps_a_submitted_hidden_scalar(string memberSelection)
+        {
+            RequestInfo requestInfo = CreateProfiledRequestInfo(
+                """
+                {
+                    "schoolId": 1,
+                    "nameOfInstitution": 5,
+                    "gradeLevels": [{ "gradeLevelDescriptor": "First grade" }],
+                    "contentStandard": { "title": "Standard" },
+                    "localEducationAgencyReference": { "localEducationAgencyId": 2 }
+                }
+                """,
+                HidingNameOfInstitution(memberSelection)
+            );
+
+            (_, Dictionary<string, string[]> errors) = new DocumentValidator(
+                new CompiledSchemaCache()
+            ).Validate(requestInfo);
+
+            errors.Keys.Should().Equal("$.nameOfInstitution");
+            requestInfo.ParsedBody["nameOfInstitution"]!.GetValue<int>().Should().Be(5);
+        }
+    }
+
+    [TestFixture]
+    public class Given_Rules_That_Hide_Required_Scalars_Below_The_Root
+    {
+        private const string Body = """
+            {
+                "schoolId": 1,
+                "nameOfInstitution": "School",
+                "gradeLevels": [{ "gradeLevelDescriptor": "First grade" }],
+                "contentStandard": {},
+                "localEducationAgencyReference": { "localEducationAgencyId": 2 },
+                "addresses": [{ "period": { "beginDate": "2026-08-01" } }],
+                "_ext": { "sample": { "petPreference": { "minimumWeight": 1 } } }
+            }
+            """;
+
+        /// <summary>
+        /// IncludeAll root whose rules hide a required scalar of an object, of each collection
+        /// item and of an extension: an IncludeOnly contentStandard rule that lists nothing, an
+        /// ExcludeOnly addresses rule that lists addressType, and an ExcludeOnly sample rule that
+        /// lists isExemplary.
+        /// </summary>
+        private static ContentTypeDefinition HidingNestedScalars() =>
+            new(
+                MemberSelection: MemberSelection.IncludeAll,
+                Properties: [],
+                Objects:
+                [
+                    new ObjectRule(
+                        Name: "contentStandard",
+                        MemberSelection: MemberSelection.IncludeOnly,
+                        LogicalSchema: null,
+                        Properties: [],
+                        NestedObjects: null,
+                        Collections: null,
+                        Extensions: null
+                    ),
+                ],
+                Collections:
+                [
+                    new CollectionRule(
+                        Name: "addresses",
+                        MemberSelection: MemberSelection.ExcludeOnly,
+                        LogicalSchema: null,
+                        Properties: [new PropertyRule("addressType")],
+                        NestedObjects: null,
+                        NestedCollections: null,
+                        Extensions: null,
+                        ItemFilter: null
+                    ),
+                ],
+                Extensions:
+                [
+                    new ExtensionRule(
+                        Name: "sample",
+                        MemberSelection: MemberSelection.ExcludeOnly,
+                        LogicalSchema: null,
+                        Properties: [new PropertyRule("isExemplary")],
+                        Objects: null,
+                        Collections: null
+                    ),
+                ]
+            );
+
+        private Dictionary<string, string[]> _profiledErrors = null!;
+        private Dictionary<string, string[]> _unprofiledErrors = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            var validator = new DocumentValidator(new CompiledSchemaCache());
+
+            (_, _profiledErrors) = validator.Validate(CreateProfiledRequestInfo(Body, HidingNestedScalars()));
+            (_, _unprofiledErrors) = validator.Validate(
+                CreateProfiledRequestInfo(Body, writeContentType: null)
+            );
+        }
+
+        [Test]
+        public void It_does_not_require_the_hidden_scalars()
+        {
+            _profiledErrors.Should().BeEmpty();
+        }
+
+        [Test]
+        public void It_requires_the_scalars_without_the_profile()
+        {
+            _unprofiledErrors
+                .Keys.Should()
+                .BeEquivalentTo(
+                    ["$.contentStandard.title", "$.0.addressType", "$.sample.isExemplary"],
+                    "each hidden scalar is required without the profile"
+                );
+        }
+    }
+
+    [TestFixture]
+    public class Given_An_Object_Rule_That_Hides_Part_Of_A_Reference
+    {
+        private Dictionary<string, string[]> _errors = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            var profile = new ContentTypeDefinition(
+                MemberSelection: MemberSelection.IncludeAll,
+                Properties: [],
+                Objects:
+                [
+                    new ObjectRule(
+                        Name: "sessionReference",
+                        MemberSelection: MemberSelection.IncludeOnly,
+                        LogicalSchema: null,
+                        Properties: [new PropertyRule("sessionName")],
+                        NestedObjects: null,
+                        Collections: null,
+                        Extensions: null
+                    ),
+                ],
+                Collections: [],
+                Extensions: []
+            );
+            const string Body = """
+                {
+                    "schoolId": 1,
+                    "nameOfInstitution": "School",
+                    "gradeLevels": [{ "gradeLevelDescriptor": "First grade" }],
+                    "contentStandard": { "title": "Standard" },
+                    "localEducationAgencyReference": { "localEducationAgencyId": 2 },
+                    "sessionReference": { "sessionName": "Fall" }
+                }
+                """;
+
+            (_, _errors) = new DocumentValidator(new CompiledSchemaCache()).Validate(
+                CreateProfiledRequestInfo(Body, profile)
+            );
+        }
+
+        [Test]
+        public void It_still_requires_the_reference_identity_the_rule_leaves_out()
+        {
+            _errors.Keys.Should().Equal("$.sessionReference.schoolYear");
+        }
+    }
+
+    [TestFixture]
+    public class Given_An_IncludeOnly_Item_Rule_That_Leaves_Out_The_Item_Key
+    {
+        private Dictionary<string, string[]> _errors = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            const string Body = """
+                {
+                    "schoolId": 1,
+                    "nameOfInstitution": "School",
+                    "gradeLevels": [{ "gradeLevelDescriptor": "First grade" }],
+                    "contentStandard": { "title": "Standard" },
+                    "localEducationAgencyReference": { "localEducationAgencyId": 2 },
+                    "addresses": [{ "period": { "beginDate": "2026-08-01" } }]
+                }
+                """;
+            RequestInfo requestInfo = CreateProfiledRequestInfo(Body, writeContentType: null);
+
+            // The addresses rule lists only the period object; the loaded profile adds the
+            // addressType key of each item.
+            var writeContentType = new ContentTypeDefinition(
+                MemberSelection: MemberSelection.IncludeAll,
+                Properties: [],
+                Objects: [],
+                Collections:
+                [
+                    new CollectionRule(
+                        Name: "addresses",
+                        MemberSelection: MemberSelection.IncludeOnly,
+                        LogicalSchema: null,
+                        Properties: [],
+                        NestedObjects: [IncludeAllObject("period")],
+                        NestedCollections: null,
+                        Extensions: null,
+                        ItemFilter: null
+                    ),
+                ],
+                Extensions: []
+            );
+            var schema = A.Fake<IEffectiveApiSchemaProvider>();
+            A.CallTo(() => schema.Documents).Returns(requestInfo.ApiSchemaDocuments);
+            ProfileDefinition loaded = ProfileCollectionItemKeyIncluder.Include(
+                new ProfileDefinition(
+                    "Test-Profile",
+                    [new ResourceProfile("School", null, null, writeContentType)]
+                ),
+                schema,
+                TestProfileCollectionItemKeys.For(schema, ("School", "$.addresses[].addressType"))
+            );
+            requestInfo.ProfileContext = new ProfileContext(
+                ProfileName: "Test-Profile",
+                ContentType: ProfileContentType.Write,
+                ResourceProfile: loaded.Resources[0],
+                WasExplicitlySpecified: true
+            );
+
+            (_, _errors) = new DocumentValidator(new CompiledSchemaCache()).Validate(requestInfo);
+        }
+
+        [Test]
+        public void It_still_requires_the_item_key()
+        {
+            _errors.Keys.Should().Equal("$.0.addressType");
+        }
+    }
+
+    [TestFixture]
+    public class Given_A_Descriptor_Profile_That_Leaves_Out_Its_Identity
+    {
+        private Dictionary<string, string[]> _errors = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            // The API schema does not list the descriptor's identity in identityJsonPaths.
+            var apiSchema = new ApiSchemaBuilder()
+                .WithStartProject()
+                .WithStartResource("GradeLevelDescriptor", isDescriptor: true)
+                .WithJsonSchemaForInsert(
+                    JsonSchema.FromText(
+                        """
+                        {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": {
+                                "namespace": { "type": "string" },
+                                "codeValue": { "type": "string" },
+                                "shortDescription": { "type": "string" },
+                                "description": { "type": "string" }
+                            },
+                            "required": ["namespace", "codeValue", "shortDescription"]
+                        }
+                        """
+                    )
+                )
+                .WithEndResource()
+                .WithEndProject()
+                .ToApiSchemaDocuments();
+
+            var requestInfo = new RequestInfo(
+                new FrontendRequest(
+                    Path: "ed-fi/gradeLevelDescriptors",
+                    Body: null,
+                    Form: null,
+                    Headers: [],
+                    QueryParameters: [],
+                    TraceId: new TraceId("trace"),
+                    RouteQualifiers: []
+                ),
+                RequestMethod.POST,
+                No.ServiceProvider
+            )
+            {
+                ApiSchemaDocuments = apiSchema,
+                ParsedBody = JsonNode.Parse("""{ "description": "First grade" }""")!,
+                PathComponents = new(
+                    ProjectEndpointName: new("ed-fi"),
+                    EndpointName: new("gradeLevelDescriptors"),
+                    Operation: ResourcePathOperation.Collection.Instance
+                ),
+            };
+            requestInfo.ProjectSchema = apiSchema.FindProjectSchemaForProjectNamespace(new("ed-fi"))!;
+            requestInfo.ResourceSchema = new ResourceSchema(
+                requestInfo.ProjectSchema.FindResourceSchemaNodeByEndpointName(new("gradeLevelDescriptors"))
+                    ?? new JsonObject()
+            );
+            requestInfo.ProfileContext = new ProfileContext(
+                ProfileName: "Test-Profile",
+                ContentType: ProfileContentType.Write,
+                ResourceProfile: new ResourceProfile(
+                    "GradeLevelDescriptor",
+                    null,
+                    null,
+                    new ContentTypeDefinition(
+                        MemberSelection: MemberSelection.IncludeOnly,
+                        Properties: [new PropertyRule("description")],
+                        Objects: [],
+                        Collections: [],
+                        Extensions: []
+                    )
+                ),
+                WasExplicitlySpecified: true
+            );
+
+            (_, _errors) = new DocumentValidator(new CompiledSchemaCache()).Validate(requestInfo);
+        }
+
+        [Test]
+        public void It_still_requires_the_namespace_and_code_value_but_not_the_hidden_description()
+        {
+            _errors
+                .Keys.Should()
+                .BeEquivalentTo(["$.namespace", "$.codeValue"], "a descriptor is identified by them");
+        }
+    }
+
+    [TestFixture]
+    public class Given_Writes_Under_Profiles_That_Hide_Scalars
+    {
+        private CountingCompiledSchemaCache _cache = null!;
+        private Dictionary<string, string[]> _unprofiledErrors = null!;
+        private Dictionary<string, string[]> _optionalOnlyErrors = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            const string Body = """
+                {
+                    "schoolId": 1,
+                    "gradeLevels": [{ "gradeLevelDescriptor": "First grade" }],
+                    "contentStandard": { "title": "Standard" },
+                    "localEducationAgencyReference": { "localEducationAgencyId": 2 }
+                }
+                """;
+            var excludesOptionalScalar = new ContentTypeDefinition(
+                MemberSelection: MemberSelection.ExcludeOnly,
+                Properties: [new PropertyRule("webSite")],
+                Objects: [],
+                Collections: [],
+                Extensions: []
+            );
+            _cache = new CountingCompiledSchemaCache();
+            var validator = new DocumentValidator(_cache);
+
+            validator.Validate(CreateProfiledRequestInfo(Body, HidingNameOfInstitution("ExcludeOnly")));
+            validator.Validate(CreateProfiledRequestInfo(Body, HidingNameOfInstitution("IncludeOnly")));
+            (_, _unprofiledErrors) = validator.Validate(
+                CreateProfiledRequestInfo(Body, writeContentType: null)
+            );
+            (_, _optionalOnlyErrors) = validator.Validate(
+                CreateProfiledRequestInfo(Body, excludesOptionalScalar)
+            );
+        }
+
+        [Test]
+        public void It_shares_one_schema_among_profiles_that_hide_the_same_required_scalar()
+        {
+            // The relaxed schema, then the unprofiled one, which a profile hiding only an optional
+            // scalar reuses.
+            _cache.FactoryInvocationCount.Should().Be(2);
+        }
+
+        [Test]
+        public void It_still_requires_the_scalar_without_the_profile()
+        {
+            _unprofiledErrors.Keys.Should().Equal("$.nameOfInstitution");
+        }
+
+        [Test]
+        public void It_still_requires_the_scalar_under_a_profile_that_hides_only_an_optional_one()
+        {
+            _optionalOnlyErrors.Keys.Should().Equal("$.nameOfInstitution");
         }
     }
 

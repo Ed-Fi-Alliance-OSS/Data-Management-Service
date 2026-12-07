@@ -568,21 +568,30 @@ rejects the profile.
 Request validation neither requires nor validates a collection, object or
 extension that an `ExcludeOnly` rule lists. A request may omit such a member
 even when the resource requires it, or send a value that would fail validation;
-the write ignores it either way. A POST that creates the resource therefore
-reaches this check and returns `data-policy-enforced`, not
+the write ignores it either way. As in the ODS/API, request validation also does
+not require a scalar, such as a descriptor, that the profile hides at a visible
+scope: a `<Property>` rule of an `ExcludeOnly` rule lists it, or an
+`IncludeOnly` rule leaves it out. A submitted value is still validated, as for a
+hidden optional scalar, and the write ignores it. A scalar that identifies the
+resource, including a descriptor's `namespace` and `codeValue`, or that
+identifies a reference stays required, as do the key members of a collection
+item, which the loaded profile lists (6.2.4). A POST that creates the resource
+therefore reaches this check and returns `data-policy-enforced`, not
 `data-validation-failed`. Every other required member is still required by
-schema validation, including one that an `IncludeOnly` rule leaves out or a
-`<Property>` rule excludes.
+schema validation, including a collection, object or reference that an
+`IncludeOnly` rule leaves out or a `<Property>` rule excludes.
 
 **Note:** Update (PUT) behavior is different, and so is a POST that updates an
 existing resource. The creatability check on the resource itself does not
 apply, so an update that satisfies schema validation is allowed even if the
 profile excludes required members: the existing resource already has those
 values stored. Under the rule above, an update may omit the required
-collections and objects that an `ExcludeOnly` rule lists; it must still carry
-every other required member. An update still checks creatability for each
-visible embedded object or collection item it adds that is not stored yet,
-including one inside a visible extension.
+collections and objects that an `ExcludeOnly` rule lists and the required
+scalars the profile hides; it must still carry every other required member. An
+update still checks creatability for each visible embedded object or collection
+item it adds that is not stored yet, including one inside a visible extension,
+so a new collection item that omits a hidden required scalar is refused, while
+a matched item keeps the stored value.
 
 If a profile makes a resource non-creatable, a POST that would create a new
 resource returns a **400 Bad Request** with a `DataPolicyException`:

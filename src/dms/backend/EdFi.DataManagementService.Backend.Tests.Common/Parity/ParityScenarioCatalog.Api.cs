@@ -663,6 +663,31 @@ public static partial class ParityScenarioCatalog
             "It_reads_and_writes_the_key_member_an_IncludeOnly_object_rule_leaves_out_of_the_reference"
         ),
         ListedMembers(
+            "ExcludeOnlyHiddenRequiredScalarUpdate",
+            "A PUT and a POST that updates may omit the required scalar an ExcludeOnly rule lists, and keep its stored value.",
+            "It_updates_a_school_omitting_the_required_scalar_an_ExcludeOnly_rule_lists"
+        ),
+        ListedMembers(
+            "ExcludeOnlyHiddenRequiredScalarCreate",
+            "A POST that creates without the required scalar an ExcludeOnly rule lists is refused by the data policy.",
+            "It_refuses_a_create_omitting_the_required_scalar_an_ExcludeOnly_rule_lists"
+        ),
+        ListedMembers(
+            "IncludeOnlyHiddenRequiredScalarUpdate",
+            "A PUT and a POST that updates may omit the required scalar an IncludeOnly rule leaves out, and keep its stored value.",
+            "It_updates_a_school_omitting_the_required_scalar_an_IncludeOnly_rule_leaves_out"
+        ),
+        ListedMembers(
+            "IncludeOnlyHiddenRequiredScalarCreate",
+            "A POST that creates without the required scalar an IncludeOnly rule leaves out is refused by the data policy.",
+            "It_refuses_a_create_omitting_the_required_scalar_an_IncludeOnly_rule_leaves_out"
+        ),
+        ListedMembers(
+            "HiddenRequiredItemDescriptor",
+            "A matched collection item may omit the required descriptor its rule excludes and keeps the stored value, while a new item without it is refused.",
+            "It_keeps_the_excluded_required_descriptor_of_a_matched_item_and_refuses_a_new_item"
+        ),
+        ListedMembers(
             "MalformedExtensionWrapper",
             "A malformed extension wrapper is rejected as invalid data on POST and PUT.",
             "It_rejects_a_malformed_extension_wrapper_as_invalid_data"

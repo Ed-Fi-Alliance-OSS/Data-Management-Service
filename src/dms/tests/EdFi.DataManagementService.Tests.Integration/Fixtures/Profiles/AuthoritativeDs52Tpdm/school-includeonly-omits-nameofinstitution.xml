@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    An IncludeOnly rule that lists every required member of a School except the nameOfInstitution
+    scalar. As in the ODS/API, a PUT or a POST that updates may omit it and keeps the stored name,
+    and a POST that creates is refused.
+-->
+<Profile name="School-IncludeOnly-Omits-NameOfInstitution">
+    <Resource name="School">
+        <WriteContentType memberSelection="IncludeOnly">
+            <Property name="webSite" />
+            <Collection name="educationOrganizationCategories" memberSelection="IncludeAll" />
+            <Collection name="gradeLevels" memberSelection="IncludeAll" />
+        </WriteContentType>
+    </Resource>
+</Profile>

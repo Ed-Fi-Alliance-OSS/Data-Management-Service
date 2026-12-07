@@ -8,18 +8,27 @@ using System.Text.Json.Nodes;
 namespace EdFi.DataManagementService.Core.Profile;
 
 /// <summary>
-/// A collection, object or extension that a writable profile excludes in full, found at one scope
-/// of the request.
+/// A member that a writable profile hides at one scope of the request: a collection, object or
+/// extension that it excludes in full, or a required scalar.
 /// </summary>
 /// <param name="ParentScope">The scope that holds the member, such as <c>$</c> or
 /// <c>$.requiredAssessments[*]</c>.</param>
 /// <param name="MemberName">The member's name. An extension is named <c>_ext.{name}</c>.</param>
 /// <param name="IsRequired">True when the request schema requires the member at its scope.</param>
-internal sealed record ExcludedRequestMember(string ParentScope, string MemberName, bool IsRequired);
+/// <param name="IsScalar">True for a required scalar. Request validation stops requiring it but
+/// still validates a submitted value, as it does for a hidden optional scalar, so it stays in the
+/// request body.</param>
+internal sealed record ExcludedRequestMember(
+    string ParentScope,
+    string MemberName,
+    bool IsRequired,
+    bool IsScalar = false
+);
 
 /// <summary>
 /// Finds the collections, objects and extensions that a writable profile excludes in full, so that
-/// request validation neither requires nor validates them.
+/// request validation neither requires nor validates them, and the required scalars it hides, so
+/// that request validation does not require them.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -34,8 +43,18 @@ internal sealed record ExcludedRequestMember(string ParentScope, string MemberNa
 /// A member counts only when its element kind matches the schema: a <c>&lt;Collection&gt;</c>
 /// rule must name an array and an <c>&lt;Object&gt;</c> rule an object. A mismatched element is
 /// ignored here, so the request is validated as without a profile. An object that carries resource
-/// identity stays visible, so it is still required and validated. Scalar members and references
-/// filtered through <c>&lt;Property&gt;</c> rules are not affected.
+/// identity stays visible, so it is still required and validated.
+/// </para>
+/// <para>
+/// As in the ODS/API, a required scalar, such as a descriptor, that a rule hides at a visible scope
+/// (an ExcludeOnly rule lists it, or an IncludeOnly rule leaves it out) is not required either. The
+/// write keeps its stored value on update, and creatability refuses a create, or a new collection
+/// item or object, that needs it. A scalar that identifies the resource, or a reference the request
+/// holds, stays required: the write keeps resource identity, and a reference needs its whole identity.
+/// A collection item's key members are listed by the loaded profile (see
+/// <see cref="ProfileCollectionItemKeyIncluder"/>), so they stay required too. A submitted value is
+/// still validated, as for a hidden optional scalar. An object, a reference or a collection that an
+/// IncludeOnly rule leaves out, or that a <c>&lt;Property&gt;</c> rule lists, stays required.
 /// </para>
 /// </remarks>
 internal static class ProfileExcludedRequestMembers
@@ -43,19 +62,34 @@ internal static class ProfileExcludedRequestMembers
     private const string ExtensionPropertyName = "_ext";
 
     /// <summary>
-    /// Returns the members the profile excludes in full, found against the resource's insert schema.
+    /// Returns the members the profile excludes in full and the required scalars it hides, found
+    /// against the resource's insert schema.
     /// </summary>
+    /// <param name="insertSchema">The resource's insert schema.</param>
+    /// <param name="writeContentType">The loaded writable profile's content type.</param>
+    /// <param name="resourceIdentityJsonPaths">The paths of the scalars that identify the
+    /// resource.</param>
+    /// <param name="referenceIdentityJsonPaths">The paths of the scalars that identify each document
+    /// reference of the resource, such as <c>$.requiredAssessments[*].assessmentReference.namespace</c>.
+    /// </param>
     public static IReadOnlyList<ExcludedRequestMember> Find(
         JsonNode insertSchema,
         ContentTypeDefinition writeContentType,
-        IReadOnlyList<string> resourceIdentityJsonPaths
+        IReadOnlyList<string> resourceIdentityJsonPaths,
+        IEnumerable<string> referenceIdentityJsonPaths
     )
     {
         List<ExcludedRequestMember> excluded = [];
         if (insertSchema is JsonObject rootSchema)
         {
-            var navigator = new ProfileTreeNavigator(writeContentType, resourceIdentityJsonPaths);
-            WalkScope(rootSchema, ProfileTreeNode.From(writeContentType), "$", navigator, excluded);
+            var identityJsonPaths = new HashSet<string>(resourceIdentityJsonPaths, StringComparer.Ordinal);
+            identityJsonPaths.UnionWith(referenceIdentityJsonPaths);
+            var walk = new Walk(
+                new ProfileTreeNavigator(writeContentType, resourceIdentityJsonPaths),
+                identityJsonPaths,
+                excluded
+            );
+            WalkScope(rootSchema, ProfileTreeNode.From(writeContentType), "$", walk);
         }
 
         return excluded;
@@ -103,14 +137,15 @@ internal static class ProfileExcludedRequestMembers
     }
 
     /// <summary>
-    /// Removes the excluded members from every instance of their scope in the request body. The
-    /// write discards them anyway; removing them first keeps validation from rejecting them.
+    /// Removes the members excluded in full from every instance of their scope in the request body.
+    /// The write discards them anyway; removing them first keeps validation from rejecting them.
+    /// Hidden scalars stay in the body.
     /// </summary>
     /// <returns>True when the body changed.</returns>
     public static bool RemoveFrom(JsonNode requestBody, IReadOnlyList<ExcludedRequestMember> excludedMembers)
     {
         bool removed = false;
-        foreach (ExcludedRequestMember member in excludedMembers)
+        foreach (ExcludedRequestMember member in excludedMembers.Where(static member => !member.IsScalar))
         {
             foreach (JsonObject instance in InstancesAt(requestBody, member.ParentScope))
             {
@@ -126,24 +161,31 @@ internal static class ProfileExcludedRequestMembers
     // -----------------------------------------------------------------------
 
     /// <summary>
-    /// Follows the collection, object and extension rules a profile node lists at one scope, to
-    /// find the members an ExcludeOnly rule excludes in full. Only a listed member can be excluded
-    /// in full, so members the node does not list are not visited. Under IncludeOnly such a member
-    /// is hidden, but, like any member an IncludeOnly rule leaves out, it is still required and
+    /// What one <see cref="Find"/> walk shares: the navigator, the paths of the scalars that stay
+    /// required, and the members found so far.
+    /// </summary>
+    private sealed record Walk(
+        ProfileTreeNavigator Navigator,
+        IReadOnlySet<string> IdentityJsonPaths,
+        List<ExcludedRequestMember> Excluded
+    );
+
+    /// <summary>
+    /// Finds the required scalars a profile node hides at one scope, then follows the collection,
+    /// object and extension rules the node lists, to find the members an ExcludeOnly rule excludes
+    /// in full. Only a listed member can be excluded in full or have a rule that hides a scalar, so
+    /// members the node does not list are not visited. Under IncludeOnly such a member is hidden,
+    /// but, like any collection or object an IncludeOnly rule leaves out, it is still required and
     /// validated; under ExcludeOnly and IncludeAll it is visible with no rule below it.
     /// </summary>
-    private static void WalkScope(
-        JsonObject objectSchema,
-        ProfileTreeNode node,
-        string jsonScope,
-        ProfileTreeNavigator navigator,
-        List<ExcludedRequestMember> excluded
-    )
+    private static void WalkScope(JsonObject objectSchema, ProfileTreeNode node, string jsonScope, Walk walk)
     {
         if (objectSchema["properties"] is not JsonObject properties)
         {
             return;
         }
+
+        AddHiddenRequiredScalars(objectSchema, properties, node, jsonScope, walk);
 
         foreach (string collectionName in node.CollectionsByName.Keys)
         {
@@ -159,8 +201,7 @@ internal static class ProfileExcludedRequestMembers
                     jsonScope,
                     $"{jsonScope}.{collectionName}[*]",
                     itemSchema,
-                    navigator,
-                    excluded
+                    walk
                 );
             }
         }
@@ -175,8 +216,7 @@ internal static class ProfileExcludedRequestMembers
                     jsonScope,
                     $"{jsonScope}.{objectName}",
                     memberSchema,
-                    navigator,
-                    excluded
+                    walk
                 );
             }
         }
@@ -197,13 +237,13 @@ internal static class ProfileExcludedRequestMembers
             }
 
             string extensionScope = $"{jsonScope}.{ExtensionPropertyName}.{extensionName}";
-            if (navigator.Navigate(extensionScope) is ProfileTreeNode extensionNode)
+            if (walk.Navigator.Navigate(extensionScope) is ProfileTreeNode extensionNode)
             {
-                WalkScope(extensionSchema, extensionNode, extensionScope, navigator, excluded);
+                WalkScope(extensionSchema, extensionNode, extensionScope, walk);
             }
             else
             {
-                excluded.Add(
+                walk.Excluded.Add(
                     new ExcludedRequestMember(jsonScope, $"{ExtensionPropertyName}.{extensionName}", false)
                 );
             }
@@ -216,19 +256,56 @@ internal static class ProfileExcludedRequestMembers
         string parentScope,
         string memberScope,
         JsonObject memberObjectSchema,
-        ProfileTreeNavigator navigator,
-        List<ExcludedRequestMember> excluded
+        Walk walk
     )
     {
-        if (navigator.Navigate(memberScope) is ProfileTreeNode memberNode)
+        if (walk.Navigator.Navigate(memberScope) is ProfileTreeNode memberNode)
         {
-            WalkScope(memberObjectSchema, memberNode, memberScope, navigator, excluded);
+            WalkScope(memberObjectSchema, memberNode, memberScope, walk);
             return;
         }
 
-        excluded.Add(
+        walk.Excluded.Add(
             new ExcludedRequestMember(parentScope, memberName, IsRequired(parentSchema, memberName))
         );
+    }
+
+    /// <summary>
+    /// Adds each required scalar of a visible scope that the scope's rule hides, by the visibility
+    /// test the write applies to the scope's members, unless it identifies the resource or a
+    /// reference.
+    /// </summary>
+    private static void AddHiddenRequiredScalars(
+        JsonObject objectSchema,
+        JsonObject properties,
+        ProfileTreeNode node,
+        string jsonScope,
+        Walk walk
+    )
+    {
+        if (objectSchema["required"] is not JsonArray required)
+        {
+            return;
+        }
+
+        var filter = new ScopeMemberFilter(node.MemberSelection, node.ExplicitPropertyNames);
+        foreach (
+            string memberName in required.Select(static entry => entry?.GetValue<string>()).OfType<string>()
+        )
+        {
+            if (
+                properties[memberName] is JsonObject memberSchema
+                && !ProfileSchemaKind.IsObject(memberSchema)
+                && !ProfileSchemaKind.IsArray(memberSchema)
+                && !MemberPathVisibility.IsVisible(filter, memberName)
+                && !walk.IdentityJsonPaths.Contains($"{jsonScope}.{memberName}")
+            )
+            {
+                walk.Excluded.Add(
+                    new ExcludedRequestMember(jsonScope, memberName, IsRequired: true, IsScalar: true)
+                );
+            }
+        }
     }
 
     private static bool IsRequired(JsonObject objectSchema, string memberName) =>

@@ -213,6 +213,36 @@ public sealed class Given_Postgresql_ExcludeOnlyListedMembersProfile : Postgresq
         );
 
     [Test]
+    public Task It_updates_a_school_omitting_the_required_scalar_an_ExcludeOnly_rule_lists() =>
+        ExcludeOnlyListedMembersProfileScenario.It_updates_a_school_omitting_the_required_scalar_an_ExcludeOnly_rule_lists(
+            Harness
+        );
+
+    [Test]
+    public Task It_refuses_a_create_omitting_the_required_scalar_an_ExcludeOnly_rule_lists() =>
+        ExcludeOnlyListedMembersProfileScenario.It_refuses_a_create_omitting_the_required_scalar_an_ExcludeOnly_rule_lists(
+            Harness
+        );
+
+    [Test]
+    public Task It_updates_a_school_omitting_the_required_scalar_an_IncludeOnly_rule_leaves_out() =>
+        ExcludeOnlyListedMembersProfileScenario.It_updates_a_school_omitting_the_required_scalar_an_IncludeOnly_rule_leaves_out(
+            Harness
+        );
+
+    [Test]
+    public Task It_refuses_a_create_omitting_the_required_scalar_an_IncludeOnly_rule_leaves_out() =>
+        ExcludeOnlyListedMembersProfileScenario.It_refuses_a_create_omitting_the_required_scalar_an_IncludeOnly_rule_leaves_out(
+            Harness
+        );
+
+    [Test]
+    public Task It_keeps_the_excluded_required_descriptor_of_a_matched_item_and_refuses_a_new_item() =>
+        ExcludeOnlyListedMembersProfileScenario.It_keeps_the_excluded_required_descriptor_of_a_matched_item_and_refuses_a_new_item(
+            Harness
+        );
+
+    [Test]
     public Task It_rejects_a_malformed_extension_wrapper_as_invalid_data() =>
         ExcludeOnlyListedMembersProfileScenario.It_rejects_a_malformed_extension_wrapper_as_invalid_data(
             Harness

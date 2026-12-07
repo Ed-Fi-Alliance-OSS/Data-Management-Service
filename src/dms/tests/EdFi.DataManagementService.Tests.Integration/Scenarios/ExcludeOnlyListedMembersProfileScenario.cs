@@ -89,6 +89,12 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         "application/vnd.ed-fi.bellschedule.classperiods-excludes-classperiodreference.writable+json";
     private const string IdentityReferenceWritable =
         "application/vnd.ed-fi.studentschoolassociation.excludeonly-identity-reference.writable+json";
+    private const string ExcludesNameOfInstitutionWritable =
+        "application/vnd.ed-fi.school.school-excludes-nameofinstitution.writable+json";
+    private const string IncludeOnlyOmitsNameOfInstitutionWritable =
+        "application/vnd.ed-fi.school.school-includeonly-omits-nameofinstitution.writable+json";
+    private const string InternationalAddressCountryExcludedWritable =
+        "application/vnd.ed-fi.school.school-internationaladdresses-excludes-countrydescriptor.writable+json";
 
     private static readonly string[] _fourGrades =
     [
@@ -307,9 +313,8 @@ internal static class ExcludeOnlyListedMembersProfileScenario
     /// <summary>
     /// As in the ODS/API, an element excludes the member it names whatever its kind: Object elements
     /// name the gradeLevels collection and the webSite scalar, and a Collection element names the
-    /// nameOfInstitution scalar. A PUT keeps all three as stored when it changes them, and keeps the
-    /// gradeLevels collection and the optional webSite when it omits them. Request validation still
-    /// requires an excluded required scalar, as it does for one a Property element lists.
+    /// required nameOfInstitution scalar. A PUT keeps all three as stored whether it changes them or
+    /// omits them.
     /// </summary>
     public static async Task It_keeps_every_member_listed_as_another_kind_as_stored(
         ApiIntegrationHarness harness
@@ -321,6 +326,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         JsonObject omitting = SchoolWithCollections(593118);
         omitting.Remove("gradeLevels");
         omitting.Remove("webSite");
+        omitting.Remove("nameOfInstitution");
         JsonObject changing = SchoolWithCollections(593118, gradeCount: 2);
         changing["nameOfInstitution"] = "Changed Name";
         changing["webSite"] = "https://changed.example.org";
@@ -1650,6 +1656,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
             ("EducationOrganizationCategoryDescriptor", "School"),
             ("EducationOrganizationCategoryDescriptor", "Post Secondary Institution"),
             ("AddressTypeDescriptor", "Physical"),
+            ("AddressTypeDescriptor", "Mailing"),
             ("CountryDescriptor", "FR"),
             ("StateAbbreviationDescriptor", "TX"),
             ("SchoolCategoryDescriptor", "High School"),
@@ -2138,6 +2145,205 @@ internal static class ExcludeOnlyListedMembersProfileScenario
                 $"{method}: {stored}"
             );
     }
+
+    /// <summary>
+    /// As in the ODS/API, an ExcludeOnly rule that lists the required nameOfInstitution scalar lets a
+    /// PUT and a POST that updates omit it: each applies its visible change and keeps the stored name.
+    /// </summary>
+    public static Task It_updates_a_school_omitting_the_required_scalar_an_ExcludeOnly_rule_lists(
+        ApiIntegrationHarness harness
+    ) => UpdateOmittingTheHiddenNameAsync(harness, ExcludesNameOfInstitutionWritable, 593136);
+
+    /// <summary>
+    /// The ExcludeOnly rule hides the required nameOfInstitution, so a POST that creates a School
+    /// without it is refused by the data policy and stores nothing.
+    /// </summary>
+    public static Task It_refuses_a_create_omitting_the_required_scalar_an_ExcludeOnly_rule_lists(
+        ApiIntegrationHarness harness
+    ) => RefuseCreateOmittingTheHiddenNameAsync(harness, ExcludesNameOfInstitutionWritable, 593137);
+
+    /// <summary>
+    /// As in the ODS/API, an IncludeOnly rule that leaves out the required nameOfInstitution scalar
+    /// lets a PUT and a POST that updates omit it: each applies its visible change and keeps the
+    /// stored name.
+    /// </summary>
+    public static Task It_updates_a_school_omitting_the_required_scalar_an_IncludeOnly_rule_leaves_out(
+        ApiIntegrationHarness harness
+    ) => UpdateOmittingTheHiddenNameAsync(harness, IncludeOnlyOmitsNameOfInstitutionWritable, 593138);
+
+    /// <summary>
+    /// The IncludeOnly rule hides the required nameOfInstitution, so a POST that creates a School
+    /// without it is refused by the data policy and stores nothing.
+    /// </summary>
+    public static Task It_refuses_a_create_omitting_the_required_scalar_an_IncludeOnly_rule_leaves_out(
+        ApiIntegrationHarness harness
+    ) => RefuseCreateOmittingTheHiddenNameAsync(harness, IncludeOnlyOmitsNameOfInstitutionWritable, 593139);
+
+    /// <summary>
+    /// As in the ODS/API, an internationalAddresses item that matches a stored item may omit the
+    /// required countryDescriptor its rule excludes, and keeps the stored country, while a new item
+    /// without it is refused by the data policy.
+    /// </summary>
+    public static async Task It_keeps_the_excluded_required_descriptor_of_a_matched_item_and_refuses_a_new_item(
+        ApiIntegrationHarness harness
+    )
+    {
+        const long SchoolId = 593140;
+        await SeedDescriptorsAsync(harness);
+        string location = await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(SchoolId));
+
+        JsonObject matched = SchoolWithCollections(SchoolId);
+        matched["id"] = location.Split('/')[^1];
+        JsonObject physical = matched["internationalAddresses"]![0]!.AsObject();
+        physical.Remove("countryDescriptor");
+        physical["addressLine1"] = "2 Rue Changed";
+        using (
+            HttpResponseMessage response = await SendAsync(
+                harness,
+                HttpMethod.Put,
+                location,
+                matched,
+                InternationalAddressCountryExcludedWritable
+            )
+        )
+        {
+            response
+                .StatusCode.Should()
+                .Be(HttpStatusCode.NoContent, await response.Content.ReadAsStringAsync());
+        }
+
+        JsonObject afterUpdate = await GetAsync(harness, location, StandardJsonContentType);
+        InternationalAddresses(afterUpdate)
+            .Should()
+            .Equal(
+                [("2 Rue Changed", Descriptor("CountryDescriptor", "FR"))],
+                "the matched item applies its visible change and keeps its country: {0}",
+                afterUpdate
+            );
+
+        JsonObject added = SchoolWithCollections(SchoolId);
+        added["id"] = location.Split('/')[^1];
+        JsonArray addresses = added["internationalAddresses"]!.AsArray();
+        addresses[0]!.AsObject().Remove("countryDescriptor");
+        addresses[0]!["addressLine1"] = "2 Rue Changed";
+        addresses.Add(
+            new JsonObject
+            {
+                ["addressTypeDescriptor"] = Descriptor("AddressTypeDescriptor", "Mailing"),
+                ["addressLine1"] = "3 Rue Nouvelle",
+            }
+        );
+        using (
+            HttpResponseMessage response = await SendAsync(
+                harness,
+                HttpMethod.Put,
+                location,
+                added,
+                InternationalAddressCountryExcludedWritable
+            )
+        )
+        {
+            string body = await response.Content.ReadAsStringAsync();
+            response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
+            JsonNode.Parse(body)!["type"]!.GetValue<string>().Should().Be(DataPolicyEnforcedType, body);
+        }
+
+        JsonObject afterRefusal = await GetAsync(harness, location, StandardJsonContentType);
+        InternationalAddresses(afterRefusal)
+            .Should()
+            .Equal(
+                [("2 Rue Changed", Descriptor("CountryDescriptor", "FR"))],
+                "a refused update must not store the new item: {0}",
+                afterRefusal
+            );
+    }
+
+    private static async Task UpdateOmittingTheHiddenNameAsync(
+        ApiIntegrationHarness harness,
+        string writable,
+        long schoolId
+    )
+    {
+        await SeedDescriptorsAsync(harness);
+        string location = await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(schoolId));
+
+        foreach (HttpMethod method in new[] { HttpMethod.Put, HttpMethod.Post })
+        {
+            string webSite = $"https://{method.Method.ToLowerInvariant()}.example.org";
+            JsonObject update = SchoolWithCollections(schoolId);
+            update.Remove("nameOfInstitution");
+            update["webSite"] = webSite;
+            bool isPut = method == HttpMethod.Put;
+            if (isPut)
+            {
+                update["id"] = location.Split('/')[^1];
+            }
+
+            using (
+                HttpResponseMessage response = await SendAsync(
+                    harness,
+                    method,
+                    isPut ? location : SchoolsEndpoint,
+                    update,
+                    writable
+                )
+            )
+            {
+                response
+                    .StatusCode.Should()
+                    .Be(
+                        isPut ? HttpStatusCode.NoContent : HttpStatusCode.OK,
+                        await response.Content.ReadAsStringAsync()
+                    );
+            }
+
+            JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
+            stored["webSite"]!.GetValue<string>().Should().Be(webSite, stored.ToString());
+            stored["nameOfInstitution"]!.GetValue<string>().Should().Be("Original Name", stored.ToString());
+        }
+    }
+
+    private static async Task RefuseCreateOmittingTheHiddenNameAsync(
+        ApiIntegrationHarness harness,
+        string writable,
+        long schoolId
+    )
+    {
+        await SeedDescriptorsAsync(harness);
+        JsonObject create = SchoolWithCollections(schoolId);
+        create.Remove("nameOfInstitution");
+
+        using (
+            HttpResponseMessage response = await SendAsync(
+                harness,
+                HttpMethod.Post,
+                SchoolsEndpoint,
+                create,
+                writable
+            )
+        )
+        {
+            string body = await response.Content.ReadAsStringAsync();
+            response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
+            JsonNode.Parse(body)!["type"]!.GetValue<string>().Should().Be(DataPolicyEnforcedType, body);
+        }
+
+        (await GetManyAsync(harness, $"{SchoolsEndpoint}?schoolId={schoolId}"))
+            .Should()
+            .BeEmpty("a refused create must not store the school");
+    }
+
+    private static List<(string? AddressLine1, string? Country)> InternationalAddresses(JsonObject school) =>
+        [
+            .. school["internationalAddresses"]!
+                .AsArray()
+                .Select(address =>
+                    (
+                        address!["addressLine1"]?.GetValue<string>(),
+                        address["countryDescriptor"]?.GetValue<string>()
+                    )
+                ),
+        ];
 
     public static async Task It_rejects_a_malformed_extension_wrapper_as_invalid_data(
         ApiIntegrationHarness harness
