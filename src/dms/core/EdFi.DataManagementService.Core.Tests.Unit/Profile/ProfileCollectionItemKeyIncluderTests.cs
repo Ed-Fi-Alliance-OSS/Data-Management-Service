@@ -331,6 +331,99 @@ public class ProfileCollectionItemKeyIncluderTests
     }
 
     /// <summary>
+    /// The keys the relational model compiles for <see cref="InlinedObjectKeyFixture"/>: a Widget
+    /// whose things items are keyed by the schoolReference and the code inside their details
+    /// object, which is not a reference and also holds a note. The first key through the object
+    /// meets the reference inside it.
+    /// </summary>
+    [TestFixture]
+    public class Given_The_Compiled_Keys_Inside_An_Inlined_Object : ProfileCollectionItemKeyIncluderTests
+    {
+        private IEffectiveApiSchemaProvider _schema = null!;
+        private ProfileCollectionItemKeys _keys = null!;
+
+        [OneTimeSetUp]
+        public async Task Setup()
+        {
+            _schema = InlinedObjectKeyFixture.CreateEffectiveApiSchemaProvider();
+            var compiler = InlinedObjectKeyFixture.CreateRuntimeCompiler();
+            _keys = ProfileCollectionItemKeys.FromModel(
+                (await compiler.CompileAsync(compiler.GetCurrentKey(), CancellationToken.None)).Model
+            );
+        }
+
+        private ProfileDefinition Include(ProfileDefinition definition) =>
+            ProfileCollectionItemKeyIncluder.Include(definition, _schema, _keys);
+
+        [Test]
+        public void It_adds_an_object_rule_holding_only_the_key_members_an_IncludeOnly_rule_leaves_out()
+        {
+            ProfileDefinition included = Include(
+                Parse(
+                    "Widget",
+                    ReadAndWrite(
+                        "IncludeOnly",
+                        """
+                        <Collection name="things" memberSelection="IncludeOnly">
+                            <Property name="thingName"/>
+                        </Collection>
+                        """
+                    )
+                )
+            );
+
+            foreach (ContentTypeDefinition contentType in ContentTypes(included))
+            {
+                CollectionRule things = contentType.CollectionRulesByName["things"];
+                PropertyNames(things.Properties)
+                    .Should()
+                    .Equal(["thingName"], "a Property rule would show the whole details object");
+                ObjectRule details = things.NestedObjects.Should().ContainSingle().Subject;
+                details.Name.Should().Be("details");
+                details.MemberSelection.Should().Be(MemberSelection.IncludeOnly);
+                PropertyNames(details.Properties)
+                    .Should()
+                    .Equal(
+                        ["schoolReference", "code"],
+                        "both key leaves merge into the one rule, and the reference is shown in full"
+                    );
+                details.NestedObjects.Should().BeNullOrEmpty();
+                details.Collections.Should().BeNullOrEmpty();
+                details.Extensions.Should().BeNullOrEmpty();
+            }
+        }
+
+        [Test]
+        public void It_adds_the_key_members_to_the_object_rule_that_names_the_object()
+        {
+            ProfileDefinition included = Include(
+                Parse(
+                    "Widget",
+                    ReadAndWrite(
+                        "IncludeOnly",
+                        """
+                        <Collection name="things" memberSelection="IncludeOnly">
+                            <Object name="details" memberSelection="IncludeOnly">
+                                <Property name="note"/>
+                            </Object>
+                        </Collection>
+                        """
+                    )
+                )
+            );
+
+            foreach (ContentTypeDefinition contentType in ContentTypes(included))
+            {
+                CollectionRule things = contentType.CollectionRulesByName["things"];
+                PropertyNames(things.Properties).Should().BeEmpty();
+                ObjectRule details = things.NestedObjects.Should().ContainSingle().Subject;
+                details.MemberSelection.Should().Be(MemberSelection.IncludeOnly);
+                PropertyNames(details.Properties).Should().Equal("note", "schoolReference", "code");
+            }
+        }
+    }
+
+    /// <summary>
     /// Item keys given directly, for collections beneath an object and beneath an extension of a
     /// collection item.
     /// </summary>

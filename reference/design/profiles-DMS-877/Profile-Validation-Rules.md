@@ -66,7 +66,7 @@ IncludeOnly profiles specify exactly which data elements are allowed. All refere
 #### Collection Item Keys
 
 - **Rule**: As in the ODS/API, an IncludeOnly rule inside a collection item, for the item itself
-  or for a reference object in it, always includes the item's key members, the same compiled keys
+  or for an object in it, always includes the item's key members, the same compiled keys
   that Identity Member Exclusion checks below. A rule that leaves one out is valid, and the loaded
   profile adds it, so reads and writes keep it (see DMS-Profiles-Design.md, section 6.2.4)
 - **Severity**: None

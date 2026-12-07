@@ -36,10 +36,14 @@ namespace EdFi.DataManagementService.Core.Profile;
 ///   beneath it the same way. A key path that ends at the object, or an object an ExcludeOnly rule
 ///   lists, is left as it is: validation rejects an ExcludeOnly rule that lists a key member or an
 ///   object holding one.</item>
-///   <item>A member an IncludeOnly rule does not name is added to it as a <c>Property</c> rule.
-///   DMS reads a <c>Property</c> rule that names a reference, such as <c>assessmentReference</c>,
-///   as that reference, and the compiled keys are scalars, descriptors and reference members of
-///   the item itself.</item>
+///   <item>A member an IncludeOnly rule does not name is added to it as a <c>Property</c> rule
+///   when the key path ends at the member, a scalar or a descriptor, or passes through it as a
+///   reference: DMS reads a <c>Property</c> rule that names a reference, such as
+///   <c>assessmentReference</c>, as that reference, which shows all of its key members. A key path
+///   that passes through any other object, which the relational model inlines into the item's
+///   table, adds an IncludeOnly <c>Object</c> rule for it that holds only the rest of the key path,
+///   so the object's other members stay hidden, and each further key through the object adds to
+///   that rule.</item>
 ///   <item>Any other member is already visible: a <c>Property</c> rule of an IncludeOnly rule
 ///   lists it, or an IncludeAll or ExcludeOnly rule shows it.</item>
 /// </list>
@@ -81,18 +85,15 @@ internal static class ProfileCollectionItemKeyIncluder
 
         foreach (ResourceProfile resourceProfile in definition.Resources)
         {
-            Dictionary<string, List<string[]>> keysByItemPath = KeysByItemPath(
+            ResourceKeys resourceKeys = KeysOf(
                 resourceProfile.ResourceName,
                 projectSchemas,
                 collectionItemKeys
             );
-            ContentTypeDefinition? read = IncludeInContentType(
-                resourceProfile.ReadContentType,
-                keysByItemPath
-            );
+            ContentTypeDefinition? read = IncludeInContentType(resourceProfile.ReadContentType, resourceKeys);
             ContentTypeDefinition? write = IncludeInContentType(
                 resourceProfile.WriteContentType,
-                keysByItemPath
+                resourceKeys
             );
 
             if (
@@ -112,17 +113,28 @@ internal static class ProfileCollectionItemKeyIncluder
     }
 
     /// <summary>
-    /// Returns the key paths of the resource's collection items, each split into its segments
-    /// beneath the item and grouped by the item's path, such as <c>$.requiredAssessments[]</c>.
-    /// A resource that the schema or the compiled model does not know has none.
+    /// The key paths of a resource's collection items, each split into its segments beneath the
+    /// item and grouped by the item's path, such as <c>$.requiredAssessments[]</c>, and the paths of
+    /// the resource's reference objects, such as <c>$.requiredAssessments[].assessmentReference</c>,
+    /// both written as profile paths.
     /// </summary>
-    private static Dictionary<string, List<string[]>> KeysByItemPath(
+    private sealed record ResourceKeys(
+        Dictionary<string, List<string[]>> KeysByItemPath,
+        IReadOnlySet<string> ReferenceObjectPaths
+    );
+
+    /// <summary>
+    /// Returns the <see cref="ResourceKeys"/> of the resource. A resource that the schema or the
+    /// compiled model does not know has no keys.
+    /// </summary>
+    private static ResourceKeys KeysOf(
         string resourceName,
         ProjectSchema[] projectSchemas,
         ProfileCollectionItemKeys collectionItemKeys
     )
     {
         Dictionary<string, List<string[]>> keysByItemPath = new(StringComparer.Ordinal);
+        IReadOnlySet<string> referenceObjectPaths = new HashSet<string>();
 
         foreach (ProjectSchema projectSchema in projectSchemas)
         {
@@ -133,6 +145,11 @@ internal static class ProfileCollectionItemKeyIncluder
             {
                 continue;
             }
+
+            referenceObjectPaths = ProfileStructuralMembers
+                .ReferenceObjectPaths(resourceNode)
+                .Select(path => path.Replace("[*]", "[]", StringComparison.Ordinal))
+                .ToHashSet(StringComparer.Ordinal);
 
             if (
                 collectionItemKeys.TryGetKeyPaths(
@@ -166,7 +183,7 @@ internal static class ProfileCollectionItemKeyIncluder
             break;
         }
 
-        return keysByItemPath;
+        return new ResourceKeys(keysByItemPath, referenceObjectPaths);
     }
 
     /// <summary>The rules one profile node lists.</summary>
@@ -179,10 +196,10 @@ internal static class ProfileCollectionItemKeyIncluder
 
     private static ContentTypeDefinition? IncludeInContentType(
         ContentTypeDefinition? contentType,
-        Dictionary<string, List<string[]>> keysByItemPath
+        ResourceKeys resourceKeys
     )
     {
-        if (contentType is null || keysByItemPath.Count == 0)
+        if (contentType is null || resourceKeys.KeysByItemPath.Count == 0)
         {
             return contentType;
         }
@@ -193,7 +210,7 @@ internal static class ProfileCollectionItemKeyIncluder
             contentType.Collections,
             contentType.Extensions
         );
-        Members included = IncludeInChildren(members, "$", keysByItemPath);
+        Members included = IncludeInChildren(members, "$", resourceKeys);
 
         return ReferenceEquals(included, members)
             ? contentType
@@ -210,20 +227,16 @@ internal static class ProfileCollectionItemKeyIncluder
     /// Visits the object, collection and extension rules of one node at <paramref name="path"/>.
     /// Returns <paramref name="members"/> itself when no rule beneath it changes.
     /// </summary>
-    private static Members IncludeInChildren(
-        Members members,
-        string path,
-        Dictionary<string, List<string[]>> keysByItemPath
-    )
+    private static Members IncludeInChildren(Members members, string path, ResourceKeys resourceKeys)
     {
         IReadOnlyList<ObjectRule>? objects = IncludeInEach(members.Objects, rule =>
-            IncludeInObject(rule, $"{path}.{rule.Name}", keysByItemPath)
+            IncludeInObject(rule, $"{path}.{rule.Name}", resourceKeys)
         );
         IReadOnlyList<CollectionRule>? collections = IncludeInEach(members.Collections, rule =>
-            IncludeInCollection(rule, $"{path}.{rule.Name}[]", keysByItemPath)
+            IncludeInCollection(rule, $"{path}.{rule.Name}[]", resourceKeys)
         );
         IReadOnlyList<ExtensionRule>? extensions = IncludeInEach(members.Extensions, rule =>
-            IncludeInExtension(rule, $"{path}.{ExtensionPropertyName}.{rule.Name}", keysByItemPath)
+            IncludeInExtension(rule, $"{path}.{ExtensionPropertyName}.{rule.Name}", resourceKeys)
         );
 
         return
@@ -269,17 +282,24 @@ internal static class ProfileCollectionItemKeyIncluder
     private static CollectionRule IncludeInCollection(
         CollectionRule rule,
         string itemPath,
-        Dictionary<string, List<string[]>> keysByItemPath
+        ResourceKeys resourceKeys
     )
     {
         Members members = new(rule.Properties, rule.NestedObjects, rule.NestedCollections, rule.Extensions);
-        Members included = IncludeInChildren(members, itemPath, keysByItemPath);
+        Members included = IncludeInChildren(members, itemPath, resourceKeys);
 
-        if (keysByItemPath.TryGetValue(itemPath, out List<string[]>? keys))
+        if (resourceKeys.KeysByItemPath.TryGetValue(itemPath, out List<string[]>? keys))
         {
             foreach (string[] key in keys)
             {
-                included = IncludeKey(included, rule.MemberSelection, key, 0);
+                included = IncludeKey(
+                    included,
+                    rule.MemberSelection,
+                    itemPath,
+                    key,
+                    0,
+                    resourceKeys.ReferenceObjectPaths
+                );
             }
         }
 
@@ -300,14 +320,10 @@ internal static class ProfileCollectionItemKeyIncluder
             };
     }
 
-    private static ObjectRule IncludeInObject(
-        ObjectRule rule,
-        string objectPath,
-        Dictionary<string, List<string[]>> keysByItemPath
-    )
+    private static ObjectRule IncludeInObject(ObjectRule rule, string objectPath, ResourceKeys resourceKeys)
     {
         Members members = new(rule.Properties, rule.NestedObjects, rule.Collections, rule.Extensions);
-        Members included = IncludeInChildren(members, objectPath, keysByItemPath);
+        Members included = IncludeInChildren(members, objectPath, resourceKeys);
 
         return ReferenceEquals(included, members) ? rule : NewObjectRule(rule, included);
     }
@@ -315,11 +331,11 @@ internal static class ProfileCollectionItemKeyIncluder
     private static ExtensionRule IncludeInExtension(
         ExtensionRule rule,
         string extensionPath,
-        Dictionary<string, List<string[]>> keysByItemPath
+        ResourceKeys resourceKeys
     )
     {
         Members members = new(rule.Properties, rule.Objects, rule.Collections, Extensions: null);
-        Members included = IncludeInChildren(members, extensionPath, keysByItemPath);
+        Members included = IncludeInChildren(members, extensionPath, resourceKeys);
 
         return ReferenceEquals(included, members)
             ? rule
@@ -335,17 +351,20 @@ internal static class ProfileCollectionItemKeyIncluder
 
     /// <summary>
     /// Makes the key path <paramref name="key"/>, from <paramref name="index"/> on, visible under
-    /// the members of a rule with <paramref name="memberSelection"/>. Returns
-    /// <paramref name="members"/> itself when it already is.
+    /// the members of a rule with <paramref name="memberSelection"/> at <paramref name="path"/>.
+    /// Returns <paramref name="members"/> itself when it already is.
     /// </summary>
     private static Members IncludeKey(
         Members members,
         MemberSelection memberSelection,
+        string path,
         string[] key,
-        int index
+        int index,
+        IReadOnlySet<string> referenceObjectPaths
     )
     {
         string memberName = key[index];
+        string memberPath = $"{path}.{memberName}";
 
         // An object rule governs the member it names, as it does for every consumer, whatever
         // Property rule also names it.
@@ -368,8 +387,10 @@ internal static class ProfileCollectionItemKeyIncluder
             Members includedObjectMembers = IncludeKey(
                 objectMembers,
                 objectRule.MemberSelection,
+                memberPath,
                 key,
-                index + 1
+                index + 1,
+                referenceObjectPaths
             );
             if (ReferenceEquals(includedObjectMembers, objectMembers))
             {
@@ -398,6 +419,38 @@ internal static class ProfileCollectionItemKeyIncluder
         )
         {
             return members;
+        }
+
+        // A key that goes on past the member passes through an object. A Property rule would show
+        // the whole object, so unless the object is a reference, which a Property rule shows as
+        // that reference, an IncludeOnly Object rule of its own shows only the rest of the key, and
+        // a later key through the same object adds to that rule.
+        if (index < key.Length - 1 && !referenceObjectPaths.Contains(memberPath))
+        {
+            Members objectMembers = IncludeKey(
+                new Members(Properties: null, Objects: null, Collections: null, Extensions: null),
+                MemberSelection.IncludeOnly,
+                memberPath,
+                key,
+                index + 1,
+                referenceObjectPaths
+            );
+            return members with
+            {
+                Objects =
+                [
+                    .. members.Objects ?? [],
+                    new ObjectRule(
+                        memberName,
+                        MemberSelection.IncludeOnly,
+                        LogicalSchema: null,
+                        objectMembers.Properties,
+                        objectMembers.Objects,
+                        objectMembers.Collections,
+                        objectMembers.Extensions
+                    ),
+                ],
+            };
         }
 
         return members with

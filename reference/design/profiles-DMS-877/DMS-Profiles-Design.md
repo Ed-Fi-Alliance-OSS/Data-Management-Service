@@ -730,13 +730,18 @@ includes the item's key fields, on read and write, so a write matches the items
 by them. When the profile loads, DMS adds the key fields such a rule leaves out,
 at any depth and on both content types, from the same compiled key paths. A key
 field that an `IncludeOnly` collection rule does not name is added to it as a
-`<Property>` rule, so a key reference such as `assessmentReference` on
-`requiredAssessments` is included in full. When an `IncludeOnly` `<Object>` rule
-names the reference, under a collection rule of any `memberSelection`, the key
-fields it leaves out are added to that rule instead, and its other members keep
-their own rules. An `IncludeAll` or `ExcludeOnly` `<Object>` rule already shows
-the key fields. A collection of scalar items, such as descriptor URIs, is keyed
-by the item itself, which the rule that lists the collection already includes.
+`<Property>` rule, either the field itself or the reference that holds it, so a
+key reference such as `assessmentReference` on `requiredAssessments` is included
+in full. A key field inside an object that is not a reference, which the
+relational mapping inlines into the item's table, is added through an
+`IncludeOnly` `<Object>` rule for that object that holds only the key fields
+inside it, so the object's other members stay hidden on read and write. When an
+`IncludeOnly` `<Object>` rule names the reference or the object, under a
+collection rule of any `memberSelection`, the key fields it leaves out are added
+to that rule instead, and its other members keep their own rules. An
+`IncludeAll` or `ExcludeOnly` `<Object>` rule already shows the key fields. A
+collection of scalar items, such as descriptor URIs, is keyed by the item
+itself, which the rule that lists the collection already includes.
 
 The write still checks, before it shapes the request, that every visible
 collection keeps its key fields, and refuses the write with a server error
