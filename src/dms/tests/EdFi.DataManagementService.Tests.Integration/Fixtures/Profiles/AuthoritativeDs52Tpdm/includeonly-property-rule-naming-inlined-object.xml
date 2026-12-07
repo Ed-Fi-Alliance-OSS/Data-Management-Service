@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    An IncludeOnly write rule whose Property element names contentStandard, an object stored in the
+    LearningStandard table. The ODS/API rejects such a profile when it loads, so a request that
+    names it is refused, whether or not the object holds authors.
+-->
+<Profile name="IncludeOnly-Property-Rule-Naming-Inlined-Object">
+    <Resource name="LearningStandard">
+        <WriteContentType memberSelection="IncludeOnly">
+            <Property name="description" />
+            <Property name="contentStandard" />
+        </WriteContentType>
+    </Resource>
+</Profile>

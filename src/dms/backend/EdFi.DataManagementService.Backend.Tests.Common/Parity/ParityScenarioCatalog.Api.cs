@@ -688,6 +688,36 @@ public static partial class ParityScenarioCatalog
             "It_keeps_the_excluded_required_descriptor_of_a_matched_item_and_refuses_a_new_item"
         ),
         ListedMembers(
+            "ExcludeOnlyPropertyCollection",
+            "A GET leaves out the collection an ExcludeOnly Property element names, and a PUT and a POST that update keep its stored items whether they omit or replace it.",
+            "It_leaves_out_and_keeps_the_collection_an_ExcludeOnly_property_names"
+        ),
+        ListedMembers(
+            "ExcludeOnlyPropertyCollectionCreate",
+            "A POST that creates through an ExcludeOnly Property element naming a required collection is refused by the data policy.",
+            "It_refuses_a_create_missing_the_collection_an_ExcludeOnly_property_names"
+        ),
+        ListedMembers(
+            "ExcludeOnlyPropertyObject",
+            "A GET leaves out the embedded object an ExcludeOnly Property element names, and a PUT and a POST that update keep it and its child collection whether they omit or replace it.",
+            "It_leaves_out_and_keeps_the_object_an_ExcludeOnly_property_names"
+        ),
+        ListedMembers(
+            "IncludeOnlyPropertyCollection",
+            "A GET through a profile whose IncludeOnly Property element names a collection answers 406 as an invalid profile.",
+            "It_refuses_a_read_through_an_IncludeOnly_property_that_names_a_collection"
+        ),
+        ListedMembers(
+            "IncludeOnlyExtensionPropertyReference",
+            "A GET through a profile whose IncludeOnly extension rule names a reference object in a Property element succeeds.",
+            "It_reads_through_an_IncludeOnly_extension_property_that_names_a_reference"
+        ),
+        ListedMembers(
+            "IncludeOnlyPropertyObject",
+            "A PUT and a POST through a profile whose IncludeOnly Property element names an embedded object answer 406 as an invalid profile and change nothing.",
+            "It_refuses_a_write_through_an_IncludeOnly_property_that_names_an_object"
+        ),
+        ListedMembers(
             "MalformedExtensionWrapper",
             "A malformed extension wrapper is rejected as invalid data on POST and PUT.",
             "It_rejects_a_malformed_extension_wrapper_as_invalid_data"

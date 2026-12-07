@@ -54,7 +54,10 @@ internal sealed record ExcludedRequestMember(
 /// A collection item's key members are listed by the loaded profile (see
 /// <see cref="ProfileCollectionItemKeyIncluder"/>), so they stay required too. A submitted value is
 /// still validated, as for a hidden optional scalar. An object, a reference or a collection that an
-/// IncludeOnly rule leaves out, or that a <c>&lt;Property&gt;</c> rule lists, stays required.
+/// IncludeOnly rule leaves out, or a reference that a <c>&lt;Property&gt;</c> rule lists, stays
+/// required. A <c>&lt;Property&gt;</c> rule of an ExcludeOnly rule that names a collection or an
+/// embedded object reaches here as a collection or object rule (see
+/// <see cref="ProfileMemberKindCanonicalizer"/>), so the member counts as listed.
 /// </para>
 /// </remarks>
 internal static class ProfileExcludedRequestMembers

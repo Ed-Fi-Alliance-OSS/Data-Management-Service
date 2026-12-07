@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    An IncludeOnly read rule whose Property element names the gradeLevels collection. The ODS/API
+    rejects such a profile when it loads, so a request that names it is refused.
+-->
+<Profile name="School-IncludeOnly-Property-GradeLevels">
+    <Resource name="School">
+        <ReadContentType memberSelection="IncludeOnly">
+            <Property name="nameOfInstitution" />
+            <Property name="gradeLevels" />
+        </ReadContentType>
+    </Resource>
+</Profile>

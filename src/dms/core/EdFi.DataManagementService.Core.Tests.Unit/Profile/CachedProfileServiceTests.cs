@@ -4231,4 +4231,202 @@ public class CachedProfileServiceTests
             );
         }
     }
+
+    /// <summary>
+    /// As in the ODS/API, a Property rule that names a collection, or an object that is not a
+    /// reference object, excludes the whole member under ExcludeOnly, and rejects the profile under
+    /// IncludeOnly. A Property rule that names a reference object stays a property rule. School
+    /// gradeLevels is a collection, LearningStandard contentStandard an embedded object, and
+    /// School localEducationAgencyReference and Cohort programs[*].programReference reference
+    /// objects of the Data Standard 5.2 schema.
+    /// </summary>
+    [TestFixture]
+    public class Given_Property_Rules_That_Name_Collections_Or_Objects : CachedProfileServiceTests
+    {
+        private const string ProfileName = "PropertyStructures";
+
+        private static (CachedProfileService Service, CapturingLogger Logger) CreateCatalog(string resources)
+        {
+            CmsProfileResponse profile = new(
+                1,
+                ProfileName,
+                $"""<Profile name="{ProfileName}">{resources}</Profile>"""
+            );
+            var cmsProvider = A.Fake<IProfileCmsProvider>();
+            A.CallTo(() => cmsProvider.GetApplicationProfileInfoAsync(A<long>._, A<string?>._))
+                .Returns(new ApplicationProfileInfo(1, []));
+            A.CallTo(() => cmsProvider.GetProfilesAsync(A<string?>._))
+                .Returns(Task.FromResult<IReadOnlyList<CmsProfileResponse>>([profile]));
+            A.CallTo(() => cmsProvider.GetProfileAsync(1, A<string?>._))
+                .Returns(Task.FromResult<CmsProfileResponse?>(profile));
+
+            var logger = new CapturingLogger();
+            CachedProfileService service = CreateService(
+                cmsProvider,
+                profileDataValidator: new ProfileDataValidator(NullLogger<ProfileDataValidator>.Instance),
+                effectiveApiSchemaProvider: CreateAuthoritativeSchemaProvider(),
+                logger: logger
+            );
+            return (service, logger);
+        }
+
+        private static string Resource(string resourceName, string memberSelection, string rules) => $"""
+            <Resource name="{resourceName}">
+                <ReadContentType memberSelection="{memberSelection}">{rules}</ReadContentType>
+                <WriteContentType memberSelection="{memberSelection}">{rules}</WriteContentType>
+            </Resource>
+            """;
+
+        [Test]
+        public async Task It_loads_an_ExcludeOnly_property_naming_a_collection_or_an_object_as_a_rule_for_the_whole_member()
+        {
+            (CachedProfileService service, CapturingLogger logger) = CreateCatalog(
+                Resource(
+                    "School",
+                    "ExcludeOnly",
+                    """
+                    <Property name="gradeLevels"/>
+                    <Property name="localEducationAgencyReference"/>
+                    <Property name="webSite"/>
+                    """
+                ) + Resource("LearningStandard", "ExcludeOnly", """<Property name="contentStandard"/>""")
+            );
+
+            ProfileDefinition? definition = await service.GetProfileDefinitionAsync(ProfileName, null);
+
+            definition.Should().NotBeNull(string.Join(Environment.NewLine, logger.Messages));
+            ResourceProfile school = definition!.Resources.Single(r => r.ResourceName == "School");
+            foreach (
+                ContentTypeDefinition contentType in new[]
+                {
+                    school.ReadContentType!,
+                    school.WriteContentType!,
+                }
+            )
+            {
+                contentType
+                    .PropertyNameSet.Should()
+                    .BeEquivalentTo("localEducationAgencyReference", "webSite");
+                contentType.ObjectRulesByName.Should().BeEmpty();
+                contentType
+                    .CollectionRulesByName.Should()
+                    .ContainSingle()
+                    .Which.Value.Should()
+                    .BeEquivalentTo(
+                        new CollectionRule(
+                            "gradeLevels",
+                            MemberSelection.IncludeAll,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null
+                        )
+                    );
+            }
+
+            ResourceProfile learningStandard = definition.Resources.Single(r =>
+                r.ResourceName == "LearningStandard"
+            );
+            foreach (
+                ContentTypeDefinition contentType in new[]
+                {
+                    learningStandard.ReadContentType!,
+                    learningStandard.WriteContentType!,
+                }
+            )
+            {
+                contentType.PropertyNameSet.Should().BeEmpty();
+                contentType.CollectionRulesByName.Should().BeEmpty();
+                contentType
+                    .ObjectRulesByName.Should()
+                    .ContainSingle()
+                    .Which.Value.Should()
+                    .BeEquivalentTo(
+                        new ObjectRule(
+                            "contentStandard",
+                            MemberSelection.IncludeAll,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null
+                        )
+                    );
+            }
+        }
+
+        [Test]
+        public async Task It_loads_an_IncludeOnly_property_naming_a_reference_object()
+        {
+            (CachedProfileService service, CapturingLogger logger) = CreateCatalog(
+                Resource(
+                    "School",
+                    "IncludeOnly",
+                    """
+                    <Property name="nameOfInstitution"/>
+                    <Property name="localEducationAgencyReference"/>
+                    """
+                )
+                    + Resource(
+                        "Cohort",
+                        "IncludeOnly",
+                        """
+                        <Collection name="programs" memberSelection="IncludeOnly">
+                            <Property name="programReference"/>
+                        </Collection>
+                        """
+                    )
+            );
+
+            (await service.GetProfileDefinitionAsync(ProfileName, null))
+                .Should()
+                .NotBeNull(string.Join(Environment.NewLine, logger.Messages));
+        }
+
+        [TestCase(
+            "School",
+            """<Property name="nameOfInstitution"/><Property name="gradeLevels"/>""",
+            "Property gradeLevels in read content type IncludeOnly names a collection",
+            ProfileUsageType.Readable
+        )]
+        [TestCase(
+            "LearningStandard",
+            """<Property name="description"/><Property name="contentStandard"/>""",
+            "Property contentStandard in write content type IncludeOnly names an object that is not a reference",
+            ProfileUsageType.Writable
+        )]
+        public async Task It_rejects_an_IncludeOnly_property_naming_a_collection_or_an_object_and_answers_406(
+            string resourceName,
+            string rules,
+            string message,
+            ProfileUsageType usageType
+        )
+        {
+            (CachedProfileService service, CapturingLogger logger) = CreateCatalog(
+                Resource(resourceName, "IncludeOnly", rules)
+            );
+
+            (await service.GetProfileDefinitionAsync(ProfileName, null)).Should().BeNull();
+            LoggedMessage record = logger
+                .Messages.Should()
+                .ContainSingle(logged => logged.Message.StartsWith("Profile validation failed with errors."))
+                .Subject;
+            record.Level.Should().Be(LogLevel.Error, record.Message);
+            record.Message.Should().Contain(message);
+
+            ProfileResolutionResult result = await service.ResolveProfileAsync(
+                new ParsedProfileHeader(resourceName, ProfileName, usageType),
+                usageType == ProfileUsageType.Readable ? RequestMethod.GET : RequestMethod.PUT,
+                resourceName,
+                applicationId: 1,
+                tenantId: null
+            );
+
+            result.IsSuccess.Should().BeFalse();
+            result.Error!.StatusCode.Should().Be(406);
+            result.Error.ErrorType.Should().Be("urn:ed-fi:api:profile:invalid-profile-usage");
+        }
+    }
 }

@@ -36,29 +36,52 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
         string PathPrefix,
         HashSet<string>? IdentityPaths,
         ResourceKeys? Keys,
-        IReadOnlyList<CollectionItemKeyPath>? ItemKeyPaths = null
+        IReadOnlyList<CollectionItemKeyPath>? ItemKeyPaths = null,
+        MemberSelection Selection = MemberSelection.IncludeAll
     )
     {
         public ValidationContext WithPathPrefix(string newPrefix) => this with { PathPrefix = newPrefix };
 
         /// <summary>
-        /// Sets the identity paths an ExcludeOnly rule at this level must not exclude: those of the
-        /// resource and those of each collection item. Collection segments are written <c>[]</c>, the
-        /// form <see cref="PathPrefix"/> uses.
+        /// Sets the member selection of the rule at this level, and the identity paths an
+        /// ExcludeOnly rule at this level must not exclude: those of the resource and those of each
+        /// collection item. Collection segments are written <c>[]</c>, the form
+        /// <see cref="PathPrefix"/> uses.
         /// </summary>
         public ValidationContext ForMemberSelection(MemberSelection memberSelection)
         {
             if (memberSelection != MemberSelection.ExcludeOnly || Keys is null)
             {
-                return this with { IdentityPaths = null, ItemKeyPaths = null };
+                return this with { Selection = memberSelection, IdentityPaths = null, ItemKeyPaths = null };
             }
 
             return this with
             {
+                Selection = memberSelection,
                 IdentityPaths = Keys.IdentityPaths,
                 ItemKeyPaths = Keys.ItemKeyPaths,
             };
         }
+
+        /// <summary>
+        /// The kind of structure a Property rule that lists <paramref name="memberName"/> would
+        /// include under an IncludeOnly rule at this level: a collection, or an object that is not a
+        /// reference object. As in the ODS/API, a Property rule cannot include either, so the
+        /// profile is invalid. <see cref="ProfileStructuralKind.None"/> under any other member
+        /// selection, and for a scalar, a descriptor or a reference object.
+        /// </summary>
+        public ProfileStructuralKind StructureIncludedByProperty(
+            JsonObject schemaProperties,
+            string memberName
+        ) =>
+            Selection == MemberSelection.IncludeOnly && Keys is not null
+                ? ProfileStructuralMembers.KindOf(
+                    schemaProperties,
+                    memberName,
+                    $"$.{PathPrefix}{memberName}",
+                    Keys.ReferenceObjectPaths
+                )
+                : ProfileStructuralKind.None;
 
         /// <summary>
         /// Whether an ExcludeOnly rule at this level that lists <paramref name="memberName"/>
@@ -90,11 +113,15 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
     /// <summary>
     /// The identity members of one resource, resolved once for all of its content types: the
     /// resource's identity paths from the API schema, and the key members of its collection items
-    /// from the compiled relational model (see <see cref="ProfileCollectionItemKeys"/>).
+    /// from the compiled relational model (see <see cref="ProfileCollectionItemKeys"/>). Also the
+    /// paths of the resource's reference objects (see
+    /// <see cref="ProfileStructuralMembers.ReferenceObjectPaths"/>), with collection segments
+    /// written <c>[]</c>.
     /// </summary>
     private sealed record ResourceKeys(
         HashSet<string> IdentityPaths,
-        IReadOnlyList<CollectionItemKeyPath> ItemKeyPaths
+        IReadOnlyList<CollectionItemKeyPath> ItemKeyPaths,
+        IReadOnlySet<string> ReferenceObjectPaths
     );
 
     /// <summary>
@@ -114,6 +141,8 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
     /// - ExcludeOnly mode: All references must exist and none may be or contain an identity
     ///   member (errors if not): a resource identity member, or a key member of a collection
     ///   item from <paramref name="collectionItemKeys"/>
+    /// - IncludeOnly mode, at any level: a Property rule must not name a collection or an object
+    ///   that is not a reference object (errors if it does), as in the ODS/API
     /// - A Collection or Object rule must name a member of that kind (errors if not). Profiles are
     ///   loaded through <see cref="ProfileMemberKindCanonicalizer" /> first, which moves each such
     ///   rule to the kind of the member it names, so this guards only definitions not canonicalized.
@@ -338,7 +367,14 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
             identityPaths.UnionWith(DescriptorIdentityPaths);
         }
 
-        var resourceKeys = new ResourceKeys(identityPaths, itemKeyPaths);
+        var resourceKeys = new ResourceKeys(
+            identityPaths,
+            itemKeyPaths,
+            ProfileStructuralMembers
+                .ReferenceObjectPaths(resourceSchemaNode)
+                .Select(path => path.Replace("[*]", "[]"))
+                .ToHashSet(StringComparer.Ordinal)
+        );
 
         // Validate ReadContentType members
         if (resourceProfile.ReadContentType is not null)
@@ -638,6 +674,39 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
     }
 
     /// <summary>
+    /// Returns an error when an IncludeOnly rule at <paramref name="context"/>'s level lists
+    /// <paramref name="memberName"/> in a Property rule and the member is a collection or an object
+    /// that is not a reference object, otherwise null. As in the ODS/API, such a profile is invalid:
+    /// a Collection or Object rule includes the member.
+    /// </summary>
+    private static ValidationFailure? CheckStructureIncludedByProperty(
+        string memberName,
+        JsonObject schemaProperties,
+        string location,
+        ValidationContext context
+    )
+    {
+        string? description = context.StructureIncludedByProperty(schemaProperties, memberName) switch
+        {
+            ProfileStructuralKind.Collection =>
+                "a collection, which a Property rule cannot include. Use a Collection rule",
+            ProfileStructuralKind.Object =>
+                "an object that is not a reference, which a Property rule cannot include. Use an Object rule",
+            _ => null,
+        };
+
+        return description is null
+            ? null
+            : new ValidationFailure(
+                ValidationSeverity.Error,
+                context.ProfileName,
+                context.ResourceName,
+                $"{context.PathPrefix}{memberName}",
+                $"Property '{memberName}' in {location} IncludeOnly names {description}."
+            );
+    }
+
+    /// <summary>
     /// Adds an error when an ExcludeOnly rule lists an object or collection that holds a resource
     /// identity member. The rule excludes the listed member in full, identity included.
     /// </summary>
@@ -760,6 +829,18 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
                             $"Property '{property.Name}' in {context.ContentTypeName} content type ExcludeOnly is an identity member and cannot be excluded."
                         )
                     );
+                }
+                else if (
+                    CheckStructureIncludedByProperty(
+                        property.Name,
+                        schemaProperties,
+                        $"{context.ContentTypeName} content type",
+                        context
+                    )
+                    is ValidationFailure structureFailure
+                )
+                {
+                    propertyFailures.Add(structureFailure);
                 }
 
                 return propertyFailures;
@@ -1229,6 +1310,18 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
                             $"Property '{property.Name}' in {containerName} ({context.ContentTypeName} content type) is an identity member and cannot be excluded."
                         )
                     );
+                }
+                else if (
+                    CheckStructureIncludedByProperty(
+                        property.Name,
+                        schemaProperties,
+                        $"{containerName} ({context.ContentTypeName} content type)",
+                        context
+                    )
+                    is ValidationFailure structureFailure
+                )
+                {
+                    propertyFailures.Add(structureFailure);
                 }
 
                 return propertyFailures;

@@ -51,9 +51,16 @@ namespace EdFi.DataManagementService.Core.Profile;
 ///   items, such as descriptor URIs, is dropped rather than moved, so the write leaves the array out
 ///   as it did before rules were moved by kind. The relational backend stores only object items.
 ///   Validation still checks the rule as a collection rule.</item>
+///   <item>Under an ExcludeOnly rule, a <c>Property</c> rule that names a collection, or an object
+///   that is not a reference object, becomes an IncludeAll rule of that kind with no child rules,
+///   unless a rule of that kind already names the member, so the member is excluded in full, as in
+///   the ODS/API. Reference objects are found by their full JSON path, from the resource's document
+///   references (see <see cref="ProfileStructuralMembers"/>). Validation checks the
+///   <c>Property</c> rule as written, and rejects one that names a collection or an embedded object
+///   under an IncludeOnly rule.</item>
 /// </list>
 /// <para>
-/// <c>Property</c> rules and extension rule names are not changed here; extension names are
+/// Other <c>Property</c> rules and extension rule names are not changed here; extension names are
 /// canonicalized after validation by <see cref="ProfileExtensionCanonicalizer"/>.
 /// </para>
 /// </remarks>
@@ -88,19 +95,21 @@ internal static class ProfileMemberKindCanonicalizer
 
         foreach (ResourceProfile resourceProfile in definition.Resources)
         {
-            JsonObject? rootProperties = FindResourceInsertProperties(
-                resourceProfile.ResourceName,
-                projectSchemas
-            );
+            JsonNode? resourceNode = FindResourceSchemaNode(resourceProfile.ResourceName, projectSchemas);
+            JsonObject? rootProperties =
+                (resourceNode?["jsonSchemaForInsert"] as JsonObject)?["properties"] as JsonObject;
+            IReadOnlySet<string> referenceObjectPaths = resourceNode is null
+                ? new HashSet<string>()
+                : ProfileStructuralMembers.ReferenceObjectPaths(resourceNode);
             ContentTypeDefinition? read = CanonicalizeContentType(
                 resourceProfile.ReadContentType,
                 rootProperties,
-                new Options(keepDisplacedRules, Readable: true)
+                new Options(keepDisplacedRules, Readable: true, referenceObjectPaths)
             );
             ContentTypeDefinition? write = CanonicalizeContentType(
                 resourceProfile.WriteContentType,
                 rootProperties,
-                new Options(keepDisplacedRules, Readable: false)
+                new Options(keepDisplacedRules, Readable: false, referenceObjectPaths)
             );
 
             if (
@@ -119,19 +128,16 @@ internal static class ProfileMemberKindCanonicalizer
         return changed ? definition with { Resources = resources } : definition;
     }
 
-    private static JsonObject? FindResourceInsertProperties(
-        string resourceName,
-        ProjectSchema[] projectSchemas
-    )
+    private static JsonNode? FindResourceSchemaNode(string resourceName, ProjectSchema[] projectSchemas)
     {
         foreach (ProjectSchema projectSchema in projectSchemas)
         {
             JsonNode? resourceNode = projectSchema.FindResourceSchemaNodeByResourceName(
                 new ResourceName(resourceName)
             );
-            if (resourceNode?["jsonSchemaForInsert"] is JsonObject jsonSchemaForInsert)
+            if (resourceNode?["jsonSchemaForInsert"] is JsonObject)
             {
-                return jsonSchemaForInsert["properties"] as JsonObject;
+                return resourceNode;
             }
         }
 
@@ -140,11 +146,20 @@ internal static class ProfileMemberKindCanonicalizer
 
     /// <param name="KeepDisplacedRules">See <see cref="Canonicalize"/>.</param>
     /// <param name="Readable">Whether the rules belong to a read content type.</param>
+    /// <param name="ReferenceObjectPaths">
+    /// The JSON paths of the resource's reference objects, from
+    /// <see cref="ProfileStructuralMembers.ReferenceObjectPaths"/>.
+    /// </param>
     /// <param name="ResolvesDuplicates">
     /// Whether the rules are inside a rule moved to another kind, where every member that several
     /// object or collection rules name keeps only the first, as a member a moved rule names does.
     /// </param>
-    private sealed record Options(bool KeepDisplacedRules, bool Readable, bool ResolvesDuplicates = false)
+    private sealed record Options(
+        bool KeepDisplacedRules,
+        bool Readable,
+        IReadOnlySet<string> ReferenceObjectPaths,
+        bool ResolvesDuplicates = false
+    )
     {
         /// <summary>
         /// Whether a rule with <paramref name="memberSelection"/> drops its child Object and
@@ -163,6 +178,14 @@ internal static class ProfileMemberKindCanonicalizer
         /// </summary>
         public bool DropsObjectRulesForScalarArraysUnder(MemberSelection memberSelection) =>
             !Readable && !KeepDisplacedRules && memberSelection == MemberSelection.IncludeOnly;
+
+        /// <summary>
+        /// Whether a rule with <paramref name="memberSelection"/> turns each child Property rule
+        /// that names a collection or an embedded object into a rule of that kind: true for an
+        /// ExcludeOnly rule, outside validation. Validation checks the Property rule as written.
+        /// </summary>
+        public bool ConvertsStructuralPropertiesUnder(MemberSelection memberSelection) =>
+            !KeepDisplacedRules && memberSelection == MemberSelection.ExcludeOnly;
     }
 
     /// <summary>The rules one profile node lists, with the schema properties at its location.</summary>
@@ -193,6 +216,7 @@ internal static class ProfileMemberKindCanonicalizer
         Members canonical = CanonicalizeMembers(
             members,
             schemaProperties,
+            "$",
             options,
             contentType.MemberSelection
         );
@@ -213,9 +237,18 @@ internal static class ProfileMemberKindCanonicalizer
     /// recursing into every rule against its member's schema. Returns <paramref name="members"/>
     /// itself when nothing changes.
     /// </summary>
+    /// <param name="members">The rules of the node.</param>
+    /// <param name="schemaProperties">The schema properties at the node's location.</param>
+    /// <param name="scope">
+    /// The JSON path of the node's location, such as <c>$</c>, <c>$.contentStandard</c>,
+    /// <c>$.addresses[*]</c> or <c>$._ext.sample</c>.
+    /// </param>
+    /// <param name="options">How the rules are canonicalized.</param>
+    /// <param name="memberSelection">The member selection of the node.</param>
     private static Members CanonicalizeMembers(
         Members members,
         JsonObject? schemaProperties,
+        string scope,
         Options options,
         MemberSelection memberSelection
     )
@@ -223,6 +256,11 @@ internal static class ProfileMemberKindCanonicalizer
         bool dropAbsentRules = options.DropsAbsentRulesUnder(memberSelection);
         bool changed = false;
         List<PropertyRule> properties = [.. members.Properties ?? []];
+        (List<ObjectRule> structuralObjects, List<CollectionRule> structuralCollections) =
+            options.ConvertsStructuralPropertiesUnder(memberSelection)
+                ? ConvertStructuralProperties(properties, schemaProperties, scope, options)
+                : ([], []);
+        changed |= structuralObjects.Count + structuralCollections.Count > 0;
         List<ObjectRule> objects = [];
         List<CollectionRule> collections = [];
         List<ObjectRule> movedObjects = [];
@@ -255,6 +293,7 @@ internal static class ProfileMemberKindCanonicalizer
                                 SourceOrder = rule.SourceOrder,
                             },
                             schemaProperties,
+                            scope,
                             options with
                             {
                                 ResolvesDuplicates = true,
@@ -270,7 +309,7 @@ internal static class ProfileMemberKindCanonicalizer
                     changed = true;
                     break;
                 default:
-                    ObjectRule canonical = CanonicalizeObject(rule, schemaProperties, options);
+                    ObjectRule canonical = CanonicalizeObject(rule, schemaProperties, scope, options);
                     changed |= !ReferenceEquals(canonical, rule);
                     objects.Add(canonical);
                     break;
@@ -298,6 +337,7 @@ internal static class ProfileMemberKindCanonicalizer
                                 SourceOrder = rule.SourceOrder,
                             },
                             schemaProperties,
+                            scope,
                             options with
                             {
                                 ResolvesDuplicates = true,
@@ -313,7 +353,7 @@ internal static class ProfileMemberKindCanonicalizer
                     changed = true;
                     break;
                 default:
-                    CollectionRule canonical = CanonicalizeCollection(rule, schemaProperties, options);
+                    CollectionRule canonical = CanonicalizeCollection(rule, schemaProperties, scope, options);
                     changed |= !ReferenceEquals(canonical, rule);
                     collections.Add(canonical);
                     break;
@@ -326,7 +366,7 @@ internal static class ProfileMemberKindCanonicalizer
             extensions = [];
             foreach (ExtensionRule rule in members.Extensions)
             {
-                ExtensionRule canonical = CanonicalizeExtension(rule, schemaProperties, options);
+                ExtensionRule canonical = CanonicalizeExtension(rule, schemaProperties, scope, options);
                 changed |= !ReferenceEquals(canonical, rule);
                 extensions.Add(canonical);
             }
@@ -363,6 +403,11 @@ internal static class ProfileMemberKindCanonicalizer
 
         // A property rule has no child rules to validate, so a displaced one is always dropped.
         AddUnlessNamed(properties, movedProperties, rule => rule.Name);
+
+        // A member an object or collection rule already names keeps that rule. Under ExcludeOnly,
+        // both rules exclude the member in full.
+        AddUnlessNamed(objects, structuralObjects, rule => rule.Name);
+        AddUnlessNamed(collections, structuralCollections, rule => rule.Name);
 
         return new Members(
             members.Properties is null && properties.Count == 0 ? null : properties,
@@ -410,6 +455,69 @@ internal static class ProfileMemberKindCanonicalizer
         return options.KeepDisplacedRules ? [.. winners, .. displaced] : winners;
     }
 
+    /// <summary>
+    /// Removes from <paramref name="properties"/> each rule that names a collection or an embedded
+    /// object, and returns an IncludeAll rule of that kind, with no child rules, for each. As in the
+    /// ODS/API, an ExcludeOnly rule then excludes the member in full, because the profile runtime
+    /// and request validation find collections and objects among the rules of that kind. A rule that
+    /// names a reference object, a descriptor or a scalar stays a Property rule.
+    /// </summary>
+    private static (List<ObjectRule> Objects, List<CollectionRule> Collections) ConvertStructuralProperties(
+        List<PropertyRule> properties,
+        JsonObject? schemaProperties,
+        string scope,
+        Options options
+    )
+    {
+        List<ObjectRule> objects = [];
+        List<CollectionRule> collections = [];
+
+        properties.RemoveAll(rule =>
+        {
+            switch (
+                ProfileStructuralMembers.KindOf(
+                    schemaProperties,
+                    rule.Name,
+                    $"{scope}.{rule.Name}",
+                    options.ReferenceObjectPaths
+                )
+            )
+            {
+                case ProfileStructuralKind.Collection:
+                    collections.Add(
+                        new CollectionRule(
+                            rule.Name,
+                            MemberSelection.IncludeAll,
+                            LogicalSchema: null,
+                            Properties: null,
+                            NestedObjects: null,
+                            NestedCollections: null,
+                            Extensions: null,
+                            ItemFilter: null
+                        )
+                    );
+                    return true;
+                case ProfileStructuralKind.Object:
+                    objects.Add(
+                        new ObjectRule(
+                            rule.Name,
+                            MemberSelection.IncludeAll,
+                            LogicalSchema: null,
+                            Properties: null,
+                            NestedObjects: null,
+                            Collections: null,
+                            Extensions: null
+                        )
+                    );
+                    return true;
+                default:
+                    return false;
+            }
+        });
+
+        return (objects, collections);
+    }
+
     private static bool HasDuplicateNames<T>(List<T> rules, Func<T, string> nameOf) =>
         rules.Select(nameOf).Distinct(StringComparer.Ordinal).Count() != rules.Count;
 
@@ -422,6 +530,7 @@ internal static class ProfileMemberKindCanonicalizer
     private static ObjectRule CanonicalizeObject(
         ObjectRule rule,
         JsonObject? parentProperties,
+        string parentScope,
         Options options
     )
     {
@@ -429,6 +538,7 @@ internal static class ProfileMemberKindCanonicalizer
         Members canonical = CanonicalizeMembers(
             members,
             MemberProperties(parentProperties, rule.Name),
+            $"{parentScope}.{rule.Name}",
             options,
             rule.MemberSelection
         );
@@ -447,6 +557,7 @@ internal static class ProfileMemberKindCanonicalizer
     private static CollectionRule CanonicalizeCollection(
         CollectionRule rule,
         JsonObject? parentProperties,
+        string parentScope,
         Options options
     )
     {
@@ -454,6 +565,7 @@ internal static class ProfileMemberKindCanonicalizer
         Members canonical = CanonicalizeMembers(
             members,
             CollectionItemProperties(parentProperties, rule.Name),
+            $"{parentScope}.{rule.Name}[*]",
             options,
             rule.MemberSelection
         );
@@ -477,6 +589,7 @@ internal static class ProfileMemberKindCanonicalizer
     private static ExtensionRule CanonicalizeExtension(
         ExtensionRule rule,
         JsonObject? parentProperties,
+        string parentScope,
         Options options
     )
     {
@@ -489,6 +602,7 @@ internal static class ProfileMemberKindCanonicalizer
         Members canonical = CanonicalizeMembers(
             members,
             MemberProperties(ExtensionPropertiesAt(parentProperties), key),
+            $"{parentScope}._ext.{key}",
             options,
             rule.MemberSelection
         );

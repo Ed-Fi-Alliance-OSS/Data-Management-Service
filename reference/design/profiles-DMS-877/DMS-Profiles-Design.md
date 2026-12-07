@@ -549,7 +549,18 @@ a collection rule and one that names an object an object rule, each keeping its
 `memberSelection` and child elements, and one that names a scalar becomes a
 `<Property>` rule. So `<Object name="gradeLevels">` under `ExcludeOnly` excludes
 the `gradeLevels` collection, and under `IncludeOnly` includes it with the
-element's own rule. One exception keeps the write behavior DMS had before rules
+element's own rule. As in the ODS/API, a `<Property>` element that names a
+collection, or an object that is not a reference, excludes the whole member
+under `ExcludeOnly`: DMS loads it as an `IncludeAll` collection or object rule
+with no child elements, unless an `<Object>` or `<Collection>` element names the
+member too, in which case that element applies. So `<Property name="gradeLevels"/>`
+under `ExcludeOnly` excludes the `gradeLevels` collection as a `<Collection>`
+element would. Under `IncludeOnly`, such a `<Property>` element makes the
+profile invalid, and a request that names the profile answers 406 (see
+Profile-Validation-Rules.md). DMS tells a reference object from an embedded
+object by its full JSON path, at the root or inside an object, a collection item
+or an extension, among the reference paths of the resource's document
+references. One exception keeps the write behavior DMS had before rules
 were moved by kind: under a write `IncludeOnly` rule, an `<Object>` element that
 names an array of scalar items, such as descriptor URIs, is dropped, so the
 write leaves the array out. The relational backend stores only object items.
@@ -579,7 +590,10 @@ item, which the loaded profile lists (6.2.4). A POST that creates the resource
 therefore reaches this check and returns `data-policy-enforced`, not
 `data-validation-failed`. Every other required member is still required by
 schema validation, including a collection, object or reference that an
-`IncludeOnly` rule leaves out or a `<Property>` rule excludes.
+`IncludeOnly` rule leaves out, or a reference that a `<Property>` rule of an
+`ExcludeOnly` rule lists. A `<Property>` element that names a collection or an
+embedded object is loaded as a collection or object rule, so under `ExcludeOnly`
+it lists the member as above.
 
 **Note:** Update (PUT) behavior is different, and so is a POST that updates an
 existing resource. The creatability check on the resource itself does not
@@ -783,6 +797,11 @@ including:
 
 **Note:** There is no dedicated `<Reference>` element. References are filtered
 using the standard `<Property>` element just like scalar properties.
+
+A `<Property>` element that names a collection or an embedded object, such as
+`gradeLevels` or `contentStandard`, excludes the whole member under
+`ExcludeOnly` and makes the profile invalid under `IncludeOnly`, as in the
+ODS/API (see 6.2.1). Use a `<Collection>` or `<Object>` element to include one.
 
 ### 7.2 Collection-Level Rules
 

@@ -214,8 +214,8 @@ public static class ProfileDefinitions
             <Resource name="School">
                 <ReadContentType memberSelection="IncludeOnly">
                     <Property name="nameOfInstitution"/>
-                    <Property name="educationOrganizationCategories"/>
-                    <Property name="gradeLevels"/>
+                    <Collection name="educationOrganizationCategories" memberSelection="IncludeAll"/>
+                    <Collection name="gradeLevels" memberSelection="IncludeAll"/>
                 </ReadContentType>
                 <WriteContentType memberSelection="IncludeAll"/>
             </Resource>
@@ -335,11 +335,10 @@ public static class ProfileDefinitions
         """;
 
     /// <summary>
-    /// Profile for School whose WriteContentType names the required educationOrganizationCategories
-    /// collection in a Property rule. Valid profile XML uses a Collection element for collection
-    /// members; naming an array in a Property rule is a defensive/edge construction that exercises
-    /// the creatability validator's flat required-member check rather than proper runtime collection
-    /// visibility. POST requests with this profile should fail with a data-policy-enforced error.
+    /// Profile for School whose WriteContentType ExcludeOnly rule names the required
+    /// educationOrganizationCategories collection in a Property element. As in the ODS/API, the
+    /// element excludes the whole collection, as a Collection element would. POST requests that
+    /// create a School with this profile should fail with a data-policy-enforced error.
     /// </summary>
     public const string SchoolWriteExcludeRequiredCollectionName =
         "E2E-Test-School-Write-ExcludeRequiredCollection";

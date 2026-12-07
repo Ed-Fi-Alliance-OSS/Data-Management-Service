@@ -50,6 +50,19 @@ IncludeOnly profiles specify exactly which data elements are allowed. All refere
 - **Severity**: Error
 - **Example**: `<Property name="students.studentId">` must exist in the students collection
 
+#### Property Kind
+
+- **Rule**: As in the ODS/API, a `Property` rule under an IncludeOnly rule, at the root or inside
+  an object, a collection or an extension, must not name a collection, including an array of
+  scalar items such as descriptor URIs, or an object that is not a reference object. A reference
+  object, such as `schoolReference`, is told apart by its full JSON path among the reference paths
+  of the resource's document references. Use a `Collection` or `Object` rule to include a
+  collection or an embedded object
+- **Severity**: Error
+- **Example**: `<Property name="gradeLevels"/>` in a School IncludeOnly rule, or
+  `<Property name="contentStandard"/>` in a LearningStandard IncludeOnly rule, rejects the profile;
+  `<Property name="localEducationAgencyReference"/>` is valid
+
 #### Collection Item Keys
 
 - **Rule**: As in the ODS/API, an IncludeOnly rule inside a collection item, for the item itself
@@ -94,13 +107,18 @@ Extension Validation.
   keeps earlier write behavior. Under a write IncludeOnly rule, the loaded profile drops an
   `Object` rule that names an array of scalar items, such as descriptor URIs, so the write leaves
   the array out, because the relational backend stores only object items. Validation still checks
-  that rule as a `Collection` rule. DMS does not move a `Property` rule. Use a `Property` rule for
-  a scalar, descriptor or reference object such as `schoolReference` (see DMS-Profiles-Design.md,
-  section 7.1). DMS-1747 tracks `Property` rules that name collections or other objects.
+  that rule as a `Collection` rule. Use a `Property` rule for a scalar, descriptor or reference
+  object such as `schoolReference` (see DMS-Profiles-Design.md, section 7.1). As in the ODS/API, a
+  `Property` rule under an ExcludeOnly rule that names a collection, or an object that is not a
+  reference object, excludes the whole member: the loaded profile holds an IncludeAll `Collection`
+  or `Object` rule with no child rules for it, unless a `Collection` or `Object` rule names the
+  member too. Validation checks the `Property` rule as written. Under IncludeOnly, such a
+  `Property` rule is an error (see Property Kind).
 - **Severity**: None
 - **Example**: `<Collection name="webSite" memberSelection="IncludeAll"/>` lists the `webSite`
-  scalar, and `<Object name="gradeLevels" memberSelection="IncludeAll"/>` the `gradeLevels`
-  collection
+  scalar, `<Object name="gradeLevels" memberSelection="IncludeAll"/>` the `gradeLevels`
+  collection, and, under ExcludeOnly, `<Property name="gradeLevels"/>` excludes the whole
+  `gradeLevels` collection
 
 #### Extension Validation
 

@@ -243,6 +243,42 @@ public sealed class Given_Mssql_ExcludeOnlyListedMembersProfile : MssqlApiIntegr
         );
 
     [Test]
+    public Task It_leaves_out_and_keeps_the_collection_an_ExcludeOnly_property_names() =>
+        ExcludeOnlyListedMembersProfileScenario.It_leaves_out_and_keeps_the_collection_an_ExcludeOnly_property_names(
+            Harness
+        );
+
+    [Test]
+    public Task It_refuses_a_create_missing_the_collection_an_ExcludeOnly_property_names() =>
+        ExcludeOnlyListedMembersProfileScenario.It_refuses_a_create_missing_the_collection_an_ExcludeOnly_property_names(
+            Harness
+        );
+
+    [Test]
+    public Task It_leaves_out_and_keeps_the_object_an_ExcludeOnly_property_names() =>
+        ExcludeOnlyListedMembersProfileScenario.It_leaves_out_and_keeps_the_object_an_ExcludeOnly_property_names(
+            Harness
+        );
+
+    [Test]
+    public Task It_refuses_a_read_through_an_IncludeOnly_property_that_names_a_collection() =>
+        ExcludeOnlyListedMembersProfileScenario.It_refuses_a_read_through_an_IncludeOnly_property_that_names_a_collection(
+            Harness
+        );
+
+    [Test]
+    public Task It_reads_through_an_IncludeOnly_extension_property_that_names_a_reference() =>
+        ExcludeOnlyListedMembersProfileScenario.It_reads_through_an_IncludeOnly_extension_property_that_names_a_reference(
+            Harness
+        );
+
+    [Test]
+    public Task It_refuses_a_write_through_an_IncludeOnly_property_that_names_an_object() =>
+        ExcludeOnlyListedMembersProfileScenario.It_refuses_a_write_through_an_IncludeOnly_property_that_names_an_object(
+            Harness
+        );
+
+    [Test]
     public Task It_rejects_a_malformed_extension_wrapper_as_invalid_data() =>
         ExcludeOnlyListedMembersProfileScenario.It_rejects_a_malformed_extension_wrapper_as_invalid_data(
             Harness

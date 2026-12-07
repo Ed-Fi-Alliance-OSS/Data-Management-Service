@@ -95,6 +95,20 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         "application/vnd.ed-fi.school.school-includeonly-omits-nameofinstitution.writable+json";
     private const string InternationalAddressCountryExcludedWritable =
         "application/vnd.ed-fi.school.school-internationaladdresses-excludes-countrydescriptor.writable+json";
+    private const string PropertyGradeLevelsReadable =
+        "application/vnd.ed-fi.school.school-excludeonly-property-gradelevels.readable+json";
+    private const string PropertyGradeLevelsWritable =
+        "application/vnd.ed-fi.school.school-excludeonly-property-gradelevels.writable+json";
+    private const string PropertyContentStandardReadable =
+        "application/vnd.ed-fi.learningstandard.learningstandard-excludeonly-property-contentstandard.readable+json";
+    private const string PropertyContentStandardWritable =
+        "application/vnd.ed-fi.learningstandard.learningstandard-excludeonly-property-contentstandard.writable+json";
+    private const string IncludeOnlyPropertyGradeLevelsReadable =
+        "application/vnd.ed-fi.school.school-includeonly-property-gradelevels.readable+json";
+    private const string IncludeOnlyExtensionPropertyReferenceReadable =
+        "application/vnd.ed-fi.school.school-includeonly-extension-property-reference.readable+json";
+    private const string IncludeOnlyPropertyContentStandardWritable =
+        "application/vnd.ed-fi.learningstandard.includeonly-property-rule-naming-inlined-object.writable+json";
 
     private static readonly string[] _fourGrades =
     [
@@ -1050,6 +1064,29 @@ internal static class ExcludeOnlyListedMembersProfileScenario
                 sendsReference: true
             );
         }
+
+        // The Property rule names a reference object, so it stays a property rule rather than
+        // listing a whole object, and an update that omits the required reference is invalid.
+        const string OmittingSurveyIdentifier = "PROPERTY-SCHOOL-YEAR-OMITTED";
+        JsonObject stored = Survey(OmittingSurveyIdentifier, "Original");
+        stored["schoolYearTypeReference"] = new JsonObject { ["schoolYear"] = 2027 };
+        string location = await CreateAsync(harness, SurveysEndpoint, stored);
+        JsonObject omitting = Survey(OmittingSurveyIdentifier, "Updated");
+        omitting["id"] = location.Split('/')[^1];
+        using HttpResponseMessage omittingResponse = await SendAsync(
+            harness,
+            HttpMethod.Put,
+            location,
+            omitting,
+            SurveySchoolYearPropertyExcludedWritable
+        );
+        string omittingBody = await omittingResponse.Content.ReadAsStringAsync();
+        omittingResponse.StatusCode.Should().Be(HttpStatusCode.BadRequest, omittingBody);
+        JsonNode.Parse(omittingBody)!["type"]!
+            .GetValue<string>()
+            .Should()
+            .Be(DataValidationFailedType, omittingBody);
+        omittingBody.Should().Contain("schoolYearTypeReference");
     }
 
     private static async Task SeedSchoolYearsAsync(ApiIntegrationHarness harness)
@@ -2343,6 +2380,322 @@ internal static class ExcludeOnlyListedMembersProfileScenario
                         address["countryDescriptor"]?.GetValue<string>()
                     )
                 ),
+        ];
+
+    /// <summary>
+    /// As in the ODS/API, an ExcludeOnly Property element that names the required gradeLevels
+    /// collection excludes it in full: a read leaves it out, and a PUT or a POST that updates keeps
+    /// the stored grade levels whether it omits them or sends others, while applying a visible change.
+    /// </summary>
+    public static async Task It_leaves_out_and_keeps_the_collection_an_ExcludeOnly_property_names(
+        ApiIntegrationHarness harness
+    )
+    {
+        const long SchoolId = 593141;
+        await SeedDescriptorsAsync(harness);
+        string location = await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(SchoolId));
+
+        JsonObject read = await GetAsync(harness, location, PropertyGradeLevelsReadable);
+        read.ContainsKey("gradeLevels").Should().BeFalse("the read rule lists gradeLevels: " + read);
+        read["nameOfInstitution"]!.GetValue<string>().Should().Be("Original Name", read.ToString());
+
+        (HttpMethod Method, bool SendsGradeLevels)[] updates =
+        [
+            (HttpMethod.Put, false),
+            (HttpMethod.Put, true),
+            (HttpMethod.Post, false),
+            (HttpMethod.Post, true),
+        ];
+        foreach ((HttpMethod method, bool sendsGradeLevels) in updates)
+        {
+            string webSite =
+                $"https://{method.Method.ToLowerInvariant()}-{(sendsGradeLevels ? "sent" : "omitted")}.example.org";
+            JsonObject update = SchoolWithCollections(SchoolId, gradeCount: 2);
+            update["webSite"] = webSite;
+            if (!sendsGradeLevels)
+            {
+                update.Remove("gradeLevels");
+            }
+
+            bool isPut = method == HttpMethod.Put;
+            if (isPut)
+            {
+                update["id"] = location.Split('/')[^1];
+            }
+
+            using (
+                HttpResponseMessage response = await SendAsync(
+                    harness,
+                    method,
+                    isPut ? location : SchoolsEndpoint,
+                    update,
+                    PropertyGradeLevelsWritable
+                )
+            )
+            {
+                response
+                    .StatusCode.Should()
+                    .Be(
+                        isPut ? HttpStatusCode.NoContent : HttpStatusCode.OK,
+                        $"{method} {sendsGradeLevels}: {await response.Content.ReadAsStringAsync()}"
+                    );
+            }
+
+            JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
+            stored["webSite"]!.GetValue<string>().Should().Be(webSite, stored.ToString());
+            GradeDescriptors(stored)
+                .Should()
+                .HaveCount(4, $"{method} {sendsGradeLevels}: the stored grade levels are kept: {stored}");
+        }
+    }
+
+    /// <summary>
+    /// The ExcludeOnly Property element hides the required gradeLevels collection, so a POST that
+    /// creates a School is refused by the data policy and stores nothing, whether it omits the
+    /// collection or sends it.
+    /// </summary>
+    public static async Task It_refuses_a_create_missing_the_collection_an_ExcludeOnly_property_names(
+        ApiIntegrationHarness harness
+    )
+    {
+        const long SchoolId = 593142;
+        await SeedDescriptorsAsync(harness);
+
+        foreach (bool sendsGradeLevels in new[] { false, true })
+        {
+            JsonObject create = SchoolWithCollections(SchoolId);
+            if (!sendsGradeLevels)
+            {
+                create.Remove("gradeLevels");
+            }
+
+            using HttpResponseMessage response = await SendAsync(
+                harness,
+                HttpMethod.Post,
+                SchoolsEndpoint,
+                create,
+                PropertyGradeLevelsWritable
+            );
+            string body = await response.Content.ReadAsStringAsync();
+            response.StatusCode.Should().Be(HttpStatusCode.BadRequest, $"{sendsGradeLevels}: {body}");
+            body.Should().Contain("Profile definition for 'School-ExcludeOnly-Property-GradeLevels'");
+            JsonNode.Parse(body)!["type"]!
+                .GetValue<string>()
+                .Should()
+                .Be(DataPolicyEnforcedType, $"{sendsGradeLevels}: {body}");
+        }
+
+        (await GetManyAsync(harness, $"{SchoolsEndpoint}?schoolId={SchoolId}"))
+            .Should()
+            .BeEmpty("a refused create must not store the school");
+    }
+
+    /// <summary>
+    /// As in the ODS/API, an ExcludeOnly Property element that names the contentStandard object
+    /// excludes it in full: a read leaves it out, and a PUT or a POST that updates keeps the stored
+    /// object and its authors whether it omits the object or sends another, while applying a visible
+    /// change.
+    /// </summary>
+    public static async Task It_leaves_out_and_keeps_the_object_an_ExcludeOnly_property_names(
+        ApiIntegrationHarness harness
+    )
+    {
+        const string LearningStandardId = "PROPERTY-STRUCTURAL-LS-1";
+        await SeedDescriptorsAsync(harness);
+        string location = await CreateAsync(
+            harness,
+            LearningStandardsEndpoint,
+            LearningStandardWithAuthors(LearningStandardId, "Original", "A", "Author One")
+        );
+
+        JsonObject read = await GetAsync(harness, location, PropertyContentStandardReadable);
+        read.ContainsKey("contentStandard").Should().BeFalse("the read rule lists contentStandard: " + read);
+        read["description"]!.GetValue<string>().Should().Be("Original", read.ToString());
+
+        (HttpMethod Method, bool SendsContentStandard)[] updates =
+        [
+            (HttpMethod.Put, false),
+            (HttpMethod.Put, true),
+            (HttpMethod.Post, false),
+            (HttpMethod.Post, true),
+        ];
+        foreach ((HttpMethod method, bool sendsContentStandard) in updates)
+        {
+            string description =
+                $"{method.Method} {(sendsContentStandard ? "sent" : "omitted")} contentStandard";
+            JsonObject update = LearningStandardWithAuthors(
+                LearningStandardId,
+                description,
+                "B",
+                "Author Two",
+                "Author Three"
+            );
+            if (!sendsContentStandard)
+            {
+                update.Remove("contentStandard");
+            }
+
+            bool isPut = method == HttpMethod.Put;
+            if (isPut)
+            {
+                update["id"] = location.Split('/')[^1];
+            }
+
+            using (
+                HttpResponseMessage response = await SendAsync(
+                    harness,
+                    method,
+                    isPut ? location : LearningStandardsEndpoint,
+                    update,
+                    PropertyContentStandardWritable
+                )
+            )
+            {
+                response
+                    .StatusCode.Should()
+                    .Be(
+                        isPut ? HttpStatusCode.NoContent : HttpStatusCode.OK,
+                        $"{description}: {await response.Content.ReadAsStringAsync()}"
+                    );
+            }
+
+            JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
+            stored["description"]!.GetValue<string>().Should().Be(description, stored.ToString());
+            stored["contentStandard"]!["title"]!.GetValue<string>().Should().Be("A", stored.ToString());
+            Authors(stored)
+                .Should()
+                .Equal(["Author One"], "{0}: the stored authors are kept: {1}", description, stored);
+        }
+    }
+
+    /// <summary>
+    /// The ODS/API rejects a profile whose IncludeOnly Property element names a collection when it
+    /// loads, so a GET that names the readable profile is refused.
+    /// </summary>
+    public static async Task It_refuses_a_read_through_an_IncludeOnly_property_that_names_a_collection(
+        ApiIntegrationHarness harness
+    )
+    {
+        await SeedDescriptorsAsync(harness);
+        string location = await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(593143));
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, location);
+        request.Headers.TryAddWithoutValidation("Accept", IncludeOnlyPropertyGradeLevelsReadable);
+        using HttpResponseMessage response = await harness.HttpClient.SendAsync(request);
+        string body = await response.Content.ReadAsStringAsync();
+
+        response.StatusCode.Should().Be(HttpStatusCode.NotAcceptable, body);
+        JsonNode.Parse(body)!["type"]!.GetValue<string>().Should().Be(InvalidProfileUsageType, body);
+    }
+
+    /// <summary>
+    /// A Property element of an IncludeOnly TPDM extension rule names the
+    /// postSecondaryInstitutionReference reference object, which a profile treats as a property, so
+    /// the profile loads and a GET through it returns the stored reference and only the other
+    /// members it includes.
+    /// </summary>
+    public static async Task It_reads_through_an_IncludeOnly_extension_property_that_names_a_reference(
+        ApiIntegrationHarness harness
+    )
+    {
+        await SeedDescriptorsAsync(harness);
+        await CreateAsync(harness, PostSecondaryInstitutionsEndpoint, PostSecondaryInstitution(5931004));
+        JsonObject school = SchoolWithCollections(593144);
+        school["_ext"] = TpdmExtension(5931004);
+        string location = await CreateAsync(harness, SchoolsEndpoint, school);
+
+        JsonObject read = await GetAsync(harness, location, IncludeOnlyExtensionPropertyReferenceReadable);
+
+        read["nameOfInstitution"].Should().NotBeNull(read.ToString());
+        read.ContainsKey("gradeLevels").Should().BeFalse(read.ToString());
+        read.ContainsKey("webSite").Should().BeFalse(read.ToString());
+        read["_ext"]
+            ?["tpdm"]?["postSecondaryInstitutionReference"]?["postSecondaryInstitutionId"]?.GetValue<long>()
+            .Should()
+            .Be(5931004, $"the extension rule includes the reference: {read}");
+    }
+
+    /// <summary>
+    /// The ODS/API rejects a profile whose IncludeOnly Property element names an object when it
+    /// loads, so a PUT or a POST that names the writable profile is refused, whether or not the stored
+    /// object and the request hold authors, and nothing changes.
+    /// </summary>
+    public static async Task It_refuses_a_write_through_an_IncludeOnly_property_that_names_an_object(
+        ApiIntegrationHarness harness
+    )
+    {
+        await SeedDescriptorsAsync(harness);
+
+        foreach (bool withAuthors in new[] { false, true })
+        {
+            string[] authors = withAuthors ? ["Author One"] : [];
+            string learningStandardId = $"PROPERTY-STRUCTURAL-LS-{(withAuthors ? "AUTHORS" : "PLAIN")}";
+            string location = await CreateAsync(
+                harness,
+                LearningStandardsEndpoint,
+                LearningStandardWithAuthors(learningStandardId, "Original", "A", authors)
+            );
+
+            foreach (HttpMethod method in new[] { HttpMethod.Put, HttpMethod.Post })
+            {
+                string[] sentAuthors = withAuthors ? ["Author Two"] : [];
+                JsonObject update = LearningStandardWithAuthors(
+                    learningStandardId,
+                    "Changed",
+                    "B",
+                    sentAuthors
+                );
+                bool isPut = method == HttpMethod.Put;
+                if (isPut)
+                {
+                    update["id"] = location.Split('/')[^1];
+                }
+
+                using HttpResponseMessage response = await SendAsync(
+                    harness,
+                    method,
+                    isPut ? location : LearningStandardsEndpoint,
+                    update,
+                    IncludeOnlyPropertyContentStandardWritable
+                );
+                string body = await response.Content.ReadAsStringAsync();
+
+                response
+                    .StatusCode.Should()
+                    .Be(HttpStatusCode.NotAcceptable, $"{method} with authors {withAuthors}: {body}");
+                JsonNode.Parse(body)!["type"]!.GetValue<string>().Should().Be(InvalidProfileUsageType, body);
+            }
+
+            JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
+            stored["description"]!.GetValue<string>().Should().Be("Original", stored.ToString());
+            stored["contentStandard"]!["title"]!.GetValue<string>().Should().Be("A", stored.ToString());
+            Authors(stored).Should().Equal(authors, "a refused write changes nothing: {0}", stored);
+        }
+    }
+
+    private static JsonObject LearningStandardWithAuthors(
+        string id,
+        string description,
+        string title,
+        params string[] authors
+    )
+    {
+        JsonObject learningStandard = LearningStandard(id, description, title);
+        if (authors.Length > 0)
+        {
+            learningStandard["contentStandard"]!["authors"] = new JsonArray([
+                .. authors.Select(author => (JsonNode)new JsonObject { ["author"] = author }),
+            ]);
+        }
+
+        return learningStandard;
+    }
+
+    private static List<string> Authors(JsonObject learningStandard) =>
+        [
+            .. (learningStandard["contentStandard"]?["authors"]?.AsArray() ?? []).Select(author =>
+                author!["author"]!.GetValue<string>()
+            ),
         ];
 
     public static async Task It_rejects_a_malformed_extension_wrapper_as_invalid_data(
