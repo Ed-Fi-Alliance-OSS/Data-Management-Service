@@ -234,6 +234,34 @@ public class Given_A_Relational_Composite_Command_Dialect
     }
 
     [Test]
+    public void It_emits_the_sql_server_capture_statement_for_a_predicate_byte_for_byte()
+    {
+        var carrier = IRelationalCompositeCommandDialect.Create(SqlDialect.Mssql).Carrier;
+
+        // PUT and DELETE capture through this text, so it must not change when the POST capture changes form.
+        carrier
+            .EmitCaptureTarget(
+                "d.[DocumentUuid] = @documentUuid_s0 AND d.[ResourceKeyId] = @resourceKeyId_s0"
+            )
+            .Should()
+            .Be(
+                """
+                SELECT
+                    @dms_composite_target_documentid = d.[DocumentId],
+                    @dms_composite_target_contentversion = d.[ContentVersion],
+                    @dms_composite_target_documentuuid = d.[DocumentUuid]
+                FROM [dms].[Document] d WITH (UPDLOCK, ROWLOCK)
+                WHERE d.[DocumentUuid] = @documentUuid_s0 AND d.[ResourceKeyId] = @resourceKeyId_s0;
+
+                SELECT
+                    @dms_composite_target_documentid AS [DocumentId],
+                    @dms_composite_target_contentversion AS [ContentVersion],
+                    @dms_composite_target_documentuuid AS [DocumentUuid];
+                """
+            );
+    }
+
+    [Test]
     public void It_emits_the_sql_server_carrier_declaration_before_the_capture_statement()
     {
         var builder = new RelationalCompositeCommandBuilder(

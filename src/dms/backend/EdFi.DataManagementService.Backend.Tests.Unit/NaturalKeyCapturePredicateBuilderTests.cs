@@ -393,6 +393,118 @@ public class Given_The_Natural_Key_Capture_Predicate_Builder
 }
 
 /// <summary>
+/// Pins the whole POST capture statement the composite first phase emits, through the production helper on a
+/// sealed builder. The predicate pins above stop short of the rewrite and the carrier around the predicate.
+/// </summary>
+[TestFixture]
+public class Given_The_Natural_Key_Capture_Statement
+{
+    private static string CaptureStatementSql(
+        SqlDialect dialect,
+        QualifiedResourceName resource,
+        DocumentIdentity identity
+    )
+    {
+        var mappingSet = NaturalKeyLookupTestMappingSets.Ds52(dialect);
+        var builder = new RelationalCompositeCommandBuilder(
+            IRelationalCompositeCommandDialect.Create(dialect)
+        );
+        var ordinal = RelationalWriteTargetLookupSupport.AppendNaturalKeyCaptureTarget(
+            builder,
+            mappingSet,
+            mappingSet.WritePlansByResource[resource],
+            identity
+        );
+
+        return builder.Seal().StatementsInOrder.Single(statement => statement.Ordinal == ordinal).Sql;
+    }
+
+    [Test]
+    public void It_emits_the_sql_server_capture_statement_for_a_scalar_key_byte_for_byte()
+    {
+        CaptureStatementSql(
+                SqlDialect.Mssql,
+                NaturalKeyCaptureTestIdentities.School,
+                NaturalKeyCaptureTestIdentities.SchoolIdentity()
+            )
+            .Should()
+            .Be(
+                """
+                SELECT
+                    @dms_composite_target_documentid = d.[DocumentId],
+                    @dms_composite_target_contentversion = d.[ContentVersion],
+                    @dms_composite_target_documentuuid = d.[DocumentUuid]
+                FROM [dms].[Document] d WITH (UPDLOCK, ROWLOCK)
+                WHERE d.[DocumentId] = (SELECT root.[DocumentId] FROM [edfi].[School] root WHERE root.[SchoolId] = @nk1_s0) AND d.[ResourceKeyId] = @resourceKeyId_s0;
+
+                SELECT
+                    @dms_composite_target_documentid AS [DocumentId],
+                    @dms_composite_target_contentversion AS [ContentVersion],
+                    @dms_composite_target_documentuuid AS [DocumentUuid];
+                """
+            );
+    }
+
+    [Test]
+    public void It_emits_the_postgresql_capture_statement_for_a_scalar_key_byte_for_byte()
+    {
+        CaptureStatementSql(
+                SqlDialect.Pgsql,
+                NaturalKeyCaptureTestIdentities.School,
+                NaturalKeyCaptureTestIdentities.SchoolIdentity()
+            )
+            .Should()
+            .Be(
+                PgsqlCaptureStatement(
+                    """d."DocumentId" = (SELECT root."DocumentId" FROM "edfi"."School" root WHERE root."SchoolId" = @nk1_s0) AND d."ResourceKeyId" = @resourceKeyId_s0"""
+                )
+            );
+    }
+
+    [Test]
+    public void It_emits_the_postgresql_capture_statement_for_a_reference_and_descriptor_key_byte_for_byte()
+    {
+        var mappingSet = NaturalKeyLookupTestMappingSets.Ds52(SqlDialect.Pgsql);
+        var descriptorResourceKeyId = mappingSet.ResourceKeyIdByResource[
+            NaturalKeyLookupTestMappingSets.ProgramTypeDescriptor
+        ];
+
+        CaptureStatementSql(
+                SqlDialect.Pgsql,
+                NaturalKeyCaptureTestIdentities.Program,
+                NaturalKeyCaptureTestIdentities.ProgramIdentity()
+            )
+            .Should()
+            .Be(
+                PgsqlCaptureStatement(
+                    $"""d."DocumentId" = (SELECT root."DocumentId" FROM "edfi"."Program" root WHERE root."EducationOrganization_DocumentId" = (SELECT t1."DocumentId" FROM "edfi"."EducationOrganizationIdentity" t1 WHERE t1."EducationOrganizationId" = @nk1_s0) AND root."ProgramName" = @nk2_s0 AND root."ProgramTypeDescriptor_DescriptorId" = (SELECT x1."DescriptorId" FROM "dms"."Descriptor" x1 WHERE lower((x1."Namespace" || '#' || x1."CodeValue") COLLATE "pg_c_utf8") = lower(@nk3_s0 COLLATE "pg_c_utf8") AND x1."ResourceKeyId" = CAST({descriptorResourceKeyId} AS smallint))) AND d."ResourceKeyId" = @resourceKeyId_s0"""
+                )
+            );
+    }
+
+    private static string PgsqlCaptureStatement(string predicateSql) => $"""
+        WITH target AS (
+            SELECT d."DocumentId", d."ContentVersion", d."DocumentUuid"
+            FROM dms."Document" d
+            WHERE {predicateSql}
+            FOR UPDATE
+        ),
+        captured AS (
+            SELECT set_config(
+                'dms.composite_target_documentid',
+                COALESCE((SELECT "DocumentId"::text FROM target), ''),
+                true
+            ) AS "CapturedToken"
+        )
+        SELECT
+            (SELECT "DocumentId" FROM target) AS "DocumentId",
+            (SELECT "ContentVersion" FROM target) AS "ContentVersion",
+            (SELECT "DocumentUuid" FROM target) AS "DocumentUuid",
+            (SELECT "CapturedToken" FROM captured) AS "CapturedToken";
+        """;
+}
+
+/// <summary>
 /// The capture predicate declares each <c>@nk</c> parameter on SQL Server from its key column or the
 /// descriptor URI width, so the declarations do not vary with the request's values. A decimal key the column
 /// cannot hold exactly stays a definite miss rather than being rounded into a match.

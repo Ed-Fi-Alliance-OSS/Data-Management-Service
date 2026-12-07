@@ -4,6 +4,7 @@
 // See the LICENSE and NOTICES files in the project root for more information.
 
 using System.Globalization;
+using EdFi.DataManagementService.Backend.Composite;
 using EdFi.DataManagementService.Backend.External;
 using EdFi.DataManagementService.Backend.External.Plans;
 using EdFi.DataManagementService.Backend.Plans;
@@ -122,6 +123,32 @@ internal static class RelationalWriteTargetLookupSupport
                     + $" AND {builder.Column("d", "ResourceKeyId")} = {ResourceKeyIdParameterName}",
                 [resourceKeyIdParameter]
             );
+    }
+
+    /// <summary>
+    /// Appends the POST captured-target statement for <paramref name="documentIdentity"/> to
+    /// <paramref name="builder"/>: the natural-key capture predicate from
+    /// <see cref="BuildNaturalKeyCaptureTargetPredicate"/>, with its parameters renamed for the composite
+    /// command at the builder's next ordinal. The composite first phase and the database tests both capture
+    /// through this method, so the tests run the statement production runs. Returns the capture statement's
+    /// ordinal.
+    /// </summary>
+    public static int AppendNaturalKeyCaptureTarget(
+        RelationalCompositeCommandBuilder builder,
+        MappingSet mappingSet,
+        ResourceWritePlan writePlan,
+        DocumentIdentity documentIdentity
+    )
+    {
+        ArgumentNullException.ThrowIfNull(builder);
+
+        var rewritten = RelationalCompositeStatementRewriter.Rewrite(
+            BuildNaturalKeyCaptureTargetPredicate(mappingSet, writePlan, documentIdentity),
+            builder.Allocator,
+            builder.NextOrdinal
+        );
+
+        return builder.AppendCaptureTarget(rewritten.Sql, rewritten.Parameters);
     }
 
     /// <summary>
