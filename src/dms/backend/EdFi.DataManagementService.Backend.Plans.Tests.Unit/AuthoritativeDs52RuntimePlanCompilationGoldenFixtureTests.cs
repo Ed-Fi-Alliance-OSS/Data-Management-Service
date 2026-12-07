@@ -260,6 +260,38 @@ public class Given_AuthoritativeDs52_RuntimePlanCompilation_GoldenFixture
         }
     }
 
+    /// <summary>
+    /// SQL Server write statements declare every bound parameter from its column's scalar type, and leave a
+    /// column without one to SqlClient's value-based inference. Pins that no compiled write plan has such a
+    /// column, so every row DML parameter is declared from its column.
+    /// </summary>
+    [Test]
+    public void It_should_give_every_write_plan_column_binding_a_scalar_type()
+    {
+        var mappingSet = new MappingSetCompiler().Compile(
+            RuntimePlanFixtureModelSetBuilder.Build(FixturePath, SqlDialect.Mssql)
+        );
+
+        var bindings = mappingSet
+            .WritePlansByResource.Values.SelectMany(writePlan => writePlan.TablePlansInDependencyOrder)
+            .SelectMany(tablePlan =>
+                tablePlan.ColumnBindings.Select(binding =>
+                    (
+                        Column: $"{tablePlan.TableModel.Table}.{binding.Column.ColumnName.Value}",
+                        binding.Column.ScalarType
+                    )
+                )
+            )
+            .ToArray();
+
+        bindings.Should().NotBeEmpty();
+        bindings
+            .Where(binding => binding.ScalarType is null)
+            .Select(binding => binding.Column)
+            .Should()
+            .BeEmpty();
+    }
+
     private static string BuildManifest()
     {
         var compiler = new MappingSetCompiler();

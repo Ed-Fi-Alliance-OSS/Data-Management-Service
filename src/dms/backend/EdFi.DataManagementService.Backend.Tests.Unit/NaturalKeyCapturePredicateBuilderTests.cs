@@ -3,6 +3,7 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
+using System.Data;
 using System.Text.RegularExpressions;
 using EdFi.DataManagementService.Backend.Composite;
 using EdFi.DataManagementService.Backend.External;
@@ -388,6 +389,157 @@ public class Given_The_Natural_Key_Capture_Predicate_Builder
     {
         command.CommandText.Should().Be(dialect == SqlDialect.Pgsql ? PgsqlNoMatch : MssqlNoMatch);
         command.Parameters.Select(parameter => parameter.Name).Should().Equal("@resourceKeyId");
+    }
+}
+
+/// <summary>
+/// The capture predicate declares each <c>@nk</c> parameter on SQL Server from its key column or the
+/// descriptor URI width, so the declarations do not vary with the request's values. A decimal key the column
+/// cannot hold exactly stays a definite miss rather than being rounded into a match.
+/// </summary>
+[TestFixture]
+[Parallelizable]
+public class Given_The_Natural_Key_Capture_Predicate_Parameter_Declarations
+{
+    private const string KeyPath = "$.key";
+
+    private static OwnNaturalKeyProbe ScalarKeyProbe(RelationalScalarType scalarType) =>
+        new(
+            NaturalKeyCaptureTestIdentities.School,
+            new DbTableName(new DbSchemaName("edfi"), "School"),
+            [
+                new NaturalKeyProbeKeyColumn(
+                    new JsonPathExpression(KeyPath, []),
+                    new DbColumnName("Key"),
+                    new NaturalKeyProbeKeyBinding.Scalar(scalarType)
+                ),
+            ],
+            new DbColumnName("DocumentId")
+        );
+
+    /// <summary>Captures one scalar key on SQL Server, returning its parameter, or null for a definite miss.</summary>
+    private static RelationalParameter? CaptureScalarKey(RelationalScalarType scalarType, string rawValue)
+    {
+        var builder = new NaturalKeyCapturePredicateBuilder(
+            NaturalKeyLookupTestMappingSets.Ds52(SqlDialect.Mssql),
+            [],
+            ScalarKeyProbe(scalarType),
+            NaturalKeyCaptureTestIdentities.Identity((KeyPath, rawValue))
+        );
+
+        if (builder.TryBuildRootSubselect(out _))
+        {
+            return builder.Parameters.Single();
+        }
+
+        builder.Parameters.Should().BeEmpty();
+        return null;
+    }
+
+    [Test]
+    public void It_declares_identity_strings_and_descriptor_uris_the_same_for_short_and_long_values()
+    {
+        var mappingSet = NaturalKeyLookupTestMappingSets.Ds52(SqlDialect.Mssql);
+        var shortValues = NaturalKeyCaptureTestIdentities.Build(
+            mappingSet,
+            NaturalKeyCaptureTestIdentities.Program,
+            NaturalKeyCaptureTestIdentities.ProgramIdentity(
+                programName: "R",
+                programTypeDescriptor: "uri://ed-fi.org/ProgramTypeDescriptor#S"
+            )
+        );
+        var longValues = NaturalKeyCaptureTestIdentities.Build(
+            mappingSet,
+            NaturalKeyCaptureTestIdentities.Program,
+            NaturalKeyCaptureTestIdentities.ProgramIdentity(
+                programName: new string('p', 60),
+                programTypeDescriptor: "uri://ed-fi.org/ProgramTypeDescriptor#" + new string('x', 3000)
+            )
+        );
+
+        var declarations = MssqlParameterDeclarationTestSupport.Declarations(shortValues);
+
+        MssqlParameterDeclarationTestSupport.Declarations(longValues).Should().Equal(declarations);
+        declarations["@nk1"].Should().Be((SqlDbType.BigInt, 0, (byte)0, (byte)0));
+        declarations["@nk2"].Should().Be((SqlDbType.NVarChar, 60, (byte)0, (byte)0));
+        declarations["@nk3"]
+            .Should()
+            .Be(
+                (
+                    SqlDbType.NVarChar,
+                    NaturalKeyLookupLimits.MaxMssqlDescriptorUriProbeLength,
+                    (byte)0,
+                    (byte)0
+                )
+            );
+    }
+
+    [TestCase("1.24", SqlDbType.Decimal, (byte)5, (byte)2)]
+    [TestCase("2026-12-02T08:30:00Z", SqlDbType.DateTime2, (byte)0, (byte)7)]
+    [TestCase("08:30:15", SqlDbType.Time, (byte)0, (byte)7)]
+    public void It_declares_decimal_date_time_and_time_keys_from_their_columns(
+        string rawValue,
+        SqlDbType expectedType,
+        byte expectedPrecision,
+        byte expectedScale
+    )
+    {
+        var scalarType = expectedType switch
+        {
+            SqlDbType.Decimal => new RelationalScalarType(ScalarKind.Decimal, Decimal: (5, 2)),
+            SqlDbType.DateTime2 => new RelationalScalarType(ScalarKind.DateTime),
+            _ => new RelationalScalarType(ScalarKind.Time),
+        };
+
+        var parameter = CaptureScalarKey(scalarType, rawValue);
+
+        MssqlParameterDeclarationTestSupport
+            .Declaration(parameter!)
+            .Should()
+            .Be((expectedType, 0, expectedPrecision, expectedScale));
+    }
+
+    [Test]
+    public void It_misses_a_decimal_key_with_more_places_than_its_column_on_sql_server()
+    {
+        CaptureScalarKey(new RelationalScalarType(ScalarKind.Decimal, Decimal: (5, 2)), "1.239")
+            .Should()
+            .BeNull();
+    }
+
+    [Test]
+    public void It_binds_a_decimal_key_whose_extra_places_are_zeros()
+    {
+        var parameter = CaptureScalarKey(
+            new RelationalScalarType(ScalarKind.Decimal, Decimal: (5, 2)),
+            "1.240"
+        );
+
+        parameter!.Value.Should().Be(1.24m);
+        MssqlParameterDeclarationTestSupport.BindSql(parameter).Value.ToString().Should().Be("1.24");
+    }
+
+    [TestCase("1.25", true)]
+    [TestCase("100000000", false)]
+    public void It_checks_exactness_at_scales_beyond_clr_decimal(string rawValue, bool expectBound)
+    {
+        // decimal(38,30) leaves eight integer digits, so nine cannot be held.
+        var parameter = CaptureScalarKey(
+            new RelationalScalarType(ScalarKind.Decimal, Decimal: (38, 30)),
+            rawValue
+        );
+
+        if (expectBound)
+        {
+            MssqlParameterDeclarationTestSupport
+                .Declaration(parameter!)
+                .Should()
+                .Be((SqlDbType.Decimal, 0, (byte)38, (byte)30));
+        }
+        else
+        {
+            parameter.Should().BeNull();
+        }
     }
 }
 

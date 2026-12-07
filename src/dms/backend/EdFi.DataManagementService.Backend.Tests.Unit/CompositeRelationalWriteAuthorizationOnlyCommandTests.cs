@@ -183,6 +183,113 @@ public class Given_The_Composite_Relational_Write_Proposed_Authorization
         session.Commands.Should().ContainSingle();
     }
 
+    [TestCase(255901)]
+    [TestCase(null)]
+    public async Task It_declares_the_proposed_subject_from_its_root_column_on_sql_server(int? schoolId)
+    {
+        var parameters = await ResolveRelationshipOnlyParametersAsync(schoolId);
+
+        // The proposed SchoolId reads the root's int column, so a null subject declares int like a present one.
+        var subject = parameters.Single(parameter =>
+            parameter.Name.Contains("SchoolId", StringComparison.OrdinalIgnoreCase)
+        );
+        subject.Value.Should().Be(schoolId);
+        MssqlParameterDeclarationTestSupport
+            .Declaration(subject)
+            .Should()
+            .Be((SqlDbType.Int, 0, (byte)0, (byte)0));
+        parameters
+            .Where(parameter =>
+                parameter.Name.Contains("ClaimEducationOrganizationIds", StringComparison.OrdinalIgnoreCase)
+            )
+            .Should()
+            .NotBeEmpty()
+            .And.OnlyContain(parameter => parameter.ConfigureParameter == null);
+    }
+
+    [Test]
+    public async Task It_declares_the_write_namespace_strings_as_nvarchar_max_on_sql_server()
+    {
+        var request = CreateRequest(withNamespace: true, withRelationship: false, dialect: SqlDialect.Mssql);
+        var session = new ScriptedWriteSession(CreateReader(CreateAuthorizedTable()))
+        {
+            Dialect = SqlDialect.Mssql,
+        };
+
+        var resolution = await CreateSut()
+            .ResolveAsync(
+                request,
+                CreateMergeResult(request),
+                RelationalWriteSecondCommandMode.AuthorizationOnly,
+                session
+            );
+
+        // The composite command builds the proposed check as a write, so the rewritten proposed namespace and
+        // prefix pattern keep one declaration whatever their lengths, and the write batch keeps one plan.
+        resolution.ImmediateResult.Should().BeNull();
+        var namespaceDeclarations = MssqlParameterDeclarationTestSupport
+            .Declarations(session.Commands.Should().ContainSingle().Subject)
+            .Where(declaration =>
+                declaration.Key.Contains("proposedNamespace", StringComparison.OrdinalIgnoreCase)
+                || declaration.Key.Contains("namespacePrefixes", StringComparison.OrdinalIgnoreCase)
+            )
+            .ToArray();
+
+        namespaceDeclarations
+            .Should()
+            .Contain(declaration =>
+                declaration.Key.Contains("proposedNamespace", StringComparison.OrdinalIgnoreCase)
+            )
+            .And.Contain(declaration =>
+                declaration.Key.Contains("namespacePrefixes", StringComparison.OrdinalIgnoreCase)
+            );
+        namespaceDeclarations
+            .Select(declaration => declaration.Value)
+            .Should()
+            .AllBeEquivalentTo((SqlDbType.NVarChar, -1, (byte)0, (byte)0));
+    }
+
+    /// <summary>
+    /// Resolves a SQL Server PUT whose only proposed authorization is the relationship check on the root SchoolId, with the
+    /// given merged SchoolId, and returns the parameters of the one command it issues.
+    /// </summary>
+    private static async Task<IReadOnlyList<RelationalParameter>> ResolveRelationshipOnlyParametersAsync(
+        int? mergedSchoolId
+    )
+    {
+        var request = CreateRequest(withNamespace: false, withRelationship: true, dialect: SqlDialect.Mssql);
+        var session = new ScriptedWriteSession(CreateReader(CreateAuthorizedTable()))
+        {
+            Dialect = SqlDialect.Mssql,
+        };
+        var rootPlan = request.WritePlan.TablePlansInDependencyOrder[0];
+
+        static RelationalWriteMergedTableRow Row(int? schoolId)
+        {
+            FlattenedWriteValue[] values =
+            [
+                new FlattenedWriteValue.Literal(345L),
+                new FlattenedWriteValue.Literal(schoolId),
+                new FlattenedWriteValue.Literal("uri://ed-fi.org/Survey"),
+            ];
+            return new RelationalWriteMergedTableRow(values, values);
+        }
+
+        var resolution = await CreateSut()
+            .ResolveAsync(
+                request,
+                new RelationalWriteMergeResult(
+                    [new RelationalWriteMergedTableState(rootPlan, [Row(255901)], [Row(mergedSchoolId)])],
+                    supportsGuardedNoOp: true
+                ),
+                RelationalWriteSecondCommandMode.AuthorizationOnly,
+                session
+            );
+
+        resolution.ImmediateResult.Should().BeNull();
+        return session.Commands.Should().ContainSingle().Subject.Parameters;
+    }
+
     [Test]
     public async Task It_issues_no_command_when_no_proposed_authorization_is_configured()
     {

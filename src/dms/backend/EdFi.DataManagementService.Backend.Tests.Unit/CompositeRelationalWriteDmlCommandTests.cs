@@ -788,6 +788,140 @@ public class Given_The_Composite_Relational_Write_Second_Command_In_Dml_Mode
     }
 
     [Test]
+    public async Task It_returns_the_proposed_namespace_denial_before_binding_a_value_wider_than_its_column()
+    {
+        var request = CreateCreatedTargetRequest(withProposedAuthorization: true, dialect: SqlDialect.Mssql);
+        var session = new ScriptedWriteSession(new FakeDbException("AUTH1", "AUTH1"))
+        {
+            Dialect = SqlDialect.Mssql,
+        };
+
+        var resolution = await CreateMssqlNamespaceDenyingSut()
+            .ResolveAsync(
+                request,
+                CreateNewRootMergeResult(request, WiderThanNameColumn),
+                RelationalWriteSecondCommandMode.Dml,
+                session
+            );
+
+        // SQL Server binding refuses the name before any statement of its command runs, so a command
+        // carrying both the checks and the insert would answer with that refusal (a 500) instead of the
+        // denial. The checks therefore run on their own first, and the denial leaves no DML behind.
+        resolution
+            .ImmediateResult.Should()
+            .BeOfType<RelationalWriteExecutorResult.Upsert>()
+            .Which.Result.Should()
+            .BeOfType<UpsertResult.UpsertFailureNamespaceNotAuthorized>();
+        resolution.PersistResult.Should().BeNull();
+        ShouldCarryNoDataModifyingStatement(session.Commands.Should().ContainSingle().Subject);
+    }
+
+    [Test]
+    public async Task It_returns_a_put_namespace_denial_before_binding_an_update_value_wider_than_its_column()
+    {
+        var request = CreateExistingTargetRequest(withProposedAuthorization: true, dialect: SqlDialect.Mssql);
+        var session = new ScriptedWriteSession(new FakeDbException("AUTH1", "AUTH1"))
+        {
+            Dialect = SqlDialect.Mssql,
+        };
+
+        var resolution = await CreateMssqlNamespaceDenyingSut()
+            .ResolveAsync(
+                request,
+                CreateChangedRootMergeResult(request, WiderThanNameColumn),
+                RelationalWriteSecondCommandMode.Dml,
+                session
+            );
+
+        // The refused value sits in the row an UPDATE binds, so the checks have to run on their own first here
+        // too, and the denial leaves no DML behind.
+        resolution
+            .ImmediateResult.Should()
+            .BeOfType<RelationalWriteExecutorResult.Update>()
+            .Which.Result.Should()
+            .BeOfType<UpdateResult.UpdateFailureNamespaceNotAuthorized>();
+        resolution.PersistResult.Should().BeNull();
+        ShouldCarryNoDataModifyingStatement(session.Commands.Should().ContainSingle().Subject);
+    }
+
+    [Test]
+    public async Task It_returns_the_proposed_relationship_denial_before_binding_a_value_wider_than_its_column()
+    {
+        // Relationship only: the namespace check would otherwise run first and decide the order on its own.
+        var request = CreateCreatedTargetRequest(
+            withProposedAuthorization: true,
+            dialect: SqlDialect.Mssql
+        ) with
+        {
+            ProposedNamespaceAuthorization = null,
+        };
+        var session = new ScriptedWriteSession(new FakeDbException("AUTH1", "AUTH1"))
+        {
+            Dialect = SqlDialect.Mssql,
+        };
+        var payload = RelationshipAuthorizationAuth1FailurePayloadCodec.Encode(
+            new RelationshipAuthorizationAuth1FailurePayload(
+                RelationalWriteExecutorResults.GetRelationshipAuthorizationAuth1Index(
+                    RelationalWriteOperationKind.Post
+                ),
+                [
+                    new RelationshipAuthorizationAuth1SubjectFailure(
+                        0,
+                        0,
+                        RelationshipAuthorizationAuth1SubjectFailureKind.NoRelationship
+                    ),
+                ]
+            )
+        );
+        var sut = CreateSut(
+            providerFailureExtractor: new StubProviderFailureExtractor("50000", $"AUTH1 - {payload}")
+        );
+
+        var act = async () =>
+            await sut.ResolveAsync(
+                request,
+                CreateNewRootMergeResult(request, WiderThanNameColumn),
+                RelationalWriteSecondCommandMode.Dml,
+                session
+            );
+
+        // The single scalar claim lets the check join the DML command, so only the refused name sends it
+        // ahead on its own. Co-batched, SQL Server binding would refuse the name (a 500) before the check
+        // ran; on its own, the check denies and no DML is sent.
+        await act.Should().ThrowAsync<RelationalWriteRelationshipAuthorizationNotAuthorizedException>();
+        ShouldCarryNoDataModifyingStatement(session.Commands.Should().ContainSingle().Subject);
+    }
+
+    /// <summary>
+    /// 38 emoji: within the root Name column's maxLength of 75 in text elements, but 76 UTF-16 code units,
+    /// one wider than the column on SQL Server.
+    /// </summary>
+    private static readonly string WiderThanNameColumn = string.Concat(
+        Enumerable.Repeat(char.ConvertFromUtf32(0x1F600), 38)
+    );
+
+    /// <summary>
+    /// A second command whose scripted provider failure is a SQL Server namespace-mismatch AUTH1, carried in
+    /// the conversion-failure message the namespace statement raises.
+    /// </summary>
+    private static CompositeRelationalWriteSecondCommand CreateMssqlNamespaceDenyingSut()
+    {
+        var payload = NamespaceAuthorizationAuth1FailurePayloadCodec.Encode(
+            new NamespaceAuthorizationAuth1FailurePayload(
+                0,
+                NamespaceAuthorizationAuth1FailureKind.NamespaceMismatch
+            )
+        );
+
+        return CreateSut(
+            providerFailureExtractor: new StubProviderFailureExtractor(
+                null,
+                $"Conversion failed when converting the varchar value 'AUTH1 - {payload}' to data type int."
+            )
+        );
+    }
+
+    [Test]
     public async Task It_returns_security_configuration_when_the_proposed_relationship_plan_cannot_be_reconciled()
     {
         var baseRequest = CreateCreatedTargetRequest(withProposedAuthorization: true);
@@ -1281,19 +1415,28 @@ public class Given_The_Composite_Relational_Write_Second_Command_In_Dml_Mode
             commandBudget: commandBudget
         );
 
-    private static RelationalWriteExecutorRequest CreateExistingTargetRequest() =>
-        CreateInput(new RelationalWriteTargetRequest.Put(ExistingDocumentUuid))
+    private static RelationalWriteExecutorRequest CreateExistingTargetRequest(
+        bool withProposedAuthorization = false,
+        SqlDialect dialect = SqlDialect.Pgsql
+    ) =>
+        CreateInput(
+                new RelationalWriteTargetRequest.Put(ExistingDocumentUuid),
+                withProposedAuthorization,
+                dialect
+            )
             .Resolve(new RelationalWriteTargetContext.ExistingDocument(345L, ExistingDocumentUuid, 44L));
 
     private static RelationalWriteExecutorRequest CreateCreatedTargetRequest(
-        bool withProposedAuthorization = false
+        bool withProposedAuthorization = false,
+        SqlDialect dialect = SqlDialect.Pgsql
     ) =>
         CreateInput(
                 new RelationalWriteTargetRequest.Post(
                     new DocumentIdentity([new DocumentIdentityElement(new JsonPath("$.schoolId"), "255901")]),
                     CreatedDocumentUuid
                 ),
-                withProposedAuthorization
+                withProposedAuthorization,
+                dialect
             )
             .Resolve(new RelationalWriteTargetContext.CreateNew(CreatedDocumentUuid));
 
@@ -1365,14 +1508,15 @@ public class Given_The_Composite_Relational_Write_Second_Command_In_Dml_Mode
     /// so the statement builder has to resolve it the way production does.
     /// </summary>
     private static RelationalWriteMergeResult CreateChangedRootMergeResult(
-        RelationalWriteExecutorRequest request
+        RelationalWriteExecutorRequest request,
+        string mergedName = "Lincoln High"
     ) =>
         new(
             [
                 new RelationalWriteMergedTableState(
                     request.WritePlan.TablePlansInDependencyOrder[0],
                     [CreateRootRow(255901, "Lincoln High")],
-                    [CreateRootRow(255902, "Lincoln High")]
+                    [CreateRootRow(255902, mergedName)]
                 ),
             ],
             supportsGuardedNoOp: true
@@ -1380,14 +1524,15 @@ public class Given_The_Composite_Relational_Write_Second_Command_In_Dml_Mode
 
     /// <summary>A create's root table owes one insert and has no loaded rows to compare against.</summary>
     private static RelationalWriteMergeResult CreateNewRootMergeResult(
-        RelationalWriteExecutorRequest request
+        RelationalWriteExecutorRequest request,
+        string name = "Lincoln High"
     ) =>
         new(
             [
                 new RelationalWriteMergedTableState(
                     request.WritePlan.TablePlansInDependencyOrder[0],
                     [],
-                    [CreateRootRow(255901, "Lincoln High")]
+                    [CreateRootRow(255901, name)]
                 ),
             ],
             supportsGuardedNoOp: true
