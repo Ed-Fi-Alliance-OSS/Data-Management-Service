@@ -1032,12 +1032,19 @@ internal class CachedProfileService(
                     // extension rule under an ExcludeOnly or IncludeAll parent, which is a
                     // warning. Such rules can still be present here, and the canonicalizer
                     // drops any that do not resolve to a schema key.
-                    ProfileDefinition canonicalDefinition = ProfileExtensionCanonicalizer.Canonicalize(
-                        ProfileMemberKindCanonicalizer.Canonicalize(
-                            parseResult.Definition,
+                    //
+                    // Then, as in the ODS/API, give each IncludeOnly collection rule the key members
+                    // of its items that it leaves out, so reads and writes keep each item's key.
+                    ProfileDefinition canonicalDefinition = ProfileCollectionItemKeyIncluder.Include(
+                        ProfileExtensionCanonicalizer.Canonicalize(
+                            ProfileMemberKindCanonicalizer.Canonicalize(
+                                parseResult.Definition,
+                                effectiveApiSchemaProvider
+                            ),
                             effectiveApiSchemaProvider
                         ),
-                        effectiveApiSchemaProvider
+                        effectiveApiSchemaProvider,
+                        collectionItemKeys
                     );
 
                     profilesByName[canonicalDefinition.ProfileName] = canonicalDefinition;

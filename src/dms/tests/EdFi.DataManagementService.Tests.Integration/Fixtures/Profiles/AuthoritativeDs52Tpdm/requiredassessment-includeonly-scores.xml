@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    A visible collection whose IncludeOnly rule lists the scores collection but not the
+    assessmentReference that keys its items. As in the ODS/API, an IncludeOnly rule always includes
+    the item's key members, so each requiredAssessments item keeps its assessmentReference on read
+    and write, and writes match items by it. The performanceLevel object stays hidden.
+-->
+<Profile name="RequiredAssessment-IncludeOnly-Scores">
+    <Resource name="GraduationPlan">
+        <ReadContentType memberSelection="IncludeAll">
+            <Collection name="requiredAssessments" memberSelection="IncludeOnly">
+                <Collection name="scores" memberSelection="IncludeAll" />
+            </Collection>
+        </ReadContentType>
+        <WriteContentType memberSelection="IncludeAll">
+            <Collection name="requiredAssessments" memberSelection="IncludeOnly">
+                <Collection name="scores" memberSelection="IncludeAll" />
+            </Collection>
+        </WriteContentType>
+    </Resource>
+</Profile>

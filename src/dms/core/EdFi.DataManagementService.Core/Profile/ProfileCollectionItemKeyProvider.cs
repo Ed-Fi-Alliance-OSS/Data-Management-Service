@@ -10,7 +10,8 @@ using Microsoft.Extensions.Logging;
 namespace EdFi.DataManagementService.Core.Profile;
 
 /// <summary>
-/// Supplies the collection item keys that profile validation checks ExcludeOnly rules against.
+/// Supplies the collection item keys that profile validation checks ExcludeOnly rules against, and
+/// that a loaded profile adds to its IncludeOnly collection rules.
 /// </summary>
 internal interface IProfileCollectionItemKeyProvider
 {

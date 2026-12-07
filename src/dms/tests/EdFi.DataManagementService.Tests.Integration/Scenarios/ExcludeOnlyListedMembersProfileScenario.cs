@@ -57,6 +57,14 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         "application/vnd.ed-fi.graduationplan.requiredassessment-excludes-assessmentreference-property.writable+json";
     private const string AssessmentReferenceIncludedWritable =
         "application/vnd.ed-fi.graduationplan.requiredassessment-includes-assessmentreference.writable+json";
+    private const string IncludeOnlyScoresReadable =
+        "application/vnd.ed-fi.graduationplan.requiredassessment-includeonly-scores.readable+json";
+    private const string IncludeOnlyScoresWritable =
+        "application/vnd.ed-fi.graduationplan.requiredassessment-includeonly-scores.writable+json";
+    private const string AssessmentReferenceNamespaceReadable =
+        "application/vnd.ed-fi.graduationplan.requiredassessment-assessmentreference-includeonly-namespace.readable+json";
+    private const string AssessmentReferenceNamespaceWritable =
+        "application/vnd.ed-fi.graduationplan.requiredassessment-assessmentreference-includeonly-namespace.writable+json";
     private const string UnnamedObjectWritable =
         "application/vnd.ed-fi.learningstandard.excludeonly-collection-beside-unnamed-object.writable+json";
     private const string IncludeOnlyUnnamedObjectWritable =
@@ -1839,6 +1847,298 @@ internal static class ExcludeOnlyListedMembersProfileScenario
             .BeEquivalentTo(["LISTED-MEMBERS-B", "LISTED-MEMBERS-C"], stored.ToString());
     }
 
+    public static async Task It_reads_the_item_key_an_IncludeOnly_rule_leaves_out(
+        ApiIntegrationHarness harness
+    )
+    {
+        await SeedAssessmentKeyedPlanPrerequisitesAsync(harness, 593130);
+        string location = await CreateAsync(
+            harness,
+            GraduationPlansEndpoint,
+            ScoredPlan(
+                593130,
+                24,
+                ScoredItem("LISTED-MEMBERS-B", performanceMinimumScore: "100", scoreMinimum: "1"),
+                ScoredItem("LISTED-MEMBERS-C", performanceMinimumScore: "200", scoreMinimum: "2")
+            )
+        );
+
+        JsonObject read = await GetAsync(harness, location, IncludeOnlyScoresReadable);
+
+        // As in the ODS/API, an IncludeOnly rule always includes the item's key members, so each item
+        // keeps its whole assessmentReference beside the scores the rule lists.
+        JsonArray items = read["requiredAssessments"]!.AsArray();
+        items
+            .Select(item =>
+                (
+                    Identifier: item!["assessmentReference"]?["assessmentIdentifier"]?.GetValue<string>(),
+                    Namespace: item["assessmentReference"]?["namespace"]?.GetValue<string>(),
+                    Score: item["scores"]?[0]?["minimumScore"]?.GetValue<string>()
+                )
+            )
+            .Should()
+            .BeEquivalentTo(
+                [
+                    ("LISTED-MEMBERS-B", "uri://ed-fi.org/Assessment", "1"),
+                    ("LISTED-MEMBERS-C", "uri://ed-fi.org/Assessment", "2"),
+                ],
+                read.ToString()
+            );
+        items
+            .Should()
+            .AllSatisfy(item =>
+                item!
+                    .AsObject()
+                    .ContainsKey("performanceLevel")
+                    .Should()
+                    .BeFalse("the item rule does not list performanceLevel: " + read)
+            );
+    }
+
+    public static Task It_updates_by_put_the_items_an_IncludeOnly_rule_keys_by_a_member_it_leaves_out(
+        ApiIntegrationHarness harness
+    ) => UpdateItemsKeyedByAMemberTheIncludeOnlyRuleLeavesOutAsync(harness, HttpMethod.Put, 593131);
+
+    public static Task It_updates_by_post_the_items_an_IncludeOnly_rule_keys_by_a_member_it_leaves_out(
+        ApiIntegrationHarness harness
+    ) => UpdateItemsKeyedByAMemberTheIncludeOnlyRuleLeavesOutAsync(harness, HttpMethod.Post, 593132);
+
+    public static async Task It_creates_through_an_IncludeOnly_rule_that_leaves_out_the_item_key(
+        ApiIntegrationHarness harness
+    )
+    {
+        await SeedAssessmentKeyedPlanPrerequisitesAsync(harness, 593133);
+
+        string location;
+        using (
+            HttpResponseMessage createResponse = await SendAsync(
+                harness,
+                HttpMethod.Post,
+                GraduationPlansEndpoint,
+                ScoredPlan(
+                    593133,
+                    24,
+                    ScoredItem("LISTED-MEMBERS-B", performanceMinimumScore: "100", scoreMinimum: "1"),
+                    ScoredItem("LISTED-MEMBERS-C", performanceMinimumScore: "200", scoreMinimum: "2")
+                ),
+                IncludeOnlyScoresWritable
+            )
+        )
+        {
+            createResponse
+                .StatusCode.Should()
+                .Be(HttpStatusCode.Created, await createResponse.Content.ReadAsStringAsync());
+            location = LocationPath(createResponse);
+        }
+
+        // Each item is stored under its key with its scores; the hidden performanceLevel is not.
+        JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
+        JsonArray items = stored["requiredAssessments"]!.AsArray();
+        items
+            .Select(item =>
+                (
+                    Identifier: item!["assessmentReference"]!["assessmentIdentifier"]!.GetValue<string>(),
+                    Score: item["scores"]![0]!["minimumScore"]!.GetValue<string>()
+                )
+            )
+            .Should()
+            .BeEquivalentTo([("LISTED-MEMBERS-B", "1"), ("LISTED-MEMBERS-C", "2")], stored.ToString());
+        items
+            .Should()
+            .AllSatisfy(item =>
+                item!
+                    .AsObject()
+                    .ContainsKey("performanceLevel")
+                    .Should()
+                    .BeFalse("the write rule does not list performanceLevel: " + stored)
+            );
+    }
+
+    public static async Task It_reads_and_writes_the_key_member_an_IncludeOnly_object_rule_leaves_out_of_the_reference(
+        ApiIntegrationHarness harness
+    )
+    {
+        await SeedAssessmentKeyedPlanPrerequisitesAsync(harness, 593134);
+        await SeedAssessmentKeyedPlanPrerequisitesAsync(harness, 593135);
+        string location = await CreateAsync(
+            harness,
+            GraduationPlansEndpoint,
+            ScoredPlan(
+                593134,
+                24,
+                ScoredItem("LISTED-MEMBERS-B", performanceMinimumScore: "100", scoreMinimum: "1"),
+                ScoredItem("LISTED-MEMBERS-C", performanceMinimumScore: "200", scoreMinimum: "2")
+            )
+        );
+
+        // The object rule lists only namespace, but as in the ODS/API an IncludeOnly rule always
+        // includes the item's key members, so each reference keeps its assessmentIdentifier.
+        JsonObject read = await GetAsync(harness, location, AssessmentReferenceNamespaceReadable);
+        read["requiredAssessments"]!
+            .AsArray()
+            .Select(item => item!["assessmentReference"]?["assessmentIdentifier"]?.GetValue<string>())
+            .Should()
+            .BeEquivalentTo(["LISTED-MEMBERS-B", "LISTED-MEMBERS-C"], read.ToString());
+
+        // A PUT that drops B, changes C and adds D, then a POST that updates D alone.
+        JsonObject put = ScoredPlan(
+            593134,
+            30,
+            ScoredItem("LISTED-MEMBERS-C", performanceMinimumScore: "200", scoreMinimum: "20"),
+            ScoredItem("LISTED-MEMBERS-D", performanceMinimumScore: "400", scoreMinimum: "40")
+        );
+        put["id"] = location.Split('/')[^1];
+        JsonObject post = ScoredPlan(
+            593134,
+            31,
+            ScoredItem("LISTED-MEMBERS-D", performanceMinimumScore: "400", scoreMinimum: "41")
+        );
+        foreach (
+            (
+                HttpMethod method,
+                string path,
+                JsonObject payload,
+                HttpStatusCode expected,
+                string[] scores
+            ) in new[]
+            {
+                (HttpMethod.Put, location, put, HttpStatusCode.NoContent, new[] { "C:20", "D:40" }),
+                (HttpMethod.Post, GraduationPlansEndpoint, post, HttpStatusCode.OK, new[] { "D:41" }),
+            }
+        )
+        {
+            using (
+                HttpResponseMessage response = await SendAsync(
+                    harness,
+                    method,
+                    path,
+                    payload,
+                    AssessmentReferenceNamespaceWritable
+                )
+            )
+            {
+                response
+                    .StatusCode.Should()
+                    .Be(expected, $"{method}: {await response.Content.ReadAsStringAsync()}");
+            }
+
+            JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
+            stored["requiredAssessments"]!
+                .AsArray()
+                .Select(item =>
+                    $"{item!["assessmentReference"]!["assessmentIdentifier"]!.GetValue<string>()[^1]}:"
+                    + item["scores"]![0]!["minimumScore"]!.GetValue<string>()
+                )
+                .Should()
+                .BeEquivalentTo(scores, $"{method}: {stored}");
+        }
+
+        // A creating POST.
+        using HttpResponseMessage createResponse = await SendAsync(
+            harness,
+            HttpMethod.Post,
+            GraduationPlansEndpoint,
+            ScoredPlan(
+                593135,
+                24,
+                ScoredItem("LISTED-MEMBERS-B", performanceMinimumScore: "100", scoreMinimum: "1")
+            ),
+            AssessmentReferenceNamespaceWritable
+        );
+        createResponse
+            .StatusCode.Should()
+            .Be(HttpStatusCode.Created, await createResponse.Content.ReadAsStringAsync());
+    }
+
+    /// <summary>
+    /// Updates, through an IncludeOnly rule that lists the scores but not the assessmentReference
+    /// keying each requiredAssessments item, a plan whose stored items each carry their own
+    /// performanceLevel. The update reorders, changes, drops and adds items, so only matching by the
+    /// key keeps each stored performanceLevel with its own item.
+    /// </summary>
+    private static async Task UpdateItemsKeyedByAMemberTheIncludeOnlyRuleLeavesOutAsync(
+        ApiIntegrationHarness harness,
+        HttpMethod method,
+        long schoolId
+    )
+    {
+        await SeedAssessmentKeyedPlanPrerequisitesAsync(harness, schoolId);
+        string location = await CreateAsync(
+            harness,
+            GraduationPlansEndpoint,
+            ScoredPlan(
+                schoolId,
+                24,
+                ScoredItem("LISTED-MEMBERS-B", performanceMinimumScore: "100", scoreMinimum: "1"),
+                ScoredItem("LISTED-MEMBERS-C", performanceMinimumScore: "200", scoreMinimum: "2")
+            )
+        );
+
+        // C moves first with a changed score, B is dropped and D is added. Each item's performanceLevel
+        // is hidden, and names a descriptor that does not exist, which must not reach descriptor
+        // resolution.
+        string notSeededLevel = Descriptor("PerformanceLevelDescriptor", "Not Seeded Level");
+        JsonObject update = ScoredPlan(
+            schoolId,
+            30,
+            ScoredItem("LISTED-MEMBERS-C", "999", scoreMinimum: "20", notSeededLevel),
+            ScoredItem("LISTED-MEMBERS-D", "999", scoreMinimum: "40", notSeededLevel)
+        );
+        string path = GraduationPlansEndpoint;
+        HttpStatusCode expectedStatus = HttpStatusCode.OK;
+        if (method == HttpMethod.Put)
+        {
+            update["id"] = location.Split('/')[^1];
+            path = location;
+            expectedStatus = HttpStatusCode.NoContent;
+        }
+
+        using (
+            HttpResponseMessage response = await SendAsync(
+                harness,
+                method,
+                path,
+                update,
+                IncludeOnlyScoresWritable
+            )
+        )
+        {
+            response
+                .StatusCode.Should()
+                .Be(expectedStatus, $"{method}: {await response.Content.ReadAsStringAsync()}");
+        }
+
+        JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
+        stored["totalRequiredCredits"]!.GetValue<decimal>().Should().Be(30);
+        stored["requiredAssessments"]!
+            .AsArray()
+            .Select(item =>
+                (
+                    Identifier: item!["assessmentReference"]!["assessmentIdentifier"]!.GetValue<string>(),
+                    Score: item["scores"]![0]!["minimumScore"]!.GetValue<string>(),
+                    PerformanceMinimumScore: item["performanceLevel"]?["minimumScore"]?.GetValue<string>(),
+                    PerformanceLevel: item["performanceLevel"]
+                        ?["performanceLevelDescriptor"]?.GetValue<string>()
+                )
+            )
+            .Should()
+            .BeEquivalentTo(
+                [
+                    // Matched by its key: the new score is applied, and the hidden performanceLevel is
+                    // kept as stored.
+                    (
+                        "LISTED-MEMBERS-C",
+                        "20",
+                        (string?)"200",
+                        (string?)Descriptor("PerformanceLevelDescriptor", "Proficient")
+                    ),
+                    // Added: the hidden performanceLevel is not stored.
+                    ("LISTED-MEMBERS-D", "40", (string?)null, (string?)null),
+                ],
+                $"{method}: {stored}"
+            );
+    }
+
     public static async Task It_rejects_a_malformed_extension_wrapper_as_invalid_data(
         ApiIntegrationHarness harness
     )
@@ -1906,7 +2206,14 @@ internal static class ExcludeOnlyListedMembersProfileScenario
             schoolYear.StatusCode.Should().BeOneOf(HttpStatusCode.Created, HttpStatusCode.OK);
         }
 
-        foreach (string assessmentIdentifier in new[] { "LISTED-MEMBERS-B", "LISTED-MEMBERS-C" })
+        foreach (
+            string assessmentIdentifier in new[]
+            {
+                "LISTED-MEMBERS-B",
+                "LISTED-MEMBERS-C",
+                "LISTED-MEMBERS-D",
+            }
+        )
         {
             using HttpResponseMessage assessment = await SendAsync(
                 harness,
@@ -1960,6 +2267,55 @@ internal static class ExcludeOnlyListedMembersProfileScenario
                         }
                 ),
             ]),
+        };
+
+    /// <summary>
+    /// A graduation plan with the given requiredAssessments items, as <see cref="ScoredItem"/> builds them.
+    /// </summary>
+    private static JsonObject ScoredPlan(long schoolId, int totalRequiredCredits, params JsonObject[] items)
+    {
+        JsonObject plan = AssessmentKeyedPlan(schoolId, totalRequiredCredits);
+        plan["requiredAssessments"] = new JsonArray([.. items]);
+        return plan;
+    }
+
+    /// <summary>
+    /// A requiredAssessments item keyed by its assessment reference, with a performanceLevel object and
+    /// one score.
+    /// </summary>
+    private static JsonObject ScoredItem(
+        string assessmentIdentifier,
+        string performanceMinimumScore,
+        string scoreMinimum,
+        string? performanceLevelDescriptor = null
+    ) =>
+        new()
+        {
+            ["assessmentReference"] = new JsonObject
+            {
+                ["assessmentIdentifier"] = assessmentIdentifier,
+                ["namespace"] = "uri://ed-fi.org/Assessment",
+            },
+            ["performanceLevel"] = new JsonObject
+            {
+                ["performanceLevelDescriptor"] = performanceLevelDescriptor
+                    ?? Descriptor("PerformanceLevelDescriptor", "Proficient"),
+                ["assessmentReportingMethodDescriptor"] = Descriptor(
+                    "AssessmentReportingMethodDescriptor",
+                    "Scale score"
+                ),
+                ["minimumScore"] = performanceMinimumScore,
+            },
+            ["scores"] = new JsonArray(
+                new JsonObject
+                {
+                    ["assessmentReportingMethodDescriptor"] = Descriptor(
+                        "AssessmentReportingMethodDescriptor",
+                        "Scale score"
+                    ),
+                    ["minimumScore"] = scoreMinimum,
+                }
+            ),
         };
 
     // ---------------------------------------------------------------------------------------------

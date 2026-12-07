@@ -459,6 +459,8 @@ Certain fields are **always included** regardless of profile rules:
 - Primary key fields (e.g., `id`)
 - Identity fields that form the natural key (e.g., `studentUniqueId`)
 - Reference fields that are part of the identity
+- The key fields of each collection item under an `IncludeOnly` collection rule
+  (6.2.4)
 
 This prevents profiles from creating unusable responses.
 
@@ -700,16 +702,23 @@ BellSchedule `classPeriods`). A request that names such a profile answers 406 (8
 excludes the whole collection is valid, because a write keeps its items as
 stored and never matches them.
 
-DMS also refuses, before it shapes the request, every write under a profile
-that keeps a collection visible but hides one of its key fields another way,
-such as an `IncludeOnly` rule that leaves one out. That refusal is still
-reported as a server error. The ODS/API instead always includes an item's key
-fields under `IncludeOnly`; DMS does not yet. Request schema validation runs
-before this check, so a request that also fails schema validation returns
-`data-validation-failed` instead. As in the ODS/API, an `IncludeOnly`
-collection rule includes a key reference it lists as an `<Object>`, so listing
-`assessmentReference` that way keeps its key fields visible unless the object's
-own rule leaves one out.
+As in the ODS/API, an `IncludeOnly` rule inside a collection item always
+includes the item's key fields, on read and write, so a write matches the items
+by them. When the profile loads, DMS adds the key fields such a rule leaves out,
+at any depth and on both content types, from the same compiled key paths. A key
+field that an `IncludeOnly` collection rule does not name is added to it as a
+`<Property>` rule, so a key reference such as `assessmentReference` on
+`requiredAssessments` is included in full. When an `IncludeOnly` `<Object>` rule
+names the reference, under a collection rule of any `memberSelection`, the key
+fields it leaves out are added to that rule instead, and its other members keep
+their own rules. An `IncludeAll` or `ExcludeOnly` `<Object>` rule already shows
+the key fields. A collection of scalar items, such as descriptor URIs, is keyed
+by the item itself, which the rule that lists the collection already includes.
+
+The write still checks, before it shapes the request, that every visible
+collection keeps its key fields, and refuses the write with a server error
+otherwise. With the key fields added at load and key exclusions rejected at load,
+no loaded profile reaches that refusal.
 
 **Key fields for collections** are defined by the `ArrayUniquenessConstraint`
 in the ApiSchema. For example, for addresses, the key fields are:
@@ -790,7 +799,7 @@ On a visible collection, the collection's own `memberSelection` applies:
 | Value | Behavior |
 |-------|----------|
 | `IncludeAll` | Include entire collection with all items |
-| `IncludeOnly` | Include collection, filter to specified properties |
+| `IncludeOnly` | Include collection, filter to specified properties and the item's key members (6.2.4) |
 | `ExcludeOnly` | Include collection, exclude specified properties |
 
 For example, this rule excludes `addresses`, although the collection's own

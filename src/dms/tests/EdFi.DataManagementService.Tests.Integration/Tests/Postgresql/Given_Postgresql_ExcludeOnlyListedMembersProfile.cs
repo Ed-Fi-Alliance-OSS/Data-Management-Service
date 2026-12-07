@@ -185,6 +185,34 @@ public sealed class Given_Postgresql_ExcludeOnlyListedMembersProfile : Postgresq
         );
 
     [Test]
+    public Task It_reads_the_item_key_an_IncludeOnly_rule_leaves_out() =>
+        ExcludeOnlyListedMembersProfileScenario.It_reads_the_item_key_an_IncludeOnly_rule_leaves_out(Harness);
+
+    [Test]
+    public Task It_updates_by_put_the_items_an_IncludeOnly_rule_keys_by_a_member_it_leaves_out() =>
+        ExcludeOnlyListedMembersProfileScenario.It_updates_by_put_the_items_an_IncludeOnly_rule_keys_by_a_member_it_leaves_out(
+            Harness
+        );
+
+    [Test]
+    public Task It_updates_by_post_the_items_an_IncludeOnly_rule_keys_by_a_member_it_leaves_out() =>
+        ExcludeOnlyListedMembersProfileScenario.It_updates_by_post_the_items_an_IncludeOnly_rule_keys_by_a_member_it_leaves_out(
+            Harness
+        );
+
+    [Test]
+    public Task It_creates_through_an_IncludeOnly_rule_that_leaves_out_the_item_key() =>
+        ExcludeOnlyListedMembersProfileScenario.It_creates_through_an_IncludeOnly_rule_that_leaves_out_the_item_key(
+            Harness
+        );
+
+    [Test]
+    public Task It_reads_and_writes_the_key_member_an_IncludeOnly_object_rule_leaves_out_of_the_reference() =>
+        ExcludeOnlyListedMembersProfileScenario.It_reads_and_writes_the_key_member_an_IncludeOnly_object_rule_leaves_out_of_the_reference(
+            Harness
+        );
+
+    [Test]
     public Task It_rejects_a_malformed_extension_wrapper_as_invalid_data() =>
         ExcludeOnlyListedMembersProfileScenario.It_rejects_a_malformed_extension_wrapper_as_invalid_data(
             Harness

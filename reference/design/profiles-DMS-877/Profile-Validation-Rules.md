@@ -50,6 +50,16 @@ IncludeOnly profiles specify exactly which data elements are allowed. All refere
 - **Severity**: Error
 - **Example**: `<Property name="students.studentId">` must exist in the students collection
 
+#### Collection Item Keys
+
+- **Rule**: As in the ODS/API, an IncludeOnly rule inside a collection item, for the item itself
+  or for a reference object in it, always includes the item's key members, the same compiled keys
+  that Identity Member Exclusion checks below. A rule that leaves one out is valid, and the loaded
+  profile adds it, so reads and writes keep it (see DMS-Profiles-Design.md, section 6.2.4)
+- **Severity**: None
+- **Example**: a `requiredAssessments` IncludeOnly rule that lists only
+  `<Collection name="scores" memberSelection="IncludeAll"/>` also includes `assessmentReference`
+
 ### ExcludeOnly Mode
 
 ExcludeOnly profiles specify which data elements are excluded. As in the ODS/API, a rule at any

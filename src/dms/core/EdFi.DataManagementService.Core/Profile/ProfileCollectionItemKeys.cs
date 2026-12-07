@@ -21,7 +21,9 @@ internal sealed record CollectionItemKeyPath(string ItemPrefix, string KeyPath);
 /// model resolves them. The model decides each collection's semantic identity once, from an array
 /// uniqueness constraint, including one an extension declares and aligns to a base collection,
 /// or, for a collection with none, from the identity of its one document reference. Profile
-/// validation reads that result rather than inferring keys from the API schema.
+/// loading reads that result rather than inferring keys from the API schema: validation checks
+/// ExcludeOnly rules against it, and <see cref="ProfileCollectionItemKeyIncluder"/> adds the keys
+/// an IncludeOnly collection rule leaves out.
 /// </summary>
 internal sealed class ProfileCollectionItemKeys
 {

@@ -707,7 +707,9 @@ public sealed class WritableRequestShaper(
     /// keeps an object that carries resource identity visible even when an ExcludeOnly rule
     /// lists it, so an identity leaf never resides under a hidden
     /// object/collection/extension shape. Collection-item identity is a
-    /// distinct concept and is not a resource <c>identityJsonPath</c>.
+    /// distinct concept and is not a resource <c>identityJsonPath</c>: the loaded
+    /// profile itself lists each collection item's key members (see
+    /// <see cref="ProfileCollectionItemKeyIncluder"/>).
     /// </para>
     /// </remarks>
     private bool TryBuildIdentitySurface(string memberPath, JsonNode? submittedValue, out JsonNode? surface)

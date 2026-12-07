@@ -497,7 +497,7 @@ Normative rules:
 - Storage-managed values such as `DocumentId`, `CollectionItemId`, `ParentCollectionItemId`, timestamps, and `ContentVersion` are not creation-required members for this algorithm.
 - A creation-required member hidden by the writable profile makes the create attempt non-creatable.
 - Submitted data that fails a writable profile value filter is a writable-profile validation failure, not a creatability decision.
-- For persisted multi-item collections, a writable profile that hides a compiled semantic-identity member is invalid profile metadata. Core MUST reject that profile definition before runtime instead of reporting `Creatable=false`.
+- For persisted multi-item collections, a writable profile that hides a compiled semantic-identity member is invalid profile metadata. Core MUST reject that profile definition before runtime instead of reporting `Creatable=false`. An `IncludeOnly` collection rule never hides one: as in the ODS/API, Core adds the item's compiled semantic-identity members to the rule when the profile loads.
 - Matched visible stored scopes/rows may be updated even when the same profile would reject creation of a new visible scope/row because hidden required members are preserved from stored state on update.
 
 Normative decision procedure:

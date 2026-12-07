@@ -3828,6 +3828,63 @@ public class CachedProfileServiceTests
             definition.Should().NotBeNull(string.Join(Environment.NewLine, logger.Messages));
         }
 
+        [Test]
+        public async Task It_rejects_an_object_rule_that_excludes_part_of_the_reference_keying_an_item()
+        {
+            (ProfileDefinition? definition, CapturingLogger logger) = await Load(
+                """
+                <Collection name="addresses" memberSelection="IncludeAll">
+                    <Collection name="periods" memberSelection="IncludeOnly">
+                        <Object name="schoolReference" memberSelection="ExcludeOnly">
+                            <Property name="schoolId"/>
+                        </Object>
+                    </Collection>
+                </Collection>
+                """
+            );
+
+            // The key members cannot be added back once a rule inside the item excludes one.
+            definition.Should().BeNull();
+            RejectionErrors(logger).Should().ContainSingle().Which.Should().Contain("schoolId");
+        }
+
+        [Test]
+        public async Task It_caches_IncludeOnly_rules_with_the_item_keys_they_leave_out()
+        {
+            (ProfileDefinition? definition, CapturingLogger logger) = await Load(
+                """
+                <Collection name="addresses" memberSelection="IncludeOnly">
+                    <Collection name="periods" memberSelection="IncludeOnly">
+                        <Property name="note"/>
+                    </Collection>
+                </Collection>
+                <Extension name="Sample" memberSelection="IncludeOnly">
+                    <Collection name="addresses" memberSelection="IncludeOnly"/>
+                </Extension>
+                """
+            );
+
+            definition.Should().NotBeNull(string.Join(Environment.NewLine, logger.Messages));
+            ResourceProfile resource = definition!.Resources.Should().ContainSingle().Subject;
+            ContentTypeDefinition content =
+                contentType == "ReadContentType" ? resource.ReadContentType! : resource.WriteContentType!;
+
+            // As in the ODS/API, each IncludeOnly collection rule keeps its items' key members: the
+            // base addresses their own key, the periods inside them the reference that keys them, and
+            // the extension addresses, once the extension name is canonicalized, their own key.
+            CollectionRule addresses = content.CollectionRulesByName["addresses"];
+            addresses.PropertyNameSet.Should().BeEquivalentTo("streetNumberName");
+            addresses
+                .NestedCollectionRulesByName["periods"]
+                .PropertyNameSet.Should()
+                .BeEquivalentTo("note", "schoolReference");
+            content
+                .ExtensionRulesByName["sample"]
+                .CollectionRulesByName["addresses"]
+                .PropertyNameSet.Should()
+                .BeEquivalentTo("streetNumberName");
+        }
+
         private static string Extension(string rules) =>
             $"""<Extension name="sample" memberSelection="IncludeAll">{rules}</Extension>""";
 

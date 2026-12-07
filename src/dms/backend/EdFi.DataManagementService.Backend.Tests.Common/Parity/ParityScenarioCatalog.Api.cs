@@ -638,6 +638,31 @@ public static partial class ParityScenarioCatalog
             "It_writes_a_collection_whose_IncludeOnly_rule_lists_its_key_reference_as_an_object"
         ),
         ListedMembers(
+            "IncludeOnlyOmittedItemKeyRead",
+            "A GET keeps the collection item key that an IncludeOnly rule leaves out and omits the members it does not list.",
+            "It_reads_the_item_key_an_IncludeOnly_rule_leaves_out"
+        ),
+        ListedMembers(
+            "IncludeOnlyOmittedItemKeyPut",
+            "A PUT through an IncludeOnly rule that leaves out the item key matches items by it, keeps each stored hidden member with its own item, and drops and adds items.",
+            "It_updates_by_put_the_items_an_IncludeOnly_rule_keys_by_a_member_it_leaves_out"
+        ),
+        ListedMembers(
+            "IncludeOnlyOmittedItemKeyPost",
+            "A POST that updates through an IncludeOnly rule that leaves out the item key matches items by it, keeps each stored hidden member with its own item, and drops and adds items.",
+            "It_updates_by_post_the_items_an_IncludeOnly_rule_keys_by_a_member_it_leaves_out"
+        ),
+        ListedMembers(
+            "IncludeOnlyOmittedItemKeyCreate",
+            "A create through an IncludeOnly rule that leaves out the item key stores each item under its key without the hidden members.",
+            "It_creates_through_an_IncludeOnly_rule_that_leaves_out_the_item_key"
+        ),
+        ListedMembers(
+            "IncludeOnlyObjectRuleOmittedKeyMember",
+            "A GET, PUT, POST that updates and POST that creates keep the key member that an IncludeOnly object rule on the key reference leaves out.",
+            "It_reads_and_writes_the_key_member_an_IncludeOnly_object_rule_leaves_out_of_the_reference"
+        ),
+        ListedMembers(
             "MalformedExtensionWrapper",
             "A malformed extension wrapper is rejected as invalid data on POST and PUT.",
             "It_rejects_a_malformed_extension_wrapper_as_invalid_data"
