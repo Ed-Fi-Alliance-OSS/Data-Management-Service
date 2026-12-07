@@ -917,8 +917,8 @@ No-op writes preserve stamps. Document insertion allocates the initial version a
 copies it while generating its timestamp. Owner insertion also sets `ContentCreatedAt` from that
 same timestamp; it is not a stamp, and every later write preserves it. Every stamp the stamping
 triggers write in one transaction uses one timestamp on both engines (PostgreSQL's `now()`; on SQL
-Server, the first trigger stamp's `sysutcdatetime()` reading, kept in the session context for that transaction), so child
-and `_ext` rows inserted by the creating write leave the two values equal. Document locks, optimistic concurrency and projection
+Server, the first trigger stamp's `sysutcdatetime()` reading, kept in the session context for that transaction), so a
+stamp that follows in the creating transaction leaves the two values equal. Document locks, optimistic concurrency and projection
 enqueueing remain version-only. Those triggers
 also populate per-resource **tracked-change tables** that live under a per-project schema named
 `tracked_changes_<projectSchema>` (for example the `tracked_changes_edfi` schema), recording the
@@ -927,6 +927,42 @@ old/new identity and securable values plus a `ChangeVersion`. Descriptors share
 snapshots and retained owning `DocumentId`, UUID `Id`, version and creation time. It has no
 descriptor discriminator or FK requiring a live owner; history survives deletion. Resource
 history snapshots dereference stored `int` values through `dms.Descriptor.DescriptorId`.
+
+The triggers stamp a document once for the consecutive statements of a transaction that touch
+only it, so a write that changes several tables of one document allocates one `ContentVersion`.
+The first stamp records a marker, and later firings for the same document return without
+stamping. When a stamp looks missing or doubled, read the marker inside the transaction that made
+the change:
+
+- PostgreSQL: the transaction-local settings `dms.stamped_transaction`, `dms.stamped_document`
+  and `dms.stamped_version`, for example `SELECT current_setting('dms.stamped_document', true)`.
+- SQL Server: the session-context keys `dms.MarkerTransactionId`, `dms.MarkerDatabaseId`,
+  `dms.MarkerDocumentId` and `dms.MarkerContentVersion`.
+
+The triggers own these names; nothing else should write them. A document is stamped again in one
+transaction by a root delete, by an identity change of a root that tracks key changes, after
+another document was stamped in between, and by a statement that changes rows of several
+documents. On PostgreSQL a statement over several roots may leave out the root that holds the
+marker, because the root trigger fires per row. See the
+[stamp marker contract](../reference/design/backend-redesign/design-docs/change-queries.md#concrete-resource-version-mirror-and-authoritative-timestamp).
+
+A database provisioned before this change keeps its old triggers, which stamp once per statement.
+It stays correct, and startup validation does not report it. To give it the new triggers,
+reprovision it, or run the trigger statements of the generated DDL again: they are
+`CREATE OR ALTER TRIGGER` on SQL Server, and `CREATE OR REPLACE FUNCTION` followed by
+`DROP TRIGGER IF EXISTS` and `CREATE TRIGGER` on PostgreSQL.
+
+A database template package built before this change restores a database with the old triggers.
+Replace it with a package built from DDL that includes this change. `Assert-TemplateSchema.ps1`
+does not read trigger bodies, so it does not tell the two apart.
+
+Direct SQL that creates a document must insert the `dms.Document` row and its resource root in one
+transaction. A root inserted for a document row that an earlier transaction committed keeps that
+row's old `ContentVersion`, and a client that filters by change version may never receive the
+document. SQL that cannot use one transaction must set `dms.Document.ContentVersion` to the next
+`dms.ChangeVersionSequence` value in the transaction that inserts the root, before the insert. See
+[Initialization on insert](../reference/design/backend-redesign/design-docs/update-tracking.md#initialization-on-insert-normative).
+
 When debugging a stamp or a
 tracked-change row, these are the sources of truth:
 

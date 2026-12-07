@@ -1143,12 +1143,32 @@ public class Given_RelationalModelDdlEmitter_With_Pgsql_DocumentStamping
     [Test]
     public void It_should_stamp_the_root_from_child_write_versions()
     {
+        // A statement over several documents keeps the set-based shape: one stamp per affected
+        // document, and the root mirror written from the captured versions.
         var functionBody = GetPerEventStampFunctionBody("SchoolAddress", "ins");
 
-        var affectedStart = functionBody.IndexOf("WITH affected AS (", StringComparison.Ordinal);
-        var stampedStart = functionBody.IndexOf("stamped AS (", StringComparison.Ordinal);
+        var worksetStart = functionBody.IndexOf(
+            "SELECT array_agg(a.\"DocumentId\") INTO _affectedDocumentIds",
+            StringComparison.Ordinal
+        );
+        var stampedStart = functionBody.IndexOf("WITH stamped AS (", StringComparison.Ordinal);
+
+        worksetStart
+            .Should()
+            .BeGreaterOrEqualTo(
+                0,
+                "the child stamp function must build a deduped affected-document workset before stamping"
+            );
+        stampedStart.Should().BeGreaterThan(worksetStart);
+
         var nextvalStart = functionBody.IndexOf(
             "SET \"ContentVersion\" = nextval('\"dms\".\"ChangeVersionSequence\"')",
+            stampedStart,
+            StringComparison.Ordinal
+        );
+        var worksetJoinStart = functionBody.IndexOf(
+            "FROM unnest(_affectedDocumentIds) AS a(\"DocumentId\")",
+            stampedStart,
             StringComparison.Ordinal
         );
         var returningStart = functionBody.IndexOf(
@@ -1157,6 +1177,7 @@ public class Given_RelationalModelDdlEmitter_With_Pgsql_DocumentStamping
         );
         var mirrorUpdateStart = functionBody.IndexOf(
             "UPDATE \"edfi\".\"School\" r",
+            stampedStart,
             StringComparison.Ordinal
         );
         var mirrorSetStart = functionBody.IndexOf(
@@ -1169,19 +1190,70 @@ public class Given_RelationalModelDdlEmitter_With_Pgsql_DocumentStamping
             StringComparison.Ordinal
         );
 
-        affectedStart
-            .Should()
-            .BeGreaterOrEqualTo(
-                0,
-                "the child stamp function must build a deduped affected-document workset before stamping"
-            );
-        stampedStart.Should().BeGreaterThan(affectedStart);
         nextvalStart.Should().BeGreaterThan(stampedStart);
-        returningStart.Should().BeGreaterThan(nextvalStart);
+        worksetJoinStart.Should().BeGreaterThan(nextvalStart);
+        returningStart.Should().BeGreaterThan(worksetJoinStart);
         mirrorUpdateStart.Should().BeGreaterThan(returningStart);
         mirrorSetStart.Should().BeGreaterThan(mirrorUpdateStart);
         mirrorFromStart.Should().BeGreaterThan(mirrorSetStart);
         mirrorWhereStart.Should().BeGreaterThan(mirrorFromStart);
+    }
+
+    [Test]
+    public void It_should_record_the_marker_before_the_root_mirror_when_a_child_write_stamps_one_document()
+    {
+        // The mirror update fires the root stamp trigger again. The marker has to exist by then, so
+        // that firing returns instead of stamping the document a second time.
+        foreach (var suffix in new[] { "ins", "upd", "del" })
+        {
+            var functionBody = GetPerEventStampFunctionBody("SchoolAddress", suffix);
+
+            var branchStart = functionBody.IndexOf(
+                "IF cardinality(_affectedDocumentIds) = 1 THEN",
+                StringComparison.Ordinal
+            );
+            branchStart.Should().BeGreaterOrEqualTo(0);
+
+            var nextvalStart = functionBody.IndexOf(
+                "SET \"ContentVersion\" = nextval('\"dms\".\"ChangeVersionSequence\"')",
+                branchStart,
+                StringComparison.Ordinal
+            );
+            var rootGuardStart = functionBody.IndexOf(
+                "AND EXISTS (SELECT 1 FROM \"edfi\".\"School\" r WHERE r.\"DocumentId\" = _affectedDocumentIds[1])",
+                branchStart,
+                StringComparison.Ordinal
+            );
+            var returningStart = functionBody.IndexOf(
+                "RETURNING d.\"ContentVersion\" INTO _stampedContentVersion;",
+                branchStart,
+                StringComparison.Ordinal
+            );
+            var markerStart = functionBody.IndexOf(
+                "PERFORM set_config('dms.stamped_transaction', pg_current_xact_id()::text, true);",
+                branchStart,
+                StringComparison.Ordinal
+            );
+            var mirrorSetStart = functionBody.IndexOf(
+                "SET \"ContentVersion\" = _stampedContentVersion, \"ContentLastModifiedAt\" = now()",
+                branchStart,
+                StringComparison.Ordinal
+            );
+            var multiDocumentStart = functionBody.IndexOf("WITH stamped AS (", StringComparison.Ordinal);
+
+            nextvalStart.Should().BeGreaterThan(branchStart);
+            rootGuardStart.Should().BeGreaterThan(nextvalStart);
+            returningStart.Should().BeGreaterThan(rootGuardStart);
+            markerStart.Should().BeGreaterThan(returningStart);
+            mirrorSetStart.Should().BeGreaterThan(markerStart);
+            multiDocumentStart
+                .Should()
+                .BeGreaterThan(mirrorSetStart, "a statement over several documents records no marker");
+            functionBody
+                .Substring(multiDocumentStart)
+                .Should()
+                .NotContain("set_config", "a statement over several documents records no marker");
+        }
     }
 
     [Test]
@@ -1261,10 +1333,8 @@ public class Given_RelationalModelDdlEmitter_With_Pgsql_DocumentStamping
     [Test]
     public void It_should_not_capture_stamp_variables_on_paths_that_never_read_them()
     {
-        // The stamp locals exist only so root INSERT/UPDATE paths can assign NEW mirror
-        // columns. The root DELETE path and the non-root statement-level functions mirror
-        // through a CTE and never read them, so they must not capture into them (and non-root
-        // functions must not declare them at all).
+        // The root DELETE path writes no mirror, and a non-root statement over several documents
+        // mirrors through a CTE. Neither reads the captured version, so neither captures it.
         _ddl.Should().NotContain("_stampedDocumentId");
 
         var rootDeleteBranch = ExtractPlpgsqlBlock(GetRootStampFunctionBody(), "IF TG_OP = 'DELETE' THEN");
@@ -1273,9 +1343,146 @@ public class Given_RelationalModelDdlEmitter_With_Pgsql_DocumentStamping
         foreach (var suffix in new[] { "ins", "upd", "del" })
         {
             var childFunctionBody = GetPerEventStampFunctionBody("SchoolAddress", suffix);
-            childFunctionBody.Should().NotContain("_stampedContentVersion");
-            childFunctionBody.Should().NotContain("DECLARE");
+            var multiDocumentStatement = childFunctionBody.Substring(
+                childFunctionBody.IndexOf("WITH stamped AS (", StringComparison.Ordinal)
+            );
+            multiDocumentStatement.Should().NotContain("_stampedContentVersion");
+            multiDocumentStatement.Should().NotContain(" INTO ");
         }
+    }
+
+    [Test]
+    public void It_should_read_the_marker_only_when_the_current_transaction_recorded_it()
+    {
+        // A session can set the marker settings itself, and such a value outlives its transaction. The
+        // transaction comparison is text against text, and the two casts are statements of their own
+        // behind it, so a value that does not carry the current transaction's id can neither match nor
+        // fail a cast.
+        const string Read =
+            "IF current_setting('dms.stamped_transaction', true) = pg_current_xact_id_if_assigned()::text THEN "
+            + "_markerDocumentId := current_setting('dms.stamped_document', true)::bigint; "
+            + "_markerContentVersion := current_setting('dms.stamped_version', true)::bigint; "
+            + "END IF;";
+
+        var functionBodies = new List<string> { GetRootStampFunctionBody() };
+        foreach (var tableName in new[] { "SchoolAddress", "SchoolAddressPeriod", "SchoolExtension" })
+        {
+            foreach (var suffix in new[] { "ins", "upd", "del" })
+            {
+                functionBodies.Add(GetPerEventStampFunctionBody(tableName, suffix));
+            }
+        }
+
+        foreach (var functionBody in functionBodies)
+        {
+            CollapseWhitespace(functionBody).Should().Contain(Read);
+            functionBody
+                .Split("current_setting('dms.stamped_document'", StringSplitOptions.None)
+                .Length.Should()
+                .Be(2, "the marker document is read once, behind the transaction comparison");
+            functionBody
+                .Split("current_setting('dms.stamped_version'", StringSplitOptions.None)
+                .Length.Should()
+                .Be(2, "the marker version is read once, behind the transaction comparison");
+            functionBody.Should().NotContain("pg_current_xact_id()::text THEN");
+        }
+    }
+
+    [Test]
+    public void It_should_skip_a_child_firing_whose_rows_all_belong_to_the_verified_marker_document()
+    {
+        var expectedTransitionTables = new Dictionary<string, string[]>
+        {
+            ["ins"] = ["newtab"],
+            ["upd"] = ["newtab", "oldtab"],
+            ["del"] = ["oldtab"],
+        };
+
+        foreach (var (suffix, transitionTables) in expectedTransitionTables)
+        {
+            var functionBody = GetPerEventStampFunctionBody("SchoolAddress", suffix);
+            var skip = ExtractPlpgsqlSegment(
+                functionBody,
+                "IF _markerDocumentId IS NOT NULL",
+                "SELECT array_agg(a.\"DocumentId\") INTO _affectedDocumentIds"
+            );
+
+            foreach (var transitionTable in new[] { "newtab", "oldtab" })
+            {
+                var predicate =
+                    $"AND NOT EXISTS (SELECT 1 FROM {transitionTable} t WHERE t.\"School_DocumentId\" IS DISTINCT FROM _markerDocumentId)";
+
+                if (transitionTables.Contains(transitionTable))
+                {
+                    skip.Should().Contain(predicate);
+                }
+                else
+                {
+                    skip.Should().NotContain(predicate);
+                }
+            }
+
+            skip.Should()
+                .Contain(
+                    "AND EXISTS (SELECT 1 FROM \"dms\".\"Document\" md WHERE md.\"DocumentId\" = _markerDocumentId AND md.\"ContentVersion\" = _markerContentVersion) THEN"
+                );
+            skip.Should().Contain("RETURN NULL;");
+            skip.Should().NotContain("nextval");
+        }
+    }
+
+    [Test]
+    public void It_should_skip_a_root_update_of_the_verified_marker_document()
+    {
+        var root = GetRootStampFunctionBody();
+
+        var noOpGuardStart = root.IndexOf(
+            "IF TG_OP = 'UPDATE' AND NOT (OLD.\"DocumentId\" IS DISTINCT FROM NEW.\"DocumentId\"",
+            StringComparison.Ordinal
+        );
+        var skipStart = root.IndexOf("IF TG_OP = 'UPDATE' THEN", StringComparison.Ordinal);
+        var insertStart = root.IndexOf("IF TG_OP = 'INSERT' THEN", StringComparison.Ordinal);
+
+        noOpGuardStart.Should().BeGreaterOrEqualTo(0);
+        skipStart.Should().BeGreaterThan(noOpGuardStart, "a statement that changes nothing never stamps");
+        insertStart.Should().BeGreaterThan(skipStart);
+
+        var skip = CollapseWhitespace(root.Substring(skipStart, insertStart - skipStart));
+
+        skip.Should()
+            .Contain(
+                "IF _markerDocumentId = NEW.\"DocumentId\" AND OLD.\"DocumentId\" = NEW.\"DocumentId\" "
+                    + "AND EXISTS (SELECT 1 FROM \"dms\".\"Document\" md WHERE md.\"DocumentId\" = _markerDocumentId AND md.\"ContentVersion\" = _markerContentVersion) THEN "
+                    + "RETURN NEW; END IF;"
+            );
+        skip.Should().NotContain("nextval");
+    }
+
+    [Test]
+    public void It_should_record_the_marker_on_root_insert_and_on_a_stamped_root_update()
+    {
+        const string Record =
+            "PERFORM set_config('dms.stamped_transaction', pg_current_xact_id()::text, true); "
+            + "PERFORM set_config('dms.stamped_document', NEW.\"DocumentId\"::text, true); "
+            + "PERFORM set_config('dms.stamped_version', _stampedContentVersion::text, true);";
+
+        var root = GetRootStampFunctionBody();
+
+        // BEFORE INSERT also fires for an upsert whose row conflicts and is not inserted, so the insert
+        // branch records the marker only when the root row does not exist yet.
+        CollapseWhitespace(
+                ExtractPlpgsqlSegment(root, "IF TG_OP = 'INSERT' THEN", "ELSIF TG_OP = 'UPDATE' THEN")
+            )
+            .Should()
+            .Contain(
+                "IF NOT EXISTS (SELECT 1 FROM \"edfi\".\"School\" existing WHERE existing.\"DocumentId\" = NEW.\"DocumentId\") THEN "
+                    + Record
+                    + " END IF;"
+            );
+        CollapseWhitespace(ExtractPlpgsqlBlock(root, "ELSIF TG_OP = 'UPDATE' THEN")).Should().Contain(Record);
+        ExtractPlpgsqlBlock(root, "IF TG_OP = 'DELETE' THEN")
+            .Should()
+            .NotContain("set_config", "a root delete records no marker");
     }
 
     [Test]
@@ -1457,6 +1664,9 @@ public class Given_RelationalModelDdlEmitter_With_Pgsql_DocumentStamping
                 "AND EXISTS (SELECT 1 FROM \"edfi\".\"School\" r WHERE r.\"DocumentId\" = a.\"DocumentId\")"
             );
     }
+
+    private static string CollapseWhitespace(string value) =>
+        string.Join(' ', value.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
     private string GetRootStampFunctionBody()
     {
@@ -1914,6 +2124,9 @@ public class Given_RelationalModelDdlEmitter_With_Mssql_DocumentStamping
             .Contain(
                 "IF EXISTS (SELECT 1 FROM @stamped) BEGIN "
                     + StampClock
+                    + " IF (SELECT COUNT(*) FROM @stamped) = 1 AND EXISTS (SELECT 1 FROM inserted) BEGIN "
+                    + MarkerRecord
+                    + " END"
                     + " IF EXISTS (SELECT 1 FROM deleted) BEGIN UPDATE r SET r.[ContentVersion] = s.[ContentVersion], r.[ContentLastModifiedAt] = @stampedAt FROM [edfi].[School] r WITH (FORCESEEK) INNER JOIN @stamped s ON s.[DocumentId] = r.[DocumentId]; END ELSE BEGIN UPDATE r SET r.[ContentVersion] = s.[ContentVersion], r.[ContentLastModifiedAt] = @stampedAt, r.[ContentCreatedAt] = @stampedAt FROM [edfi].[School] r WITH (FORCESEEK) INNER JOIN @stamped s ON s.[DocumentId] = r.[DocumentId]; END END"
             );
         triggerBody.Split("[ContentCreatedAt]", StringSplitOptions.None).Length.Should().Be(2);
@@ -1929,14 +2142,117 @@ public class Given_RelationalModelDdlEmitter_With_Mssql_DocumentStamping
         triggerBody.Should().NotContain("ContentCreatedAt");
         // A child stamp in the creating transaction reuses the root insert's clock value.
         triggerBody.Split("sysutcdatetime()", StringSplitOptions.None).Length.Should().Be(2);
+        // The marker is recorded before the owner stamp update, so the root-trigger firing that update
+        // causes finds it.
         CollapseWhitespace(triggerBody)
             .Should()
             .Contain(
                 "IF EXISTS (SELECT 1 FROM @stamped) BEGIN "
                     + StampClock
+                    + " IF (SELECT COUNT(*) FROM @stamped) = 1 BEGIN "
+                    + MarkerRecord
+                    + " END"
                     + " UPDATE r SET r.[ContentVersion] = s.[ContentVersion], r.[ContentLastModifiedAt] = @stampedAt FROM [edfi].[School] r WITH (FORCESEEK) INNER JOIN @stamped s ON s.[DocumentId] = r.[DocumentId]; END"
             );
     }
+
+    [Test]
+    public void It_should_read_the_marker_only_for_the_current_transaction_and_database()
+    {
+        // Session context belongs to the connection: it survives the transaction, and one transaction
+        // can change two DMS databases. The document and the version are read only behind that gate.
+        foreach (var tableName in new[] { "School", "SchoolAddress" })
+        {
+            var triggerBody = CollapseWhitespace(GetStampTriggerBody(tableName));
+
+            triggerBody.Should().Contain(MarkerRead);
+            triggerBody
+                .Replace(MarkerRead, string.Empty, StringComparison.Ordinal)
+                .Should()
+                .NotContain("SESSION_CONTEXT(N'dms.Marker");
+        }
+    }
+
+    [Test]
+    public void It_should_skip_a_child_firing_whose_rows_all_belong_to_the_verified_marker_document()
+    {
+        var triggerBody = CollapseWhitespace(GetStampTriggerBody("SchoolAddress"));
+
+        var skipStart = triggerBody.IndexOf(MarkerRead, StringComparison.Ordinal);
+        var tableVariableStart = triggerBody.IndexOf("DECLARE @stamped TABLE (", StringComparison.Ordinal);
+
+        skipStart.Should().BeGreaterOrEqualTo(0);
+        tableVariableStart
+            .Should()
+            .BeGreaterThan(skipStart, "the skip runs ahead of any table-variable work");
+        triggerBody
+            .Substring(skipStart, tableVariableStart - skipStart)
+            .Should()
+            .Be(
+                MarkerRead
+                    + " IF @markerDocumentId IS NOT NULL BEGIN"
+                    + " IF NOT EXISTS (SELECT 1 FROM inserted WHERE [School_DocumentId] <> @markerDocumentId OR [School_DocumentId] IS NULL)"
+                    + " AND NOT EXISTS (SELECT 1 FROM deleted WHERE [School_DocumentId] <> @markerDocumentId OR [School_DocumentId] IS NULL)"
+                    + " AND EXISTS (SELECT 1 FROM [dms].[Document] WHERE [DocumentId] = @markerDocumentId AND [ContentVersion] = @markerContentVersion)"
+                    + " RETURN; END "
+            );
+    }
+
+    [Test]
+    public void It_should_skip_only_update_firings_of_the_root_for_the_verified_marker_document()
+    {
+        // A root INSERT copies the document version, and a root DELETE writes a tombstone, so neither
+        // may return on the marker.
+        var triggerBody = CollapseWhitespace(GetSchoolStampTriggerBody());
+
+        var skipStart = triggerBody.IndexOf(
+            "IF EXISTS (SELECT 1 FROM inserted) AND EXISTS (SELECT 1 FROM deleted) BEGIN " + MarkerRead,
+            StringComparison.Ordinal
+        );
+        var tableVariableStart = triggerBody.IndexOf("DECLARE @stamped TABLE (", StringComparison.Ordinal);
+
+        skipStart.Should().BeGreaterOrEqualTo(0);
+        tableVariableStart.Should().BeGreaterThan(skipStart);
+        triggerBody
+            .Substring(skipStart, tableVariableStart - skipStart)
+            .Should()
+            .EndWith(
+                " IF @markerDocumentId IS NOT NULL BEGIN"
+                    + " IF NOT EXISTS (SELECT 1 FROM inserted WHERE [DocumentId] <> @markerDocumentId OR [DocumentId] IS NULL)"
+                    + " AND NOT EXISTS (SELECT 1 FROM deleted WHERE [DocumentId] <> @markerDocumentId OR [DocumentId] IS NULL)"
+                    + " AND EXISTS (SELECT 1 FROM [dms].[Document] WHERE [DocumentId] = @markerDocumentId AND [ContentVersion] = @markerContentVersion)"
+                    + " RETURN; END END "
+            );
+    }
+
+    [Test]
+    public void It_should_return_before_any_work_when_a_firing_has_no_rows()
+    {
+        foreach (var tableName in new[] { "School", "SchoolAddress" })
+        {
+            CollapseWhitespace(GetStampTriggerBody(tableName))
+                .Should()
+                .Contain(
+                    "SET NOCOUNT ON; IF NOT EXISTS (SELECT 1 FROM inserted) AND NOT EXISTS (SELECT 1 FROM deleted) RETURN;"
+                );
+        }
+    }
+
+    private const string MarkerRead =
+        "DECLARE @markerDocumentId bigint; DECLARE @markerContentVersion bigint;"
+        + " IF CAST(SESSION_CONTEXT(N'dms.MarkerTransactionId') AS bigint) = CURRENT_TRANSACTION_ID()"
+        + " AND CAST(SESSION_CONTEXT(N'dms.MarkerDatabaseId') AS int) = DB_ID()"
+        + " BEGIN SET @markerDocumentId = CAST(SESSION_CONTEXT(N'dms.MarkerDocumentId') AS bigint);"
+        + " SET @markerContentVersion = CAST(SESSION_CONTEXT(N'dms.MarkerContentVersion') AS bigint); END";
+
+    private const string MarkerRecord =
+        "DECLARE @newMarkerTransactionId bigint = CURRENT_TRANSACTION_ID(); DECLARE @newMarkerDatabaseId int = DB_ID();"
+        + " DECLARE @newMarkerDocumentId bigint; DECLARE @newMarkerContentVersion bigint;"
+        + " SELECT @newMarkerDocumentId = [DocumentId], @newMarkerContentVersion = [ContentVersion] FROM @stamped;"
+        + " EXEC sys.sp_set_session_context @key = N'dms.MarkerTransactionId', @value = @newMarkerTransactionId;"
+        + " EXEC sys.sp_set_session_context @key = N'dms.MarkerDatabaseId', @value = @newMarkerDatabaseId;"
+        + " EXEC sys.sp_set_session_context @key = N'dms.MarkerDocumentId', @value = @newMarkerDocumentId;"
+        + " EXEC sys.sp_set_session_context @key = N'dms.MarkerContentVersion', @value = @newMarkerContentVersion;";
 
     private const string StampClock =
         "DECLARE @stampTransactionId bigint = CURRENT_TRANSACTION_ID(); DECLARE @stampedAt datetime2(7) = CASE WHEN CAST(SESSION_CONTEXT(N'dms.StampTransactionId') AS bigint) = @stampTransactionId THEN CAST(SESSION_CONTEXT(N'dms.StampedAt') AS datetime2(7)) END; IF @stampedAt IS NULL BEGIN SET @stampedAt = sysutcdatetime(); EXEC sys.sp_set_session_context @key = N'dms.StampedAt', @value = @stampedAt; EXEC sys.sp_set_session_context @key = N'dms.StampTransactionId', @value = @stampTransactionId; END";
@@ -4112,6 +4428,26 @@ public class Given_RelationalModelDdlEmitter_With_TrackedChange_Attached_Resourc
         _ddl.Should().NotContain("UPDATE OF");
     }
 
+    [Test]
+    public void It_should_not_skip_an_identity_change_of_the_marker_document()
+    {
+        // A key-change row is keyed by its version alone, so an identity change never returns on the
+        // marker: the skip requires that no identity projection column differs.
+        var functionBody = string.Join(
+            ' ',
+            GetAttachedResourceFunctionBody().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
+        );
+
+        functionBody
+            .Should()
+            .Contain(
+                "IF _markerDocumentId = NEW.\"DocumentId\" AND OLD.\"DocumentId\" = NEW.\"DocumentId\" "
+                    + "AND NOT (OLD.\"BeginDate\" IS DISTINCT FROM NEW.\"BeginDate\" OR OLD.\"SchoolId_Unified\" IS DISTINCT FROM NEW.\"SchoolId_Unified\") "
+                    + "AND EXISTS (SELECT 1 FROM \"dms\".\"Document\" md WHERE md.\"DocumentId\" = _markerDocumentId AND md.\"ContentVersion\" = _markerContentVersion) THEN "
+                    + "RETURN NEW; END IF;"
+            );
+    }
+
     private string GetAttachedResourceFunctionBody()
     {
         var functionStart = _ddl.IndexOf(
@@ -4223,6 +4559,28 @@ public class Given_RelationalModelDdlEmitter_With_TrackedChange_Attached_Resourc
             .Should()
             .NotContain("OUTPUT inserted.[DocumentId], inserted.[ContentVersion] INTO @identityChangedDocs");
         triggerBody.Should().NotContain("IdentityVersion");
+    }
+
+    [Test]
+    public void It_should_not_skip_an_identity_change_of_the_marker_document()
+    {
+        // A key-change row is keyed by its version alone, so an identity change never returns on the
+        // marker: the skip requires that no identity projection column differs.
+        var triggerBody = string.Join(
+            ' ',
+            GetAttachedResourceTriggerBody().Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)
+        );
+
+        triggerBody
+            .Should()
+            .Contain(
+                "AND NOT EXISTS (SELECT 1 FROM deleted WHERE [DocumentId] <> @markerDocumentId OR [DocumentId] IS NULL) "
+                    + "AND NOT EXISTS (SELECT 1 FROM inserted i INNER JOIN deleted del ON del.[DocumentId] = i.[DocumentId] WHERE "
+                    + "(i.[BeginDate] <> del.[BeginDate] OR (i.[BeginDate] IS NULL AND del.[BeginDate] IS NOT NULL) OR (i.[BeginDate] IS NOT NULL AND del.[BeginDate] IS NULL)) "
+                    + "OR (i.[SchoolId_Unified] <> del.[SchoolId_Unified] OR (i.[SchoolId_Unified] IS NULL AND del.[SchoolId_Unified] IS NOT NULL) OR (i.[SchoolId_Unified] IS NOT NULL AND del.[SchoolId_Unified] IS NULL))) "
+                    + "AND EXISTS (SELECT 1 FROM [dms].[Document] WHERE [DocumentId] = @markerDocumentId AND [ContentVersion] = @markerContentVersion) "
+                    + "RETURN;"
+            );
     }
 
     private string GetAttachedResourceTriggerBody()
