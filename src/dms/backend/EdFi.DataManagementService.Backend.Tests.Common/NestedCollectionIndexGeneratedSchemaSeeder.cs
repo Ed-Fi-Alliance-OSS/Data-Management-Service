@@ -28,7 +28,8 @@ public sealed record NestedCollectionIndexSeedCommand(
 /// resource needs for <see cref="NestedCollectionIndexSeed"/> from the derived relational model: only declared
 /// stored, required columns are inserted, parent/root identity is copied from the parent row's own value
 /// expression, required document references point at minimal prerequisite roots (recursively), and every required
-/// descriptor column points at one shared seeded descriptor. Constraints, defaults and triggers stay enabled.
+/// descriptor column uses a shared seeded descriptor set keyed by row ordinal. Constraints, defaults and triggers
+/// stay enabled.
 /// This is intentionally not a general schema-to-data generator.
 /// </summary>
 public static class NestedCollectionIndexGeneratedSchemaSeeder

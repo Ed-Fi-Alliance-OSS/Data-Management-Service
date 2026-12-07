@@ -24,8 +24,9 @@ internal sealed record MssqlCascadeAccessResult(bool IsValid, string Reason, str
 /// <summary>
 /// Reads actual execution plans of a cascading <c>DELETE</c>. Only read operators on the exact schema-qualified
 /// child table count as accesses: physical delete / index-maintenance operators on the same table are not
-/// accesses, and key lookups are companions of a seek. The child must be sought with every FK column in the
-/// seek keys; any scan of the child is a failure.
+/// accesses, and key lookups are companions of a seek. The child must be sought by at least one FK column,
+/// with every FK column constrained at the same operator (in seek keys or residual predicates); any scan of
+/// the child is a failure.
 /// </summary>
 internal static class MssqlCascadePlanParser
 {
