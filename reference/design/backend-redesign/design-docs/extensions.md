@@ -104,6 +104,7 @@ For a base resource `R` and an extension project endpoint name `p` where `$._ext
 
 **Row presence rule**
 - If the document has no values under `$._ext.{p}` (absent or empty after Core pruning), do not store a row in `{R}Extension`.
+- A profiled write can leave this row with only its key. See the profiled-write exception in the row presence rule of rule 2.
 
 ### 2) `_ext` inside common types and collections → extension scope tables aligned to stable base identities
 
@@ -124,6 +125,11 @@ This “key alignment” rule ensures:
 **Row presence rule**
 - If a collection/common-type `_ext.{p}` site has no values after Core pruning, do not store an aligned extension scope row.
 - If that `_ext.{p}` site has any persisted values, including descendant extension child collections, materialize the aligned extension scope row so child tables have a stable immediate parent anchor.
+- Profiled writes make an exception for a site keyed by the document's `DocumentId`, at `$._ext.{p}` (rule 1) or inside an object inlined into the root row, such as `$.box._ext.{p}`.
+  - A writable-profile request that supplies the extension scope and removes the last item of its child collection updates the existing row. When no other extension content survives the merge, the row keeps only its key.
+  - Reconstitution omits an empty extension, so the stored document leaves it out. A profile that exposes the scope reports it `VisibleAbsent`, and a profile that hides the scope still reports it `Hidden`.
+  - A later profiled write that supplies the scope again must pass the profile's create check (`Creatable`), as a new scope would. It then reuses the existing row instead of inserting a second row with the same key.
+  - A key-only row with no surviving child rows has no content, so it does not keep its enclosing object in the stored document (see the non-collection scope outcome table in [profiles.md](profiles.md#exhaustive-non-collection-scope-outcome-table)).
 
 ### 3) Arrays under `_ext` → extension child tables (`CollectionItemId` + root document scope + parent-scope keys)
 
