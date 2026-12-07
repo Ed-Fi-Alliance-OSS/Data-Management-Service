@@ -660,9 +660,10 @@ hydration retains its existing transactional locking contract.
 
 On PostgreSQL, resource GET-many and the read-acceleration batches (candidate metadata and the
 selected-page fallback) issue no DDL: their page keyset is a transaction-local carrier or a bound
-`bigint[]`, not a temp table. They therefore run in read-only transactions, including on a read-only
-replica. SQL Server resource GET-many and the selected-page fallback still create `#page`. Descriptor
-GET-many is not covered by this paragraph.
+`bigint[]`, not a temp table, so all three can run in a read-only transaction. Production routing is
+narrower: a GET-many routed to a read replica or snapshot bypasses read acceleration, so only resource
+GET-many runs there. SQL Server resource GET-many and the selected-page fallback still create `#page`.
+Descriptor GET-many is not covered by this paragraph.
 
 Descriptor GET-by-id, query pages, cache candidate selection, and selected-page fallback use the
 same three-attempt acquisition policy: document-only versions precede the joined descriptor

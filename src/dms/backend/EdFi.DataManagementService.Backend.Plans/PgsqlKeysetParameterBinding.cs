@@ -29,8 +29,10 @@ public sealed record PgsqlKeysetParameterBinding(
 );
 
 /// <summary>
-/// The single source of the PostgreSQL page keyset array binding, shared by hydration, the
-/// read-acceleration candidate batch, and the tooling that replays them.
+/// The single source of the PostgreSQL page keyset array binding for its production callers: hydration
+/// (<c>HydrationBatchBuilder.AddParameters</c>) and the read-acceleration candidate batch. The baseline
+/// replay harness owns its binding and checks parity with this one in tests; KeysetSpike obtains this
+/// binding through <c>AddParameters</c>.
 /// </summary>
 internal static class PgsqlKeysetParameterBinder
 {

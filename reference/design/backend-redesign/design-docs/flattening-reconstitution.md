@@ -849,8 +849,13 @@ LIMIT @Limit;
 #### Single round-trip: select the page keyset, then hydrate by join
 
 Build one command that:
-1) runs page selection once and returns the selected keys as the batch's **first** result set, then
+1) for a query keyset (resource GET-many and read-acceleration candidate metadata), runs page selection
+   once and returns the selected keys as the batch's **first** result set, then
 2) returns the remaining result sets by joining each table to the page keyset relation.
+
+The read-acceleration selected-page fallback receives its ids from the caller. It has no selecting
+statement and returns no selected-key result set and no count. In standalone hydration its first result
+set is the leading version fence; the examples below omit both fences and start at the metadata SELECT.
 
 Every path below is one command and one round trip. The page keyset relation exposes a `bigint`
 `DocumentId` column and a nullable `int` `Ordinal` column. Its form depends on the dialect and the
@@ -900,8 +905,9 @@ Every later PostgreSQL statement joins this relation as `<page keyset>` (emitted
 - **Zero-size page**: only the `page_ids` body changes, to
   `SELECT CAST(NULL AS bigint) AS "DocumentId" WHERE 1 = 0`. The statement still runs, clears the
   carrier to `''`, and returns an empty first result set.
-- **No DDL**: no statement creates, fills, or drops a table, so these batches can run in a read-only
-  transaction, including on a read-only replica.
+- **No DDL**: no statement creates, fills, or drops a table, so all three batches can run in a
+  read-only transaction. Production routing is narrower: a GET-many routed to a read replica or
+  snapshot bypasses read acceleration, so only resource GET-many runs there.
 
 SQL Server, resource GET-many and the selected-page fallback: `#page` is kept, unchanged. The only
 measured replacement that kept these paths' single-session latency and their throughput at every
@@ -956,7 +962,9 @@ zero-size page left `@page_keyset` NULL. That is an observation for the tested s
 Under a `ContentVersion` anchor, every selecting statement also returns the anchor beside the ids; see
 [partitioned-cursor-paging.md](partitioned-cursor-paging.md#carrying-the-selected-keyset-boundary).
 
-The remaining result sets are the same on both engines:
+The remaining result sets are the same on both engines. Read-acceleration candidate metadata ends after
+the metadata SELECT; the root and child table result sets belong to full hydration (resource GET-many
+and the selected-page fallback):
 
 ```sql
 -- Optional (if totalCount=true): add a result set that uses the same filters without paging.
@@ -973,13 +981,13 @@ JOIN <schema>.<ResourceRoot> r ON r.DocumentId = d.DocumentId
 JOIN <page keyset> k ON k.DocumentId = d.DocumentId
 ORDER BY COALESCE(k.Ordinal, d.DocumentId), d.DocumentId;
 
--- Root table rows
+-- Full hydration only: root table rows
 SELECT r.*
 FROM <schema>.<ResourceRoot> r
 JOIN <page keyset> k ON k.DocumentId = r.DocumentId
 ORDER BY r.DocumentId;
 
--- Child table rows (one result set per child table)
+-- Full hydration only: child table rows (one result set per child table)
 SELECT c.*
 FROM <schema>.<ChildTable> c
 JOIN <page keyset> k ON k.DocumentId = c.<RootDocumentIdColumn>
@@ -988,7 +996,7 @@ ORDER BY c.<RootDocumentIdColumn>, c.<ParentScopeColumn>, c.Ordinal;
 
 The metadata SELECT joins the compiled root once for the whole page; there is no timestamp
 query per document. Standalone provider hydration adds a document-only version SELECT (a version
-fence) twice: a leading fence after the selected keys and the optional count, before the metadata
+fence) twice: a leading fence after the selected keys and count when present, before the metadata
 SELECT, and a trailing fence after the last representation query. It retries the complete
 acquisition on version drift or disappearance (at most three attempts). This prevents serving old
 metadata with newly acquired content under concurrent writes/restamps. Session-scoped write
