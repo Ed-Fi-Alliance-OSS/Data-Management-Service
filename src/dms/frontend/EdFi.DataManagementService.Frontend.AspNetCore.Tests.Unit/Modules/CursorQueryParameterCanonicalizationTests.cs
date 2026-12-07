@@ -18,10 +18,7 @@ using NUnit.Framework;
 namespace EdFi.DataManagementService.Frontend.AspNetCore.Tests.Unit.Modules;
 
 /// <summary>
-/// What the HTTP boundary hands Core: the canonical spelling of each parameter name and, for
-/// repeated names and case variants, the value that survives. These assert the captured dictionary
-/// only; that the surviving value is what drives validation is proven end to end by the API-level
-/// integration scenario, because query validation is not reachable without a database.
+/// Captures the raw query and the canonicalized parameters the HTTP boundary hands Core.
 /// </summary>
 [TestFixture]
 [NonParallelizable]
@@ -38,13 +35,13 @@ public class CursorQueryParameterCanonicalizationTests
     }
 
     /// <summary>
-    /// Issues the request against a host configured with the given route shape and returns the query
-    /// parameters the HTTP boundary handed Core. <paramref name="routeQualifierSegments"/> is the
+    /// Issues the request against a host configured with the given route shape and returns the
+    /// request the HTTP boundary handed Core. <paramref name="routeQualifierSegments"/> is the
     /// comma-separated setting value naming the qualifier route segments, and
     /// <paramref name="multiTenancy"/> prepends the tenant route segment; the defaults produce the plain
     /// <c>/data/{**dmsPath}</c> route.
     /// </summary>
-    private static async Task<IReadOnlyDictionary<string, string>> CapturedQueryParameters(
+    private static async Task<FrontendRequest> CaptureRequest(
         string requestUri,
         string? routeQualifierSegments = null,
         bool multiTenancy = false
@@ -81,7 +78,27 @@ public class CursorQueryParameterCanonicalizationTests
         response.IsSuccessStatusCode.Should().BeTrue();
         capturedRequest.Should().NotBeNull();
 
-        return capturedRequest!.QueryParameters;
+        return capturedRequest!;
+    }
+
+    private static async Task<IReadOnlyDictionary<string, string>> CapturedQueryParameters(
+        string requestUri,
+        string? routeQualifierSegments = null,
+        bool multiTenancy = false
+    ) => (await CaptureRequest(requestUri, routeQualifierSegments, multiTenancy)).QueryParameters;
+
+    [Test]
+    public async Task It_forwards_the_raw_query_and_resource_path_on_a_qualified_tenant_route()
+    {
+        const string query = "?number=2&NUMBER=A%2BB+C%26D";
+        var request = await CaptureRequest(
+            $"/tenant1/255902/2026/data/ed-fi/schools/partitions{query}",
+            routeQualifierSegments: "districtId,schoolYear",
+            multiTenancy: true
+        );
+
+        request.Path.Should().Be("/ed-fi/schools/partitions");
+        request.QueryString.Should().Be(query);
     }
 
     [TestCase("pageToken")]

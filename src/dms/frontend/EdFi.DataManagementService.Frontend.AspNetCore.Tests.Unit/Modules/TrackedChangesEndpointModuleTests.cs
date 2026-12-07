@@ -85,6 +85,7 @@ public class TrackedChangesEndpointModuleTests
             .MustHaveHappenedOnceExactly();
         capturedRequest.Should().NotBeNull();
         capturedRequest!.Path.Should().Be($"/ed-fi/schools/{trackedChangeSegment}");
+        capturedRequest.QueryString.Should().BeEmpty();
         capturedRequest.Headers["X-Test-Header"].Should().Be("header-value");
         A.CallTo(() => apiService.Get(A<FrontendRequest>._, A<CancellationToken>._)).MustNotHaveHappened();
     }
@@ -113,9 +114,7 @@ public class TrackedChangesEndpointModuleTests
         response.Headers.GetValues("Total-Count").Should().Equal("1");
         A.CallTo(() =>
                 apiService.GetTrackedChanges(
-                    A<FrontendRequest>.That.Matches(request =>
-                        request.QueryParameters["totalCount"] == "true"
-                    ),
+                    A<FrontendRequest>.That.Matches(request => request.QueryString == "?totalCount=true"),
                     A<CancellationToken>._
                 )
             )

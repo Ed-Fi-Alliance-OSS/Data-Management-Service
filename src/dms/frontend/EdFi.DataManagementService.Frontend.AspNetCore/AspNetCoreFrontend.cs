@@ -577,7 +577,10 @@ public static class AspNetCoreFrontend
             ResponseContentCoding: HttpMethods.IsGet(httpRequest.Method)
                 ? ResolveResponseContentCoding(httpRequest.HttpContext)
                 : ResponseContentCoding.Identity
-        );
+        )
+        {
+            QueryString = httpRequest.QueryString.Value ?? string.Empty,
+        };
     }
 
     /// <summary>
@@ -1091,7 +1094,10 @@ public static class AspNetCoreFrontend
                 ? ResolveResponseContentCoding(httpRequest.HttpContext)
                 : ResponseContentCoding.Identity,
             MaxRequestLineSize: ResolveMaxRequestLineSize(httpRequest, kestrelOptions)
-        );
+        )
+        {
+            QueryString = httpRequest.QueryString.Value ?? string.Empty,
+        };
     }
 
     /// <summary>

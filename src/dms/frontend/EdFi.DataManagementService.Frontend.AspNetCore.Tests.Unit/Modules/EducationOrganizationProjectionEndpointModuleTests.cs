@@ -252,7 +252,7 @@ public class Given_The_Projection_Route_In_A_Route_Mode(ProjectionRouteMode mode
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         ShouldHaveDispatchedThisModesRequest(mode.ProjectionPath);
-        _enabled.Calls.Single().Request.QueryParameters.Should().Contain("dataStoreId", "3788");
+        _enabled.Calls.Single().Request.QueryString.Should().Be("?dataStoreId=3788");
     }
 
     [Test]
