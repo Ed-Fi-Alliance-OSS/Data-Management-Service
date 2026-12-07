@@ -55,7 +55,9 @@ public static class NestedCollectionIndexScenarioCatalog
 
     /// <summary>
     /// First ID of the resource's block: resource ordinal (1-based, project/name ordinal order) times one million.
-    /// Prerequisite documents use block+1 through block+90000, the target block+100001 and noise block+200001.
+    /// The target uses block+100001 and noise starts at block+200001. Shared prerequisites use block+1;
+    /// per-ordinal prerequisites start at block+250001, and per-document prerequisites at block+300001
+    /// (through block+320000 at HighDocumentCount). These allocations are disjoint.
     /// </summary>
     public static long ResourceBlock(DerivedRelationalModelSet modelSet, QualifiedResourceName resource)
     {

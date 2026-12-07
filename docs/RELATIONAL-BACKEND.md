@@ -416,9 +416,12 @@ for them; they add index storage and maintenance work to writes on those tables.
 names are shortened with a hash suffix, so take exact old and new
 names from generated output rather than composing them by hand.
 
-**This does not change `EffectiveSchemaHash` or `RelationalMappingVersion` (`v3`).** DMS starts
-normally against a database provisioned by an earlier 8.1 build and cannot tell the indexes
-apart. The emitted DDL creates each index by name, so rerunning provisioning against an existing
+**This index-only change does not change `EffectiveSchemaHash` or `RelationalMappingVersion` (`v3`).**
+DMS starts normally against an otherwise compatible 8.1.0 database and cannot tell these index
+orders apart. This is not a compatibility guarantee for every earlier 8.1 build: different mapping
+hashes prevent startup, and older `v3` physical layouts can require
+[reprovisioning](#reprovisioning-and-legacy-data-carry-forward) even when the hash matches.
+The emitted DDL creates each index by name, so rerunning provisioning against a compatible existing
 database creates the new index next to the old one and drops nothing. Choose one path:
 
 1. **Fresh database or rebuilt template (preferred).** Provision a new database from the 8.1.1
@@ -440,7 +443,9 @@ database creates the new index next to the old one and drops nothing. Choose one
    3. Verify the new index exists with the expected key order (catalog queries below). On
       PostgreSQL, also require `indisvalid` to be true. A failed concurrent build can leave an
       invalid index that `IF NOT EXISTS` skips; drop that invalid index and recreate it before
-      proceeding.
+      proceeding. On SQL Server, require `sys.indexes.is_disabled = 0`. A disabled index retains
+      its catalog definition, so the name guard skips creation and its key order can still match;
+      rebuild the disabled replacement and verify it is enabled before proceeding.
    4. Drop each superseded index only after its replacement is verified. PostgreSQL:
       `DROP INDEX CONCURRENTLY IF EXISTS "edfi"."IX_SchoolAddressPeriod_ParentCollectionItemId_School_DocumentId";`
       SQL Server:
@@ -471,6 +476,7 @@ SQL Server:
 
 ```sql
 SELECT i.name AS index_name,
+       i.is_disabled,
        STRING_AGG(c.name, ', ') WITHIN GROUP (ORDER BY ic.key_ordinal) AS key_columns
 FROM sys.indexes i
 JOIN sys.tables t ON t.object_id = i.object_id
@@ -479,11 +485,12 @@ JOIN sys.index_columns ic
   ON ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.is_included_column = 0
 JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
 WHERE s.name = 'edfi' AND t.name = 'SchoolAddressPeriod'
-GROUP BY i.name;
+GROUP BY i.name, i.is_disabled;
 ```
 
-The root-leading index should list the root locator (`School_DocumentId`) first, and the
-superseded parent-first index should be absent once step 4 is complete.
+The root-leading index must list the root locator (`School_DocumentId`) first and be valid
+(`indisvalid = true` on PostgreSQL) or enabled (`is_disabled = 0` on SQL Server) before step 4.
+The superseded parent-first index should be absent once step 4 is complete.
 
 #### Template release handoff
 

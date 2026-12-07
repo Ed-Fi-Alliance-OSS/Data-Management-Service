@@ -440,7 +440,7 @@ In addition to the explicit indexes called out in the design docs, the DDL gener
 
 Rule:
 
-- For each FK `(A.Col1, A.Col2, ...) → B(...)`, create a non-unique index on `(Col1, Col2, ...)` unless an existing PK/UK/index already has `(Col1, Col2, ...)` as a **leftmost prefix**.
+- For each FK, derive its support-index key using the root-leading rule below (otherwise retain FK column order). Create a non-unique index on that derived key unless an existing PK/UK/index already has the derived key as a **leftmost prefix**, subject to the narrow `(DocumentId, ResourceKeyId)` invariant exception below.
 
 This policy applies to:
 

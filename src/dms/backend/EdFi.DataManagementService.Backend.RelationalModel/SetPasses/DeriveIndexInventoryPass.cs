@@ -131,8 +131,8 @@ public sealed class DeriveIndexInventoryPass : IRelationalModelSetPass
             );
         }
 
-        // FK-support indexes: one per FK, non-unique, suppressed when FK columns are
-        // a leftmost prefix of any existing PK/UK/earlier-index key columns.
+        // FK-support indexes: one per FK, non-unique, suppressed when the derived support-index
+        // key is a leftmost prefix of any existing PK/UK/earlier-index key columns.
         // ValidateForeignKeyStorageInvariantPass runs earlier in the default pass order and
         // guarantees FK endpoints map to direct stored columns before index derivation.
         // Process longer FKs first so that shorter prefixes are suppressed by the longer
@@ -233,7 +233,7 @@ public sealed class DeriveIndexInventoryPass : IRelationalModelSetPass
     }
 
     /// <summary>
-    /// Returns true when the FK columns form a leftmost prefix of any already-derived index's
+    /// Returns true when the derived support-index columns form a leftmost prefix of any already-derived index's
     /// key columns on the same table.
     /// </summary>
     private static bool IsLeftmostPrefixCovered(

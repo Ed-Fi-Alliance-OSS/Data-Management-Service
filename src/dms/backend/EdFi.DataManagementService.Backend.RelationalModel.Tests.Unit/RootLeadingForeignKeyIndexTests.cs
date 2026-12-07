@@ -213,17 +213,17 @@ public class Given_Root_Leading_Foreign_Key_Indexes
         }
 
         // Original FK/PK/UK contracts are not mutated by the candidate computation.
-        var constraints = fixturePass.BuiltTable!.Constraints;
+        var constraints = result.ConcreteResourcesInNameOrder.Single().RelationalModel.Root.Constraints;
         constraints
             .OfType<TableConstraint.ForeignKey>()
             .Select(fk => fk.Columns.Select(column => column.Value).ToArray())
             .Should()
-            .BeEquivalentTo(scenario.ForeignKeys);
+            .BeEquivalentTo(scenario.ForeignKeys, options => options.WithStrictOrdering());
         constraints
             .OfType<TableConstraint.Unique>()
             .Select(unique => unique.Columns.Select(column => column.Value).ToArray())
             .Should()
-            .BeEquivalentTo(scenario.UniqueConstraints);
+            .BeEquivalentTo(scenario.UniqueConstraints, options => options.WithStrictOrdering());
 
         result
             .IndexesInCreateOrder.Single(index =>
@@ -236,13 +236,11 @@ public class Given_Root_Leading_Foreign_Key_Indexes
 }
 
 /// <summary>
-/// Builds a synthetic table from a scenario and records it for post-build assertions.
+/// Builds a synthetic table from a scenario for index derivation.
 /// </summary>
 file sealed class RootLeadingFixturePass(RootLeadingIndexScenario scenario) : IRelationalModelSetPass
 {
     public const string TableName = "RootLeadingTable";
-
-    public DbTableModel? BuiltTable { get; private set; }
 
     public void Execute(RelationalModelSetBuilderContext context)
     {
@@ -336,8 +334,6 @@ file sealed class RootLeadingFixturePass(RootLeadingIndexScenario scenario) : IR
                 RootScopeLocatorColumns = [.. scenario.RootLocator.Select(name => new DbColumnName(name))],
             },
         };
-
-        BuiltTable = table;
 
         var relationalModel = new RelationalResourceModel(
             resourceKey.Resource,
