@@ -32,10 +32,19 @@ internal static class ExtensionCollectionInsideUnnamedObjectFixture
     public static readonly QualifiedResourceName Widget = new("Ed-Fi", "Widget");
 
     /// <summary>
-    /// The core project schema, with <paramref name="boxRequiredMembers"/>, such as
+    /// The member box of the Widget, with <paramref name="requiredMembers"/>, such as
     /// <c>, "required": ["label"]</c>, following the members of box.
     /// </summary>
-    private static string CoreProjectSchema(string boxRequiredMembers) => $$"""
+    private static string Box(string requiredMembers) => $$"""
+        "box": { "type": "object", "properties": {
+          "label": { "type": "string", "maxLength": 20 } }{{requiredMembers}} }
+        """;
+
+    /// <summary>
+    /// The core project schema, with <paramref name="objectMember"/>, the object that holds the
+    /// Sample extension or its enclosing object, after widgetId.
+    /// </summary>
+    private static string CoreProjectSchema(string objectMember) => $$"""
         {
           "apiSchemaVersion": "1.0.0",
           "projectSchema": {
@@ -64,8 +73,7 @@ internal static class ExtensionCollectionInsideUnnamedObjectFixture
                   "type": "object",
                   "properties": {
                     "widgetId": { "type": "integer" },
-                    "box": { "type": "object", "properties": {
-                      "label": { "type": "string", "maxLength": 20 } }{{boxRequiredMembers}} }
+                    {{objectMember}}
                   },
                   "required": ["widgetId"]
                 }
@@ -77,70 +85,101 @@ internal static class ExtensionCollectionInsideUnnamedObjectFixture
 
     /// <summary>
     /// The Sample extension project schema, with <paramref name="sampleScalars"/>, such as
-    /// <c>"code": { "type": "string" }, </c>, before the detail object of the extension.
+    /// <c>"code": { "type": "string" }, </c>, before the detail object of the extension, which
+    /// sits inside the object at <paramref name="objectPath"/>, such as <c>outer.box</c>.
     /// </summary>
-    private static string SampleProjectSchema(string sampleScalars) => $$"""
-        {
-          "apiSchemaVersion": "1.0.0",
-          "projectSchema": {
-            "projectName": "Sample",
-            "projectEndpointName": "sample",
-            "projectVersion": "1.0.0",
-            "isExtensionProject": true,
-            "abstractResources": {},
-            "resourceNameMapping": { "Widget": "widgets" },
-            "caseInsensitiveEndpointNameMapping": { "widgets": "widgets" },
-            "resourceSchemas": {
-              "widgets": {
-                "resourceName": "Widget",
-                "isDescriptor": false,
-                "isResourceExtension": true,
-                "isSubclass": false,
-                "allowIdentityUpdates": false,
-                "dateTimeJsonPaths": [], "booleanJsonPaths": [], "numericJsonPaths": [], "equalityConstraints": [],
-                "arrayUniquenessConstraints": [
-                  { "basePath": "$.box._ext.sample.detail.rows[*]", "paths": ["$.rowCode"] }
-                ],
-                "identityJsonPaths": [],
-                "documentPathsMapping": {},
-                "commonExtensionOverrides": [
-                  { "insertionLocations": ["$.properties.box"],
-                    "schemaFragment": { "type": "object", "properties": {
-                      "sample": { "type": "object", "properties": {
-                        {{sampleScalars}}"detail": { "type": "object", "properties": {
-                          "rows": { "type": "array", "items": { "type": "object", "properties": {
-                            "rowCode": { "type": "string", "maxLength": 20 },
-                            "note": { "type": "string", "maxLength": 20 } },
-                            "required": ["rowCode"] } } } } } } } } }
-                ],
-                "jsonSchemaForInsert": {
-                  "type": "object",
-                  "properties": {
-                    "box": { "type": "object", "properties": {
-                      "_ext": { "type": "object", "properties": {
-                        "sample": { "type": "object", "properties": {
-                          {{sampleScalars}}"detail": { "type": "object", "properties": {
-                            "rows": { "type": "array", "items": { "type": "object", "properties": {
-                              "rowCode": { "type": "string", "maxLength": 20 },
-                              "note": { "type": "string", "maxLength": 20 } },
-                              "required": ["rowCode"] } } } } } } } } } }
+    private static string SampleProjectSchema(string sampleScalars, string objectPath = "box")
+    {
+        string sample = $$"""
+            "sample": { "type": "object", "properties": {
+              {{sampleScalars}}"detail": { "type": "object", "properties": {
+                "rows": { "type": "array", "items": { "type": "object", "properties": {
+                  "rowCode": { "type": "string", "maxLength": 20 },
+                  "note": { "type": "string", "maxLength": 20 } },
+                  "required": ["rowCode"] } } } } } }
+            """;
+
+        // Each object on the path, from the innermost out, wraps the members found so far.
+        string objectMember = objectPath
+            .Split('.')
+            .Reverse()
+            .Aggregate(
+                $$"""
+                "_ext": { "type": "object", "properties": { {{sample}} } }
+                """,
+                (members, objectName) => $$"""
+                    "{{objectName}}": { "type": "object", "properties": { {{members}} } }
+                    """
+            );
+
+        return $$"""
+            {
+              "apiSchemaVersion": "1.0.0",
+              "projectSchema": {
+                "projectName": "Sample",
+                "projectEndpointName": "sample",
+                "projectVersion": "1.0.0",
+                "isExtensionProject": true,
+                "abstractResources": {},
+                "resourceNameMapping": { "Widget": "widgets" },
+                "caseInsensitiveEndpointNameMapping": { "widgets": "widgets" },
+                "resourceSchemas": {
+                  "widgets": {
+                    "resourceName": "Widget",
+                    "isDescriptor": false,
+                    "isResourceExtension": true,
+                    "isSubclass": false,
+                    "allowIdentityUpdates": false,
+                    "dateTimeJsonPaths": [], "booleanJsonPaths": [], "numericJsonPaths": [], "equalityConstraints": [],
+                    "arrayUniquenessConstraints": [
+                      { "basePath": "$.{{objectPath}}._ext.sample.detail.rows[*]", "paths": ["$.rowCode"] }
+                    ],
+                    "identityJsonPaths": [],
+                    "documentPathsMapping": {},
+                    "commonExtensionOverrides": [
+                      { "insertionLocations": ["$.properties.{{objectPath.Replace(".", ".properties.")}}"],
+                        "schemaFragment": { "type": "object", "properties": { {{sample}} } } }
+                    ],
+                    "jsonSchemaForInsert": {
+                      "type": "object",
+                      "properties": { {{objectMember}} }
+                    }
                   }
                 }
               }
             }
-          }
-        }
-        """;
+            """;
+    }
 
-    public static readonly CompiledProfileSchema Schema = new(CoreProjectSchema(""), SampleProjectSchema(""));
+    public static readonly CompiledProfileSchema Schema = new(
+        CoreProjectSchema(Box("")),
+        SampleProjectSchema("")
+    );
 
     /// <summary>
     /// The Widget with a box whose schema requires label, and a Sample extension that also holds
     /// the scalar <c>code</c>, so the extension can hold data without a row of the collection.
     /// </summary>
     public static readonly CompiledProfileSchema SchemaRequiringLabel = new(
-        CoreProjectSchema(", \"required\": [\"label\"]"),
+        CoreProjectSchema(Box(", \"required\": [\"label\"]")),
         SampleProjectSchema("\"code\": { \"type\": \"string\", \"maxLength\": 20 }, ")
+    );
+
+    /// <summary>
+    /// The Widget with an object outer whose schema requires label and that holds box, an object
+    /// with no members of its own. The Sample extension, which also holds the scalar <c>code</c>,
+    /// sits inside box at <c>$.outer.box._ext.sample</c>.
+    /// </summary>
+    public static readonly CompiledProfileSchema SchemaWithBoxInsideOuter = new(
+        CoreProjectSchema(
+            """
+            "outer": { "type": "object", "properties": {
+              "label": { "type": "string", "maxLength": 20 },
+              "box": { "type": "object", "properties": {} } },
+              "required": ["label"] }
+            """
+        ),
+        SampleProjectSchema("\"code\": { \"type\": \"string\", \"maxLength\": 20 }, ", "outer.box")
     );
 }
 
@@ -176,6 +215,7 @@ public abstract class ExtensionCollectionInsideUnnamedObjectTests
     private IReadOnlyDictionary<string, IReadOnlyList<string>> _requiredMembersByScope = null!;
     private IReadOnlyDictionary<string, IReadOnlySet<string>> _requiredMemberPathsByTableScope = null!;
     private RelationalWriteCurrentState _storedState = null!;
+    private string _rowsScope = RowsScope;
 
     protected IReadOnlyList<CompiledScopeDescriptor> Catalog { get; private set; } = null!;
     protected ProfileAppliedWriteContext Context { get; private set; } = null!;
@@ -184,24 +224,38 @@ public abstract class ExtensionCollectionInsideUnnamedObjectTests
     /// <summary>
     /// Compiles <paramref name="schema"/>, by default the reproduction's schema, stores the Widget's
     /// rows (see <see cref="StoredState"/>), and shapes <paramref name="requestBody"/> against them.
+    /// A schema that places the Sample extension elsewhere names its scope in
+    /// <paramref name="extensionScope"/>, and the label of the object that holds it in
+    /// <paramref name="labelPath"/>.
     /// </summary>
     private protected async Task ShapeThrough(
         ContentTypeDefinition writeContentType,
-        string? storedBoxLabel = "Box",
+        string? storedLabel = "Box",
         string requestBody = RequestBody,
         CompiledProfileSchema? schema = null,
         string? storedExtensionCode = null,
-        bool storesRow = true
+        bool storesRow = true,
+        string extensionScope = ExtensionScope,
+        string labelPath = "$.box.label"
     )
     {
         schema ??= ExtensionCollectionInsideUnnamedObjectFixture.Schema;
+        _rowsScope = $"{extensionScope}.detail.rows[*]";
         var compiler = schema.CreateRuntimeCompiler();
         MappingSet mappingSet = await compiler.CompileAsync(compiler.GetCurrentKey(), CancellationToken.None);
         _dialect = mappingSet.Key.Dialect;
         _plan = mappingSet.GetWritePlanOrThrow(ExtensionCollectionInsideUnnamedObjectFixture.Widget);
         _readPlan = mappingSet.GetReadPlanOrThrow(ExtensionCollectionInsideUnnamedObjectFixture.Widget);
         _writeContentType = writeContentType;
-        _storedState = StoredState(_readPlan, storedBoxLabel, storedExtensionCode, storesRow);
+        _storedState = StoredState(
+            _readPlan,
+            extensionScope,
+            _rowsScope,
+            labelPath,
+            storedLabel,
+            storedExtensionCode,
+            storesRow
+        );
         JsonNode insertSchema = schema
             .CreateEffectiveApiSchemaProvider()
             .Documents.GetCoreProjectSchema()
@@ -332,14 +386,14 @@ public abstract class ExtensionCollectionInsideUnnamedObjectTests
         [
             .. Context
                 .Request.VisibleRequestCollectionItems.Select(item => item.Address)
-                .Where(address => address.JsonScope == RowsScope),
+                .Where(address => address.JsonScope == _rowsScope),
         ];
 
     protected CollectionRowAddress[] StoredRows() =>
         [
             .. Context
                 .VisibleStoredCollectionRows.Select(row => row.Address)
-                .Where(address => address.JsonScope == RowsScope),
+                .Where(address => address.JsonScope == _rowsScope),
         ];
 
     /// <summary>
@@ -352,7 +406,7 @@ public abstract class ExtensionCollectionInsideUnnamedObjectTests
     {
         RelationalWriteMergedTableState? rowsTable = Merge()
             .TablesInDependencyOrder.SingleOrDefault(table =>
-                table.TableWritePlan.TableModel.JsonScope.Canonical == RowsScope
+                table.TableWritePlan.TableModel.JsonScope.Canonical == _rowsScope
             );
         if (rowsTable is null)
         {
@@ -497,12 +551,17 @@ public abstract class ExtensionCollectionInsideUnnamedObjectTests
 
     /// <summary>
     /// The stored rows of the Widget, hydrated with the compiled read plan: its root row with
-    /// <paramref name="boxLabel"/>, its Sample extension row, with <paramref name="extensionCode"/>
-    /// when it is not null, and, when <paramref name="storesRow"/>, row R1 with the stored note.
+    /// <paramref name="label"/> at <paramref name="labelPath"/>, its Sample extension row at
+    /// <paramref name="extensionScope"/>, with <paramref name="extensionCode"/> when it is not
+    /// null, and, when <paramref name="storesRow"/>, row R1 of <paramref name="rowsScope"/> with
+    /// the stored note.
     /// </summary>
     private static RelationalWriteCurrentState StoredState(
         ResourceReadPlan readPlan,
-        string? boxLabel,
+        string extensionScope,
+        string rowsScope,
+        string labelPath,
+        string? label,
         string? extensionCode,
         bool storesRow
     ) =>
@@ -519,12 +578,17 @@ public abstract class ExtensionCollectionInsideUnnamedObjectTests
                     readPlan,
                     "$",
                     ("DocumentId", DocumentId),
-                    ("BoxLabel", boxLabel),
+                    (
+                        TableModel(readPlan, "$")
+                            .Columns.Single(column => column.SourceJsonPath?.Canonical == labelPath)
+                            .ColumnName.Value,
+                        label
+                    ),
                     ("WidgetId", 1)
                 ),
                 StoredTableRow(
                     readPlan,
-                    ExtensionScope,
+                    extensionScope,
                     extensionCode is null
                         ? [("DocumentId", DocumentId)]
                         : [("DocumentId", DocumentId), ("Code", extensionCode)]
@@ -532,14 +596,14 @@ public abstract class ExtensionCollectionInsideUnnamedObjectTests
                 storesRow
                     ? StoredTableRow(
                         readPlan,
-                        RowsScope,
+                        rowsScope,
                         ("CollectionItemId", StoredRowItemId),
                         ("Ordinal", 1),
                         ("Widget_DocumentId", DocumentId),
                         ("Note", "Stored"),
                         ("RowCode", "R1")
                     )
-                    : new HydratedTableRows(TableModel(readPlan, RowsScope), []),
+                    : new HydratedTableRows(TableModel(readPlan, rowsScope), []),
             ],
             []
         );
@@ -648,7 +712,7 @@ public abstract class ExtensionCollectionInsideUnnamedObjectTests
         public Task Setup() =>
             ShapeThrough(
                 new ContentTypeDefinition(MemberSelection.IncludeAll, [], [], [], []),
-                storedBoxLabel: null
+                storedLabel: null
             );
 
         [Test]
@@ -1071,6 +1135,95 @@ public abstract class ExtensionCollectionInsideUnnamedObjectTests
             StoredRowCount(ExtensionScope).Should().Be(0);
             JsonNode
                 .DeepEquals(document, JsonNode.Parse("""{ "widgetId": 1 }"""))
+                .Should()
+                .BeTrue(document.ToJsonString());
+        }
+    }
+
+    /// <summary>
+    /// A Widget whose outer requires label and holds box, which holds the Sample extension, under
+    /// an outer rule that excludes box. Neither walker reaches the extension, so both sides report
+    /// it absent, and the merge leaves its row and stored code unchanged. A PUT that omits outer
+    /// clears what the profile shows of it, but readback still builds outer around the
+    /// extension, so outer must keep the label its schema requires.
+    /// </summary>
+    [TestFixture]
+    public class Given_A_Put_That_Omits_An_Object_Whose_Excluded_Member_Holds_An_Extension_With_Data
+        : ExtensionCollectionInsideUnnamedObjectTests
+    {
+        private const string NestedExtensionScope = "$.outer.box._ext.sample";
+
+        [SetUp]
+        public Task Setup() =>
+            ShapeThrough(
+                new ContentTypeDefinition(
+                    MemberSelection.IncludeAll,
+                    [],
+                    [
+                        new ObjectRule(
+                            "outer",
+                            MemberSelection.ExcludeOnly,
+                            null,
+                            [new PropertyRule("box")],
+                            null,
+                            null,
+                            null
+                        ),
+                    ],
+                    [],
+                    []
+                ),
+                storedLabel: "Outer",
+                requestBody: """{ "widgetId": 1 }""",
+                schema: ExtensionCollectionInsideUnnamedObjectFixture.SchemaWithBoxInsideOuter,
+                storedExtensionCode: "Kept",
+                storesRow: false,
+                extensionScope: NestedExtensionScope,
+                labelPath: "$.outer.label"
+            );
+
+        [Test]
+        public void It_reports_the_object_omitted_and_the_extension_absent_on_both_sides()
+        {
+            JsonNode
+                .DeepEquals(
+                    StoredDocument,
+                    JsonNode.Parse(
+                        """{ "widgetId": 1, "outer": { "label": "Outer", "box": { "_ext": { "sample": { "code": "Kept" } } } } }"""
+                    )
+                )
+                .Should()
+                .BeTrue(StoredDocument.ToJsonString());
+            Context
+                .Request.RequestScopeStates.Single(state => state.Address.JsonScope == "$.outer")
+                .Visibility.Should()
+                .Be(ProfileVisibilityKind.VisibleAbsent);
+            Context
+                .StoredScopeStates.Single(state => state.Address.JsonScope == "$.outer")
+                .Visibility.Should()
+                .Be(ProfileVisibilityKind.VisiblePresent);
+            Context
+                .Request.RequestScopeStates.Single(state => state.Address.JsonScope == NestedExtensionScope)
+                .Visibility.Should()
+                .Be(ProfileVisibilityKind.VisibleAbsent);
+            Context
+                .StoredScopeStates.Single(state => state.Address.JsonScope == NestedExtensionScope)
+                .Visibility.Should()
+                .Be(ProfileVisibilityKind.VisibleAbsent);
+        }
+
+        [Test]
+        public void It_reads_back_the_object_with_its_label_and_the_extension_code()
+        {
+            JsonNode document = ReadBack(Merge());
+
+            JsonNode
+                .DeepEquals(
+                    document,
+                    JsonNode.Parse(
+                        """{ "widgetId": 1, "outer": { "label": "Outer", "box": { "_ext": { "sample": { "code": "Kept" } } } } }"""
+                    )
+                )
                 .Should()
                 .BeTrue(document.ToJsonString());
         }

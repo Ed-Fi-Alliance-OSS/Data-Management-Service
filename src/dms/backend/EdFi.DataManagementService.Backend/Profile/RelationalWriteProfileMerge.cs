@@ -735,9 +735,11 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
     /// Returns the JSON scopes of the extensions stored in an object on the root row, such as
     /// <c>$.box._ext.sample</c>, whose stored row keeps data through this write, so readback
     /// still builds the object around the extension. The merge of the extension's table decides
-    /// what its row keeps (see <see cref="ProfileSeparateTableMergeDecider"/>): a row the profile
-    /// hides is preserved as stored, so it keeps any data it stores, and a visible row whose scope
-    /// the request omits keeps the data the profile hides on it (see
+    /// what its row keeps (see <see cref="ProfileSeparateTableMergeDecider"/>). A row the merge
+    /// leaves unchanged keeps any data it stores: a row the profile hides, which the merge
+    /// preserves, and a row whose scope neither side reports present, such as an extension inside
+    /// an object an ExcludeOnly rule excludes, which the merge skips. A visible row whose scope the
+    /// request omits keeps the data the profile hides on it (see
     /// <see cref="TryBuildHiddenRetainingState"/>). Any other row keeps nothing the request does
     /// not send. The row's key and other storage-managed values are not data. Hidden rows of a
     /// collection under the extension count among the root collections (see
@@ -775,10 +777,8 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
             );
             var keepsData = (storedScope?.Visibility, requestScope?.Visibility) switch
             {
-                (ProfileVisibilityKind.Hidden, not ProfileVisibilityKind.VisiblePresent) => StoresData(
-                    tablePlan,
-                    currentRowProjection
-                ),
+                (not ProfileVisibilityKind.VisiblePresent, not ProfileVisibilityKind.VisiblePresent) =>
+                    StoresData(tablePlan, currentRowProjection),
                 (ProfileVisibilityKind.VisiblePresent, ProfileVisibilityKind.VisibleAbsent) =>
                     ClassifyOmittedScopeRow(
                         request,
