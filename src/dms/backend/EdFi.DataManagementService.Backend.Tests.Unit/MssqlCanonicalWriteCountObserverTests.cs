@@ -19,6 +19,54 @@ public class Given_Mssql_CanonicalWriteObservation
 {
     private const string Token = "d682f7f608784d948034c34d3dd098a7";
 
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task It_retries_failed_arming_cleanup_only_when_pool_retirement_also_failed(
+        bool failFirstRetirement
+    )
+    {
+        // A closed connection deterministically fails both arming and SQL cleanup.
+        using var connection = new SqlConnection();
+        var poolClearing = A.Fake<ISqlServerPoolClearing>();
+        int retirements = 0;
+        A.CallTo(() => poolClearing.ClearPool(connection))
+            .Invokes(() =>
+            {
+                retirements++;
+                if (failFirstRetirement && retirements == 1)
+                {
+                    throw new InvalidOperationException("Pool retirement failed.");
+                }
+            });
+        var context = new CanonicalWriteContext(
+            new QualifiedResourceName("ed-fi", "School"),
+            CanonicalWriteOperation.Put,
+            CandidateProbePlannerInputs.CreateDescriptorMappingSet(SqlDialect.Mssql),
+            null
+        );
+        var observer = await MssqlCanonicalWriteCountObserver.PrepareAsync(
+            connection,
+            context,
+            new CanonicalWriteCapability(true, null),
+            poolClearing,
+            A.Fake<ICanonicalWriteTelemetry>(),
+            CancellationToken.None
+        );
+        retirements.Should().Be(1, "failed arming must attempt cleanup before returning");
+
+        await observer.DisposeAsync();
+        await observer.DisposeAsync();
+
+        retirements.Should().Be(failFirstRetirement ? 2 : 1);
+        CanonicalWriteCountObservation result = await observer.CompleteAsync(
+            A.Fake<IRelationalWriteSession>(),
+            CanonicalWriteKind.Applied,
+            CancellationToken.None
+        );
+        result.Counts.Should().BeNull();
+        result.Reason.Should().Be(CanonicalWriteUnavailableReason.ObservationFailed);
+    }
+
     [TestCase("MissingInventory")]
     [TestCase("InvalidDefinition")]
     [TestCase("MetadataUnavailable")]

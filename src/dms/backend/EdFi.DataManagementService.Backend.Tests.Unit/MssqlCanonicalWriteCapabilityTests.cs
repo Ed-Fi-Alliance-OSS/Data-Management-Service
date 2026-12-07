@@ -21,11 +21,10 @@ public class Given_Mssql_CanonicalWriteCapability
         SET @dmsCanonicalStampRows += ROWCOUNT_BIG();
         INSERT INTO tracked_changes_edfi.School SELECT 1;
         SET @dmsCanonicalHistoryRows += ROWCOUNT_BIG();
-        IF (EXISTS (SELECT 1 FROM @stamped) OR (EXISTS (SELECT 1 FROM inserted) AND NOT EXISTS (SELECT 1 FROM deleted)))
+        DECLARE @dmsCanonicalToken nvarchar(32) = TRY_CONVERT(nvarchar(32), SESSION_CONTEXT(N'edfi.dms.canonical_write'));
+        IF (EXISTS (SELECT 1 FROM @stamped) OR (EXISTS (SELECT 1 FROM inserted) AND NOT EXISTS (SELECT 1 FROM deleted))) AND @dmsCanonicalToken IS NOT NULL AND LEN(@dmsCanonicalToken) = 32 AND @dmsCanonicalToken NOT LIKE '%[^0-9a-f]%'
         BEGIN
-            DECLARE @dmsCanonicalToken nvarchar(32) = TRY_CONVERT(nvarchar(32), SESSION_CONTEXT(N'edfi.dms.canonical_write'));
-            IF @dmsCanonicalToken IS NOT NULL AND LEN(@dmsCanonicalToken) = 32 AND @dmsCanonicalToken NOT LIKE '%[^0-9a-f]%'
-                RAISERROR(N'DMS1017|1|%s|%I64d|%I64d', 10, 1, @dmsCanonicalToken, @dmsCanonicalStampRows, @dmsCanonicalHistoryRows);
+            RAISERROR(N'DMS1017|1|%s|%I64d|%I64d', 10, 1, @dmsCanonicalToken, @dmsCanonicalStampRows, @dmsCanonicalHistoryRows);
         END;
         """;
 
@@ -56,6 +55,12 @@ public class Given_Mssql_CanonicalWriteCapability
     }
 
     [TestCase(", 10, 1,", ", 16, 1,")]
+    [TestCase("DMS1017|", "dms1017|")]
+    [TestCase("LEN(@dmsCanonicalToken) = 32", "LEN(@dmsCanonicalToken) = 320")]
+    [TestCase("LEN(@dmsCanonicalToken) = 32", "LEN(@dmsCanonicalToken) = 32 + 1")]
+    [TestCase("AND LEN(@dmsCanonicalToken)", "OR LEN(@dmsCanonicalToken)")]
+    [TestCase("NOT LIKE '%[^0-9a-f]%'", "LIKE '%[^0-9a-f]%'")]
+    [TestCase("RAISERROR(N'", "IF 1 = 0 RAISERROR(N'")]
     [TestCase(", 10, 1,", ", 10, 2,")]
     [TestCase(
         "@dmsCanonicalStampRows, @dmsCanonicalHistoryRows);",
@@ -68,13 +73,42 @@ public class Given_Mssql_CanonicalWriteCapability
     [TestCase("@dmsCanonicalHistoryRows);", "@dmsCanonicalHistoryRows) WITH NOWAIT, SETERROR;")]
     public void It_rejects_drift_in_the_actual_protocol_statement(string original, string replacement)
     {
+        string definition = ValidDefinition.Replace(original, replacement, StringComparison.Ordinal);
+        definition.Should().NotBe(ValidDefinition, "each regression case must change the definition");
         MssqlCanonicalWriteCapabilityValidator
-            .HasExpectedExecutableSites(
-                ValidDefinition.Replace(original, replacement, StringComparison.Ordinal),
-                historyInsertSites: 1
-            )
+            .HasExpectedExecutableSites(definition, historyInsertSites: 1)
             .Should()
             .BeFalse();
+    }
+
+    [Test]
+    public void It_does_not_accept_an_inactive_valid_guard_in_place_of_the_message_guard()
+    {
+        string definition =
+            ValidDefinition.Replace(
+                "LEN(@dmsCanonicalToken) = 32",
+                "LEN(@dmsCanonicalToken) = 320",
+                StringComparison.Ordinal
+            ) + "\nIF 1 = 0 BEGIN IF LEN(@dmsCanonicalToken) = 32 SELECT 1; END;";
+
+        MssqlCanonicalWriteCapabilityValidator
+            .HasExpectedExecutableSites(definition, historyInsertSites: 1)
+            .Should()
+            .BeFalse();
+    }
+
+    [Test]
+    public void It_accepts_sql_keyword_case_and_whitespace_variations_with_exact_protocol_literals()
+    {
+        string definition = ValidDefinition
+            .Replace("RAISERROR", "raiserror", StringComparison.Ordinal)
+            .Replace("LEN(", "len (", StringComparison.Ordinal)
+            .Replace(" = 32 AND", " = 32\nAND", StringComparison.Ordinal);
+
+        MssqlCanonicalWriteCapabilityValidator
+            .HasExpectedExecutableSites(definition, historyInsertSites: 1)
+            .Should()
+            .BeTrue();
     }
 
     [Test]

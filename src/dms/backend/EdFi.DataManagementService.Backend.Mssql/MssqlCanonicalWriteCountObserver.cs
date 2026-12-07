@@ -75,11 +75,8 @@ internal sealed class MssqlCanonicalWriteCountObserver : ICanonicalWriteCountObs
         }
 
         string token = Guid.NewGuid().ToString("N");
-        var observer = new MssqlCanonicalWriteCountObserver(
-            connection,
-            token,
-            poolClearing,
-            reason => telemetry.RecordUnavailable(context, reason)
+        var observer = new MssqlCanonicalWriteCountObserver(connection, token, poolClearing, reason =>
+            telemetry.RecordUnavailable(context, reason)
         );
 
         try
@@ -241,7 +238,6 @@ internal sealed class MssqlCanonicalWriteCountObserver : ICanonicalWriteCountObs
         {
             await ClearSessionContextSafelyAsync(CanonicalWriteUnavailableReason.CleanupFailed)
                 .ConfigureAwait(false);
-            _armed = false;
         }
     }
 
@@ -275,8 +271,8 @@ internal sealed class MssqlCanonicalWriteCountObserver : ICanonicalWriteCountObs
             + "EXEC sys.sp_set_session_context @key = @contextKey, @value = @contextValue;";
         command.Parameters.Add("@contextKey", SqlDbType.NVarChar, 128).Value =
             CanonicalWriteObservationProtocol.SessionContextKey;
-        command.Parameters.Add("@contextValue", SqlDbType.NVarChar, 32).Value =
-            (object?)token ?? DBNull.Value;
+        command.Parameters.Add("@contextValue", SqlDbType.NVarChar, 32).Value = (object?)token
+            ?? DBNull.Value;
         await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
     }
 
@@ -294,12 +290,17 @@ internal sealed class MssqlCanonicalWriteCountObserver : ICanonicalWriteCountObs
             command.Parameters.Add("@contextKey", SqlDbType.NVarChar, 128).Value =
                 CanonicalWriteObservationProtocol.SessionContextKey;
             await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+            _armed = false;
         }
         catch
         {
             try
             {
-                _poolClearing?.ClearPool(_connection);
+                if (_poolClearing is not null)
+                {
+                    _poolClearing.ClearPool(_connection);
+                    _armed = false;
+                }
             }
             catch
             {

@@ -18,7 +18,7 @@ Labels omit document identifiers, payload values, URLs, exception text, trace id
 
 ## Measurement boundaries
 
-The duration timer starts immediately before `BeginTransactionAsync`, after connection acquisition and SQL Server observation setup. It includes the PostgreSQL baseline observation, first-phase target capture and authorization, reference resolution, merge, DML, synchronous database cascades, ending observation, and the first terminal commit or rollback call. It excludes connection acquisition, cleanup after the terminal call, and metric/log publication.
+The duration timer starts immediately before `BeginTransactionAsync`, after connection acquisition and provider observation setup, including the PostgreSQL pre-transaction statistics flush. It includes first-phase target capture and authorization, reference resolution, merge, DML, synchronous database cascades, ending observation, and the first terminal commit or rollback call. It excludes connection acquisition, provider observation setup, cleanup after the terminal call, and metric/log publication.
 
 An attempted transaction begin produces a duration even when begin fails. A failed connection acquisition produces none. Repeated completion calls and disposal do not create duplicate duration measurements. Disposal without an explicit terminal operation reports `abandoned` after transaction disposal finishes; this label does not assert whether the database committed or rolled back.
 

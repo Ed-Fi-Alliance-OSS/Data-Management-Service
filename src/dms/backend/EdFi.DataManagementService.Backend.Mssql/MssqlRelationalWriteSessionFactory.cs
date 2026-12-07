@@ -73,8 +73,7 @@ internal sealed class MssqlRelationalWriteSessionFactory : IRelationalWriteSessi
         _dataStoreSelection = dataStoreSelection;
         _capabilityCache = capabilityCache ?? new MssqlCanonicalWriteCapabilityCache();
         _poolClearing = poolClearing ?? new SqlClientPoolClearing();
-        _telemetry =
-            telemetry
+        _telemetry = telemetry
             ?? new CanonicalWriteTelemetry(
                 Microsoft.Extensions.Logging.Abstractions.NullLogger<CanonicalWriteTelemetry>.Instance
             );
@@ -164,15 +163,12 @@ internal sealed class MssqlRelationalWriteSessionFactory : IRelationalWriteSessi
         try
         {
             capability = await _capabilityCache
-                .GetOrValidateAsync(
-                    context,
-                    _dataStoreSelection.GetEffectiveTarget(),
-                    () =>
-                        MssqlCanonicalWriteCapabilityValidator.ValidateAsync(
-                            connection,
-                            context.MappingSet.Model,
-                            cancellationToken
-                        )
+                .GetOrValidateAsync(context, _dataStoreSelection.GetEffectiveTarget(), () =>
+                    MssqlCanonicalWriteCapabilityValidator.ValidateAsync(
+                        connection,
+                        context.MappingSet.Model,
+                        cancellationToken
+                    )
                 )
                 .ConfigureAwait(false);
         }

@@ -181,10 +181,8 @@ public class Given_CanonicalWriteTelemetry
         var telemetry = new CanonicalWriteTelemetry(meter, logger);
         CanonicalWriteContext context = CreateContext();
 
-        Parallel.For(
-            0,
-            20,
-            _ => telemetry.RecordUnavailable(context, CanonicalWriteUnavailableReason.MissingInventory)
+        Parallel.For(0, 20, _ =>
+            telemetry.RecordUnavailable(context, CanonicalWriteUnavailableReason.MissingInventory)
         );
 
         logger.Warnings.Should().ContainSingle();

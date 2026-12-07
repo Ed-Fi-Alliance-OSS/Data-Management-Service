@@ -15,8 +15,13 @@ internal sealed class MssqlCanonicalWriteCapabilityValidator
     private const string _stampRowsCapture = "SET @dmsCanonicalStampRows += ROWCOUNT_BIG();";
     private const string _historyRowsCapture = "SET @dmsCanonicalHistoryRows += ROWCOUNT_BIG();";
     private const string _messageFormat = CanonicalWriteObservationProtocol.MessagePrefix + "%s|%I64d|%I64d";
-    private const string _messageGuard =
-        "EXISTS(SELECT1FROM@STAMPED)OR(EXISTS(SELECT1FROMINSERTED)ANDNOTEXISTS(SELECT1FROMDELETED))";
+    private const string _messageGuard = """
+        EXISTS\s*\(\s*SELECT\s+1\s+FROM\s+@stamped\s*\)
+        \s+OR\s*\(
+            \s*EXISTS\s*\(\s*SELECT\s+1\s+FROM\s+inserted\s*\)
+            \s+AND\s+NOT\s+EXISTS\s*\(\s*SELECT\s+1\s+FROM\s+deleted\s*\)\s*
+        \)
+        """;
 
     private const string _inventorySql = """
         SELECT s.name, tb.name, t.name, t.is_disabled, m.definition,
@@ -104,6 +109,9 @@ internal sealed class MssqlCanonicalWriteCapabilityValidator
     internal static bool HasExpectedExecutableSites(string definition, int historyInsertSites)
     {
         string executable = RemoveComments(definition);
+        string sessionContextKeyPattern = Regex.Escape(CanonicalWriteObservationProtocol.SessionContextKey);
+        // Validate the declaration, guard and message together. SQL keywords may vary in case;
+        // protocol literals must match the case-sensitive observer exactly.
         if (
             CountOccurrences(executable, _stampRowsCapture) != 1
             || CountOccurrences(executable, _historyRowsCapture) != historyInsertSites
@@ -124,30 +132,28 @@ internal sealed class MssqlCanonicalWriteCapabilityValidator
                 .Count != 1
             || !Regex.IsMatch(
                 executable,
-                @"\bRAISERROR\s*\(\s*N'"
-                    + Regex.Escape(_messageFormat)
-                    + @"'\s*,\s*10\s*,\s*1\s*,\s*@dmsCanonicalToken\s*,\s*@dmsCanonicalStampRows\s*,\s*@dmsCanonicalHistoryRows\s*\)\s*;",
-                RegexOptions.IgnoreCase | RegexOptions.Singleline
-            )
-            || !executable.Contains(
-                CanonicalWriteObservationProtocol.SessionContextKey,
-                StringComparison.Ordinal
+                $$"""
+                \bDECLARE\s+@dmsCanonicalToken\s+nvarchar\s*\(\s*32\s*\)\s*=\s*
+                TRY_CONVERT\s*\(\s*nvarchar\s*\(\s*32\s*\)\s*,\s*
+                    SESSION_CONTEXT\s*\(\s*N'(?-i:{{sessionContextKeyPattern}})'\s*\)
+                \s*\)\s*;\s*
+                IF\s*\(\s*{{_messageGuard}}\s*\)
+                \s+AND\s+@dmsCanonicalToken\s+IS\s+NOT\s+NULL
+                \s+AND\s+LEN\s*\(\s*@dmsCanonicalToken\s*\)\s*=\s*32
+                \s+AND\s+@dmsCanonicalToken\s+NOT\s+LIKE\s+'(?-i:%\[\^0-9a-f\]%)'
+                \s+BEGIN\s+RAISERROR\s*\(\s*N'(?-i:{{Regex.Escape(_messageFormat)}})'
+                    \s*,\s*10\s*,\s*1\s*,\s*@dmsCanonicalToken
+                    \s*,\s*@dmsCanonicalStampRows\s*,\s*@dmsCanonicalHistoryRows\s*
+                \)\s*;\s*END\s*;
+                """,
+                RegexOptions.IgnoreCase | RegexOptions.IgnorePatternWhitespace
             )
         )
         {
             return false;
         }
 
-        string compact = string.Concat(executable.Where(static character => !char.IsWhiteSpace(character)))
-            .ToUpperInvariant();
-        return compact.Contains(_messageGuard, StringComparison.Ordinal)
-            && compact.Contains("LEN(@DMSCANONICALTOKEN)=32", StringComparison.Ordinal)
-            && compact.Contains("@DMSCANONICALTOKENNOTLIKE", StringComparison.Ordinal)
-            && compact.Contains("[^0-9A-F]", StringComparison.Ordinal)
-            && compact.Contains(
-                "TRY_CONVERT(NVARCHAR(32),SESSION_CONTEXT(N'EDFI.DMS.CANONICAL_WRITE'))",
-                StringComparison.Ordinal
-            );
+        return true;
     }
 
     internal static string RemoveComments(string sql)
