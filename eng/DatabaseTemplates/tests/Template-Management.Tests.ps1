@@ -5,6 +5,9 @@
 
 #Requires -Version 7
 
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidGlobalVars', 'global:DmsSchoolYearBuildEvents', Justification = 'The test shares one event list across mocks in separate module scopes and removes it after each case.')]
+param()
+
 Describe "Get-EducationOrganizationIdsFromSampleData" {
     BeforeAll {
         # Import with the module's own directory as the working directory, matching how the
