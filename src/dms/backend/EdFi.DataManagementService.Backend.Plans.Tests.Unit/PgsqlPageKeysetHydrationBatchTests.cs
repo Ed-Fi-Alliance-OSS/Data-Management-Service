@@ -471,21 +471,17 @@ public class Given_Postgresql_Hydration_Batches_Without_A_Keyset_Temp_Table
         Func<ResourceReadPlan, PageKeysetSpec.Query> Keyset
     )[] _queryKeysets =
     [
-        (
-            "traditional.documentid.count.limit25",
-            plan => Traditional(plan, PageOrderingMode.DocumentId, true, 25L)
+        ("traditional.documentid.count.limit25", plan =>
+            Traditional(plan, PageOrderingMode.DocumentId, true, 25L)
         ),
-        (
-            "traditional.documentid.nocount.limit25",
-            plan => Traditional(plan, PageOrderingMode.DocumentId, false, 25L)
+        ("traditional.documentid.nocount.limit25", plan =>
+            Traditional(plan, PageOrderingMode.DocumentId, false, 25L)
         ),
-        (
-            "traditional.contentversion.count.limit500",
-            plan => Traditional(plan, PageOrderingMode.ContentVersion, true, 500L)
+        ("traditional.contentversion.count.limit500", plan =>
+            Traditional(plan, PageOrderingMode.ContentVersion, true, 500L)
         ),
-        (
-            "traditional.documentid.count.limit0",
-            plan => Traditional(plan, PageOrderingMode.DocumentId, true, 0L)
+        ("traditional.documentid.count.limit0", plan =>
+            Traditional(plan, PageOrderingMode.DocumentId, true, 0L)
         ),
         ("cursor.documentid.pagesize25", plan => Cursor(plan, PageOrderingMode.DocumentId, 25L)),
         ("cursor.contentversion.pagesize25", plan => Cursor(plan, PageOrderingMode.ContentVersion, 25L)),

@@ -698,9 +698,8 @@ public class Given_A_Pgsql_Partition_Boundary_Replay
                 replay.Parameters.Select(parameter => (parameter.Name, parameter.Value)).ToList()
             )
             .Should()
-            .BeEquivalentTo(
-                PgsqlReplaySamples.PreModeBinding(sql, values),
-                options => options.WithStrictOrdering()
+            .BeEquivalentTo(PgsqlReplaySamples.PreModeBinding(sql, values), options =>
+                options.WithStrictOrdering()
             );
         plan.SelectMany(replay => replay.Parameters)
             .Should()

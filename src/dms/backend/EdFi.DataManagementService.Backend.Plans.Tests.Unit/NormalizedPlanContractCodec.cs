@@ -433,12 +433,9 @@ internal static class NormalizedPlanContractCodec
             DocumentReferenceLookup: documentReferenceLookup
         );
 
-        ReadPlanProjectionContractValidator.ValidateOrThrow(
-            readPlan,
-            reason => new InvalidOperationException(
-                $"Decoded read plan for resource '{FormatResourceName(model.Resource)}' has invalid projection metadata. {reason}."
-            )
-        );
+        ReadPlanProjectionContractValidator.ValidateOrThrow(readPlan, reason => new InvalidOperationException(
+            $"Decoded read plan for resource '{FormatResourceName(model.Resource)}' has invalid projection metadata. {reason}."
+        ));
 
         return readPlan;
     }

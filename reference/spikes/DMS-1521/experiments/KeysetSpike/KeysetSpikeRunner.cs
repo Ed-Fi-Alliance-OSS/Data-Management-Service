@@ -159,13 +159,12 @@ public static class KeysetSpikeRunner
         foreach (PerfMeasuredCell cell in cells)
         {
             // Every cell compiles the same batch text; only the bound offset and limit tell them apart.
-            SpikeCapturedCommand command =
-                capture.Commands.LastOrDefault(candidate =>
-                    candidate.CommandText == cell.HydrationBatchSql
-                    && candidate.Parameters is not null
-                    && BoundLong(candidate.Parameters, "offset") == cell.Offset
-                    && BoundLong(candidate.Parameters, "limit") == cell.PageSize
-                )
+            SpikeCapturedCommand command = capture.Commands.LastOrDefault(candidate =>
+                candidate.CommandText == cell.HydrationBatchSql
+                && candidate.Parameters is not null
+                && BoundLong(candidate.Parameters, "offset") == cell.Offset
+                && BoundLong(candidate.Parameters, "limit") == cell.PageSize
+            )
                 ?? throw new InvalidOperationException(
                     $"{cell.ScenarioId}/{cell.PageSize}: no capture bound to offset {cell.Offset} and limit {cell.PageSize}."
                 );
@@ -412,11 +411,10 @@ public static class KeysetSpikeRunner
     {
         int keysetBaseline = context.Recorder.HydrationKeysets.Count;
         await GetRowsAsync(context.Harness, url);
-        PageKeysetSpec.SelectedPage selected =
-            context
-                .Recorder.HydrationKeysets.Skip(keysetBaseline)
-                .OfType<PageKeysetSpec.SelectedPage>()
-                .FirstOrDefault()
+        PageKeysetSpec.SelectedPage selected = context
+            .Recorder.HydrationKeysets.Skip(keysetBaseline)
+            .OfType<PageKeysetSpec.SelectedPage>()
+            .FirstOrDefault()
             ?? throw new InvalidOperationException(
                 "Read acceleration did not fall back through a selected page; is it enabled for this resource?"
             );
@@ -790,22 +788,14 @@ public static class KeysetSpikeRunner
             return;
         }
 
-        await AutoExplainWindow.CaptureAsync(
-            context.OpenConnectionAsync,
-            run,
-            label,
-            async () =>
+        await AutoExplainWindow.CaptureAsync(context.OpenConnectionAsync, run, label, async () =>
+        {
+            for (int request = 0; request < AutoExplainWindow.Requests; request++)
             {
-                for (int request = 0; request < AutoExplainWindow.Requests; request++)
-                {
-                    int rows = await GetRowsAsync(context.Harness, url);
-                    Require(
-                        rows == pageSize,
-                        $"auto_explain {label}: returned {rows} rows; expected {pageSize}"
-                    );
-                }
+                int rows = await GetRowsAsync(context.Harness, url);
+                Require(rows == pageSize, $"auto_explain {label}: returned {rows} rows; expected {pageSize}");
             }
-        );
+        });
     }
 
     /// <summary>A PostgreSQL auto_explain window over replays of a captured batch on a fresh pool.</summary>
@@ -821,41 +811,27 @@ public static class KeysetSpikeRunner
             return;
         }
 
-        await AutoExplainWindow.CaptureAsync(
-            context.OpenConnectionAsync,
-            run,
-            label,
-            async () =>
-            {
-                await using ReplayTarget fresh = new(context.Provider, context.LeasedConnectionString);
-                ReplayResult result = await KeysetReplay.RunAsync(
-                    fresh,
-                    batch,
-                    1,
-                    0,
-                    AutoExplainWindow.Requests
-                );
-                run.WriteJson($"autoexplain/{label}.replay.json", result.ToJson());
-                Require(
-                    result.Errors == 0 && result.WarmupErrors == 0,
-                    $"auto_explain {label}: replay errors"
-                );
+        await AutoExplainWindow.CaptureAsync(context.OpenConnectionAsync, run, label, async () =>
+        {
+            await using ReplayTarget fresh = new(context.Provider, context.LeasedConnectionString);
+            ReplayResult result = await KeysetReplay.RunAsync(fresh, batch, 1, 0, AutoExplainWindow.Requests);
+            run.WriteJson($"autoexplain/{label}.replay.json", result.ToJson());
+            Require(result.Errors == 0 && result.WarmupErrors == 0, $"auto_explain {label}: replay errors");
 
-                // The fresh pool served one sequential client, so this is the replay's physical
-                // connection and its session-local prepared statements. Recorded, not required: on
-                // main the recreated temp table invalidates them. On the story branch the DMS-1694
-                // §7.3 rule decides whether the window counts; its verdict is written beside them.
-                (JsonArray prepared, IReadOnlyList<PreparedEntry> entries, int inspectingPid) =
-                    await PreparedStatementsAsync(fresh);
-                run.WriteJson($"autoexplain/{label}.prepared.json", prepared);
-                run.WriteJson(
-                    $"autoexplain/{label}.prepared-coverage.json",
-                    PreparedStatementCoverage
-                        .Evaluate(batch.Text, batch.Parameters, entries, inspectingPid)
-                        .ToJson()
-                );
-            }
-        );
+            // The fresh pool served one sequential client, so this is the replay's physical
+            // connection and its session-local prepared statements. Recorded, not required: on
+            // main the recreated temp table invalidates them. On the story branch the DMS-1694
+            // §7.3 rule decides whether the window counts; its verdict is written beside them.
+            (JsonArray prepared, IReadOnlyList<PreparedEntry> entries, int inspectingPid) =
+                await PreparedStatementsAsync(fresh);
+            run.WriteJson($"autoexplain/{label}.prepared.json", prepared);
+            run.WriteJson(
+                $"autoexplain/{label}.prepared-coverage.json",
+                PreparedStatementCoverage
+                    .Evaluate(batch.Text, batch.Parameters, entries, inspectingPid)
+                    .ToJson()
+            );
+        });
     }
 
     /// <summary>

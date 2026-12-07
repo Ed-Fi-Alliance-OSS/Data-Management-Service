@@ -3017,9 +3017,8 @@ public class Given_NormalizedPlanContractCodec : WritePlanCompilerTestBase
         DbTableKind tableKind
     )
     {
-        var tableIndex = Array.FindIndex(
-            model.TablesInDependencyOrder.ToArray(),
-            table => string.Equals(table.Table.Name, tableName, StringComparison.Ordinal)
+        var tableIndex = Array.FindIndex(model.TablesInDependencyOrder.ToArray(), table =>
+            string.Equals(table.Table.Name, tableName, StringComparison.Ordinal)
         );
 
         tableIndex.Should().BeGreaterOrEqualTo(0);

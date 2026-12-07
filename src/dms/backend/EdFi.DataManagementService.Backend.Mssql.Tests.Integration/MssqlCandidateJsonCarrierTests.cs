@@ -111,8 +111,7 @@ public class Given_A_Mssql_Candidate_Metadata_Batch_On_A_Json_Carrier
     {
         var rows = string.Join(
             "\n",
-            _documents.Select(document =>
-                $"""
+            _documents.Select(document => $"""
                 INSERT INTO dms.Document (DocumentId, DocumentUuid, ContentVersion)
                 VALUES ({document.DocumentId}, '{document.DocumentUuid}', {document.ContentVersion});
                 INSERT INTO candjson.School (DocumentId, ContentVersion, ContentLastModifiedAt, SchoolId)
@@ -159,18 +158,15 @@ public class Given_A_Mssql_Candidate_Metadata_Batch_On_A_Json_Carrier
     {
         var shape = new Shape("all", Cursor: true, ordering, IncludeTotalCount: false, Size: 25L);
 
-        var result = await RunCandidateCommandAsync(
-            shape.Keyset(_plan),
-            commandText =>
-            {
-                CountOf(commandText, FillStatementEnd).Should().Be(1, "the fill is the splice point");
-                return commandText.Replace(
-                    FillStatementEnd,
-                    FillStatementEnd + DeleteEverySelectedRow,
-                    StringComparison.Ordinal
-                );
-            }
-        );
+        var result = await RunCandidateCommandAsync(shape.Keyset(_plan), commandText =>
+        {
+            CountOf(commandText, FillStatementEnd).Should().Be(1, "the fill is the splice point");
+            return commandText.Replace(
+                FillStatementEnd,
+                FillStatementEnd + DeleteEverySelectedRow,
+                StringComparison.Ordinal
+            );
+        });
 
         result.Keys.Should().BeEquivalentTo(shape.ExpectedKeys(_documents)).And.HaveCount(3);
         result.Metadata.Should().BeEmpty();

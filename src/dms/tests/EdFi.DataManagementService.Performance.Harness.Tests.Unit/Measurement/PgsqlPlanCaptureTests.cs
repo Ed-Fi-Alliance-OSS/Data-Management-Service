@@ -41,27 +41,26 @@ internal static class PgsqlCaptureSamples
         SELECT 2;
         """;
 
-    public static string ExplainJson(long buffersHit, long buffersRead, double executionMs) =>
-        $$"""
-            [
-              {
-                "Plan": {
-                  "Node Type": "Limit",
+    public static string ExplainJson(long buffersHit, long buffersRead, double executionMs) => $$"""
+        [
+          {
+            "Plan": {
+              "Node Type": "Limit",
+              "Shared Hit Blocks": {{buffersHit}},
+              "Shared Read Blocks": {{buffersRead}},
+              "Plans": [
+                {
+                  "Node Type": "Index Only Scan",
                   "Shared Hit Blocks": {{buffersHit}},
-                  "Shared Read Blocks": {{buffersRead}},
-                  "Plans": [
-                    {
-                      "Node Type": "Index Only Scan",
-                      "Shared Hit Blocks": {{buffersHit}},
-                      "Shared Read Blocks": {{buffersRead}}
-                    }
-                  ]
-                },
-                "Planning Time": 0.5,
-                "Execution Time": {{executionMs}}
-              }
-            ]
-            """;
+                  "Shared Read Blocks": {{buffersRead}}
+                }
+              ]
+            },
+            "Planning Time": 0.5,
+            "Execution Time": {{executionMs}}
+          }
+        ]
+        """;
 }
 
 [TestFixture]

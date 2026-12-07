@@ -203,15 +203,11 @@ public class Given_A_Page_With_Multiple_Documents
         rootRows.Rows.Should().HaveCount(2);
 
         // First column is DocumentId
-        ((long)rootRows.Rows[0][0]!)
-            .Should()
-            .Be(101);
+        ((long)rootRows.Rows[0][0]!).Should().Be(101);
         ((long)rootRows.Rows[1][0]!).Should().Be(102);
 
         // Second column is SchoolId
-        ((int)rootRows.Rows[0][1]!)
-            .Should()
-            .Be(255901);
+        ((int)rootRows.Rows[0][1]!).Should().Be(255901);
         ((int)rootRows.Rows[1][1]!).Should().Be(255902);
     }
 
@@ -223,23 +219,17 @@ public class Given_A_Page_With_Multiple_Documents
 
         // Child rows should be ordered by School_DocumentId, then Ordinal
         // Row 0: CollectionItemId=1001, School_DocumentId=101, Ordinal=0, City=Springfield
-        ((long)childRows.Rows[0][0]!)
-            .Should()
-            .Be(1001);
+        ((long)childRows.Rows[0][0]!).Should().Be(1001);
         ((long)childRows.Rows[0][1]!).Should().Be(101);
         ((int)childRows.Rows[0][2]!).Should().Be(0);
         ((string)childRows.Rows[0][3]!).Should().Be("Springfield");
 
         // Row 1: CollectionItemId=1002, School_DocumentId=101, Ordinal=1, City=Shelbyville
-        ((long)childRows.Rows[1][0]!)
-            .Should()
-            .Be(1002);
+        ((long)childRows.Rows[1][0]!).Should().Be(1002);
         ((int)childRows.Rows[1][2]!).Should().Be(1);
 
         // Row 2: CollectionItemId=1003, School_DocumentId=102, Ordinal=0, City=Centerville
-        ((long)childRows.Rows[2][0]!)
-            .Should()
-            .Be(1003);
+        ((long)childRows.Rows[2][0]!).Should().Be(1003);
         ((long)childRows.Rows[2][1]!).Should().Be(102);
     }
 
@@ -253,30 +243,22 @@ public class Given_A_Page_With_Multiple_Documents
         // Ordered by School_DocumentId ASC, ParentCollectionItemId ASC, Ordinal ASC
 
         // Row 0: doc 101, parent 1001, ordinal 0
-        ((long)nestedRows.Rows[0][1]!)
-            .Should()
-            .Be(101);
+        ((long)nestedRows.Rows[0][1]!).Should().Be(101);
         ((long)nestedRows.Rows[0][2]!).Should().Be(1001);
         ((int)nestedRows.Rows[0][3]!).Should().Be(0);
         ((string)nestedRows.Rows[0][4]!).Should().Be("2020-01-01");
 
         // Row 1: doc 101, parent 1001, ordinal 1
-        ((long)nestedRows.Rows[1][2]!)
-            .Should()
-            .Be(1001);
+        ((long)nestedRows.Rows[1][2]!).Should().Be(1001);
         ((int)nestedRows.Rows[1][3]!).Should().Be(1);
         ((string)nestedRows.Rows[1][4]!).Should().Be("2021-06-15");
 
         // Row 2: doc 101, parent 1002, ordinal 0
-        ((long)nestedRows.Rows[2][2]!)
-            .Should()
-            .Be(1002);
+        ((long)nestedRows.Rows[2][2]!).Should().Be(1002);
         ((string)nestedRows.Rows[2][4]!).Should().Be("2022-09-01");
 
         // Row 3: doc 102, parent 1003, ordinal 0
-        ((long)nestedRows.Rows[3][1]!)
-            .Should()
-            .Be(102);
+        ((long)nestedRows.Rows[3][1]!).Should().Be(102);
         ((long)nestedRows.Rows[3][2]!).Should().Be(1003);
         ((string)nestedRows.Rows[3][4]!).Should().Be("2023-03-01");
     }

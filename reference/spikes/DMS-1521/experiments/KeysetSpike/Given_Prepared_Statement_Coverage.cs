@@ -141,17 +141,16 @@ internal static class CoverageSamples
     /// </summary>
     private static string BuildConsistent(PageKeysetSpec keyset)
     {
-        MethodInfo method =
-            typeof(HydrationBatchBuilder).GetMethod(
-                "BuildConsistent",
-                BindingFlags.NonPublic | BindingFlags.Static,
-                [
-                    typeof(ResourceReadPlan),
-                    typeof(PageKeysetSpec),
-                    typeof(SqlDialect),
-                    typeof(HydrationExecutionOptions),
-                ]
-            ) ?? throw new InvalidOperationException("HydrationBatchBuilder.BuildConsistent was not found.");
+        MethodInfo method = typeof(HydrationBatchBuilder).GetMethod(
+            "BuildConsistent",
+            BindingFlags.NonPublic | BindingFlags.Static,
+            [
+                typeof(ResourceReadPlan),
+                typeof(PageKeysetSpec),
+                typeof(SqlDialect),
+                typeof(HydrationExecutionOptions),
+            ]
+        ) ?? throw new InvalidOperationException("HydrationBatchBuilder.BuildConsistent was not found.");
         return (string)method.Invoke(null, [_plan.Value, keyset, SqlDialect.Pgsql, _options])!;
     }
 

@@ -329,10 +329,10 @@ public static class HydrationBatchBuilder
     )
     {
         var cacheKey = SingleDocumentBatchCacheKey.From(planDialect, executionOptions, includeVersionFences);
-        var cacheForPlan = _singleDocumentBatchCache.GetValue(
-            plan,
-            static _ => new ConcurrentDictionary<SingleDocumentBatchCacheKey, Lazy<string>>()
-        );
+        var cacheForPlan = _singleDocumentBatchCache.GetValue(plan, static _ => new ConcurrentDictionary<
+            SingleDocumentBatchCacheKey,
+            Lazy<string>
+        >());
         var cachedBatch = cacheForPlan.GetOrAdd(
             cacheKey,
             static (key, state) =>
@@ -637,10 +637,9 @@ public static class HydrationBatchBuilder
 
         foreach (var source in descriptorPlan.SourcesInOrder)
         {
-            var tableModel =
-                plan.TablePlansInDependencyOrder.FirstOrDefault(tablePlan =>
-                    tablePlan.TableModel.Table == source.Table
-                )?.TableModel
+            var tableModel = plan.TablePlansInDependencyOrder.FirstOrDefault(tablePlan =>
+                tablePlan.TableModel.Table == source.Table
+            )?.TableModel
                 ?? throw new InvalidOperationException(
                     $"PostgreSQL single-document hydration could not find {planDescription} source table "
                         + $"'{source.Table}' among the hydration table plans."

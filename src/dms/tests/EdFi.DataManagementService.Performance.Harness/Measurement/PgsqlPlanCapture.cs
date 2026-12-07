@@ -570,8 +570,7 @@ public static class PgsqlPlanCapture
                 buffersHit += metrics.BuffersHit!.Value;
                 buffersRead += metrics.BuffersRead!.Value;
                 executionMs += metrics.DbExecutionMs!.Value;
-                entry["explain"] =
-                    JsonNode.Parse(explainJson)
+                entry["explain"] = JsonNode.Parse(explainJson)
                     ?? throw new PerfObservationException("EXPLAIN JSON parsed to null.");
             }
 
@@ -605,8 +604,8 @@ public static class PgsqlPlanCapture
 
     public static Results.PerfDatabaseMetrics ParseMetrics(string explainJson)
     {
-        JsonNode root =
-            JsonNode.Parse(explainJson) ?? throw new PerfObservationException("EXPLAIN JSON parsed to null.");
+        JsonNode root = JsonNode.Parse(explainJson)
+            ?? throw new PerfObservationException("EXPLAIN JSON parsed to null.");
 
         if (root is not JsonArray array || array.Count == 0)
         {
@@ -614,8 +613,8 @@ public static class PgsqlPlanCapture
         }
 
         JsonNode entry = array[0] ?? throw new PerfObservationException("EXPLAIN JSON entry is missing.");
-        JsonNode plan =
-            entry["Plan"] ?? throw new PerfObservationException("EXPLAIN JSON entry carries no Plan node.");
+        JsonNode plan = entry["Plan"]
+            ?? throw new PerfObservationException("EXPLAIN JSON entry carries no Plan node.");
 
         double executionMs = RequiredDouble(entry, "Execution Time");
         long buffersHit = RequiredLong(plan, "Shared Hit Blocks");
