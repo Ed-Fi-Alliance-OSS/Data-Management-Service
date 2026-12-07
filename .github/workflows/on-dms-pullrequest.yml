@@ -1435,7 +1435,20 @@ jobs:
             --filter "Category=ApiIntegration&Category=MssqlIntegration" `
             --logger "trx;LogFileName=EdFi.DataManagementService.Tests.Integration.Mssql.trx" `
             --logger "console" `
+            --blame-hang-timeout 10m `
+            --blame-hang-dump-type full `
             --nologo
+
+      - name: Upload DMS API MSSQL Hang Dump
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        if: failure()
+        with:
+          name: dms-api-mssql-hang-dump
+          path: |
+            src/dms/tests/EdFi.DataManagementService.Tests.Integration/TestResults/**/*.dmp
+            src/dms/tests/EdFi.DataManagementService.Tests.Integration/TestResults/**/Sequence_*.xml
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Upload DMS API MSSQL Integration Test Results
         uses: dorny/test-reporter@a43b3a5f7366b97d083190328d2c652e1a8b6aa2 # v3.0.0
