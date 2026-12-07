@@ -210,7 +210,8 @@ With Profile Support:
 
 3. **Resolve profile definition**
    - Fetch from cache or CMS
-   - Validate profile covers the requested resource
+   - Validate profile covers the requested resource, the one the endpoint's
+     project and resource name identify (4.4)
 
 4. **Validate authorization**
    - Check if client's application has the profile assigned
@@ -245,9 +246,15 @@ public record ProfileDefinition(
 
 public record ResourceProfile(
     string ResourceName,
-    string? LogicalSchema,                    // Optional schema for extension resources
+    string? LogicalSchema,                    // Project the element names, or null (4.4)
     ContentTypeDefinition? ReadContentType,
-    ContentTypeDefinition? WriteContentType
+    ContentTypeDefinition? WriteContentType,
+    ProfileResourceProject? Project = null    // Bound resource's project, set at catalog load
+);
+
+public record ProfileResourceProject(
+    string ProjectName,                       // Canonical project name, e.g. "Ed-Fi", "Homograph"
+    string ProjectEndpointName                // Endpoint path segment, e.g. "ed-fi", "homograph"
 );
 
 public record ContentTypeDefinition(
@@ -302,6 +309,39 @@ public record CollectionItemFilter(
 
 public enum FilterMode { IncludeOnly, ExcludeOnly }
 ```
+
+### 4.4 Resource Binding
+
+When DMS loads the profile catalog, it binds each `<Resource>` element to one
+resource of the API schema:
+
+- A `logicalSchema` attribute names the resource's project by its project name,
+  compared ignoring case, such as `logicalSchema="Sample"`, as in the ODS/API
+  (`ProfileResourceModel`). The element binds to the resource of that name in
+  that project. A project the API schema does not have, or a project without
+  the resource, makes the profile invalid.
+- An element without `logicalSchema` names the core resource, as the ODS/API
+  defaults an omitted `logicalSchema` to Ed-Fi.
+- When the core project has no resource of that name, DMS also binds an
+  unqualified element to the one extension project that has one. When several
+  extension projects have one, the name is ambiguous, and the profile is invalid
+  until the element gives the `logicalSchema` of the resource it names.
+
+A resource extension, such as the Sample fragment of the core School, is part
+of the resource it extends, so an element never binds to it.
+
+Every use of a loaded profile goes through that one binding. Validation checks
+an element's rules against the bound resource's schema, and the catalog
+completes them, such as adding collection item keys (6.2.4), from that
+resource's compiled mapping. The catalog then records the bound resource's
+project in `ResourceProfile.Project`, and the rules apply only on that
+resource's endpoints. Profile selection, explicit or implicit, and the list of
+available profile content types match the endpoint's project and resource name,
+so a profile can give same-named resources of different projects, such as the
+core `Contact` and a Homograph `Contact`, rules of their own. Profile OpenAPI
+matches each path's project segment to `ProjectEndpointName` in the same way.
+The profile content type names the resource only (2.1), as in the ODS/API; the
+endpoint supplies the project.
 
 ---
 
@@ -686,10 +726,16 @@ normal success response (201 Created or 200 OK).
 
 #### 6.2.3 Collection Item Filter Enforcement
 
-For collections with descriptor-based item filters (see Section 7.3), items
-that don't match the filter criteria are silently stripped during writes.
-For example, if a profile only allows Physical addresses, any submitted
-Billing or Home addresses are removed before persistence.
+For collections with descriptor-based item filters (see Section 7.3), a
+submitted item that fails the filter makes the write fail with
+`data-validation-failed` (HTTP 400), with a validation error for the item's
+request path. For example, if a profile only allows Physical addresses, a POST
+or PUT that submits a Billing or Home address is rejected, and DMS persists
+none of the request.
+
+The filter treats stored items differently. A PUT keeps the stored items the
+filter hides, such as a stored Home address, as they are, because the client
+can neither see nor change them (see Item Matching for Merge in 6.2.4).
 
 #### 6.2.4 PUT Merge Behavior for Excluded Fields
 
@@ -770,18 +816,33 @@ in the ApiSchema. For example, for addresses, the key fields are:
 
 ##### Item Matching for Merge
 
-To preserve excluded non-key fields, DMS must match incoming collection items
-with existing items. Matching is performed using the collection's key fields
-(from `ArrayUniquenessConstraint`). When an `ItemFilter` is present on the
-collection, the filter's property is used as the matching key instead.
+To preserve excluded non-key fields, DMS matches each incoming collection item
+with a stored item by the collection's compiled semantic identity: the key
+fields the compiled relational mapping binds to the collection table, from the
+collection's `arrayUniquenessConstraints` or, for an item with none, the
+identity of its one document reference (see Key Field Exclusion above).
+
+An `ItemFilter` controls which stored items are visible and which incoming
+items a writable profile accepts. A submitted item that fails the filter makes
+the write fail with `data-validation-failed`. The write matches each accepted
+item to a visible stored item by its key fields, and keeps the stored items the
+filter hides as they are. Several visible items can share the filter's value,
+such as two `Physical` addresses, and each is matched by its own key fields.
 
 **Merge Process:**
 
-1. Fetch existing document from database
-2. For each collection with excluded non-key properties:
-   a. For each incoming item, find matching existing item by key fields
-   b. Copy excluded property values from existing item to incoming item
-3. Continue with normal PUT processing
+1. Fetch the existing document from the database
+2. For each collection, separate the stored items the profile shows, through
+   its member rules and any `ItemFilter`, from those it hides
+3. For each visible incoming item, find the visible stored item with the same
+   key fields:
+   a. A matched item keeps the stored values of the members the profile hides,
+      such as excluded non-key properties
+   b. An unmatched item is a new item, which the write inserts only when the
+      profile can create it (6.2.1)
+4. Keep each hidden stored item as stored, and remove each visible stored item
+   the request does not match
+5. Continue with normal PUT processing
 
 **ODS/API Reference:** The `SynchronizeTo` method in entity mappings implements
 this behavior by conditionally skipping assignment of excluded properties,
@@ -1008,10 +1069,11 @@ public enum FilterMode { IncludeOnly, ExcludeOnly }
    - `IncludeOnly`: Exclude the item (doesn't match any allowed value)
    - `ExcludeOnly`: Include the item (doesn't match any excluded value)
 
-5. **Write operations**: For POST/PUT, collection items that don't match the
-   filter criteria are silently stripped. For example, if a profile only allows
-   Physical addresses, any submitted Billing or Home addresses are removed
-   before persistence.
+5. **Write operations**: For POST/PUT, a submitted collection item that fails
+   the filter makes the write fail with `data-validation-failed` (HTTP 400). For
+   example, if a profile only allows Physical addresses, a request that submits
+   a Billing or Home address is rejected. A PUT keeps the stored items the
+   filter hides as they are (6.2.3).
 
 ### 7.4 Nested Object Filtering
 

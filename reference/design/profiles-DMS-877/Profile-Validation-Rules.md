@@ -209,6 +209,17 @@ For example, `<Collection name="_ext" memberSelection="IncludeAll"/>` and
 - **Severity**: Varies by individual resource validation results
 - **Example**: A profile with 3 resources validates each resource separately
 
+### Resource Binding
+
+- **Rule**: Each `Resource` element is validated against the one resource it binds to: the resource
+  of its `logicalSchema` project, the core resource when it has none, or else the one extension
+  resource of its name (see DMS-Profiles-Design.md, 4.4). A `logicalSchema` that names no project
+  of the API schema, a project without the resource, or an unqualified name that several extension
+  projects define is an error.
+- **Severity**: Error
+- **Example**: `<Resource name="Contact" logicalSchema="Homograph">` is validated against the
+  Homograph `Contact`, so it may name members only that resource has
+
 ### Content Types
 
 - **Rule**: Both ReadContentType and WriteContentType are validated if present

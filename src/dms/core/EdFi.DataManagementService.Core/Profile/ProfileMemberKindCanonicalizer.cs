@@ -94,9 +94,13 @@ internal static class ProfileMemberKindCanonicalizer
                 ?.ResourceSchemaNode;
             JsonObject? rootProperties =
                 (resourceNode?["jsonSchemaForInsert"] as JsonObject)?["properties"] as JsonObject;
-            IReadOnlySet<string> referenceObjectPaths = resourceNode is null
-                ? new HashSet<string>()
-                : ProfileStructuralMembers.ReferenceObjectPaths(resourceNode);
+            // Only the runtime pass converts Property rules that name structural members, the one
+            // use of the reference object paths, so the validation pass skips reading them.
+            // ProfileDataValidator reads its own.
+            IReadOnlySet<string> referenceObjectPaths =
+                keepDisplacedRules || resourceNode is null
+                    ? new HashSet<string>()
+                    : ProfileStructuralMembers.ReferenceObjectPaths(resourceNode);
             ContentTypeDefinition? read = CanonicalizeContentType(
                 resourceProfile.ReadContentType,
                 rootProperties,

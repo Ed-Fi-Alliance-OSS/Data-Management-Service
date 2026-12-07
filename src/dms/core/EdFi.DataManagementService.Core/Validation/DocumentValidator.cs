@@ -56,7 +56,9 @@ internal class DocumentValidator(ICompiledSchemaCache schemaCache) : IDocumentVa
                 ? requestInfo.ProfileContext.ResourceProfile.WriteContentType
                 : null;
 
-        if (writeContentType is null)
+        // An IncludeAll rule with no Object, Collection or Extension rule below it hides no member,
+        // so there is nothing to find.
+        if (writeContentType is null || IsUnrestricted(writeContentType))
         {
             return [];
         }
@@ -82,6 +84,16 @@ internal class DocumentValidator(ICompiledSchemaCache schemaCache) : IDocumentVa
                 .Select(static element => element.ReferenceJsonPath.Value)
         );
     }
+
+    /// <summary>
+    /// Whether a writable content type shows every member: IncludeAll, with no Object, Collection
+    /// or Extension rule below it that could hide one. Property rules hide nothing under IncludeAll.
+    /// </summary>
+    private static bool IsUnrestricted(ContentTypeDefinition writeContentType) =>
+        writeContentType.MemberSelection == MemberSelection.IncludeAll
+        && writeContentType.Objects.Count == 0
+        && writeContentType.Collections.Count == 0
+        && writeContentType.Extensions.Count == 0;
 
     /// <summary>
     /// Returns the compiled request schema. Under a writable profile, the required collections

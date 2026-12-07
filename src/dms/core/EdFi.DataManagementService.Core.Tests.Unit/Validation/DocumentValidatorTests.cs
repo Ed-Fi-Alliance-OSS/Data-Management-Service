@@ -978,6 +978,68 @@ public class DocumentValidatorTests
         }
     }
 
+    /// <summary>
+    /// IncludeAll write rules over a request whose contentStandard omits its required title. An
+    /// IncludeAll rule with no rule below it hides nothing, while an Object rule below one can.
+    /// </summary>
+    [TestFixture]
+    public class Given_IncludeAll_Write_Rules
+    {
+        private const string Body = """
+            {
+                "schoolId": 1,
+                "nameOfInstitution": "School",
+                "gradeLevels": [{ "gradeLevelDescriptor": "First grade" }],
+                "contentStandard": {},
+                "localEducationAgencyReference": { "localEducationAgencyId": 2 }
+            }
+            """;
+
+        private static Dictionary<string, string[]> Validate(ContentTypeDefinition writeContentType) =>
+            new DocumentValidator(new CompiledSchemaCache())
+                .Validate(CreateProfiledRequestInfo(Body, writeContentType))
+                .Item2;
+
+        [Test]
+        public void It_validates_as_without_the_profile_when_no_rule_is_below_the_root()
+        {
+            ContentTypeDefinition unrestricted = new(
+                MemberSelection: MemberSelection.IncludeAll,
+                Properties: [new PropertyRule("nameOfInstitution")],
+                Objects: [],
+                Collections: [],
+                Extensions: []
+            );
+
+            Validate(unrestricted).Keys.Should().Equal("$.contentStandard.title");
+        }
+
+        [Test]
+        public void It_does_not_require_a_scalar_that_an_object_rule_below_the_root_hides()
+        {
+            ContentTypeDefinition hidingTheTitle = new(
+                MemberSelection: MemberSelection.IncludeAll,
+                Properties: [],
+                Objects:
+                [
+                    new ObjectRule(
+                        Name: "contentStandard",
+                        MemberSelection: MemberSelection.ExcludeOnly,
+                        LogicalSchema: null,
+                        Properties: [new PropertyRule("title")],
+                        NestedObjects: null,
+                        Collections: null,
+                        Extensions: null
+                    ),
+                ],
+                Collections: [],
+                Extensions: []
+            );
+
+            Validate(hidingTheTitle).Should().BeEmpty();
+        }
+    }
+
     [TestFixture]
     public class Given_IncludeOnly_Rules_That_Leave_Out_Objects_With_Required_Scalars
     {
