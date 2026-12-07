@@ -1,9 +1,11 @@
 # Data strictness
 
-The Ed-Fi API applies a set of strictness and laxity rules when it validates
-`POST` and `PUT` request bodies. These rules follow the Ed-Fi
-[Data Strictness](https://docs.ed-fi.org/reference/data-exchange/api-guidelines/design-and-implementation-guidelines/api-design-guidelines/rest-api-conventions/data-strictness/)
-API guideline.
+Ed-Fi recommends treating property names as case-sensitive in `POST` and `PUT`
+request bodies and requires schema spelling in `GET` responses. DMS makes an
+exception to the write recommendation by accepting mixed-case property names
+on resource and descriptor `POST` and `PUT` requests. Clients targeting multiple
+Ed-Fi API implementations should send property names exactly as spelled in the
+published schema. [Ed-Fi Data Strictness guideline](https://docs.ed-fi.org/reference/data-exchange/api-guidelines/design-and-implementation-guidelines/api-design-guidelines/rest-api-conventions/data-strictness/#case-sensitivity)
 
 ## Property names on resource and descriptor writes
 
