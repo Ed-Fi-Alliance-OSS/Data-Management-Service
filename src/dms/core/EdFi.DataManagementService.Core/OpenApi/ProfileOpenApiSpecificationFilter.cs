@@ -84,8 +84,15 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
         // Update info.title with profile name
         UpdateInfoTitle(specification, profileDefinition.ProfileName);
 
+        // The profile's rules by resource name. A profile can hold rules for same-named resources of
+        // different projects, so a name can have several.
+        ILookup<string, ResourceProfile> resourceProfilesByName = profileDefinition.Resources.ToLookup(
+            resourceProfile => resourceProfile.ResourceName,
+            StringComparer.OrdinalIgnoreCase
+        );
+
         // Step 1: Filter paths to only include resources covered by the profile and remove disallowed operations
-        FilterPaths(specification, profileDefinition);
+        FilterPaths(specification, resourceProfilesByName);
 
         HashSet<string> retainedChangeQueryPathKeys = GetRetainedChangeQueryPathKeys(specification, logger);
 
@@ -96,7 +103,12 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
         RemoveUnusedSchemas(specification);
 
         // Step 4: Create _readable/_writable schemas and rewrite operations (avoids double suffixes)
-        CreateProfileSchemasAndRewriteOperations(specification, profileDefinition, resourceIdentityMembers);
+        CreateProfileSchemasAndRewriteOperations(
+            specification,
+            profileDefinition.ProfileName,
+            resourceProfilesByName,
+            resourceIdentityMembers
+        );
 
         // Step 5: Remove base schemas that now have suffixed versions, unless Change Query
         // responses still reference the unprofiled schema graph, or a retained component response
@@ -141,7 +153,8 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
     /// </summary>
     private void CreateProfileSchemasAndRewriteOperations(
         JsonNode specification,
-        ProfileDefinition profileDefinition,
+        string profileName,
+        ILookup<string, ResourceProfile> resourceProfilesByName,
         IReadOnlyDictionary<string, IReadOnlySet<string>>? resourceIdentityMembers
     )
     {
@@ -161,11 +174,6 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
         // Track which suffixed schemas have been created to avoid duplicates
         var createdSuffixedSchemas = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        // Build resource profile lookup
-        var resourceProfilesByName = profileDefinition.Resources.ToDictionary(
-            r => r.ResourceName.ToLowerInvariant(),
-            r => r
-        );
         Dictionary<string, string> resourceNamesByBasePath = BuildResourceNamesByBasePath(paths, logger);
 
         // Process each path and its operations
@@ -193,10 +201,8 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
             }
 
             if (
-                !resourceProfilesByName.TryGetValue(
-                    resourceName.ToLowerInvariant(),
-                    out ResourceProfile? resourceProfile
-                )
+                FindResourceProfile(resourceProfilesByName, pathKey, resourceName)
+                is not ResourceProfile resourceProfile
             )
             {
                 continue;
@@ -225,7 +231,7 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
                 );
                 UpdateOperationContentType(
                     getOperation,
-                    profileDefinition.ProfileName,
+                    profileName,
                     resourceName,
                     "readable",
                     isRequest: false
@@ -249,7 +255,7 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
                 );
                 UpdateOperationContentType(
                     postOperation,
-                    profileDefinition.ProfileName,
+                    profileName,
                     resourceName,
                     "writable",
                     isRequest: true
@@ -270,7 +276,7 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
                 );
                 UpdateOperationContentType(
                     putOperation,
-                    profileDefinition.ProfileName,
+                    profileName,
                     resourceName,
                     "writable",
                     isRequest: true
@@ -622,18 +628,12 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
     /// Filters paths to only include resources covered by the profile.
     /// Updates Accept/Content-Type headers for profile-specific content types.
     /// </summary>
-    private void FilterPaths(JsonNode specification, ProfileDefinition profileDefinition)
+    private void FilterPaths(JsonNode specification, ILookup<string, ResourceProfile> resourceProfilesByName)
     {
         if (specification["paths"] is not JsonObject paths)
         {
             return;
         }
-
-        // Build a lookup of resource profiles by lowercase resource name
-        var resourceProfilesByName = profileDefinition.Resources.ToDictionary(
-            r => r.ResourceName.ToLowerInvariant(),
-            r => r
-        );
 
         Dictionary<string, string> resourceNamesByBasePath = BuildResourceNamesByBasePath(paths, logger);
         var pathsToRemove = new List<string>();
@@ -655,10 +655,8 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
             {
                 if (
                     !resourceNamesByBasePath.TryGetValue(basePath, out string? derivedResourceName)
-                    || !resourceProfilesByName.TryGetValue(
-                        derivedResourceName.ToLowerInvariant(),
-                        out ResourceProfile? derivedResourceProfile
-                    )
+                    || FindResourceProfile(resourceProfilesByName, basePath, derivedResourceName)
+                        is not ResourceProfile derivedResourceProfile
                     || derivedResourceProfile.ReadContentType is null
                 )
                 {
@@ -677,10 +675,8 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
 
             // Check if this resource is covered by the profile
             if (
-                !resourceProfilesByName.TryGetValue(
-                    resourceName.ToLowerInvariant(),
-                    out ResourceProfile? resourceProfile
-                )
+                FindResourceProfile(resourceProfilesByName, pathKey, resourceName)
+                is not ResourceProfile resourceProfile
             )
             {
                 pathsToRemove.Add(pathKey);
@@ -704,6 +700,30 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
                 pathToRemove
             );
         }
+    }
+
+    /// <summary>
+    /// Returns the profile's rules for the resource of a path, such as <c>/homograph/contacts</c>:
+    /// among the rules for resources of that name, those whose project's endpoint segment starts the
+    /// path. A profile can hold rules for same-named resources of different projects, each with its
+    /// own paths. Rules the profile catalog did not load record no project and apply to the resource
+    /// of their name in every project.
+    /// </summary>
+    private static ResourceProfile? FindResourceProfile(
+        ILookup<string, ResourceProfile> resourceProfilesByName,
+        string pathKey,
+        string resourceName
+    )
+    {
+        string projectEndpointName = pathKey.TrimStart('/').Split('/')[0];
+        return resourceProfilesByName[resourceName]
+            .FirstOrDefault(resourceProfile =>
+                resourceProfile.Project is null
+                || resourceProfile.Project.ProjectEndpointName.Equals(
+                    projectEndpointName,
+                    StringComparison.OrdinalIgnoreCase
+                )
+            );
     }
 
     private static Dictionary<string, string> BuildResourceNamesByBasePath(JsonObject paths, ILogger logger)

@@ -214,6 +214,7 @@ public class CachedProfileServiceTests
             var result = await service.ResolveProfileAsync(
                 parsedHeader: null,
                 method: RequestMethod.GET,
+                projectName: "Ed-Fi",
                 resourceName: "Student",
                 applicationId: 1,
                 tenantId: null
@@ -252,6 +253,7 @@ public class CachedProfileServiceTests
             var result = await service.ResolveProfileAsync(
                 parsedHeader: parsedHeader,
                 method: RequestMethod.GET,
+                projectName: "Ed-Fi",
                 resourceName: "Student",
                 applicationId: 1,
                 tenantId: null
@@ -293,6 +295,7 @@ public class CachedProfileServiceTests
             var result = await service.ResolveProfileAsync(
                 parsedHeader: parsedHeader,
                 method: RequestMethod.POST,
+                projectName: "Ed-Fi",
                 resourceName: "Student",
                 applicationId: 1,
                 tenantId: null
@@ -334,6 +337,7 @@ public class CachedProfileServiceTests
             var result = await service.ResolveProfileAsync(
                 parsedHeader: parsedHeader,
                 method: RequestMethod.PUT,
+                projectName: "Ed-Fi",
                 resourceName: "Student",
                 applicationId: 1,
                 tenantId: null
@@ -379,6 +383,7 @@ public class CachedProfileServiceTests
             var result = await service.ResolveProfileAsync(
                 parsedHeader: parsedHeader,
                 method: RequestMethod.GET,
+                projectName: "Ed-Fi",
                 resourceName: "Student",
                 applicationId: 1,
                 tenantId: null
@@ -420,6 +425,7 @@ public class CachedProfileServiceTests
             var result = await service.ResolveProfileAsync(
                 parsedHeader: parsedHeader,
                 method: RequestMethod.POST,
+                projectName: "Ed-Fi",
                 resourceName: "Student",
                 applicationId: 1,
                 tenantId: null
@@ -454,6 +460,7 @@ public class CachedProfileServiceTests
             var result = await service.ResolveProfileAsync(
                 parsedHeader: parsedHeader,
                 method: RequestMethod.GET,
+                projectName: "Ed-Fi",
                 resourceName: "Student",
                 applicationId: 1,
                 tenantId: null
@@ -493,6 +500,7 @@ public class CachedProfileServiceTests
             var result = await service.ResolveProfileAsync(
                 parsedHeader: parsedHeader,
                 method: RequestMethod.POST,
+                projectName: "Ed-Fi",
                 resourceName: "Student",
                 applicationId: 1,
                 tenantId: null
@@ -532,6 +540,7 @@ public class CachedProfileServiceTests
             var result = await service.ResolveProfileAsync(
                 parsedHeader: parsedHeader,
                 method: RequestMethod.GET,
+                projectName: "Ed-Fi",
                 resourceName: "Student",
                 applicationId: 1,
                 tenantId: null
@@ -571,6 +580,7 @@ public class CachedProfileServiceTests
             var result = await service.ResolveProfileAsync(
                 parsedHeader: parsedHeader,
                 method: RequestMethod.GET,
+                projectName: "Ed-Fi",
                 resourceName: "Student",
                 applicationId: 1,
                 tenantId: null
@@ -609,6 +619,7 @@ public class CachedProfileServiceTests
             var result = await service.ResolveProfileAsync(
                 parsedHeader: parsedHeader,
                 method: RequestMethod.POST,
+                projectName: "Ed-Fi",
                 resourceName: "Student",
                 applicationId: 1,
                 tenantId: null
@@ -646,6 +657,7 @@ public class CachedProfileServiceTests
             var result = await service.ResolveProfileAsync(
                 parsedHeader: null,
                 method: RequestMethod.GET,
+                projectName: "Ed-Fi",
                 resourceName: "Student",
                 applicationId: 1,
                 tenantId: null
@@ -682,6 +694,7 @@ public class CachedProfileServiceTests
             var result = await service.ResolveProfileAsync(
                 parsedHeader: null,
                 method: RequestMethod.GET,
+                projectName: "Ed-Fi",
                 resourceName: "School",
                 applicationId: 1,
                 tenantId: null
@@ -722,6 +735,7 @@ public class CachedProfileServiceTests
             var result = await service.ResolveProfileAsync(
                 parsedHeader: null,
                 method: RequestMethod.GET,
+                projectName: "Ed-Fi",
                 resourceName: "Student",
                 applicationId: 1,
                 tenantId: null
@@ -765,6 +779,7 @@ public class CachedProfileServiceTests
             var result = await service.ResolveProfileAsync(
                 parsedHeader: null,
                 method: RequestMethod.GET,
+                projectName: "Ed-Fi",
                 resourceName: "School",
                 applicationId: 1,
                 tenantId: null
@@ -801,6 +816,7 @@ public class CachedProfileServiceTests
             var result = await service.ResolveProfileAsync(
                 parsedHeader: null,
                 method: RequestMethod.GET,
+                projectName: "Ed-Fi",
                 resourceName: "Student",
                 applicationId: 1,
                 tenantId: null
@@ -850,6 +866,7 @@ public class CachedProfileServiceTests
             var result = await service.ResolveProfileAsync(
                 parsedHeader: parsedHeader,
                 method: RequestMethod.GET,
+                projectName: "Ed-Fi",
                 resourceName: "Student",
                 applicationId: 1,
                 tenantId: null
@@ -887,6 +904,7 @@ public class CachedProfileServiceTests
             var result = await service.ResolveProfileAsync(
                 parsedHeader: parsedHeader,
                 method: RequestMethod.GET,
+                projectName: "Ed-Fi",
                 resourceName: "School",
                 applicationId: 1,
                 tenantId: null
@@ -929,6 +947,7 @@ public class CachedProfileServiceTests
             var result = await service.ResolveProfileAsync(
                 parsedHeader: parsedHeader,
                 method: RequestMethod.GET,
+                projectName: "Ed-Fi",
                 resourceName: "School",
                 applicationId: 1,
                 tenantId: null
@@ -978,6 +997,7 @@ public class CachedProfileServiceTests
             var result = await service.ResolveProfileAsync(
                 parsedHeader: parsedHeader,
                 method: RequestMethod.GET,
+                projectName: "Ed-Fi",
                 resourceName: "School",
                 applicationId: 1,
                 tenantId: null
@@ -1023,6 +1043,7 @@ public class CachedProfileServiceTests
             var result = await service.ResolveProfileAsync(
                 parsedHeader: parsedHeader,
                 method: RequestMethod.GET,
+                projectName: "Ed-Fi",
                 resourceName: "Student",
                 applicationId: 1,
                 tenantId: null
@@ -1562,12 +1583,13 @@ public class CachedProfileServiceTests
         protected abstract Task Act();
 
         protected Task<ProfileResolutionResult> ImplicitGet(string? tenantId = null) =>
-            Service.ResolveProfileAsync(null, RequestMethod.GET, "Student", ApplicationId, tenantId);
+            Service.ResolveProfileAsync(null, RequestMethod.GET, "Ed-Fi", "Student", ApplicationId, tenantId);
 
         protected Task<ProfileResolutionResult> ExplicitGet(string? tenantId = null) =>
             Service.ResolveProfileAsync(
                 new ParsedProfileHeader("Student", "StudentProfile", ProfileUsageType.Readable),
                 RequestMethod.GET,
+                "Ed-Fi",
                 "Student",
                 ApplicationId,
                 tenantId
@@ -1577,6 +1599,7 @@ public class CachedProfileServiceTests
             Service.ResolveProfileAsync(
                 new ParsedProfileHeader("Student", "StudentProfile", ProfileUsageType.Writable),
                 RequestMethod.POST,
+                "Ed-Fi",
                 "Student",
                 ApplicationId,
                 tenantId
@@ -2066,6 +2089,7 @@ public class CachedProfileServiceTests
             Service.ResolveProfileAsync(
                 new ParsedProfileHeader("School", "SchoolProfile", usageType),
                 method,
+                "Ed-Fi",
                 "School",
                 ApplicationId,
                 null
@@ -2196,6 +2220,7 @@ public class CachedProfileServiceTests
             return service.ResolveProfileAsync(
                 header,
                 method,
+                "Ed-Fi",
                 resourceName,
                 applicationId: 1,
                 tenantId: null
@@ -2442,7 +2467,14 @@ public class CachedProfileServiceTests
                 );
 
             _result = await CreateService(_cmsProvider, new NonCachingHybridCache())
-                .ResolveProfileAsync(null, RequestMethod.GET, "Student", applicationId: 1, tenantId: null);
+                .ResolveProfileAsync(
+                    null,
+                    RequestMethod.GET,
+                    "Ed-Fi",
+                    "Student",
+                    applicationId: 1,
+                    tenantId: null
+                );
         }
 
         [Test]
@@ -2826,6 +2858,7 @@ public class CachedProfileServiceTests
                     ProfileUsageType.Readable
                 ),
                 RequestMethod.GET,
+                "Ed-Fi",
                 "AccreditationStatusDescriptor",
                 applicationId: 1,
                 tenantId: null
@@ -3040,6 +3073,7 @@ public class CachedProfileServiceTests
                 .ResolveProfileAsync(
                     new ParsedProfileHeader("Student", profileName, usageType),
                     method,
+                    "Ed-Fi",
                     "Student",
                     applicationId: 1,
                     tenantId: null
@@ -3068,7 +3102,14 @@ public class CachedProfileServiceTests
         public async Task It_still_applies_the_loaded_profile_to_a_client_it_is_assigned_to()
         {
             var result = await CreateCaseCollisionService(LoadedProfileId)
-                .ResolveProfileAsync(null, RequestMethod.GET, "Student", applicationId: 1, tenantId: null);
+                .ResolveProfileAsync(
+                    null,
+                    RequestMethod.GET,
+                    "Ed-Fi",
+                    "Student",
+                    applicationId: 1,
+                    tenantId: null
+                );
 
             result.IsSuccess.Should().BeTrue();
             result.ProfileContext!.ProfileName.Should().Be("CampusPolicy");
@@ -3210,6 +3251,7 @@ public class CachedProfileServiceTests
             _service.ResolveProfileAsync(
                 new ParsedProfileHeader("School", profileName, ProfileUsageType.Writable),
                 RequestMethod.PUT,
+                "Ed-Fi",
                 "School",
                 applicationId: 1,
                 tenantId: null
@@ -3474,6 +3516,7 @@ public class CachedProfileServiceTests
                     method == RequestMethod.GET ? ProfileUsageType.Readable : ProfileUsageType.Writable
                 ),
                 method,
+                "Ed-Fi",
                 "School",
                 applicationId: 1,
                 tenantId: null
@@ -4419,6 +4462,7 @@ public class CachedProfileServiceTests
             ProfileResolutionResult result = await service.ResolveProfileAsync(
                 new ParsedProfileHeader(resourceName, ProfileName, usageType),
                 usageType == ProfileUsageType.Readable ? RequestMethod.GET : RequestMethod.PUT,
+                "Ed-Fi",
                 resourceName,
                 applicationId: 1,
                 tenantId: null

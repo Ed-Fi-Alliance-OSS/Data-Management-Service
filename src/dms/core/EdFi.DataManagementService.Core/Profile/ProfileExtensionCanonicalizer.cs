@@ -5,7 +5,6 @@
 
 using System.Text.Json.Nodes;
 using EdFi.DataManagementService.Core.ApiSchema;
-using EdFi.DataManagementService.Core.External.Model;
 using static EdFi.DataManagementService.Core.Profile.ProfileExtensionSchemaResolver;
 
 namespace EdFi.DataManagementService.Core.Profile;
@@ -60,21 +59,18 @@ internal static class ProfileExtensionCanonicalizer
     )
     {
         ApiSchemaDocuments apiSchemaDocuments = effectiveApiSchemaProvider.Documents;
-        ProjectSchema[] projectSchemas =
-        [
-            apiSchemaDocuments.GetCoreProjectSchema(),
-            .. apiSchemaDocuments.GetExtensionProjectSchemas(),
-        ];
 
         List<ResourceProfile>? rewrittenResources = null;
 
         for (int i = 0; i < definition.Resources.Count; i++)
         {
             ResourceProfile resourceProfile = definition.Resources[i];
-            JsonObject? rootProperties = FindResourceInsertProperties(
-                resourceProfile.ResourceName,
-                projectSchemas
-            );
+            JsonObject? rootProperties =
+                (
+                    ProfileResourceBinder
+                        .Bind(resourceProfile, apiSchemaDocuments)
+                        ?.ResourceSchemaNode["jsonSchemaForInsert"] as JsonObject
+                )?["properties"] as JsonObject;
 
             ContentTypeDefinition? canonicalRead = CanonicalizeContentType(
                 resourceProfile.ReadContentType,
@@ -105,29 +101,6 @@ internal static class ProfileExtensionCanonicalizer
         }
 
         return rewrittenResources is null ? definition : definition with { Resources = rewrittenResources };
-    }
-
-    /// <summary>
-    /// Resolves the <c>properties</c> object of the named resource's <c>jsonSchemaForInsert</c>,
-    /// which is the schema node the root content type members navigate against.
-    /// </summary>
-    private static JsonObject? FindResourceInsertProperties(
-        string resourceName,
-        ProjectSchema[] projectSchemas
-    )
-    {
-        foreach (ProjectSchema projectSchema in projectSchemas)
-        {
-            JsonNode? resourceNode = projectSchema.FindResourceSchemaNodeByResourceName(
-                new ResourceName(resourceName)
-            );
-            if (resourceNode?["jsonSchemaForInsert"] is JsonObject jsonSchemaForInsert)
-            {
-                return jsonSchemaForInsert["properties"] as JsonObject;
-            }
-        }
-
-        return null;
     }
 
     // ───────────────────────────────────────────────────────────────────────

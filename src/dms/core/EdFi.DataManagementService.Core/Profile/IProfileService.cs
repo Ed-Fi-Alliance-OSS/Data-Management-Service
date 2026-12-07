@@ -64,6 +64,9 @@ internal interface IProfileService
     /// </summary>
     /// <param name="parsedHeader">The parsed profile header, or null if no profile header was provided</param>
     /// <param name="method">The HTTP request method</param>
+    /// <param name="projectName">The name of the project of the resource being requested, such as
+    /// "Ed-Fi", from the endpoint. A profile's rules for a resource of the same name in another
+    /// project do not apply.</param>
     /// <param name="resourceName">The resource name being requested (singular form from path)</param>
     /// <param name="applicationId">The application ID from client authorization</param>
     /// <param name="tenantId">Optional tenant ID for multi-tenant deployments</param>
@@ -71,6 +74,7 @@ internal interface IProfileService
     Task<ProfileResolutionResult> ResolveProfileAsync(
         ParsedProfileHeader? parsedHeader,
         RequestMethod method,
+        string projectName,
         string resourceName,
         long applicationId,
         string? tenantId

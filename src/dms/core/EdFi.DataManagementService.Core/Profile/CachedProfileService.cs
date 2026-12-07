@@ -174,6 +174,7 @@ internal class CachedProfileService(
     public async Task<ProfileResolutionResult> ResolveProfileAsync(
         ParsedProfileHeader? parsedHeader,
         RequestMethod method,
+        string projectName,
         string resourceName,
         long applicationId,
         string? tenantId
@@ -219,6 +220,7 @@ internal class CachedProfileService(
                 return ValidateExplicitProfile(
                     parsedHeader,
                     method,
+                    projectName,
                     resourceName,
                     cachedProfiles: null,
                     profileStore
@@ -233,11 +235,24 @@ internal class CachedProfileService(
         if (parsedHeader is not null)
         {
             // Explicit profile header provided - validate and resolve
-            return ValidateExplicitProfile(parsedHeader, method, resourceName, cachedProfiles, profileStore);
+            return ValidateExplicitProfile(
+                parsedHeader,
+                method,
+                projectName,
+                resourceName,
+                cachedProfiles,
+                profileStore
+            );
         }
 
         // No header provided - check for implicit profile selection
-        return HandleImplicitProfileSelection(method, resourceName, cachedProfiles, profileStore);
+        return HandleImplicitProfileSelection(
+            method,
+            projectName,
+            resourceName,
+            cachedProfiles,
+            profileStore
+        );
     }
 
     /// <inheritdoc />
@@ -402,13 +417,14 @@ internal class CachedProfileService(
     private static ProfileResolutionResult ValidateExplicitProfile(
         ParsedProfileHeader parsedHeader,
         RequestMethod method,
+        string projectName,
         string resourceName,
         CachedApplicationProfiles? cachedProfiles,
         CachedProfileStore profileStore
     )
     {
         IReadOnlyList<string> availableProfiles = cachedProfiles is not null
-            ? GetAvailableProfileContentTypes(cachedProfiles, profileStore, resourceName, method)
+            ? GetAvailableProfileContentTypes(cachedProfiles, profileStore, projectName, resourceName, method)
             : [];
         // Assignment enforcement applies only when at least one assigned profile covers the
         // requested resource and verb. If none apply, the profiles design treats the request
@@ -465,7 +481,7 @@ internal class CachedProfileService(
 
         // Find the resource profile for the requested resource
         ResourceProfile? resourceProfile = profileDefinition.Resources.FirstOrDefault(r =>
-            r.ResourceName.Equals(resourceName, StringComparison.OrdinalIgnoreCase)
+            r.AppliesTo(projectName, resourceName)
         );
 
         if (resourceProfile is null)
@@ -515,6 +531,7 @@ internal class CachedProfileService(
 
     private static ProfileResolutionResult HandleImplicitProfileSelection(
         RequestMethod method,
+        string projectName,
         string resourceName,
         CachedApplicationProfiles cachedProfiles,
         CachedProfileStore profileStore
@@ -523,6 +540,7 @@ internal class CachedProfileService(
         IReadOnlyList<string> availableProfiles = GetAvailableProfileContentTypes(
             cachedProfiles,
             profileStore,
+            projectName,
             resourceName,
             method
         );
@@ -539,7 +557,7 @@ internal class CachedProfileService(
                 {
                     Definition = definition!,
                     ResourceProfile = definition!.Resources.FirstOrDefault(r =>
-                        r.ResourceName.Equals(resourceName, StringComparison.OrdinalIgnoreCase)
+                        r.AppliesTo(projectName, resourceName)
                     ),
                 })
                 .Where(x => x.ResourceProfile is not null)
@@ -602,6 +620,7 @@ internal class CachedProfileService(
     private static IReadOnlyList<string> GetAvailableProfileContentTypes(
         CachedApplicationProfiles cachedProfiles,
         CachedProfileStore profileStore,
+        string projectName,
         string resourceName,
         RequestMethod method
     )
@@ -618,7 +637,7 @@ internal class CachedProfileService(
             {
                 definition!.ProfileName,
                 ResourceProfile = definition.Resources.FirstOrDefault(r =>
-                    r.ResourceName.Equals(resourceName, StringComparison.OrdinalIgnoreCase)
+                    r.AppliesTo(projectName, resourceName)
                 ),
             })
             .Where(x => x.ResourceProfile is not null)
@@ -1035,16 +1054,23 @@ internal class CachedProfileService(
                     //
                     // Then, as in the ODS/API, give each IncludeOnly collection rule the key members
                     // of its items that it leaves out, so reads and writes keep each item's key.
-                    ProfileDefinition canonicalDefinition = ProfileCollectionItemKeyIncluder.Include(
-                        ProfileExtensionCanonicalizer.Canonicalize(
-                            ProfileMemberKindCanonicalizer.Canonicalize(
-                                parseResult.Definition,
+                    //
+                    // Last, record the project of the resource each Resource element names, so a
+                    // request applies the rules only on that resource's endpoints, as validation and
+                    // key inclusion bound them (ProfileResourceBinder).
+                    ProfileDefinition canonicalDefinition = ProfileResourceBinder.RecordProjects(
+                        ProfileCollectionItemKeyIncluder.Include(
+                            ProfileExtensionCanonicalizer.Canonicalize(
+                                ProfileMemberKindCanonicalizer.Canonicalize(
+                                    parseResult.Definition,
+                                    effectiveApiSchemaProvider
+                                ),
                                 effectiveApiSchemaProvider
                             ),
-                            effectiveApiSchemaProvider
+                            effectiveApiSchemaProvider,
+                            collectionItemKeys
                         ),
-                        effectiveApiSchemaProvider,
-                        collectionItemKeys
+                        effectiveApiSchemaProvider.Documents
                     );
 
                     profilesByName[canonicalDefinition.ProfileName] = canonicalDefinition;

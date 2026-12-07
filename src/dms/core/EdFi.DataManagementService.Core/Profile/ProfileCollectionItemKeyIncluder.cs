@@ -3,7 +3,6 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
-using System.Text.Json.Nodes;
 using EdFi.DataManagementService.Backend.External;
 using EdFi.DataManagementService.Core.ApiSchema;
 using EdFi.DataManagementService.Core.External.Model;
@@ -74,11 +73,6 @@ internal static class ProfileCollectionItemKeyIncluder
     )
     {
         ApiSchemaDocuments apiSchemaDocuments = effectiveApiSchemaProvider.Documents;
-        ProjectSchema[] projectSchemas =
-        [
-            apiSchemaDocuments.GetCoreProjectSchema(),
-            .. apiSchemaDocuments.GetExtensionProjectSchemas(),
-        ];
 
         bool changed = false;
         List<ResourceProfile> resources = new(definition.Resources.Count);
@@ -86,8 +80,7 @@ internal static class ProfileCollectionItemKeyIncluder
         foreach (ResourceProfile resourceProfile in definition.Resources)
         {
             ResourceKeys resourceKeys = KeysOf(
-                resourceProfile.ResourceName,
-                projectSchemas,
+                ProfileResourceBinder.Bind(resourceProfile, apiSchemaDocuments),
                 collectionItemKeys
             );
             ContentTypeDefinition? read = IncludeInContentType(resourceProfile.ReadContentType, resourceKeys);
@@ -124,63 +117,52 @@ internal static class ProfileCollectionItemKeyIncluder
     );
 
     /// <summary>
-    /// Returns the <see cref="ResourceKeys"/> of the resource. A resource that the schema or the
-    /// compiled model does not know has no keys.
+    /// Returns the <see cref="ResourceKeys"/> of the resource a profile's rules are bound to. A
+    /// resource that the schema or the compiled model does not know has no keys.
     /// </summary>
     private static ResourceKeys KeysOf(
-        string resourceName,
-        ProjectSchema[] projectSchemas,
+        ProfileResourceBinding? binding,
         ProfileCollectionItemKeys collectionItemKeys
     )
     {
         Dictionary<string, List<string[]>> keysByItemPath = new(StringComparer.Ordinal);
-        IReadOnlySet<string> referenceObjectPaths = new HashSet<string>();
-
-        foreach (ProjectSchema projectSchema in projectSchemas)
+        if (binding is null)
         {
-            JsonNode? resourceNode = projectSchema.FindResourceSchemaNodeByResourceName(
-                new ResourceName(resourceName)
-            );
-            if (resourceNode is null)
-            {
-                continue;
-            }
+            return new ResourceKeys(keysByItemPath, new HashSet<string>());
+        }
 
-            referenceObjectPaths = ProfileStructuralMembers
-                .ReferenceObjectPaths(resourceNode)
-                .Select(path => path.Replace("[*]", "[]", StringComparison.Ordinal))
-                .ToHashSet(StringComparer.Ordinal);
+        IReadOnlySet<string> referenceObjectPaths = ProfileStructuralMembers
+            .ReferenceObjectPaths(binding.ResourceSchemaNode)
+            .Select(path => path.Replace("[*]", "[]", StringComparison.Ordinal))
+            .ToHashSet(StringComparer.Ordinal);
 
-            if (
-                collectionItemKeys.TryGetKeyPaths(
-                    new QualifiedResourceName(
-                        projectSchema.ProjectName.Value,
-                        new ResourceSchema(resourceNode).ResourceName.Value
-                    ),
-                    out IReadOnlyList<CollectionItemKeyPath> keyPaths
-                )
+        if (
+            collectionItemKeys.TryGetKeyPaths(
+                new QualifiedResourceName(
+                    binding.ProjectSchema.ProjectName.Value,
+                    new ResourceSchema(binding.ResourceSchemaNode).ResourceName.Value
+                ),
+                out IReadOnlyList<CollectionItemKeyPath> keyPaths
             )
+        )
+        {
+            foreach (CollectionItemKeyPath keyPath in keyPaths)
             {
-                foreach (CollectionItemKeyPath keyPath in keyPaths)
+                // A scalar item is keyed by itself: its key path is the item's own path.
+                if (!keyPath.KeyPath.StartsWith(keyPath.ItemPrefix, StringComparison.Ordinal))
                 {
-                    // A scalar item is keyed by itself: its key path is the item's own path.
-                    if (!keyPath.KeyPath.StartsWith(keyPath.ItemPrefix, StringComparison.Ordinal))
-                    {
-                        continue;
-                    }
-
-                    string itemPath = keyPath.ItemPrefix[..^1];
-                    if (!keysByItemPath.TryGetValue(itemPath, out List<string[]>? keys))
-                    {
-                        keys = [];
-                        keysByItemPath[itemPath] = keys;
-                    }
-
-                    keys.Add(keyPath.KeyPath[keyPath.ItemPrefix.Length..].Split('.'));
+                    continue;
                 }
-            }
 
-            break;
+                string itemPath = keyPath.ItemPrefix[..^1];
+                if (!keysByItemPath.TryGetValue(itemPath, out List<string[]>? keys))
+                {
+                    keys = [];
+                    keysByItemPath[itemPath] = keys;
+                }
+
+                keys.Add(keyPath.KeyPath[keyPath.ItemPrefix.Length..].Split('.'));
+            }
         }
 
         return new ResourceKeys(keysByItemPath, referenceObjectPaths);

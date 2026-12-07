@@ -5,7 +5,6 @@
 
 using System.Text.Json.Nodes;
 using EdFi.DataManagementService.Core.ApiSchema;
-using EdFi.DataManagementService.Core.External.Model;
 using static EdFi.DataManagementService.Core.Profile.ProfileExtensionSchemaResolver;
 
 namespace EdFi.DataManagementService.Core.Profile;
@@ -84,18 +83,15 @@ internal static class ProfileMemberKindCanonicalizer
     )
     {
         ApiSchemaDocuments apiSchemaDocuments = effectiveApiSchemaProvider.Documents;
-        ProjectSchema[] projectSchemas =
-        [
-            apiSchemaDocuments.GetCoreProjectSchema(),
-            .. apiSchemaDocuments.GetExtensionProjectSchemas(),
-        ];
 
         bool changed = false;
         List<ResourceProfile> resources = new(definition.Resources.Count);
 
         foreach (ResourceProfile resourceProfile in definition.Resources)
         {
-            JsonNode? resourceNode = FindResourceSchemaNode(resourceProfile.ResourceName, projectSchemas);
+            JsonNode? resourceNode = ProfileResourceBinder
+                .Bind(resourceProfile, apiSchemaDocuments)
+                ?.ResourceSchemaNode;
             JsonObject? rootProperties =
                 (resourceNode?["jsonSchemaForInsert"] as JsonObject)?["properties"] as JsonObject;
             IReadOnlySet<string> referenceObjectPaths = resourceNode is null
@@ -126,22 +122,6 @@ internal static class ProfileMemberKindCanonicalizer
         }
 
         return changed ? definition with { Resources = resources } : definition;
-    }
-
-    private static JsonNode? FindResourceSchemaNode(string resourceName, ProjectSchema[] projectSchemas)
-    {
-        foreach (ProjectSchema projectSchema in projectSchemas)
-        {
-            JsonNode? resourceNode = projectSchema.FindResourceSchemaNodeByResourceName(
-                new ResourceName(resourceName)
-            );
-            if (resourceNode?["jsonSchemaForInsert"] is JsonObject)
-            {
-                return resourceNode;
-            }
-        }
-
-        return null;
     }
 
     /// <param name="KeepDisplacedRules">See <see cref="Canonicalize"/>.</param>

@@ -229,16 +229,6 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
     }
 
     /// <summary>
-    /// Gets all project schemas (core + extensions) from the API schema documents.
-    /// </summary>
-    private static IEnumerable<ProjectSchema> GetProjectSchemas(ApiSchemaDocuments apiSchemaDocuments)
-    {
-        return new[] { apiSchemaDocuments.GetCoreProjectSchema() }.Concat(
-            apiSchemaDocuments.GetExtensionProjectSchemas()
-        );
-    }
-
-    /// <summary>
     /// Validates all resources in the profile definition in a single pass.
     /// Checks both resource existence and member selection validation.
     /// </summary>
@@ -250,18 +240,19 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
     {
         var failures = new List<ValidationFailure>();
         var apiSchemaDocuments = effectiveApiSchemaProvider.Documents;
-        var projectSchemas = GetProjectSchemas(apiSchemaDocuments);
 
         foreach (var resourceProfile in profileDefinition.Resources)
         {
-            // Find the resource schema across core and extensions (single traversal)
-            (JsonNode? resourceSchemaNode, ProjectName projectName) = FindResourceSchemaNode(
-                resourceProfile.ResourceName,
-                projectSchemas
+            // The resource the element names: by its logicalSchema, or else the core resource or the
+            // one extension resource of its name.
+            ProfileResourceBinding? binding = ProfileResourceBinder.Bind(
+                resourceProfile,
+                apiSchemaDocuments,
+                out string bindingFailure
             );
 
             // Resource doesn't exist - add error and skip member validation
-            if (resourceSchemaNode is null)
+            if (binding is null)
             {
                 failures.Add(
                     new ValidationFailure(
@@ -269,7 +260,7 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
                         profileDefinition.ProfileName,
                         resourceProfile.ResourceName,
                         null,
-                        $"Resource '{resourceProfile.ResourceName}' does not exist in the API schema."
+                        bindingFailure
                     )
                 );
                 continue;
@@ -279,8 +270,8 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
             failures.AddRange(
                 ValidateResourceMemberSelection(
                     resourceProfile,
-                    resourceSchemaNode,
-                    projectName,
+                    binding.ResourceSchemaNode,
+                    binding.ProjectSchema.ProjectName,
                     profileDefinition.ProfileName,
                     collectionItemKeys
                 )
@@ -288,28 +279,6 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
         }
 
         return failures;
-    }
-
-    /// <summary>
-    /// Finds the resource schema node, and the project that defines it, by searching through all
-    /// project schemas once.
-    /// </summary>
-    private static (JsonNode? ResourceSchemaNode, ProjectName ProjectName) FindResourceSchemaNode(
-        string resourceName,
-        IEnumerable<ProjectSchema> projectSchemas
-    )
-    {
-        foreach (var projectSchema in projectSchemas)
-        {
-            var resourceNode = projectSchema.FindResourceSchemaNodeByResourceName(
-                new ResourceName(resourceName)
-            );
-            if (resourceNode is not null)
-            {
-                return (resourceNode, projectSchema.ProjectName);
-            }
-        }
-        return (null, default);
     }
 
     /// <summary>

@@ -102,6 +102,7 @@ public class ApiServiceOpenApiTests
         public Task<ProfileResolutionResult> ResolveProfileAsync(
             ParsedProfileHeader? parsedHeader,
             RequestMethod method,
+            string projectName,
             string resourceName,
             long applicationId,
             string? tenantId
