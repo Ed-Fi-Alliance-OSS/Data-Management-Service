@@ -110,8 +110,6 @@ internal sealed class MssqlCanonicalWriteCapabilityValidator
     {
         string executable = RemoveComments(definition);
         string sessionContextKeyPattern = Regex.Escape(CanonicalWriteObservationProtocol.SessionContextKey);
-        // Validate the declaration, guard and message together. SQL keywords may vary in case;
-        // protocol literals must match the case-sensitive observer exactly.
         if (
             CountOccurrences(executable, _stampRowsCapture) != 1
             || CountOccurrences(executable, _historyRowsCapture) != historyInsertSites

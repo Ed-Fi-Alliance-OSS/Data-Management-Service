@@ -48,7 +48,9 @@ Before `BEGIN`, a separate autocommit `SELECT pg_catalog.pg_stat_force_next_flus
 
 ### SQL Server
 
-Counts use informational messages emitted by the generated canonical write triggers. The runtime validates the complete expected trigger inventory, definitions, enabled state, event set, and observation sites before arming the session protocol. An incomplete, mixed, disabled, invisible, or invalid inventory disables count collection for that mapping-set/target identity while writes continue.
+Counts use informational messages emitted by the generated canonical write triggers. Before arming the session protocol, the runtime checks the expected stamping-trigger inventory, parent tables, enabled state, event count, row-count capture sites, and the token declaration, guard, and protocol message shape. Missing or invisible definitions and incompatible checked sites disable count collection for that mapping-set/target identity while writes continue.
+
+These checks recognize the generated observation pattern; they do not verify the full semantics of manually altered trigger bodies. For example, changing a row-count accumulator's initialization from zero to one can pass validation and inflate the reported counts. Use the complete, unmodified trigger definitions from the supported DDL provisioning workflow. Passing capability validation alone does not establish the correctness of manually altered triggers.
 
 The runtime database principal must be able to read every expected stamping trigger's `sys.sql_modules.definition`. Ordinary DML permissions alone do not provide this access; see [SQL Server metadata visibility](https://learn.microsoft.com/en-us/sql/relational-databases/security/metadata-visibility-configuration). A provisioning administrator can grant `VIEW DEFINITION` on the schemas containing those triggers, for example:
 
