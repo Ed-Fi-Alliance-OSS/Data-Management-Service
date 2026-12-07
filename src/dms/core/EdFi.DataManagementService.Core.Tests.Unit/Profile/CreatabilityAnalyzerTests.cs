@@ -3197,11 +3197,16 @@ public abstract class CreatabilityAnalyzerTests
     }
 
     // -----------------------------------------------------------------------
-    //  14. Storage-managed values excluded from creatability checks
+    //  14. An application field named like a storage value is creation-required
     // -----------------------------------------------------------------------
 
+    /// <summary>
+    /// The insert schema requires createDate, an application field whose name a storage value also
+    /// has. The IncludeOnly profile lists only studentReference, so it hides the date.
+    /// </summary>
     [TestFixture]
-    public class Given_Create_With_Storage_Managed_Values_In_Required : CreatabilityAnalyzerTests
+    public class Given_Create_Of_A_Root_Whose_Hidden_Required_Field_Is_Named_Like_A_Storage_Value
+        : CreatabilityAnalyzerTests
     {
         private CreatabilityResult _result = null!;
 
@@ -3216,12 +3221,10 @@ public abstract class CreatabilityAnalyzerTests
                     ImmediateParentJsonScope: null,
                     CollectionAncestorsInOrder: [],
                     SemanticIdentityRelativePathsInOrder: [],
-                    CanonicalScopeRelativeMemberPaths: ["id", "studentReference", "_etag"]
+                    CanonicalScopeRelativeMemberPaths: ["studentReference", "createDate"]
                 ),
             ];
 
-            // IncludeOnly profile that only includes studentReference
-            // (id and _etag are NOT in the profile, but they are storage-managed)
             var profile = new ContentTypeDefinition(
                 MemberSelection: MemberSelection.IncludeOnly,
                 Properties: [new PropertyRule("studentReference")],
@@ -3245,10 +3248,9 @@ public abstract class CreatabilityAnalyzerTests
                 new(MakeAddress("$"), ProfileVisibilityKind.VisiblePresent, Creatable: false),
             ];
 
-            // effectiveSchemaRequired includes id, studentReference, and _etag
             var effectiveRequired = new Dictionary<string, IReadOnlyList<string>>
             {
-                ["$"] = ["id", "studentReference", "_etag"],
+                ["$"] = ["studentReference", "createDate"],
             };
 
             _result = analyzer.Analyze(
@@ -3261,23 +3263,21 @@ public abstract class CreatabilityAnalyzerTests
         }
 
         [Test]
-        public void It_should_report_root_as_creatable()
+        public void It_should_report_root_as_not_creatable()
         {
-            // id and _etag are storage-managed, excluded from creation-required
-            // studentReference is visible → root is creatable
-            _result.RootResourceCreatable.Should().BeTrue();
+            _result.RootResourceCreatable.Should().BeFalse();
         }
 
         [Test]
-        public void It_should_have_no_failures()
+        public void It_should_name_the_hidden_application_field_in_the_failure()
         {
-            _result.Failures.Should().BeEmpty();
-        }
-
-        [Test]
-        public void It_should_enrich_root_scope_as_creatable()
-        {
-            _result.EnrichedScopeStates.Should().Contain(s => s.Address.JsonScope == "$" && s.Creatable);
+            _result
+                .Failures.Should()
+                .ContainSingle()
+                .Which.Should()
+                .BeOfType<RootCreateRejectedWhenNonCreatableCreatabilityViolationFailure>()
+                .Which.HiddenCreationRequiredMemberPaths.Should()
+                .Equal("createDate");
         }
     }
 

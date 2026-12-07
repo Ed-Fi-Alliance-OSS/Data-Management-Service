@@ -82,11 +82,16 @@ public abstract class CreationRequiredMemberResolverTests
     }
 
     // -----------------------------------------------------------------------
-    //  Root scope with storage-managed values that should be excluded
+    //  Root scope requiring an application field named like a storage value
     // -----------------------------------------------------------------------
 
+    /// <summary>
+    /// The insert schema requires createDate, an application field whose name a storage value also
+    /// has. The IncludeOnly profile lists only studentReference, so it hides the date.
+    /// </summary>
     [TestFixture]
-    public class Given_Scope_With_Storage_Managed_Values : CreationRequiredMemberResolverTests
+    public class Given_Scope_Requiring_An_Application_Field_Named_Like_A_Storage_Value
+        : CreationRequiredMemberResolverTests
     {
         private CreationRequiredMemberResult _result = null!;
 
@@ -95,18 +100,20 @@ public abstract class CreationRequiredMemberResolverTests
         {
             CompiledScopeDescriptor rootScope = ProfileTestFixtures.SharedFixtureScopes[0];
 
-            // Effective schema includes storage-managed values alongside a real required member
-            List<string> effectiveSchemaRequired = ["id", "studentReference", "_etag"];
+            List<string> effectiveSchemaRequired = ["studentReference", "createDate"];
 
-            ScopeMemberFilter filter = new(MemberSelection.IncludeAll, new HashSet<string>());
+            ScopeMemberFilter filter = new(
+                MemberSelection.IncludeOnly,
+                new HashSet<string> { "studentReference" }
+            );
 
             _result = CreationRequiredMemberResolver.Resolve(rootScope, effectiveSchemaRequired, filter);
         }
 
         [Test]
-        public void It_should_have_no_hidden_members()
+        public void It_should_report_the_hidden_application_field()
         {
-            _result.HiddenByProfile.Should().BeEmpty();
+            _result.HiddenByProfile.Should().Equal("createDate");
         }
     }
 
