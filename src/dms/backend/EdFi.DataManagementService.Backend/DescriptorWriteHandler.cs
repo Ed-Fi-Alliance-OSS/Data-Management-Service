@@ -368,7 +368,9 @@ internal sealed class DescriptorWriteHandler(
                 LoggingSanitizer.SanitizeCorrelationId(request.TraceId.Value)
             );
 
-            return new UpsertResult.UpsertFailureWriteConflict();
+            return new UpsertResult.UpsertFailureWriteConflict(
+                _writeExceptionClassifier.GetTransientFailureCause(ex)
+            );
         }
         catch (DbException ex)
         {
@@ -672,7 +674,9 @@ internal sealed class DescriptorWriteHandler(
                 LoggingSanitizer.SanitizeCorrelationId(request.TraceId.Value)
             );
 
-            return new UpdateResult.UpdateFailureWriteConflict();
+            return new UpdateResult.UpdateFailureWriteConflict(
+                _writeExceptionClassifier.GetTransientFailureCause(ex)
+            );
         }
         catch (DbException ex)
         {
@@ -789,7 +793,9 @@ internal sealed class DescriptorWriteHandler(
                 LoggingSanitizer.SanitizeCorrelationId(request.TraceId.Value)
             );
 
-            return new DeleteResult.DeleteFailureWriteConflict();
+            return new DeleteResult.DeleteFailureWriteConflict(
+                _writeExceptionClassifier.GetTransientFailureCause(ex)
+            );
         }
         catch (DbException ex)
         {
@@ -1017,7 +1023,9 @@ internal sealed class DescriptorWriteHandler(
                 );
 
                 await TryRollbackAsync(writeSession, cancellationToken).ConfigureAwait(false);
-                return new DeleteResult.DeleteFailureWriteConflict();
+                return new DeleteResult.DeleteFailureWriteConflict(
+                    _writeExceptionClassifier.GetTransientFailureCause(ex)
+                );
             }
             catch (DbException ex)
             {
@@ -1050,7 +1058,9 @@ internal sealed class DescriptorWriteHandler(
                         LoggingSanitizer.SanitizeCorrelationId(request.TraceId.Value)
                     );
 
-                    return new DeleteResult.DeleteFailureWriteConflict();
+                    return new DeleteResult.DeleteFailureWriteConflict(
+                        _writeExceptionClassifier.GetTransientFailureCause(ex)
+                    );
                 }
                 catch (DbException ex)
                 {

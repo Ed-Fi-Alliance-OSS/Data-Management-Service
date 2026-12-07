@@ -2021,7 +2021,7 @@ public sealed class RelationalModelDdlEmitter(ISqlDialect dialect)
 
         MssqlCanonicalWriteObservationEmitter.EmitMessage(
             writer,
-            "EXISTS (SELECT 1 FROM @stamped) OR (EXISTS (SELECT 1 FROM inserted) AND NOT EXISTS (SELECT 1 FROM deleted))"
+            "EXISTS (SELECT 1 FROM inserted) OR EXISTS (SELECT 1 FROM deleted)"
         );
     }
 

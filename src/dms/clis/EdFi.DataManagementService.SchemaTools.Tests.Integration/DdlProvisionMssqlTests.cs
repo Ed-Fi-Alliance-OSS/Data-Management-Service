@@ -573,8 +573,8 @@ public class Given_Mssql_Provisioning_Rerun_On_Same_Database
 
     private static string DowngradeOneCanonicalWriteTrigger(SqlConnection connection)
     {
-        string? triggerName;
-        string? definition;
+        string triggerName;
+        string definition;
         using (var command = connection.CreateCommand())
         {
             command.CommandText = """
@@ -592,7 +592,7 @@ public class Given_Mssql_Provisioning_Rerun_On_Same_Database
 
         string alteredDefinition = Regex
             .Replace(
-                definition!,
+                definition,
                 @"^\s*CREATE\s+(?:OR\s+ALTER\s+)?TRIGGER\b",
                 "ALTER TRIGGER",
                 RegexOptions.IgnoreCase
@@ -606,7 +606,7 @@ public class Given_Mssql_Provisioning_Rerun_On_Same_Database
             command.ExecuteNonQuery();
         }
 
-        return triggerName!;
+        return triggerName;
     }
 
     private static string? ReadTriggerDefinition(SqlConnection connection, string triggerName)

@@ -87,7 +87,9 @@ public record UpdateResult
     /// <summary>
     /// A transient failure due to a retryable transaction write conflict, for example a serialization issue
     /// </summary>
-    public record UpdateFailureWriteConflict() : UpdateResult();
+    /// <param name="Cause">Diagnostic class of the underlying database failure, when known</param>
+    public record UpdateFailureWriteConflict(WriteConflictCause Cause = WriteConflictCause.Unspecified)
+        : UpdateResult();
 
     /// <summary>
     /// A non-retryable failure because the database rejected the write with a unique-constraint

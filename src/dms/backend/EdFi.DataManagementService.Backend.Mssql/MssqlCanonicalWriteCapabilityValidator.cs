@@ -16,11 +16,8 @@ internal sealed class MssqlCanonicalWriteCapabilityValidator
     private const string _historyRowsCapture = "SET @dmsCanonicalHistoryRows += ROWCOUNT_BIG();";
     private const string _messageFormat = CanonicalWriteObservationProtocol.MessagePrefix + "%s|%I64d|%I64d";
     private const string _messageGuard = """
-        EXISTS\s*\(\s*SELECT\s+1\s+FROM\s+@stamped\s*\)
-        \s+OR\s*\(
-            \s*EXISTS\s*\(\s*SELECT\s+1\s+FROM\s+inserted\s*\)
-            \s+AND\s+NOT\s+EXISTS\s*\(\s*SELECT\s+1\s+FROM\s+deleted\s*\)\s*
-        \)
+        EXISTS\s*\(\s*SELECT\s+1\s+FROM\s+inserted\s*\)
+        \s+OR\s+EXISTS\s*\(\s*SELECT\s+1\s+FROM\s+deleted\s*\)
         """;
 
     private const string _inventorySql = """

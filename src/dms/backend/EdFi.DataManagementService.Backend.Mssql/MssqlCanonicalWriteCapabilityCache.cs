@@ -14,10 +14,23 @@ namespace EdFi.DataManagementService.Backend.Mssql;
 internal sealed class MssqlCanonicalWriteCapabilityCache
 {
     internal const int MaximumEntries = 256;
+
+    /// <summary>
+    /// How long a failed capability validation is remembered before it is retried. Without it, a
+    /// persistent metadata failure would make every write wait for a fresh validation attempt.
+    /// </summary>
+    internal static readonly TimeSpan FailureCooldown = TimeSpan.FromSeconds(30);
+
+    private readonly TimeProvider _timeProvider;
     private readonly object _gate = new();
     private readonly Dictionary<string, LinkedListNode<CacheEntry>> _entries = new();
     private readonly LinkedList<CacheEntry> _recency = new();
     private readonly ConditionalWeakTable<DerivedRelationalModelSet, string> _inventoryFingerprints = new();
+
+    public MssqlCanonicalWriteCapabilityCache(TimeProvider? timeProvider = null)
+    {
+        _timeProvider = timeProvider ?? TimeProvider.System;
+    }
 
     internal async Task<CanonicalWriteCapability> GetOrValidateAsync(
         CanonicalWriteContext context,
@@ -48,9 +61,15 @@ internal sealed class MssqlCanonicalWriteCapabilityCache
         {
             return await entry.Value.ConfigureAwait(false);
         }
+        catch (OperationCanceledException)
+        {
+            // Cancellation reflects the caller, not the target, so it must not be remembered.
+            RemoveIfSame(key, entry);
+            throw;
+        }
         catch
         {
-            RemoveIfSame(key, entry);
+            MarkFailed(key, entry);
             throw;
         }
     }
@@ -65,7 +84,7 @@ internal sealed class MssqlCanonicalWriteCapabilityCache
             if (_entries.TryGetValue(key.TargetIdentity, out LinkedListNode<CacheEntry>? node))
             {
                 _recency.Remove(node);
-                if (node.Value.Key == key)
+                if (node.Value.Key == key && !HasFailureCooldownElapsed(node.Value))
                 {
                     _recency.AddFirst(node);
                     return node.Value.Validation;
@@ -89,6 +108,23 @@ internal sealed class MssqlCanonicalWriteCapabilityCache
         }
     }
 
+    private bool HasFailureCooldownElapsed(CacheEntry entry) =>
+        entry.FailedAt is { } failedAt && _timeProvider.GetUtcNow() - failedAt >= FailureCooldown;
+
+    private void MarkFailed(CacheKey key, Lazy<Task<CanonicalWriteCapability>> value)
+    {
+        lock (_gate)
+        {
+            if (
+                _entries.TryGetValue(key.TargetIdentity, out LinkedListNode<CacheEntry>? node)
+                && ReferenceEquals(node.Value.Validation, value)
+            )
+            {
+                node.Value.FailedAt ??= _timeProvider.GetUtcNow();
+            }
+        }
+    }
+
     private void RemoveIfSame(CacheKey key, Lazy<Task<CanonicalWriteCapability>> value)
     {
         lock (_gate)
@@ -104,7 +140,10 @@ internal sealed class MssqlCanonicalWriteCapabilityCache
         }
     }
 
-    private sealed record CacheEntry(CacheKey Key, Lazy<Task<CanonicalWriteCapability>> Validation);
+    private sealed record CacheEntry(CacheKey Key, Lazy<Task<CanonicalWriteCapability>> Validation)
+    {
+        public DateTimeOffset? FailedAt { get; set; }
+    }
 
     private static string CreateInventoryFingerprint(DerivedRelationalModelSet model)
     {

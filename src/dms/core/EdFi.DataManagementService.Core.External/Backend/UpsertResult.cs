@@ -85,7 +85,9 @@ public record UpsertResult
     /// <summary>
     /// A transient failure due to a retryable transaction write conflict, for example a serialization issue
     /// </summary>
-    public record UpsertFailureWriteConflict() : UpsertResult();
+    /// <param name="Cause">Diagnostic class of the underlying database failure, when known</param>
+    public record UpsertFailureWriteConflict(WriteConflictCause Cause = WriteConflictCause.Unspecified)
+        : UpsertResult();
 
     /// <summary>
     /// A non-retryable failure because the database rejected the write with a unique-constraint

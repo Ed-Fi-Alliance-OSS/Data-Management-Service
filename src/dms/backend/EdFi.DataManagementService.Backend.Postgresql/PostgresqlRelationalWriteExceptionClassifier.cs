@@ -6,6 +6,7 @@
 using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
 using EdFi.DataManagementService.Backend;
+using EdFi.DataManagementService.Core.External.Backend;
 using Npgsql;
 
 namespace EdFi.DataManagementService.Backend.Postgresql;
@@ -79,6 +80,21 @@ internal sealed class PostgresqlRelationalWriteExceptionClassifier : IRelational
                 is PostgresErrorCodes.DeadlockDetected
                     or PostgresErrorCodes.SerializationFailure
                     or PostgresErrorCodes.LockNotAvailable;
+    }
+
+    public WriteConflictCause GetTransientFailureCause(DbException exception)
+    {
+        ArgumentNullException.ThrowIfNull(exception);
+
+        return exception is PostgresException { SqlState: var sqlState }
+            ? sqlState switch
+            {
+                PostgresErrorCodes.DeadlockDetected => WriteConflictCause.Deadlock,
+                PostgresErrorCodes.SerializationFailure => WriteConflictCause.SerializationFailure,
+                PostgresErrorCodes.LockNotAvailable => WriteConflictCause.LockTimeout,
+                _ => WriteConflictCause.Unspecified,
+            }
+            : WriteConflictCause.Unspecified;
     }
 
     private static RelationalWriteExceptionClassification BuildConstraintClassification(

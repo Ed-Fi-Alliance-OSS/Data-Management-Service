@@ -9,6 +9,7 @@ using EdFi.DataManagementService.Backend.External.Plans;
 using EdFi.DataManagementService.Backend.Mssql;
 using EdFi.DataManagementService.Core.External.Backend;
 using FluentAssertions;
+using Microsoft.Extensions.Time.Testing;
 using NUnit.Framework;
 
 namespace EdFi.DataManagementService.Backend.Tests.Unit;
@@ -22,7 +23,7 @@ public class Given_Mssql_CanonicalWriteCapability
         INSERT INTO tracked_changes_edfi.School SELECT 1;
         SET @dmsCanonicalHistoryRows += ROWCOUNT_BIG();
         DECLARE @dmsCanonicalToken nvarchar(32) = TRY_CONVERT(nvarchar(32), SESSION_CONTEXT(N'edfi.dms.canonical_write'));
-        IF (EXISTS (SELECT 1 FROM @stamped) OR (EXISTS (SELECT 1 FROM inserted) AND NOT EXISTS (SELECT 1 FROM deleted))) AND @dmsCanonicalToken IS NOT NULL AND LEN(@dmsCanonicalToken) = 32 AND @dmsCanonicalToken NOT LIKE '%[^0-9a-f]%'
+        IF (EXISTS (SELECT 1 FROM inserted) OR EXISTS (SELECT 1 FROM deleted)) AND @dmsCanonicalToken IS NOT NULL AND LEN(@dmsCanonicalToken) = 32 AND @dmsCanonicalToken NOT LIKE '%[^0-9a-f]%'
         BEGIN
             RAISERROR(N'DMS1017|1|%s|%I64d|%I64d', 10, 1, @dmsCanonicalToken, @dmsCanonicalStampRows, @dmsCanonicalHistoryRows);
         END;
@@ -35,6 +36,23 @@ public class Given_Mssql_CanonicalWriteCapability
             .HasExpectedExecutableSites(ValidDefinition, historyInsertSites: 1)
             .Should()
             .BeTrue();
+    }
+
+    [Test]
+    public void It_rejects_a_message_guard_that_stays_silent_for_updates_without_stamped_rows()
+    {
+        // A statement that touches rows but changes no stored value (for example a decimal that
+        // rounds back to the stored scale) must still acknowledge a zero-count observation.
+        string definition = ValidDefinition.Replace(
+            "EXISTS (SELECT 1 FROM inserted) OR EXISTS (SELECT 1 FROM deleted)",
+            "EXISTS (SELECT 1 FROM @stamped) OR (EXISTS (SELECT 1 FROM inserted) AND NOT EXISTS (SELECT 1 FROM deleted))",
+            StringComparison.Ordinal
+        );
+
+        MssqlCanonicalWriteCapabilityValidator
+            .HasExpectedExecutableSites(definition, historyInsertSites: 1)
+            .Should()
+            .BeFalse();
     }
 
     [TestCase("AssetError")]
@@ -118,7 +136,7 @@ public class Given_Mssql_CanonicalWriteCapability
             -- SET @dmsCanonicalStampRows += ROWCOUNT_BIG();
             /* SET @dmsCanonicalHistoryRows += ROWCOUNT_BIG(); */
             /* RAISERROR(N'DMS1017|1|%s|%I64d|%I64d', 10, 1, @token, 0, 0); */
-            /* IF EXISTS (SELECT 1 FROM @stamped) OR (EXISTS (SELECT 1 FROM inserted) AND NOT EXISTS (SELECT 1 FROM deleted)) */
+            /* IF EXISTS (SELECT 1 FROM inserted) OR EXISTS (SELECT 1 FROM deleted) */
             """;
 
         MssqlCanonicalWriteCapabilityValidator
@@ -229,9 +247,10 @@ public class Given_Mssql_CanonicalWriteCapability
     }
 
     [Test]
-    public async Task It_evicts_transient_validation_failures_for_a_later_retry()
+    public async Task It_remembers_a_validation_failure_for_a_cooldown_and_then_retries()
     {
-        var cache = new MssqlCanonicalWriteCapabilityCache();
+        var time = new FakeTimeProvider();
+        var cache = new MssqlCanonicalWriteCapabilityCache(time);
         CanonicalWriteContext context = CreateContext("schema-transient");
         EffectiveDataStoreTarget target = EffectiveDataStoreTarget.Primary("Server=localhost;Database=dms");
         int calls = 0;
@@ -246,10 +265,36 @@ public class Given_Mssql_CanonicalWriteCapability
             return Task.FromResult(new CanonicalWriteCapability(true, null));
         };
 
-        Func<Task> first = async () => await cache.GetOrValidateAsync(context, target, validate);
-        await first.Should().ThrowAsync<InvalidOperationException>();
+        Func<Task> attempt = async () => await cache.GetOrValidateAsync(context, target, validate);
+        await attempt.Should().ThrowAsync<InvalidOperationException>();
+
+        time.Advance(MssqlCanonicalWriteCapabilityCache.FailureCooldown - TimeSpan.FromSeconds(1));
+        await attempt.Should().ThrowAsync<InvalidOperationException>();
+        calls.Should().Be(1, "writes inside the cooldown must not re-run the capability query");
+
+        time.Advance(TimeSpan.FromSeconds(1));
         (await cache.GetOrValidateAsync(context, target, validate)).IsAvailable.Should().BeTrue();
         calls.Should().Be(2);
+    }
+
+    [Test]
+    public async Task It_does_not_remember_caller_cancellation_as_a_validation_failure()
+    {
+        var cache = new MssqlCanonicalWriteCapabilityCache(new FakeTimeProvider());
+        CanonicalWriteContext context = CreateContext("schema-cancelled");
+        EffectiveDataStoreTarget target = EffectiveDataStoreTarget.Primary("Server=localhost;Database=dms");
+
+        Func<Task> cancelled = async () =>
+            await cache.GetOrValidateAsync(context, target, () => throw new OperationCanceledException());
+        await cancelled.Should().ThrowAsync<OperationCanceledException>();
+
+        (
+            await cache.GetOrValidateAsync(context, target, () =>
+                Task.FromResult(new CanonicalWriteCapability(true, null))
+            )
+        )
+            .IsAvailable.Should()
+            .BeTrue();
     }
 
     [Test]

@@ -550,7 +550,9 @@ public sealed class RelationalDocumentStoreRepository(
                 documentUuid.Value,
                 LoggingSanitizer.SanitizeCorrelationId(traceId.Value)
             );
-            return new DeleteResult.DeleteFailureWriteConflict();
+            return new DeleteResult.DeleteFailureWriteConflict(
+                _writeExceptionClassifier.GetTransientFailureCause(ex)
+            );
         }
         catch (DbException ex)
         {
@@ -614,7 +616,9 @@ public sealed class RelationalDocumentStoreRepository(
                 );
 
                 await writeSession.RollbackAsync().ConfigureAwait(false);
-                return new DeleteResult.DeleteFailureWriteConflict();
+                return new DeleteResult.DeleteFailureWriteConflict(
+                    _writeExceptionClassifier.GetTransientFailureCause(ex)
+                );
             }
             catch (DbException ex)
             {
@@ -651,7 +655,9 @@ public sealed class RelationalDocumentStoreRepository(
                     // RollbackAsync (the session would throw InvalidOperationException if the commit
                     // already began). The `await using writeSession` disposes the DbTransaction, which
                     // rolls back any still-pending state.
-                    return new DeleteResult.DeleteFailureWriteConflict();
+                    return new DeleteResult.DeleteFailureWriteConflict(
+                        _writeExceptionClassifier.GetTransientFailureCause(ex)
+                    );
                 }
                 catch (DbException ex)
                 {

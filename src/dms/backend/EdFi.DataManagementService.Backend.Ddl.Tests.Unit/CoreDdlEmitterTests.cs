@@ -3022,7 +3022,10 @@ public class Given_CoreDdlEmitter_With_SharedDescriptor_TrackedChange_Mssql
         _ddl.Should().Contain("SET @dmsCanonicalStampRows += ROWCOUNT_BIG();");
         _ddl.Should().Contain("SET @dmsCanonicalHistoryRows += ROWCOUNT_BIG();");
         _ddl.Should().Contain("RAISERROR(N'DMS1017|1|%s|%I64d|%I64d', 10, 1,");
-        _ddl.Should().Contain("OR (EXISTS (SELECT 1 FROM inserted) AND NOT EXISTS (SELECT 1 FROM deleted))");
+        _ddl.Should()
+            .Contain(
+                "IF (EXISTS (SELECT 1 FROM inserted) OR EXISTS (SELECT 1 FROM deleted)) AND @dmsCanonicalToken IS NOT NULL"
+            );
     }
 
     [Test]

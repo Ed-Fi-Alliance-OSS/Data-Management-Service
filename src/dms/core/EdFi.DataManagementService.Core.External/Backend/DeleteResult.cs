@@ -28,7 +28,9 @@ public abstract record DeleteResult
     /// <summary>
     /// A transient failure due to a retryable transaction write conflict, for example a serialization issue
     /// </summary>
-    public record DeleteFailureWriteConflict() : DeleteResult();
+    /// <param name="Cause">Diagnostic class of the underlying database failure, when known</param>
+    public record DeleteFailureWriteConflict(WriteConflictCause Cause = WriteConflictCause.Unspecified)
+        : DeleteResult();
 
     /// <summary>
     /// A failure because the client is not authorized to delete the document

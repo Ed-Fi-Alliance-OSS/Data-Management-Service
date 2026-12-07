@@ -120,7 +120,9 @@ internal static class RelationalDeleteExecution
                 LoggingSanitizer.SanitizeCorrelationId(traceId.Value)
             );
 
-            return new DeleteResult.DeleteFailureWriteConflict();
+            return new DeleteResult.DeleteFailureWriteConflict(
+                classifier.GetTransientFailureCause(exception)
+            );
         }
 
         logger.LogError(

@@ -53,6 +53,8 @@ public class Given_Descriptor_Write_Handler_Delete
             .FailureMessage.Should()
             .Contain(authorizationStrategyName);
         A.CallTo(() => fixture.SessionFactory.CreateAsync(A<CancellationToken>._)).MustNotHaveHappened();
+        A.CallTo(() => fixture.SessionFactory.CreateAsync(A<CanonicalWriteContext>._, A<CancellationToken>._))
+            .MustNotHaveHappened();
         A.CallTo(() =>
                 fixture.Resolver.TryResolveReferencingResource(A<DerivedRelationalModelSet>._, A<string>._)
             )
