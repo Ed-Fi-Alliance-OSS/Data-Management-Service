@@ -115,7 +115,15 @@ public class DocumentValidatorTests
                 "contentStandard": {
                     "type": "object",
                     "additionalProperties": false,
-                    "properties": { "title": { "type": "string", "maxLength": 75 } },
+                    "properties": {
+                        "title": { "type": "string", "maxLength": 75 },
+                        "edition": {
+                            "type": "object",
+                            "additionalProperties": false,
+                            "properties": { "name": { "type": "string" } },
+                            "required": ["name"]
+                        }
+                    },
                     "required": ["title"]
                 },
                 "localEducationAgencyReference": {
@@ -966,6 +974,128 @@ public class DocumentValidatorTests
                 .BeEquivalentTo(
                     ["$.contentStandard.title", "$.0.addressType", "$.sample.isExemplary"],
                     "each hidden scalar is required without the profile"
+                );
+        }
+    }
+
+    [TestFixture]
+    public class Given_IncludeOnly_Rules_That_Leave_Out_Objects_With_Required_Scalars
+    {
+        /// <summary>
+        /// An IncludeOnly root that lists only gradeLevels, so it leaves out the required
+        /// contentStandard object, the edition object inside it, and both references.
+        /// </summary>
+        private static readonly ContentTypeDefinition IncludeOnlyRoot = new(
+            MemberSelection: MemberSelection.IncludeOnly,
+            Properties: [],
+            Objects: [],
+            Collections: [IncludeAllCollection("gradeLevels")],
+            Extensions: []
+        );
+
+        /// <summary>
+        /// An IncludeAll root whose IncludeOnly addresses rule lists only addressType, so it leaves
+        /// out the required period object of each item.
+        /// </summary>
+        private static readonly ContentTypeDefinition IncludeOnlyAddressesRule = new(
+            MemberSelection: MemberSelection.IncludeAll,
+            Properties: [],
+            Objects: [],
+            Collections:
+            [
+                new CollectionRule(
+                    Name: "addresses",
+                    MemberSelection: MemberSelection.IncludeOnly,
+                    LogicalSchema: null,
+                    Properties: [new PropertyRule("addressType")],
+                    NestedObjects: null,
+                    NestedCollections: null,
+                    Extensions: null,
+                    ItemFilter: null
+                ),
+            ],
+            Extensions: []
+        );
+
+        private static Dictionary<string, string[]> Validate(
+            string contentStandard,
+            string addresses,
+            ContentTypeDefinition? writeContentType,
+            string localEducationAgencyReference = """{ "localEducationAgencyId": 2 }""",
+            string sessionReference = """{ "sessionName": "Fall", "schoolYear": 2026 }"""
+        ) =>
+            new DocumentValidator(new CompiledSchemaCache())
+                .Validate(
+                    CreateProfiledRequestInfo(
+                        $$"""
+                        {
+                            "schoolId": 1,
+                            "nameOfInstitution": "School",
+                            "gradeLevels": [{ "gradeLevelDescriptor": "First grade" }],
+                            "contentStandard": {{contentStandard}},
+                            "localEducationAgencyReference": {{localEducationAgencyReference}},
+                            "sessionReference": {{sessionReference}},
+                            "addresses": {{addresses}}
+                        }
+                        """,
+                        writeContentType
+                    )
+                )
+                .Item2;
+
+        private const string ContentStandardWithoutScalars = """{ "edition": {} }""";
+        private const string AddressWithoutBeginDate = """[{ "addressType": "Home", "period": {} }]""";
+
+        [Test]
+        public void It_does_not_require_the_scalars_inside_the_objects_the_root_rule_leaves_out()
+        {
+            Validate(ContentStandardWithoutScalars, "[]", IncludeOnlyRoot).Should().BeEmpty();
+        }
+
+        [Test]
+        public void It_does_not_require_the_scalars_inside_the_object_an_item_rule_leaves_out()
+        {
+            Validate("""{ "title": "Standard" }""", AddressWithoutBeginDate, IncludeOnlyAddressesRule)
+                .Should()
+                .BeEmpty();
+        }
+
+        [Test]
+        public void It_requires_the_scalars_without_the_profile()
+        {
+            Validate(ContentStandardWithoutScalars, AddressWithoutBeginDate, writeContentType: null)
+                .Keys.Should()
+                .BeEquivalentTo(
+                    ["$.contentStandard.title", "$.edition.name", "$.period.beginDate"],
+                    "each hidden scalar is required without the profile"
+                );
+        }
+
+        [Test]
+        public void It_still_validates_a_submitted_scalar_inside_an_object_the_rule_leaves_out()
+        {
+            Validate($$"""{ "title": "{{new string('T', 76)}}" }""", "[]", IncludeOnlyRoot)
+                .Keys.Should()
+                .Equal("$.title");
+        }
+
+        [Test]
+        public void It_still_requires_the_identity_inside_the_references_the_rule_leaves_out()
+        {
+            Validate(
+                ContentStandardWithoutScalars,
+                "[]",
+                IncludeOnlyRoot,
+                localEducationAgencyReference: "{}",
+                sessionReference: """{ "sessionName": "Fall" }"""
+            )
+                .Keys.Should()
+                .BeEquivalentTo(
+                    [
+                        "$.localEducationAgencyReference.localEducationAgencyId",
+                        "$.sessionReference.schoolYear",
+                    ],
+                    "the scalars of a reference identify it"
                 );
         }
     }

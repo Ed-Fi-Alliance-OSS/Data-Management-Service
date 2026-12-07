@@ -121,6 +121,12 @@ public sealed class Given_Postgresql_ExcludeOnlyListedMembersProfile : Postgresq
         );
 
     [Test]
+    public Task It_refuses_a_create_omitting_the_title_of_an_object_an_IncludeOnly_rule_does_not_name() =>
+        ExcludeOnlyListedMembersProfileScenario.It_refuses_a_create_omitting_the_title_of_an_object_an_IncludeOnly_rule_does_not_name(
+            Harness
+        );
+
+    [Test]
     public Task It_updates_by_put_through_an_IncludeOnly_rule_that_names_an_inlined_object() =>
         ExcludeOnlyListedMembersProfileScenario.It_updates_by_put_through_an_IncludeOnly_rule_that_names_an_inlined_object(
             Harness

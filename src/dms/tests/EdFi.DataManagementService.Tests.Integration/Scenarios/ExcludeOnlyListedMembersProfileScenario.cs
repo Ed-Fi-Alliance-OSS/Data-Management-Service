@@ -1254,8 +1254,9 @@ internal static class ExcludeOnlyListedMembersProfileScenario
 
     /// <summary>
     /// The IncludeOnly rule includes only description and names no rule for contentStandard, so
-    /// contentStandard is hidden with its authors. The update changes description and keeps
-    /// contentStandard and its authors as stored, ignoring the submitted values.
+    /// contentStandard is hidden with its authors. The update omits the required
+    /// contentStandard.title, changes description, and keeps contentStandard and its authors as
+    /// stored, ignoring the submitted values.
     /// </summary>
     private static async Task KeepACollectionInsideAnObjectTheIncludeOnlyRuleHidesAsync(
         ApiIntegrationHarness harness,
@@ -1270,6 +1271,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
 
         string description = $"Updated by {method.Method}";
         JsonObject update = LearningStandard(learningStandardId, description, "B");
+        update["contentStandard"]!.AsObject().Remove("title");
         update["contentStandard"]!["authors"] = Authors("Author 3");
         string path = LearningStandardsEndpoint;
         HttpStatusCode expectedStatus = HttpStatusCode.OK;
@@ -1297,6 +1299,10 @@ internal static class ExcludeOnlyListedMembersProfileScenario
             .GetValue<string>()
             .Should()
             .Be("A", $"{method}: the IncludeOnly rule hides contentStandard: {stored}");
+        stored["contentStandard"]!["version"]!
+            .GetValue<string>()
+            .Should()
+            .Be("A-version", $"{method}: the IncludeOnly rule hides contentStandard: {stored}");
         stored["contentStandard"]!["authors"]!
             .AsArray()
             .Select(item => item!["author"]!.GetValue<string>())
@@ -1305,6 +1311,36 @@ internal static class ExcludeOnlyListedMembersProfileScenario
                 ["Author 1", "Author 2"],
                 $"{method}: the IncludeOnly rule hides contentStandard and its authors: {stored}"
             );
+    }
+
+    /// <summary>
+    /// The IncludeOnly rule hides the required contentStandard object, so a POST that creates a
+    /// LearningStandard whose contentStandard omits the required title is refused by the data
+    /// policy, not by request validation, and stores nothing.
+    /// </summary>
+    public static async Task It_refuses_a_create_omitting_the_title_of_an_object_an_IncludeOnly_rule_does_not_name(
+        ApiIntegrationHarness harness
+    )
+    {
+        await SeedDescriptorsAsync(harness);
+        const string LearningStandardId = "HIDDEN-UNNAMED-OBJECT-LS-CREATE";
+        JsonObject create = LearningStandard(LearningStandardId, "New", "A");
+        create["contentStandard"]!.AsObject().Remove("title");
+
+        using HttpResponseMessage response = await SendAsync(
+            harness,
+            HttpMethod.Post,
+            LearningStandardsEndpoint,
+            create,
+            IncludeOnlyUnnamedObjectWritable
+        );
+        string body = await response.Content.ReadAsStringAsync();
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
+        JsonNode.Parse(body)!["type"]!.GetValue<string>().Should().Be(DataPolicyEnforcedType, body);
+        (await GetManyAsync(harness, $"{LearningStandardsEndpoint}?learningStandardId={LearningStandardId}"))
+            .Should()
+            .BeEmpty("a refused create must not store the learning standard");
     }
 
     private static JsonArray Authors(params string[] authors) =>
@@ -2609,10 +2645,9 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         read["nameOfInstitution"].Should().NotBeNull(read.ToString());
         read.ContainsKey("gradeLevels").Should().BeFalse(read.ToString());
         read.ContainsKey("webSite").Should().BeFalse(read.ToString());
-        read["_ext"]
-            ?["tpdm"]?["postSecondaryInstitutionReference"]?["postSecondaryInstitutionId"]?.GetValue<long>()
-            .Should()
-            .Be(5931004, $"the extension rule includes the reference: {read}");
+        long? postSecondaryInstitutionId = read["_ext"]
+            ?["tpdm"]?["postSecondaryInstitutionReference"]?["postSecondaryInstitutionId"]?.GetValue<long>();
+        postSecondaryInstitutionId.Should().Be(5931004, $"the extension rule includes the reference: {read}");
     }
 
     /// <summary>

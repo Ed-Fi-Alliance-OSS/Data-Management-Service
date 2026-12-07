@@ -582,18 +582,21 @@ even when the resource requires it, or send a value that would fail validation;
 the write ignores it either way. As in the ODS/API, request validation also does
 not require a scalar, such as a descriptor, that the profile hides at a visible
 scope: a `<Property>` rule of an `ExcludeOnly` rule lists it, or an
-`IncludeOnly` rule leaves it out. A submitted value is still validated, as for a
-hidden optional scalar, and the write ignores it. A scalar that identifies the
-resource, including a descriptor's `namespace` and `codeValue`, or that
-identifies a reference stays required, as do the key members of a collection
-item, which the loaded profile lists (6.2.4). A POST that creates the resource
-therefore reaches this check and returns `data-policy-enforced`, not
-`data-validation-failed`. Every other required member is still required by
-schema validation, including a collection, object or reference that an
-`IncludeOnly` rule leaves out, or a reference that a `<Property>` rule of an
-`ExcludeOnly` rule lists. A `<Property>` element that names a collection or an
-embedded object is loaded as a collection or object rule, so under `ExcludeOnly`
-it lists the member as above.
+`IncludeOnly` rule leaves it out. The same holds for a required scalar inside an
+object that an `IncludeOnly` rule leaves out, at any depth of nested objects,
+because the write keeps that object as stored. A submitted value is still
+validated, as for a hidden optional scalar, and the write ignores it. A scalar
+that identifies the resource, including a descriptor's `namespace` and
+`codeValue`, or that identifies a reference stays required, as do the key
+members of a collection item, which the loaded profile lists (6.2.4). A POST
+that creates the resource therefore reaches this check and returns
+`data-policy-enforced`, not `data-validation-failed`. Every other required
+member is still required by schema validation, including a collection, object or
+reference that an `IncludeOnly` rule leaves out, the members of each item of
+such a collection, or a reference that a `<Property>` rule of an `ExcludeOnly`
+rule lists. A `<Property>` element that names a collection or an embedded object
+is loaded as a collection or object rule, so under `ExcludeOnly` it lists the
+member as above.
 
 **Note:** Update (PUT) behavior is different, and so is a POST that updates an
 existing resource. The creatability check on the resource itself does not

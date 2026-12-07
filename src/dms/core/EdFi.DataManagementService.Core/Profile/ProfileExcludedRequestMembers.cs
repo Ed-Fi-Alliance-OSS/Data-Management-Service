@@ -55,7 +55,9 @@ internal sealed record ExcludedRequestMember(
 /// <see cref="ProfileCollectionItemKeyIncluder"/>), so they stay required too. A submitted value is
 /// still validated, as for a hidden optional scalar. An object, a reference or a collection that an
 /// IncludeOnly rule leaves out, or a reference that a <c>&lt;Property&gt;</c> rule lists, stays
-/// required. A <c>&lt;Property&gt;</c> rule of an ExcludeOnly rule that names a collection or an
+/// required. The write keeps an object an IncludeOnly rule leaves out as stored, so the required
+/// scalars inside it, and inside the objects nested in it, are hidden too and not required, by the
+/// same exceptions. A <c>&lt;Property&gt;</c> rule of an ExcludeOnly rule that names a collection or an
 /// embedded object reaches here as a collection or object rule (see
 /// <see cref="ProfileMemberKindCanonicalizer"/>), so the member counts as listed.
 /// </para>
@@ -63,6 +65,12 @@ internal sealed record ExcludedRequestMember(
 internal static class ProfileExcludedRequestMembers
 {
     private const string ExtensionPropertyName = "_ext";
+
+    /// <summary>The filter of a hidden object, under which none of its members is visible.</summary>
+    private static readonly ScopeMemberFilter HidesEveryMember = new(
+        MemberSelection.IncludeOnly,
+        new HashSet<string>()
+    );
 
     /// <summary>
     /// Returns the members the profile excludes in full and the required scalars it hides, found
@@ -174,12 +182,13 @@ internal static class ProfileExcludedRequestMembers
     );
 
     /// <summary>
-    /// Finds the required scalars a profile node hides at one scope, then follows the collection,
-    /// object and extension rules the node lists, to find the members an ExcludeOnly rule excludes
-    /// in full. Only a listed member can be excluded in full or have a rule that hides a scalar, so
-    /// members the node does not list are not visited. Under IncludeOnly such a member is hidden,
-    /// but, like any collection or object an IncludeOnly rule leaves out, it is still required and
-    /// validated; under ExcludeOnly and IncludeAll it is visible with no rule below it.
+    /// Finds the required scalars a profile node hides at one scope, and under IncludeOnly those
+    /// inside each object the node leaves out, then follows the collection, object and extension
+    /// rules the node lists, to find the members an ExcludeOnly rule excludes in full. Only a listed
+    /// member can be excluded in full or have a rule that hides a scalar, so no other member is
+    /// visited for that. Under IncludeOnly an unlisted member is hidden, but, like any collection or
+    /// object an IncludeOnly rule leaves out, it is still required and validated; under ExcludeOnly
+    /// and IncludeAll it is visible with no rule below it.
     /// </summary>
     private static void WalkScope(JsonObject objectSchema, ProfileTreeNode node, string jsonScope, Walk walk)
     {
@@ -188,7 +197,13 @@ internal static class ProfileExcludedRequestMembers
             return;
         }
 
-        AddHiddenRequiredScalars(objectSchema, properties, node, jsonScope, walk);
+        var filter = new ScopeMemberFilter(node.MemberSelection, node.ExplicitPropertyNames);
+        AddHiddenRequiredScalars(objectSchema, properties, filter, jsonScope, walk);
+
+        if (node.MemberSelection == MemberSelection.IncludeOnly)
+        {
+            WalkObjectsLeftOut(properties, node, filter, jsonScope, walk);
+        }
 
         foreach (string collectionName in node.CollectionsByName.Keys)
         {
@@ -274,14 +289,70 @@ internal static class ProfileExcludedRequestMembers
     }
 
     /// <summary>
-    /// Adds each required scalar of a visible scope that the scope's rule hides, by the visibility
+    /// Finds the required scalars inside each object an IncludeOnly rule leaves out. The write keeps
+    /// such an object as stored, so none of its scalars is required, but the object stays required
+    /// and a submitted value is still validated. A reference that a <c>&lt;Property&gt;</c> rule
+    /// lists is visible, so it is skipped; the scalars of a hidden reference identify it, so they
+    /// stay required. Collections and extensions are not followed.
+    /// </summary>
+    private static void WalkObjectsLeftOut(
+        JsonObject properties,
+        ProfileTreeNode node,
+        ScopeMemberFilter filter,
+        string jsonScope,
+        Walk walk
+    )
+    {
+        foreach ((string memberName, JsonNode? memberNode) in properties)
+        {
+            if (
+                memberName != ExtensionPropertyName
+                && memberNode is JsonObject memberSchema
+                && ProfileSchemaKind.IsObject(memberSchema)
+                && !node.ObjectsByName.ContainsKey(memberName)
+                && !MemberPathVisibility.IsVisible(filter, memberName)
+            )
+            {
+                WalkHiddenObject(memberSchema, $"{jsonScope}.{memberName}", walk);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Adds each required scalar of a hidden object and of the objects nested in it, unless it
+    /// identifies the resource or a reference.
+    /// </summary>
+    private static void WalkHiddenObject(JsonObject objectSchema, string jsonScope, Walk walk)
+    {
+        if (objectSchema["properties"] is not JsonObject properties)
+        {
+            return;
+        }
+
+        AddHiddenRequiredScalars(objectSchema, properties, HidesEveryMember, jsonScope, walk);
+
+        foreach ((string memberName, JsonNode? memberNode) in properties)
+        {
+            if (
+                memberName != ExtensionPropertyName
+                && memberNode is JsonObject memberSchema
+                && ProfileSchemaKind.IsObject(memberSchema)
+            )
+            {
+                WalkHiddenObject(memberSchema, $"{jsonScope}.{memberName}", walk);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Adds each required scalar of a scope that <paramref name="filter"/> hides, by the visibility
     /// test the write applies to the scope's members, unless it identifies the resource or a
     /// reference.
     /// </summary>
     private static void AddHiddenRequiredScalars(
         JsonObject objectSchema,
         JsonObject properties,
-        ProfileTreeNode node,
+        ScopeMemberFilter filter,
         string jsonScope,
         Walk walk
     )
@@ -291,7 +362,6 @@ internal static class ProfileExcludedRequestMembers
             return;
         }
 
-        var filter = new ScopeMemberFilter(node.MemberSelection, node.ExplicitPropertyNames);
         foreach (
             string memberName in required.Select(static entry => entry?.GetValue<string>()).OfType<string>()
         )
