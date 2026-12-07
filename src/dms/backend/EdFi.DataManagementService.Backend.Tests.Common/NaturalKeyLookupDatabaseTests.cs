@@ -107,6 +107,24 @@ public abstract class NaturalKeyLookupDatabaseTests
 
     private bool IsPgsql => Dialect == SqlDialect.Pgsql;
 
+    /// <summary>The compiled DS 5.2 mapping set the fixture's database was provisioned from.</summary>
+    private protected MappingSet MappingSet => _mappingSet;
+
+    /// <summary>The seeded School's document, for School 255901.</summary>
+    private protected long SchoolDocumentId => _schoolDocumentId;
+
+    private protected static QualifiedResourceName StudentProgramAssociation => _studentProgramAssociation;
+
+    /// <summary>The seeded StudentProgramAssociation's document.</summary>
+    private protected long AssociationDocumentId => _associationDocumentId;
+
+    /// <summary>
+    /// The seeded StudentProgramAssociation's identity. Its Program reference carries the program type
+    /// descriptor, so one lookup depends on another.
+    /// </summary>
+    private protected static DocumentIdentity SeededAssociationIdentity =>
+        CaptureAssociationIdentity(ProgramName);
+
     private string Q(string name) => IsPgsql ? $"\"{name}\"" : $"[{name}]";
 
     private string Table(string schema, string name) => $"{Q(schema)}.{Q(name)}";
@@ -1013,7 +1031,37 @@ public abstract class NaturalKeyLookupDatabaseTests
     /// <see cref="RelationalWriteTargetLookupSupport.AppendNaturalKeyCaptureTarget"/>, executed on the real
     /// session. Returns the captured document id, or nothing when no target matched.
     /// </summary>
-    private async Task<List<long>> CaptureAsync(QualifiedResourceName resource, DocumentIdentity identity)
+    private Task<List<long>> CaptureAsync(QualifiedResourceName resource, DocumentIdentity identity) =>
+        CaptureAsync(_connection, _transaction, resource, identity);
+
+    /// <summary>
+    /// Runs the POST capture statement on <paramref name="connection"/> and <paramref name="transaction"/>, so a
+    /// test can end the transaction, and with it the capture's row lock, as soon as the capture returns.
+    /// </summary>
+    private protected async Task<List<long>> CaptureAsync(
+        DbConnection connection,
+        DbTransaction transaction,
+        QualifiedResourceName resource,
+        DocumentIdentity identity
+    )
+    {
+        var capture = BuildCaptureCommand(resource, identity);
+
+        var outcomes = await new RelationalCompositeCommandExecution().ExecuteAsync(
+            new RelationalWriteSession(connection, transaction),
+            capture.Command
+        );
+        var captured = (RelationalCompositeCapturedTarget?)
+            outcomes.Single(outcome => outcome.Ordinal == capture.Ordinal).Value;
+
+        return captured is null ? [] : [captured.DocumentId];
+    }
+
+    /// <summary>The sealed composite command holding only the POST capture statement, and that statement's ordinal.</summary>
+    private protected (RelationalCompositeCommand Command, int Ordinal) BuildCaptureCommand(
+        QualifiedResourceName resource,
+        DocumentIdentity identity
+    )
     {
         IRelationalCompositeCommandDialect compositeDialect = IsPgsql
             ? PgsqlCompositeCommandDialect.Instance
@@ -1026,14 +1074,7 @@ public abstract class NaturalKeyLookupDatabaseTests
             identity
         );
 
-        var outcomes = await new RelationalCompositeCommandExecution().ExecuteAsync(
-            new RelationalWriteSession(_connection, _transaction),
-            compositeBuilder.Seal()
-        );
-        var captured = (RelationalCompositeCapturedTarget?)
-            outcomes.Single(outcome => outcome.Ordinal == captureOrdinal).Value;
-
-        return captured is null ? [] : [captured.DocumentId];
+        return (compositeBuilder.Seal(), captureOrdinal);
     }
 
     private Task<RelationalWriteTargetLookupResult> ProbeDescriptorTargetAsync(

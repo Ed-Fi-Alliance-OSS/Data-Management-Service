@@ -1,0 +1,6 @@
+attendance stage-1-hit: 30 logical reads
+attendance stage-1-miss: 26 logical reads
+attendance stage-2-hit: 2024 logical reads
+attendance stage-2-miss: 2014 logical reads
+attendance stage-2-light: 14 logical reads
+student-program-association reads: 12 logical reads

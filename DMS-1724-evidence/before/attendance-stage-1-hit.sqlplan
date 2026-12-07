@@ -1,0 +1,573 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan" Version="1.599" Build="17.0.5065.9">
+  <BatchSequence>
+    <Batch>
+      <Statements>
+        <StmtSimple StatementText="SELECT&#xA;    @dms_composite_target_documentid = d.[DocumentId],&#xA;    @dms_composite_target_contentversion = d.[ContentVersion],&#xA;    @dms_composite_target_documentuuid = d.[DocumentUuid]&#xA;FROM [dms].[Document] d WITH (UPDLOCK, ROWLOCK)&#xA;WHERE d.[DocumentId] = (SELECT root.[DocumentId] FROM [edfi].[StudentSchoolAttendanceEvent] root WHERE root.[AttendanceEventCategoryDescriptor_DescriptorId] = (SELECT x1.[DescriptorId] FROM [dms].[Descriptor] x1 WHERE x1.[UriLowered] = LOWER(@nk1_s0 COLLATE SQL_Latin1_General_CP1_CI_AS) AND x1.[ResourceKeyId] = CAST(28 AS smallint)) AND root.[EventDate] = @nk2_s0 AND root.[School_DocumentId] = (SELECT t1.[DocumentId] FROM [edfi].[School] t1 WHERE t1.[SchoolId] = @nk3_s0) AND root.[Session_DocumentId] = (SELECT t2.[DocumentId] FROM [edfi].[Session] t2 WHERE t2.[School_SchoolId] = @nk4_s0 AND t2.[SchoolYear_SchoolYear] = @nk5_s0 AND t2.[SessionName] = @nk6_s0) AND root.[Student_DocumentId] = (SELECT t3.[DocumentId] FROM [edfi].[Student] t3 WHERE t3.[StudentUniqueId] = @nk7_s0)) AND d.[ResourceKeyId] = @resourceKeyId_s0" StatementId="1" StatementCompId="5" StatementType="SELECT" StatementSqlHandle="0x0900F017FB75C0D9DF7FCA1C07E14684B3DE0000000000000000000000000000000000000000000000000000" DatabaseContextSettingsId="1" ParentObjectId="0" StatementParameterizationType="1" RetrievedFromCache="true" StatementSubTreeCost="0.0203954" StatementEstRows="1" SecurityPolicyApplied="false" StatementOptmLevel="FULL" QueryHash="0x784A79A9C9E1B20D" QueryPlanHash="0xEB0331A9FF931476" StatementOptmEarlyAbortReason="GoodEnoughPlanFound" CardinalityEstimationModelVersion="170">
+          <StatementSetOptions QUOTED_IDENTIFIER="true" ARITHABORT="false" CONCAT_NULL_YIELDS_NULL="true" ANSI_NULLS="true" ANSI_PADDING="true" ANSI_WARNINGS="true" NUMERIC_ROUNDABORT="false"></StatementSetOptions>
+          <QueryPlan CachedPlanSize="96" CompileTime="42" CompileCPU="38" CompileMemory="1896">
+            <MemoryGrantInfo SerialRequiredMemory="0" SerialDesiredMemory="0" GrantedMemory="0" MaxUsedMemory="0"></MemoryGrantInfo>
+            <OptimizerHardwareDependentProperties EstimatedAvailableMemoryGrant="81881" EstimatedPagesCached="81881" EstimatedAvailableDegreeOfParallelism="8" MaxCompileMemory="8747528"></OptimizerHardwareDependentProperties>
+            <OptimizerStatsUsage>
+              <StatisticsInfo LastUpdate="2026-12-07T22:35:41.44" ModificationCount="0" SamplingPercent="100" Statistics="[IX_StudentSchoolAttendanceEvent_SchoolId_Unified_Session_SchoolYear_Session_SessionName_Session_DocumentId]" Table="[StudentSchoolAttendanceEvent]" Schema="[edfi]" Database="[dmsfp4c08df90fe4aa4c8b67]"></StatisticsInfo>
+              <StatisticsInfo LastUpdate="2026-12-07T22:35:41.43" ModificationCount="0" SamplingPercent="100" Statistics="[IX_StudentSchoolAttendanceEvent_SchoolId_Unified_Auth]" Table="[StudentSchoolAttendanceEvent]" Schema="[edfi]" Database="[dmsfp4c08df90fe4aa4c8b67]"></StatisticsInfo>
+              <StatisticsInfo LastUpdate="2026-12-07T22:35:41.49" ModificationCount="0" SamplingPercent="100" Statistics="[PK_Student]" Table="[Student]" Schema="[edfi]" Database="[dmsfp4c08df90fe4aa4c8b67]"></StatisticsInfo>
+              <StatisticsInfo LastUpdate="2026-12-07T22:35:41.47" ModificationCount="0" SamplingPercent="100" Statistics="[UX_Session_RefKey]" Table="[Session]" Schema="[edfi]" Database="[dmsfp4c08df90fe4aa4c8b67]"></StatisticsInfo>
+              <StatisticsInfo LastUpdate="2026-12-07T22:35:41.44" ModificationCount="0" SamplingPercent="100" Statistics="[IX_StudentSchoolAttendanceEvent_Student_DocumentId_Auth]" Table="[StudentSchoolAttendanceEvent]" Schema="[edfi]" Database="[dmsfp4c08df90fe4aa4c8b67]"></StatisticsInfo>
+              <StatisticsInfo LastUpdate="2026-12-07T22:35:40.36" ModificationCount="0" SamplingPercent="100" Statistics="[UX_School_RefKey]" Table="[School]" Schema="[edfi]" Database="[dmsfp4c08df90fe4aa4c8b67]"></StatisticsInfo>
+              <StatisticsInfo LastUpdate="2026-12-07T22:35:41.48" ModificationCount="0" SamplingPercent="100" Statistics="[UX_Session_NK]" Table="[Session]" Schema="[edfi]" Database="[dmsfp4c08df90fe4aa4c8b67]"></StatisticsInfo>
+              <StatisticsInfo LastUpdate="2026-12-07T22:35:41.49" ModificationCount="0" SamplingPercent="100" Statistics="[_WA_Sys_0000000C_461E4E5C]" Table="[Session]" Schema="[edfi]" Database="[dmsfp4c08df90fe4aa4c8b67]"></StatisticsInfo>
+              <StatisticsInfo LastUpdate="2026-12-07T22:35:41.48" ModificationCount="0" SamplingPercent="100" Statistics="[IX_Session_TermDescriptor_DescriptorId]" Table="[Session]" Schema="[edfi]" Database="[dmsfp4c08df90fe4aa4c8b67]"></StatisticsInfo>
+              <StatisticsInfo LastUpdate="2026-12-07T22:35:41.43" ModificationCount="0" SamplingPercent="100" Statistics="[IX_StudentSchoolAttendanceEvent_ContentVersion]" Table="[StudentSchoolAttendanceEvent]" Schema="[edfi]" Database="[dmsfp4c08df90fe4aa4c8b67]"></StatisticsInfo>
+              <StatisticsInfo LastUpdate="2026-12-07T22:35:41.47" ModificationCount="0" SamplingPercent="100" Statistics="[_WA_Sys_00000003_5629CD9C]" Table="[Document]" Schema="[dms]" Database="[dmsfp4c08df90fe4aa4c8b67]"></StatisticsInfo>
+              <StatisticsInfo LastUpdate="2026-12-07T22:35:41.43" ModificationCount="0" SamplingPercent="100" Statistics="[IX_StudentSchoolAttendanceEvent_SchoolId_Unified_School_DocumentId]" Table="[StudentSchoolAttendanceEvent]" Schema="[edfi]" Database="[dmsfp4c08df90fe4aa4c8b67]"></StatisticsInfo>
+              <StatisticsInfo LastUpdate="2026-12-07T22:35:41.44" ModificationCount="0" SamplingPercent="100" Statistics="[IX_StudentSchoolAttendanceEvent_Student_StudentUniqueId_Student_DocumentId]" Table="[StudentSchoolAttendanceEvent]" Schema="[edfi]" Database="[dmsfp4c08df90fe4aa4c8b67]"></StatisticsInfo>
+              <StatisticsInfo LastUpdate="2026-12-07T22:35:40.36" ModificationCount="0" SamplingPercent="100" Statistics="[PK_School]" Table="[School]" Schema="[edfi]" Database="[dmsfp4c08df90fe4aa4c8b67]"></StatisticsInfo>
+              <StatisticsInfo LastUpdate="2026-12-07T22:35:41.11" ModificationCount="31" SamplingPercent="100" Statistics="[PK_Document]" Table="[Document]" Schema="[dms]" Database="[dmsfp4c08df90fe4aa4c8b67]"></StatisticsInfo>
+              <StatisticsInfo LastUpdate="2026-12-07T22:35:41.49" ModificationCount="0" SamplingPercent="100" Statistics="[_WA_Sys_00000008_26268016]" Table="[StudentSchoolAttendanceEvent]" Schema="[edfi]" Database="[dmsfp4c08df90fe4aa4c8b67]"></StatisticsInfo>
+              <StatisticsInfo LastUpdate="2026-12-07T22:35:41.44" ModificationCount="0" SamplingPercent="100" Statistics="[_WA_Sys_00000013_26268016]" Table="[StudentSchoolAttendanceEvent]" Schema="[edfi]" Database="[dmsfp4c08df90fe4aa4c8b67]"></StatisticsInfo>
+              <StatisticsInfo LastUpdate="2026-12-07T22:35:41.43" ModificationCount="0" SamplingPercent="100" Statistics="[IX_StudentSchoolAttendanceEvent_EducationalEnvironmentDescriptor_DescriptorId]" Table="[StudentSchoolAttendanceEvent]" Schema="[edfi]" Database="[dmsfp4c08df90fe4aa4c8b67]"></StatisticsInfo>
+              <StatisticsInfo LastUpdate="2026-12-07T22:35:41.42" ModificationCount="0" SamplingPercent="100" Statistics="[UX_StudentSchoolAttendanceEvent_NK]" Table="[StudentSchoolAttendanceEvent]" Schema="[edfi]" Database="[dmsfp4c08df90fe4aa4c8b67]"></StatisticsInfo>
+              <StatisticsInfo LastUpdate="2026-12-07T22:35:40.24" ModificationCount="5" SamplingPercent="100" Statistics="[IX_Descriptor_ResourceKeyId_DocumentId]" Table="[Descriptor]" Schema="[dms]" Database="[dmsfp4c08df90fe4aa4c8b67]"></StatisticsInfo>
+              <StatisticsInfo LastUpdate="2026-12-07T22:35:41.48" ModificationCount="0" SamplingPercent="100" Statistics="[IX_Session_SchoolYear_SchoolYear_SchoolYear_DocumentId]" Table="[Session]" Schema="[edfi]" Database="[dmsfp4c08df90fe4aa4c8b67]"></StatisticsInfo>
+              <StatisticsInfo LastUpdate="2026-12-07T22:35:41.47" ModificationCount="0" SamplingPercent="100" Statistics="[_WA_Sys_00000006_26268016]" Table="[StudentSchoolAttendanceEvent]" Schema="[edfi]" Database="[dmsfp4c08df90fe4aa4c8b67]"></StatisticsInfo>
+              <StatisticsInfo LastUpdate="2026-12-07T22:35:41.48" ModificationCount="0" SamplingPercent="100" Statistics="[IX_Session_School_SchoolId_School_DocumentId]" Table="[Session]" Schema="[edfi]" Database="[dmsfp4c08df90fe4aa4c8b67]"></StatisticsInfo>
+              <StatisticsInfo LastUpdate="2026-12-07T22:35:41.20" ModificationCount="0" SamplingPercent="100" Statistics="[UX_Student_RefKey]" Table="[Student]" Schema="[edfi]" Database="[dmsfp4c08df90fe4aa4c8b67]"></StatisticsInfo>
+              <StatisticsInfo LastUpdate="2026-12-07T22:35:41.48" ModificationCount="0" SamplingPercent="100" Statistics="[IX_Session_ContentVersion]" Table="[Session]" Schema="[edfi]" Database="[dmsfp4c08df90fe4aa4c8b67]"></StatisticsInfo>
+            </OptimizerStatsUsage>
+            <RelOp NodeId="0" PhysicalOp="Nested Loops" LogicalOp="Inner Join" EstimateRows="1" EstimateIO="0" EstimateCPU="4.18e-06" AvgRowSize="39" EstimatedTotalSubtreeCost="0.0203954" Parallel="0" EstimateRebinds="0" EstimateRewinds="0" EstimatedExecutionMode="Row">
+              <OutputList>
+                <ColumnReference Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[dms]" Table="[Document]" Alias="[d]" Column="DocumentId"></ColumnReference>
+                <ColumnReference Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[dms]" Table="[Document]" Alias="[d]" Column="DocumentUuid"></ColumnReference>
+                <ColumnReference Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[dms]" Table="[Document]" Alias="[d]" Column="ContentVersion"></ColumnReference>
+              </OutputList>
+              <NestedLoops Optimized="0">
+                <OuterReferences>
+                  <ColumnReference Column="Expr1013"></ColumnReference>
+                </OuterReferences>
+                <RelOp NodeId="1" PhysicalOp="Assert" LogicalOp="Assert" EstimateRows="1" EstimateIO="0" EstimateCPU="4.8e-07" AvgRowSize="15" EstimatedTotalSubtreeCost="0.0171076" Parallel="0" EstimateRebinds="0" EstimateRewinds="0" EstimatedExecutionMode="Row">
+                  <OutputList>
+                    <ColumnReference Column="Expr1013"></ColumnReference>
+                  </OutputList>
+                  <Assert StartupExpression="0">
+                    <RelOp NodeId="2" PhysicalOp="Stream Aggregate" LogicalOp="Aggregate" EstimateRows="1" EstimateIO="0" EstimateCPU="1.1e-06" AvgRowSize="23" EstimatedTotalSubtreeCost="0.0171071" Parallel="0" EstimateRebinds="0" EstimateRewinds="0" EstimatedExecutionMode="Row">
+                      <OutputList>
+                        <ColumnReference Column="Expr1012"></ColumnReference>
+                        <ColumnReference Column="Expr1013"></ColumnReference>
+                      </OutputList>
+                      <StreamAggregate>
+                        <DefinedValues>
+                          <DefinedValue>
+                            <ColumnReference Column="Expr1012"></ColumnReference>
+                            <ScalarOperator ScalarString="Count(*)">
+                              <Aggregate AggType="countstar" Distinct="0"></Aggregate>
+                            </ScalarOperator>
+                          </DefinedValue>
+                          <DefinedValue>
+                            <ColumnReference Column="Expr1013"></ColumnReference>
+                            <ScalarOperator ScalarString="ANY([dmsfp4c08df90fe4aa4c8b67].[edfi].[StudentSchoolAttendanceEvent].[DocumentId] as [root].[DocumentId])">
+                              <Aggregate Distinct="0" AggType="ANY">
+                                <ScalarOperator>
+                                  <Identifier>
+                                    <ColumnReference Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[edfi]" Table="[StudentSchoolAttendanceEvent]" Alias="[root]" Column="DocumentId"></ColumnReference>
+                                  </Identifier>
+                                </ScalarOperator>
+                              </Aggregate>
+                            </ScalarOperator>
+                          </DefinedValue>
+                        </DefinedValues>
+                        <RelOp NodeId="3" PhysicalOp="Nested Loops" LogicalOp="Inner Join" EstimateRows="1" EstimateIO="0" EstimateCPU="4.18e-06" AvgRowSize="15" EstimatedTotalSubtreeCost="0.017106" Parallel="0" EstimateRebinds="0" EstimateRewinds="0" EstimatedExecutionMode="Row">
+                          <OutputList>
+                            <ColumnReference Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[edfi]" Table="[StudentSchoolAttendanceEvent]" Alias="[root]" Column="DocumentId"></ColumnReference>
+                          </OutputList>
+                          <NestedLoops Optimized="0">
+                            <OuterReferences>
+                              <ColumnReference Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[edfi]" Table="[StudentSchoolAttendanceEvent]" Alias="[root]" Column="School_DocumentId"></ColumnReference>
+                            </OuterReferences>
+                            <RelOp NodeId="4" PhysicalOp="Nested Loops" LogicalOp="Inner Join" EstimateRows="1" EstimateIO="0" EstimateCPU="4.18e-06" AvgRowSize="23" EstimatedTotalSubtreeCost="0.0138187" Parallel="0" EstimateRebinds="0" EstimateRewinds="0" EstimatedExecutionMode="Row">
+                              <OutputList>
+                                <ColumnReference Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[edfi]" Table="[StudentSchoolAttendanceEvent]" Alias="[root]" Column="DocumentId"></ColumnReference>
+                                <ColumnReference Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[edfi]" Table="[StudentSchoolAttendanceEvent]" Alias="[root]" Column="School_DocumentId"></ColumnReference>
+                              </OutputList>
+                              <NestedLoops Optimized="0">
+                                <Predicate>
+                                  <ScalarOperator ScalarString="[Expr1017]=[dmsfp4c08df90fe4aa4c8b67].[edfi].[StudentSchoolAttendanceEvent].[Session_DocumentId] as [root].[Session_DocumentId]">
+                                    <Compare CompareOp="EQ">
+                                      <ScalarOperator>
+                                        <Identifier>
+                                          <ColumnReference Column="Expr1017"></ColumnReference>
+                                        </Identifier>
+                                      </ScalarOperator>
+                                      <ScalarOperator>
+                                        <Identifier>
+                                          <ColumnReference Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[edfi]" Table="[StudentSchoolAttendanceEvent]" Alias="[root]" Column="Session_DocumentId"></ColumnReference>
+                                        </Identifier>
+                                      </ScalarOperator>
+                                    </Compare>
+                                  </ScalarOperator>
+                                </Predicate>
+                                <RelOp NodeId="5" PhysicalOp="Assert" LogicalOp="Assert" EstimateRows="1" EstimateIO="0" EstimateCPU="4.8e-07" AvgRowSize="15" EstimatedTotalSubtreeCost="0.00328468" Parallel="0" EstimateRebinds="0" EstimateRewinds="0" EstimatedExecutionMode="Row">
+                                  <OutputList>
+                                    <ColumnReference Column="Expr1017"></ColumnReference>
+                                  </OutputList>
+                                  <Assert StartupExpression="0">
+                                    <RelOp NodeId="6" PhysicalOp="Stream Aggregate" LogicalOp="Aggregate" EstimateRows="1" EstimateIO="0" EstimateCPU="1.1e-06" AvgRowSize="23" EstimatedTotalSubtreeCost="0.0032842" Parallel="0" EstimateRebinds="0" EstimateRewinds="0" EstimatedExecutionMode="Row">
+                                      <OutputList>
+                                        <ColumnReference Column="Expr1016"></ColumnReference>
+                                        <ColumnReference Column="Expr1017"></ColumnReference>
+                                      </OutputList>
+                                      <StreamAggregate>
+                                        <DefinedValues>
+                                          <DefinedValue>
+                                            <ColumnReference Column="Expr1016"></ColumnReference>
+                                            <ScalarOperator ScalarString="Count(*)">
+                                              <Aggregate AggType="countstar" Distinct="0"></Aggregate>
+                                            </ScalarOperator>
+                                          </DefinedValue>
+                                          <DefinedValue>
+                                            <ColumnReference Column="Expr1017"></ColumnReference>
+                                            <ScalarOperator ScalarString="ANY([dmsfp4c08df90fe4aa4c8b67].[edfi].[Session].[DocumentId] as [t2].[DocumentId])">
+                                              <Aggregate Distinct="0" AggType="ANY">
+                                                <ScalarOperator>
+                                                  <Identifier>
+                                                    <ColumnReference Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[edfi]" Table="[Session]" Alias="[t2]" Column="DocumentId"></ColumnReference>
+                                                  </Identifier>
+                                                </ScalarOperator>
+                                              </Aggregate>
+                                            </ScalarOperator>
+                                          </DefinedValue>
+                                        </DefinedValues>
+                                        <RelOp NodeId="7" PhysicalOp="Index Seek" LogicalOp="Index Seek" EstimateRows="1" EstimatedRowsRead="1" EstimateIO="0.003125" EstimateCPU="0.0001581" AvgRowSize="15" EstimatedTotalSubtreeCost="0.0032831" TableCardinality="1" Parallel="0" EstimateRebinds="0" EstimateRewinds="0" EstimatedExecutionMode="Row">
+                                          <OutputList>
+                                            <ColumnReference Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[edfi]" Table="[Session]" Alias="[t2]" Column="DocumentId"></ColumnReference>
+                                          </OutputList>
+                                          <IndexScan Ordered="1" ScanDirection="FORWARD" ForcedIndex="0" ForceSeek="0" ForceScan="0" NoExpandHint="0" Storage="RowStore">
+                                            <DefinedValues>
+                                              <DefinedValue>
+                                                <ColumnReference Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[edfi]" Table="[Session]" Alias="[t2]" Column="DocumentId"></ColumnReference>
+                                              </DefinedValue>
+                                            </DefinedValues>
+                                            <Object Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[edfi]" Table="[Session]" Index="[UX_Session_RefKey]" Alias="[t2]" IndexKind="NonClustered" Storage="RowStore"></Object>
+                                            <SeekPredicates>
+                                              <SeekPredicateNew>
+                                                <SeekKeys>
+                                                  <Prefix ScanType="EQ">
+                                                    <RangeColumns>
+                                                      <ColumnReference Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[edfi]" Table="[Session]" Alias="[t2]" Column="School_SchoolId"></ColumnReference>
+                                                      <ColumnReference Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[edfi]" Table="[Session]" Alias="[t2]" Column="SchoolYear_SchoolYear"></ColumnReference>
+                                                      <ColumnReference Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[edfi]" Table="[Session]" Alias="[t2]" Column="SessionName"></ColumnReference>
+                                                    </RangeColumns>
+                                                    <RangeExpressions>
+                                                      <ScalarOperator ScalarString="[@nk4_s0]">
+                                                        <Identifier>
+                                                          <ColumnReference Column="@nk4_s0"></ColumnReference>
+                                                        </Identifier>
+                                                      </ScalarOperator>
+                                                      <ScalarOperator ScalarString="[@nk5_s0]">
+                                                        <Identifier>
+                                                          <ColumnReference Column="@nk5_s0"></ColumnReference>
+                                                        </Identifier>
+                                                      </ScalarOperator>
+                                                      <ScalarOperator ScalarString="[@nk6_s0]">
+                                                        <Identifier>
+                                                          <ColumnReference Column="@nk6_s0"></ColumnReference>
+                                                        </Identifier>
+                                                      </ScalarOperator>
+                                                    </RangeExpressions>
+                                                  </Prefix>
+                                                </SeekKeys>
+                                              </SeekPredicateNew>
+                                            </SeekPredicates>
+                                          </IndexScan>
+                                        </RelOp>
+                                      </StreamAggregate>
+                                    </RelOp>
+                                    <Predicate>
+                                      <ScalarOperator ScalarString="CASE WHEN [Expr1016]&gt;(1) THEN (0) ELSE NULL END">
+                                        <IF>
+                                          <Condition>
+                                            <ScalarOperator>
+                                              <Compare CompareOp="GT">
+                                                <ScalarOperator>
+                                                  <Identifier>
+                                                    <ColumnReference Column="Expr1016"></ColumnReference>
+                                                  </Identifier>
+                                                </ScalarOperator>
+                                                <ScalarOperator>
+                                                  <Const ConstValue="(1)"></Const>
+                                                </ScalarOperator>
+                                              </Compare>
+                                            </ScalarOperator>
+                                          </Condition>
+                                          <Then>
+                                            <ScalarOperator>
+                                              <Const ConstValue="(0)"></Const>
+                                            </ScalarOperator>
+                                          </Then>
+                                          <Else>
+                                            <ScalarOperator>
+                                              <Const ConstValue="NULL"></Const>
+                                            </ScalarOperator>
+                                          </Else>
+                                        </IF>
+                                      </ScalarOperator>
+                                    </Predicate>
+                                  </Assert>
+                                </RelOp>
+                                <RelOp NodeId="8" PhysicalOp="Nested Loops" LogicalOp="Inner Join" EstimateRows="1" EstimateIO="0" EstimateCPU="2.09e-05" AvgRowSize="31" EstimatedTotalSubtreeCost="0.0105296" Parallel="0" EstimateRebinds="0" EstimateRewinds="0" EstimatedExecutionMode="Row">
+                                  <OutputList>
+                                    <ColumnReference Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[edfi]" Table="[StudentSchoolAttendanceEvent]" Alias="[root]" Column="DocumentId"></ColumnReference>
+                                    <ColumnReference Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[edfi]" Table="[StudentSchoolAttendanceEvent]" Alias="[root]" Column="School_DocumentId"></ColumnReference>
+                                    <ColumnReference Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[edfi]" Table="[StudentSchoolAttendanceEvent]" Alias="[root]" Column="Session_DocumentId"></ColumnReference>
+                                  </OutputList>
+                                  <NestedLoops Optimized="0">
+                                    <OuterReferences>
+                                      <ColumnReference Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[edfi]" Table="[StudentSchoolAttendanceEvent]" Alias="[root]" Column="Student_DocumentId"></ColumnReference>
+                                    </OuterReferences>
+                                    <RelOp NodeId="9" PhysicalOp="Nested Loops" LogicalOp="Inner Join" EstimateRows="5" EstimateIO="0" EstimateCPU="2.09e-05" AvgRowSize="39" EstimatedTotalSubtreeCost="0.00659318" Parallel="0" EstimateRebinds="0" EstimateRewinds="0" EstimatedExecutionMode="Row">
+                                      <OutputList>
+                                        <ColumnReference Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[edfi]" Table="[StudentSchoolAttendanceEvent]" Alias="[root]" Column="DocumentId"></ColumnReference>
+                                        <ColumnReference Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[edfi]" Table="[StudentSchoolAttendanceEvent]" Alias="[root]" Column="School_DocumentId"></ColumnReference>
+                                        <ColumnReference Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[edfi]" Table="[StudentSchoolAttendanceEvent]" Alias="[root]" Column="Session_DocumentId"></ColumnReference>
+                                        <ColumnReference Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[edfi]" Table="[StudentSchoolAttendanceEvent]" Alias="[root]" Column="Student_DocumentId"></ColumnReference>
+                                      </OutputList>
+                                      <NestedLoops Optimized="0">
+                                        <OuterReferences>
+                                          <ColumnReference Column="Expr1015"></ColumnReference>
+                                        </OuterReferences>
+                                        <RelOp NodeId="10" PhysicalOp="Assert" LogicalOp="Assert" EstimateRows="1" EstimateIO="0" EstimateCPU="4.8e-07" AvgRowSize="11" EstimatedTotalSubtreeCost="0.00328478" Parallel="0" EstimateRebinds="0" EstimateRewinds="0" EstimatedExecutionMode="Row">
+                                          <OutputList>
+                                            <ColumnReference Column="Expr1015"></ColumnReference>
+                                          </OutputList>
+                                          <Assert StartupExpression="0">
+                                            <RelOp NodeId="11" PhysicalOp="Stream Aggregate" LogicalOp="Aggregate" EstimateRows="1" EstimateIO="0" EstimateCPU="1.1e-06" AvgRowSize="19" EstimatedTotalSubtreeCost="0.0032843" Parallel="0" EstimateRebinds="0" EstimateRewinds="0" EstimatedExecutionMode="Row">
+                                              <OutputList>
+                                                <ColumnReference Column="Expr1014"></ColumnReference>
+                                                <ColumnReference Column="Expr1015"></ColumnReference>
+                                              </OutputList>
+                                              <StreamAggregate>
+                                                <DefinedValues>
+                                                  <DefinedValue>
+                                                    <ColumnReference Column="Expr1014"></ColumnReference>
+                                                    <ScalarOperator ScalarString="Count(*)">
+                                                      <Aggregate AggType="countstar" Distinct="0"></Aggregate>
+                                                    </ScalarOperator>
+                                                  </DefinedValue>
+                                                  <DefinedValue>
+                                                    <ColumnReference Column="Expr1015"></ColumnReference>
+                                                    <ScalarOperator ScalarString="ANY([dmsfp4c08df90fe4aa4c8b67].[dms].[Descriptor].[DescriptorId] as [x1].[DescriptorId])">
+                                                      <Aggregate Distinct="0" AggType="ANY">
+                                                        <ScalarOperator>
+                                                          <Identifier>
+                                                            <ColumnReference Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[dms]" Table="[Descriptor]" Alias="[x1]" Column="DescriptorId"></ColumnReference>
+                                                          </Identifier>
+                                                        </ScalarOperator>
+                                                      </Aggregate>
+                                                    </ScalarOperator>
+                                                  </DefinedValue>
+                                                </DefinedValues>
+                                                <RelOp NodeId="13" PhysicalOp="Index Seek" LogicalOp="Index Seek" EstimateRows="1" EstimatedRowsRead="1" EstimateIO="0.003125" EstimateCPU="0.0001581" AvgRowSize="11" EstimatedTotalSubtreeCost="0.0032831" TableCardinality="6" Parallel="0" EstimateRebinds="0" EstimateRewinds="0" EstimatedExecutionMode="Row">
+                                                  <OutputList>
+                                                    <ColumnReference Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[dms]" Table="[Descriptor]" Alias="[x1]" Column="DescriptorId"></ColumnReference>
+                                                  </OutputList>
+                                                  <IndexScan Ordered="1" ScanDirection="FORWARD" ForcedIndex="0" ForceSeek="0" ForceScan="0" NoExpandHint="0" Storage="RowStore">
+                                                    <DefinedValues>
+                                                      <DefinedValue>
+                                                        <ColumnReference Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[dms]" Table="[Descriptor]" Alias="[x1]" Column="DescriptorId"></ColumnReference>
+                                                      </DefinedValue>
+                                                    </DefinedValues>
+                                                    <Object Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[dms]" Table="[Descriptor]" Index="[UX_Descriptor_UriLowered_ResourceKeyId]" Alias="[x1]" IndexKind="NonClustered" Storage="RowStore"></Object>
+                                                    <SeekPredicates>
+                                                      <SeekPredicateNew>
+                                                        <SeekKeys>
+                                                          <Prefix ScanType="EQ">
+                                                            <RangeColumns>
+                                                              <ColumnReference Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[dms]" Table="[Descriptor]" Alias="[x1]" Column="UriLowered" ComputedColumn="1"></ColumnReference>
+                                                              <ColumnReference Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[dms]" Table="[Descriptor]" Alias="[x1]" Column="ResourceKeyId"></ColumnReference>
+                                                            </RangeColumns>
+                                                            <RangeExpressions>
+                                                              <ScalarOperator ScalarString="lower([@nk1_s0])">
+                                                                <Identifier>
+                                                                  <ColumnReference Column="ConstExpr1011">
+                                                                    <ScalarOperator>
+                                                                      <Intrinsic FunctionName="lower">
+                                                                        <ScalarOperator>
+                                                                          <Identifier>
+                                                                            <ColumnReference Column="@nk1_s0"></ColumnReference>
+                                                                          </Identifier>
+                                                                        </ScalarOperator>
+                                                                      </Intrinsic>
+                                                                    </ScalarOperator>
+                                                                  </ColumnReference>
+                                                                </Identifier>
+                                                              </ScalarOperator>
+                                                              <ScalarOperator ScalarString="(28)">
+                                                                <Const ConstValue="(28)"></Const>
+                                                              </ScalarOperator>
+                                                            </RangeExpressions>
+                                                          </Prefix>
+                                                        </SeekKeys>
+                                                      </SeekPredicateNew>
+                                                    </SeekPredicates>
+                                                  </IndexScan>
+                                                </RelOp>
+                                              </StreamAggregate>
+                                            </RelOp>
+                                            <Predicate>
+                                              <ScalarOperator ScalarString="CASE WHEN [Expr1014]&gt;(1) THEN (0) ELSE NULL END">
+                                                <IF>
+                                                  <Condition>
+                                                    <ScalarOperator>
+                                                      <Compare CompareOp="GT">
+                                                        <ScalarOperator>
+                                                          <Identifier>
+                                                            <ColumnReference Column="Expr1014"></ColumnReference>
+                                                          </Identifier>
+                                                        </ScalarOperator>
+                                                        <ScalarOperator>
+                                                          <Const ConstValue="(1)"></Const>
+                                                        </ScalarOperator>
+                                                      </Compare>
+                                                    </ScalarOperator>
+                                                  </Condition>
+                                                  <Then>
+                                                    <ScalarOperator>
+                                                      <Const ConstValue="(0)"></Const>
+                                                    </ScalarOperator>
+                                                  </Then>
+                                                  <Else>
+                                                    <ScalarOperator>
+                                                      <Const ConstValue="NULL"></Const>
+                                                    </ScalarOperator>
+                                                  </Else>
+                                                </IF>
+                                              </ScalarOperator>
+                                            </Predicate>
+                                          </Assert>
+                                        </RelOp>
+                                        <RelOp NodeId="14" PhysicalOp="Index Seek" LogicalOp="Index Seek" EstimateRows="5" EstimatedRowsRead="5" EstimateIO="0.003125" EstimateCPU="0.0001625" AvgRowSize="39" EstimatedTotalSubtreeCost="0.0032875" TableCardinality="31" Parallel="0" EstimateRebinds="0" EstimateRewinds="0" EstimatedExecutionMode="Row">
+                                          <OutputList>
+                                            <ColumnReference Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[edfi]" Table="[StudentSchoolAttendanceEvent]" Alias="[root]" Column="DocumentId"></ColumnReference>
+                                            <ColumnReference Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[edfi]" Table="[StudentSchoolAttendanceEvent]" Alias="[root]" Column="School_DocumentId"></ColumnReference>
+                                            <ColumnReference Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[edfi]" Table="[StudentSchoolAttendanceEvent]" Alias="[root]" Column="Session_DocumentId"></ColumnReference>
+                                            <ColumnReference Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[edfi]" Table="[StudentSchoolAttendanceEvent]" Alias="[root]" Column="Student_DocumentId"></ColumnReference>
+                                          </OutputList>
+                                          <IndexScan Ordered="1" ScanDirection="FORWARD" ForcedIndex="0" ForceSeek="0" ForceScan="0" NoExpandHint="0" Storage="RowStore">
+                                            <DefinedValues>
+                                              <DefinedValue>
+                                                <ColumnReference Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[edfi]" Table="[StudentSchoolAttendanceEvent]" Alias="[root]" Column="DocumentId"></ColumnReference>
+                                              </DefinedValue>
+                                              <DefinedValue>
+                                                <ColumnReference Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[edfi]" Table="[StudentSchoolAttendanceEvent]" Alias="[root]" Column="School_DocumentId"></ColumnReference>
+                                              </DefinedValue>
+                                              <DefinedValue>
+                                                <ColumnReference Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[edfi]" Table="[StudentSchoolAttendanceEvent]" Alias="[root]" Column="Session_DocumentId"></ColumnReference>
+                                              </DefinedValue>
+                                              <DefinedValue>
+                                                <ColumnReference Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[edfi]" Table="[StudentSchoolAttendanceEvent]" Alias="[root]" Column="Student_DocumentId"></ColumnReference>
+                                              </DefinedValue>
+                                            </DefinedValues>
+                                            <Object Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[edfi]" Table="[StudentSchoolAttendanceEvent]" Index="[UX_StudentSchoolAttendanceEvent_NK]" Alias="[root]" IndexKind="NonClustered" Storage="RowStore"></Object>
+                                            <SeekPredicates>
+                                              <SeekPredicateNew>
+                                                <SeekKeys>
+                                                  <Prefix ScanType="EQ">
+                                                    <RangeColumns>
+                                                      <ColumnReference Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[edfi]" Table="[StudentSchoolAttendanceEvent]" Alias="[root]" Column="AttendanceEventCategoryDescriptor_DescriptorId"></ColumnReference>
+                                                      <ColumnReference Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[edfi]" Table="[StudentSchoolAttendanceEvent]" Alias="[root]" Column="EventDate"></ColumnReference>
+                                                    </RangeColumns>
+                                                    <RangeExpressions>
+                                                      <ScalarOperator ScalarString="[Expr1015]">
+                                                        <Identifier>
+                                                          <ColumnReference Column="Expr1015"></ColumnReference>
+                                                        </Identifier>
+                                                      </ScalarOperator>
+                                                      <ScalarOperator ScalarString="[@nk2_s0]">
+                                                        <Identifier>
+                                                          <ColumnReference Column="@nk2_s0"></ColumnReference>
+                                                        </Identifier>
+                                                      </ScalarOperator>
+                                                    </RangeExpressions>
+                                                  </Prefix>
+                                                </SeekKeys>
+                                              </SeekPredicateNew>
+                                            </SeekPredicates>
+                                          </IndexScan>
+                                        </RelOp>
+                                      </NestedLoops>
+                                    </RelOp>
+                                    <RelOp NodeId="15" PhysicalOp="Index Seek" LogicalOp="Index Seek" EstimateRows="1" EstimatedRowsRead="1" EstimateIO="0.003125" EstimateCPU="0.0001581" AvgRowSize="9" EstimatedTotalSubtreeCost="0.0039155" TableCardinality="1004" Parallel="0" EstimateRebinds="3.39345" EstimateRewinds="0.606546" EstimatedExecutionMode="Row">
+                                      <OutputList></OutputList>
+                                      <IndexScan Ordered="1" ScanDirection="FORWARD" ForcedIndex="0" ForceSeek="0" ForceScan="0" NoExpandHint="0" Storage="RowStore">
+                                        <DefinedValues></DefinedValues>
+                                        <Object Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[edfi]" Table="[Student]" Index="[UX_Student_RefKey]" Alias="[t3]" IndexKind="NonClustered" Storage="RowStore"></Object>
+                                        <SeekPredicates>
+                                          <SeekPredicateNew>
+                                            <SeekKeys>
+                                              <Prefix ScanType="EQ">
+                                                <RangeColumns>
+                                                  <ColumnReference Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[edfi]" Table="[Student]" Alias="[t3]" Column="StudentUniqueId"></ColumnReference>
+                                                  <ColumnReference Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[edfi]" Table="[Student]" Alias="[t3]" Column="DocumentId"></ColumnReference>
+                                                </RangeColumns>
+                                                <RangeExpressions>
+                                                  <ScalarOperator ScalarString="[@nk7_s0]">
+                                                    <Identifier>
+                                                      <ColumnReference Column="@nk7_s0"></ColumnReference>
+                                                    </Identifier>
+                                                  </ScalarOperator>
+                                                  <ScalarOperator ScalarString="[dmsfp4c08df90fe4aa4c8b67].[edfi].[StudentSchoolAttendanceEvent].[Student_DocumentId] as [root].[Student_DocumentId]">
+                                                    <Identifier>
+                                                      <ColumnReference Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[edfi]" Table="[StudentSchoolAttendanceEvent]" Alias="[root]" Column="Student_DocumentId"></ColumnReference>
+                                                    </Identifier>
+                                                  </ScalarOperator>
+                                                </RangeExpressions>
+                                              </Prefix>
+                                            </SeekKeys>
+                                          </SeekPredicateNew>
+                                        </SeekPredicates>
+                                      </IndexScan>
+                                    </RelOp>
+                                  </NestedLoops>
+                                </RelOp>
+                              </NestedLoops>
+                            </RelOp>
+                            <RelOp NodeId="16" PhysicalOp="Index Seek" LogicalOp="Index Seek" EstimateRows="1" EstimatedRowsRead="1" EstimateIO="0.003125" EstimateCPU="0.0001581" AvgRowSize="9" EstimatedTotalSubtreeCost="0.0032831" TableCardinality="1" Parallel="0" EstimateRebinds="0" EstimateRewinds="0" EstimatedExecutionMode="Row">
+                              <OutputList></OutputList>
+                              <IndexScan Ordered="1" ScanDirection="FORWARD" ForcedIndex="0" ForceSeek="0" ForceScan="0" NoExpandHint="0" Storage="RowStore">
+                                <DefinedValues></DefinedValues>
+                                <Object Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[edfi]" Table="[School]" Index="[UX_School_RefKey]" Alias="[t1]" IndexKind="NonClustered" Storage="RowStore"></Object>
+                                <SeekPredicates>
+                                  <SeekPredicateNew>
+                                    <SeekKeys>
+                                      <Prefix ScanType="EQ">
+                                        <RangeColumns>
+                                          <ColumnReference Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[edfi]" Table="[School]" Alias="[t1]" Column="SchoolId"></ColumnReference>
+                                          <ColumnReference Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[edfi]" Table="[School]" Alias="[t1]" Column="DocumentId"></ColumnReference>
+                                        </RangeColumns>
+                                        <RangeExpressions>
+                                          <ScalarOperator ScalarString="[@nk3_s0]">
+                                            <Identifier>
+                                              <ColumnReference Column="@nk3_s0"></ColumnReference>
+                                            </Identifier>
+                                          </ScalarOperator>
+                                          <ScalarOperator ScalarString="[dmsfp4c08df90fe4aa4c8b67].[edfi].[StudentSchoolAttendanceEvent].[School_DocumentId] as [root].[School_DocumentId]">
+                                            <Identifier>
+                                              <ColumnReference Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[edfi]" Table="[StudentSchoolAttendanceEvent]" Alias="[root]" Column="School_DocumentId"></ColumnReference>
+                                            </Identifier>
+                                          </ScalarOperator>
+                                        </RangeExpressions>
+                                      </Prefix>
+                                    </SeekKeys>
+                                  </SeekPredicateNew>
+                                </SeekPredicates>
+                              </IndexScan>
+                            </RelOp>
+                          </NestedLoops>
+                        </RelOp>
+                      </StreamAggregate>
+                    </RelOp>
+                    <Predicate>
+                      <ScalarOperator ScalarString="CASE WHEN [Expr1012]&gt;(1) THEN (0) ELSE NULL END">
+                        <IF>
+                          <Condition>
+                            <ScalarOperator>
+                              <Compare CompareOp="GT">
+                                <ScalarOperator>
+                                  <Identifier>
+                                    <ColumnReference Column="Expr1012"></ColumnReference>
+                                  </Identifier>
+                                </ScalarOperator>
+                                <ScalarOperator>
+                                  <Const ConstValue="(1)"></Const>
+                                </ScalarOperator>
+                              </Compare>
+                            </ScalarOperator>
+                          </Condition>
+                          <Then>
+                            <ScalarOperator>
+                              <Const ConstValue="(0)"></Const>
+                            </ScalarOperator>
+                          </Then>
+                          <Else>
+                            <ScalarOperator>
+                              <Const ConstValue="NULL"></Const>
+                            </ScalarOperator>
+                          </Else>
+                        </IF>
+                      </ScalarOperator>
+                    </Predicate>
+                  </Assert>
+                </RelOp>
+                <RelOp NodeId="17" PhysicalOp="Clustered Index Seek" LogicalOp="Clustered Index Seek" EstimateRows="1" EstimatedRowsRead="1" EstimateIO="0.003125" EstimateCPU="0.0001581" AvgRowSize="41" EstimatedTotalSubtreeCost="0.0032831" TableCardinality="1047" Parallel="0" EstimateRebinds="0" EstimateRewinds="0" EstimatedExecutionMode="Row">
+                  <OutputList>
+                    <ColumnReference Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[dms]" Table="[Document]" Alias="[d]" Column="DocumentId"></ColumnReference>
+                    <ColumnReference Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[dms]" Table="[Document]" Alias="[d]" Column="DocumentUuid"></ColumnReference>
+                    <ColumnReference Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[dms]" Table="[Document]" Alias="[d]" Column="ContentVersion"></ColumnReference>
+                  </OutputList>
+                  <IndexScan Ordered="1" ScanDirection="FORWARD" ForcedIndex="0" ForceSeek="0" ForceScan="0" NoExpandHint="0" Storage="RowStore">
+                    <DefinedValues>
+                      <DefinedValue>
+                        <ColumnReference Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[dms]" Table="[Document]" Alias="[d]" Column="DocumentId"></ColumnReference>
+                      </DefinedValue>
+                      <DefinedValue>
+                        <ColumnReference Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[dms]" Table="[Document]" Alias="[d]" Column="DocumentUuid"></ColumnReference>
+                      </DefinedValue>
+                      <DefinedValue>
+                        <ColumnReference Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[dms]" Table="[Document]" Alias="[d]" Column="ContentVersion"></ColumnReference>
+                      </DefinedValue>
+                    </DefinedValues>
+                    <Object Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[dms]" Table="[Document]" Index="[PK_Document]" Alias="[d]" IndexKind="Clustered" Storage="RowStore"></Object>
+                    <SeekPredicates>
+                      <SeekPredicateNew>
+                        <SeekKeys>
+                          <Prefix ScanType="EQ">
+                            <RangeColumns>
+                              <ColumnReference Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[dms]" Table="[Document]" Alias="[d]" Column="DocumentId"></ColumnReference>
+                            </RangeColumns>
+                            <RangeExpressions>
+                              <ScalarOperator ScalarString="[Expr1013]">
+                                <Identifier>
+                                  <ColumnReference Column="Expr1013"></ColumnReference>
+                                </Identifier>
+                              </ScalarOperator>
+                            </RangeExpressions>
+                          </Prefix>
+                        </SeekKeys>
+                      </SeekPredicateNew>
+                    </SeekPredicates>
+                    <Predicate>
+                      <ScalarOperator ScalarString="[dmsfp4c08df90fe4aa4c8b67].[dms].[Document].[ResourceKeyId] as [d].[ResourceKeyId]=[@resourceKeyId_s0]">
+                        <Compare CompareOp="EQ">
+                          <ScalarOperator>
+                            <Identifier>
+                              <ColumnReference Database="[dmsfp4c08df90fe4aa4c8b67]" Schema="[dms]" Table="[Document]" Alias="[d]" Column="ResourceKeyId"></ColumnReference>
+                            </Identifier>
+                          </ScalarOperator>
+                          <ScalarOperator>
+                            <Identifier>
+                              <ColumnReference Column="@resourceKeyId_s0"></ColumnReference>
+                            </Identifier>
+                          </ScalarOperator>
+                        </Compare>
+                      </ScalarOperator>
+                    </Predicate>
+                  </IndexScan>
+                </RelOp>
+              </NestedLoops>
+            </RelOp>
+            <ParameterList>
+              <ColumnReference Column="@resourceKeyId_s0" ParameterDataType="smallint" ParameterCompiledValue="(311)"></ColumnReference>
+              <ColumnReference Column="@nk7_s0" ParameterDataType="nvarchar(32)" ParameterCompiledValue="N'ATT-HEAVY'"></ColumnReference>
+              <ColumnReference Column="@nk6_s0" ParameterDataType="nvarchar(60)" ParameterCompiledValue="N'DMS-1724 Attendance'"></ColumnReference>
+              <ColumnReference Column="@nk5_s0" ParameterDataType="int" ParameterCompiledValue="(2026)"></ColumnReference>
+              <ColumnReference Column="@nk4_s0" ParameterDataType="bigint" ParameterCompiledValue="(255901)"></ColumnReference>
+              <ColumnReference Column="@nk3_s0" ParameterDataType="bigint" ParameterCompiledValue="(255901)"></ColumnReference>
+              <ColumnReference Column="@nk2_s0" ParameterDataType="date" ParameterCompiledValue="'2026-09-01'"></ColumnReference>
+              <ColumnReference Column="@nk1_s0" ParameterDataType="nvarchar(4000)" ParameterCompiledValue="N'uri://ed-fi.org/AttendanceEventCategoryDescriptor#DMS-1724 Busy'"></ColumnReference>
+            </ParameterList>
+          </QueryPlan>
+        </StmtSimple>
+      </Statements>
+    </Batch>
+  </BatchSequence>
+</ShowPlanXML>
