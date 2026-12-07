@@ -2393,6 +2393,251 @@ EdFi.BulkLoadClient.Console fake
             # SchoolYearType preconditions call ConvertTo-FormBody; import its module so this
             # context is self-sufficient regardless of module-table churn from sibling contexts.
             Import-Module "$script:sourceDockerComposeRoot/../Dms-Management.psm1" -Force
+
+            # DMS-1633: executes the PRODUCTION top-level statements of load-dms-seed-data.ps1 (selected
+            # by AST, not re-typed) so dispatch tests cannot drift from the real orchestration.
+            function script:Get-SeedScriptDispatchAsts {
+                $seedScript = Join-Path $script:sourceDockerComposeRoot "load-dms-seed-data.ps1"
+                $parseErrors = $null
+                $tokens = $null
+                $ast = [System.Management.Automation.Language.Parser]::ParseFile($seedScript, [ref]$tokens, [ref]$parseErrors)
+                if ($parseErrors.Count -gt 0) {
+                    throw "Parse errors in ${seedScript}: $($parseErrors -join '; ')"
+                }
+
+                $topLevel = @($ast.EndBlock.Statements)
+                $dispatch = @($topLevel | Where-Object {
+                        $_ -is [System.Management.Automation.Language.IfStatementAst] -and
+                        $_.Clauses[0].Item1.Extent.Text -eq '$SchoolYear.Count -gt 0'
+                    })
+                $gate = @($topLevel | Where-Object {
+                        $_ -is [System.Management.Automation.Language.AssignmentStatementAst] -and
+                        $_.Left.Extent.Text -eq '$runSchoolYearTypePrecondition'
+                    })
+                if ($dispatch.Count -ne 1) { throw "Expected exactly one school-year dispatch statement; found $($dispatch.Count)." }
+                if ($gate.Count -ne 1) { throw "Expected exactly one built-in gate assignment; found $($gate.Count)." }
+                return [pscustomobject]@{
+                    DispatchText = $dispatch[0].Extent.Text
+                    GateText     = $gate[0].Extent.Text
+                }
+            }
+
+            # Runs the production gate + dispatch with fixture variables. Only Invoke-SeedTierLoad and the
+            # external HTTP cmdlets are replaced; the real SchoolYearType helper and route/OAuth resolvers run.
+            function script:Invoke-SeedDispatchFixture {
+                param(
+                    [Parameter(Mandatory)] [string]$SourceKind,
+                    [Parameter(Mandatory)] [string[]]$TierNames,
+                    [int[]]$SchoolYear = @()
+                )
+
+                $asts = Get-SeedScriptDispatchAsts
+                $seedSource = @{ Kind = $SourceKind }
+                $tiers = @($TierNames | ForEach-Object { @{ Name = $_; SourceDirectory = "src-$_"; ExtraDirectories = @() } })
+                $creds = @{ Key = "client-key"; Secret = "client-secret" }
+                $envValues = @{ CONFIGURATION_SERVICE_ASPNETCORE_HTTP_PORTS = "8081" }
+                $identityProvider = "self-contained"
+                $resolvedDmsBaseUrl = "http://localhost:8080"
+                $tenant = "Tenant1"
+                $bulkLoadClientDll = "fake.dll"
+                $bootstrapRoot = "bootstrap-root"
+                $resolvedXsdDir = "xsd-root"
+
+                function Invoke-SeedTierLoad {
+                    param([hashtable]$Tier, [string]$BulkLoadClientDll, [string]$DmsBaseUrl, [string]$OAuthUrl, [string]$Key, [string]$Secret, [string]$BootstrapRoot, [string]$XsdDirectory)
+                    $script:dispatchEvents.Add(@{ Kind = "bulk"; Tier = $Tier.Name; Base = $DmsBaseUrl; OAuth = $OAuthUrl })
+                }
+
+                # Dot-sourced so the production gate assignment is visible to the dispatch statement.
+                . ([scriptblock]::Create($asts.GateText))
+                . ([scriptblock]::Create($asts.DispatchText))
+            }
+
+            function script:Initialize-SchoolYearHttpCapture {
+                param([int]$PostStatus = 201, [string]$AccessToken = "fake-token")
+                $script:dispatchEvents = [System.Collections.Generic.List[hashtable]]::new()
+                $script:capturePostStatus = $PostStatus
+                $script:captureAccessToken = $AccessToken
+            }
+
+            function script:Assert-FullDefaultYearSet {
+                param($Posts, [int]$Expected = 2040)
+                $bodies = @($Posts | ForEach-Object { $_.Body | ConvertFrom-Json })
+                $bodies.Count | Should -Be 60
+                ($bodies.schoolYear -join ',') | Should -Be ((1991..2050) -join ',')
+                @($bodies.schoolYear | Select-Object -Unique).Count | Should -Be 60
+                ($bodies[46..47].schoolYear -join ',') | Should -Be '2037,2038'
+                foreach ($post in $Posts) {
+                    # integer on the wire (unquoted), not a string
+                    $post.Body | Should -Match '"schoolYear":\d{4}[,}]'
+                }
+                foreach ($body in $bodies) {
+                    $body.schoolYearDescription | Should -Be "$($body.schoolYear - 1)-$($body.schoolYear)"
+                }
+                @($bodies | Where-Object currentSchoolYear).Count | Should -Be 1
+                ($bodies | Where-Object currentSchoolYear).schoolYear | Should -Be $Expected
+            }
+        }
+
+        It "SY-B01 delivers the exact default 1991..2050 set to the supplied scoped base" {
+            $oauthUrl = "http://localhost:8081/connect/token/2024"
+            $scopedBase = "http://localhost:8080/Tenant1/2024"
+            $requests = [System.Collections.Generic.List[hashtable]]::new()
+            $webInvoker = {
+                param([string]$Uri, [string]$Method, $Body, [string]$ContentType, [hashtable]$Headers, $SkipHttpErrorCheck)
+                $requests.Add(@{ Uri = $Uri; Method = $Method; Body = $Body; Headers = $Headers })
+                if ($Uri -eq $oauthUrl) {
+                    return [pscustomobject]@{ access_token = "fake-token" }
+                }
+                return [pscustomobject]@{ StatusCode = 201; Content = "created" }
+            }.GetNewClosure()
+
+            Invoke-SchoolYearTypeRestPrecondition `
+                -DmsBaseUrl $scopedBase `
+                -Key "client-key" `
+                -Secret "client-secret" `
+                -OAuthUrl $oauthUrl `
+                -CurrentYear 2040 `
+                -WebInvoker $webInvoker
+
+            $requests[0].Uri | Should -Be $oauthUrl
+            $posts = @($requests | Select-Object -Skip 1)
+            $posts.Count | Should -Be 60
+            foreach ($post in $posts) {
+                $post.Uri | Should -Be "$scopedBase/data/ed-fi/schoolYearTypes"
+                $post.Method | Should -Be "Post"
+                $post.Headers.Authorization | Should -Be "Bearer fake-token"
+                $post.Body | Should -Match '"schoolYear":\d{4}[,}]'
+            }
+            Assert-FullDefaultYearSet -Posts $posts -Expected 2040
+        }
+
+        It "SY-B02 flags no year as current when the current year is outside the default range" {
+            $oauthUrl = "http://localhost:8081/connect/token"
+            $requests = [System.Collections.Generic.List[hashtable]]::new()
+            $webInvoker = {
+                param([string]$Uri, [string]$Method, $Body, [string]$ContentType, [hashtable]$Headers, $SkipHttpErrorCheck)
+                $requests.Add(@{ Uri = $Uri; Body = $Body })
+                if ($Uri -eq $oauthUrl) {
+                    return [pscustomobject]@{ access_token = "fake-token" }
+                }
+                return [pscustomobject]@{ StatusCode = 201; Content = "" }
+            }.GetNewClosure()
+
+            Invoke-SchoolYearTypeRestPrecondition `
+                -DmsBaseUrl "http://localhost:8080" -Key "k" -Secret "s" -OAuthUrl $oauthUrl `
+                -CurrentYear 2199 -WebInvoker $webInvoker
+
+            $bodies = @($requests | Select-Object -Skip 1 | ForEach-Object { $_.Body | ConvertFrom-Json })
+            $bodies.Count | Should -Be 60
+            @($bodies | Where-Object currentSchoolYear).Count | Should -Be 0
+        }
+
+        Context "SY-B03 production dispatch with default range" {
+            BeforeEach {
+                Initialize-SchoolYearHttpCapture
+                Mock Get-CurrentSchoolYear { 2040 }
+                Mock Invoke-RestMethod {
+                    $script:dispatchEvents.Add(@{ Kind = "token"; Uri = [string]$Uri })
+                    [pscustomobject]@{ access_token = $script:captureAccessToken }
+                }
+                Mock Invoke-WebRequest {
+                    $script:dispatchEvents.Add(@{ Kind = "post"; Uri = [string]$Uri; Body = $Body })
+                    [pscustomobject]@{ StatusCode = $script:capturePostStatus; Content = "stub" }
+                }
+            }
+
+            It "gives each school-year target all 60 years before its <Tier> tier(s)" -ForEach @(
+                @{ Tier = "Minimal"; Tiers = @("descriptors") }
+                @{ Tier = "Populated"; Tiers = @("descriptors", "resources") }
+            ) {
+                Invoke-SeedDispatchFixture -SourceKind "BuiltIn" -TierNames $Tiers -SchoolYear @(2024, 2025) | Out-Null
+
+                foreach ($year in 2024, 2025) {
+                    $base = "http://localhost:8080/Tenant1/$year"
+                    $oauth = "http://localhost:8081/connect/token/$year"
+                    $targetEvents = @($script:dispatchEvents | Where-Object {
+                            ($_.Kind -eq "post" -and $_.Uri.StartsWith("$base/")) -or
+                            ($_.Kind -eq "token" -and $_.Uri -eq $oauth) -or
+                            ($_.Kind -eq "bulk" -and $_.Base -eq $base)
+                        })
+                    $targetEvents[0].Kind | Should -Be "token"
+                    $targetEvents[0].Uri | Should -Be $oauth
+                    $posts = @($targetEvents | Where-Object Kind -eq "post")
+                    $posts.Uri | Select-Object -Unique | Should -Be "$base/data/ed-fi/schoolYearTypes"
+                    Assert-FullDefaultYearSet -Posts $posts -Expected 2040
+
+                    $bulk = @($targetEvents | Where-Object Kind -eq "bulk")
+                    ($bulk.Tier -join ',') | Should -Be ($Tiers -join ',')
+                    $bulk.OAuth | Select-Object -Unique | Should -Be $oauth
+                    # every school-year POST precedes the first bulk event of the same target
+                    $kindSequence = [string[]]@($targetEvents | ForEach-Object { $_.Kind })
+                    $firstBulkIndex = [array]::IndexOf($kindSequence, "bulk")
+                    $lastPostIndex = [array]::LastIndexOf($kindSequence, "post")
+                    $lastPostIndex | Should -BeLessThan $firstBulkIndex
+                }
+
+                # target order is preserved: 2024's bulk work completes before 2025's token request
+                $kinds = @($script:dispatchEvents | ForEach-Object { if ($_.Kind -eq "bulk") { "bulk-$($_.Base)" } elseif ($_.Kind -eq "token") { "token-$($_.Uri)" } })
+                $kinds = [string[]]$kinds
+                [array]::IndexOf($kinds, "token-http://localhost:8081/connect/token/2025") |
+                    Should -BeGreaterThan ([array]::LastIndexOf($kinds, "bulk-http://localhost:8080/Tenant1/2024"))
+            }
+
+            It "gives the single unqualified target all 60 years before its bulk tiers" {
+                Invoke-SeedDispatchFixture -SourceKind "BuiltIn" -TierNames @("descriptors", "resources") | Out-Null
+
+                $base = "http://localhost:8080/Tenant1"
+                $posts = @($script:dispatchEvents | Where-Object Kind -eq "post")
+                $posts.Uri | Select-Object -Unique | Should -Be "$base/data/ed-fi/schoolYearTypes"
+                Assert-FullDefaultYearSet -Posts $posts -Expected 2040
+                $script:dispatchEvents[0].Kind | Should -Be "token"
+                $script:dispatchEvents[0].Uri | Should -Be "http://localhost:8081/connect/token"
+                ($script:dispatchEvents | Where-Object Kind -eq "bulk").Tier -join ',' | Should -Be "descriptors,resources"
+                $kindSequence = [string[]]@($script:dispatchEvents | ForEach-Object { $_.Kind })
+                [array]::IndexOf($kindSequence, "bulk") | Should -Be 61
+            }
+
+            It "skips the precondition (no token, no school-year POSTs) for a custom source" {
+                foreach ($years in @(@(), @(2024, 2025))) {
+                    $script:dispatchEvents.Clear()
+                    Invoke-SeedDispatchFixture -SourceKind "CustomPath" -TierNames @("custom") -SchoolYear $years | Out-Null
+                    @($script:dispatchEvents | Where-Object Kind -in "token", "post").Count | Should -Be 0
+                    @($script:dispatchEvents | Where-Object Kind -eq "bulk").Count | Should -Be (@($years).Count -eq 0 ? 1 : 2)
+                }
+            }
+        }
+
+        Context "SY-B04 production dispatch failure handling" {
+            BeforeEach {
+                Initialize-SchoolYearHttpCapture
+                Mock Get-CurrentSchoolYear { 2040 }
+                Mock Invoke-RestMethod {
+                    $script:dispatchEvents.Add(@{ Kind = "token"; Uri = [string]$Uri })
+                    [pscustomobject]@{ access_token = $script:captureAccessToken }
+                }
+                Mock Invoke-WebRequest {
+                    $script:dispatchEvents.Add(@{ Kind = "post"; Uri = [string]$Uri; Body = $Body })
+                    [pscustomobject]@{ StatusCode = $script:capturePostStatus; Content = "stub" }
+                }
+            }
+
+            It "stops before any POST, bulk or later target when the token is empty" {
+                $script:captureAccessToken = ""
+                { Invoke-SeedDispatchFixture -SourceKind "BuiltIn" -TierNames @("descriptors") -SchoolYear @(2024, 2025) | Out-Null } |
+                    Should -Throw -ExpectedMessage "*empty access_token*"
+                @($script:dispatchEvents | Where-Object Kind -in "post", "bulk").Count | Should -Be 0
+                @($script:dispatchEvents | Where-Object Kind -eq "token").Count | Should -Be 1
+            }
+
+            It "stops before bulk or later targets when a school-year POST returns 500" {
+                $script:capturePostStatus = 500
+                { Invoke-SeedDispatchFixture -SourceKind "BuiltIn" -TierNames @("descriptors") -SchoolYear @(2024, 2025) | Out-Null } |
+                    Should -Throw -ExpectedMessage "*HTTP 500*"
+                @($script:dispatchEvents | Where-Object Kind -eq "bulk").Count | Should -Be 0
+                @($script:dispatchEvents | Where-Object Kind -eq "post").Count | Should -Be 1
+                @($script:dispatchEvents | Where-Object { $_.Kind -eq "token" -and $_.Uri -like "*/2025" }).Count | Should -Be 0
+            }
         }
 
         It "treats SchoolYearType REST 201 and 200 as created and 409 as already existing" {

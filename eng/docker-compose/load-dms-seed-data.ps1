@@ -264,7 +264,7 @@ function Invoke-SchoolYearTypeRestPrecondition {
         [Parameter(Mandatory)] [string]$Secret,
         [Parameter(Mandatory)] [string]$OAuthUrl,
         [int]$FirstYear = 1991,
-        [int]$LastYear  = 2037,
+        [int]$LastYear  = 2050,
         [int]$CurrentYear = (Get-CurrentSchoolYear),
 
         [scriptblock]$WebInvoker = $null
