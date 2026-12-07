@@ -6,6 +6,7 @@
 using System.Data.Common;
 using System.Runtime.ExceptionServices;
 using EdFi.DataManagementService.Backend.External;
+using Npgsql;
 
 namespace EdFi.DataManagementService.Backend.Postgresql;
 
@@ -15,12 +16,39 @@ internal sealed class PostgresqlCanonicalWriteCountObserver(DerivedRelationalMod
     private const string SavepointName = "dms_canonical_write_observation";
     private CanonicalWriteCountObservation? _baseline;
 
-    public async Task PrepareAsync(IRelationalWriteSession session, CancellationToken cancellationToken)
+    public async Task PrepareAsync(DbConnection connection, CancellationToken cancellationToken)
     {
-        ArgumentNullException.ThrowIfNull(session);
-        // Pending statistics from a prior transaction can flush outside an explicit transaction.
-        // Keep both samples inside this transaction, before and after its business DML.
-        _baseline = await ReadProtectedObservationAsync(session, cancellationToken).ConfigureAwait(false);
+        ArgumentNullException.ThrowIfNull(connection);
+        if (
+            connection is NpgsqlConnection npgsqlConnection
+            && new NpgsqlConnectionStringBuilder(npgsqlConnection.ConnectionString).Multiplexing
+        )
+        {
+            // Autocommit preparation and the write transaction must use the same backend session.
+            _baseline = new CanonicalWriteCountObservation(
+                null,
+                CanonicalWriteUnavailableReason.MetadataUnavailable
+            );
+            return;
+        }
+        // Execute as a separate autocommit command, before BEGIN. PostgreSQL flushes this backend's
+        // pending statistics before ReadyForQuery, giving the next transaction a zero baseline.
+        // An in-transaction baseline SELECT would acquire its repeatable-read/serializable snapshot
+        // before the first business query. Do not batch this command with BEGIN.
+        try
+        {
+            await using DbCommand command = connection.CreateCommand();
+            command.CommandText = "SELECT pg_catalog.pg_stat_force_next_flush();";
+            await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+            _baseline = new CanonicalWriteCountObservation(new CanonicalWriteCounts(0, 0), null);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            _baseline = new CanonicalWriteCountObservation(
+                null,
+                CanonicalWriteUnavailableReason.ObservationFailed
+            );
+        }
     }
 
     public async Task<CanonicalWriteCountObservation> CompleteAsync(

@@ -18,7 +18,7 @@ namespace EdFi.DataManagementService.Backend.Mssql.Tests.Integration;
 [Category("DatabaseIntegration")]
 [Category("MssqlIntegration")]
 [Category(MssqlCiShards.Shard3)]
-public class MssqlIdentityStampCascadeTests
+public class Given_MssqlIdentityStampCascadeTests
 {
     private const string FixtureRelativePath =
         "src/dms/backend/EdFi.DataManagementService.Backend.Ddl.Tests.Unit/Fixtures/small/identity-references";
@@ -63,7 +63,7 @@ public class MssqlIdentityStampCascadeTests
     }
 
     [Test]
-    public async Task Cascaded_identity_update_bumps_stamps_and_is_visible_in_same_transaction()
+    public async Task It_cascades_identity_updates_bumps_stamps_and_is_visible_in_same_transaction()
     {
         // Arrange — Student → ResourceA/B → KeyUnifiedResource chain
         const string OldStudentUniqueId = "STU-XACT-OLD";

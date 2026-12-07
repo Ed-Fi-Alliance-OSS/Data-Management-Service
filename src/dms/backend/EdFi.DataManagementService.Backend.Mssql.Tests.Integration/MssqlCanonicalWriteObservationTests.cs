@@ -172,7 +172,14 @@ public class Given_Mssql_CanonicalWriteObservation
                     WHERE [School_DocumentId] = @schoolDocumentId;
                     """;
             command.Parameters.AddWithValue("@schoolDocumentId", schoolDocumentId);
-            (await command.ExecuteNonQueryAsync()).Should().Be(1);
+            await using SqlDataReader reader = await command.ExecuteReaderAsync();
+            do
+            {
+                reader.FieldCount.Should().Be(0, "trigger telemetry must not add a result set");
+                (await reader.ReadAsync()).Should().BeFalse();
+            } while (await reader.NextResultAsync());
+            await reader.CloseAsync();
+            reader.RecordsAffected.Should().Be(1);
         }
 
         CanonicalWriteCountObservation result = await observer.CompleteAsync(

@@ -86,9 +86,9 @@ public class Given_A_Provisioned_Postgresql_Database_With_NonRoot_Statement_Leve
         await using var connection = new NpgsqlConnection(_database.ConnectionString);
         await connection.OpenAsync();
         var observer = new PostgresqlCanonicalWriteCountObserver(_model);
+        await observer.PrepareAsync(connection, CancellationToken.None);
         await using var transaction = await connection.BeginTransactionAsync();
         await using var session = new RelationalWriteSession(connection, transaction);
-        await observer.PrepareAsync(session, CancellationToken.None);
 
         await using (
             var update = session.CreateCommand(
@@ -114,6 +114,94 @@ public class Given_A_Provisioned_Postgresql_Database_With_NonRoot_Statement_Leve
         await transaction.CommitAsync();
     }
 
+    [TestCase(IsolationLevel.ReadCommitted, false)]
+    [TestCase(IsolationLevel.ReadCommitted, true)]
+    [TestCase(IsolationLevel.RepeatableRead, false)]
+    [TestCase(IsolationLevel.RepeatableRead, true)]
+    [TestCase(IsolationLevel.Serializable, false)]
+    [TestCase(IsolationLevel.Serializable, true)]
+    public async Task It_observes_a_concurrent_commit_before_the_first_business_query(
+        IsolationLevel isolationLevel,
+        bool collectCounts
+    )
+    {
+        long documentId = await SeedSchoolWithFullDescendantGraphAsync(980, 1);
+        var telemetry = new ObservationRecordingTelemetry { IsCountCollectionEnabled = collectCounts };
+        var factory = new PostgresqlRelationalWriteSessionFactory(
+            async cancellationToken =>
+            {
+                var connection = new NpgsqlConnection(_database.ConnectionString);
+                await connection.OpenAsync(cancellationToken);
+                return connection;
+            },
+            isolationLevel,
+            telemetry
+        );
+        await using IRelationalWriteSession session = await factory.CreateAsync(
+            new CanonicalWriteContext(
+                new QualifiedResourceName("Ed-Fi", "School"),
+                CanonicalWriteOperation.Put,
+                _mappingSet,
+                null
+            )
+        );
+
+        // The second connection commits after session preparation and before the first business
+        // query. Awaiting the commit establishes the interleaving without relying on delays.
+        await using (var competitor = new NpgsqlConnection(_database.ConnectionString))
+        {
+            await competitor.OpenAsync();
+            await using var transaction = await competitor.BeginTransactionAsync();
+            await using var update = new NpgsqlCommand(
+                """
+                UPDATE "edfi"."SchoolAddress" SET "City" = "City" || '-concurrent'
+                WHERE "School_DocumentId" = @documentId;
+                """,
+                competitor,
+                transaction
+            );
+            update.Parameters.AddWithValue("documentId", documentId);
+            (await update.ExecuteNonQueryAsync()).Should().Be(1);
+            await transaction.CommitAsync();
+        }
+
+        await using (
+            DbCommand lookup = session.CreateCommand(
+                new RelationalCommand(
+                    """
+                    SELECT "City" FROM "edfi"."SchoolAddress" WHERE "School_DocumentId" = @documentId;
+                    """,
+                    [new RelationalParameter("documentId", documentId)]
+                )
+            )
+        )
+        {
+            ((string)(await lookup.ExecuteScalarAsync())!).Should().EndWith("-concurrent");
+        }
+        await using (
+            DbCommand update = session.CreateCommand(
+                new RelationalCommand(
+                    """
+                    UPDATE "edfi"."SchoolAddress" SET "City" = "City" || '-observed'
+                    WHERE "School_DocumentId" = @documentId;
+                    """,
+                    [new RelationalParameter("documentId", documentId)]
+                )
+            )
+        )
+        {
+            (await update.ExecuteNonQueryAsync()).Should().Be(1);
+        }
+        session.SetCanonicalWriteKind(CanonicalWriteKind.Applied);
+        await session.CommitAsync();
+
+        telemetry.Outcomes.Should().Equal(CanonicalWriteOutcome.Committed);
+        telemetry.Unavailable.Should().BeEmpty();
+        telemetry
+            .Counts.Should()
+            .Equal(collectCounts ? [new CanonicalWriteCounts(1, 0)] : Array.Empty<CanonicalWriteCounts>());
+    }
+
     [Test]
     public async Task It_counts_transaction_local_history_rows_for_a_tracked_root_identity_update()
     {
@@ -121,9 +209,9 @@ public class Given_A_Provisioned_Postgresql_Database_With_NonRoot_Statement_Leve
         await using var connection = new NpgsqlConnection(_database.ConnectionString);
         await connection.OpenAsync();
         var observer = new PostgresqlCanonicalWriteCountObserver(_model);
+        await observer.PrepareAsync(connection, CancellationToken.None);
         await using var transaction = await connection.BeginTransactionAsync();
         await using var session = new RelationalWriteSession(connection, transaction);
-        await observer.PrepareAsync(session, CancellationToken.None);
 
         await using (
             var update = session.CreateCommand(
@@ -270,12 +358,12 @@ public class Given_A_Provisioned_Postgresql_Database_With_NonRoot_Statement_Leve
         }
 
         var observer = new PostgresqlCanonicalWriteCountObserver(_model);
+        await observer.PrepareAsync(connection, CancellationToken.None);
         await using (var secondTransaction = await connection.BeginTransactionAsync())
         {
             await using var session = new RelationalWriteSession(connection, secondTransaction);
-            await observer.PrepareAsync(session, CancellationToken.None);
-            // Request a flush explicitly. PostgreSQL must defer it until this transaction ends,
-            // so pending counts cannot disappear between the two samples.
+            // Request another flush inside the transaction. PostgreSQL must defer it until
+            // commit, preserving the zero baseline established before BEGIN.
             await using (
                 var forceFlush = session.CreateCommand(
                     new RelationalCommand("SELECT pg_stat_force_next_flush();")
@@ -332,6 +420,7 @@ public class Given_A_Provisioned_Postgresql_Database_With_NonRoot_Statement_Leve
             telemetry,
             TimeProvider.System
         );
+        await innerObserver.PrepareAsync(connection, CancellationToken.None);
         attempt.BeginStarting();
         await using var transaction = await connection.BeginTransactionAsync();
         await using var session = new RelationalWriteSession(
@@ -340,7 +429,6 @@ public class Given_A_Provisioned_Postgresql_Database_With_NonRoot_Statement_Leve
             canonicalWriteAttempt: attempt,
             canonicalWriteCountObserver: observer
         );
-        await innerObserver.PrepareAsync(session, CancellationToken.None);
         session.SetCanonicalWriteKind(CanonicalWriteKind.Applied);
         await using (
             var update = session.CreateCommand(
@@ -451,7 +539,7 @@ public class Given_A_Provisioned_Postgresql_Database_With_NonRoot_Statement_Leve
 
     private sealed class ObservationRecordingTelemetry : ICanonicalWriteTelemetry
     {
-        public bool IsCountCollectionEnabled => true;
+        public bool IsCountCollectionEnabled { get; init; } = true;
 
         public List<CanonicalWriteOutcome> Outcomes { get; } = [];
         public List<CanonicalWriteCounts> Counts { get; } = [];

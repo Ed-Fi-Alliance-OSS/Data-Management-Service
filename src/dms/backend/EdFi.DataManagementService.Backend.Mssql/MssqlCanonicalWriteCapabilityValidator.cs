@@ -115,7 +115,20 @@ internal sealed class MssqlCanonicalWriteCapabilityValidator
                 executable,
                 @"INSERT\s+INTO\b[^;]*;\s*SET\s+@dmsCanonicalHistoryRows\s*\+=\s*ROWCOUNT_BIG\s*\(\s*\)\s*;"
             ) != historyInsertSites
-            || !executable.Contains($"RAISERROR(N'{_messageFormat}'", StringComparison.OrdinalIgnoreCase)
+            || Regex
+                .Matches(
+                    executable,
+                    @"\bRAISERROR\s*\(\s*N'" + Regex.Escape(_messageFormat) + @"'[^;]*;",
+                    RegexOptions.IgnoreCase | RegexOptions.Singleline
+                )
+                .Count != 1
+            || !Regex.IsMatch(
+                executable,
+                @"\bRAISERROR\s*\(\s*N'"
+                    + Regex.Escape(_messageFormat)
+                    + @"'\s*,\s*10\s*,\s*1\s*,\s*@dmsCanonicalToken\s*,\s*@dmsCanonicalStampRows\s*,\s*@dmsCanonicalHistoryRows\s*\)\s*;",
+                RegexOptions.IgnoreCase | RegexOptions.Singleline
+            )
             || !executable.Contains(
                 CanonicalWriteObservationProtocol.SessionContextKey,
                 StringComparison.Ordinal
@@ -134,10 +147,7 @@ internal sealed class MssqlCanonicalWriteCapabilityValidator
             && compact.Contains(
                 "TRY_CONVERT(NVARCHAR(32),SESSION_CONTEXT(N'EDFI.DMS.CANONICAL_WRITE'))",
                 StringComparison.Ordinal
-            )
-            && !compact.Contains("WITHNOWAIT", StringComparison.Ordinal)
-            && !compact.Contains("WITHLOG", StringComparison.Ordinal)
-            && !compact.Contains("SETERROR", StringComparison.Ordinal);
+            );
     }
 
     internal static string RemoveComments(string sql)

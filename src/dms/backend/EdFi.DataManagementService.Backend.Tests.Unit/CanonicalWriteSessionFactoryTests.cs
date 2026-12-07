@@ -134,8 +134,12 @@ public class Given_CanonicalWriteSessionFactories
         }
     }
 
-    [Test]
-    public async Task It_excludes_pending_counts_flushed_at_the_pre_begin_boundary()
+    [TestCase(IsolationLevel.ReadCommitted)]
+    [TestCase(IsolationLevel.RepeatableRead)]
+    [TestCase(IsolationLevel.Serializable)]
+    public async Task It_flushes_pending_counts_before_begin_without_observing_the_write_snapshot(
+        IsolationLevel isolationLevel
+    )
     {
         using var meter = new Meter("canonical-write-baseline-test");
         using var listener = new MeterListener();
@@ -159,28 +163,31 @@ public class Given_CanonicalWriteSessionFactories
         A.CallTo(() => reader.GetBoolean(A<int>._)).Returns(true);
         A.CallTo(() => reader.GetInt64(2)).ReturnsLazily(() => pending.StampUpdates);
         A.CallTo(() => reader.GetInt64(3)).ReturnsLazily(() => pending.HistoryInserts);
-        var connection = new RecordingDbConnection(
-            new RecordingDbCommand(reader),
-            (current, isolation) =>
-            {
-                // Model a backend flushing nonzero prior-transaction counts immediately before
-                // BEGIN. A baseline captured before this boundary would produce the wrong delta.
-                pending.Should().Be(new CanonicalWriteCounts(4, 7));
-                pending = new CanonicalWriteCounts(0, 0);
-                current.CreateCommandCallCount.Should().Be(0, "no baseline may run before BEGIN");
-                return new RecordingDbTransaction(current, isolation);
-            }
-        );
+        var connection = new RecordingDbConnection(new RecordingDbCommand(reader), (current, isolation) =>
+        {
+            // Model ReadyForQuery flushing the pending counts before BEGIN.
+            // Preparation must execute only the autocommit flush, with no in-transaction read.
+            pending.Should().Be(new CanonicalWriteCounts(4, 7));
+            pending = new CanonicalWriteCounts(0, 0);
+            current.CreateCommandCallCount.Should().Be(1);
+            current.Command.CommandText.Should().Be("SELECT pg_catalog.pg_stat_force_next_flush();");
+            current.Command.Transaction.Should().BeNull();
+            current.Command.ExecuteNonQueryCallCount.Should().Be(1);
+            current.Command.ExecuteReaderCallCount.Should().Be(0);
+            return new RecordingDbTransaction(current, isolation);
+        });
         var factory = new PostgresqlRelationalWriteSessionFactory(
             _ => Task.FromResult<DbConnection>(connection),
-            IsolationLevel.ReadCommitted,
+            isolationLevel,
             telemetry
         );
 
         await using var session = await factory.CreateAsync(CreateContext(SqlDialect.Pgsql));
 
-        connection.Command.ExecuteReaderCallCount.Should().Be(1);
-        connection.Command.Transaction.Should().BeSameAs(connection.LastTransaction);
+        connection.Command.ExecuteReaderCallCount.Should().Be(0);
+        connection
+            .CreateCommandCallCount.Should()
+            .Be(1, "no observation may fix the snapshot before business work");
         pending = new CanonicalWriteCounts(1, 1);
         session.SetCanonicalWriteKind(CanonicalWriteKind.Applied);
         await session.CommitAsync();
@@ -191,7 +198,8 @@ public class Given_CanonicalWriteSessionFactories
                 (CanonicalWriteTelemetry.StampUpdatesName, 1L),
                 (CanonicalWriteTelemetry.HistoryInsertsName, 1L)
             );
-        connection.Command.ExecuteReaderCallCount.Should().Be(2);
+        connection.Command.ExecuteReaderCallCount.Should().Be(1);
+        connection.Command.Transaction.Should().BeSameAs(connection.LastTransaction);
         connection.LastTransaction!.CommitCallCount.Should().Be(1);
     }
 
@@ -208,10 +216,8 @@ public class Given_CanonicalWriteSessionFactories
         var selection = new DataStoreSelection();
         selection.SetEffectiveTarget(target);
         var cache = new MssqlCanonicalWriteCapabilityCache();
-        await cache.GetOrValidateAsync(
-            context,
-            target,
-            () => Task.FromResult(new CanonicalWriteCapability(false, reason))
+        await cache.GetOrValidateAsync(context, target, () =>
+            Task.FromResult(new CanonicalWriteCapability(false, reason))
         );
         var connection = new RecordingDbConnection(
             new RecordingDbCommand(new DataTable().CreateDataReader())

@@ -10,6 +10,7 @@ using EdFi.DataManagementService.Backend.Postgresql;
 using EdFi.DataManagementService.Backend.Tests.Common;
 using FakeItEasy;
 using FluentAssertions;
+using Npgsql;
 using NUnit.Framework;
 
 namespace EdFi.DataManagementService.Backend.Tests.Unit;
@@ -17,29 +18,21 @@ namespace EdFi.DataManagementService.Backend.Tests.Unit;
 [TestFixture]
 public class Given_PostgresqlCanonicalWriteCountObserver
 {
-    [TestCase(false)]
-    [TestCase(true)]
-    public async Task It_recovers_a_count_decoding_failure_before_committing(bool failBaseline)
+    [Test]
+    public async Task It_recovers_a_count_decoding_failure_before_committing()
     {
         var reader = A.Fake<DbDataReader>();
         A.CallTo(() => reader.ReadAsync(A<CancellationToken>._)).Returns(true);
         A.CallTo(() => reader.IsDBNullAsync(A<int>._, A<CancellationToken>._)).Returns(false);
         A.CallTo(() => reader.GetBoolean(A<int>._)).Returns(true);
-        int sample = 0;
         A.CallTo(() => reader.GetInt64(2))
-            .ReturnsLazily(() =>
-            {
-                if (++sample == (failBaseline ? 1 : 2))
-                {
-                    throw new InvalidCastException("Unexpected observation result type.");
-                }
-                return 0L;
-            });
+            .Throws(new InvalidCastException("Unexpected observation result type."));
         var connection = new RecordingDbConnection(new RecordingDbCommand(reader));
         var commands = new List<string>();
         var observer = new PostgresqlCanonicalWriteCountObserver(
             CandidateProbePlannerInputs.CreateDescriptorMappingSet(SqlDialect.Pgsql).Model
         );
+        await observer.PrepareAsync(connection, CancellationToken.None);
         await using var session = new RelationalWriteSession(
             connection,
             await connection.BeginTransactionAsync()
@@ -54,7 +47,6 @@ public class Given_PostgresqlCanonicalWriteCountObserver
                 }
             );
 
-        await observer.PrepareAsync(observedSession, CancellationToken.None);
         CanonicalWriteCountObservation result = await observer.CompleteAsync(
             observedSession,
             CanonicalWriteKind.Applied,
@@ -72,7 +64,7 @@ public class Given_PostgresqlCanonicalWriteCountObserver
     [TestCase(true, false)]
     [TestCase(false, true)]
     [TestCase(true, true)]
-    public async Task It_recovers_a_failed_baseline_or_propagates_when_recovery_fails(
+    public async Task It_recovers_a_failed_ending_sample_or_propagates_when_recovery_fails(
         bool failRecovery,
         bool decodingFailure
     )
@@ -103,30 +95,100 @@ public class Given_PostgresqlCanonicalWriteCountObserver
                 }
             );
 
+        var connection = new RecordingDbConnection(new RecordingDbCommand(A.Fake<DbDataReader>()));
+        await observer.PrepareAsync(connection, CancellationToken.None);
         if (failRecovery)
         {
-            Func<Task> prepare = () => observer.PrepareAsync(session, CancellationToken.None);
-            (await prepare.Should().ThrowAsync<Exception>()).Which.Should().BeSameAs(failure);
+            Func<Task> complete = () =>
+                observer.CompleteAsync(session, CanonicalWriteKind.Applied, CancellationToken.None);
+            (await complete.Should().ThrowAsync<Exception>()).Which.Should().BeSameAs(failure);
             A.CallTo(() => session.ReportDatabaseFailure(failure as DbException ?? recoveryFailure))
                 .MustHaveHappenedOnceExactly();
         }
         else
         {
-            await observer.PrepareAsync(session, CancellationToken.None);
-            int baselineCommands = commands.Count;
             CanonicalWriteCountObservation result = await observer.CompleteAsync(
                 session,
                 CanonicalWriteKind.Applied,
                 CancellationToken.None
             );
-
             result.Counts.Should().BeNull();
             result.Reason.Should().Be(CanonicalWriteUnavailableReason.ObservationFailed);
-            commands.Count.Should().Be(baselineCommands, "an unavailable baseline cannot produce a delta");
             commands[^2].Should().StartWith("ROLLBACK TO SAVEPOINT ");
             commands[^1].Should().StartWith("RELEASE SAVEPOINT ");
             A.CallTo(() => session.ReportDatabaseFailure(A<DbException>._)).MustNotHaveHappened();
         }
+    }
+
+    [Test]
+    public async Task It_leaves_multiplexed_writes_unobserved_without_claiming_a_backend_baseline()
+    {
+        var observer = new PostgresqlCanonicalWriteCountObserver(
+            CandidateProbePlannerInputs.CreateDescriptorMappingSet(SqlDialect.Pgsql).Model
+        );
+        await using var connection = new NpgsqlConnection("Host=localhost;Multiplexing=true");
+        var session = A.Fake<IRelationalWriteSession>();
+
+        await observer.PrepareAsync(connection, CancellationToken.None);
+        CanonicalWriteCountObservation result = await observer.CompleteAsync(
+            session,
+            CanonicalWriteKind.Applied,
+            CancellationToken.None
+        );
+
+        result.Counts.Should().BeNull();
+        result.Reason.Should().Be(CanonicalWriteUnavailableReason.MetadataUnavailable);
+        A.CallTo(() => session.CreateCommand(A<RelationalCommand>._)).MustNotHaveHappened();
+    }
+
+    [Test]
+    public async Task It_disables_counts_after_a_failed_pre_transaction_flush()
+    {
+        var observer = new PostgresqlCanonicalWriteCountObserver(
+            CandidateProbePlannerInputs.CreateDescriptorMappingSet(SqlDialect.Pgsql).Model
+        );
+        var connection = A.Fake<DbConnection>();
+        var command = A.Fake<DbCommand>();
+        A.CallTo(connection)
+            .WithReturnType<DbCommand>()
+            .Where(call => call.Method.Name == "CreateDbCommand")
+            .Returns(command);
+        A.CallTo(() => command.ExecuteNonQueryAsync(A<CancellationToken>._))
+            .Throws(new ObservationDbException());
+        var session = A.Fake<IRelationalWriteSession>();
+
+        await observer.PrepareAsync(connection, CancellationToken.None);
+        CanonicalWriteCountObservation result = await observer.CompleteAsync(
+            session,
+            CanonicalWriteKind.Applied,
+            CancellationToken.None
+        );
+
+        result.Counts.Should().BeNull();
+        result.Reason.Should().Be(CanonicalWriteUnavailableReason.ObservationFailed);
+        A.CallTo(() => session.CreateCommand(A<RelationalCommand>._)).MustNotHaveHappened();
+    }
+
+    [Test]
+    public async Task It_propagates_pre_transaction_preparation_cancellation()
+    {
+        var observer = new PostgresqlCanonicalWriteCountObserver(
+            CandidateProbePlannerInputs.CreateDescriptorMappingSet(SqlDialect.Pgsql).Model
+        );
+        var connection = A.Fake<DbConnection>();
+        var command = A.Fake<DbCommand>();
+        var cancellation = new OperationCanceledException();
+        A.CallTo(connection)
+            .WithReturnType<DbCommand>()
+            .Where(call => call.Method.Name == "CreateDbCommand")
+            .Returns(command);
+        A.CallTo(() => command.ExecuteNonQueryAsync(A<CancellationToken>._)).Throws(cancellation);
+
+        Func<Task> prepare = () => observer.PrepareAsync(connection, CancellationToken.None);
+
+        (await prepare.Should().ThrowAsync<OperationCanceledException>())
+            .Which.Should()
+            .BeSameAs(cancellation);
     }
 
     [Test]
@@ -149,7 +211,10 @@ public class Given_PostgresqlCanonicalWriteCountObserver
                 }
             );
 
-        Func<Task> prepare = () => observer.PrepareAsync(session, CancellationToken.None);
+        var connection = new RecordingDbConnection(new RecordingDbCommand(A.Fake<DbDataReader>()));
+        await observer.PrepareAsync(connection, CancellationToken.None);
+        Func<Task> prepare = () =>
+            observer.CompleteAsync(session, CanonicalWriteKind.Applied, CancellationToken.None);
 
         (await prepare.Should().ThrowAsync<OperationCanceledException>())
             .Which.Should()

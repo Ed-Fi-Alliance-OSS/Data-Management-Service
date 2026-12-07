@@ -77,6 +77,10 @@ internal sealed class PostgresqlRelationalWriteSessionFactory : IRelationalWrite
 
         try
         {
+            if (observer is not null)
+            {
+                await observer.PrepareAsync(connection, cancellationToken).ConfigureAwait(false);
+            }
             attempt?.BeginStarting();
             DbTransaction transaction = await connection
                 .BeginTransactionAsync(_isolationLevel, cancellationToken)
@@ -87,10 +91,6 @@ internal sealed class PostgresqlRelationalWriteSessionFactory : IRelationalWrite
                 canonicalWriteAttempt: attempt,
                 canonicalWriteCountObserver: observer
             );
-            if (observer is not null)
-            {
-                await observer.PrepareAsync(session, cancellationToken).ConfigureAwait(false);
-            }
             return session;
         }
         catch
