@@ -61,7 +61,7 @@ Important DMS source facts:
 - `FailureResponse.CreateBaseJsonObject` serializes a `Dictionary<string, string[]>` onto `validationErrors` and a `string[]` onto `errors`, and `DocumentValidator` builds its keys as `"$." + propertyName`, so DMS's established path syntax is JSONPath.
 - Every `studentUniqueId`, `staffUniqueId`, and `contactUniqueId` declares `"maxLength": 32` in the checked-in core DS 5.2 authoritative schema and in the shipped TPDM and sample extension schemas. The limit belongs to the Data Standard, not to DMS.
 - Existing resource authorization obtains claim sets by calling `IClaimSetProvider.GetAllClaimSets(requestInfo.FrontendRequest.Tenant)`, and the CMS-backed claim-set provider sends that tenant as a Configuration Service `Tenant` header. Identity service-claim authorization therefore must not run before DMS has established that the tenant exists.
-- `AspNetCoreFrontend.ExtractJsonBodyFrom` already parses request bodies and records duplicate-property paths before `JsonNode` collapses duplicates, and it does so before Core is entered; `ParseBodyMiddleware` and `DuplicatePropertiesMiddleware` report what it already computed rather than performing the parse themselves.
+- Before DMS-1732, `AspNetCoreFrontend.ExtractJsonBodyFrom` parsed request bodies and recorded duplicate-property paths. Core then reported parse errors and duplicates. For the current parsing order, see the [DMS-1732 update under Authorization](#dms-1732-identity-body-parsing).
 - `JwtValidationService.ValidateAndExtractClientAuthorizationsAsync` takes no tenant, and `JwtAuthenticationOptions` declares a single `Authority` and `Audience`, so one issuer serves every tenant and a token carries no tenant binding.
 - `ResolveDataStoreMiddleware` resolves each token-supplied `DataStoreIds` entry through the tenant-scoped `IDataStoreProvider.GetById(id, tenant)`, which is what incidentally prevents cross-tenant use of a token on resource routes. Identity omits this middleware, so it must bind the client to the tenant explicitly.
 - `ConfigurationServiceApplicationProvider.GetApplicationByClientIdAsync` sends the tenant as a per-request header and returns `NotFound` for a client absent from that tenant and `Unavailable` for a Configuration Service failure; `ApplicationContextRequirementMiddleware` maps those to `401` and `503`.
@@ -453,6 +453,8 @@ Authorization runs before the capability gate, media-type gate, the reporting of
 Parsing itself is not ordered by this pipeline: `AspNetCoreFrontend.ExtractJsonBodyFrom` buffers the body, parses it, and records any duplicate-property path before Core is entered, and `ParseBodyMiddleware` only reports the result the frontend already computed.
 Ordering the reporting is what prevents unsupported deployments from revealing whether a request would otherwise have failed as malformed or unsupported.
 Moving parsing itself after authorization would require changing frontend extraction, which this design does not do.
+
+<a id="dms-1732-identity-body-parsing"></a>
 
 > **DMS-1732 update.** For Identity create, find, and search, the frontend now forwards the unread request stream to Core. Core authorizes the request, checks whether the provider supports the operation, and validates the content type before parsing the body. If the provider does not support the operation, Core returns `404` without reading the stream.
 
