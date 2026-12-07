@@ -17,6 +17,10 @@
 
 Describe "EdFi.Api.Identity publication wiring" {
     BeforeAll {
+        # No -Force, for the reason package-helpers.psm1 gives.
+        Import-Module (Join-Path $PSScriptRoot 'ReleasePromotionStep.psm1') -ErrorAction Stop
+        Import-Module (Join-Path $PSScriptRoot '../release-manifest.psm1') -ErrorAction Stop
+
         $repoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot "../../.."))
         $workflows = $env:IDENTITY_PUBLICATION_WORKFLOWS_DIRECTORY
         if ([string]::IsNullOrWhiteSpace($workflows)) {
@@ -91,7 +95,7 @@ Describe "EdFi.Api.Identity publication wiring" {
         $script:Needs = ${function:Get-JobNeed}
         $script:If = ${function:Get-JobIf}
 
-        $script:promote = Get-WorkflowStep -Workflow $release -Name "Promote EdFi.Api.Identity Package"
+        $script:release = $release
         $script:promoteJob = [regex]::Match($release, "(?ms)^  promote-azure-artifact:\r?\n.*?(?=^  \S|\z)").Value
         $script:prCreate = Get-WorkflowStep -Workflow $pullRequest -Name "Create Identity NuGet Package"
         $script:prAssert = Get-WorkflowStep -Workflow $pullRequest -Name "Assert Identity Package Contents"
@@ -241,14 +245,28 @@ Describe "EdFi.Api.Identity publication wiring" {
     }
 
     Context "Release promotion" {
-        It "promotes EdFi.Api.Identity at the version its csproj declares" {
-            $script:promote | Should -Match '-PackageName "EdFi\.Api\.Identity"'
-            $script:promote | Should -Match '-Version \(Get-IdentityContractVersion\)'
+        # The step runs for real in a child process against a scratch source whose identity project
+        # declares a version no other file does, so a promotion at the release version or at
+        # another contract's version gives itself away.
+        It "promotes EdFi.Api.Identity, a contract, at the version its csproj declares" {
+            $entry = @((Get-ReleaseManifest).Packages | Where-Object Name -ceq "EdFi.Api.Identity")
+            $entry | Should -HaveCount 1
+            $entry[0].Kind | Should -BeExactly "Contract"
+            $source = Join-Path $TestDrive "identity-source"
+            New-ReleasePromotionSource -Root $source -Identity "3.7.0"
+
+            $result = Invoke-ReleasePromotionStep -Workflow $script:release -SourceRoot $source -ReleaseRef "v8.3.1"
+
+            $result.ExitCode | Should -Be 0 -Because $result.Printed
+            $promoted = @($result.Promoted | Where-Object Name -ceq "EdFi.Api.Identity")
+            $promoted | Should -HaveCount 1
+            $promoted[0].Promotion | Should -BeExactly "Contract"
+            $promoted[0].Version | Should -BeExactly "3.7.0"
         }
 
         It "promotes only on a final release tag" {
             # The promote job admits only a v tag, so the step needs no condition of its own.
-            $script:promote | Should -Not -Match '(?m)^        if:'
+            (Get-ReleasePromotionStep -Workflow $script:release) | Should -Not -Match '(?m)^        if:'
             $script:promoteJob | Should -Match "(?m)^    if: \$\{\{ github\.ref_type == 'tag' && startsWith\(github\.ref, 'refs/tags/v'\) \}\}\r?$"
         }
     }

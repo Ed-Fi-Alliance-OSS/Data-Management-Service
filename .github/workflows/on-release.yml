@@ -46,41 +46,12 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          $repo = "${{ github.repository }}"
-          $token = $env:GITHUB_TOKEN
-
           # An ordinary main build's prerelease is deleted; a tagged release build's is kept. The same
-          # rule on-prerelease.yml applies, read once here for every page below.
+          # rule on-prerelease.yml applies. Every release and every dms-pre-/cs-pre- tag is read before
+          # anything is deleted, and a pre-release tag left without its release is deleted too.
           Import-Module ./eng/ci/release-classification.psm1
           $taggedVersion = @(Get-ReleaseTagVersion -Remote origin)
-
-          $page = 1
-          $release_list = @()
-
-          Do {
-
-            $url = "https://api.github.com/repos/$repo/releases?per_page=100&page=$page"
-            $gh_headers = @{
-                "Accept"        = "application/vnd.github+json"
-                "Authorization" = "Bearer $token"
-            }
-
-            $release_list = Invoke-RestMethod $url -Headers $gh_headers
-
-            $release_list | ForEach-Object {
-                if (Test-DeletablePrerelease -ReleaseRef $_.tag_name -Prerelease $_.prerelease -TaggedVersion $taggedVersion) {
-
-                    "Deleting pre-release $($_.tag_name)" | Write-Output
-                    Invoke-RestMethod -Method Delete -Uri $_.url -Headers $gh_headers
-
-                    $tagUrl = "https://api.github.com/repos/$repo/git/refs/tags/$($_.tag_name)"
-                    "Deleted pre-release tag $($_.tag_name)" | Write-Output
-                    Invoke-RestMethod -Method Delete -Uri $tagUrl -Headers $gh_headers
-                }
-            }
-
-            $page += 1
-          } While ($release_list.count -gt 0)
+          Invoke-PrereleaseCleanup -Repository $env:GITHUB_REPOSITORY -Remote origin -TaggedVersion $taggedVersion -InformationAction Continue
 
   promote-azure-artifact:
     name: Promote Azure Artifact
@@ -93,9 +64,8 @@ jobs:
       - name: Checkout the repo
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Read the committed tool patch and MinVer history from the release source.
+          # Read the committed tool patch and the contract versions from the release source.
           ref: ${{ github.ref }}
-          fetch-depth: 0
 
       # Each job here deletes, promotes or pushes for the release, and none of them needs another,
       # so each refuses a ref that is not a v tag before it does anything else.
@@ -108,201 +78,74 @@ jobs:
           Import-Module ./eng/ci/release-classification.psm1
           Assert-ReleaseRef -ReleaseRef $env:RELEASE_REF -Prefix v
 
-      # The four contract promotions below compare feed-listed versions through NuGet's own parsers,
-      # which package-helpers.psm1 loads from the installed .NET SDK. The runner image ships some
-      # SDK, but which one is the image's choice; this pins the same SDK every other job uses.
+      # The promotions below compare feed-listed versions through NuGet's own parsers, which
+      # package-helpers.psm1 loads from the installed .NET SDK. The runner image ships some SDK, but
+      # which one is the image's choice; this pins the same SDK every other job uses.
       - name: Setup dotnet
         uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
         with:
           dotnet-version: '10.0.x'
 
-      - name: Promote EdFi.Api Package
+      # Every package of the release is promoted here, in one step over the release manifest, so a
+      # package added to the manifest is promoted without a step of its own. The version each is
+      # promoted at comes from the manifest too: the release tag for the app packages, the SDKs and
+      # the templates; the tag's major and minor with the committed patch for the tool; and for each
+      # contract the version its own source declares, which deliberately does not move with the
+      # release. A template is promoted after its attestation companion when the feed has one.
+      # Every other package has three outcomes: already in the Release view is a no-op; on the feed
+      # (its Local view, where every pushed version lives) but not yet released is promoted; and
+      # absent from both fails rather than reporting success for a version that is not on the feed
+      # to be promoted.
+      #
+      # A package that fails does not stop the others, so one bad package leaves the rest promoted,
+      # and a rerun leaves alone every package but a template that is already released. The step
+      # fails at the end and names each failure.
+      - name: Promote Release Packages
         shell: pwsh
         env:
           ARTIFACTS_USERNAME: ${{ secrets.AZURE_ARTIFACTS_USER_NAME }}
           ARTIFACTS_API_KEY: ${{ secrets.AZURE_ARTIFACTS_PERSONAL_ACCESS_TOKEN }}
         run: |
-          $arguments = @{
-            PackagesURL = "${{ env.ARTIFACTS_PACKAGES_URL }}"
-            Username    = $env:ARTIFACTS_USERNAME
-            ViewId        = "release"
-            ReleaseRef  = $env:RELEASE_REF
-            Password    = (ConvertTo-SecureString -String $env:ARTIFACTS_API_KEY -AsPlainText -Force)
-            PackageName = "EdFi.Api"
+          $ErrorActionPreference = "Stop"
+
+          Import-Module ./eng/ci/release-manifest.psm1
+
+          $releaseVersion = $env:RELEASE_REF -replace '^v', ''
+          $sourceRoot = (Get-Location).Path
+          $password = ConvertTo-SecureString -String $env:ARTIFACTS_API_KEY -AsPlainText -Force
+
+          $outcomes = foreach ($package in (Get-ReleaseManifest).Packages) {
+            $version = ''
+            try {
+              $version = Get-ReleasePackageVersion -Package $package -ReleaseVersion $releaseVersion -SourceRoot $sourceRoot
+              Invoke-ReleasePackagePromotion `
+                -Package $package `
+                -ReleaseVersion $releaseVersion `
+                -SourceRoot $sourceRoot `
+                -PackagesURL $env:ARTIFACTS_PACKAGES_URL `
+                -ServiceIndexUrl $env:ARTIFACTS_FEED_URL `
+                -Username $env:ARTIFACTS_USERNAME `
+                -Password $password `
+                -ApiKey $env:ARTIFACTS_API_KEY | Out-Host
+              $outcome = 'Promoted'
+              $detail = ''
+            }
+            catch {
+              $outcome = 'Failed'
+              $detail = $_.Exception.Message -replace '\s+', ' '
+              Write-Host "::error::$($package.Name) was not promoted: $detail"
+            }
+            [pscustomobject]@{ Package = $package.Name; Version = $version; Outcome = $outcome; Detail = $detail }
           }
 
-          Import-Module ./package-helpers.psm1
-          Invoke-Promote @arguments
+          $summary = @('## Package promotion', '', '| Package | Version | Outcome | Detail |', '| --- | --- | --- | --- |')
+          $summary += $outcomes | ForEach-Object { "| $($_.Package) | $($_.Version) | $($_.Outcome) | $($_.Detail -replace '\|', '\|') |" }
+          $summary | Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY
 
-      - name: Promote EdFi.Api.ConfigurationService Package
-        shell: pwsh
-        env:
-          ARTIFACTS_USERNAME: ${{ secrets.AZURE_ARTIFACTS_USER_NAME }}
-          ARTIFACTS_API_KEY: ${{ secrets.AZURE_ARTIFACTS_PERSONAL_ACCESS_TOKEN }}
-        run: |
-          $arguments = @{
-            PackagesURL = "${{ env.ARTIFACTS_PACKAGES_URL }}"
-            Username    = $env:ARTIFACTS_USERNAME
-            ViewId      = "release"
-            ReleaseRef  = $env:RELEASE_REF
-            Password    = (ConvertTo-SecureString -String $env:ARTIFACTS_API_KEY -AsPlainText -Force)
-            PackageName = "EdFi.Api.ConfigurationService"
+          $failed = @($outcomes | Where-Object { $_.Outcome -ceq 'Failed' })
+          if ($failed.Count -gt 0) {
+            throw "$($failed.Count) of $(@($outcomes).Count) packages were not promoted: $($failed.Package -join ', ')"
           }
-
-          Import-Module ./package-helpers.psm1
-          Invoke-Promote @arguments
-
-      - name: Promote EdFi.Api.SchemaTools Package
-        shell: pwsh
-        env:
-          ARTIFACTS_USERNAME: ${{ secrets.AZURE_ARTIFACTS_USER_NAME }}
-          ARTIFACTS_API_KEY: ${{ secrets.AZURE_ARTIFACTS_PERSONAL_ACCESS_TOKEN }}
-        run: |
-          $arguments = @{
-            PackagesURL = "${{ env.ARTIFACTS_PACKAGES_URL }}"
-            Username    = $env:ARTIFACTS_USERNAME
-            ViewId      = "release"
-            ReleaseRef  = $env:RELEASE_REF
-            Password    = (ConvertTo-SecureString -String $env:ARTIFACTS_API_KEY -AsPlainText -Force)
-            PackageName = "EdFi.Api.SchemaTools"
-          }
-
-          Import-Module ./package-helpers.psm1
-          Invoke-Promote @arguments
-
-      - name: Calculate SecurityMetadataTools Release Version
-        id: tool-release-source
-        shell: pwsh
-        run: |
-          Import-Module ./package-helpers.psm1
-          Get-VersionNumber -projectPrefix "cs"
-
-      - name: Promote EdFi.Api.SecurityMetadataTools Package
-        shell: pwsh
-        env:
-          ARTIFACTS_USERNAME: ${{ secrets.AZURE_ARTIFACTS_USER_NAME }}
-          ARTIFACTS_API_KEY: ${{ secrets.AZURE_ARTIFACTS_PERSONAL_ACCESS_TOKEN }}
-        run: |
-          $ErrorActionPreference = "Stop"
-          Import-Module ./package-helpers.psm1
-          $version = Get-SecurityMetadataToolsVersion -AppVersion "${{ steps.tool-release-source.outputs.dms-v }}" -StableRelease
-          Invoke-ContractPromotion `
-              -PackagesURL "${{ env.ARTIFACTS_PACKAGES_URL }}" `
-              -Username $env:ARTIFACTS_USERNAME `
-              -Password (ConvertTo-SecureString -String $env:ARTIFACTS_API_KEY -AsPlainText -Force) `
-              -ServiceIndexUrl "${{ env.ARTIFACTS_FEED_URL }}" `
-              -ApiKey $env:ARTIFACTS_API_KEY `
-              -PackageName "EdFi.Api.SecurityMetadataTools" `
-              -Version $version
-
-      # The four contract packages differ from the three app-versioned packages above. Those derive the
-      # version to promote from the release tag; a contract's version deliberately does not move
-      # with the release, so promoting it at the release version would ask the feed for a version
-      # that does not exist. Each reads its own declared version instead, and has three outcomes:
-      # already in the Release view is a no-op; on the feed (its Local view, where every pushed
-      # version lives) but not yet released is promoted; and absent from both fails rather than
-      # reporting success for a version that is not on the feed to be promoted.
-      - name: Promote EdFi.Api.Plugins Package
-        shell: pwsh
-        env:
-          ARTIFACTS_USERNAME: ${{ secrets.AZURE_ARTIFACTS_USER_NAME }}
-          ARTIFACTS_API_KEY: ${{ secrets.AZURE_ARTIFACTS_PERSONAL_ACCESS_TOKEN }}
-        run: |
-          $ErrorActionPreference = "Stop"
-
-          Import-Module ./package-helpers.psm1
-
-          Invoke-ContractPromotion `
-            -PackagesURL "${{ env.ARTIFACTS_PACKAGES_URL }}" `
-            -Username $env:ARTIFACTS_USERNAME `
-            -Password (ConvertTo-SecureString -String $env:ARTIFACTS_API_KEY -AsPlainText -Force) `
-            -ServiceIndexUrl "${{ env.ARTIFACTS_FEED_URL }}" `
-            -ApiKey $env:ARTIFACTS_API_KEY `
-            -PackageName "EdFi.Api.Plugins" `
-            -Version (Get-PluginsContractVersion)
-
-      - name: Promote EdFi.Api.CustomValidation Package
-        shell: pwsh
-        env:
-          ARTIFACTS_USERNAME: ${{ secrets.AZURE_ARTIFACTS_USER_NAME }}
-          ARTIFACTS_API_KEY: ${{ secrets.AZURE_ARTIFACTS_PERSONAL_ACCESS_TOKEN }}
-        run: |
-          $ErrorActionPreference = "Stop"
-
-          Import-Module ./package-helpers.psm1
-
-          Invoke-ContractPromotion `
-            -PackagesURL "${{ env.ARTIFACTS_PACKAGES_URL }}" `
-            -Username $env:ARTIFACTS_USERNAME `
-            -Password (ConvertTo-SecureString -String $env:ARTIFACTS_API_KEY -AsPlainText -Force) `
-            -ServiceIndexUrl "${{ env.ARTIFACTS_FEED_URL }}" `
-            -ApiKey $env:ARTIFACTS_API_KEY `
-            -PackageName "EdFi.Api.CustomValidation" `
-            -Version (Get-CustomValidationContractVersion)
-
-      - name: Promote EdFi.Api.Identity Package
-        # The identity contract, promoted at the version its own csproj declares.
-        shell: pwsh
-        env:
-          ARTIFACTS_USERNAME: ${{ secrets.AZURE_ARTIFACTS_USER_NAME }}
-          ARTIFACTS_API_KEY: ${{ secrets.AZURE_ARTIFACTS_PERSONAL_ACCESS_TOKEN }}
-        run: |
-          $ErrorActionPreference = "Stop"
-
-          Import-Module ./package-helpers.psm1
-
-          Invoke-ContractPromotion `
-            -PackagesURL "${{ env.ARTIFACTS_PACKAGES_URL }}" `
-            -Username $env:ARTIFACTS_USERNAME `
-            -Password (ConvertTo-SecureString -String $env:ARTIFACTS_API_KEY -AsPlainText -Force) `
-            -ServiceIndexUrl "${{ env.ARTIFACTS_FEED_URL }}" `
-            -ApiKey $env:ARTIFACTS_API_KEY `
-            -PackageName "EdFi.Api.Identity" `
-            -Version (Get-IdentityContractVersion)
-
-      - name: Promote EdFi.Api.Secrets Package
-        # The Configuration Service's contract, published by the cs- prerelease lane at the version
-        # its own csproj declares.
-        shell: pwsh
-        env:
-          ARTIFACTS_USERNAME: ${{ secrets.AZURE_ARTIFACTS_USER_NAME }}
-          ARTIFACTS_API_KEY: ${{ secrets.AZURE_ARTIFACTS_PERSONAL_ACCESS_TOKEN }}
-        run: |
-          $ErrorActionPreference = "Stop"
-
-          Import-Module ./package-helpers.psm1
-
-          Invoke-ContractPromotion `
-            -PackagesURL "${{ env.ARTIFACTS_PACKAGES_URL }}" `
-            -Username $env:ARTIFACTS_USERNAME `
-            -Password (ConvertTo-SecureString -String $env:ARTIFACTS_API_KEY -AsPlainText -Force) `
-            -ServiceIndexUrl "${{ env.ARTIFACTS_FEED_URL }}" `
-            -ApiKey $env:ARTIFACTS_API_KEY `
-            -PackageName "EdFi.Api.Secrets" `
-            -Version (Get-SecretsContractVersion)
-
-      # Last on purpose: the promote steps run in sequence in this one job, so a release whose tool
-      # chain failed fails here, loudly, after the other eight promotions ran. Invoke-ContractPromotion
-      # does nothing when the version is already in the Release view, promotes it when it is on the
-      # feed, and refuses a version that is on neither.
-      - name: Promote EdFi.Api.DocumentCacheAdmin Package
-        shell: pwsh
-        env:
-          ARTIFACTS_USERNAME: ${{ secrets.AZURE_ARTIFACTS_USER_NAME }}
-          ARTIFACTS_API_KEY: ${{ secrets.AZURE_ARTIFACTS_PERSONAL_ACCESS_TOKEN }}
-        run: |
-          $ErrorActionPreference = "Stop"
-
-          Import-Module ./package-helpers.psm1
-
-          Invoke-ContractPromotion `
-            -PackagesURL "${{ env.ARTIFACTS_PACKAGES_URL }}" `
-            -Username $env:ARTIFACTS_USERNAME `
-            -Password (ConvertTo-SecureString -String $env:ARTIFACTS_API_KEY -AsPlainText -Force) `
-            -ServiceIndexUrl "${{ env.ARTIFACTS_FEED_URL }}" `
-            -ApiKey $env:ARTIFACTS_API_KEY `
-            -PackageName "EdFi.Api.DocumentCacheAdmin" `
-            -Version ($env:RELEASE_REF -replace '^v', '')
 
   tag-dms-image:
     name: Release Tag DMS Image
@@ -419,3 +262,84 @@ jobs:
           RELEASE_MINOR: ${{ steps.prepare-tags.outputs.RELEASE_MINOR }}
         run: |
           ./eng/ci/Invoke-ReleaseImagePromotion.ps1 -Source $env:PRE_IMAGE -Tag $env:RELEASE_MAJOR, $env:RELEASE_MINOR
+
+  # The last word on a release: after every promotion ran, check that the images and packages are
+  # where the flip puts them. It needs every job above, so it runs only once all of them
+  # succeeded, and it publishes nothing: read-only permissions, no 'publishing' environment and no
+  # publishing credential, only the Slack webhook for the announcement.
+  verify-release:
+    name: Verify Release
+    needs:
+      - delete-pre-releases
+      - promote-azure-artifact
+      - tag-dms-image
+      - tag-cs-image
+    # Only on a v* release tag, never a manual run from a branch or a prerelease tag.
+    if: ${{ github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    # A normal run takes minutes; a stalled registry or feed fails it here rather than in six hours.
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout the repo
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The outcome check and the release facts it reads come from the tag's own tree.
+          ref: ${{ github.ref }}
+          persist-credentials: false
+
+      # This job only reads, but like the jobs it follows it refuses a ref that is not a v tag
+      # before anything else, so it never reports on a release it was not run for.
+      - name: Validate the release tag
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF_TYPE -cne 'tag') {
+            throw "On Release runs for a v tag; this run is for a $env:GITHUB_REF_TYPE."
+          }
+          Import-Module ./eng/ci/release-classification.psm1
+          Assert-ReleaseRef -ReleaseRef $env:RELEASE_REF -Prefix v
+
+      # The feed check compares versions through NuGet's own parsers, which package-helpers.psm1
+      # loads from the installed .NET SDK. This pins the same SDK every release job uses.
+      - name: Setup dotnet
+        uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Check the release outcome
+        shell: pwsh
+        env:
+          DMS_IMAGE: ${{ vars.IMAGE_NAME }}
+          MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED: ${{ vars.MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED }}
+          TEMPLATE_ATTESTATION_SIGNING_ENABLED: ${{ vars.TEMPLATE_ATTESTATION_SIGNING_ENABLED }}
+        run: |
+          # A hold is released only by the variables the manifest names, so they are passed as read.
+          $parameters = @{
+            Tag                 = $env:RELEASE_REF
+            SourceRoot          = '.'
+            RepositoryVariables = @{
+              MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED = $env:MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED
+              TEMPLATE_ATTESTATION_SIGNING_ENABLED  = $env:TEMPLATE_ATTESTATION_SIGNING_ENABLED
+            }
+          }
+          # Without a variable, the script checks its own default image or feed. The promotion above
+          # reads the feed variable and the image variable, so the check must read the same ones.
+          if (-not [string]::IsNullOrWhiteSpace($env:DMS_IMAGE)) {
+            $parameters.DmsImage = $env:DMS_IMAGE
+          }
+          if (-not [string]::IsNullOrWhiteSpace($env:ARTIFACTS_FEED_URL)) {
+            $parameters.ServiceIndexUrl = $env:ARTIFACTS_FEED_URL
+          }
+          ./eng/ci/Test-ReleaseOutcome.ps1 @parameters
+
+      - name: Announce the release on Slack
+        if: success() && github.repository_owner == 'Ed-Fi-Alliance-OSS'
+        uses: slackapi/slack-github-action@485a9d42d3a73031f12ec201c457e2162c45d02d # v2.0.0
+        with:
+          payload: |
+            {
+              "text": ":tada: Ed-Fi API ${{ github.ref_name }} released - ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+            }
+          webhook: ${{ secrets.SLACK_WEBHOOK_URL }}
+          webhook-type: incoming-webhook

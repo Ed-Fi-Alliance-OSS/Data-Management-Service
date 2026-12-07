@@ -817,7 +817,7 @@ Describe 'Test-WorkflowRefInjection' {
     It 'fails with an annotation for <case> in <file>' -ForEach @(
         @{ Case = 'the original ref interpolation'; File = 'on-release.yml'; Find = 'MAJOR_TAG="$RELEASE_REF"'; Replace = 'MAJOR_TAG="${{ github.ref_name }}"' }
         @{ Case = 'the env alias pasted back'; File = 'on-release.yml'; Find = 'MAJOR_TAG="$RELEASE_REF"'; Replace = 'MAJOR_TAG="${{ env.RELEASE_REF }}"' }
-        @{ Case = 'the original GITHUB_TOKEN interpolation'; File = 'on-release.yml'; Find = '$token = $env:GITHUB_TOKEN'; Replace = '$token = "${{ secrets.GITHUB_TOKEN }}"' }
+        @{ Case = 'a GITHUB_TOKEN interpolation in the cleanup call'; File = 'on-release.yml'; Find = '-InformationAction Continue'; Replace = '-InformationAction Continue -Token "${{ secrets.GITHUB_TOKEN }}"' }
         @{ Case = 'the original promotion API key interpolation'; File = 'on-release.yml'; Find = '-ApiKey $env:ARTIFACTS_API_KEY'; Replace = '-ApiKey "${{ env.ARTIFACTS_API_KEY }}"' }
         @{ Case = 'the original feed API key interpolation'; File = 'on-prerelease.yml'; Find = 'NuGetApiKey = $env:ARTIFACTS_API_KEY'; Replace = 'NuGetApiKey = "${{ env.ARTIFACTS_API_KEY }}"' }
         @{ Case = 'the original template push key interpolation'; File = 'build-minimal-template.yml'; Find = '--api-key $env:ARTIFACTS_API_KEY'; Replace = '--api-key "${{ env.ARTIFACTS_API_KEY }}"' }

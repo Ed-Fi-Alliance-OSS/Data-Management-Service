@@ -15,10 +15,10 @@
 # release tag or a release event, every job that attaches a release asset or holds the feed token,
 # and every package and image promotion in on-release.yml, so a new workflow, publishing job or
 # promotion cannot sit outside the comparison. It also runs the steps that decide what the manifest
-# records: the promotion steps, for the version each promotes and whether a template needs its
-# attestation companion; the steps that create the pre-releases; and the steps that name the images
-# the flip retags. The workflows are read from the repository the test file sits in, so a copy of
-# the tree can be edited and tested without touching the real one.
+# records: the promotion step, for the packages it promotes, the version of each and whether a
+# template needs its attestation companion; the steps that create the pre-releases; and the steps
+# that name the images the flip retags. The workflows are read from the repository the test file
+# sits in, so a copy of the tree can be edited and tested without touching the real one.
 
 BeforeDiscovery {
     # How each producer workflow declares its Data Standard legs. Inline: the matrix include list sits
@@ -49,6 +49,7 @@ BeforeAll {
     $script:workflowRoot = Join-Path $script:repoRoot '.github/workflows'
     # No -Force, for the reason package-helpers.psm1 gives.
     Import-Module (Join-Path $PSScriptRoot 'WorkflowText.psm1') -ErrorAction Stop
+    Import-Module (Join-Path $PSScriptRoot 'ReleasePromotionStep.psm1') -ErrorAction Stop
 
     function Read-Workflow {
         param([Parameter(Mandatory)] [string] $Name)
@@ -135,41 +136,6 @@ BeforeAll {
             if ($step -cnotmatch '(?m)^        shell: pwsh[ \t]*$') { continue }
             $run = Get-WorkflowStepRun -Step $step
             if ($run) { Get-PowerShellScriptAst -Script (ConvertTo-ParsableScript $run) }
-        }
-    }
-
-    function Get-ConstantString {
-        param($Expression, [string] $Describe)
-        if ($Expression -is [Management.Automation.Language.PipelineAst]) { $Expression = $Expression.GetPureExpression() }
-        if ($Expression -isnot [Management.Automation.Language.StringConstantExpressionAst]) {
-            throw "$Describe is not a constant string, so it cannot be compared with the manifest: $($Expression.Extent.Text)"
-        }
-        return $Expression.Value
-    }
-
-    # The package each Invoke-Promote and Invoke-ContractPromotion call in a script promotes: the
-    # -PackageName argument of the contract call, and the PackageName entry of the hashtable the
-    # Invoke-Promote call splats.
-    function Get-PromotedPackageName {
-        param([Parameter(Mandatory)] [Management.Automation.Language.Ast] $Ast)
-        foreach ($call in Get-PowerShellCommand -Ast $Ast -Name 'Invoke-ContractPromotion') {
-            $argument = (Get-PowerShellCommandArgument -Command $call)['PackageName']
-            Get-ConstantString -Expression $argument -Describe 'The -PackageName of Invoke-ContractPromotion'
-        }
-        foreach ($call in Get-PowerShellCommand -Ast $Ast -Name 'Invoke-Promote') {
-            $splat = $call.CommandElements | Where-Object { $_ -is [Management.Automation.Language.VariableExpressionAst] -and $_.Splatted }
-            if (@($splat).Count -ne 1) { throw "Invoke-Promote is not called with one splatted hashtable: $($call.Extent.Text)" }
-            $variable = @($splat)[0].VariablePath.UserPath
-            $table = $Ast.Find({
-                    param($node)
-                    $node -is [Management.Automation.Language.AssignmentStatementAst] -and
-                    $node.Left -is [Management.Automation.Language.VariableExpressionAst] -and
-                    $node.Left.VariablePath.UserPath -ceq $variable -and
-                    $node.Right.Expression -is [Management.Automation.Language.HashtableAst]
-                }, $true)
-            if ($null -eq $table) { throw "No hashtable is assigned to `$$variable before Invoke-Promote splats it." }
-            $pair = $table.Right.Expression.KeyValuePairs | Where-Object { $_.Item1.Extent.Text -ceq 'PackageName' }
-            Get-ConstantString -Expression @($pair)[0].Item2 -Describe 'The PackageName of Invoke-Promote'
         }
     }
 
@@ -669,20 +635,6 @@ jobs:
             $legs[0].package_name | Should -BeExactly 'Real.Package'
         }
 
-        It 'reads no promoted package from a comment, and reads the splatted and the named forms' {
-            $ast = Get-PowerShellScriptAst -Script @'
-# Invoke-ContractPromotion -PackageName "Commented.Package"
-$arguments = @{
-  PackageName = "Splatted.Package"
-}
-Invoke-Promote @arguments
-Invoke-ContractPromotion `
-  -PackageName "Named.Package" `
-  -Version 1
-'@
-            @(Get-PromotedPackageName -Ast $ast | Sort-Object) | Should -Be @('Named.Package', 'Splatted.Package')
-        }
-
         It 'reads no attached asset from a comment' {
             $workflow = @'
 env:
@@ -764,6 +716,19 @@ jobs: {}
             }
             $accounted = @(@($script:manifest.Builders.Workflow | Select-Object -Unique) + @($script:notBuilders.Keys))
             @($triggered | Sort-Object) | Should -Be @($accounted | Sort-Object)
+        }
+
+        # The stable release is promoted in one place, so a second workflow reacting to it would
+        # promote or publish outside the manifest. A release trigger without types runs for every
+        # activity type, released included.
+        It 'runs no workflow but on-release.yml on the release of a stable version' {
+            $reacting = foreach ($file in Get-WorkflowFile | Where-Object Name -cne 'on-release.yml') {
+                $events = Get-WorkflowTrigger -Workflow (Read-Workflow $file.Name)
+                if ($events.Contains('release') -and (-not $events['release'].ContainsKey('types') -or 'released' -in @($events['release']['types']))) {
+                    $file.Name
+                }
+            }
+            @($reacting) | Should -BeNullOrEmpty
         }
 
         It 'runs each builder on the event and the ref the manifest names for it' {
@@ -931,38 +896,23 @@ jobs: {}
             }
         }
 
-        It 'promotes the templates of <Workflow> with the attestation companion the manifest requires' -ForEach @($script:producers | Where-Object { $_.Reusable -ne 'build-sdk-package.yml' }) {
+        # Promotion is decided by the manifest alone: the step of on-release.yml hands each template
+        # the rule of its entry (proved in 'on-release.yml promotion'), and the template promotion
+        # refuses or allows a missing companion by that rule. What ties the rule to the build is
+        # the engine the producer passes to its reusable workflow, which decides whether a
+        # companion is built at all.
+        It 'gives the templates of <Workflow> the companion rule of the engine they are built for' -ForEach @($script:producers | Where-Object { $_.Reusable -ne 'build-sdk-package.yml' }) {
             $publishing = @(Get-PublishingJob -Workflow (Get-YamlWithoutCommentLine (Read-Workflow $Workflow)))
             $publishing | Should -HaveCount 1
             $engine = [regex]::Match($publishing[0], '(?m)^      database_engine:[ \t]*(\S+)[ \t]*$')
             $engine.Success | Should -BeTrue -Because "$Workflow must pass its database engine to $Reusable"
-            $reusable = Get-YamlWithoutCommentLine (Read-Workflow $Reusable)
-            $steps = @(Get-WorkflowJobStep -Job (Get-WorkflowJobText -Workflow $reusable -Id 'promote-azure-package') |
-                    ForEach-Object { Get-WorkflowStepRun -Step $_ } | Where-Object { $_ -match 'Invoke-Promote' })
-            $steps | Should -HaveCount 1
 
-            # Every leg of a workflow runs the same step with the same engine.
+            # Every leg of a workflow is built for the same engine, so carries the same rule.
             $packages = @($script:manifest.Packages | Where-Object Producer -ceq $Workflow)
-            $companion = @($packages.AttestationCompanion | Select-Object -Unique)
-            $companion | Should -HaveCount 1
-            $name = $packages[0].Name
-            $script = $steps[0].Replace('${{ inputs.package_name }}', $name).Replace('${{ env.ARTIFACTS_PACKAGES_URL }}', 'https://packages.invalid')
-            $script | Should -Not -Match '\$\{\{'
-
-            $published = Invoke-TemplatePromotion -Script $script -Engine $engine.Groups[1].Value -ProbeStatus 200
-            $published.ExitCode | Should -Be 0
-            $published.Promoted | Should -Be @("$name.Attestation", $name) -Because 'a published companion is promoted first'
-            $absent = Invoke-TemplatePromotion -Script $script -Engine $engine.Groups[1].Value -ProbeStatus 404
-            switch ($companion[0]) {
-                'Required' {
-                    $absent.ExitCode | Should -Not -Be 0 -Because "$name must not promote without its companion"
-                    $absent.Promoted | Should -BeNullOrEmpty
-                }
-                'Optional' {
-                    $absent.ExitCode | Should -Be 0 -Because "$name may promote without its companion"
-                    $absent.Promoted | Should -Be @($name)
-                }
-                default { throw "A template's companion is Required or Optional, not $($companion[0])." }
+            $packages | Should -Not -BeNullOrEmpty
+            $expected = if ($engine.Groups[1].Value -ceq 'mssql') { 'Required' } else { 'Optional' }
+            foreach ($package in $packages) {
+                $package.AttestationCompanion | Should -BeExactly $expected -Because "$($package.Name) is built for $($engine.Groups[1].Value)"
             }
         }
 
@@ -981,16 +931,48 @@ jobs: {}
     }
 
     Context 'on-release.yml promotion' {
-        It 'promotes, across every job, exactly the packages the manifest says on-prerelease.yml produces' {
+        # The step runs for real in a child process against a scratch release source, with the
+        # promotions it reaches replaced by fakes that record what they are asked to promote.
+        It 'promotes exactly the packages of the manifest, each once, from the one step that promotes' {
             $text = Read-Workflow 'on-release.yml'
-            $promoted = foreach ($job in Get-WorkflowJobId -Workflow $text) {
-                foreach ($ast in Get-WorkflowPowerShellAst -Workflow $text -Job $job) {
-                    Get-PromotedPackageName -Ast $ast
+            $source = Join-Path $TestDrive 'promotion-names'
+            New-ReleaseSource -Root $source
+
+            $result = Invoke-ReleasePromotionStep -Workflow $text -SourceRoot $source
+
+            $result.ExitCode | Should -Be 0 -Because $result.Printed
+            $expected = @($script:manifest.Packages | ForEach-Object Name)
+            $expected | Should -Not -BeNullOrEmpty
+            @($result.Promoted.Name | Sort-Object) | Should -Be @($expected | Sort-Object)
+
+            # No other step, in any job, reaches a package promotion. Comments are dropped, so one
+            # that names a promotion function is not read as a call.
+            $plain = Get-YamlWithoutCommentLine $text
+            $promoting = Get-ReleasePromotionStep -Workflow $plain
+            foreach ($job in Get-WorkflowJobId -Workflow $plain) {
+                foreach ($step in Get-WorkflowJobStep -Job (Get-WorkflowJobText -Workflow $plain -Id $job)) {
+                    if ($step -ceq $promoting) { continue }
+                    $step | Should -Not -Match 'Invoke-Promote\b|Invoke-ContractPromotion|Invoke-TemplatePromotion|Invoke-ReleasePackagePromotion' -Because "job $job must promote a package only in the one step that promotes them all"
                 }
             }
-            $expected = @($script:manifest.Packages | Where-Object Producer -ceq 'on-prerelease.yml' | ForEach-Object Name)
-            $expected | Should -Not -BeNullOrEmpty
-            @($promoted | Sort-Object) | Should -Be @($expected | Sort-Object)
+        }
+
+        It 'continues past a refused package, records every outcome in the job summary and fails naming each refused package' {
+            $source = Join-Path $TestDrive 'promotion-refused'
+            New-ReleaseSource -Root $source
+            $packages = @($script:manifest.Packages)
+            $refused = @($packages | Where-Object { $_.Name -in 'EdFi.Api', 'EdFi.Api.Secrets', 'EdFi.Api.Minimal.Template.MsSql.6.1.0' } | ForEach-Object Name)
+            $refused | Should -HaveCount 3
+
+            $result = Invoke-ReleasePromotionStep -Workflow (Read-Workflow 'on-release.yml') -SourceRoot $source -Refuse $refused
+
+            $result.ExitCode | Should -Not -Be 0
+            @($result.Promoted.Name | Sort-Object) | Should -Be @($packages.Name | Where-Object { $_ -notin $refused } | Sort-Object) -Because 'every other package is still promoted'
+            $result.Printed | Should -Match ([regex]::Escape("3 of $($packages.Count) packages were not promoted: $($refused -join ', ')"))
+            foreach ($package in $packages) {
+                $outcome = if ($package.Name -in $refused) { 'Failed' } else { 'Promoted' }
+                $result.Summary | Should -Match "(?m)^\| $([regex]::Escape($package.Name)) \| \S+ \| $outcome \|" -Because "the summary records $($package.Name) as $outcome"
+            }
         }
 
         It 'promotes packages and images only through the helpers this group reads' {
@@ -998,7 +980,7 @@ jobs: {}
             foreach ($job in Get-WorkflowJobId -Workflow $text) {
                 # The whole step is read, so a one-line run: or an action is seen as well as a script.
                 foreach ($step in Get-WorkflowJobStep -Job (Get-WorkflowJobText -Workflow $text -Id $job)) {
-                    $step | Should -Not -Match 'docker/build-push-action|packagesBatch|imagetools|docker\s+(tag|push)|\bcrane\b|\bskopeo\b|\boras\b' -Because "job $job must promote through Invoke-Promote, Invoke-ContractPromotion or Invoke-ReleaseImagePromotion.ps1"
+                    $step | Should -Not -Match 'docker/build-push-action|packagesBatch|imagetools|docker\s+(tag|push)|\bcrane\b|\bskopeo\b|\boras\b' -Because "job $job must promote through Invoke-ReleasePackagePromotion or Invoke-ReleaseImagePromotion.ps1"
                 }
             }
         }
@@ -1033,70 +1015,26 @@ jobs: {}
             @($sources | Sort-Object) | Should -Be @($expected | Sort-Object)
         }
 
-        # The promotion steps run for real in a child process, against a release source whose
-        # contracts each declare a different version, with Invoke-Promote and
-        # Invoke-ContractPromotion replaced by an alias, and Invoke-Promote recording the request
-        # it would send. Each package must be promoted at the version the manifest derives for it.
-        # The release is a pre-release version whose label carries a v, because that is where the
-        # version functions differ in how they carry it.
+        # The step runs against a release source whose contracts each declare a different version.
+        # Each package must be promoted at the version the manifest derives for it, and a template
+        # through the template promotion with the companion rule its entry carries. The release is a
+        # pre-release version whose label carries a v, because that is where the version functions
+        # differ in how they carry it.
         It 'promotes each package at the version the manifest derives from the release source' {
             $releaseVersion = '8.2.0-preview.1'
             $source = Join-Path $TestDrive 'promotion-source'
             New-ReleaseSource -Root $source
-            # The promotion steps import package-helpers.psm1 from the working directory, and its
-            # version functions read their files beside it, so the copy reads this release source.
-            Copy-Item -LiteralPath (Join-Path $script:repoRoot 'package-helpers.psm1') -Destination $source
-            New-Item -ItemType Directory -Force -Path (Join-Path $source 'eng/verification') | Out-Null
-            Copy-Item -LiteralPath (Join-Path $script:repoRoot 'eng/verification/ContractPackageComparison.psm1') -Destination (Join-Path $source 'eng/verification')
 
-            $text = Get-YamlWithoutCommentLine (Read-Workflow 'on-release.yml')
-            $scripts = @(
-                foreach ($step in Get-WorkflowJobStep -Job (Get-WorkflowJobText -Workflow $text -Id 'promote-azure-artifact')) {
-                    $run = Get-WorkflowStepRun -Step $step
-                    if ($run -notmatch 'Invoke-Promote|Invoke-ContractPromotion') { continue }
-                    # Get-VersionNumber, which the workflow runs for steps.tool-release-source, reads
-                    # the release version from the tag; the release version stands in for it.
-                    $run = $run.Replace('${{ env.ARTIFACTS_PACKAGES_URL }}', 'https://packages.invalid').
-                        Replace('${{ env.ARTIFACTS_FEED_URL }}', 'https://feed.invalid/index.json').
-                        Replace('${{ steps.tool-release-source.outputs.dms-v }}', $releaseVersion)
-                    $run | Should -Not -Match '\$\{\{' -Because 'every expression in a promotion step must be substituted by the test'
-                    $run
-                }
-            )
-            $scripts | Should -Not -BeNullOrEmpty
+            $result = Invoke-ReleasePromotionStep -Workflow (Read-Workflow 'on-release.yml') -SourceRoot $source -ReleaseRef "v$releaseVersion"
 
-            $capture = Join-Path $TestDrive 'promoted.txt'
-            $driver = Join-Path $TestDrive 'promote-driver.ps1'
-            $stepFiles = for ($i = 0; $i -lt $scripts.Count; $i++) {
-                $path = Join-Path $TestDrive "promote-step-$i.ps1"
-                Set-Content -LiteralPath $path -Value $scripts[$i]
-                $path
-            }
-            Set-Content -LiteralPath $driver -Value @"
-`$ErrorActionPreference = 'Stop'
-`$env:RELEASE_REF = 'v$releaseVersion'
-`$env:ARTIFACTS_USERNAME = 'user'
-`$env:ARTIFACTS_API_KEY = 'key'
-function Save-ContractPromotion { param(`$PackagesURL, `$Username, `$Password, `$ServiceIndexUrl, `$ApiKey, `$PackageName, `$Version) Add-Content -LiteralPath '$capture' -Value "`$PackageName|`$Version" }
-# Invoke-Promote runs as it is; the promotion request it sends is recorded instead.
-function Save-WebRequest { param(`$Method, `$ContentType, `$Credential, `$URI, `$Body, [switch] `$UseBasicParsing) if (`$URI -like '*/nuget/packagesBatch*') { `$package = (`$Body | ConvertFrom-Json).packages[0]; Add-Content -LiteralPath '$capture' -Value "`$(`$package.id)|`$(`$package.version)" } }
-Set-Alias -Name Invoke-ContractPromotion -Value Save-ContractPromotion -Scope Global
-Set-Alias -Name Invoke-WebRequest -Value Save-WebRequest -Scope Global
-Set-Location -LiteralPath '$source'
-$(($stepFiles | ForEach-Object { "& { . '$_' }" }) -join "`n")
-"@
-            $output = & pwsh -NoProfile -File $driver 2>&1 | Out-String
-            $LASTEXITCODE | Should -Be 0 -Because $output
-
+            $result.ExitCode | Should -Be 0 -Because $result.Printed
             $promoted = @{}
-            foreach ($line in Get-Content -LiteralPath $capture) {
-                $name, $version = $line -split '\|', 2
-                $promoted[$name] = $version
-            }
-            $packages = @($script:manifest.Packages | Where-Object Producer -ceq 'on-prerelease.yml')
-            @($promoted.Keys | Sort-Object) | Should -Be @($packages.Name | Sort-Object)
-            foreach ($package in $packages) {
-                $promoted[$package.Name] | Should -BeExactly (Get-ReleasePackageVersion -Package $package -ReleaseVersion $releaseVersion -SourceRoot $source) -Because "on-release.yml must promote $($package.Name) at its manifest version"
+            foreach ($call in $result.Promoted) { $promoted[$call.Name] = $call }
+            foreach ($package in $script:manifest.Packages) {
+                $promoted[$package.Name].Version | Should -BeExactly (Get-ReleasePackageVersion -Package $package -ReleaseVersion $releaseVersion -SourceRoot $source) -Because "on-release.yml must promote $($package.Name) at its manifest version"
+                $expectedPromotion = if ($package.Kind -ceq 'Template') { 'Template' } else { 'Contract' }
+                $promoted[$package.Name].Promotion | Should -BeExactly $expectedPromotion -Because "$($package.Name) is a $($package.Kind) package"
+                $promoted[$package.Name].Companion | Should -BeExactly $(if ($package.Kind -ceq 'Template') { $package.AttestationCompanion } else { $null }) -Because "$($package.Name) promotes with the companion rule of its manifest entry"
             }
         }
     }
