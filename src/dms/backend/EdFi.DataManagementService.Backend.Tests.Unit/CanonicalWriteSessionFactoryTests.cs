@@ -23,8 +23,11 @@ namespace EdFi.DataManagementService.Backend.Tests.Unit;
 [TestFixture]
 public class Given_CanonicalWriteSessionFactories
 {
-    [Test]
-    public async Task It_does_not_cache_inflight_provider_cancellation_or_cancel_healthy_validation_waiters()
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task It_does_not_cache_inflight_provider_cancellation_or_cancel_healthy_validation_waiters(
+        bool invalidOperationCancellation
+    )
     {
         using var cancellation = new CancellationTokenSource();
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -62,7 +65,11 @@ public class Given_CanonicalWriteSessionFactories
             waiter.IsCompleted.Should().BeFalse("validation is shared until its owner finishes");
             cancellation.Cancel();
             // SqlClient can fault a command with SqlException after an in-flight cancellation.
-            reply.SetException(SqlExceptionTestFactory.Create(11));
+            reply.SetException(
+                invalidOperationCancellation
+                    ? new InvalidOperationException("Command canceled while validation was running.")
+                    : SqlExceptionTestFactory.Create(11)
+            );
 
             Func<Task> create = async () => await owner.WaitAsync(TimeSpan.FromSeconds(10));
             (await create.Should().ThrowAsync<OperationCanceledException>())
@@ -84,6 +91,57 @@ public class Given_CanonicalWriteSessionFactories
         finally
         {
             reply.TrySetCanceled();
+        }
+    }
+
+    [Test]
+    public async Task It_releases_a_cancelled_waiters_connection_before_the_shared_validation_finishes()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reply = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reader = A.Fake<DbDataReader>();
+        A.CallTo(() => reader.ReadAsync(A<CancellationToken>._))
+            .Invokes(() => started.TrySetResult())
+            .Returns(reply.Task);
+        var ownerConnection = new RecordingDbConnection(new RecordingDbCommand(reader));
+        var waiterConnection = new RecordingDbConnection(
+            new RecordingDbCommand(new DataTable().CreateDataReader())
+        );
+        var cache = new MssqlCanonicalWriteCapabilityCache();
+        var selection = new DataStoreSelection();
+        selection.SetEffectiveTarget(EffectiveDataStoreTarget.Primary("Server=localhost;Database=test"));
+        var telemetry = new RecordingTelemetry();
+        MssqlRelationalWriteSessionFactory Factory(RecordingDbConnection connection) =>
+            new(
+                _ => Task.FromResult<DbConnection>(connection),
+                IsolationLevel.ReadCommitted,
+                selection,
+                cache,
+                telemetry: telemetry
+            );
+        var context = CreateContext(SqlDialect.Mssql);
+        Task<IRelationalWriteSession> owner = Factory(ownerConnection).CreateAsync(context);
+        try
+        {
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            Task<IRelationalWriteSession> waiter = Factory(waiterConnection)
+                .CreateAsync(context, cancellation.Token);
+            cancellation.Cancel();
+            Func<Task> wait = async () => await waiter.WaitAsync(TimeSpan.FromSeconds(10));
+            (await wait.Should().ThrowAsync<OperationCanceledException>())
+                .Which.CancellationToken.Should()
+                .Be(cancellation.Token);
+            waiterConnection.DisposeCallCount.Should().Be(1);
+            waiterConnection.BeginTransactionCallCount.Should().Be(0);
+            waiterConnection.CreateCommandCallCount.Should().Be(0);
+            owner.IsCompleted.Should().BeFalse("the owner's database command is still running");
+            ownerConnection.DisposeCallCount.Should().Be(0);
+        }
+        finally
+        {
+            reply.TrySetResult(false);
+            await using var ownerSession = await owner.WaitAsync(TimeSpan.FromSeconds(10));
         }
     }
 

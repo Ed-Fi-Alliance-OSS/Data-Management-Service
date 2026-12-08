@@ -206,6 +206,77 @@ public class Given_Mssql_CanonicalWriteCapability
         distinctCalls.Should().Be(2, "a different inventory and target require independent validations");
     }
 
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task It_cancels_only_the_waiter_and_retains_the_owners_verdict_or_failure_cooldown(
+        bool validationFails
+    )
+    {
+        var time = new FakeTimeProvider();
+        var cache = new MssqlCanonicalWriteCapabilityCache(time);
+        CanonicalWriteContext context = CreateContext("schema-waiter-cancellation");
+        EffectiveDataStoreTarget target = EffectiveDataStoreTarget.Primary("Server=localhost;Database=dms");
+        using var cancellation = new CancellationTokenSource();
+        var release = new TaskCompletionSource<CanonicalWriteCapability>(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var failure = new InvalidOperationException("Metadata validation failed.");
+        int calls = 0;
+        Task<CanonicalWriteCapability> Validate() =>
+            ++calls == 1 ? release.Task : Task.FromResult(new CanonicalWriteCapability(true, null));
+        Task<CanonicalWriteCapability> owner = cache.GetOrValidateAsync(context, target, Validate);
+        Task<CanonicalWriteCapability> waiter = cache.GetOrValidateAsync(
+            context,
+            target,
+            Validate,
+            cancellation.Token
+        );
+        try
+        {
+            calls.Should().Be(1);
+            cancellation.Cancel();
+            Func<Task> wait = async () => await waiter.WaitAsync(TimeSpan.FromSeconds(10));
+            (await wait.Should().ThrowAsync<OperationCanceledException>())
+                .Which.CancellationToken.Should()
+                .Be(cancellation.Token);
+            owner.IsCompleted.Should().BeFalse("the waiter's cancellation must not finish validation");
+
+            Task<CanonicalWriteCapability> follower = cache.GetOrValidateAsync(context, target, Validate);
+            calls.Should().Be(1, "a cancelled waiter must not evict the owner's in-flight entry");
+            if (validationFails)
+            {
+                release.SetException(failure);
+                Func<Task> ownerWait = async () => await owner.WaitAsync(TimeSpan.FromSeconds(10));
+                Func<Task> followerWait = async () => await follower.WaitAsync(TimeSpan.FromSeconds(10));
+                (await ownerWait.Should().ThrowAsync<InvalidOperationException>())
+                    .Which.Should()
+                    .BeSameAs(failure);
+                (await followerWait.Should().ThrowAsync<InvalidOperationException>())
+                    .Which.Should()
+                    .BeSameAs(failure);
+                Func<Task> duringCooldown = async () =>
+                    await cache.GetOrValidateAsync(context, target, Validate);
+                (await duringCooldown.Should().ThrowAsync<InvalidOperationException>())
+                    .Which.Should()
+                    .BeSameAs(failure);
+                calls.Should().Be(1);
+                time.Advance(MssqlCanonicalWriteCapabilityCache.FailureCooldown);
+            }
+            else
+            {
+                release.SetResult(new CanonicalWriteCapability(true, null));
+                (await owner.WaitAsync(TimeSpan.FromSeconds(10))).IsAvailable.Should().BeTrue();
+                (await follower.WaitAsync(TimeSpan.FromSeconds(10))).IsAvailable.Should().BeTrue();
+            }
+            (await cache.GetOrValidateAsync(context, target, Validate)).IsAvailable.Should().BeTrue();
+            calls.Should().Be(validationFails ? 2 : 1);
+        }
+        finally
+        {
+            release.TrySetCanceled();
+        }
+    }
+
     [Test]
     public async Task It_revalidates_a_replaced_model_inventory_with_the_same_mapping_set_key()
     {

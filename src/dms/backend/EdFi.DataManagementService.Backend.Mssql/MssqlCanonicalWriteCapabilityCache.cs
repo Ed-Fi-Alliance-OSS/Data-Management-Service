@@ -35,12 +35,14 @@ internal sealed class MssqlCanonicalWriteCapabilityCache
     internal async Task<CanonicalWriteCapability> GetOrValidateAsync(
         CanonicalWriteContext context,
         EffectiveDataStoreTarget target,
-        Func<Task<CanonicalWriteCapability>> validate
+        Func<Task<CanonicalWriteCapability>> validate,
+        CancellationToken cancellationToken = default
     )
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(target);
         ArgumentNullException.ThrowIfNull(validate);
+        cancellationToken.ThrowIfCancellationRequested();
 
         string effectiveConnectionIdentity = MssqlConnectionAcquisition.RealizeEffectiveConnectionString(
             target
@@ -56,14 +58,28 @@ internal sealed class MssqlCanonicalWriteCapabilityCache
             CanonicalWriteObservationProtocol.Version
         );
 
-        Lazy<Task<CanonicalWriteCapability>> entry = GetOrAdd(key, validate);
+        Lazy<Task<CanonicalWriteCapability>> entry = GetOrAdd(key, validate, out bool ownsValidation);
+        Task<CanonicalWriteCapability> validation = entry.Value;
+        // The owner must finish its database command before its factory releases that connection.
+        // Joining callers own no validation work and can cancel their wait independently.
+        return await (ownsValidation ? validation : validation.WaitAsync(cancellationToken)).ConfigureAwait(
+            false
+        );
+    }
+
+    private async Task<CanonicalWriteCapability> ValidateAsync(
+        CacheKey key,
+        Lazy<Task<CanonicalWriteCapability>> entry,
+        Func<Task<CanonicalWriteCapability>> validate
+    )
+    {
         try
         {
-            return await entry.Value.ConfigureAwait(false);
+            return await validate().ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
-            // Cancellation reflects the caller, not the target, so it must not be remembered.
+            // Only the validation task's result controls eviction/cooldown, never a waiter's token.
             RemoveIfSame(key, entry);
             throw;
         }
@@ -76,9 +92,11 @@ internal sealed class MssqlCanonicalWriteCapabilityCache
 
     private Lazy<Task<CanonicalWriteCapability>> GetOrAdd(
         CacheKey key,
-        Func<Task<CanonicalWriteCapability>> validate
+        Func<Task<CanonicalWriteCapability>> validate,
+        out bool ownsValidation
     )
     {
+        ownsValidation = false;
         lock (_gate)
         {
             if (_entries.TryGetValue(key.TargetIdentity, out LinkedListNode<CacheEntry>? node))
@@ -99,11 +117,13 @@ internal sealed class MssqlCanonicalWriteCapabilityCache
                 _entries.Remove(_recency.Last!.Value.Key.TargetIdentity);
                 _recency.RemoveLast();
             }
-            var validation = new Lazy<Task<CanonicalWriteCapability>>(
-                validate,
+            Lazy<Task<CanonicalWriteCapability>> validation = null!;
+            validation = new Lazy<Task<CanonicalWriteCapability>>(
+                () => ValidateAsync(key, validation, validate),
                 LazyThreadSafetyMode.ExecutionAndPublication
             );
             _entries.Add(key.TargetIdentity, _recency.AddFirst(new CacheEntry(key, validation)));
+            ownsValidation = true;
             return validation;
         }
     }

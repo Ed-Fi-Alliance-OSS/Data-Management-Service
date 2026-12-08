@@ -128,7 +128,6 @@ internal sealed class MssqlCanonicalWriteCountObserver : ICanonicalWriteCountObs
             }
             connection.InfoMessage -= observer._handler;
             observer._subscribed = false;
-            observer.LogUnavailable(CanonicalWriteUnavailableReason.ObservationFailed);
             if (cancellationToken.IsCancellationRequested)
             {
                 // SqlClient can report in-flight cancellation as a provider error. Preserve cleanup
@@ -139,6 +138,7 @@ internal sealed class MssqlCanonicalWriteCountObserver : ICanonicalWriteCountObs
                     cancellationToken
                 );
             }
+            observer.LogUnavailable(CanonicalWriteUnavailableReason.ObservationFailed);
             if (exception is DbException && (connection.State != ConnectionState.Open || sessionDiscarded))
             {
                 throw;

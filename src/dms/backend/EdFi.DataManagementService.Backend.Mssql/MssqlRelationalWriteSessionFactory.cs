@@ -164,26 +164,34 @@ internal sealed class MssqlRelationalWriteSessionFactory : IRelationalWriteSessi
         try
         {
             capability = await _capabilityCache
-                .GetOrValidateAsync(context, _dataStoreSelection.GetEffectiveTarget(), async () =>
-                {
-                    validatedOnThisConnection = true;
-                    try
+                .GetOrValidateAsync(
+                    context,
+                    _dataStoreSelection.GetEffectiveTarget(),
+                    async () =>
                     {
-                        return await MssqlCanonicalWriteCapabilityValidator
-                            .ValidateAsync(connection, context.MappingSet.Model, cancellationToken)
-                            .ConfigureAwait(false);
-                    }
-                    catch (DbException exception) when (cancellationToken.IsCancellationRequested)
-                    {
-                        // Classify using the token of the validation owner, before its shared task
-                        // reaches the cache. A waiter's token says nothing about this failure.
-                        throw new OperationCanceledException(
-                            "Canonical write capability validation was canceled.",
-                            exception,
-                            cancellationToken
-                        );
-                    }
-                })
+                        validatedOnThisConnection = true;
+                        try
+                        {
+                            return await MssqlCanonicalWriteCapabilityValidator
+                                .ValidateAsync(connection, context.MappingSet.Model, cancellationToken)
+                                .ConfigureAwait(false);
+                        }
+                        catch (Exception exception)
+                            when (cancellationToken.IsCancellationRequested
+                                && (exception is DbException or InvalidOperationException)
+                            )
+                        {
+                            // Classify using the token of the validation owner, before its shared task
+                            // reaches the cache. A waiter's token says nothing about this failure.
+                            throw new OperationCanceledException(
+                                "Canonical write capability validation was canceled.",
+                                exception,
+                                cancellationToken
+                            );
+                        }
+                    },
+                    cancellationToken
+                )
                 .ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)

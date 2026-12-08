@@ -341,6 +341,9 @@ internal sealed class DescriptorWriteHandler(
                 await TryRollbackAsync(writeSession, cancellationToken).ConfigureAwait(false);
             }
 
+            // Duplicate-key provider errors can contain the submitted descriptor namespace and code.
+            // Keep the bounded diagnostics below without logging the exception payload.
+#pragma warning disable S6667
             _logger.LogDebug(
                 "Unique constraint violation on descriptor POST for {Resource} - {TraceId}",
                 LoggingSanitizer.SanitizeInternalValueForLogging(
@@ -348,6 +351,7 @@ internal sealed class DescriptorWriteHandler(
                 ),
                 LoggingSanitizer.SanitizeCorrelationId(request.TraceId.Value)
             );
+#pragma warning restore S6667
 
             // A unique violation can come from the generated DocumentUuid rather than the descriptor
             // identity, so it does not prove that the guarded target now exists. Returning a retryable

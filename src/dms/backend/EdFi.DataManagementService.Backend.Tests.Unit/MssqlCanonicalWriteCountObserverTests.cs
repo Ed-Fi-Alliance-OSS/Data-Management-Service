@@ -31,6 +31,7 @@ public class Given_Mssql_CanonicalWriteObservation
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var reply = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
         var poolClearing = A.Fake<ISqlServerPoolClearing>();
+        var telemetry = A.Fake<ICanonicalWriteTelemetry>();
         var context = new CanonicalWriteContext(
             new QualifiedResourceName("ed-fi", "School"),
             CanonicalWriteOperation.Put,
@@ -43,7 +44,7 @@ public class Given_Mssql_CanonicalWriteObservation
             context,
             new CanonicalWriteCapability(true, null),
             poolClearing,
-            A.Fake<ICanonicalWriteTelemetry>(),
+            telemetry,
             cancellation.Token,
             executeNonQueryAsync: (command, token) =>
             {
@@ -70,6 +71,10 @@ public class Given_Mssql_CanonicalWriteObservation
                 .Which.CancellationToken.Should()
                 .Be(cancellation.Token);
             commands.Should().HaveCount(2);
+            A.CallTo(() =>
+                    telemetry.RecordUnavailable(context, CanonicalWriteUnavailableReason.ObservationFailed)
+                )
+                .MustNotHaveHappened();
             commands[1].Should().Be("EXEC sys.sp_set_session_context @key = @contextKey, @value = NULL;");
             if (cleanupFails)
             {
