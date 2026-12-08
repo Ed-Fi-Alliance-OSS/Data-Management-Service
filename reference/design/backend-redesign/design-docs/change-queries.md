@@ -2069,7 +2069,8 @@ With few tombstones against many live descriptors, the optimizer estimates that 
 The descriptor `/deletes` anti-join tests the live row's `DescriptorId`, the clustered key every nonclustered index carries, rather than its `DocumentId`, which the index does not carry; testing `DocumentId` cost a key lookup per recreated descriptor at level 160.
 Over a wide window the `totalCount` statement joins each probe over one scan of the same index, by hash or merge, the right plan when the window holds tens of thousands of tombstones; a narrow window seeks it.
 A type-leading `(ResourceKeyId, UriLowered)` index was measured and not adopted: it cut the count's logical reads, but regressed the full-window Grade count at level 170 roughly fourfold, above the `1.20` regression ceiling.
-`MssqlTrackedChangeDeletesDescriptorProbePlanTests` pins these plan shapes in the seek regime.
+`MssqlTrackedChangeDeletesDescriptorProbePlanTests` seeds more tombstones than live descriptors and enforces two of these shapes at both levels: the page statement's two-key seek with no residual predicate and no key lookup, and a `totalCount` statement that reads `dms.Descriptor` only through that index.
+The count's join strategies, and the lookup-free scan a page takes when tombstones are sparse, are observed plans the test does not pin.
 
 The shared `tracked_changes_edfi.Descriptor.ResourceKeyId` routes retained history to the requested
 endpoint using the fully qualified mapping-set resource. Neither live nor historical descriptors
