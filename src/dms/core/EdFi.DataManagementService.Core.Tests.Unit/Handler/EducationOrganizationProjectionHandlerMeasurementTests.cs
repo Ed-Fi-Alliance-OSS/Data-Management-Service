@@ -4,6 +4,7 @@
 // See the LICENSE and NOTICES files in the project root for more information.
 
 using System.Diagnostics;
+using System.Globalization;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using EdFi.DataManagementService.Backend.External;
@@ -17,6 +18,7 @@ using EdFi.DataManagementService.Core.Model;
 using EdFi.DataManagementService.Core.Pipeline;
 using EdFi.DataManagementService.Core.Tests.Unit.EducationOrganizationProjection;
 using FluentAssertions;
+using Microsoft.AspNetCore.Http.Extensions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using NUnit.Framework;
@@ -122,14 +124,14 @@ public class Given_A_Full_Walk_Of_The_Handler_At_The_Cap
 
             do
             {
-                Dictionary<string, string> query = new()
+                QueryBuilder query = new()
                 {
-                    ["dataStoreId"] = DataStoreId.ToString(),
-                    ["limit"] = settings.MaximumPageSize.ToString(),
+                    { "dataStoreId", DataStoreId.ToString(CultureInfo.InvariantCulture) },
+                    { "limit", settings.MaximumPageSize.ToString(CultureInfo.InvariantCulture) },
                 };
                 if (cursor is not null)
                 {
-                    query["cursor"] = cursor;
+                    query.Add("cursor", cursor);
                 }
 
                 var requestInfo = new RequestInfo(
@@ -137,10 +139,13 @@ public class Given_A_Full_Walk_Of_The_Handler_At_The_Cap
                         Path: "/management/education-organizations",
                         Form: null,
                         Headers: [],
-                        QueryParameters: query,
+                        QueryParameters: [],
                         TraceId: new TraceId("projection-measure"),
                         RouteQualifiers: []
-                    ),
+                    )
+                    {
+                        QueryString = query.ToString(),
+                    },
                     RequestMethod.GET,
                     services
                 )

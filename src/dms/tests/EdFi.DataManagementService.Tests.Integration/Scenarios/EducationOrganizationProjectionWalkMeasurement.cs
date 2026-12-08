@@ -18,6 +18,7 @@ using EdFi.DataManagementService.Core.Middleware;
 using EdFi.DataManagementService.Core.Model;
 using EdFi.DataManagementService.Core.Pipeline;
 using FluentAssertions;
+using Microsoft.AspNetCore.Http.Extensions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using NUnit.Framework;
@@ -439,14 +440,14 @@ internal static class EducationOrganizationProjectionWalkMeasurement
                 scope.ServiceProvider.GetRequiredService<IEducationOrganizationProjectionSetReader>()
             );
 
-            Dictionary<string, string> query = new()
+            QueryBuilder query = new()
             {
-                ["dataStoreId"] = DataStoreId.ToString(CultureInfo.InvariantCulture),
-                ["limit"] = limit.ToString(CultureInfo.InvariantCulture),
+                { "dataStoreId", DataStoreId.ToString(CultureInfo.InvariantCulture) },
+                { "limit", limit.ToString(CultureInfo.InvariantCulture) },
             };
             if (cursor is not null)
             {
-                query["cursor"] = cursor;
+                query.Add("cursor", cursor);
             }
 
             var requestInfo = new RequestInfo(
@@ -454,10 +455,13 @@ internal static class EducationOrganizationProjectionWalkMeasurement
                     Path: "/management/education-organizations",
                     Form: null,
                     Headers: [],
-                    QueryParameters: query,
+                    QueryParameters: [],
                     TraceId: new TraceId("projection-walk"),
                     RouteQualifiers: []
-                ),
+                )
+                {
+                    QueryString = query.ToString(),
+                },
                 RequestMethod.GET,
                 new ReaderOverride(scope.ServiceProvider, reader),
                 CancellationToken.None

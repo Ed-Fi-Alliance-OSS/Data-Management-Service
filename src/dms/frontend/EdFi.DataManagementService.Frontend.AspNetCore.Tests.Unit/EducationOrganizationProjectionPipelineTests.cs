@@ -83,14 +83,13 @@ public class Given_A_Projection_Request_Through_The_Production_Pipeline
                     ["Authorization"] = "Bearer projection-pipeline-token",
                     ["Use-Snapshot"] = "true",
                 },
-                QueryParameters: new Dictionary<string, string>
-                {
-                    ["dataStoreId"] = DataStoreId.ToString(),
-                    ["limit"] = "2",
-                },
+                QueryParameters: [],
                 TraceId: new TraceId("projection-pipeline"),
                 RouteQualifiers: []
-            ),
+            )
+            {
+                QueryString = $"?dataStoreId={DataStoreId}&limit=2",
+            },
             CancellationToken.None
         );
     }

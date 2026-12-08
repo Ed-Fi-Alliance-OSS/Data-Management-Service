@@ -71,13 +71,4 @@ public record FrontendRequest(
     /// <see cref="string.Empty"/> when the request has no query.
     /// </summary>
     public string QueryString { get; init; } = string.Empty;
-
-    /// <summary>
-    /// Query parameter names the client supplied more than once, counting letter-case variants of one
-    /// name as the same name, because <see cref="QueryParameters"/> keeps only one value per name and
-    /// cannot show a repeat. Compare entries with <see cref="StringComparer.OrdinalIgnoreCase"/>.
-    /// Populated only by frontend handlers whose endpoint rejects repeated parameters; empty
-    /// everywhere else.
-    /// </summary>
-    public IReadOnlyCollection<string> RepeatedQueryParameterNames { get; init; } = [];
 }

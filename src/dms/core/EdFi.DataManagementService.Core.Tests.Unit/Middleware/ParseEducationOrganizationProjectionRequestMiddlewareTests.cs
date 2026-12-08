@@ -16,6 +16,7 @@ using EdFi.DataManagementService.Core.Tests.Unit.TestSupport;
 using FluentAssertions;
 using Microsoft.Extensions.Time.Testing;
 using NUnit.Framework;
+using static EdFi.DataManagementService.Core.Tests.Unit.TestHelper;
 
 namespace EdFi.DataManagementService.Core.Tests.Unit.Middleware;
 
@@ -53,14 +54,10 @@ public abstract class ParseEducationOrganizationProjectionRequestMiddlewareTests
 
     protected bool NextCalled { get; private set; }
 
-    protected static Dictionary<string, string> Query(params (string Name, string Value)[] parameters) =>
-        parameters.ToDictionary(parameter => parameter.Name, parameter => parameter.Value);
-
     protected async Task Execute(
-        Dictionary<string, string> query,
+        string queryString,
         string? tenant = Tenant,
         Dictionary<RouteQualifierName, RouteQualifierValue>? routeQualifiers = null,
-        string[]? repeatedNames = null,
         EducationOrganizationProjectionSettings? settings = null
     )
     {
@@ -68,13 +65,13 @@ public abstract class ParseEducationOrganizationProjectionRequestMiddlewareTests
             Path: "/management/education-organizations",
             Form: null,
             Headers: [],
-            QueryParameters: query,
+            QueryParameters: [],
             TraceId: new TraceId("projection-parse"),
             RouteQualifiers: routeQualifiers ?? ProjectionCursorFixtures.WorkedQualifiers(),
             Tenant: tenant
         )
         {
-            RepeatedQueryParameterNames = repeatedNames ?? [],
+            QueryString = queryString,
         };
 
         RequestInfo = new RequestInfo(frontendRequest, RequestMethod.GET, No.ServiceProvider);
@@ -135,7 +132,7 @@ public abstract class ParseEducationOrganizationProjectionRequestMiddlewareTests
         : ParseEducationOrganizationProjectionRequestMiddlewareTests
     {
         [SetUp]
-        public async Task Setup() => await Execute(Query(("dataStoreId", "3788")));
+        public async Task Setup() => await Execute("?dataStoreId=3788");
 
         [Test]
         public void It_continues_the_pipeline() => NextCalled.Should().BeTrue();
@@ -177,7 +174,7 @@ public abstract class ParseEducationOrganizationProjectionRequestMiddlewareTests
         [SetUp]
         public async Task Setup() =>
             await Execute(
-                Query(
+                BuildQueryString(
                     ("DATASTOREID", "3788"),
                     ("Limit", "2"),
                     ("ContractVersion", ProjectionContractVersions.V1),
@@ -199,8 +196,7 @@ public abstract class ParseEducationOrganizationProjectionRequestMiddlewareTests
     public class Given_Unknown_Parameters : ParseEducationOrganizationProjectionRequestMiddlewareTests
     {
         [SetUp]
-        public async Task Setup() =>
-            await Execute(Query(("dataStoreId", "3788"), ("offset", "abc"), ("totalCount", "true")));
+        public async Task Setup() => await Execute("?dataStoreId=3788&offset=abc&totalCount=true");
 
         [Test]
         public void It_ignores_them() => NextCalled.Should().BeTrue();
@@ -208,30 +204,19 @@ public abstract class ParseEducationOrganizationProjectionRequestMiddlewareTests
 
     [TestFixture]
     [Parallelizable]
-    public class Given_A_Repeated_Parameter_Reported_In_Another_Letter_Case
+    public class Given_A_Repeated_Projection_Parameter
         : ParseEducationOrganizationProjectionRequestMiddlewareTests
     {
-        [SetUp]
-        public async Task Setup() =>
-            await Execute(Query(("dataStoreId", "3788"), ("limit", "2")), repeatedNames: ["LIMIT"]);
+        [TestCase("?dataStoreId=1&dataStoreId=", "DataStoreId")]
+        [TestCase("?dataStoreId=3788&limit=1&limit=2", "Limit")]
+        [TestCase("?dataStoreId=3788&cursor=a&Cursor=b", "Cursor")]
+        [TestCase("?dataStoreId=3788&contractVersion=v1&CONTRACTVERSION=v2", "ContractVersion")]
+        public async Task It_rejects_the_request_naming_the_parameter(string queryString, string messageName)
+        {
+            await Execute(queryString);
 
-        [Test]
-        public void It_rejects_the_request_naming_the_parameter() =>
-            AssertParameterValidationFailed("Limit must not be supplied more than once.");
-    }
-
-    [TestFixture]
-    [Parallelizable]
-    public class Given_Two_Letter_Case_Spellings_Of_One_Parameter_In_The_Query
-        : ParseEducationOrganizationProjectionRequestMiddlewareTests
-    {
-        [SetUp]
-        public async Task Setup() =>
-            await Execute(Query(("dataStoreId", "3788"), ("cursor", "a"), ("Cursor", "b")));
-
-        [Test]
-        public void It_treats_them_as_a_repeat() =>
-            AssertParameterValidationFailed("Cursor must not be supplied more than once.");
+            AssertParameterValidationFailed($"{messageName} must not be supplied more than once.");
+        }
     }
 
     [TestFixture]
@@ -242,8 +227,7 @@ public abstract class ParseEducationOrganizationProjectionRequestMiddlewareTests
         [SetUp]
         public async Task Setup() =>
             await Execute(
-                Query(("dataStoreId", "3788")),
-                repeatedNames: ["contractversion", "Cursor", "LIMIT", "DataStoreID"]
+                "?contractVersion=v9&CONTRACTVERSION=&cursor=a&Cursor=b&limit=0&LIMIT=1&dataStoreId=1&dataStoreId="
             );
 
         [Test]
@@ -262,7 +246,7 @@ public abstract class ParseEducationOrganizationProjectionRequestMiddlewareTests
         : ParseEducationOrganizationProjectionRequestMiddlewareTests
     {
         [SetUp]
-        public async Task Setup() => await Execute(Query(("dataStoreId", "3788")), repeatedNames: ["offset"]);
+        public async Task Setup() => await Execute("?dataStoreId=3788&offset=1&OFFSET=2");
 
         [Test]
         public void It_ignores_the_repeat() => NextCalled.Should().BeTrue();
@@ -274,8 +258,7 @@ public abstract class ParseEducationOrganizationProjectionRequestMiddlewareTests
         : ParseEducationOrganizationProjectionRequestMiddlewareTests
     {
         [SetUp]
-        public async Task Setup() =>
-            await Execute(Query(("limit", "0"), ("contractVersion", "v9")), repeatedNames: ["limit"]);
+        public async Task Setup() => await Execute("?limit=0&contractVersion=v9&LIMIT=1");
 
         [Test]
         public void It_answers_the_repeat_alone() =>
@@ -297,7 +280,9 @@ public abstract class ParseEducationOrganizationProjectionRequestMiddlewareTests
         [TestCase("2147483648", TestName = "It_rejects_a_data_store_id_beyond_int32")]
         public async Task It_rejects_the_request(string? dataStoreId)
         {
-            await Execute(dataStoreId is null ? Query() : Query(("dataStoreId", dataStoreId)));
+            await Execute(
+                dataStoreId is null ? string.Empty : BuildQueryString(("dataStoreId", dataStoreId))
+            );
 
             AssertParameterValidationFailed(DataStoreIdMessage);
         }
@@ -305,7 +290,7 @@ public abstract class ParseEducationOrganizationProjectionRequestMiddlewareTests
         [Test]
         public async Task It_accepts_the_int32_maximum()
         {
-            await Execute(Query(("dataStoreId", "2147483647")));
+            await Execute("?dataStoreId=2147483647");
 
             RequestInfo.EducationOrganizationProjectionRequest!.DataStoreId.Should().Be(int.MaxValue);
         }
@@ -322,7 +307,7 @@ public abstract class ParseEducationOrganizationProjectionRequestMiddlewareTests
         [TestCase("abc", TestName = "It_rejects_a_non_numeric_limit")]
         public async Task It_rejects_an_out_of_range_value(string limit)
         {
-            await Execute(Query(("dataStoreId", "3788"), ("limit", limit)));
+            await Execute(BuildQueryString(("dataStoreId", "3788"), ("limit", limit)));
 
             AssertParameterValidationFailed(LimitMessage(2000));
         }
@@ -331,7 +316,7 @@ public abstract class ParseEducationOrganizationProjectionRequestMiddlewareTests
         [TestCase("2000", 2000)]
         public async Task It_accepts_each_inclusive_bound(string limit, int expected)
         {
-            await Execute(Query(("dataStoreId", "3788"), ("limit", limit)));
+            await Execute(BuildQueryString(("dataStoreId", "3788"), ("limit", limit)));
 
             RequestInfo.EducationOrganizationProjectionRequest!.Limit.Should().Be(expected);
         }
@@ -341,10 +326,10 @@ public abstract class ParseEducationOrganizationProjectionRequestMiddlewareTests
         {
             EducationOrganizationProjectionSettings settings = new() { MaximumPageSize = 5 };
 
-            await Execute(Query(("dataStoreId", "3788"), ("limit", "6")), settings: settings);
+            await Execute("?dataStoreId=3788&limit=6", settings: settings);
             AssertParameterValidationFailed(LimitMessage(5));
 
-            await Execute(Query(("dataStoreId", "3788")), settings: settings);
+            await Execute("?dataStoreId=3788", settings: settings);
             RequestInfo.EducationOrganizationProjectionRequest!.Limit.Should().Be(5);
         }
     }
@@ -355,7 +340,7 @@ public abstract class ParseEducationOrganizationProjectionRequestMiddlewareTests
         : ParseEducationOrganizationProjectionRequestMiddlewareTests
     {
         [SetUp]
-        public async Task Setup() => await Execute(Query(("dataStoreId", "0"), ("limit", "0")));
+        public async Task Setup() => await Execute("?dataStoreId=0&limit=0");
 
         [Test]
         public void It_names_both_in_one_response() =>
@@ -372,7 +357,7 @@ public abstract class ParseEducationOrganizationProjectionRequestMiddlewareTests
         [TestCase("educationOrganizationProjection.v1 ", TestName = "It_rejects_trailing_whitespace")]
         public async Task It_rejects_an_unsupported_value(string contractVersion)
         {
-            await Execute(Query(("dataStoreId", "3788"), ("contractVersion", contractVersion)));
+            await Execute(BuildQueryString(("dataStoreId", "3788"), ("contractVersion", contractVersion)));
 
             AssertUnsupportedContractVersion();
             Errors.Should().BeEmpty();
@@ -381,7 +366,9 @@ public abstract class ParseEducationOrganizationProjectionRequestMiddlewareTests
         [Test]
         public async Task It_accepts_the_served_version()
         {
-            await Execute(Query(("dataStoreId", "3788"), ("contractVersion", ProjectionContractVersions.V1)));
+            await Execute(
+                BuildQueryString(("dataStoreId", "3788"), ("contractVersion", ProjectionContractVersions.V1))
+            );
 
             RequestInfo
                 .EducationOrganizationProjectionRequest!.ContractVersion.Should()
@@ -401,7 +388,7 @@ public abstract class ParseEducationOrganizationProjectionRequestMiddlewareTests
         [Test]
         public async Task It_answers_a_parameter_fault_before_an_unsupported_contract_version()
         {
-            await Execute(Query(("dataStoreId", "3788"), ("limit", "0"), ("contractVersion", "v9")));
+            await Execute("?dataStoreId=3788&limit=0&contractVersion=v9");
 
             AssertParameterValidationFailed(LimitMessage(2000));
         }
@@ -409,7 +396,7 @@ public abstract class ParseEducationOrganizationProjectionRequestMiddlewareTests
         [Test]
         public async Task It_answers_a_parameter_fault_before_an_invalid_cursor()
         {
-            await Execute(Query(("dataStoreId", "0"), ("cursor", "garbage")));
+            await Execute("?dataStoreId=0&cursor=garbage");
 
             AssertParameterValidationFailed(DataStoreIdMessage);
         }
@@ -417,7 +404,7 @@ public abstract class ParseEducationOrganizationProjectionRequestMiddlewareTests
         [Test]
         public async Task It_answers_an_unsupported_contract_version_before_an_invalid_cursor()
         {
-            await Execute(Query(("dataStoreId", "3788"), ("contractVersion", "v9"), ("cursor", "garbage")));
+            await Execute("?dataStoreId=3788&contractVersion=v9&cursor=garbage");
 
             AssertUnsupportedContractVersion();
         }
@@ -434,7 +421,7 @@ public abstract class ParseEducationOrganizationProjectionRequestMiddlewareTests
             Clock.Advance(TimeSpan.FromMinutes(30));
 
             await Execute(
-                Query(
+                BuildQueryString(
                     ("dataStoreId", "3788"),
                     ("limit", "2"),
                     ("cursor", ProjectionCursorFixtures.WorkedNextCursor)
@@ -480,8 +467,8 @@ public abstract class ParseEducationOrganizationProjectionRequestMiddlewareTests
     public class Given_A_Cursor_Replayed_In_Another_Context
         : ParseEducationOrganizationProjectionRequestMiddlewareTests
     {
-        private static Dictionary<string, string> CursorQuery() =>
-            Query(("dataStoreId", "3788"), ("cursor", ProjectionCursorFixtures.WorkedNextCursor));
+        private static string CursorQuery() =>
+            BuildQueryString(("dataStoreId", "3788"), ("cursor", ProjectionCursorFixtures.WorkedNextCursor));
 
         [Test]
         public async Task It_accepts_it_in_the_context_that_issued_it_in_any_letter_case()
@@ -537,7 +524,10 @@ public abstract class ParseEducationOrganizationProjectionRequestMiddlewareTests
         public async Task It_rejects_it_for_another_data_store()
         {
             await Execute(
-                Query(("dataStoreId", "3789"), ("cursor", ProjectionCursorFixtures.WorkedNextCursor))
+                BuildQueryString(
+                    ("dataStoreId", "3789"),
+                    ("cursor", ProjectionCursorFixtures.WorkedNextCursor)
+                )
             );
 
             AssertInvalidCursor();
@@ -556,7 +546,7 @@ public abstract class ParseEducationOrganizationProjectionRequestMiddlewareTests
                 ProjectionContractVersions.V1,
                 ProjectionCursorFixtures.DelimiterInFirstValue()
             );
-            Dictionary<string, string> query = Query(
+            string query = BuildQueryString(
                 ("dataStoreId", "3788"),
                 (
                     "cursor",
@@ -580,7 +570,10 @@ public abstract class ParseEducationOrganizationProjectionRequestMiddlewareTests
     {
         private Task ExecuteWithWorkedCursor(EducationOrganizationProjectionSettings? settings = null) =>
             Execute(
-                Query(("dataStoreId", "3788"), ("cursor", ProjectionCursorFixtures.WorkedNextCursor)),
+                BuildQueryString(
+                    ("dataStoreId", "3788"),
+                    ("cursor", ProjectionCursorFixtures.WorkedNextCursor)
+                ),
                 settings: settings
             );
 
@@ -589,7 +582,7 @@ public abstract class ParseEducationOrganizationProjectionRequestMiddlewareTests
         /// </summary>
         private Task ExecuteWithCursorIssuedAt(long walkIssuedAt) =>
             Execute(
-                Query(
+                BuildQueryString(
                     ("dataStoreId", "3788"),
                     (
                         "cursor",
@@ -660,7 +653,8 @@ public abstract class ParseEducationOrganizationProjectionRequestMiddlewareTests
         private const string HostileCursor = "Server=db;Password=hunter2";
 
         [SetUp]
-        public async Task Setup() => await Execute(Query(("dataStoreId", "3788"), ("cursor", HostileCursor)));
+        public async Task Setup() =>
+            await Execute(BuildQueryString(("dataStoreId", "3788"), ("cursor", HostileCursor)));
 
         [Test]
         public void It_answers_the_fixed_invalid_cursor_problem()
@@ -705,48 +699,9 @@ public abstract class ParseEducationOrganizationProjectionRequestMiddlewareTests
     public class Given_An_Empty_Cursor : ParseEducationOrganizationProjectionRequestMiddlewareTests
     {
         [SetUp]
-        public async Task Setup() => await Execute(Query(("dataStoreId", "3788"), ("cursor", "")));
+        public async Task Setup() => await Execute("?dataStoreId=3788&cursor=");
 
         [Test]
         public void It_rejects_it_rather_than_starting_a_new_walk() => AssertInvalidCursor();
-    }
-}
-
-[TestFixture]
-[Parallelizable]
-public class Given_A_FrontendRequest_Built_Without_Repeated_Parameter_Names
-{
-    [Test]
-    public void It_defaults_to_no_repeated_names_so_existing_callers_are_unchanged()
-    {
-        FrontendRequest request = new(
-            Path: "/ed-fi/schools",
-            Form: null,
-            Headers: [],
-            QueryParameters: [],
-            TraceId: new TraceId("t"),
-            RouteQualifiers: []
-        );
-
-        request.RepeatedQueryParameterNames.Should().BeEmpty();
-        (request with { Path = "/ed-fi/students" }).RepeatedQueryParameterNames.Should().BeEmpty();
-    }
-
-    [Test]
-    public void It_carries_supplied_names_through_a_with_expression()
-    {
-        FrontendRequest request = new(
-            Path: "/management/education-organizations",
-            Form: null,
-            Headers: [],
-            QueryParameters: [],
-            TraceId: new TraceId("t"),
-            RouteQualifiers: []
-        )
-        {
-            RepeatedQueryParameterNames = ["Limit"],
-        };
-
-        (request with { Tenant = "a" }).RepeatedQueryParameterNames.Should().Equal("Limit");
     }
 }
