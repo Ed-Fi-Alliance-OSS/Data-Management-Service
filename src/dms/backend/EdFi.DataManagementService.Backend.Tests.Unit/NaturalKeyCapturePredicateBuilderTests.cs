@@ -562,6 +562,57 @@ public class Given_The_Natural_Key_Capture_Statement
             );
     }
 
+    /// <summary>
+    /// Criterion 7: the SQL Server capture resolves every lookup inside its one statement, so it reads one
+    /// snapshot under RCSI. A form that assigned the lookups to variables in statements of their own ahead of
+    /// the capture, <c>SET @v = (SELECT ... FROM ...)</c>, would put a <c>SELECT</c> and a <c>FROM</c> in the
+    /// command text before the capture's assignment select, which this test refuses.
+    /// </summary>
+    [Test]
+    public void It_resolves_every_sql_server_lookup_inside_the_one_capture_statement()
+    {
+        var mappingSet = NaturalKeyLookupTestMappingSets.Ds52(SqlDialect.Mssql);
+        var builder = new RelationalCompositeCommandBuilder(
+            IRelationalCompositeCommandDialect.Create(SqlDialect.Mssql)
+        );
+        RelationalWriteTargetLookupSupport.AppendNaturalKeyCaptureTarget(
+            builder,
+            mappingSet,
+            mappingSet.WritePlansByResource[NaturalKeyCaptureTestIdentities.Grade],
+            NaturalKeyCaptureTestIdentities.GradeIdentity()
+        );
+
+        var sealedCommand = builder.Seal();
+
+        var capture = sealedCommand.StatementsInOrder.Should().ContainSingle().Subject;
+        capture.ResultSetCount.Should().Be(1);
+        capture.ResultShape.Should().Be(RelationalCompositeResultShape.Rows);
+
+        var commandText = sealedCommand.Command.CommandText;
+        var assignmentStart = commandText.IndexOf(
+            "SELECT\n    @dms_composite_target_documentid = d.[DocumentId]",
+            StringComparison.Ordinal
+        );
+        assignmentStart.Should().BePositive();
+        var assignmentEnd = commandText.IndexOf(';', assignmentStart);
+        var assignmentSelect = commandText[assignmentStart..assignmentEnd];
+
+        Regex.Matches(assignmentSelect, Regex.Escape("[dms].[Descriptor]")).Should().HaveCount(2);
+        assignmentSelect
+            .Should()
+            .Contain("[edfi].[GradingPeriod]")
+            .And.Contain("[edfi].[StudentSectionAssociation]")
+            .And.Contain("[edfi].[Grade]")
+            .And.Contain("[dms].[Document] d")
+            .And.EndWith("OPTION (FORCE ORDER)");
+
+        // Only the option prologue and the carrier declaration come before the capture.
+        var beforeCapture = commandText[..assignmentStart];
+        beforeCapture.Should().NotContainEquivalentOf("SELECT");
+        beforeCapture.Should().NotContainEquivalentOf("FROM");
+        beforeCapture.Should().Contain("DECLARE @dms_composite_target_documentid");
+    }
+
     private static string PgsqlCaptureStatement(string predicateSql) => $"""
         WITH target AS (
             SELECT d."DocumentId", d."ContentVersion", d."DocumentUuid"
