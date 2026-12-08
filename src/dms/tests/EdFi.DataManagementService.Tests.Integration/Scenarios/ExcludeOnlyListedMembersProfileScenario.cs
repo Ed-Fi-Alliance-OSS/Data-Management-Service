@@ -109,6 +109,9 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         "application/vnd.ed-fi.school.school-includeonly-extension-property-reference.readable+json";
     private const string IncludeOnlyPropertyContentStandardWritable =
         "application/vnd.ed-fi.learningstandard.includeonly-property-rule-naming-inlined-object.writable+json";
+    private const string CoursesEndpoint = "/data/ed-fi/courses";
+    private const string IncludeOnlyOmitsIdentificationCodesWritable =
+        "application/vnd.ed-fi.course.course-includeonly-omits-identificationcodes.writable+json";
 
     private static readonly string[] _fourGrades =
     [
@@ -1743,25 +1746,27 @@ internal static class ExcludeOnlyListedMembersProfileScenario
 
         foreach ((string type, string code) in descriptors)
         {
-            using HttpResponseMessage response = await SendAsync(
-                harness,
-                HttpMethod.Post,
-                $"/data/ed-fi/{char.ToLowerInvariant(type[0])}{type[1..]}s",
-                new JsonObject
-                {
-                    ["namespace"] = $"uri://ed-fi.org/{type}",
-                    ["codeValue"] = code,
-                    ["shortDescription"] = code,
-                },
-                StandardJsonContentType
-            );
-            response
-                .StatusCode.Should()
-                .BeOneOf(
-                    [HttpStatusCode.Created, HttpStatusCode.OK],
-                    await response.Content.ReadAsStringAsync()
-                );
+            await SeedDescriptorAsync(harness, type, code);
         }
+    }
+
+    private static async Task SeedDescriptorAsync(ApiIntegrationHarness harness, string type, string code)
+    {
+        using HttpResponseMessage response = await SendAsync(
+            harness,
+            HttpMethod.Post,
+            $"/data/ed-fi/{char.ToLowerInvariant(type[0])}{type[1..]}s",
+            new JsonObject
+            {
+                ["namespace"] = $"uri://ed-fi.org/{type}",
+                ["codeValue"] = code,
+                ["shortDescription"] = code,
+            },
+            StandardJsonContentType
+        );
+        response
+            .StatusCode.Should()
+            .BeOneOf([HttpStatusCode.Created, HttpStatusCode.OK], await response.Content.ReadAsStringAsync());
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -2251,6 +2256,171 @@ internal static class ExcludeOnlyListedMembersProfileScenario
     public static Task It_refuses_a_create_omitting_the_required_scalar_an_IncludeOnly_rule_leaves_out(
         ApiIntegrationHarness harness
     ) => RefuseCreateOmittingTheHiddenNameAsync(harness, IncludeOnlyOmitsNameOfInstitutionWritable, 593139);
+
+    /// <summary>
+    /// As in the ODS/API, an IncludeOnly rule that leaves out the required identificationCodes
+    /// collection hides the required identificationCode of each item, which the compiled model keys
+    /// by courseIdentificationSystemDescriptor alone. A PUT and a POST that updates may send an item
+    /// with its key and without identificationCode: each applies its visible change and keeps the
+    /// stored item. An item without its key is still refused, and changes nothing.
+    /// </summary>
+    public static async Task It_updates_a_course_omitting_the_hidden_scalar_of_an_item_an_IncludeOnly_rule_leaves_out(
+        ApiIntegrationHarness harness
+    )
+    {
+        const long SchoolId = 593145;
+        await SeedCoursePrerequisitesAsync(harness, SchoolId);
+        string location = await CreateAsync(
+            harness,
+            CoursesEndpoint,
+            Course(SchoolId, "ALG-1", "Original Title", "ALG-1-STATE")
+        );
+
+        foreach (HttpMethod method in new[] { HttpMethod.Put, HttpMethod.Post })
+        {
+            string title = $"{method.Method} Title";
+            JsonObject update = Course(SchoolId, "ALG-1", title, identificationCode: null);
+            bool isPut = method == HttpMethod.Put;
+            if (isPut)
+            {
+                update["id"] = location.Split('/')[^1];
+            }
+
+            using (
+                HttpResponseMessage response = await SendAsync(
+                    harness,
+                    method,
+                    isPut ? location : CoursesEndpoint,
+                    update,
+                    IncludeOnlyOmitsIdentificationCodesWritable
+                )
+            )
+            {
+                response
+                    .StatusCode.Should()
+                    .Be(
+                        isPut ? HttpStatusCode.NoContent : HttpStatusCode.OK,
+                        await response.Content.ReadAsStringAsync()
+                    );
+            }
+
+            JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
+            stored["courseTitle"]!.GetValue<string>().Should().Be(title, stored.ToString());
+            IdentificationCodes(stored)
+                .Should()
+                .Equal(
+                    [(StateCourseCode, "ALG-1-STATE")],
+                    "{0} keeps the stored identification code: {1}",
+                    method,
+                    stored
+                );
+        }
+
+        JsonObject withoutKey = Course(SchoolId, "ALG-1", "Keyless Title", "ALG-1-CHANGED");
+        withoutKey["id"] = location.Split('/')[^1];
+        withoutKey["identificationCodes"]![0]!.AsObject().Remove("courseIdentificationSystemDescriptor");
+        using (
+            HttpResponseMessage response = await SendAsync(
+                harness,
+                HttpMethod.Put,
+                location,
+                withoutKey,
+                IncludeOnlyOmitsIdentificationCodesWritable
+            )
+        )
+        {
+            string body = await response.Content.ReadAsStringAsync();
+            response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
+            JsonNode.Parse(body)!["type"]!.GetValue<string>().Should().Be(DataValidationFailedType, body);
+            body.Should().Contain("courseIdentificationSystemDescriptor");
+        }
+
+        JsonObject afterRefusal = await GetAsync(harness, location, StandardJsonContentType);
+        afterRefusal["courseTitle"]!.GetValue<string>().Should().Be("POST Title", afterRefusal.ToString());
+    }
+
+    /// <summary>
+    /// The IncludeOnly rule hides the required identificationCodes collection, so a POST that
+    /// creates a Course whose item omits the hidden identificationCode passes request validation and
+    /// is refused by the data policy, storing nothing.
+    /// </summary>
+    public static async Task It_refuses_a_create_omitting_the_hidden_scalar_of_an_item_an_IncludeOnly_rule_leaves_out(
+        ApiIntegrationHarness harness
+    )
+    {
+        const long SchoolId = 593146;
+        await SeedCoursePrerequisitesAsync(harness, SchoolId);
+
+        using (
+            HttpResponseMessage response = await SendAsync(
+                harness,
+                HttpMethod.Post,
+                CoursesEndpoint,
+                Course(SchoolId, "GEO-1", "Geometry", identificationCode: null),
+                IncludeOnlyOmitsIdentificationCodesWritable
+            )
+        )
+        {
+            string body = await response.Content.ReadAsStringAsync();
+            response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
+            JsonNode.Parse(body)!["type"]!.GetValue<string>().Should().Be(DataPolicyEnforcedType, body);
+        }
+
+        (await GetManyAsync(harness, $"{CoursesEndpoint}?courseCode=GEO-1"))
+            .Should()
+            .BeEmpty("a refused create must not store the course");
+    }
+
+    private static readonly string StateCourseCode = Descriptor(
+        "CourseIdentificationSystemDescriptor",
+        "State course code"
+    );
+
+    /// <summary>
+    /// A Course of the school with one identificationCodes item keyed by the state course code
+    /// system, without its identificationCode when <paramref name="identificationCode"/> is null.
+    /// </summary>
+    private static JsonObject Course(
+        long schoolId,
+        string courseCode,
+        string courseTitle,
+        string? identificationCode
+    )
+    {
+        var item = new JsonObject { ["courseIdentificationSystemDescriptor"] = StateCourseCode };
+        if (identificationCode is not null)
+        {
+            item["identificationCode"] = identificationCode;
+        }
+
+        return new()
+        {
+            ["courseCode"] = courseCode,
+            ["courseTitle"] = courseTitle,
+            ["numberOfParts"] = 1,
+            ["educationOrganizationReference"] = new JsonObject { ["educationOrganizationId"] = schoolId },
+            ["identificationCodes"] = new JsonArray(item),
+        };
+    }
+
+    private static async Task SeedCoursePrerequisitesAsync(ApiIntegrationHarness harness, long schoolId)
+    {
+        await SeedDescriptorsAsync(harness);
+        await SeedDescriptorAsync(harness, "CourseIdentificationSystemDescriptor", "State course code");
+        await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(schoolId));
+    }
+
+    private static List<(string? System, string? Code)> IdentificationCodes(JsonObject course) =>
+        [
+            .. course["identificationCodes"]!
+                .AsArray()
+                .Select(item =>
+                    (
+                        item!["courseIdentificationSystemDescriptor"]?.GetValue<string>(),
+                        item["identificationCode"]?.GetValue<string>()
+                    )
+                ),
+        ];
 
     /// <summary>
     /// As in the ODS/API, an internationalAddresses item that matches a stored item may omit the

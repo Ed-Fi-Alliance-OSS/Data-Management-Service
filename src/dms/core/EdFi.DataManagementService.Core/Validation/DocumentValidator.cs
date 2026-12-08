@@ -7,6 +7,8 @@ using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using EdFi.DataManagementService.Backend.External;
+using EdFi.DataManagementService.Backend.Plans;
 using EdFi.DataManagementService.Core.ApiSchema;
 using EdFi.DataManagementService.Core.Pipeline;
 using EdFi.DataManagementService.Core.Profile;
@@ -81,9 +83,33 @@ internal class DocumentValidator(ICompiledSchemaCache schemaCache) : IDocumentVa
             resourceSchema
                 .DocumentPaths.Where(static path => path.IsReference && !path.IsDescriptor)
                 .SelectMany(static path => path.ReferenceJsonPathsElements)
-                .Select(static element => element.ReferenceJsonPath.Value)
+                .Select(static element => element.ReferenceJsonPath.Value),
+            CollectionItemKeyJsonPaths(requestInfo)
         );
     }
+
+    /// <summary>
+    /// Returns the paths of the key members of the requested resource's collection items, from its
+    /// model in the request's compiled mapping set, such as
+    /// <c>$.identificationCodes[*].courseIdentificationSystemDescriptor</c>, or null when the
+    /// request has no mapping set or the mapping set no model of the resource.
+    /// </summary>
+    private static IReadOnlyList<string>? CollectionItemKeyJsonPaths(RequestInfo requestInfo) =>
+        requestInfo.MappingSet is MappingSet mappingSet
+        && mappingSet.TryGetConcreteResourceModel(
+            new QualifiedResourceName(
+                requestInfo.ProjectSchema.ProjectName.Value,
+                requestInfo.ResourceSchema.ResourceName.Value
+            ),
+            out ConcreteResourceModel? resourceModel
+        )
+            ?
+            [
+                .. ProfileCollectionItemKeys
+                    .KeyPathsOf(resourceModel)
+                    .Select(static key => key.KeyPath.Replace("[]", "[*]", StringComparison.Ordinal)),
+            ]
+            : null;
 
     /// <summary>
     /// Whether a writable content type shows every member: IncludeAll, with no Object, Collection

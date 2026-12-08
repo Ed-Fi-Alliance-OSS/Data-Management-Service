@@ -243,6 +243,18 @@ public sealed class Given_Mssql_ExcludeOnlyListedMembersProfile : MssqlApiIntegr
         );
 
     [Test]
+    public Task It_updates_a_course_omitting_the_hidden_scalar_of_an_item_an_IncludeOnly_rule_leaves_out() =>
+        ExcludeOnlyListedMembersProfileScenario.It_updates_a_course_omitting_the_hidden_scalar_of_an_item_an_IncludeOnly_rule_leaves_out(
+            Harness
+        );
+
+    [Test]
+    public Task It_refuses_a_create_omitting_the_hidden_scalar_of_an_item_an_IncludeOnly_rule_leaves_out() =>
+        ExcludeOnlyListedMembersProfileScenario.It_refuses_a_create_omitting_the_hidden_scalar_of_an_item_an_IncludeOnly_rule_leaves_out(
+            Harness
+        );
+
+    [Test]
     public Task It_keeps_the_excluded_required_descriptor_of_a_matched_item_and_refuses_a_new_item() =>
         ExcludeOnlyListedMembersProfileScenario.It_keeps_the_excluded_required_descriptor_of_a_matched_item_and_refuses_a_new_item(
             Harness

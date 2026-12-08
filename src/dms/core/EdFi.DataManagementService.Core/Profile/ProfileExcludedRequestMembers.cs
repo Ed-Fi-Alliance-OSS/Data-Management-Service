@@ -51,13 +51,16 @@ internal sealed record ExcludedRequestMember(
 /// write keeps its stored value on update, and creatability refuses a create, or a new collection
 /// item or object, that needs it. A scalar that identifies the resource, or a reference the request
 /// holds, stays required: the write keeps resource identity, and a reference needs its whole identity.
-/// A collection item's key members are listed by the loaded profile (see
-/// <see cref="ProfileCollectionItemKeyIncluder"/>), so they stay required too. A submitted value is
-/// still validated, as for a hidden optional scalar. An object, a reference or a collection that an
-/// IncludeOnly rule leaves out, or a reference that a <c>&lt;Property&gt;</c> rule lists, stays
-/// required. The write keeps an object an IncludeOnly rule leaves out as stored, so the required
-/// scalars inside it, and inside the objects nested in it, are hidden too and not required, by the
-/// same exceptions. A <c>&lt;Property&gt;</c> rule of an ExcludeOnly rule that names a collection or an
+/// A collection item's key members stay required too: the loaded profile lists them in each
+/// collection rule (see <see cref="ProfileCollectionItemKeyIncluder"/>), and the compiled relational
+/// model gives them for every collection (see <see cref="ProfileCollectionItemKeys"/>). A submitted
+/// value is still validated, as for a hidden optional scalar. An object, a reference or a collection
+/// that an IncludeOnly rule leaves out, or a reference that a <c>&lt;Property&gt;</c> rule lists, stays
+/// required. The write keeps an object or a collection that an IncludeOnly rule leaves out as stored,
+/// so the required scalars inside it, and inside the objects and collection items nested in it, are
+/// hidden too and not required, by the same exceptions. Without the compiled keys, collections left
+/// out are not followed, so the scalars of their items stay required. Extensions left out are not
+/// followed either. A <c>&lt;Property&gt;</c> rule of an ExcludeOnly rule that names a collection or an
 /// embedded object reaches here as a collection or object rule (see
 /// <see cref="ProfileMemberKindCanonicalizer"/>), so the member counts as listed.
 /// </para>
@@ -83,11 +86,16 @@ internal static class ProfileExcludedRequestMembers
     /// <param name="referenceIdentityJsonPaths">The paths of the scalars that identify each document
     /// reference of the resource, such as <c>$.requiredAssessments[*].assessmentReference.namespace</c>.
     /// </param>
+    /// <param name="collectionItemKeyJsonPaths">The paths of the key members of the resource's
+    /// collection items in the compiled relational model, such as
+    /// <c>$.identificationCodes[*].courseIdentificationSystemDescriptor</c>, or null when they are not
+    /// known. Without them, no collection an IncludeOnly rule leaves out is followed.</param>
     public static IReadOnlyList<ExcludedRequestMember> Find(
         JsonNode insertSchema,
         ContentTypeDefinition writeContentType,
         IReadOnlyList<string> resourceIdentityJsonPaths,
-        IEnumerable<string> referenceIdentityJsonPaths
+        IEnumerable<string> referenceIdentityJsonPaths,
+        IEnumerable<string>? collectionItemKeyJsonPaths
     )
     {
         List<ExcludedRequestMember> excluded = [];
@@ -95,9 +103,15 @@ internal static class ProfileExcludedRequestMembers
         {
             var identityJsonPaths = new HashSet<string>(resourceIdentityJsonPaths, StringComparer.Ordinal);
             identityJsonPaths.UnionWith(referenceIdentityJsonPaths);
+            if (collectionItemKeyJsonPaths is not null)
+            {
+                identityJsonPaths.UnionWith(collectionItemKeyJsonPaths);
+            }
+
             var walk = new Walk(
                 new ProfileTreeNavigator(writeContentType, resourceIdentityJsonPaths),
                 identityJsonPaths,
+                FollowsCollectionsLeftOut: collectionItemKeyJsonPaths is not null,
                 excluded
             );
             WalkScope(rootSchema, ProfileTreeNode.From(writeContentType), "$", walk);
@@ -173,22 +187,25 @@ internal static class ProfileExcludedRequestMembers
 
     /// <summary>
     /// What one <see cref="Find"/> walk shares: the navigator, the paths of the scalars that stay
-    /// required, and the members found so far.
+    /// required (those that identify the resource, a reference or a collection item), whether the
+    /// collection item keys are known so that collections left out can be followed, and the members
+    /// found so far.
     /// </summary>
     private sealed record Walk(
         ProfileTreeNavigator Navigator,
         IReadOnlySet<string> IdentityJsonPaths,
+        bool FollowsCollectionsLeftOut,
         List<ExcludedRequestMember> Excluded
     );
 
     /// <summary>
     /// Finds the required scalars a profile node hides at one scope, and under IncludeOnly those
-    /// inside each object the node leaves out, then follows the collection, object and extension
-    /// rules the node lists, to find the members an ExcludeOnly rule excludes in full. Only a listed
-    /// member can be excluded in full or have a rule that hides a scalar, so no other member is
-    /// visited for that. Under IncludeOnly an unlisted member is hidden, but, like any collection or
-    /// object an IncludeOnly rule leaves out, it is still required and validated; under ExcludeOnly
-    /// and IncludeAll it is visible with no rule below it.
+    /// inside each object and collection item the node leaves out, then follows the collection,
+    /// object and extension rules the node lists, to find the members an ExcludeOnly rule excludes in
+    /// full. Only a listed member can be excluded in full or have a rule that hides a scalar, so no
+    /// other member is visited for that. Under IncludeOnly an unlisted member is hidden, but, like any
+    /// collection or object an IncludeOnly rule leaves out, it is still required and validated; under
+    /// ExcludeOnly and IncludeAll it is visible with no rule below it.
     /// </summary>
     private static void WalkScope(JsonObject objectSchema, ProfileTreeNode node, string jsonScope, Walk walk)
     {
@@ -202,7 +219,7 @@ internal static class ProfileExcludedRequestMembers
 
         if (node.MemberSelection == MemberSelection.IncludeOnly)
         {
-            WalkObjectsLeftOut(properties, node, filter, jsonScope, walk);
+            WalkMembersLeftOut(properties, node, filter, jsonScope, walk);
         }
 
         foreach (string collectionName in node.CollectionsByName.Keys)
@@ -289,13 +306,14 @@ internal static class ProfileExcludedRequestMembers
     }
 
     /// <summary>
-    /// Finds the required scalars inside each object an IncludeOnly rule leaves out. The write keeps
-    /// such an object as stored, so none of its scalars is required, but the object stays required
-    /// and a submitted value is still validated. A reference that a <c>&lt;Property&gt;</c> rule
-    /// lists is visible, so it is skipped; the scalars of a hidden reference identify it, so they
-    /// stay required. Collections and extensions are not followed.
+    /// Finds the required scalars inside each object and collection item an IncludeOnly rule leaves
+    /// out. The write keeps such an object or collection as stored, so none of its scalars is
+    /// required, but the object or collection stays required and a submitted value is still
+    /// validated. A reference that a <c>&lt;Property&gt;</c> rule lists is visible, so it is skipped;
+    /// the scalars of a hidden reference identify it, and an item's key members identify the item,
+    /// so they stay required. Extensions are not followed.
     /// </summary>
-    private static void WalkObjectsLeftOut(
+    private static void WalkMembersLeftOut(
         JsonObject properties,
         ProfileTreeNode node,
         ScopeMemberFilter filter,
@@ -308,21 +326,24 @@ internal static class ProfileExcludedRequestMembers
             if (
                 memberName != ExtensionPropertyName
                 && memberNode is JsonObject memberSchema
-                && ProfileSchemaKind.IsObject(memberSchema)
                 && !node.ObjectsByName.ContainsKey(memberName)
+                && !node.CollectionsByName.ContainsKey(memberName)
                 && !MemberPathVisibility.IsVisible(filter, memberName)
+                && HiddenScope(memberSchema, memberName, jsonScope, walk)
+                    is (JsonObject hiddenSchema, string hiddenScope)
             )
             {
-                WalkHiddenObject(memberSchema, $"{jsonScope}.{memberName}", walk);
+                WalkHidden(hiddenSchema, hiddenScope, walk);
             }
         }
     }
 
     /// <summary>
-    /// Adds each required scalar of a hidden object and of the objects nested in it, unless it
-    /// identifies the resource or a reference.
+    /// Adds each required scalar of a hidden object or collection item and of the objects and
+    /// collection items nested in it, unless it identifies the resource, a reference or a collection
+    /// item.
     /// </summary>
-    private static void WalkHiddenObject(JsonObject objectSchema, string jsonScope, Walk walk)
+    private static void WalkHidden(JsonObject objectSchema, string jsonScope, Walk walk)
     {
         if (objectSchema["properties"] is not JsonObject properties)
         {
@@ -336,12 +357,39 @@ internal static class ProfileExcludedRequestMembers
             if (
                 memberName != ExtensionPropertyName
                 && memberNode is JsonObject memberSchema
-                && ProfileSchemaKind.IsObject(memberSchema)
+                && HiddenScope(memberSchema, memberName, jsonScope, walk)
+                    is (JsonObject hiddenSchema, string hiddenScope)
             )
             {
-                WalkHiddenObject(memberSchema, $"{jsonScope}.{memberName}", walk);
+                WalkHidden(hiddenSchema, hiddenScope, walk);
             }
         }
+    }
+
+    /// <summary>
+    /// The schema and scope of a hidden member whose scalars the walk follows: an object, or the
+    /// object items of a collection when the walk knows the collection item keys. Null for a scalar,
+    /// an array of scalar items, or a collection the walk does not follow.
+    /// </summary>
+    private static (JsonObject Schema, string Scope)? HiddenScope(
+        JsonObject memberSchema,
+        string memberName,
+        string parentScope,
+        Walk walk
+    )
+    {
+        if (ProfileSchemaKind.IsObject(memberSchema))
+        {
+            return (memberSchema, $"{parentScope}.{memberName}");
+        }
+
+        return
+            walk.FollowsCollectionsLeftOut
+            && ProfileSchemaKind.IsArray(memberSchema)
+            && memberSchema["items"] is JsonObject itemSchema
+            && ProfileSchemaKind.IsObject(itemSchema)
+            ? (itemSchema, $"{parentScope}.{memberName}[*]")
+            : null;
     }
 
     /// <summary>

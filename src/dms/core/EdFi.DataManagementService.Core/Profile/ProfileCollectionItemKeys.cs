@@ -23,7 +23,9 @@ internal sealed record CollectionItemKeyPath(string ItemPrefix, string KeyPath);
 /// or, for a collection with none, from the identity of its one document reference. Profile
 /// loading reads that result rather than inferring keys from the API schema: validation checks
 /// ExcludeOnly rules against it, and <see cref="ProfileCollectionItemKeyIncluder"/> adds the keys
-/// an IncludeOnly collection rule leaves out.
+/// an IncludeOnly collection rule leaves out. Request validation reads the keys of the requested
+/// resource alone (<see cref="KeyPathsOf"/>), so they stay required in the items of a collection
+/// that an IncludeOnly rule leaves out (see <see cref="ProfileExcludedRequestMembers"/>).
 /// </summary>
 internal sealed class ProfileCollectionItemKeys
 {
@@ -49,36 +51,43 @@ internal sealed class ProfileCollectionItemKeys
 
         foreach (ConcreteResourceModel resource in model.ConcreteResourcesInNameOrder)
         {
-            List<CollectionItemKeyPath> keyPaths = [];
-
-            foreach (DbTableModel table in resource.RelationalModel.TablesInDependencyOrder)
-            {
-                string itemPath = ToProfilePath(table.JsonScope.Canonical);
-                string itemPrefix = $"{itemPath}.";
-
-                foreach (
-                    CollectionSemanticIdentityBinding binding in table
-                        .IdentityMetadata
-                        .SemanticIdentityBindings
-                )
-                {
-                    // A relative path is written from the scope's own root, such as $.city. A scalar
-                    // item, such as a descriptor URI, is keyed by its own value, written $: the key
-                    // is the item itself, which only a rule listing the whole collection reaches.
-                    string relativePath = ToProfilePath(binding.RelativePath.Canonical);
-                    keyPaths.Add(
-                        new CollectionItemKeyPath(
-                            itemPrefix,
-                            relativePath == "$" ? itemPath : itemPrefix + relativePath[2..]
-                        )
-                    );
-                }
-            }
-
-            keysByResource[resource.ResourceKey.Resource] = keyPaths;
+            keysByResource[resource.ResourceKey.Resource] = KeyPathsOf(resource);
         }
 
         return new ProfileCollectionItemKeys(keysByResource);
+    }
+
+    /// <summary>
+    /// Reads the semantic identity bindings of every persisted collection scope of one compiled
+    /// resource. A binding's path is relative to its table's JSON scope.
+    /// </summary>
+    public static IReadOnlyList<CollectionItemKeyPath> KeyPathsOf(ConcreteResourceModel resource)
+    {
+        List<CollectionItemKeyPath> keyPaths = [];
+
+        foreach (DbTableModel table in resource.RelationalModel.TablesInDependencyOrder)
+        {
+            string itemPath = ToProfilePath(table.JsonScope.Canonical);
+            string itemPrefix = $"{itemPath}.";
+
+            foreach (
+                CollectionSemanticIdentityBinding binding in table.IdentityMetadata.SemanticIdentityBindings
+            )
+            {
+                // A relative path is written from the scope's own root, such as $.city. A scalar
+                // item, such as a descriptor URI, is keyed by its own value, written $: the key
+                // is the item itself, which only a rule listing the whole collection reaches.
+                string relativePath = ToProfilePath(binding.RelativePath.Canonical);
+                keyPaths.Add(
+                    new CollectionItemKeyPath(
+                        itemPrefix,
+                        relativePath == "$" ? itemPath : itemPrefix + relativePath[2..]
+                    )
+                );
+            }
+        }
+
+        return keyPaths;
     }
 
     /// <summary>

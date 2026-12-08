@@ -5,6 +5,8 @@
 
 using System.Text.Json.Nodes;
 using System.Threading;
+using EdFi.DataManagementService.Backend.External;
+using EdFi.DataManagementService.Backend.Plans;
 using EdFi.DataManagementService.Core.ApiSchema;
 using EdFi.DataManagementService.Core.External.Frontend;
 using EdFi.DataManagementService.Core.External.Model;
@@ -1425,6 +1427,218 @@ public class DocumentValidatorTests
         public void It_still_requires_the_scalar_under_a_profile_that_hides_only_an_optional_one()
         {
             _optionalOnlyErrors.Keys.Should().Equal("$.nameOfInstitution");
+        }
+    }
+
+    /// <summary>
+    /// A Course whose required identificationCodes items are keyed by system and require a code, and
+    /// hold parts items keyed by partNumber that require a partName, and whose optional catalog
+    /// object holds entries items keyed by entryKey that require a label. An IncludeOnly rule that
+    /// lists only courseTitle leaves all of them out. The item keys come from the relational model
+    /// compiled from the schema, as for a request.
+    /// </summary>
+    [TestFixture]
+    public class Given_An_IncludeOnly_Rule_That_Leaves_Out_Keyed_Collections
+    {
+        private const string CourseProjectSchema = """
+            {
+              "apiSchemaVersion": "1.0.0",
+              "projectSchema": {
+                "projectName": "Ed-Fi",
+                "projectEndpointName": "ed-fi",
+                "projectVersion": "1.0.0",
+                "isExtensionProject": false,
+                "abstractResources": {},
+                "resourceNameMapping": { "Course": "courses" },
+                "caseInsensitiveEndpointNameMapping": { "courses": "courses" },
+                "resourceSchemas": {
+                  "courses": {
+                    "resourceName": "Course",
+                    "isDescriptor": false,
+                    "isResourceExtension": false,
+                    "isSubclass": false,
+                    "allowIdentityUpdates": false,
+                    "dateTimeJsonPaths": [], "booleanJsonPaths": [], "numericJsonPaths": [], "equalityConstraints": [],
+                    "arrayUniquenessConstraints": [
+                      { "paths": ["$.identificationCodes[*].system"],
+                        "nestedConstraints": [
+                          { "basePath": "$.identificationCodes[*]", "paths": ["$.parts[*].partNumber"] } ] },
+                      { "paths": ["$.catalog.entries[*].entryKey"] }
+                    ],
+                    "identityJsonPaths": ["$.courseCode"],
+                    "documentPathsMapping": {
+                      "CourseCode": { "isReference": false, "isPartOfIdentity": true, "isRequired": true,
+                        "path": "$.courseCode" }
+                    },
+                    "jsonSchemaForInsert": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "properties": {
+                        "courseCode": { "type": "string", "maxLength": 20 },
+                        "courseTitle": { "type": "string", "maxLength": 20 },
+                        "identificationCodes": { "type": "array", "items": {
+                          "type": "object", "additionalProperties": false,
+                          "properties": {
+                            "system": { "type": "string", "maxLength": 20 },
+                            "code": { "type": "string", "maxLength": 10 },
+                            "parts": { "type": "array", "items": {
+                              "type": "object", "additionalProperties": false,
+                              "properties": {
+                                "partNumber": { "type": "integer" },
+                                "partName": { "type": "string", "maxLength": 10 } },
+                              "required": ["partNumber", "partName"] } } },
+                          "required": ["system", "code"] } },
+                        "catalog": { "type": "object", "additionalProperties": false,
+                          "properties": {
+                            "publisher": { "type": "string", "maxLength": 20 },
+                            "entries": { "type": "array", "items": {
+                              "type": "object", "additionalProperties": false,
+                              "properties": {
+                                "entryKey": { "type": "string", "maxLength": 20 },
+                                "label": { "type": "string", "maxLength": 10 } },
+                              "required": ["entryKey", "label"] } } } }
+                      },
+                      "required": ["courseCode", "courseTitle", "identificationCodes"]
+                    }
+                  }
+                }
+              }
+            }
+            """;
+
+        private static readonly ContentTypeDefinition IncludesOnlyTheTitle = new(
+            MemberSelection: MemberSelection.IncludeOnly,
+            Properties: [new PropertyRule("courseTitle")],
+            Objects: [],
+            Collections: [],
+            Extensions: []
+        );
+
+        private IEffectiveApiSchemaProvider _schema = null!;
+        private MappingSet _mappingSet = null!;
+
+        [OneTimeSetUp]
+        public async Task Setup()
+        {
+            var compiledSchema = new CompiledProfileSchema(CourseProjectSchema);
+            _schema = compiledSchema.CreateEffectiveApiSchemaProvider();
+            RuntimeMappingSetCompiler compiler = compiledSchema.CreateRuntimeCompiler();
+            _mappingSet = await compiler.CompileAsync(compiler.GetCurrentKey(), CancellationToken.None);
+        }
+
+        /// <summary>
+        /// A Course whose identificationCodes item, parts item and catalog entries item each have
+        /// <paramref name="item"/>, <paramref name="part"/> and <paramref name="entry"/> as members.
+        /// </summary>
+        private static string Course(string item, string part, string entry) => $$"""
+            {
+                "courseCode": "ALG-1",
+                "courseTitle": "Algebra",
+                "identificationCodes": [{ {{item}}, "parts": [{ {{part}} }] }],
+                "catalog": { "entries": [{ {{entry}} }] }
+            }
+            """;
+
+        private Dictionary<string, string[]> Validate(string body, bool withMappingSet = true)
+        {
+            var requestInfo = new RequestInfo(
+                new FrontendRequest(
+                    Path: "ed-fi/courses",
+                    Body: null,
+                    Form: null,
+                    Headers: [],
+                    QueryParameters: [],
+                    TraceId: new TraceId("trace"),
+                    RouteQualifiers: []
+                ),
+                RequestMethod.POST,
+                No.ServiceProvider
+            )
+            {
+                ApiSchemaDocuments = _schema.Documents,
+                ParsedBody = JsonNode.Parse(body)!,
+                PathComponents = new(
+                    ProjectEndpointName: new("ed-fi"),
+                    EndpointName: new("courses"),
+                    Operation: ResourcePathOperation.Collection.Instance
+                ),
+            };
+            requestInfo.ProjectSchema = requestInfo.ApiSchemaDocuments.FindProjectSchemaForProjectNamespace(
+                new("ed-fi")
+            )!;
+            requestInfo.ResourceSchema = new ResourceSchema(
+                requestInfo.ProjectSchema.FindResourceSchemaNodeByEndpointName(new("courses"))!
+            );
+            requestInfo.ProfileContext = new ProfileContext(
+                ProfileName: "Test-Profile",
+                ContentType: ProfileContentType.Write,
+                ResourceProfile: new ResourceProfile("Course", null, null, IncludesOnlyTheTitle),
+                WasExplicitlySpecified: true
+            );
+            if (withMappingSet)
+            {
+                requestInfo.MappingSet = _mappingSet;
+            }
+
+            (_, Dictionary<string, string[]> errors) = new DocumentValidator(
+                new CompiledSchemaCache()
+            ).Validate(requestInfo);
+            return errors;
+        }
+
+        private static IEnumerable<string> Messages(Dictionary<string, string[]> errors) =>
+            errors.Values.SelectMany(static messages => messages);
+
+        [Test]
+        public void It_does_not_require_the_hidden_scalars_of_the_items_it_leaves_out()
+        {
+            Validate(Course("\"system\": \"State\"", "\"partNumber\": 1", "\"entryKey\": \"E\""))
+                .Should()
+                .BeEmpty();
+        }
+
+        [Test]
+        public void It_still_requires_each_item_key()
+        {
+            Messages(Validate(Course("\"code\": \"S-1\"", "\"partName\": \"One\"", "\"label\": \"L\"")))
+                .Should()
+                .BeEquivalentTo("system is required.", "partNumber is required.", "entryKey is required.");
+        }
+
+        [Test]
+        public void It_still_requires_the_collection_it_leaves_out()
+        {
+            Messages(Validate("""{ "courseCode": "ALG-1", "courseTitle": "Algebra" }"""))
+                .Should()
+                .Equal("identificationCodes is required.");
+        }
+
+        [Test]
+        public void It_still_validates_a_submitted_hidden_scalar()
+        {
+            string tooLong = new('X', 11);
+            Validate(
+                Course(
+                    $"\"system\": \"State\", \"code\": \"{tooLong}\"",
+                    $"\"partNumber\": 1, \"partName\": \"{tooLong}\"",
+                    $"\"entryKey\": \"E\", \"label\": \"{tooLong}\""
+                )
+            )
+                .Keys.Should()
+                .HaveCount(3);
+        }
+
+        [Test]
+        public void It_requires_the_hidden_scalars_of_items_without_the_compiled_keys()
+        {
+            Messages(
+                    Validate(
+                        Course("\"system\": \"State\"", "\"partNumber\": 1", "\"entryKey\": \"E\""),
+                        withMappingSet: false
+                    )
+                )
+                .Should()
+                .BeEquivalentTo("code is required.", "partName is required.", "label is required.");
         }
     }
 
