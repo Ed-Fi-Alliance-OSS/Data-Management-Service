@@ -17,16 +17,22 @@ internal enum DatabaseProvider
 }
 
 // A class keeps the connection string out of generated record ToString() output.
-internal sealed class DatabaseSelection(string label, DatabaseProvider provider, string connectionString)
+internal sealed class DatabaseSelection(
+    string label,
+    DatabaseProvider provider,
+    string connectionString,
+    string? schemaSet = null
+)
 {
     public string Label { get; } = label;
     public DatabaseProvider Provider { get; } = provider;
     public string ConnectionString { get; } = connectionString;
+
+    // Only DMS primaries have a schema set.
+    public string? SchemaSet { get; } = schemaSet;
 }
 
-internal sealed record DmsPrimary(DatabaseSelection Database, string SchemaSet);
-
-internal sealed record UpgradeSelection(DatabaseSelection Cms, IReadOnlyList<DmsPrimary> Primaries)
+internal sealed record UpgradeSelection(DatabaseSelection Cms, IReadOnlyList<DatabaseSelection> Primaries)
 {
     private sealed record Settings(DatabaseSettings Cms, PrimarySettings?[] Primaries);
 
@@ -54,7 +60,7 @@ internal sealed record UpgradeSelection(DatabaseSelection Cms, IReadOnlyList<Dms
         var settings = JsonSerializer.Deserialize<Settings>(stream, _json)
             ?? throw new InvalidDataException("Expected a settings object with cms and primaries.");
         var cms = Resolve(settings.Cms, "CMS");
-        var primaries = new List<DmsPrimary>(settings.Primaries.Length);
+        var primaries = new List<DatabaseSelection>(settings.Primaries.Length);
 
         for (int i = 0; i < settings.Primaries.Length; i++)
         {
@@ -65,13 +71,17 @@ internal sealed record UpgradeSelection(DatabaseSelection Cms, IReadOnlyList<Dms
                 throw new InvalidDataException($"{position} requires a schemaSet.");
             }
 
-            primaries.Add(new DmsPrimary(Resolve(entry, position), entry.SchemaSet));
+            primaries.Add(Resolve(entry, position, entry.SchemaSet));
         }
 
         return new UpgradeSelection(cms, primaries);
     }
 
-    private static DatabaseSelection Resolve(DatabaseSettings settings, string position)
+    private static DatabaseSelection Resolve(
+        DatabaseSettings settings,
+        string position,
+        string? schemaSet = null
+    )
     {
         var label = LoggingUtility.SanitizeForLog(settings.Label).Trim();
         if (label.Length == 0)
@@ -114,6 +124,12 @@ internal sealed record UpgradeSelection(DatabaseSelection Cms, IReadOnlyList<Dms
             else
             {
                 var builder = new SqlConnectionStringBuilder(connection);
+                if (!string.IsNullOrEmpty(builder.AttachDBFilename))
+                {
+                    throw new InvalidDataException(
+                        $"{position} must connect to an existing database without attaching a file."
+                    );
+                }
                 hasTarget =
                     !string.IsNullOrWhiteSpace(builder.DataSource)
                     && !string.IsNullOrWhiteSpace(builder.InitialCatalog);
@@ -132,6 +148,6 @@ internal sealed record UpgradeSelection(DatabaseSelection Cms, IReadOnlyList<Dms
             );
         }
 
-        return new DatabaseSelection(label, provider, connection);
+        return new DatabaseSelection(label, provider, connection, schemaSet);
     }
 }

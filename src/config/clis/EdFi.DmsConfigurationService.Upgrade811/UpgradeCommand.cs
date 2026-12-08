@@ -15,11 +15,18 @@ internal enum UpgradeMode
 
 internal static class UpgradeCommand
 {
-    private static int Main(string[] args) => Run(args, Console.Error, (_, _) =>
+    private static int Main(string[] args)
+    {
+        var inspector = new ConnectedDatabaseInspector(
+            (_, _) => new(UpgradeState.Blocked, "Release catalog inspection is unavailable in this build.")
+        );
+        var preflight = new SelectionPreflight(Console.Out, inspector.Inspect, _ =>
         {
-            Console.Error.WriteLine("Database preflight is unavailable in this build.");
+            Console.Error.WriteLine("Upgrade writers are unavailable in this build.");
             return 1;
         });
+        return Run(args, Console.Error, preflight.Run);
+    }
 
     internal static int Run(string[] args, TextWriter error, Func<UpgradeMode, UpgradeSelection, int> execute)
     {
