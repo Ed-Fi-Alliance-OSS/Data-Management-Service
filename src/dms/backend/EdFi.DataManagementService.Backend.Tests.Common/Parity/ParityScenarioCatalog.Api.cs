@@ -688,6 +688,16 @@ public static partial class ParityScenarioCatalog
             "It_keeps_the_excluded_required_descriptor_of_a_matched_item_and_refuses_a_new_item"
         ),
         ListedMembers(
+            "HiddenFilterMemberItemPut",
+            "A PUT through a collection rule that filters items on a member it hides applies the visible change of an item that passes the filter and keeps the stored hidden member.",
+            "It_updates_by_put_an_item_whose_filter_tests_a_member_the_rule_hides"
+        ),
+        ListedMembers(
+            "HiddenFilterMemberItemPost",
+            "A POST that updates through a collection rule that filters items on a member it hides applies the visible change of an item that passes the filter and keeps the stored hidden member.",
+            "It_updates_by_post_an_item_whose_filter_tests_a_member_the_rule_hides"
+        ),
+        ListedMembers(
             "ExcludeOnlyPropertyCollection",
             "A GET leaves out the collection an ExcludeOnly Property element names, and a PUT and a POST that update keep its stored items whether they omit or replace it.",
             "It_leaves_out_and_keeps_the_collection_an_ExcludeOnly_property_names"

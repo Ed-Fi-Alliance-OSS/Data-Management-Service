@@ -261,6 +261,18 @@ public sealed class Given_Postgresql_ExcludeOnlyListedMembersProfile : Postgresq
         );
 
     [Test]
+    public Task It_updates_by_put_an_item_whose_filter_tests_a_member_the_rule_hides() =>
+        ExcludeOnlyListedMembersProfileScenario.It_updates_by_put_an_item_whose_filter_tests_a_member_the_rule_hides(
+            Harness
+        );
+
+    [Test]
+    public Task It_updates_by_post_an_item_whose_filter_tests_a_member_the_rule_hides() =>
+        ExcludeOnlyListedMembersProfileScenario.It_updates_by_post_an_item_whose_filter_tests_a_member_the_rule_hides(
+            Harness
+        );
+
+    [Test]
     public Task It_leaves_out_and_keeps_the_collection_an_ExcludeOnly_property_names() =>
         ExcludeOnlyListedMembersProfileScenario.It_leaves_out_and_keeps_the_collection_an_ExcludeOnly_property_names(
             Harness

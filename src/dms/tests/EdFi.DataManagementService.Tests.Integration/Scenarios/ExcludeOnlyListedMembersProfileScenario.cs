@@ -95,6 +95,8 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         "application/vnd.ed-fi.school.school-includeonly-omits-nameofinstitution.writable+json";
     private const string InternationalAddressCountryExcludedWritable =
         "application/vnd.ed-fi.school.school-internationaladdresses-excludes-countrydescriptor.writable+json";
+    private const string InternationalAddressHiddenCountryFilterWritable =
+        "application/vnd.ed-fi.school.school-internationaladdresses-filter-hidden-countrydescriptor.writable+json";
     private const string PropertyGradeLevelsReadable =
         "application/vnd.ed-fi.school.school-excludeonly-property-gradelevels.readable+json";
     private const string PropertyGradeLevelsWritable =
@@ -2498,6 +2500,69 @@ internal static class ExcludeOnlyListedMembersProfileScenario
                 [("2 Rue Changed", Descriptor("CountryDescriptor", "FR"))],
                 "a refused update must not store the new item: {0}",
                 afterRefusal
+            );
+    }
+
+    public static Task It_updates_by_put_an_item_whose_filter_tests_a_member_the_rule_hides(
+        ApiIntegrationHarness harness
+    ) => UpdateAnItemWhoseFilterTestsAHiddenMemberAsync(harness, HttpMethod.Put, 593147);
+
+    public static Task It_updates_by_post_an_item_whose_filter_tests_a_member_the_rule_hides(
+        ApiIntegrationHarness harness
+    ) => UpdateAnItemWhoseFilterTestsAHiddenMemberAsync(harness, HttpMethod.Post, 593148);
+
+    /// <summary>
+    /// As in the ODS/API, an update through an internationalAddresses rule that filters items on the
+    /// countryDescriptor it hides, and that sends an item whose country passes the filter, applies the
+    /// visible addressLine1 change and keeps the stored country, even when it sends another country
+    /// that passes the filter. The write hides the country, so the backend's stored-state projection
+    /// must filter the request the profile accepted, not the writable body without the country.
+    /// </summary>
+    private static async Task UpdateAnItemWhoseFilterTestsAHiddenMemberAsync(
+        ApiIntegrationHarness harness,
+        HttpMethod method,
+        long schoolId
+    )
+    {
+        await SeedDescriptorsAsync(harness);
+        await SeedDescriptorAsync(harness, "CountryDescriptor", "CA");
+        string location = await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(schoolId));
+
+        JsonObject update = SchoolWithCollections(schoolId);
+        JsonNode address = update["internationalAddresses"]![0]!;
+        address["addressLine1"] = "2 Rue Changed";
+        address["countryDescriptor"] = Descriptor("CountryDescriptor", "CA");
+        bool isPut = method == HttpMethod.Put;
+        if (isPut)
+        {
+            update["id"] = location.Split('/')[^1];
+        }
+
+        using (
+            HttpResponseMessage response = await SendAsync(
+                harness,
+                method,
+                isPut ? location : SchoolsEndpoint,
+                update,
+                InternationalAddressHiddenCountryFilterWritable
+            )
+        )
+        {
+            response
+                .StatusCode.Should()
+                .Be(
+                    isPut ? HttpStatusCode.NoContent : HttpStatusCode.OK,
+                    await response.Content.ReadAsStringAsync()
+                );
+        }
+
+        JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
+        InternationalAddresses(stored)
+            .Should()
+            .Equal(
+                [("2 Rue Changed", Descriptor("CountryDescriptor", "FR"))],
+                "the item that passes the filter applies its visible change and keeps its country: {0}",
+                stored
             );
     }
 
