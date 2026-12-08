@@ -27,7 +27,7 @@ internal sealed class CmsTestDatabase(DatabaseProvider provider) : IDisposable
         Postgres ? """public."dmscs_SchemaVersions" """ : "dbo.dmscs_SchemaVersions";
     internal const string BaselineEnd = "0038_Create_ApiClientEducationOrganization_Table.sql";
 
-    internal void Create()
+    internal void Create(string databaseOptions = "")
     {
         var variable = Postgres ? "ConnectionStrings__PostgresAdmin" : "ConnectionStrings__MssqlAdmin";
         var settings = Environment.GetEnvironmentVariable(variable);
@@ -37,7 +37,7 @@ internal sealed class CmsTestDatabase(DatabaseProvider provider) : IDisposable
         }
         _databaseName = $"upgrade811_{Guid.NewGuid():N}";
         _admin = Open(ConnectionString(settings!, Postgres ? "postgres" : "master"));
-        _admin.Execute($"CREATE DATABASE {_databaseName}");
+        _admin.Execute($"CREATE DATABASE {_databaseName} {databaseOptions}");
         _connectionString = ConnectionString(settings!, _databaseName);
         Connection = Open(_connectionString);
     }

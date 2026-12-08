@@ -107,7 +107,8 @@ internal sealed class CmsJournal
         var blocker = postgres
             ? PostgresqlCmsNameKey.Inspect(connection, journal, catalog.RootElement)
                 ?? PostgresqlCmsObjects.Inspect(connection, journal, catalog.RootElement)
-            : MssqlCmsNameKey.Inspect(connection, journal, catalog.RootElement);
+            : MssqlCmsNameKey.Inspect(connection, journal, catalog.RootElement)
+                ?? MssqlCmsObjects.Inspect(connection, journal, catalog.RootElement);
         if (blocker is not null)
         {
             return new(UpgradeState.Blocked, blocker);
@@ -117,9 +118,7 @@ internal sealed class CmsJournal
         {
             return new(
                 UpgradeState.Target,
-                postgres
-                    ? "The CMS journal, DataStore name key, managed table and snapshot tables match the target."
-                    : "The CMS journal and DataStore name key match the target."
+                "The CMS journal, DataStore name key, managed table and snapshot tables match the target."
             );
         }
         return new(
@@ -142,6 +141,38 @@ internal sealed class CmsJournal
         {
             return "The journaled 0040 script requires the canonical DataStore uniqueness constraint.";
         }
+        return null;
+    }
+
+    internal string? CheckObjectBoundary(bool manage, bool reserved, bool target, bool snapshot)
+    {
+        if (IsPending(Manage) && reserved)
+        {
+            return "The pending 0041 script requires the reserved dmscs.DataStoreManage_0041_Expected name to be free.";
+        }
+
+        if (manage && IsPending(Uniqueness))
+        {
+            return "DataStoreManage exists before the required 0040 journal entry.";
+        }
+        if (!manage && !IsPending(Manage))
+        {
+            return "The journaled 0041 script requires DataStoreManage.";
+        }
+
+        if (target != snapshot)
+        {
+            return "The 0042 snapshot tables must both exist or both be absent.";
+        }
+        if (target && IsPending(Manage))
+        {
+            return "The snapshot tables exist before the required 0041 journal entry.";
+        }
+        if (!target && !IsPending(Snapshots))
+        {
+            return "The journaled 0042 script requires both snapshot tables.";
+        }
+
         return null;
     }
 
