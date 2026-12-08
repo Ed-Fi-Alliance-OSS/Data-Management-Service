@@ -159,31 +159,24 @@ hydration, the response body can be empty while `Next-Page-Token` still advances
 selected keys. Clients MUST treat the presence of the header, not a non-empty body, as the signal
 to continue.
 
-### Query-parameter name canonicalization
+<a id="query-parameter-name-canonicalization"></a>
 
-DMS-1733 moved the frontend canonicalization described in this design into Core, which receives the
-raw query string, matches names case-insensitively, and selects the last value for each paging
-parameter. See the [query parameter ADR](../../../adr-unknown-query-parameters-DMS-1589.md#operation-matrix).
+### Query-parameter name matching
 
-`pageToken`, `pageSize`, and the partition `number` parameter are case-insensitive at the HTTP
-boundary and are canonicalized before Core validation. The canonicalization this design adds is
-scoped to exactly those three names, and `number` only on the partitions operation.
+The frontend forwards the raw query string. Core decodes each supplied name and value once,
+retains each name's spelling and matches paging names with `StringComparer.OrdinalIgnoreCase`.
+For a repeated paging parameter, including case variants such as `pageToken` and `PAGETOKEN`,
+Core uses the final value in request order. For example, `?limit=1&LIMIT=5` sets the limit to 5.
+See the [query parameter ADR](../../../adr-unknown-query-parameters-DMS-1589.md#operation-matrix).
 
-`limit`, `offset`, and `totalCount` were already case-insensitive at the HTTP boundary before this
-design, and remain so. That is deliberate public contract: the frontend has folded their names since
-DMS-397, and three URL-validation scenarios lock it — `?liMIt=2`, `?OfFSeT=1`, and `?tOtAlCoUnT=trUE`
-all succeed. This design makes that fold culture-invariant, which restores recognition on a server
-whose culture is not the invariant one: the previous culture-sensitive fold left, for example,
-`LIMIT` unrecognized under a Turkish locale, which lowercases `I` to a dotless `ı`. It does not
-otherwise change which names are recognized.
+The case-insensitive HTTP contract for `limit`, `offset`, and `totalCount` dates to DMS-397.
+The existing requests `?liMIt=2`, `?OfFSeT=1`, and `?tOtAlCoUnT=trUE` all succeed. Core
+uses the same comparison for `pageToken`, `pageSize`, and the partition count `number`. The
+comparison is independent of server culture, so Core recognizes `LIMIT` even under a Turkish locale.
 
-A consequence worth stating, because it decides a mixed-mode outcome: since `LIMIT` already reaches
-Core as `limit`, `?pageToken=<valid>&LIMIT=10` is a genuine traditional/cursor mixed-mode conflict
-and is reported as one. It is not an invalid query field.
-
-The frontend's existing last-value-wins behavior for repeated query parameters is preserved. Case
-variants such as `pageToken` and `PAGETOKEN` MUST collapse to one canonical key and retain only the
-last value in request order. Collapsing case variants MUST NOT throw.
+In `?pageToken=<valid>&LIMIT=10`, Core recognizes `LIMIT` as a supplied traditional paging
+parameter alongside the valid cursor token. It returns HTTP 400 with the mixed-mode conflict
+`Use pageSize instead of limit when using cursor paging with pageToken.`
 
 ### Cursor validation and ProblemDetails
 
@@ -534,10 +527,11 @@ already-filtered candidate set. Tokens are not promised to be portable between d
 
 ### Layering
 
-The codec belongs to Core's HTTP-contract boundary. Frontend code only canonicalizes parameter
-names. Backend contracts, planners, and SQL compilers receive the typed `CursorRange` and never
-parse or emit token text. A SQL compiler that could see a token string would be one refactor away
-from making an authorization decision from client-supplied text.
+The frontend forwards the raw query string to Core. Core matches the paging names, decodes and
+validates incoming tokens, and encodes outgoing tokens. Backend contracts, planners, and SQL
+compilers receive the typed `CursorRange` and never parse or emit token text. A SQL compiler that
+could see a token string would be one refactor away from making an authorization decision from
+client-supplied text.
 
 ## Relational Design
 
@@ -799,12 +793,13 @@ existing root, filter, and authorization indexes cannot serve.
 
 ## Application Boundaries
 
-- **Frontend / path routing.** Replace the implicit "optional third segment means UUID" model with
-  `ResourcePathOperation.Collection`, `.ById(DocumentUuid)`, and `.Partitions`. This recognizes
+- **Frontend.** Forward the resource path and raw query string separately to Core.
+- **Core routing.** Core classifies the resource path as `ResourcePathOperation.Collection`,
+  `.ById(DocumentUuid)`, or `.Partitions` to select the GET pipeline. It recognizes
   `/{project}/{resource}/partitions` before UUID parsing. Unknown third segments retain the
-  existing invalid-UUID response, and additional segments remain unmatched. The frontend
-  canonicalizes `pageToken`, `pageSize`, and partition `number` alongside the traditional names it
-  already folded, while preserving last-value-wins semantics.
+  existing invalid-UUID response, and additional segments remain unmatched. Only the partitions
+  operation reserves `number` as the partition count. On an ordinary collection with a
+  schema-defined `number` query field, `?number=2&NuMbEr=201` filters that field to 201.
 - **Core model.** Use the explicit traditional/cursor choice and the typed `Int64` range described
   above. Keep token text encoding and decoding at the HTTP contract boundary.
 - **Core pipelines.** Keep the existing GET-many pipeline for cursor pages. Add a dedicated
