@@ -94,33 +94,15 @@ internal static class PostgresqlCmsObjects
                 new { Names = new[] { Manage, Reserved, Target, Snapshot } }
             )
             .ToDictionary(row => row.Name, row => row.OrdinaryTable);
-        if (journal.IsPending(CmsJournal.Manage) && relations.ContainsKey(Reserved))
+        var boundary = journal.CheckObjectBoundary(
+            relations.ContainsKey(Manage),
+            relations.ContainsKey(Reserved),
+            relations.ContainsKey(Target),
+            relations.ContainsKey(Snapshot)
+        );
+        if (boundary is not null)
         {
-            return $"The pending 0041 script requires the reserved dmscs.{Reserved} name to be free.";
-        }
-
-        bool manage = relations.ContainsKey(Manage);
-        if (manage && journal.IsPending(CmsJournal.Uniqueness))
-        {
-            return "DataStoreManage exists before the required 0040 journal entry.";
-        }
-        if (!manage && !journal.IsPending(CmsJournal.Manage))
-        {
-            return "The journaled 0041 script requires DataStoreManage.";
-        }
-
-        bool snapshots = relations.ContainsKey(Target);
-        if (snapshots != relations.ContainsKey(Snapshot))
-        {
-            return "The 0042 snapshot tables must both exist or both be absent.";
-        }
-        if (snapshots && journal.IsPending(CmsJournal.Manage))
-        {
-            return "The snapshot tables exist before the required 0041 journal entry.";
-        }
-        if (!snapshots && !journal.IsPending(CmsJournal.Snapshots))
-        {
-            return "The journaled 0042 script requires both snapshot tables.";
+            return boundary;
         }
 
         var referenceTables = catalog.GetProperty("targetTables");
