@@ -187,7 +187,7 @@ Describe "new-template-dev-trust.ps1 -Purpose CI" {
                     ForEach-Object { "$_" }) -join "`n")
 
         $protectIndex = $printed.IndexOf("Protect the GitHub environment 'template-attestation-signing' BEFORE installing the key.")
-        $installIndex = $printed.IndexOf("Install the PRIVATE key only as the secret TEMPLATE_ATTESTATION_PRIVATE_KEY of that environment.")
+        $installIndex = $printed.IndexOf("Install the PRIVATE key only as the secret TEMPLATE_ATTESTATION_SIGNING_KEY of that environment.")
         $enableIndex = $printed.IndexOf("set the repository variable TEMPLATE_ATTESTATION_SIGNING_ENABLED to 'true'.")
         $protectIndex | Should -BeGreaterThan -1
         $installIndex | Should -BeGreaterThan $protectIndex
@@ -197,13 +197,16 @@ Describe "new-template-dev-trust.ps1 -Purpose CI" {
                 "*deployment refs restricted to main and the release tag pattern*"
                 "*administrator bypass off*"
                 "*no required reviewers*"
-                "*approved pull request with code-owner review*"
+                "*approved pull request with code-owner review*and an approval after the last push*"
                 "*enforced tag ruleset restricting release-tag creation, updates, and deletion to*authorized release maintainers*"
+                "*every existing release tag points at a commit on main*"
                 "*release maintainers tag only commits from main*"
                 "*Never install it as a repository or organization secret*"
+                "*Never create a secret named TEMPLATE_ATTESTATION_PRIVATE_KEY*"
             )) {
             $printed | Should -BeLike $expected
         }
+        $printed.Contains('v*.*.*') | Should -BeFalse -Because "signing accepts any v* tag, not only v*.*.* tags"
         $printed | Should -Not -BeLike "*self-review*" -Because "the signing environment has no reviewers to approve a run"
     }
 
@@ -214,12 +217,16 @@ Describe "new-template-dev-trust.ps1 -Purpose CI" {
                 "*a ref name alone does not show that its commit was reviewed*"
                 "*limited to main and the release tag pattern, with administrator bypass off*"
                 "*no required reviewers*"
-                "*approved pull request with code-owner review*"
+                "*approved pull request with code-owner review and an approval after the last push*"
                 "*restricts creating, updating, and deleting release tags to authorized release maintainers*"
+                "*every existing release tag points at a commit on main*"
                 "*tag only commits from main*"
+                "*TEMPLATE_ATTESTATION_SIGNING_KEY secret of the 'template-attestation-signing' GitHub environment*"
+                "*never under the name TEMPLATE_ATTESTATION_PRIVATE_KEY*"
             )) {
             $help | Should -BeLike $expected
         }
+        $help.Contains('v*.*.*') | Should -BeFalse -Because "signing accepts any v* tag, not only v*.*.* tags"
         $help | Should -Not -BeLike "*self-review*" -Because "the signing environment has no reviewers to approve a run"
     }
 }

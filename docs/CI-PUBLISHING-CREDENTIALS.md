@@ -161,6 +161,12 @@ Prerelease tags stay deletable on purpose. `On Release` deletes superseded `dms-
 bypass list. A deletion rule on them would leave the release deleted and the tag in place, and fail
 the run. Deleting a prerelease tag publishes nothing.
 
+Template attestation signing adds a third tag ruleset on `v*`, `Release tag signing`, with only the
+release maintainers on its bypass list; see
+[Template Attestation Signing](TEMPLATE-ATTESTATION-SIGNING.md#2-restrict-release-tags). GitHub
+enforces every active ruleset that targets a tag, so with it in place only release maintainers can
+create `v*` tags. The `EDFI_BUILD_AGENT_PAT` identity still creates the prerelease tags.
+
 Add the build-agent identity to either bypass list only after step 3. Until then any branch can read
 its token, and with it create or move any release tag.
 

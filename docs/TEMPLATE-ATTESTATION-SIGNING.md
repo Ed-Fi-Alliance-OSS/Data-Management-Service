@@ -77,10 +77,12 @@ See [Building a dev-signed package locally](../eng/docker-compose/README.md#buil
 
 ### 3. Build and sign the package
 
-Follow steps 2 and 3 of [Building a dev-signed package locally](../eng/docker-compose/README.md#building-a-dev-signed-package-locally), after setting `$kind` as that section's opening lines do, with these changes:
+Follow steps 2 and 3 of [Building a dev-signed package locally](../eng/docker-compose/README.md#building-a-dev-signed-package-locally), after setting `$kind` and `$packageDirectory` as that section's opening lines do, with these changes:
 
 - Load your own data into the source stack before building: with the bootstrap script's `-SeedDataPath` for XML interchange files in place of `-SeedTemplate`, or through the API.
 - Pass your settings file to `-ConfigFilePath`.
+- Pass your own version to `-PackageVersion` in place of `1.0.999`.
+  The examples on this page use `1.0.0`.
 - Pass your key to `-AttestationSignerKeyPath` and your producer name to `-AttestationProducer`.
 
 Among its outputs in `eng/DatabaseTemplates`, the build writes these three files:
@@ -200,7 +202,7 @@ The attestation is saved under the downloaded template's own file name, because 
 Restore ignores the companion package left in the folder.
 With `-PackageDirectory`, restore does not use `DATABASE_TEMPLATE_FEED_URL`, and `DATABASE_TEMPLATE_NUGET_VERSION` is optional; when it is set, it must match the package's version.
 
-Configuration Service consumers add the entry to the file `TrustPolicyPath` names, set the package ID and version under `DmsDataStoreProvisioning:Templates` for the `Minimal` or `Sample` template, and place the package and its attestation in `ArtifactDirectory`; see [Template package trust](OPERATIONS.md#template-package-trust).
+Configuration Service consumers add the entry to the file `TrustPolicyPath` names, set package IDs and versions under `DmsDataStoreProvisioning:Templates`, which must define both the `Minimal` and `Sample` entries, and place each package and its attestation in `ArtifactDirectory`; see [Template package trust](OPERATIONS.md#template-package-trust).
 
 ### Rotating your key
 
@@ -216,7 +218,7 @@ Until the setup below is done, the Ed-Fi CI publishes PostgreSQL templates unsig
 
 - The build job packs the template with no signing key and no publishing token.
 - The `sign-template-package` job runs in the `template-attestation-signing` environment.
-  It downloads the packed template, checks that its SHA-256 matches what the build job recorded, and signs those exact bytes as the `edfi-alliance-ci` producer with `TEMPLATE_ATTESTATION_PRIVATE_KEY`.
+  It downloads the packed template, checks that its SHA-256 matches what the build job recorded, and signs those exact bytes as the `edfi-alliance-ci` producer with `TEMPLATE_ATTESTATION_SIGNING_KEY`.
   It checks the hash again after signing, and removes the key file whether signing succeeds or fails.
 - The `build-attestation-companion` job packs the signed attestation into the companion package, `<PackageId>.Attestation`, at the template's version.
   It runs on its own runner, which never receives the key.
@@ -242,11 +244,13 @@ The environment releases its secret only to jobs that run on `main` or a `v*` ta
 The environment has no required reviewers, so merges and releases sign without waiting for an approval.
 What stands in for one depends on the ref:
 
-- On `main`, code arrives only through an approved pull request with code-owner review.
+- On `main`, code arrives only through an approved pull request with code-owner review and an approval after the last push.
   `.github/CODEOWNERS` sends changes to the workflows, the signing modules and the trust policy to the automation owners.
 - On a `v*` tag, the controls are which tags exist and who can create them; see [setup step 2](#2-restrict-release-tags).
   A tag can point at any commit, and both its push and a manual run on it, which anyone with write access can start, run that commit's workflow files with the key.
   So every `v*` tag must point at a commit on `main`, and release maintainers, who alone can create one, hold signing authority: they cut a release only from a commit on `main`.
+  The tags `v8.1.0` and `v8.1.0-beta2` hold older workflow files that predate the SQL Server hold and read the key under the name `TEMPLATE_ATTESTATION_PRIVATE_KEY`.
+  The current workflows read `TEMPLATE_ATTESTATION_SIGNING_KEY` instead, so once signing is on, a manual run on either tag finds no key and fails before it signs or publishes a package.
 
 Publishing is separate from signing.
 The publish job runs in the `publishing` environment and follows that environment's rules, which [CI Publishing Credentials](CI-PUBLISHING-CREDENTIALS.md#1-protect-the-publishing-and-release-automation-environments) sets up.
@@ -256,13 +260,14 @@ The publish job runs in the `publishing` environment and follows that environmen
 | Name | Kind | Where it lives | Purpose |
 | --- | --- | --- | --- |
 | `template-attestation-signing` | environment | repository | Limits the signing key to jobs on `main` and `v*` tags |
-| `TEMPLATE_ATTESTATION_PRIVATE_KEY` | secret | `template-attestation-signing` environment only | The `edfi-alliance-ci` private key, in PEM form |
+| `TEMPLATE_ATTESTATION_SIGNING_KEY` | secret | `template-attestation-signing` environment only | The `edfi-alliance-ci` private key, in PEM form |
 | `TEMPLATE_ATTESTATION_SIGNING_ENABLED` | variable | repository | Turns the signing job on for eligible runs |
 | `edfi-alliance-ci` | producer entry | `eng/docker-compose/template-trust-policy.json` | The public key that restore trusts |
 | `MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED` | variable | repository | Ends the SQL Server template publication hold; see [SQL Server templates](#sql-server-templates) |
 
 Never store the private key as a repository or organization secret.
 Pull request jobs can read those.
+Never create a secret named `TEMPLATE_ATTESTATION_PRIVATE_KEY` either, in the environment, the repository or the organization: it is the name the `v8.1.0` and `v8.1.0-beta2` workflows read.
 
 ### Setup
 
@@ -288,11 +293,25 @@ Leave **Required reviewers** off, so that merges and releases sign without a man
 [How CI signs templates](#how-ci-signs-templates) describes the review that happens instead.
 
 That review depends on `main` requiring an approved pull request with code-owner review and an approval after the last push.
-Confirm it before you continue; this prints `1`, `true` and `true`:
+Confirm it before you continue.
+For each ruleset with a pull request rule on `main`, this prints the number of required approvals, which must be at least `1`, then `true` and `true`:
 
 ```shell
-gh api repos/Ed-Fi-Alliance-OSS/Data-Management-Service/rules/branches/main --jq '.[] | select(.type == "pull_request") | .parameters | .required_approving_review_count, .require_code_owner_review, .require_last_push_approval'
+gh api repos/Ed-Fi-Alliance-OSS/Data-Management-Service/rules/branches/main --paginate --jq '.[] | select(.type == "pull_request") | .parameters | .required_approving_review_count, .require_code_owner_review, .require_last_push_approval'
 ```
+
+It also depends on who can bypass that rule.
+This prints each ruleset that holds it, with its bypass list:
+
+```shell
+gh api repos/Ed-Fi-Alliance-OSS/Data-Management-Service/rules/branches/main --paginate --jq '.[] | select(.type == "pull_request") | .ruleset_id' | sort -u | while read -r id; do
+  gh api "repos/Ed-Fi-Alliance-OSS/Data-Management-Service/rulesets/$id" --jq '{name, bypass_actors}'
+done
+```
+
+Each bypass list must be empty or name only release maintainers and administrators, who can get a commit signed by other means anyway.
+Anyone else on it could push unreviewed code to `main` and have it signed.
+GitHub shows bypass lists only to administrators; anyone else sees `null`.
 
 Add no secret yet.
 
@@ -303,20 +322,7 @@ A deployment-ref rule checks the tag's name, not whether its commit was reviewed
 A tag ruleset limits who can create a `v*` tag, though not which commit the tag points at.
 Anyone with write access can also run the template workflows manually on a tag that already exists.
 
-First, check that every existing `v*` tag points at a commit on `main`.
-From a checkout of the repository, this prints each tag that does not:
-
-```shell
-git fetch origin main
-git ls-remote --tags --refs origin 'v*' | while read -r sha ref; do
-  git fetch -q origin "$ref" && git merge-base --is-ancestor "$sha^{commit}" origin/main || echo "Not on main: ${ref#refs/tags/}"
-done
-```
-
-Delete each tag it prints, with `gh release delete <tag> --cleanup-tag` when a GitHub release uses the tag, or `git push origin --delete <tag>` otherwise.
-Once the ruleset below exists, only release maintainers can delete a `v*` tag.
-
-Then, in **Settings → Rules → Rulesets**, create a tag ruleset:
+First, in **Settings → Rules → Rulesets**, create a tag ruleset:
 
 1. **Name** `Release tag signing`, **Enforcement status** Active.
 2. **Target tags:** include the pattern `v*`.
@@ -332,6 +338,20 @@ Its `Release tags` also targets `v*`, with the `EDFI_BUILD_AGENT_PAT` identity o
 GitHub enforces every active ruleset that targets a tag, and a bypass applies only to its own ruleset, so with `Release tag signing` in place only release maintainers can create `v*` tags.
 Keep the prerelease patterns `dms-pre-*` and `cs-pre-*` out of `Release tag signing`: the merge-or-tag workflows create those tags, and `On Release` deletes superseded ones with `GITHUB_TOKEN`.
 
+Then check that every existing `v*` tag points at a commit on `main`.
+With the ruleset in place, only release maintainers can add a tag while you check.
+From a checkout of the repository, this prints each tag that does not:
+
+```shell
+git fetch origin main
+git ls-remote --tags --refs origin 'v*' | while read -r sha ref; do
+  git fetch -q origin "$ref" && git merge-base --is-ancestor "$sha^{commit}" origin/main || echo "Not on main: ${ref#refs/tags/}"
+done
+```
+
+A release maintainer deletes each tag it prints, with `gh release delete <tag> --cleanup-tag` when a GitHub release uses the tag, or `git push origin --delete <tag>` otherwise.
+The ruleset lets only release maintainers delete a `v*` tag.
+
 #### 3. Generate the key and install it
 
 Do this in one sitting, on a trusted machine, from an up-to-date checkout of `main`, in PowerShell 7:
@@ -340,7 +360,7 @@ Do this in one sitting, on a trusted machine, from an up-to-date checkout of `ma
 $keyDirectory = New-Item -ItemType Directory -Path (Join-Path ([System.IO.Path]::GetTempPath()) "template-signing-$([guid]::NewGuid().ToString('N'))")
 ./eng/DatabaseTemplates/new-template-dev-trust.ps1 -Purpose CI -OutputDirectory $keyDirectory
 Get-Content -Raw (Join-Path $keyDirectory 'edfi-alliance-ci.pem') |
-    gh secret set TEMPLATE_ATTESTATION_PRIVATE_KEY --env template-attestation-signing -R Ed-Fi-Alliance-OSS/Data-Management-Service
+    gh secret set TEMPLATE_ATTESTATION_SIGNING_KEY --env template-attestation-signing -R Ed-Fi-Alliance-OSS/Data-Management-Service
 if ($LASTEXITCODE -eq 0) { Remove-Item -LiteralPath $keyDirectory -Recurse -Force } else { Write-Error "Installing the secret failed; the key is still in $keyDirectory." }
 ```
 
@@ -378,6 +398,8 @@ The same pull request updates the pages that say the tracked policy lists no pro
 - "Restore the Datastore from a Database Template Package" in `GETTING_STARTED.md`;
 - "Template package trust" in `docs/OPERATIONS.md`.
 
+It also changes the `ships fail-closed` test in `eng/DatabaseTemplates/tests/Template-DevTrust.Tests.ps1`, which expects the tracked policy to list no producers.
+
 Restore checks that each `keyId` is the SHA-256 of its own `publicKeySpkiB64`, so a damaged paste fails loudly instead of trusting a different key.
 
 #### 5. Turn signing on
@@ -412,6 +434,7 @@ SQL Server template publication has its own first-publication hold, which began 
 Pushes publish SQL Server templates only when both `MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED` and `TEMPLATE_ATTESTATION_SIGNING_ENABLED` are `true`.
 Setup step 5 alone publishes PostgreSQL templates only, and [step 6](#6-end-the-sql-server-hold) adds SQL Server.
 While the hold is on, SQL Server template runs build and verify their packages without signing them.
+Manual runs on the older `v8.1.0` and `v8.1.0-beta2` tags cannot sign either; see [How CI signs templates](#how-ci-signs-templates).
 
 Until step 6:
 
@@ -429,6 +452,7 @@ Until step 6:
   Promotion signs nothing, so let the tag runs finish first.
   For a version with no companion, PostgreSQL promotion moves the template alone, and SQL Server promotion fails.
   Release readiness reports any template that is missing at the release version, and any missing SQL Server companion.
+- The release notes say from which version published templates can be restored with `-RestoreTemplate`, for PostgreSQL and, once step 6 is done, for SQL Server.
 - None of this waits for an approval to sign.
   Publishing follows the `publishing` environment's rules; see [How CI signs templates](#how-ci-signs-templates).
 
@@ -462,16 +486,18 @@ These commands only read settings, and none of them print a secret value:
 gh api repos/Ed-Fi-Alliance-OSS/Data-Management-Service/environments/template-attestation-signing
 gh api repos/Ed-Fi-Alliance-OSS/Data-Management-Service/environments/template-attestation-signing/deployment-branch-policies
 
-# The secret name in the environment, and that no repository or organization copy exists
+# The secret name in the environment, and that neither secret name exists in the repository or the organization
 gh secret list --env template-attestation-signing -R Ed-Fi-Alliance-OSS/Data-Management-Service
 gh secret list -R Ed-Fi-Alliance-OSS/Data-Management-Service
-gh api repos/Ed-Fi-Alliance-OSS/Data-Management-Service/actions/organization-secrets --jq '.secrets[].name'
+gh api repos/Ed-Fi-Alliance-OSS/Data-Management-Service/actions/organization-secrets --paginate --jq '.secrets[].name'
 
 # The Release tag signing ruleset with its rules and bypass list (the bypass list shows only to administrators)
-gh api "repos/Ed-Fi-Alliance-OSS/Data-Management-Service/rulesets/$(gh api repos/Ed-Fi-Alliance-OSS/Data-Management-Service/rulesets --jq '.[] | select(.name == "Release tag signing") | .id')"
+gh api "repos/Ed-Fi-Alliance-OSS/Data-Management-Service/rulesets/$(gh api repos/Ed-Fi-Alliance-OSS/Data-Management-Service/rulesets --paginate --jq '.[] | select(.name == "Release tag signing") | .id')"
 
 # The pull request rule on main (expect require_code_owner_review and require_last_push_approval: true)
-gh api repos/Ed-Fi-Alliance-OSS/Data-Management-Service/rules/branches/main --jq '.[] | select(.type == "pull_request") | .parameters'
+gh api repos/Ed-Fi-Alliance-OSS/Data-Management-Service/rules/branches/main --paginate --jq '.[] | select(.type == "pull_request") | .parameters'
+
+# Who can bypass that rule: run the second check in setup step 1
 
 # Every v* tag points at a commit on main: run the check in setup step 2, which prints nothing when all do
 
@@ -492,8 +518,10 @@ gh variable list -R Ed-Fi-Alliance-OSS/Data-Management-Service
 
 1. **Settings are in place.**
    The [inspection](#read-only-inspection) shows the environment with deployment refs limited to `main` and `v*`, no required reviewers, and administrator bypass off.
-   The environment lists `TEMPLATE_ATTESTATION_PRIVATE_KEY`, and neither the repository nor the organization does.
-   The `Release tag signing` ruleset is active with only release maintainers on its bypass list, every `v*` tag points at a commit on `main`, `main` requires pull requests with code-owner review, and `TEMPLATE_ATTESTATION_SIGNING_ENABLED` is `true`.
+   The environment lists `TEMPLATE_ATTESTATION_SIGNING_KEY`, neither the repository nor the organization does, and none of the three holds a secret named `TEMPLATE_ATTESTATION_PRIVATE_KEY`.
+   The `Release tag signing` ruleset is active with only release maintainers on its bypass list, and every `v*` tag points at a commit on `main`.
+   `main` requires an approved pull request with code-owner review and an approval after the last push, and only release maintainers and administrators can bypass that rule.
+   `TEMPLATE_ATTESTATION_SIGNING_ENABLED` is `true`.
    After step 6, `MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED` is `true` as well.
 2. **Main runs publish signed templates.**
    After the next merge to `main`, the `Sign` and `Build ... Attestation Companion` jobs of each template run succeed for both Data Standards: PostgreSQL after step 5, and SQL Server after step 6.

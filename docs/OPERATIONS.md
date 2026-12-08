@@ -1605,10 +1605,11 @@ example). The Configuration Service reads that one file; it does not merge the g
 `template-trust-policy.local.json` overlay the bootstrap scripts use. A policy with no
 `detached-attestation` producer makes provisioning `NotReady`. There is no unsigned mode.
 
-Until a CI-signed release publishes its producer key, sign the packages you deploy with your own key:
+To deploy packages that no producer in your trust policy has signed, sign them with your own key:
 
-1. Create a P-256 signer with `eng/DatabaseTemplates/new-template-dev-trust.ps1 -Purpose CI`, as
-   [Signing and publishing your own templates](TEMPLATE-ATTESTATION-SIGNING.md#signing-and-publishing-your-own-templates)
+1. Create a P-256 signer with
+   `eng/DatabaseTemplates/new-template-dev-trust.ps1 -Purpose CI -ProducerName <your producer name> -OutputDirectory <a directory outside the repository>`,
+   as [Signing and publishing your own templates](TEMPLATE-ATTESTATION-SIGNING.md#signing-and-publishing-your-own-templates)
    describes, or keep an equivalent key under your own key management.
 2. Attest each package's exact bytes with `Write-TemplatePackageAttestation` from
    `eng/DatabaseTemplates/Template-Management.psm1`, and place the attestation next to the package as

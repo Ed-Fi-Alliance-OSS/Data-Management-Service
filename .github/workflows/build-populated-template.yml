@@ -71,7 +71,7 @@ on:
       AZURE_ARTIFACTS_USER_NAME:
         # Consumed only on the release-promotion path.
         required: false
-      TEMPLATE_ATTESTATION_PRIVATE_KEY:
+      TEMPLATE_ATTESTATION_SIGNING_KEY:
         # PKCS#8 ECDSA P-256 private key (PEM) for the 'edfi-alliance-ci' trust-policy
         # producer. Optional: without it the build is UNATTESTED (loud notice) and restore
         # consumers refuse the published package (fail-closed). Callers pass it by name. It must
@@ -83,11 +83,15 @@ on:
         # installing the key, with deployment refs limited to main and the release tag pattern,
         # administrator bypass off, and no required reviewers, so merges and releases sign
         # without waiting. Code reaches main only through an approved pull request with
-        # code-owner review, and an enforced tag ruleset lets only release maintainers create,
-        # update, or delete release tags, which they create only on commits from main.
-        # Generate with eng/DatabaseTemplates/new-template-dev-trust.ps1 -Purpose CI; the
-        # matching public key belongs in eng/docker-compose/template-trust-policy.json via a
-        # reviewed commit.
+        # code-owner review and an approval after the last push, and an enforced tag ruleset
+        # lets only release maintainers create, update, or delete release tags; every existing
+        # release tag points at a commit on main, and release maintainers create tags only on
+        # commits from main. The secret is named differently from the secret that the v8.1.0 and
+        # v8.1.0-beta2 workflows read, because those tags predate the SQL Server publication
+        # hold: once signing is on, a manual run on them finds no key and fails before it signs
+        # or publishes a package. Generate with eng/DatabaseTemplates/new-template-dev-trust.ps1
+        # -Purpose CI; the matching public key belongs in
+        # eng/docker-compose/template-trust-policy.json via a reviewed commit.
         required: false
       SLACK_WEBHOOK_URL:
         required: false
@@ -348,7 +352,7 @@ jobs:
             Write-Host "::notice title=Unattested template build::This verification run skips template signing. The package is UNATTESTED."
           }
           elseif ($env:SIGNING_ELIGIBLE -ne 'true') {
-            Write-Host "::notice title=Unattested template build::Only main and v*.*.* tag runs (never pull requests) sign template packages; this template package will be UNATTESTED and restore consumers will refuse it (fail-closed)."
+            Write-Host "::notice title=Unattested template build::Only main and v* tag runs (never pull requests) sign template packages; this template package will be UNATTESTED and restore consumers will refuse it (fail-closed)."
           }
           elseif ($env:SIGNING_ENABLED -ne 'true') {
             Write-Host "::notice title=Unattested template build::The TEMPLATE_ATTESTATION_SIGNING_ENABLED repository variable is not 'true', so signing is skipped; this template package will be UNATTESTED and restore consumers will refuse it (fail-closed)."
@@ -595,7 +599,7 @@ jobs:
       # TODO: remove this after this issue is resolved: https://github.com/slsa-framework/slsa-github-generator/issues/876
       compile-generator: true
 
-  # Signing is requested only for main pushes and dispatches and v*.*.* tag refs, never for
+  # Signing is requested only for main pushes and dispatches and v* tag refs, never for
   # pull_request, and only while the non-secret repository variable
   # TEMPLATE_ATTESTATION_SIGNING_ENABLED is 'true'. The variable is a configuration gate, not a
   # trust decision: an intentionally unsigned run skips this job entirely, and a run that cannot
@@ -603,12 +607,13 @@ jobs:
   # authorize signing either. The boundary is the environment's deployment-ref restrictions,
   # which GitHub checks before releasing the secret and which pull request code cannot edit,
   # together with what it takes to reach those refs: an approved pull request with code-owner
-  # review for main, and for v* tags an enforced ruleset that lets only release maintainers
-  # create them, so release maintainers hold signing authority and tag only commits from main.
-  # The environment has no required reviewers, so merges and releases sign without waiting.
-  # The key reaches this whole job, so it runs on a fresh runner that only downloads the packed
-  # template and attests those exact bytes: it runs no template build, database artifact,
-  # dependency restore, or package packing.
+  # review and an approval after the last push for main, and for v* tags an enforced ruleset
+  # that lets only release maintainers create them, so release maintainers hold signing
+  # authority; every existing v* tag points at a commit on main, and release maintainers tag
+  # only commits from main. The environment has no required reviewers, so merges and releases
+  # sign without waiting. The key reaches this whole job, so it runs on a fresh runner that
+  # only downloads the packed template and attests those exact bytes: it runs no template
+  # build, database artifact, dependency restore, or package packing.
   sign-template-package:
     name: Sign Populated Template Package
     needs: build-template
@@ -639,11 +644,11 @@ jobs:
       - name: Attest template package
         id: attestation-signer
         env:
-          TEMPLATE_ATTESTATION_PRIVATE_KEY: ${{ secrets.TEMPLATE_ATTESTATION_PRIVATE_KEY }}
+          TEMPLATE_ATTESTATION_SIGNING_KEY: ${{ secrets.TEMPLATE_ATTESTATION_SIGNING_KEY }}
           EXPECTED_PACKAGE_SHA256: ${{ needs.build-template.outputs.package-sha256 }}
         run: |
-          if ([string]::IsNullOrWhiteSpace($env:TEMPLATE_ATTESTATION_PRIVATE_KEY)) {
-            throw "TEMPLATE_ATTESTATION_SIGNING_ENABLED is 'true' but TEMPLATE_ATTESTATION_PRIVATE_KEY is not configured in the 'template-attestation-signing' environment; refusing to continue without signing. Install the key, or clear the variable for unattested builds."
+          if ([string]::IsNullOrWhiteSpace($env:TEMPLATE_ATTESTATION_SIGNING_KEY)) {
+            throw "TEMPLATE_ATTESTATION_SIGNING_ENABLED is 'true' but TEMPLATE_ATTESTATION_SIGNING_KEY is not configured in the 'template-attestation-signing' environment; refusing to continue without signing. Install the key, or clear the variable for unattested builds."
           }
 
           Import-Module ./Template-Management.psm1 -Force
@@ -671,7 +676,7 @@ jobs:
             $keyFileOptions.UnixCreateMode = [System.IO.UnixFileMode]'UserRead, UserWrite'
             $keyFile = [System.IO.FileStream]::new($signerKeyPath, $keyFileOptions)
             try {
-              $keyBytes = [System.Text.UTF8Encoding]::new($false).GetBytes($env:TEMPLATE_ATTESTATION_PRIVATE_KEY)
+              $keyBytes = [System.Text.UTF8Encoding]::new($false).GetBytes($env:TEMPLATE_ATTESTATION_SIGNING_KEY)
               $keyFile.Write($keyBytes, 0, $keyBytes.Length)
             }
             finally {

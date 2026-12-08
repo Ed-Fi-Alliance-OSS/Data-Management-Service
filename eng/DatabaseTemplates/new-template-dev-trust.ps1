@@ -23,12 +23,13 @@
     CI: generates the keypair for the shared CI producer into a caller-supplied output
     directory and prints the tracked-policy producer block. Nothing tracked or local is
     modified: a repository administrator installs the private half only as the
-    TEMPLATE_ATTESTATION_PRIVATE_KEY secret of the 'template-attestation-signing' GitHub
+    TEMPLATE_ATTESTATION_SIGNING_KEY secret of the 'template-attestation-signing' GitHub
     environment (never as a repository or organization secret, which pull request jobs could
-    read), and the printed block is added to the tracked
+    read, and never under the name TEMPLATE_ATTESTATION_PRIVATE_KEY, which the workflows of the
+    v8.1.0 and v8.1.0-beta2 tags read), and the printed block is added to the tracked
     eng/docker-compose/template-trust-policy.json in a reviewed commit.
 
-    The template workflows request that environment only for main and v*.*.* tag refs, but a
+    The template workflows request that environment only for main and v* tag refs, but a
     ref name alone does not show that its commit was reviewed: anyone who can create or move
     a v* tag could otherwise reach the key. GitHub releases an environment secret only to jobs
     on refs the environment accepts, so before installing the key the administrator makes sure
@@ -36,7 +37,8 @@
       - deployment-ref restrictions limited to main and the release tag pattern, with
         administrator bypass off;
       - no required reviewers, so merges and releases sign without waiting;
-      - main accepts code only through an approved pull request with code-owner review;
+      - main accepts code only through an approved pull request with code-owner review and an
+        approval after the last push;
       - an enforced tag ruleset restricts creating, updating, and deleting release tags to
         authorized release maintainers;
       - every existing release tag points at a commit on main, and release maintainers tag
@@ -158,18 +160,21 @@ if ($Purpose -eq "CI") {
 
     Write-Host "CI attestation signer generated." -ForegroundColor Green
     Write-Host "  1. Protect the GitHub environment 'template-attestation-signing' BEFORE installing the key."
-    Write-Host "     The workflows' ref-name check (main, v*.*.*) is not enough: a ref name does not show that"
+    Write-Host "     The workflows' ref-name check (main, v*) is not enough: a ref name does not show that"
     Write-Host "     its commit was reviewed. Set up the environment and the repository so that all of these hold:"
     Write-Host "       - deployment refs restricted to main and the release tag pattern, with administrator bypass off;"
     Write-Host "       - no required reviewers, so merges and releases sign without waiting;"
-    Write-Host "       - main accepts code only through an approved pull request with code-owner review;"
+    Write-Host "       - main accepts code only through an approved pull request with code-owner review"
+    Write-Host "         and an approval after the last push;"
     Write-Host "       - an enforced tag ruleset restricting release-tag creation, updates, and deletion to"
     Write-Host "         authorized release maintainers;"
     Write-Host "       - every existing release tag points at a commit on main, and release maintainers tag only commits from main."
-    Write-Host "  2. Install the PRIVATE key only as the secret TEMPLATE_ATTESTATION_PRIVATE_KEY of that environment."
+    Write-Host "  2. Install the PRIVATE key only as the secret TEMPLATE_ATTESTATION_SIGNING_KEY of that environment."
     Write-Host "     Never install it as a repository or organization secret: pull request jobs can read those."
     Write-Host "       $privateKeyPath"
     Write-Host "     Then delete the file. Never commit it."
+    Write-Host "     Never create a secret named TEMPLATE_ATTESTATION_PRIVATE_KEY: the workflows of the v8.1.0 and"
+    Write-Host "     v8.1.0-beta2 tags read that name, and a manual run on those tags must find no key."
     Write-Host "  3. Add this producer entry to the tracked eng/docker-compose/template-trust-policy.json 'producers' array in a reviewed commit:"
     Write-Host $trackedPolicyProducerJson
     Write-Host "  4. After steps 1-3, set the repository variable TEMPLATE_ATTESTATION_SIGNING_ENABLED to 'true'."
