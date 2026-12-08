@@ -31,16 +31,7 @@ internal class Given_the_reference_cms_script_inventory
             .EnumerateObject()
             .Concat(reference.GetProperty("additionalScripts").EnumerateObject())
             .ToDictionary(script => script.Name, script => script.Value.GetString(), StringComparer.Ordinal);
-        var names = assembly
-            .GetManifestResourceNames()
-            .Where(name =>
-                provider == DatabaseProvider.Postgresql
-                || (
-                    name.Contains(".Deploy.Scripts.", StringComparison.Ordinal)
-                    && name.EndsWith(".sql", StringComparison.OrdinalIgnoreCase)
-                )
-            )
-            .ToArray();
+        var names = CmsJournal.DeployableResourceNames(provider);
 
         names.Should().BeEquivalentTo(expected.Keys);
         foreach (string name in names)
