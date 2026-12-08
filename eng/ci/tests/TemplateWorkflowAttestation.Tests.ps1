@@ -228,22 +228,27 @@ Describe "template build workflow attestation wiring (<WorkflowFile>)" -ForEach 
     It "states that a ref-name match is not the signing boundary and names the required environment protections" {
         $secretIndex = $script:content.IndexOf("      TEMPLATE_ATTESTATION_PRIVATE_KEY:")
         $secretComment = $script:content.Substring($secretIndex, $script:content.IndexOf("required: false", $secretIndex) - $secretIndex)
+        $secretText = $secretComment -replace "\n\s+#", ""
         foreach ($required in @(
                 "ONLY as a secret of the 'template-attestation-signing' environment"
                 "does not show that its commit was"
-                "required reviewers (self-review prevented)"
                 "deployment refs"
+                "no required reviewers"
+                "approved pull request with code-owner review"
                 "enforced tag ruleset"
                 "create, update, or delete release tags"
-                "verifying that its commit is approved"
+                "only on commits from main"
                 "only after the environment's"
             )) {
-            ($secretComment -replace "\n\s+#", "") | Should -BeLike "*$($required -replace '\s+', ' ')*"
+            $secretText | Should -BeLike "*$($required -replace '\s+', ' ')*"
         }
+        $secretText | Should -Not -BeLike "*self-review*" -Because "the signing environment has no reviewers to approve a run"
         $jobCommentStart = $script:content.IndexOf("  # Signing is requested only")
         $jobComment = $script:content.Substring($jobCommentStart, $script:content.IndexOf("`n  sign-template-package:`n") - $jobCommentStart)
-        ($jobComment -replace "\n\s+#", "") | Should -BeLike "*Matching a ref name is not enough to authorize signing*"
-        ($jobComment -replace "\n\s+#", "") | Should -BeLike "*Approval applies to this whole job, so it runs on a fresh runner*"
+        $jobText = $jobComment -replace "\n\s+#", ""
+        $jobText | Should -BeLike "*Matching a ref name is not enough to authorize signing*"
+        $jobText | Should -BeLike "*The key reaches this whole job, so it runs on a fresh runner*"
+        $jobText | Should -Not -BeLike "*approval*" -Because "no approval gates the signing job"
     }
 
     It "binds only sign-template-package, gated on eligibility and the signing-enabled variable, to the protected environment" {

@@ -33,18 +33,18 @@
     a v* tag could otherwise reach the key. GitHub releases an environment secret only after
     the environment's protection rules pass, so before installing the key the administrator
     configures:
-      - required reviewers on the environment, with self-review prevented;
-      - deployment-ref restrictions limited to main and the release tag pattern;
+      - deployment-ref restrictions limited to main and the release tag pattern, with
+        administrator bypass off;
+      - no required reviewers, so merges and releases sign without waiting: code reaches main
+        only through an approved pull request with code-owner review;
       - an enforced tag ruleset that restricts creating, updating, and deleting release tags
-        to authorized release maintainers;
-      - a reviewer practice of approving a signing deployment only after verifying that its
-        commit is approved.
+        to authorized release maintainers, who tag only commits from main.
 
     Last, the administrator sets the repository variable TEMPLATE_ATTESTATION_SIGNING_ENABLED to
     'true'. It is a non-secret configuration gate, not a trust boundary: while it is unset, template
-    runs skip the protected signing job, without waiting for environment approval, and build
-    unattested packages that restore consumers refuse. Once it is 'true', an eligible run that
-    cannot sign fails instead of publishing unattested.
+    runs skip the protected signing job and build unattested packages that restore consumers
+    refuse. Once it is 'true', an eligible run that cannot sign fails instead of publishing
+    unattested.
 
     Key rotation is deliberately manual: an existing key file or an existing producer entry
     is never overwritten; remove them explicitly first.
@@ -158,11 +158,12 @@ if ($Purpose -eq "CI") {
     Write-Host "  1. Protect the GitHub environment 'template-attestation-signing' BEFORE installing the key."
     Write-Host "     The workflows' ref-name check (main, v*.*.*) is not enough: a ref name does not show that"
     Write-Host "     its commit was reviewed. GitHub releases the secret only after these protection rules pass:"
-    Write-Host "       - required reviewers, with self-review prevented;"
-    Write-Host "       - deployment refs restricted to main and the release tag pattern;"
+    Write-Host "       - deployment refs restricted to main and the release tag pattern, with administrator bypass off;"
+    Write-Host "       - no required reviewers, so merges and releases sign without waiting: code reaches main only"
+    Write-Host "         through an approved pull request with code-owner review;"
     Write-Host "       - an enforced tag ruleset restricting release-tag creation, updates, and deletion to"
     Write-Host "         authorized release maintainers;"
-    Write-Host "       - reviewers approve a signing deployment only after verifying that its commit is approved."
+    Write-Host "       - release maintainers tag only commits from main."
     Write-Host "  2. Install the PRIVATE key only as the secret TEMPLATE_ATTESTATION_PRIVATE_KEY of that environment."
     Write-Host "     Never install it as a repository or organization secret: pull request jobs can read those."
     Write-Host "       $privateKeyPath"

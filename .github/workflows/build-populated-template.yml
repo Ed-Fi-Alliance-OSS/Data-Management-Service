@@ -80,10 +80,11 @@ on:
         # security boundary: a ref name such as refs/tags/v* does not show that its commit was
         # reviewed. GitHub releases an environment secret only after the environment's
         # protection rules pass, so an administrator configures that environment, before
-        # installing the key, with required reviewers (self-review prevented), deployment refs
-        # limited to main and the release tag pattern, and an enforced tag ruleset that lets
-        # only authorized release maintainers create, update, or delete release tags; reviewers
-        # approve a signing deployment only after verifying that its commit is approved.
+        # installing the key, with deployment refs limited to main and the release tag pattern,
+        # administrator bypass off, and no required reviewers, so merges and releases sign
+        # without waiting. Code reaches main only through an approved pull request with
+        # code-owner review, and an enforced tag ruleset lets only release maintainers create,
+        # update, or delete release tags, which they create only on commits from main.
         # Generate with eng/DatabaseTemplates/new-template-dev-trust.ps1 -Purpose CI; the
         # matching public key belongs in eng/docker-compose/template-trust-policy.json via a
         # reviewed commit.
@@ -597,15 +598,16 @@ jobs:
   # Signing is requested only for main pushes and dispatches and v*.*.* tag refs, never for
   # pull_request, and only while the non-secret repository variable
   # TEMPLATE_ATTESTATION_SIGNING_ENABLED is 'true'. The variable is a configuration gate, not a
-  # trust decision: an intentionally unsigned run skips this job entirely instead of waiting for
-  # an environment approval, and a run that cannot sign fails here rather than publishing
-  # unattested. Matching a ref name is not enough to authorize signing either. The boundary is
-  # the environment's protection rules (required reviewers without self-review,
-  # deployment-ref restrictions, an enforced release-tag ruleset, and reviewer verification that
-  # the commit is approved), which GitHub checks before releasing the secret and which pull
-  # request code cannot edit. Approval applies to this whole job, so it runs on a fresh runner
-  # that only downloads the packed template and attests those exact bytes: it runs no template
-  # build, database artifact, dependency restore, or package packing.
+  # trust decision: an intentionally unsigned run skips this job entirely, and a run that cannot
+  # sign fails here rather than publishing unattested. Matching a ref name is not enough to
+  # authorize signing either. The boundary is the environment's deployment-ref restrictions,
+  # which GitHub checks before releasing the secret and which pull request code cannot edit,
+  # together with the review code needs to reach those refs: an approved pull request with
+  # code-owner review for main, and an enforced release-tag ruleset for v* tags. The environment
+  # has no required reviewers, so merges and releases sign without waiting. The key reaches this
+  # whole job, so it runs on a fresh runner that only downloads the packed template and attests
+  # those exact bytes: it runs no template build, database artifact, dependency restore, or
+  # package packing.
   sign-template-package:
     name: Sign Populated Template Package
     needs: build-template

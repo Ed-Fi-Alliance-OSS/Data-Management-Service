@@ -194,13 +194,14 @@ Describe "new-template-dev-trust.ps1 -Purpose CI" {
         $enableIndex | Should -BeGreaterThan $installIndex -Because "signing is enabled only after the key is protected and installed"
         foreach ($expected in @(
                 "*a ref name does not show that*its commit was reviewed*"
-                "*required reviewers, with self-review prevented*"
                 "*deployment refs restricted to main and the release tag pattern*"
+                "*no required reviewers*"
                 "*enforced tag ruleset restricting release-tag creation, updates, and deletion to*authorized release maintainers*"
-                "*approve a signing deployment only after verifying that its commit is approved*"
+                "*release maintainers tag only commits from main*"
                 "*Never install it as a repository or organization secret*"
             )) {
             $printed | Should -BeLike $expected
         }
+        $printed | Should -Not -BeLike "*self-review*" -Because "the signing environment has no reviewers to approve a run"
     }
 }
