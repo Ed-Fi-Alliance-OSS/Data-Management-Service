@@ -599,9 +599,10 @@ jobs:
       # TODO: remove this after this issue is resolved: https://github.com/slsa-framework/slsa-github-generator/issues/876
       compile-generator: true
 
-  # Signing is requested only for main pushes and dispatches and v* tag refs, never for
-  # pull_request, and only while the non-secret repository variable
-  # TEMPLATE_ATTESTATION_SIGNING_ENABLED is 'true'. The variable is a configuration gate, not a
+  # Signing is requested only when the caller leaves attest_and_attach_release_assets on (the
+  # template package workflows do, outside the SQL Server publication hold; the scheduled smoke
+  # test never does), only for main and v* tag refs, never for pull_request, and only while the
+  # non-secret repository variable TEMPLATE_ATTESTATION_SIGNING_ENABLED is 'true'. The variable is a configuration gate, not a
   # trust decision: an intentionally unsigned run skips this job entirely, and a run that cannot
   # sign fails here rather than publishing unattested. Matching a ref name is not enough to
   # authorize signing either. The boundary is the environment's deployment-ref restrictions,
@@ -612,8 +613,8 @@ jobs:
   # authority; every existing v* tag points at a commit on main, and release maintainers tag
   # only commits from main. The environment has no required reviewers, so merges and releases
   # sign without waiting. The key reaches this whole job, so it runs on a fresh runner that
-  # only downloads the packed template and attests those exact bytes: it runs no template
-  # build, database artifact, dependency restore, or package packing.
+  # only downloads the packed template, outside the checkout, and attests those exact bytes: it
+  # runs no template build, database artifact, dependency restore, or package packing.
   sign-template-package:
     name: Sign Populated Template Package
     needs: build-template
@@ -635,10 +636,12 @@ jobs:
         uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
         with:
           name: ${{ inputs.package_name }}-NuGet
-          path: eng/DatabaseTemplates/
+          path: ${{ runner.temp }}/template-package/
 
-      # The key file lands under RUNNER_TEMP, is created owner-only (0600) before any key byte
-      # is written, and is removed in finally whether signing succeeds or fails. The package is
+      # The package is downloaded under RUNNER_TEMP, outside the checkout, so nothing in the
+      # build artifact can replace a module this step loads from eng/DatabaseTemplates. The key
+      # file lands under RUNNER_TEMP, is created owner-only (0600) before any key byte is
+      # written, and is removed in finally whether signing succeeds or fails. The package is
       # hashed against build-template's record before signing and again after it, and the
       # attestation must bind that same hash, so the signed bytes are the built bytes.
       - name: Attest template package
@@ -646,6 +649,7 @@ jobs:
         env:
           TEMPLATE_ATTESTATION_SIGNING_KEY: ${{ secrets.TEMPLATE_ATTESTATION_SIGNING_KEY }}
           EXPECTED_PACKAGE_SHA256: ${{ needs.build-template.outputs.package-sha256 }}
+          PACKAGE_DIRECTORY: ${{ runner.temp }}/template-package
         run: |
           if ([string]::IsNullOrWhiteSpace($env:TEMPLATE_ATTESTATION_SIGNING_KEY)) {
             throw "TEMPLATE_ATTESTATION_SIGNING_ENABLED is 'true' but TEMPLATE_ATTESTATION_SIGNING_KEY is not configured in the 'template-attestation-signing' environment; refusing to continue without signing. Install the key, or clear the variable for unattested builds."
@@ -656,7 +660,7 @@ jobs:
           $packageVersion = '${{ needs.build-template.outputs.package-version }}'
           $packageFileName = "$($config.Id).$packageVersion.nupkg"
 
-          $packages = @(Get-ChildItem -LiteralPath . -Filter '*.nupkg')
+          $packages = @(Get-ChildItem -LiteralPath $env:PACKAGE_DIRECTORY -Filter '*.nupkg')
           if ($packages.Count -ne 1 -or $packages[0].Name -cne $packageFileName) {
             throw "Expected exactly the template package '$packageFileName' from build-template; found: $(@($packages.Name) -join ', ')."
           }
@@ -686,7 +690,7 @@ jobs:
             $attestationPath = Write-TemplatePackageAttestation `
                     -Config $config `
                     -PackageVersion $packageVersion `
-                    -BackupDirectory './' `
+                    -BackupDirectory $env:PACKAGE_DIRECTORY `
                     -AttestationSignerKeyPath $signerKeyPath `
                     -AttestationProducer 'edfi-alliance-ci'
           }
@@ -719,7 +723,7 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: "${{ inputs.package_name }}-AttestationDocument"
-          path: ${{ github.workspace }}/eng/DatabaseTemplates/*.nupkg.attestation.json
+          path: ${{ runner.temp }}/template-package/*.nupkg.attestation.json
           if-no-files-found: error
           retention-days: 30
 

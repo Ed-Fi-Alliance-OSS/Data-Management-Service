@@ -142,13 +142,18 @@ BeforeAll {
     }
 
     function script:New-AttestStepWorkDir {
-        # A working directory for the attest step: the downloaded template package (as the
-        # artifact download leaves it) and a Template-Management.psm1 recording stub. The stub
-        # logs what the signing call saw of the key file while the step held it, and writes a
+        # A working directory for the attest step, standing in for eng/DatabaseTemplates, with a
+        # Template-Management.psm1 recording stub, and the downloaded template package in its own
+        # template-package directory, as the artifact download leaves it under RUNNER_TEMP. The
+        # stub logs what the signing call saw of the key file while the step held it, and writes a
         # real attestation document whose payload binds the package hash it read; STUB_* knobs
-        # make it fail, bind other bytes, or change the package while attesting.
+        # make it fail, bind other bytes, or change the package while attesting. The package
+        # directory also holds a decoy Template-Management.psm1 that logs if anything loads it.
         $workDir = (New-Item -ItemType Directory -Path (Join-Path $TestDrive "attest-$([Guid]::NewGuid().ToString('n'))")).FullName
-        [System.IO.File]::WriteAllBytes((Join-Path $workDir "EdFi.Api.Test.Template.1.2.3.nupkg"), [byte[]](7, 7, 7, 7))
+        $packageDirectory = (New-Item -ItemType Directory -Path (Join-Path $workDir "template-package")).FullName
+        [System.IO.File]::WriteAllBytes((Join-Path $packageDirectory "EdFi.Api.Test.Template.1.2.3.nupkg"), [byte[]](7, 7, 7, 7))
+        'Add-Content -LiteralPath (Join-Path $PSScriptRoot "../stub.log") -Value "decoy module from the package artifact loaded"' |
+            Set-Content -LiteralPath (Join-Path $packageDirectory "Template-Management.psm1")
         @(
             'function Get-TemplatePackageConfig { param($ConfigFilePath, $StandardVersion, $DatabaseEngine) Add-Content -LiteralPath (Join-Path $PSScriptRoot "stub.log") -Value "config $ConfigFilePath $StandardVersion $DatabaseEngine"; @{ Id = "EdFi.Api.Test.Template" } }'
             'function Write-TemplatePackageAttestation {'
@@ -173,10 +178,11 @@ BeforeAll {
     function script:Get-AttestStepEnvironment {
         param([string]$WorkDir, [string]$Key, [hashtable]$Overrides = @{})
 
-        $package = Join-Path $WorkDir "EdFi.Api.Test.Template.1.2.3.nupkg"
+        $package = Join-Path $WorkDir "template-package/EdFi.Api.Test.Template.1.2.3.nupkg"
         $environment = @{
             TEMPLATE_ATTESTATION_SIGNING_KEY = $Key
             EXPECTED_PACKAGE_SHA256          = (Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash.ToLowerInvariant()
+            PACKAGE_DIRECTORY                = Join-Path $WorkDir "template-package"
             RUNNER_TEMP                      = $WorkDir
             STUB_SIGN_FAILS                  = $null
             STUB_BIND_OTHER_BYTES            = $null
@@ -363,7 +369,7 @@ Describe "template build workflow attestation wiring (<WorkflowFile>)" -ForEach 
         $result.Printed | Should -BeLike "*does not match the bytes build-template packed; refusing to sign it*"
         @(Get-Content -LiteralPath (Join-Path $workDir "stub.log")) | Should -Be @("config ./$SettingsFile 5.2.0 postgresql") -Because "nothing is signed"
         Test-Path -LiteralPath (Join-Path $workDir "template-attestation-signer.pem") | Should -BeFalse
-        Test-Path -LiteralPath (Join-Path $workDir "EdFi.Api.Test.Template.1.2.3.nupkg.attestation.json") | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $workDir "template-package/EdFi.Api.Test.Template.1.2.3.nupkg.attestation.json") | Should -BeFalse
     }
 
     # The owner-only creation mode is a Unix file mode, so these cases run where the job does:
@@ -375,7 +381,7 @@ Describe "template build workflow attestation wiring (<WorkflowFile>)" -ForEach 
         @{ Case = "the attestation binds other bytes"; Overrides = @{ STUB_BIND_OTHER_BYTES = "true" }; Failure = "*The attestation does not bind the template package bytes build-template packed*" }
     ) {
         $workDir = New-AttestStepWorkDir
-        $package = Join-Path $workDir "EdFi.Api.Test.Template.1.2.3.nupkg"
+        $package = Join-Path $workDir "template-package/EdFi.Api.Test.Template.1.2.3.nupkg"
         $packageSha256Before = (Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash.ToLowerInvariant()
         $key = "-----BEGIN PRIVATE KEY-----test-material-----END PRIVATE KEY-----"
 
@@ -384,8 +390,8 @@ Describe "template build workflow attestation wiring (<WorkflowFile>)" -ForEach 
 
         @(Get-Content -LiteralPath (Join-Path $workDir "stub.log")) | Should -Be @(
             "config ./$SettingsFile 5.2.0 postgresql"
-            "sign id=EdFi.Api.Test.Template version=1.2.3 dir=./ producer=edfi-alliance-ci mode=600 key=$key"
-        )
+            "sign id=EdFi.Api.Test.Template version=1.2.3 dir=$(Join-Path $workDir 'template-package') producer=edfi-alliance-ci mode=600 key=$key"
+        ) -Because "the step signs the package in its download directory and loads only the checkout's modules"
         Test-Path -LiteralPath (Join-Path $workDir "template-attestation-signer.pem") | Should -BeFalse -Because "the key is removed in finally"
         if ($null -ne $Failure) {
             $result.ExitCode | Should -Not -Be 0
@@ -431,6 +437,17 @@ Describe "template build workflow attestation wiring (<WorkflowFile>)" -ForEach 
         (Get-WorkflowStepBlock -Content $script:content -StepName "Remove attestation signing key").Contains("if: always()") | Should -BeTrue
     }
 
+    It "downloads the package artifact outside the checkout, so nothing in it can replace a module the signing step loads" {
+        $download = Get-WorkflowStepBlock -Content $script:content -StepName "Get $Kind Template Package Artifact"
+        $download.Contains("path: `${{ runner.temp }}/template-package/") | Should -BeTrue
+        $download | Should -Not -BeLike "*eng/DatabaseTemplates*"
+        $attestStep = Get-WorkflowStepBlock -Content $script:content -StepName "Attest template package"
+        $attestStep.Contains("PACKAGE_DIRECTORY: `${{ runner.temp }}/template-package") | Should -BeTrue
+        $attestStep.Contains("Get-ChildItem -LiteralPath `$env:PACKAGE_DIRECTORY -Filter '*.nupkg'") | Should -BeTrue
+        $attestStep.Contains("-BackupDirectory `$env:PACKAGE_DIRECTORY") | Should -BeTrue
+        $attestStep.Contains("Get-ChildItem -LiteralPath . ") | Should -BeFalse
+    }
+
     It "builds the companion on its own unprivileged runner from the attestation document" {
         $script:companionJob.Contains("`n    needs:`n      - build-template`n      - sign-template-package`n") | Should -BeTrue
         $script:companionJob | Should -Not -BeLike "*secrets.*"
@@ -444,7 +461,7 @@ Describe "template build workflow attestation wiring (<WorkflowFile>)" -ForEach 
         $script:buildJob.Contains("/eng/DatabaseTemplates/*.nupkg.attestation.json") | Should -BeFalse -Because "build-template never holds an attestation"
         $signUpload = Get-WorkflowStepBlock -Content $script:content -StepName "Upload template attestation document"
         $signUpload.Contains('name: "${{ inputs.package_name }}-AttestationDocument"') | Should -BeTrue
-        $signUpload.Contains("path: `${{ github.workspace }}/eng/DatabaseTemplates/*.nupkg.attestation.json`n") | Should -BeTrue
+        $signUpload.Contains("path: `${{ runner.temp }}/template-package/*.nupkg.attestation.json`n") | Should -BeTrue
         $companionUpload = Get-WorkflowStepBlock -Content $script:content -StepName "Upload attestation companion package"
         $companionUpload.Contains('name: "${{ inputs.package_name }}-Attestation"') | Should -BeTrue
         $companionUpload.Contains("/eng/DatabaseTemplates/*.nupkg.attestation.json") | Should -BeTrue
@@ -888,13 +905,13 @@ Describe "template caller workflows pass the attestation secret through (<Caller
     }
 }
 
-Describe "the smoke test builds populated templates without the Azure publishing secrets" {
-    It "passes no Azure Artifacts secret and never publishes" {
+Describe "the smoke test builds populated templates without the Azure publishing secrets or signing" {
+    It "passes no Azure Artifacts secret, never publishes, and never signs" {
         $smokeContent = Get-Content -LiteralPath ([System.IO.Path]::GetFullPath(
                 (Join-Path $PSScriptRoot "../../../.github/workflows/scheduled-smoke-test.yml"))) -Raw
         $smokeContent | Should -Not -BeLike "*AZURE_ARTIFACTS*"
         $smokeContent | Should -Not -Match 'secrets: inherit'
-        $smokeContent | Should -Not -Match 'attest_and_attach_release_assets:'
+        $smokeContent | Should -Match '(?m)^      attest_and_attach_release_assets: false$' -Because "a smoke run on main would otherwise sign, including its SQL Server legs during the publication hold"
         $smokeContent | Should -Match '(?m)^      publish_package: false$'
     }
 }

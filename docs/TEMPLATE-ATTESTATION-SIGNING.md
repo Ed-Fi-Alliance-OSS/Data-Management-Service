@@ -212,13 +212,14 @@ If the private key may have been exposed, also remove the old key, and tell cons
 
 ## Ed-Fi CI signing
 
-Until the setup below is done, the Ed-Fi CI publishes PostgreSQL templates unsigned and holds SQL Server templates back, and a restore from the Ed-Fi feed refuses every template on it.
+Until setup step 5, the Ed-Fi CI publishes PostgreSQL templates unsigned, and until step 6 it holds SQL Server templates back.
+A restore from the Ed-Fi feed refuses every template published before signing was turned on.
 
 ### How CI signs templates
 
 - The build job packs the template with no signing key and no publishing token.
 - The `sign-template-package` job runs in the `template-attestation-signing` environment.
-  It downloads the packed template, checks that its SHA-256 matches what the build job recorded, and signs those exact bytes as the `edfi-alliance-ci` producer with `TEMPLATE_ATTESTATION_SIGNING_KEY`.
+  It downloads the packed template outside the checkout, checks that its SHA-256 matches what the build job recorded, and signs those exact bytes as the `edfi-alliance-ci` producer with `TEMPLATE_ATTESTATION_SIGNING_KEY`.
   It checks the hash again after signing, and removes the key file whether signing succeeds or fails.
 - The `build-attestation-companion` job packs the signed attestation into the companion package, `<PackageId>.Attestation`, at the template's version.
   It runs on its own runner, which never receives the key.
@@ -229,6 +230,7 @@ Until the setup below is done, the Ed-Fi CI publishes PostgreSQL templates unsig
 The signing job runs only when all of these hold:
 
 - the run is not a pull request;
+- the calling workflow asks for signing: the four template package workflows do, except their SQL Server runs during the [SQL Server hold](#sql-server-templates), and the scheduled smoke test never does;
 - the ref is `main` or a `v*` tag;
 - the repository variable `TEMPLATE_ATTESTATION_SIGNING_ENABLED` is `true`.
 
@@ -247,7 +249,7 @@ What stands in for one depends on the ref:
 - On `main`, code arrives only through an approved pull request with code-owner review and an approval after the last push.
   `.github/CODEOWNERS` sends changes to the workflows, the signing modules and the trust policy to the automation owners.
 - On a `v*` tag, the controls are which tags exist and who can create them; see [setup step 2](#2-restrict-release-tags).
-  A tag can point at any commit, and both its push and a manual run on it, which anyone with write access can start, run that commit's workflow files with the key.
+  A tag can point at any commit, and the template workflows run that commit's workflow files with the key: on the push of a tag shaped like `v*.*.*`, such as `v8.2.0`, and on a manual run, which anyone with write access can start on any `v*` tag.
   So every `v*` tag must point at a commit on `main`, and release maintainers, who alone can create one, hold signing authority: they cut a release only from a commit on `main`.
   The tags `v8.1.0` and `v8.1.0-beta2` hold older workflow files that predate the SQL Server hold and read the key under the name `TEMPLATE_ATTESTATION_PRIVATE_KEY`.
   The current workflows read `TEMPLATE_ATTESTATION_SIGNING_KEY` instead, so once signing is on, a manual run on either tag finds no key and fails before it signs or publishes a package.
@@ -300,6 +302,9 @@ For each ruleset with a pull request rule on `main`, this prints the number of r
 gh api repos/Ed-Fi-Alliance-OSS/Data-Management-Service/rules/branches/main --paginate --jq '.[] | select(.type == "pull_request") | .parameters | .required_approving_review_count, .require_code_owner_review, .require_last_push_approval'
 ```
 
+If it prints nothing, no ruleset requires pull requests on `main`; stop, because the signing model depends on that rule.
+These checks read rulesets only, and classic branch protection does not show in them.
+
 It also depends on who can bypass that rule.
 This prints each ruleset that holds it, with its bypass list:
 
@@ -345,11 +350,14 @@ From a checkout of the repository, this prints each tag that does not:
 ```shell
 git fetch origin main
 git ls-remote --tags --refs origin 'v*' | while read -r sha ref; do
-  git fetch -q origin "$ref" && git merge-base --is-ancestor "$sha^{commit}" origin/main || echo "Not on main: ${ref#refs/tags/}"
+  if ! git fetch -q origin "$ref"; then echo "Could not fetch: ${ref#refs/tags/}"
+  elif ! git merge-base --is-ancestor "$sha^{commit}" origin/main; then echo "Not on main: ${ref#refs/tags/}"
+  fi
 done
 ```
 
-A release maintainer deletes each tag it prints, with `gh release delete <tag> --cleanup-tag` when a GitHub release uses the tag, or `git push origin --delete <tag>` otherwise.
+A release maintainer deletes each tag it prints as not on `main`, with `gh release delete <tag> --cleanup-tag` when a GitHub release uses the tag, or `git push origin --delete <tag>` otherwise.
+Run the check again for any tag it could not fetch.
 The ruleset lets only release maintainers delete a `v*` tag.
 
 #### 3. Generate the key and install it
@@ -446,8 +454,12 @@ Until step 6:
 
 - Every merge to `main` signs and publishes a prerelease version of each PostgreSQL template, and of each SQL Server template once [step 6](#6-end-the-sql-server-hold) is done.
   Runs on `main` do not cancel each other, so each merge publishes its own version.
-- A release maintainer publishes the GitHub release for a new `v*` tag as a pre-release, targeting a commit on `main`.
-  That pushes the tag, and the tag's template runs sign and publish the release version.
+- A release maintainer publishes the GitHub release for a new tag such as `v8.2.0` as a pre-release, targeting a commit on `main`.
+  That pushes the tag, and because the template workflows start on pushes of `v*.*.*` tags, the tag's template runs sign and publish the release version.
+  Tag only a commit whose workflows read `TEMPLATE_ATTESTATION_SIGNING_KEY`: an older commit's runs cannot sign.
+- Releases cut from a `patch-*` branch are not covered yet.
+  Their tags would not point at commits on `main`, which [setup step 2](#2-restrict-release-tags) requires, and a branch cut from `v8.1.0` reads the key under its old name.
+  Decide how such a release is signed before cutting one.
 - Flipping the release to a full release promotes each template's companion, then the template, to the release view.
   Promotion signs nothing, so let the tag runs finish first.
   For a version with no companion, PostgreSQL promotion moves the template alone, and SQL Server promotion fails.
