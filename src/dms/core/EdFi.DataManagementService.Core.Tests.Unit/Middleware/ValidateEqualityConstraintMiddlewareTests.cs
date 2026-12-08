@@ -227,7 +227,7 @@ public class ValidateEqualityConstraintMiddlewareTests
                 "ed-fi/bellschedules",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );

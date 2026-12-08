@@ -37,7 +37,7 @@ public class ValidateContentTypeMiddlewareTests
             BodyStream: TestHelper.JsonBodyStream("""{ "schoolId": 1 }"""),
             Form: null,
             Headers: headers,
-            QueryParameters: [],
+            QueryString: string.Empty,
             TraceId: new TraceId("traceId"),
             RouteQualifiers: []
         );

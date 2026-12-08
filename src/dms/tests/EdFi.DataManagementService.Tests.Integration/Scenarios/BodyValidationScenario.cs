@@ -58,7 +58,7 @@ internal static class BodyValidationScenario
                 ["Authorization"] = client.DefaultRequestHeaders.Authorization!.ToString(),
                 ["Content-Type"] = "application/json",
             },
-            QueryParameters: [],
+            QueryString: string.Empty,
             TraceId: new TraceId("body-validation"),
             RouteQualifiers: []
         );

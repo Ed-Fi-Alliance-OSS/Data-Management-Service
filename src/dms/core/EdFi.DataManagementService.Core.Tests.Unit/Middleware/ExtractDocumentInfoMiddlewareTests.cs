@@ -40,7 +40,7 @@ public class ExtractDocumentInfoMiddlewareTests
             new(
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 Path: path,
                 TraceId: new TraceId("123"),
                 RouteQualifiers: []

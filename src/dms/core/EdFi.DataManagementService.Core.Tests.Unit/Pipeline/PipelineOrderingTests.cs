@@ -759,7 +759,7 @@ public class PipelineOrderingTests
                 Path: "/ed-fi/academicWeeks",
                 Form: null,
                 Headers: [],
-                QueryParameters: new Dictionary<string, string>(StringComparer.Ordinal) { ["limit"] = "-1" },
+                QueryString: "?limit=-1",
                 TraceId: new TraceId("pipeline-composition"),
                 RouteQualifiers: []
             );
@@ -2518,7 +2518,7 @@ public class PipelineOrderingTests
                     : collectionPath,
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new("write-id"),
                 RouteQualifiers: [],
                 BodyStream: new MemoryStream(Encoding.UTF8.GetBytes(body))

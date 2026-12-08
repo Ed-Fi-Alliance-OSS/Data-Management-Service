@@ -106,7 +106,7 @@ public class ProfileResolutionMiddlewareTests
             Path: $"/ed-fi/{resourceName.ToLowerInvariant()}s",
             Form: null,
             Headers: headers ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
-            QueryParameters: [],
+            QueryString: string.Empty,
             TraceId: new TraceId("test-trace-id"),
             RouteQualifiers: []
         );

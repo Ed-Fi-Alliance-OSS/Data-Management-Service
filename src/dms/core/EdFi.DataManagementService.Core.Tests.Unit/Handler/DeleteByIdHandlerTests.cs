@@ -862,7 +862,7 @@ actual: {_requestInfo.FrontendResponse.Body}
                 Form: [],
                 Headers: new Dictionary<string, string> { ["If-Match"] = "\"72\"" },
                 Path: "/ed-fi/assessments/aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb",
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("delete-profile-trace"),
                 RouteQualifiers: []
             );

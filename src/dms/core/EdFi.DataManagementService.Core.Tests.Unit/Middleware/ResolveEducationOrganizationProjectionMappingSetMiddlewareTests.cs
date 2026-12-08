@@ -62,7 +62,7 @@ public abstract class ResolveEducationOrganizationProjectionMappingSetMiddleware
             Path: "/management/education-organizations",
             Form: null,
             Headers: [],
-            QueryParameters: [],
+            QueryString: string.Empty,
             TraceId: new TraceId("projection-mapping"),
             RouteQualifiers: [],
             Tenant: "Tenant_255901"

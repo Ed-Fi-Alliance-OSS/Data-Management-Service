@@ -29,10 +29,8 @@ namespace EdFi.DataManagementService.Tests.Integration.Scenarios;
 /// </para>
 ///
 /// <para>
-/// Count canonicalization sits across that split. Recognizing the count under either letter case and
-/// collapsing repeats to the last value happens at the HTTP boundary, before any provider, but the
-/// surviving value is only observable in the boundaries a provider then computes. That row is therefore
-/// asserted once, like the validation rows, even though it reaches provider SQL like the sizing rows.
+/// Core uses the final value of the case-insensitive count parameter. One provider-backed test
+/// checks the resulting partition boundaries to verify the count used for a repeated parameter.
 /// </para>
 /// </summary>
 internal static class PartitionPublicContractScenario

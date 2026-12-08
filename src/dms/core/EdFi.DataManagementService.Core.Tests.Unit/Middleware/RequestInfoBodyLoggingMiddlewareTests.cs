@@ -136,7 +136,7 @@ public class RequestInfoBodyLoggingMiddlewareTests
                 Path: "ed-fi/schools",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
@@ -199,7 +199,7 @@ public class RequestInfoBodyLoggingMiddlewareTests
                 Path: "ed-fi/schools",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
@@ -264,7 +264,7 @@ public class RequestInfoBodyLoggingMiddlewareTests
                 Path: "ed-fi/schools",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
@@ -327,7 +327,7 @@ public class RequestInfoBodyLoggingMiddlewareTests
                 Path: "ed-fi/schools",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );

@@ -135,7 +135,7 @@ public class ApiServiceWriteCancellationTests
             {
                 ["Authorization"] = $"Bearer {BearerToken}",
             },
-            QueryParameters: [],
+            QueryString: string.Empty,
             TraceId: new TraceId("api-service-write-cancellation"),
             RouteQualifiers: []
         );

@@ -940,7 +940,7 @@ actual: {requestInfo.FrontendResponse.Body}
                 Path: method == RequestMethod.PUT
                     ? $"/ed-fi/students/{documentUuid.Value}"
                     : "/ed-fi/students",
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("relational-write-seam"),
                 RouteQualifiers: []
             );

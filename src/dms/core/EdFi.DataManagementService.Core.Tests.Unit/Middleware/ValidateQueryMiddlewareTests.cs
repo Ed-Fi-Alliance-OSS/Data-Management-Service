@@ -123,18 +123,11 @@ public class ValidateQueryMiddlewareTests
         [SetUp]
         public async Task Setup()
         {
-            var queryParameters = new Dictionary<string, string>
-            {
-                { "offset", "I" },
-                { "limit", "-1" },
-                { "totalCount", "100" },
-            };
-
             FrontendRequest frontendRequest = new(
                 Path: "/ed-fi/schools",
                 Form: null,
                 Headers: [],
-                QueryParameters: queryParameters,
+                QueryString: "?offset=I&limit=-1&totalCount=100",
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
             );
@@ -187,18 +180,11 @@ public class ValidateQueryMiddlewareTests
             // Only limit is at fault. A second faulty parameter here would satisfy the shell
             // assertion below on its own, leaving the limit bound pinned by nothing but the
             // message check.
-            var queryParameters = new Dictionary<string, string>
-            {
-                { "offset", "0" },
-                { "limit", "800" },
-                { "totalCount", "true" },
-            };
-
             FrontendRequest frontendRequest = new(
                 Path: "/ed-fi/schools",
                 Form: null,
                 Headers: [],
-                QueryParameters: queryParameters,
+                QueryString: "?offset=0&limit=800&totalCount=true",
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
             );
@@ -284,21 +270,12 @@ public class ValidateQueryMiddlewareTests
         [SetUp]
         public async Task Setup()
         {
-            var queryParameters = new Dictionary<string, string>
-            {
-                { "beginDate", "2024-30-12" },
-                { "totalInstructionalDays", "Total" },
-                { "schoolId", "School" },
-                { "isRequired", "123" },
-                { "endDate", "2025-12-30 33:00:00.000" },
-                { "classStartTime", "44:80:99.123" },
-            };
-
             FrontendRequest frontendRequest = new(
                 Path: "/ed-fi/academicWeeks",
                 Form: null,
                 Headers: [],
-                QueryParameters: queryParameters,
+                QueryString: "?beginDate=2024-30-12&totalInstructionalDays=Total&schoolId=School&isRequired=123"
+                    + "&endDate=2025-12-30%2033:00:00.000&classStartTime=44:80:99.123",
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
             );
@@ -412,7 +389,7 @@ public class ValidateQueryMiddlewareTests
                 Path: "/ed-fi/students",
                 Form: null,
                 Headers: [],
-                QueryParameters: new Dictionary<string, string> { ["studentUniqueId"] = studentUniqueId },
+                QueryString: BuildQueryString(("studentUniqueId", studentUniqueId)),
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
             );
@@ -542,21 +519,12 @@ public class ValidateQueryMiddlewareTests
         [SetUp]
         public async Task Setup()
         {
-            var queryParameters = new Dictionary<string, string>
-            {
-                { "beginDate", "2025-01-01" },
-                { "totalInstructionalDays", "123" },
-                { "schoolId", "456" },
-                { "isRequired", "true" },
-                { "endDate", "2025-12-31" },
-                { "classStartTime", "10:30:00" },
-            };
-
             FrontendRequest frontendRequest = new(
                 Path: "/ed-fi/academicWeeks",
                 Form: null,
                 Headers: [],
-                QueryParameters: queryParameters,
+                QueryString: "?beginDate=2025-01-01&totalInstructionalDays=123&schoolId=456&isRequired=true"
+                    + "&endDate=2025-12-31&classStartTime=10:30:00",
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
             );
@@ -618,13 +586,11 @@ public class ValidateQueryMiddlewareTests
         [SetUp]
         public async Task Setup()
         {
-            var queryParameters = new Dictionary<string, string> { { "isRequired", "false" } };
-
             FrontendRequest frontendRequest = new(
                 Path: "/ed-fi/academicWeeks",
                 Form: null,
                 Headers: [],
-                QueryParameters: queryParameters,
+                QueryString: "?isRequired=false",
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
             );
@@ -687,16 +653,11 @@ public class ValidateQueryMiddlewareTests
         [SetUp]
         public async Task Setup()
         {
-            var queryParameters = new Dictionary<string, string>
-            {
-                { "beginDate", "2025-12-30 22:33:55.000" },
-            };
-
             FrontendRequest frontendRequest = new(
                 Path: "/ed-fi/academicWeeks",
                 Form: null,
                 Headers: [],
-                QueryParameters: queryParameters,
+                QueryString: "?beginDate=2025-12-30%2022:33:55.000",
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
             );
@@ -756,13 +717,11 @@ public class ValidateQueryMiddlewareTests
         [SetUp]
         public async Task Setup()
         {
-            var queryParameters = new Dictionary<string, string> { { "SchoolId", "456" } };
-
             FrontendRequest frontendRequest = new(
                 Path: "/ed-fi/academicWeeks",
                 Form: null,
                 Headers: [],
-                QueryParameters: queryParameters,
+                QueryString: "?SchoolId=456",
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
             );
@@ -850,13 +809,11 @@ public class ValidateQueryMiddlewareTests
             CultureInfo.CurrentCulture = turkishCulture;
             CultureInfo.CurrentUICulture = turkishCulture;
 
-            var queryParameters = new Dictionary<string, string> { { "IDENTIFIER", "456" } };
-
             FrontendRequest frontendRequest = new(
                 Path: "/ed-fi/academicWeeks",
                 Form: null,
                 Headers: [],
-                QueryParameters: queryParameters,
+                QueryString: "?IDENTIFIER=456",
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
             );
@@ -941,17 +898,11 @@ public class ValidateQueryMiddlewareTests
         [SetUp]
         public async Task Setup()
         {
-            var queryParameters = new Dictionary<string, string>
-            {
-                { "invalidSchoolId", "456" },
-                { "schoolId", "255901" },
-            };
-
             FrontendRequest frontendRequest = new(
                 Path: "/ed-fi/academicWeeks",
                 Form: null,
                 Headers: [],
-                QueryParameters: queryParameters,
+                QueryString: "?invalidSchoolId=456&schoolId=255901",
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
             );
@@ -997,13 +948,11 @@ public class ValidateQueryMiddlewareTests
         [SetUp]
         public async Task Setup()
         {
-            var queryParameters = new Dictionary<string, string> { { "minChangeVersion", "abc" } };
-
             FrontendRequest frontendRequest = new(
                 Path: "/ed-fi/schools",
                 Form: null,
                 Headers: [],
-                QueryParameters: queryParameters,
+                QueryString: "?minChangeVersion=abc",
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
             );
@@ -1042,13 +991,11 @@ public class ValidateQueryMiddlewareTests
         [SetUp]
         public async Task Setup()
         {
-            var queryParameters = new Dictionary<string, string> { { "maxChangeVersion", "-2" } };
-
             FrontendRequest frontendRequest = new(
                 Path: "/ed-fi/schools",
                 Form: null,
                 Headers: [],
-                QueryParameters: queryParameters,
+                QueryString: "?maxChangeVersion=-2",
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
             );
@@ -1087,17 +1034,11 @@ public class ValidateQueryMiddlewareTests
         [SetUp]
         public async Task Setup()
         {
-            var queryParameters = new Dictionary<string, string>
-            {
-                { "minChangeVersion", "10" },
-                { "maxChangeVersion", "5" },
-            };
-
             FrontendRequest frontendRequest = new(
                 Path: "/ed-fi/schools",
                 Form: null,
                 Headers: [],
-                QueryParameters: queryParameters,
+                QueryString: "?minChangeVersion=10&maxChangeVersion=5",
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
             );
@@ -1169,17 +1110,11 @@ public class ValidateQueryMiddlewareTests
         [SetUp]
         public async Task Setup()
         {
-            var queryParameters = new Dictionary<string, string>
-            {
-                { "minChangeVersion", "1" },
-                { "maxChangeVersion", "2" },
-            };
-
             FrontendRequest frontendRequest = new(
                 Path: "/ed-fi/academicWeeks",
                 Form: null,
                 Headers: [],
-                QueryParameters: queryParameters,
+                QueryString: "?minChangeVersion=1&maxChangeVersion=2",
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
             );
@@ -1245,17 +1180,11 @@ public class ValidateQueryMiddlewareTests
         public async Task Setup()
         {
             // Mixed casing confirms the reserved-parameter exclusion is case-insensitive.
-            var queryParameters = new Dictionary<string, string>
-            {
-                { "MinChangeVersion", "1" },
-                { "maxChangeVersion", "2" },
-            };
-
             FrontendRequest frontendRequest = new(
                 Path: "/ed-fi/academicWeeks",
                 Form: null,
                 Headers: [],
-                QueryParameters: queryParameters,
+                QueryString: "?MinChangeVersion=1&maxChangeVersion=2",
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
             );
@@ -1313,16 +1242,11 @@ public class ValidateQueryMiddlewareTests
         [SetUp]
         public async Task Setup()
         {
-            // A pagination parameter in non-canonical casing is not parsed as pagination. The frontend
-            // canonicalizes the casing, so a name that arrives here unfolded matches nothing and is
-            // ignored and reported rather than silently dropped.
-            var queryParameters = new Dictionary<string, string> { { "Limit", "-1" } };
-
             FrontendRequest frontendRequest = new(
                 Path: "/ed-fi/academicWeeks",
                 Form: null,
                 Headers: [],
-                QueryParameters: queryParameters,
+                QueryString: "?Limit=-1",
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
             );
@@ -1332,18 +1256,22 @@ public class ValidateQueryMiddlewareTests
         }
 
         [Test]
-        public void It_should_not_parse_it_as_a_limit()
+        public void It_rejects_the_invalid_limit()
         {
-            _requestInfo.FrontendResponse.StatusCode.Should().Be(200);
-            _requestInfo.PaginationParameters.Limit.Should().BeNull();
+            _requestInfo.FrontendResponse.StatusCode.Should().Be(400);
+            _requestInfo.FrontendResponse.Body!["errors"]!
+                .AsArray()
+                .Select(error => error!.GetValue<string>())
+                .Should()
+                .Equal("Limit must be omitted or set to a numeric value between 0 and 500.");
         }
 
         [Test]
-        public void It_should_report_the_ignored_parameter()
+        public void It_omits_the_ignored_parameter_warning()
         {
             _requestInfo
                 .FrontendResponse.Headers.Should()
-                .Contain(IgnoredQueryParameterWarning.HeaderName, "Ignored query parameters: Limit");
+                .NotContainKey(IgnoredQueryParameterWarning.HeaderName);
         }
     }
 
@@ -1380,11 +1308,7 @@ public class ValidateQueryMiddlewareTests
                 Path: "/ed-fi/academicWeeks",
                 Form: null,
                 Headers: [],
-                QueryParameters: queryParameters.ToDictionary(
-                    static parameter => parameter.Key,
-                    static parameter => parameter.Value,
-                    StringComparer.Ordinal
-                ),
+                QueryString: BuildQueryString(queryParameters),
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
             );

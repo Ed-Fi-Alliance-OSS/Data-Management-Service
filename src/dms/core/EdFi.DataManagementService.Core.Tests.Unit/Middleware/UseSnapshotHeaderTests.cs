@@ -20,7 +20,7 @@ public class UseSnapshotHeaderTests
             Path: "/ed-fi/schools",
             Form: null,
             Headers: headers,
-            QueryParameters: [],
+            QueryString: string.Empty,
             TraceId: new TraceId("trace"),
             RouteQualifiers: []
         );

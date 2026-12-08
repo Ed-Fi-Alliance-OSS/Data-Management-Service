@@ -98,7 +98,10 @@ public class IdentityEndpointModuleTests
             );
             using var client = factory.CreateClient();
 
-            var response = await client.GetAsync("/tenant-a/255901/2026/identity/v2/identities/results");
+            const string query = "?number=2&NUMBER=A%2BB+C%26D";
+            var response = await client.GetAsync(
+                $"/tenant-a/255901/2026/identity/v2/identities/results{query}"
+            );
 
             response.StatusCode.Should().Be(HttpStatusCode.OK);
             A.CallTo(() =>
@@ -121,6 +124,7 @@ public class IdentityEndpointModuleTests
                 .Should()
                 .Be(new RouteQualifierValue("2026"));
             captured.Path.Should().Be("/tenant-a/255901/2026/identity/v2/identities/{id}");
+            captured.QueryString.Should().Be(query);
         }
 
         [Test]

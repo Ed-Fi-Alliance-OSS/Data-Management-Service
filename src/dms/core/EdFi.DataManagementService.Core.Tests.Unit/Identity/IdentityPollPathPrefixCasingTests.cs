@@ -214,7 +214,7 @@ internal static class IdentityPollPathPrefixCasingTestSupport
             {
                 ["Authorization"] = $"Bearer {BearerToken}",
             },
-            QueryParameters: [],
+            QueryString: string.Empty,
             TraceId: new TraceId("identity-poll-prefix-casing"),
             RouteQualifiers: []
         );

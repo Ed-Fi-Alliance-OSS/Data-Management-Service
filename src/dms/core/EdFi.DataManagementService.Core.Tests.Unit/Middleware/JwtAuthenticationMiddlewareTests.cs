@@ -45,7 +45,7 @@ public class JwtAuthenticationMiddlewareTests
             {
                 ["Authorization"] = "Bearer valid-token",
             },
-            QueryParameters: [],
+            QueryString: string.Empty,
             TraceId: new TraceId("123"),
             RouteQualifiers: []
         );
@@ -104,7 +104,7 @@ public class JwtAuthenticationMiddlewareTests
                 {
                     ["Authorization"] = "Bearer valid-token",
                 },
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("123"),
                 RouteQualifiers: []
             );
@@ -177,7 +177,7 @@ public class JwtAuthenticationMiddlewareTests
                 {
                     ["Authorization"] = "Bearer invalid-token",
                 },
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("123"),
                 RouteQualifiers: []
             );
@@ -256,7 +256,7 @@ public class JwtAuthenticationMiddlewareTests
                 Path: "/ed-fi/students",
                 Form: null,
                 Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("123"),
                 RouteQualifiers: []
             );
@@ -310,7 +310,7 @@ public class JwtAuthenticationMiddlewareTests
                 {
                     ["Authorization"] = "Basic dXNlcjpwYXNz",
                 },
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("123"),
                 RouteQualifiers: []
             );
@@ -371,7 +371,7 @@ public class JwtAuthenticationMiddlewareTests
                 {
                     ["Authorization"] = _authHeader,
                 },
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("123"),
                 RouteQualifiers: []
             );
@@ -423,7 +423,7 @@ public class JwtAuthenticationMiddlewareTests
                 {
                     ["authorization"] = "Bearer valid-token",
                 }, // lowercase
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("123"),
                 RouteQualifiers: []
             );

@@ -161,7 +161,7 @@ public class ScopeResolutionCacheTests
                     Path: "/identity/v2/identities",
                     Form: null,
                     Headers: new Dictionary<string, string> { ["Authorization"] = $"Bearer {token}" },
-                    QueryParameters: [],
+                    QueryString: string.Empty,
                     TraceId: new TraceId($"trace-{tenant}"),
                     RouteQualifiers: [],
                     Tenant: tenant

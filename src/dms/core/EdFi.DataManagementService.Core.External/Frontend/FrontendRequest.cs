@@ -25,9 +25,11 @@ public record FrontendRequest(
     /// </summary>
     Dictionary<string, string> Headers,
     /// <summary>
-    /// Query parameters provided by the frontend service as a dictionary.
+    /// Pass the query exactly as received, including any leading <c>?</c>, percent escapes,
+    /// and literal <c>+</c> signs. Core decodes each name and value once.
+    /// Use <see cref="string.Empty"/> when the request has no query.
     /// </summary>
-    Dictionary<string, string> QueryParameters,
+    string QueryString,
     /// <summary>
     /// A request identifier provided by the frontend service, used for log tracing
     /// </summary>
@@ -64,14 +66,4 @@ public record FrontendRequest(
     /// Raw JSON text for /oauth/token_info. Form submissions use Form.
     /// </summary>
     string? TokenIntrospectionBody = null
-)
-{
-    /// <summary>
-    /// Query parameter names the client supplied more than once, counting letter-case variants of one
-    /// name as the same name, because <see cref="QueryParameters"/> keeps only one value per name and
-    /// cannot show a repeat. Compare entries with <see cref="StringComparer.OrdinalIgnoreCase"/>.
-    /// Populated only by frontend handlers whose endpoint rejects repeated parameters; empty
-    /// everywhere else.
-    /// </summary>
-    public IReadOnlyCollection<string> RepeatedQueryParameterNames { get; init; } = [];
-}
+);

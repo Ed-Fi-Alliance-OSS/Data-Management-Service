@@ -928,7 +928,7 @@ public class Given_GetTokenInfoHandler
                 TokenIntrospectionBody: $$"""{"Token":"{{TokenFromBody}}"}""",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("trace-id"),
                 RouteQualifiers: []
             ),
@@ -967,7 +967,7 @@ public class Given_GetTokenInfoHandler
                 TokenIntrospectionBody: body,
                 Form: form,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("trace-id"),
                 RouteQualifiers: []
             ),

@@ -82,7 +82,7 @@ public abstract class EducationOrganizationProjectionUpstreamRedactionTests
             Path: "/management/education-organizations",
             Form: null,
             Headers: [],
-            QueryParameters: [],
+            QueryString: string.Empty,
             TraceId: new TraceId("projection-redaction"),
             RouteQualifiers: [],
             Tenant: Tenant

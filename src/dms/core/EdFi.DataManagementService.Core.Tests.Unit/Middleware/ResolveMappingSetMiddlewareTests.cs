@@ -65,7 +65,7 @@ public class ResolveMappingSetMiddlewareTests
             Path: "/ed-fi/students",
             Form: null,
             Headers: [],
-            QueryParameters: [],
+            QueryString: string.Empty,
             TraceId: new TraceId("test-trace-id"),
             RouteQualifiers: []
         );

@@ -85,7 +85,7 @@ public class Given_A_Writable_Profile_Post_Request_With_A_Missing_Write_Plan
                 Path: "/ed-fi/schools",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("123"),
                 RouteQualifiers: []
             ),
@@ -199,7 +199,7 @@ public class Given_A_Writable_Profile_Post_Request_With_No_Mapping_Set
                 Path: "/ed-fi/schools",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("123"),
                 RouteQualifiers: []
             ),
@@ -321,7 +321,7 @@ public class Given_A_Writable_Profile_Post_Request_That_May_Resolve_To_An_Existi
                 Path: "/ed-fi/schools",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("123"),
                 RouteQualifiers: []
             ),
@@ -402,7 +402,7 @@ public class Given_A_Writable_Profile_Post_Request_Without_Preseeded_ResourceInf
                 Path: "/ed-fi/schools",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("123"),
                 RouteQualifiers: []
             ),
@@ -564,7 +564,7 @@ public class Given_A_Writable_Profile_Post_Create_New_With_Profile_Hiding_A_Requ
                 Path: "/ed-fi/schools",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("123"),
                 RouteQualifiers: []
             ),
@@ -733,7 +733,7 @@ public class Given_A_Writable_Profile_Post_Create_With_Profile_Hiding_A_Required
                 Path: "/ed-fi/studentSchoolEnrollments",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("123"),
                 RouteQualifiers: []
             ),
@@ -882,7 +882,7 @@ public class Given_A_Writable_Profile_Post_Create_With_Profile_Hiding_A_Required
                 Path: "/ed-fi/studentSchoolEnrollments",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("123"),
                 RouteQualifiers: []
             ),
@@ -1035,7 +1035,7 @@ public class Given_A_Writable_Profile_Post_Update_Stored_State_Projection_With_H
                 Path: "/ed-fi/studentSchoolEnrollments",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("123"),
                 RouteQualifiers: []
             ),

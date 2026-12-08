@@ -80,7 +80,7 @@ public class ReferenceArrayUniquenessValidationMiddlewareTests
             Path: $"ed-fi/{endpointName}",
             Form: null,
             Headers: [],
-            QueryParameters: [],
+            QueryString: string.Empty,
             TraceId: new TraceId(""),
             RouteQualifiers: []
         );
@@ -124,7 +124,7 @@ public class ReferenceArrayUniquenessValidationMiddlewareTests
             Path: $"ed-fi/{endpointName}",
             Form: null,
             Headers: [],
-            QueryParameters: [],
+            QueryString: string.Empty,
             TraceId: new TraceId(""),
             RouteQualifiers: []
         );
@@ -203,7 +203,7 @@ public class ReferenceArrayUniquenessValidationMiddlewareTests
             Path: $"ed-fi/{endpointName}",
             Form: null,
             Headers: [],
-            QueryParameters: [],
+            QueryString: string.Empty,
             TraceId: new TraceId(""),
             RouteQualifiers: []
         );

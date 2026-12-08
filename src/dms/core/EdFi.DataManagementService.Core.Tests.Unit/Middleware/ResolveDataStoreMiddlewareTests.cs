@@ -91,7 +91,7 @@ public class ResolveDataStoreMiddlewareTests
                 Path: "/ed-fi/students",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("123"),
                 RouteQualifiers: []
             );
@@ -165,7 +165,7 @@ public class ResolveDataStoreMiddlewareTests
                 Path: "/ed-fi/students",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("123"),
                 RouteQualifiers: [] // No route qualifiers in request
             );
@@ -237,7 +237,7 @@ public class ResolveDataStoreMiddlewareTests
                 Path: "/ed-fi/students",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("123"),
                 RouteQualifiers: [],
                 Tenant: "TenantA"
@@ -310,7 +310,7 @@ public class ResolveDataStoreMiddlewareTests
                 Path: "/ed-fi/students",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("123"),
                 RouteQualifiers: []
             );
@@ -391,7 +391,7 @@ public class ResolveDataStoreMiddlewareTests
                 Path: "/ed-fi/students",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("123"),
                 RouteQualifiers: routeQualifiers
             );
@@ -475,7 +475,7 @@ public class ResolveDataStoreMiddlewareTests
                 Path: "/ed-fi/students",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("123"),
                 RouteQualifiers: routeQualifiers
             );
@@ -581,7 +581,7 @@ public class ResolveDataStoreMiddlewareTests
                 Path: "/ed-fi/students",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("123"),
                 RouteQualifiers: routeQualifiers
             );
@@ -671,7 +671,7 @@ public class ResolveDataStoreMiddlewareTests
                 Path: "/ed-fi/students",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("123"),
                 RouteQualifiers: []
             );
@@ -755,7 +755,7 @@ public class ResolveDataStoreMiddlewareTests
                 Path: "/ed-fi/students",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("123"),
                 RouteQualifiers: []
             );
@@ -816,7 +816,7 @@ public class ResolveDataStoreMiddlewareTests
                 Path: "/ed-fi/students",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("123"),
                 RouteQualifiers: routeQualifiers
             );
@@ -883,7 +883,7 @@ public class ResolveDataStoreMiddlewareTests
                 Path: "/ed-fi/students",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("123"),
                 RouteQualifiers: routeQualifiers
             );

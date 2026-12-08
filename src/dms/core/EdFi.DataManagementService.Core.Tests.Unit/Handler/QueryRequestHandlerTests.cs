@@ -1956,11 +1956,10 @@ public class QueryRequestHandlerTests
             requestInfo.FrontendRequest = requestInfo.FrontendRequest with
             {
                 Tenant = TenantSentinel,
-                QueryParameters = new Dictionary<string, string>
-                {
-                    ["pageToken"] = PageTokenSentinel,
-                    ["name"] = FilterValueSentinel,
-                },
+                QueryString = BuildQueryString(
+                    ("pageToken", PageTokenSentinel),
+                    ("name", FilterValueSentinel)
+                ),
             };
             requestInfo.ClientAuthorizations = new ClientAuthorizations(
                 ClientId: ClientSentinel,

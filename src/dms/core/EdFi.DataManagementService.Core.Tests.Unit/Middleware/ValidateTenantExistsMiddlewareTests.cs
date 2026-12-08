@@ -81,7 +81,7 @@ public class ValidateTenantExistsMiddlewareTests
             Path: "/identity/v2/identities",
             Form: null,
             Headers: [],
-            QueryParameters: [],
+            QueryString: string.Empty,
             TraceId: new TraceId("validate-tenant-exists"),
             RouteQualifiers: [],
             Tenant: tenant

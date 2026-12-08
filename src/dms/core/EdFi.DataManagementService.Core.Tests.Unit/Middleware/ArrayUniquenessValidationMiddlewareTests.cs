@@ -48,7 +48,7 @@ public class ArrayUniquenessValidationMiddlewareTests
             Path: $"ed-fi/{endpointName}",
             Form: null,
             Headers: [],
-            QueryParameters: [],
+            QueryString: string.Empty,
             TraceId: new TraceId(""),
             RouteQualifiers: []
         );
@@ -106,7 +106,7 @@ public class ArrayUniquenessValidationMiddlewareTests
             Path: $"ed-fi/{endpointName}",
             Form: null,
             Headers: [],
-            QueryParameters: [],
+            QueryString: string.Empty,
             TraceId: new TraceId(""),
             RouteQualifiers: []
         );
@@ -147,7 +147,7 @@ public class ArrayUniquenessValidationMiddlewareTests
             Path: $"ed-fi/{endpointName}",
             Form: null,
             Headers: [],
-            QueryParameters: [],
+            QueryString: string.Empty,
             TraceId: new TraceId(""),
             RouteQualifiers: []
         );

@@ -47,7 +47,7 @@ public class ParseBodyMiddlewareTests
                 BodyStream: JsonBodyStream(json),
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId(traceId),
                 RouteQualifiers: []
             ),

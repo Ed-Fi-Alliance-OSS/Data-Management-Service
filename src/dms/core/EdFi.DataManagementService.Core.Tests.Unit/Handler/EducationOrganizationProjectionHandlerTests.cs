@@ -129,7 +129,7 @@ public abstract class EducationOrganizationProjectionHandlerTests
             Path: "/Tenant_255901/255901/2025/management/education-organizations",
             Form: null,
             Headers: [],
-            QueryParameters: [],
+            QueryString: string.Empty,
             TraceId: new TraceId("projection-handler"),
             RouteQualifiers: ProjectionCursorFixtures.WorkedQualifiers(),
             Tenant: "Tenant_255901"

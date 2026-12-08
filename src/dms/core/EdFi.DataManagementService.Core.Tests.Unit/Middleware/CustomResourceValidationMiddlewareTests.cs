@@ -54,7 +54,7 @@ public class CustomResourceValidationMiddlewareTests
             Path: "ed-fi/schools",
             Form: null,
             Headers: [],
-            QueryParameters: [],
+            QueryString: string.Empty,
             TraceId: new TraceId(traceId),
             RouteQualifiers: routeQualifiers ?? [],
             Tenant: tenant

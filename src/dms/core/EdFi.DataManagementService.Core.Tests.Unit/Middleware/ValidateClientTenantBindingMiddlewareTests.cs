@@ -65,7 +65,7 @@ public class ValidateClientTenantBindingMiddlewareTests
             Path: "/identity/v2/identities",
             Form: null,
             Headers: [],
-            QueryParameters: [],
+            QueryString: string.Empty,
             TraceId: new TraceId("client-tenant-binding"),
             RouteQualifiers: [],
             Tenant: tenant

@@ -43,10 +43,10 @@ internal class ParseEducationOrganizationProjectionRequestMiddleware(
     ILogger<ParseEducationOrganizationProjectionRequestMiddleware> _logger
 ) : IPipelineStep
 {
-    internal const string DataStoreIdParameter = "dataStoreId";
-    internal const string LimitParameter = "limit";
-    internal const string CursorParameter = "cursor";
-    internal const string ContractVersionParameter = "contractVersion";
+    private const string DataStoreIdParameter = "dataStoreId";
+    private const string LimitParameter = "limit";
+    private const string CursorParameter = "cursor";
+    private const string ContractVersionParameter = "contractVersion";
 
     /// <summary>
     /// The parameters this endpoint owns, with the name an error message uses for each, in the
@@ -69,10 +69,11 @@ internal class ParseEducationOrganizationProjectionRequestMiddleware(
             request.TraceId.Value
         );
 
+        ParsedQuery query = ParsedQuery.Parse(request.QueryString);
         string[] repeatedErrors =
         [
             .. _ownedParameters
-                .Where(parameter => IsRepeated(request, parameter.Name))
+                .Where(parameter => query.Groups[parameter.Name].Count() > 1)
                 .Select(parameter => $"{parameter.MessageName} must not be supplied more than once."),
         ];
 
@@ -85,13 +86,18 @@ internal class ParseEducationOrganizationProjectionRequestMiddleware(
 
         List<string> parameterErrors = [];
 
-        if (!TryParsePositiveInt32(Lookup(request, DataStoreIdParameter), out int dataStoreId))
+        if (
+            !TryParsePositiveInt32(
+                query.FinalValues.GetValueOrDefault(DataStoreIdParameter),
+                out int dataStoreId
+            )
+        )
         {
             parameterErrors.Add("DataStoreId must be set to a numeric value between 1 and 2147483647.");
         }
 
         int limit = _settings.MaximumPageSize;
-        string? limitText = Lookup(request, LimitParameter);
+        string? limitText = query.FinalValues.GetValueOrDefault(LimitParameter);
 
         if (
             limitText is not null
@@ -110,7 +116,7 @@ internal class ParseEducationOrganizationProjectionRequestMiddleware(
             return;
         }
 
-        string contractVersion = Lookup(request, ContractVersionParameter)
+        string contractVersion = query.FinalValues.GetValueOrDefault(ContractVersionParameter)
             ?? ProjectionContractVersions.Default;
 
         if (!ProjectionContractVersions.IsSupported(contractVersion))
@@ -133,7 +139,7 @@ internal class ParseEducationOrganizationProjectionRequestMiddleware(
         );
 
         ProjectionCursor? cursor = null;
-        string? cursorText = Lookup(request, CursorParameter);
+        string? cursorText = query.FinalValues.GetValueOrDefault(CursorParameter);
 
         if (
             cursorText is not null
@@ -170,27 +176,6 @@ internal class ParseEducationOrganizationProjectionRequestMiddleware(
 
         await next();
     }
-
-    /// <summary>
-    /// A parameter is repeated when the frontend reported it, or when the query dictionary itself
-    /// holds more than one letter-case spelling of it.
-    /// </summary>
-    private static bool IsRepeated(FrontendRequest request, string name) =>
-        request.RepeatedQueryParameterNames.Contains(name, StringComparer.OrdinalIgnoreCase)
-        || request.QueryParameters.Keys.Count(key =>
-            string.Equals(key, name, StringComparison.OrdinalIgnoreCase)
-        ) > 1;
-
-    /// <summary>
-    /// The value of a parameter matched case-insensitively, or null when it is absent. Repeats have
-    /// already been refused, so at most one entry matches.
-    /// </summary>
-    private static string? Lookup(FrontendRequest request, string name) =>
-        request
-            .QueryParameters.FirstOrDefault(pair =>
-                string.Equals(pair.Key, name, StringComparison.OrdinalIgnoreCase)
-            )
-            .Value;
 
     /// <summary>
     /// Decimal digits only, no sign or whitespace, from 1 to <see cref="int.MaxValue"/>.

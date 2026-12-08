@@ -26,7 +26,7 @@ public class Given_AvailableChangeVersionsHandler
                 Path: "/changeQueries/v1/availableChangeVersions",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("trace-id"),
                 RouteQualifiers: []
             ),
