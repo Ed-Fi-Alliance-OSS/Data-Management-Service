@@ -12,6 +12,7 @@ using EdFi.DataManagementService.Core.Security;
 using EdFi.DataManagementService.Tests.Integration.Doubles;
 using EdFi.DataManagementService.Tests.Integration.Fixtures;
 using FluentAssertions;
+using FluentAssertions.Execution;
 using Microsoft.Data.SqlClient;
 
 namespace EdFi.DataManagementService.Tests.Integration.Scenarios;
@@ -197,13 +198,21 @@ internal static class NamespaceAuthorizationProblemDetailsScenario
     {
         await SeedReferenceDataAsync(harness);
 
-        using var response = await PostJsonAsync(
-            harness,
-            NamespaceResourcesEndpoint,
-            CreateNamespaceResourceBody(104, UnauthorizedNamespace)
-        );
+        foreach (var namespacePropertyName in new[] { "namespace", "NAMESPACE" })
+        {
+            using var assertions = new AssertionScope(namespacePropertyName);
+            using var response = await PostJsonAsync(
+                harness,
+                NamespaceResourcesEndpoint,
+                CreateNamespaceResourceBody(
+                    104,
+                    UnauthorizedNamespace,
+                    namespacePropertyName: namespacePropertyName
+                )
+            );
 
-        await AssertProposedNamespaceMismatchAsync(response);
+            await AssertProposedNamespaceMismatchAsync(response);
+        }
     }
 
     /// <summary>
@@ -587,7 +596,8 @@ internal static class NamespaceAuthorizationProblemDetailsScenario
     private static JsonObject CreateNamespaceResourceBody(
         int authorizationNamespaceId,
         string? storedNamespace,
-        string? name = null
+        string? name = null,
+        string namespacePropertyName = "namespace"
     )
     {
         JsonObject body = new()
@@ -600,7 +610,7 @@ internal static class NamespaceAuthorizationProblemDetailsScenario
 
         if (storedNamespace is not null)
         {
-            body["namespace"] = storedNamespace;
+            body[namespacePropertyName] = storedNamespace;
         }
 
         return body;

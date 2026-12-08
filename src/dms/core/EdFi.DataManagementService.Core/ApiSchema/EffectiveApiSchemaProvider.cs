@@ -3,9 +3,11 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
+using System.Collections.Frozen;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using EdFi.DataManagementService.Core.ApiSchema.Helpers;
+using EdFi.DataManagementService.Core.External.Model;
 using EdFi.DataManagementService.Core.Utilities;
 using EdFi.DataManagementService.Core.Validation;
 using Microsoft.Extensions.Logging;
@@ -26,6 +28,8 @@ internal class EffectiveApiSchemaProvider : IEffectiveApiSchemaProvider
     private readonly object _initLock = new();
 
     private ApiSchemaDocuments? _documents;
+    private FrozenDictionary<(ProjectName, ResourceName), SchemaNameLookup> _schemaNameLookups =
+        FrozenDictionary<(ProjectName, ResourceName), SchemaNameLookup>.Empty;
     private volatile bool _isInitialized;
 
     public EffectiveApiSchemaProvider(
@@ -49,6 +53,13 @@ internal class EffectiveApiSchemaProvider : IEffectiveApiSchemaProvider
 
     /// <inheritdoc />
     public bool IsInitialized => _isInitialized;
+
+    /// <inheritdoc />
+    public SchemaNameLookup GetSchemaNameLookup(ProjectName projectName, ResourceName resourceName)
+    {
+        EnsureInitialized();
+        return _schemaNameLookups[(projectName, resourceName)];
+    }
 
     /// <summary>
     /// Initializes the effective schema from the provided schema nodes.
@@ -121,21 +132,53 @@ internal class EffectiveApiSchemaProvider : IEffectiveApiSchemaProvider
                 ApplyCommonExtensionOverrides(resourceExtensions, coreResourceByName);
             }
 
-            _documents = new ApiSchemaDocuments(
+            var documents = new ApiSchemaDocuments(
                 apiSchemaNodes with
                 {
                     CoreApiSchemaRootNode = coreApiSchema,
                 },
                 _logger
             );
+            var schemaNameLookups = BuildSchemaNameLookups(documents);
 
             _logger.LogInformation("Priming compiled schema cache");
-            _compiledSchemaCache.Prime(_documents);
+            _compiledSchemaCache.Prime(documents);
 
+            _documents = documents;
+            _schemaNameLookups = schemaNameLookups;
             _isInitialized = true;
 
             _logger.LogInformation("Effective API schema built successfully");
         }
+    }
+
+    private static FrozenDictionary<(ProjectName, ResourceName), SchemaNameLookup> BuildSchemaNameLookups(
+        ApiSchemaDocuments documents
+    )
+    {
+        Dictionary<(ProjectName, ResourceName), SchemaNameLookup> lookups = [];
+        foreach (var project in documents.GetAllProjectSchemas())
+        {
+            foreach (var node in project.GetAllResourceSchemaNodes())
+            {
+                var resource = new ResourceSchema(node);
+                if (resource.IsResourceExtension)
+                {
+                    continue; // Already merged into the core resource.
+                }
+
+                lookups.Add(
+                    (project.ProjectName, resource.ResourceName),
+                    SchemaNameLookup.Build(
+                        project.ProjectName,
+                        resource.ResourceName,
+                        resource.JsonSchemaForInsert
+                    )
+                );
+            }
+        }
+
+        return lookups.ToFrozenDictionary();
     }
 
     /// <summary>

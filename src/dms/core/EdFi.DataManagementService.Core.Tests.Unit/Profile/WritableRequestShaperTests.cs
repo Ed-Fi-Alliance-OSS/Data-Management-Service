@@ -4,7 +4,9 @@
 // See the LICENSE and NOTICES files in the project root for more information.
 
 using System.Text.Json.Nodes;
+using EdFi.DataManagementService.Core.ApiSchema;
 using EdFi.DataManagementService.Core.Profile;
+using EdFi.DataManagementService.Core.Utilities;
 using FluentAssertions;
 using NUnit.Framework;
 
@@ -535,35 +537,6 @@ public abstract class WritableRequestShaperTests
     protected static ContentTypeDefinition BuildIncludeAllProfile() =>
         ProfileTestFixtures.BuildIncludeAllProfile();
 
-    /// <summary>
-    /// Builds an IncludeAll profile for addresses with an IncludeOnly item filter
-    /// on addressTypeDescriptor for "Physical".
-    /// </summary>
-    protected static ContentTypeDefinition BuildAddressesIncludeAllWithPhysicalFilter() =>
-        new(
-            MemberSelection: MemberSelection.IncludeAll,
-            Properties: [],
-            Objects: [],
-            Collections:
-            [
-                new CollectionRule(
-                    Name: "addresses",
-                    MemberSelection: MemberSelection.IncludeAll,
-                    LogicalSchema: null,
-                    Properties: null,
-                    NestedObjects: null,
-                    NestedCollections: null,
-                    Extensions: null,
-                    ItemFilter: new CollectionItemFilter(
-                        PropertyName: "addressTypeDescriptor",
-                        FilterMode: FilterMode.IncludeOnly,
-                        Values: ["uri://ed-fi.org/AddressType#Physical"]
-                    )
-                ),
-            ],
-            Extensions: []
-        );
-
     // -----------------------------------------------------------------------
     //  1. Shared reference fixture (StudentSchoolAssociation IncludeOnly)
     // -----------------------------------------------------------------------
@@ -683,6 +656,50 @@ public abstract class WritableRequestShaperTests
         }
     }
 
+    [TestFixture]
+    public class Given_An_IncludeOnly_Profile_With_A_Submitted_Hidden_Member : WritableRequestShaperTests
+    {
+        [TestCase("studentReference", "entryTypeDescriptor")]
+        [TestCase("STUDENTREFERENCE", "EntryTypeDescriptor")]
+        public void It_shapes_both_spellings_to_the_same_visible_reference(
+            string referenceName,
+            string hiddenName
+        )
+        {
+            var lookup = SchemaNameLookup.Build(
+                new("Ed-Fi"),
+                new("StudentSchoolAssociation"),
+                JsonNode.Parse(
+                    """
+                    {
+                        "properties": {
+                            "studentReference": { "properties": { "studentUniqueId": { "type": "string" } } },
+                            "entryTypeDescriptor": { "type": "string" }
+                        }
+                    }
+                    """
+                )!
+            );
+            var body = new JsonObject
+            {
+                [referenceName] = new JsonObject { ["studentUniqueId"] = "S001" },
+                [hiddenName] = "uri://ed-fi.org/EntryType#Original",
+            };
+
+            WriteBodyNormalizer.Normalize(body, lookup);
+            var result = BuildShaper(BuildIncludeOnlyProfile(), SharedFixtureScopes).Shape(body);
+
+            result.ValidationFailures.Should().BeEmpty();
+            JsonNode
+                .DeepEquals(
+                    result.WritableRequestBody,
+                    JsonNode.Parse("""{"studentReference":{"studentUniqueId":"S001"}}""")
+                )
+                .Should()
+                .BeTrue(result.WritableRequestBody.ToJsonString());
+        }
+    }
+
     // -----------------------------------------------------------------------
     //  2. Absent visible scope (IncludeAll, missing calendarReference)
     // -----------------------------------------------------------------------
@@ -749,7 +766,10 @@ public abstract class WritableRequestShaperTests
         [SetUp]
         public void Setup()
         {
-            var shaper = BuildShaper(BuildAddressesIncludeAllWithPhysicalFilter(), AddressesFixtureScopes);
+            var shaper = BuildShaper(
+                ProfileTestFixtures.BuildAddressesIncludeAllWithPhysicalFilter(),
+                AddressesFixtureScopes
+            );
 
             // Request with a Mailing address (fails Physical IncludeOnly filter)
             JsonNode requestBody = JsonNode.Parse(
@@ -826,7 +846,10 @@ public abstract class WritableRequestShaperTests
         [SetUp]
         public void Setup()
         {
-            var shaper = BuildShaper(BuildAddressesIncludeAllWithPhysicalFilter(), AddressesFixtureScopes);
+            var shaper = BuildShaper(
+                ProfileTestFixtures.BuildAddressesIncludeAllWithPhysicalFilter(),
+                AddressesFixtureScopes
+            );
 
             // Request with two items, both failing the filter
             JsonNode requestBody = JsonNode.Parse(
@@ -888,7 +911,10 @@ public abstract class WritableRequestShaperTests
         [SetUp]
         public void Setup()
         {
-            var shaper = BuildShaper(BuildAddressesIncludeAllWithPhysicalFilter(), AddressesFixtureScopes);
+            var shaper = BuildShaper(
+                ProfileTestFixtures.BuildAddressesIncludeAllWithPhysicalFilter(),
+                AddressesFixtureScopes
+            );
 
             // Request with a Physical address (passes IncludeOnly filter)
             JsonNode requestBody = JsonNode.Parse(

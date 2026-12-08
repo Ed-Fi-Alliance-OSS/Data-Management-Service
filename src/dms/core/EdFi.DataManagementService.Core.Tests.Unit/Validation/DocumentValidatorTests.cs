@@ -53,7 +53,6 @@ public class DocumentValidatorTests
 
         var frontendRequest = new FrontendRequest(
             Path: "ed-fi/schools",
-            Body: null,
             Form: null,
             Headers: [],
             QueryParameters: [],
@@ -179,7 +178,6 @@ public class DocumentValidatorTests
         var requestInfo = new RequestInfo(
             new FrontendRequest(
                 Path: "ed-fi/schools",
-                Body: null,
                 Form: null,
                 Headers: [],
                 QueryParameters: [],

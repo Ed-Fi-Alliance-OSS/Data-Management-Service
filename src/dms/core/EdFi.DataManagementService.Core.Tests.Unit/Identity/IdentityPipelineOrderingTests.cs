@@ -4,6 +4,7 @@
 // See the LICENSE and NOTICES files in the project root for more information.
 
 using System.Security.Claims;
+using System.Text.Json.Nodes;
 using EdFi.DataManagementService.Core.ApiSchema;
 using EdFi.DataManagementService.Core.Configuration;
 using EdFi.DataManagementService.Core.External.Frontend;
@@ -129,23 +130,20 @@ public class IdentityPipelineOrderingTests
             ScopeValues = [ClaimSetName],
         };
 
-    private static FrontendRequest BuildFrontendRequest(
-        string? tenant = null,
-        string? bodyParseErrorMessage = null
-    ) =>
+    private static FrontendRequest BuildFrontendRequest(string? tenant = null, Stream? bodyStream = null) =>
         new(
             Path: "/identity/v2/identities",
-            Body: "{}",
             Form: null,
             Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             {
                 ["Authorization"] = $"Bearer {BearerToken}",
+                ["Content-Type"] = "application/json",
             },
             QueryParameters: [],
             TraceId: new TraceId("identity-pipeline-ordering"),
             RouteQualifiers: [],
             Tenant: tenant,
-            BodyParseErrorMessage: bodyParseErrorMessage
+            BodyStream: bodyStream
         );
 
     /// <summary>
@@ -269,89 +267,140 @@ public class IdentityPipelineOrderingTests
         }
     }
 
-    /// <summary>
-    /// The capability gate runs before content-type and body validation, so a provider that
-    /// supports no operation answers operation-unsupported 404 even for a malformed POST body.
-    /// </summary>
-    [TestFixture]
-    public class Given_A_Capability_Gate_That_Rejects_Every_Operation_With_A_Malformed_Body
-        : IdentityPipelineOrderingTests
+    private static ClaimSet BuildAuthorizingClaimSet(string action) =>
+        new(
+            ClaimSetName,
+            [
+                new ResourceClaim(
+                    $"{Conventions.EdFiOdsServiceClaimBaseUri}/identity",
+                    action,
+                    [
+                        new AuthorizationStrategy(
+                            AuthorizationStrategyNameConstants.NoFurtherAuthorizationRequired
+                        ),
+                    ]
+                ),
+            ]
+        );
+
+    private static ApiService BuildAuthorizedCreateService(IIdentityService identityService)
     {
-        private IFrontendResponse _response = null!;
+        var claimSetProvider = A.Fake<IClaimSetProvider>();
+        A.CallTo(() => claimSetProvider.GetAllClaimSets(A<string?>._, A<CancellationToken>._))
+            .Returns(Task.FromResult<IList<ClaimSet>>([BuildAuthorizingClaimSet("Create")]));
 
-        private static ClaimSet BuildAuthorizingClaimSet(string action) =>
-            new(
-                ClaimSetName,
-                [
-                    new ResourceClaim(
-                        $"{Conventions.EdFiOdsServiceClaimBaseUri}/identity",
-                        action,
-                        [
-                            new AuthorizationStrategy(
-                                AuthorizationStrategyNameConstants.NoFurtherAuthorizationRequired
-                            ),
-                        ]
-                    ),
-                ]
-            );
-
-        [SetUp]
-        public async Task Setup()
-        {
-            var claimSetProvider = A.Fake<IClaimSetProvider>();
-            A.CallTo(() => claimSetProvider.GetAllClaimSets(A<string?>._, A<CancellationToken>._))
-                .Returns(Task.FromResult<IList<ClaimSet>>([BuildAuthorizingClaimSet("Create")]));
-
-            var applicationContextProvider = A.Fake<IApplicationContextProvider>();
-            A.CallTo(() =>
-                    applicationContextProvider.GetApplicationByClientIdAsync(
-                        ClientId,
-                        A<string?>._,
-                        A<CancellationToken>._
+        var applicationContextProvider = A.Fake<IApplicationContextProvider>();
+        A.CallTo(() =>
+                applicationContextProvider.GetApplicationByClientIdAsync(
+                    ClientId,
+                    A<string?>._,
+                    A<CancellationToken>._
+                )
+            )
+            .Returns(
+                Task.FromResult<ApplicationContextResult>(
+                    new ApplicationContextResult.Success(
+                        new ApplicationContext(1, 1, "client-id", Guid.NewGuid(), [], null, [])
                     )
                 )
-                .Returns(
-                    Task.FromResult<ApplicationContextResult>(
-                        new ApplicationContextResult.Success(
-                            new ApplicationContext(1, 1, "client-id", Guid.NewGuid(), [], null, [])
-                        )
-                    )
-                );
-
-            var apiService = BuildApiService(
-                multiTenancy: false,
-                applicationContextProvider,
-                claimSetProvider,
-                // NoIdentityService.Capabilities == None, so every operation is unsupported.
-                new NoIdentityService(),
-                A.Fake<IDataStoreProvider>()
             );
 
-            _response = await apiService.IdentityCreate(
-                BuildFrontendRequest(bodyParseErrorMessage: "malformed identity body"),
+        return BuildApiService(
+            multiTenancy: false,
+            applicationContextProvider,
+            claimSetProvider,
+            identityService,
+            A.Fake<IDataStoreProvider>()
+        );
+    }
+
+    [TestFixture]
+    public class Given_An_Unsupported_Identity_Create : IdentityPipelineOrderingTests
+    {
+        [Test]
+        public async Task It_returns_operation_not_supported_before_reading_a_malformed_body()
+        {
+            var apiService = BuildAuthorizedCreateService(new NoIdentityService());
+            using var malformed = new MemoryStream("{"u8.ToArray());
+            using var stream = A.Fake<Stream>(options => options.Wrapping(malformed));
+
+            var response = await apiService.IdentityCreate(
+                BuildFrontendRequest(bodyStream: stream),
                 CancellationToken.None
             );
-        }
 
-        [Test]
-        public void It_returns_404()
-        {
-            _response.StatusCode.Should().Be(404);
-        }
-
-        [Test]
-        public void It_returns_a_body()
-        {
-            _response.Body.Should().NotBeNull();
-        }
-
-        [Test]
-        public void It_uses_the_operation_not_supported_type()
-        {
-            _response.Body!["type"]!
+            response.StatusCode.Should().Be(404);
+            response.Body!["type"]!
                 .GetValue<string>()
                 .Should()
                 .Be(IdentityFailureResponse.OperationNotSupportedType);
+            Fake.GetCalls(stream)
+                .Where(call => call.Method.Name.StartsWith("Read", StringComparison.Ordinal))
+                .Should()
+                .BeEmpty();
+        }
+    }
+
+    [TestFixture]
+    public class Given_A_Supported_Identity_Create : IdentityPipelineOrderingTests
+    {
+        private IIdentityService _provider = null!;
+        private ApiService _apiService = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            _provider = A.Fake<IIdentityService>();
+            A.CallTo(() => _provider.Capabilities).Returns(IdentityCapabilities.Create);
+            _apiService = BuildAuthorizedCreateService(_provider);
+        }
+
+        [Test]
+        public async Task It_rejects_an_exact_repeat_before_calling_the_provider()
+        {
+            using var body = new MemoryStream("""{"FirstName":"Ana","FirstName":"Lee"}"""u8.ToArray());
+            var response = await _apiService.IdentityCreate(
+                BuildFrontendRequest(bodyStream: body),
+                CancellationToken.None
+            );
+
+            response.StatusCode.Should().Be(400);
+            response.Body!["validationErrors"]!["$.FirstName"]![0]!
+                .GetValue<string>()
+                .Should()
+                .Be("An item with the same key has already been added.");
+            A.CallTo(() =>
+                    _provider.CreateAsync(
+                        A<JsonObject>._,
+                        A<IdentityRequestContext>._,
+                        A<CancellationToken>._
+                    )
+                )
+                .MustNotHaveHappened();
+        }
+
+        [Test]
+        public async Task It_passes_both_case_distinct_members_to_the_provider()
+        {
+            A.CallTo(() =>
+                    _provider.CreateAsync(
+                        A<JsonObject>.That.Matches(json =>
+                            (string?)json["FirstName"] == "Ana" && (string?)json["firstName"] == "Lee"
+                        ),
+                        A<IdentityRequestContext>._,
+                        A<CancellationToken>._
+                    )
+                )
+                .Returns(new IdentityResult { Status = IdentityResultStatus.Success, Payload = "issued-id" });
+            using var body = new MemoryStream("""{"FirstName":"Ana","firstName":"Lee"}"""u8.ToArray());
+
+            var response = await _apiService.IdentityCreate(
+                BuildFrontendRequest(bodyStream: body),
+                CancellationToken.None
+            );
+
+            response.StatusCode.Should().Be(200);
+            response.Body!.GetValue<string>().Should().Be("issued-id");
         }
     }
 }

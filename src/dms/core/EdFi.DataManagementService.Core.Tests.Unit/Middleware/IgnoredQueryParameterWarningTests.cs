@@ -184,7 +184,6 @@ public class IgnoredQueryParameterWarningTests
             new(
                 new FrontendRequest(
                     Path: "/ed-fi/academicWeeks",
-                    Body: null,
                     Form: null,
                     Headers: [],
                     QueryParameters: [],
@@ -303,7 +302,6 @@ public class IgnoredQueryParameterWarningTests
             RequestInfo requestInfo = new(
                 new FrontendRequest(
                     Path: "/ed-fi/academicWeeks",
-                    Body: null,
                     Form: null,
                     Headers: [],
                     QueryParameters: [],

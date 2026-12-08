@@ -77,7 +77,6 @@ public class Given_A_Projection_Request_Through_The_Production_Pipeline
         _response = await apiService.GetEducationOrganizationProjection(
             new FrontendRequest(
                 Path: "/management/education-organizations",
-                Body: null,
                 Form: null,
                 Headers: new Dictionary<string, string>
                 {

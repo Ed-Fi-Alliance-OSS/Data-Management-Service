@@ -49,7 +49,6 @@ public class IdentificationCodeQueryValidationTests
     {
         FrontendRequest frontendRequest = new(
             Path: $"/ed-fi/{endpointName}",
-            Body: null,
             Form: null,
             Headers: [],
             QueryParameters: queryParameters.ToDictionary(

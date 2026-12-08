@@ -40,7 +40,6 @@ public class JwtAuthenticationMiddlewareTests
         using var cancellationSource = new CancellationTokenSource();
         var frontendRequest = new FrontendRequest(
             Path: "/ed-fi/students",
-            Body: null,
             Form: null,
             Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             {
@@ -100,7 +99,6 @@ public class JwtAuthenticationMiddlewareTests
         {
             var frontendRequest = new FrontendRequest(
                 Path: "/ed-fi/students",
-                Body: null,
                 Form: null,
                 Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 {
@@ -174,7 +172,6 @@ public class JwtAuthenticationMiddlewareTests
         {
             var frontendRequest = new FrontendRequest(
                 Path: "/ed-fi/students",
-                Body: null,
                 Form: null,
                 Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 {
@@ -257,7 +254,6 @@ public class JwtAuthenticationMiddlewareTests
         {
             var frontendRequest = new FrontendRequest(
                 Path: "/ed-fi/students",
-                Body: null,
                 Form: null,
                 Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
                 QueryParameters: [],
@@ -309,7 +305,6 @@ public class JwtAuthenticationMiddlewareTests
         {
             var frontendRequest = new FrontendRequest(
                 Path: "/ed-fi/students",
-                Body: null,
                 Form: null,
                 Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 {
@@ -371,7 +366,6 @@ public class JwtAuthenticationMiddlewareTests
         {
             var frontendRequest = new FrontendRequest(
                 Path: "/ed-fi/students",
-                Body: null,
                 Form: null,
                 Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 {
@@ -424,7 +418,6 @@ public class JwtAuthenticationMiddlewareTests
         {
             var frontendRequest = new FrontendRequest(
                 Path: "/ed-fi/students",
-                Body: null,
                 Form: null,
                 Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 {

@@ -56,12 +56,12 @@ internal partial class GetTokenInfoHandler(
 
         string? tokenFromBody = null;
 
-        if (!string.IsNullOrWhiteSpace(requestInfo.FrontendRequest.Body))
+        if (!string.IsNullOrWhiteSpace(requestInfo.FrontendRequest.TokenIntrospectionBody))
         {
             try
             {
                 tokenFromBody = JsonNode
-                    .Parse(requestInfo.FrontendRequest.Body)
+                    .Parse(requestInfo.FrontendRequest.TokenIntrospectionBody)
                     ?.AsObject()
                     ?.FirstOrDefault(kvp => kvp.Key.Equals("Token", StringComparison.OrdinalIgnoreCase))
                     .Value?.GetValue<string?>();

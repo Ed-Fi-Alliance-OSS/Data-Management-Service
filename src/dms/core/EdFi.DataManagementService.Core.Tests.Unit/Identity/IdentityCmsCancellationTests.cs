@@ -304,7 +304,6 @@ public class IdentityCmsCancellationTests
         private static FrontendRequest BuildFrontendRequest(string uniqueId) =>
             new(
                 Path: $"/identity/v2/identities/{uniqueId}",
-                Body: null,
                 Form: null,
                 Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 {

@@ -132,7 +132,6 @@ public class ValidateQueryMiddlewareTests
 
             FrontendRequest frontendRequest = new(
                 Path: "/ed-fi/schools",
-                Body: null,
                 Form: null,
                 Headers: [],
                 QueryParameters: queryParameters,
@@ -197,7 +196,6 @@ public class ValidateQueryMiddlewareTests
 
             FrontendRequest frontendRequest = new(
                 Path: "/ed-fi/schools",
-                Body: null,
                 Form: null,
                 Headers: [],
                 QueryParameters: queryParameters,
@@ -280,15 +278,6 @@ public class ValidateQueryMiddlewareTests
                     ?? new JsonObject()
             );
 
-            if (docRefContext.FrontendRequest.Body != null)
-            {
-                var body = JsonNode.Parse(docRefContext.FrontendRequest.Body);
-                if (body != null)
-                {
-                    docRefContext.ParsedBody = body;
-                }
-            }
-
             return docRefContext;
         }
 
@@ -307,7 +296,6 @@ public class ValidateQueryMiddlewareTests
 
             FrontendRequest frontendRequest = new(
                 Path: "/ed-fi/academicWeeks",
-                Body: null,
                 Form: null,
                 Headers: [],
                 QueryParameters: queryParameters,
@@ -422,7 +410,6 @@ public class ValidateQueryMiddlewareTests
 
             FrontendRequest frontendRequest = new(
                 Path: "/ed-fi/students",
-                Body: null,
                 Form: null,
                 Headers: [],
                 QueryParameters: new Dictionary<string, string> { ["studentUniqueId"] = studentUniqueId },
@@ -549,15 +536,6 @@ public class ValidateQueryMiddlewareTests
                     ?? new JsonObject()
             );
 
-            if (docRefContext.FrontendRequest.Body != null)
-            {
-                var body = JsonNode.Parse(docRefContext.FrontendRequest.Body);
-                if (body != null)
-                {
-                    docRefContext.ParsedBody = body;
-                }
-            }
-
             return docRefContext;
         }
 
@@ -576,7 +554,6 @@ public class ValidateQueryMiddlewareTests
 
             FrontendRequest frontendRequest = new(
                 Path: "/ed-fi/academicWeeks",
-                Body: null,
                 Form: null,
                 Headers: [],
                 QueryParameters: queryParameters,
@@ -635,15 +612,6 @@ public class ValidateQueryMiddlewareTests
                     ?? new JsonObject()
             );
 
-            if (docRefContext.FrontendRequest.Body != null)
-            {
-                var body = JsonNode.Parse(docRefContext.FrontendRequest.Body);
-                if (body != null)
-                {
-                    docRefContext.ParsedBody = body;
-                }
-            }
-
             return docRefContext;
         }
 
@@ -654,7 +622,6 @@ public class ValidateQueryMiddlewareTests
 
             FrontendRequest frontendRequest = new(
                 Path: "/ed-fi/academicWeeks",
-                Body: null,
                 Form: null,
                 Headers: [],
                 QueryParameters: queryParameters,
@@ -714,15 +681,6 @@ public class ValidateQueryMiddlewareTests
                     ?? new JsonObject()
             );
 
-            if (docRefContext.FrontendRequest.Body != null)
-            {
-                var body = JsonNode.Parse(docRefContext.FrontendRequest.Body);
-                if (body != null)
-                {
-                    docRefContext.ParsedBody = body;
-                }
-            }
-
             return docRefContext;
         }
 
@@ -736,7 +694,6 @@ public class ValidateQueryMiddlewareTests
 
             FrontendRequest frontendRequest = new(
                 Path: "/ed-fi/academicWeeks",
-                Body: null,
                 Form: null,
                 Headers: [],
                 QueryParameters: queryParameters,
@@ -803,7 +760,6 @@ public class ValidateQueryMiddlewareTests
 
             FrontendRequest frontendRequest = new(
                 Path: "/ed-fi/academicWeeks",
-                Body: null,
                 Form: null,
                 Headers: [],
                 QueryParameters: queryParameters,
@@ -898,7 +854,6 @@ public class ValidateQueryMiddlewareTests
 
             FrontendRequest frontendRequest = new(
                 Path: "/ed-fi/academicWeeks",
-                Body: null,
                 Form: null,
                 Headers: [],
                 QueryParameters: queryParameters,
@@ -994,7 +949,6 @@ public class ValidateQueryMiddlewareTests
 
             FrontendRequest frontendRequest = new(
                 Path: "/ed-fi/academicWeeks",
-                Body: null,
                 Form: null,
                 Headers: [],
                 QueryParameters: queryParameters,
@@ -1047,7 +1001,6 @@ public class ValidateQueryMiddlewareTests
 
             FrontendRequest frontendRequest = new(
                 Path: "/ed-fi/schools",
-                Body: null,
                 Form: null,
                 Headers: [],
                 QueryParameters: queryParameters,
@@ -1093,7 +1046,6 @@ public class ValidateQueryMiddlewareTests
 
             FrontendRequest frontendRequest = new(
                 Path: "/ed-fi/schools",
-                Body: null,
                 Form: null,
                 Headers: [],
                 QueryParameters: queryParameters,
@@ -1143,7 +1095,6 @@ public class ValidateQueryMiddlewareTests
 
             FrontendRequest frontendRequest = new(
                 Path: "/ed-fi/schools",
-                Body: null,
                 Form: null,
                 Headers: [],
                 QueryParameters: queryParameters,
@@ -1226,7 +1177,6 @@ public class ValidateQueryMiddlewareTests
 
             FrontendRequest frontendRequest = new(
                 Path: "/ed-fi/academicWeeks",
-                Body: null,
                 Form: null,
                 Headers: [],
                 QueryParameters: queryParameters,
@@ -1303,7 +1253,6 @@ public class ValidateQueryMiddlewareTests
 
             FrontendRequest frontendRequest = new(
                 Path: "/ed-fi/academicWeeks",
-                Body: null,
                 Form: null,
                 Headers: [],
                 QueryParameters: queryParameters,
@@ -1371,7 +1320,6 @@ public class ValidateQueryMiddlewareTests
 
             FrontendRequest frontendRequest = new(
                 Path: "/ed-fi/academicWeeks",
-                Body: null,
                 Form: null,
                 Headers: [],
                 QueryParameters: queryParameters,
@@ -1430,7 +1378,6 @@ public class ValidateQueryMiddlewareTests
         {
             FrontendRequest frontendRequest = new(
                 Path: "/ed-fi/academicWeeks",
-                Body: null,
                 Form: null,
                 Headers: [],
                 QueryParameters: queryParameters.ToDictionary(

@@ -71,7 +71,6 @@ public class ServiceClaimAuthorizationMiddlewareTests
     {
         var frontendRequest = new FrontendRequest(
             Path: "/identity/v2/identities",
-            Body: null,
             Form: null,
             Headers: [],
             QueryParameters: [],
@@ -208,10 +207,7 @@ public class ServiceClaimAuthorizationMiddlewareTests
             ClaimSet claimSet = new(ClaimSetName, []);
             IClaimSetProvider claimSetProvider = CreateProvider(claimSet);
             _requestInfo = CreateRequestInfo(IdentityOperation.Create);
-            _requestInfo.FrontendRequest = _requestInfo.FrontendRequest with
-            {
-                DuplicatePropertyPath = "$.duplicate",
-            };
+            _requestInfo.DuplicatePropertyPath = "$.duplicate";
             _nextCalls = 0;
             await CreateMiddleware(claimSetProvider)
                 .Execute(_requestInfo, async () =>

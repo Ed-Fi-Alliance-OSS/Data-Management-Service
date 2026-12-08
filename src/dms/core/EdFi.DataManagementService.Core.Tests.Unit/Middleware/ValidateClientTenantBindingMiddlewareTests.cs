@@ -63,7 +63,6 @@ public class ValidateClientTenantBindingMiddlewareTests
 
         var frontendRequest = new FrontendRequest(
             Path: "/identity/v2/identities",
-            Body: null,
             Form: null,
             Headers: [],
             QueryParameters: [],

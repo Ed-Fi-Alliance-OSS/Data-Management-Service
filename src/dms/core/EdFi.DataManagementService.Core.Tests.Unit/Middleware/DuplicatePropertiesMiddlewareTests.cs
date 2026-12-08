@@ -32,7 +32,7 @@ public class DuplicatePropertiesMiddlewareTest
         new(
             new FrontendRequest(
                 Path: "ed-fi/schools",
-                Body: body,
+                BodyStream: JsonBodyStream(body),
                 Form: null,
                 Headers: [],
                 QueryParameters: [],
@@ -107,12 +107,11 @@ public class DuplicatePropertiesMiddlewareTest
         {
             _nextCalls = 0;
             _requestInfo = RawRequest(json);
-            await Middleware()
-                .Execute(_requestInfo, () =>
-                {
-                    _nextCalls++;
-                    return Task.CompletedTask;
-                });
+            await ParseAndReportDuplicates(_requestInfo, () =>
+            {
+                _nextCalls++;
+                return Task.CompletedTask;
+            });
         }
 
         [Test]
@@ -135,10 +134,7 @@ public class DuplicatePropertiesMiddlewareTest
         public async Task Setup()
         {
             _requestInfo = RawRequest(body);
-            _requestInfo.FrontendRequest = _requestInfo.FrontendRequest with
-            {
-                DuplicatePropertyPath = suppliedPath,
-            };
+            _requestInfo.DuplicatePropertyPath = suppliedPath;
             _nextCalls = 0;
             await Middleware()
                 .Execute(_requestInfo, () =>
@@ -157,7 +153,8 @@ public class DuplicatePropertiesMiddlewareTest
 
     [TestFixture("""[{"x":1},{"x":2}]""")]
     [TestFixture("")]
-    public class Given_A_Raw_Body_Without_Duplicate_Metadata_Or_Properties(string body)
+    [TestFixture("""{"x":1,"x":2}""")]
+    public class Given_No_Duplicate_Path_Was_Recorded(string body)
     {
         private int _nextCalls;
 
@@ -174,7 +171,7 @@ public class DuplicatePropertiesMiddlewareTest
         }
 
         [Test]
-        public void It_continues_once_without_duplicates() => _nextCalls.Should().Be(1);
+        public void It_continues_once_without_scanning_the_raw_body() => _nextCalls.Should().Be(1);
     }
 
     [TestFixture("control-padded")]
@@ -216,10 +213,7 @@ public class DuplicatePropertiesMiddlewareTest
                 .CreateLogger();
             using var factory = new SerilogLoggerFactory(serilogLogger);
             _requestInfo = RawRequest("{}");
-            _requestInfo.FrontendRequest = _requestInfo.FrontendRequest with
-            {
-                DuplicatePropertyPath = _originalPath,
-            };
+            _requestInfo.DuplicatePropertyPath = _originalPath;
             await new DuplicatePropertiesMiddleware(
                 factory.CreateLogger<DuplicatePropertiesMiddleware>()
             ).Execute(_requestInfo, () => throw new AssertionException("Duplicate continued"));
@@ -249,6 +243,11 @@ public class DuplicatePropertiesMiddlewareTest
         public void It_keeps_the_original_path_in_the_response() =>
             AssertDuplicateProblem(_requestInfo, _originalPath);
     }
+
+    private static Task ParseAndReportDuplicates(RequestInfo requestInfo, Func<Task> next) =>
+        ParseBodyMiddlewareTests
+            .Middleware()
+            .Execute(requestInfo, () => Middleware().Execute(requestInfo, next));
 
     internal static IPipelineStep Middleware()
     {
@@ -289,18 +288,15 @@ public class DuplicatePropertiesMiddlewareTest
                 """;
             var frontEndRequest = new FrontendRequest(
                 Path: "ed-fi/schools",
-                Body: jsonBody,
+                BodyStream: JsonBodyStream(jsonBody),
                 Form: null,
                 Headers: [],
                 QueryParameters: [],
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
-            _requestInfo = new(frontEndRequest, RequestMethod.POST, No.ServiceProvider)
-            {
-                ParsedBody = JsonNode.Parse(jsonBody)!,
-            };
-            await Middleware().Execute(_requestInfo, NullNext);
+            _requestInfo = new(frontEndRequest, RequestMethod.POST, No.ServiceProvider);
+            await ParseAndReportDuplicates(_requestInfo, NullNext);
         }
 
         [Test]
@@ -327,8 +323,7 @@ public class DuplicatePropertiesMiddlewareTest
 
     [TestFixture]
     [Parallelizable]
-    public class Given_Pipeline_Context_With_Frontend_Detected_Duplicate_Property
-        : DuplicatePropertiesMiddlewareTest
+    public class Given_Pipeline_Context_With_A_Recorded_Duplicate_Property : DuplicatePropertiesMiddlewareTest
     {
         private RequestInfo _requestInfo = No.RequestInfo();
 
@@ -337,17 +332,15 @@ public class DuplicatePropertiesMiddlewareTest
         {
             var frontEndRequest = new FrontendRequest(
                 Path: "ed-fi/schools",
-                Body: null,
                 Form: null,
                 Headers: [],
                 QueryParameters: [],
                 TraceId: new TraceId("traceId"),
-                RouteQualifiers: [],
-                DuplicatePropertyPath: "$.schoolId"
+                RouteQualifiers: []
             );
             _requestInfo = new(frontEndRequest, RequestMethod.POST, No.ServiceProvider)
             {
-                ParsedBody = JsonNode.Parse("""{"schoolId":255901001}""")!,
+                DuplicatePropertyPath = "$.schoolId",
             };
             await Middleware().Execute(_requestInfo, NullNext);
         }
@@ -406,18 +399,15 @@ public class DuplicatePropertiesMiddlewareTest
                 """;
             var frontEndRequest = new FrontendRequest(
                 Path: "ed-fi/schools",
-                Body: jsonBody,
+                BodyStream: JsonBodyStream(jsonBody),
                 Form: null,
                 Headers: [],
                 QueryParameters: [],
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
-            _requestInfo = new(frontEndRequest, RequestMethod.POST, No.ServiceProvider)
-            {
-                ParsedBody = JsonNode.Parse(jsonBody)!,
-            };
-            await Middleware().Execute(_requestInfo, NullNext);
+            _requestInfo = new(frontEndRequest, RequestMethod.POST, No.ServiceProvider);
+            await ParseAndReportDuplicates(_requestInfo, NullNext);
         }
 
         [Test]
@@ -477,18 +467,15 @@ public class DuplicatePropertiesMiddlewareTest
                 """;
             var frontEndRequest = new FrontendRequest(
                 Path: "ed-fi/bellschedules",
-                Body: jsonBody,
+                BodyStream: JsonBodyStream(jsonBody),
                 Form: null,
                 Headers: [],
                 QueryParameters: [],
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
-            _requestInfo = new(frontEndRequest, RequestMethod.POST, No.ServiceProvider)
-            {
-                ParsedBody = JsonNode.Parse(jsonBody)!,
-            };
-            await Middleware().Execute(_requestInfo, NullNext);
+            _requestInfo = new(frontEndRequest, RequestMethod.POST, No.ServiceProvider);
+            await ParseAndReportDuplicates(_requestInfo, NullNext);
         }
 
         [Test]
@@ -546,18 +533,15 @@ public class DuplicatePropertiesMiddlewareTest
                 """;
             var frontEndRequest = new FrontendRequest(
                 Path: "ed-fi/schools",
-                Body: jsonBody,
+                BodyStream: JsonBodyStream(jsonBody),
                 Form: null,
                 Headers: [],
                 QueryParameters: [],
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
-            _requestInfo = new(frontEndRequest, RequestMethod.POST, No.ServiceProvider)
-            {
-                ParsedBody = JsonNode.Parse(jsonBody)!,
-            };
-            await Middleware().Execute(_requestInfo, NullNext);
+            _requestInfo = new(frontEndRequest, RequestMethod.POST, No.ServiceProvider);
+            await ParseAndReportDuplicates(_requestInfo, NullNext);
         }
 
         [Test]
@@ -615,18 +599,15 @@ public class DuplicatePropertiesMiddlewareTest
                 """;
             var frontEndRequest = new FrontendRequest(
                 Path: "ed-fi/schools",
-                Body: jsonBody,
+                BodyStream: JsonBodyStream(jsonBody),
                 Form: null,
                 Headers: [],
                 QueryParameters: [],
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
-            _requestInfo = new(frontEndRequest, RequestMethod.POST, No.ServiceProvider)
-            {
-                ParsedBody = JsonNode.Parse(jsonBody)!,
-            };
-            await Middleware().Execute(_requestInfo, NullNext);
+            _requestInfo = new(frontEndRequest, RequestMethod.POST, No.ServiceProvider);
+            await ParseAndReportDuplicates(_requestInfo, NullNext);
         }
 
         [Test]
@@ -674,18 +655,15 @@ public class DuplicatePropertiesMiddlewareTest
                 """;
             var frontEndRequest = new FrontendRequest(
                 Path: $"ed-fi/students/{id}",
-                Body: jsonBody,
+                BodyStream: JsonBodyStream(jsonBody),
                 Form: null,
                 Headers: [],
                 QueryParameters: [],
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
-            _requestInfo = new(frontEndRequest, RequestMethod.PUT, No.ServiceProvider)
-            {
-                ParsedBody = JsonNode.Parse(jsonBody)!,
-            };
-            await Middleware().Execute(_requestInfo, NullNext);
+            _requestInfo = new(frontEndRequest, RequestMethod.PUT, No.ServiceProvider);
+            await ParseAndReportDuplicates(_requestInfo, NullNext);
         }
 
         [Test]
@@ -746,18 +724,15 @@ public class DuplicatePropertiesMiddlewareTest
                 """;
             var frontEndRequest = new FrontendRequest(
                 Path: $"ed-fi/schools/{id}",
-                Body: jsonBody,
+                BodyStream: JsonBodyStream(jsonBody),
                 Form: null,
                 Headers: [],
                 QueryParameters: [],
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
-            _requestInfo = new(frontEndRequest, RequestMethod.PUT, No.ServiceProvider)
-            {
-                ParsedBody = JsonNode.Parse(jsonBody)!,
-            };
-            await Middleware().Execute(_requestInfo, NullNext);
+            _requestInfo = new(frontEndRequest, RequestMethod.PUT, No.ServiceProvider);
+            await ParseAndReportDuplicates(_requestInfo, NullNext);
         }
 
         [Test]
@@ -791,41 +766,14 @@ public class DuplicatePropertiesMiddlewareTest
         }
     }
 
-    /// <summary>
-    /// A duplicate found either way - named by the frontend, which is the production path, or found
-    /// by scanning a raw body passed through the Core request contract - is answered in the
-    /// configured media type: application/json by default, application/problem+json when the
-    /// identity JSON-body pipeline asks for it. The status and body do not depend on the option.
-    /// </summary>
-    [TestFixture("frontend-path")]
-    [TestFixture("raw-body-scan")]
+    [TestFixture]
     [Parallelizable]
-    public class Given_A_Duplicate_Property_With_And_Without_The_Problem_Json_Option(string source)
+    public class Given_A_Duplicate_Property_With_And_Without_The_Problem_Json_Option
         : DuplicatePropertiesMiddlewareTest
     {
         private RequestInfo _problemJsonRequestInfo = No.RequestInfo();
         private RequestInfo _defaultRequestInfo = No.RequestInfo();
         private bool _nextWasCalled;
-
-        private FrontendRequest Request() =>
-            source switch
-            {
-                "frontend-path" => RequestWith(body: null, duplicatePropertyPath: "$.FirstName"),
-                "raw-body-scan" => RequestWith("""{"FirstName":"Jane","FirstName":"Jane"}"""),
-                _ => throw new ArgumentOutOfRangeException(nameof(source), source, null),
-            };
-
-        private static FrontendRequest RequestWith(string? body, string? duplicatePropertyPath = null) =>
-            new(
-                Path: "identities",
-                Body: body,
-                Form: null,
-                Headers: [],
-                QueryParameters: [],
-                TraceId: new TraceId("traceId"),
-                RouteQualifiers: [],
-                DuplicatePropertyPath: duplicatePropertyPath
-            );
 
         private Task RecordingNext()
         {
@@ -836,11 +784,15 @@ public class DuplicatePropertiesMiddlewareTest
         [SetUp]
         public async Task Setup()
         {
-            _problemJsonRequestInfo = new(Request(), RequestMethod.POST, No.ServiceProvider);
-            await ProblemJsonMiddleware().Execute(_problemJsonRequestInfo, RecordingNext);
+            _problemJsonRequestInfo = RawRequest("""{"FirstName":"Jane","FirstName":"Jane"}""");
+            await ParseBodyMiddlewareTests
+                .ProblemJsonMiddleware()
+                .Execute(_problemJsonRequestInfo, () =>
+                    ProblemJsonMiddleware().Execute(_problemJsonRequestInfo, RecordingNext)
+                );
 
-            _defaultRequestInfo = new(Request(), RequestMethod.POST, No.ServiceProvider);
-            await Middleware().Execute(_defaultRequestInfo, RecordingNext);
+            _defaultRequestInfo = RawRequest("""{"FirstName":"Jane","FirstName":"Jane"}""");
+            await ParseAndReportDuplicates(_defaultRequestInfo, RecordingNext);
         }
 
         [Test]
@@ -900,14 +852,16 @@ public class DuplicatePropertiesMiddlewareTest
         {
             var frontEndRequest = new FrontendRequest(
                 Path: "identities",
-                Body: """{"FirstName":"Jane","LastSurname":"Rivera"}""",
                 Form: null,
                 Headers: [],
                 QueryParameters: [],
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
-            _requestInfo = new(frontEndRequest, RequestMethod.POST, No.ServiceProvider);
+            _requestInfo = new(frontEndRequest, RequestMethod.POST, No.ServiceProvider)
+            {
+                ParsedBody = JsonNode.Parse("""{"FirstName":"Jane","LastSurname":"Rivera"}""")!,
+            };
             await ProblemJsonMiddleware()
                 .Execute(_requestInfo, () =>
                 {
@@ -949,18 +903,15 @@ public class DuplicatePropertiesMiddlewareTest
         {
             var frontEndRequest = new FrontendRequest(
                 Path: "ed-fi/schools",
-                Body: body,
+                BodyStream: JsonBodyStream(body),
                 Form: null,
                 Headers: [],
                 QueryParameters: [],
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
-            _requestInfo = new(frontEndRequest, RequestMethod.POST, No.ServiceProvider)
-            {
-                ParsedBody = JsonNode.Parse(body)!,
-            };
-            await Middleware().Execute(_requestInfo, NullNext);
+            _requestInfo = new(frontEndRequest, RequestMethod.POST, No.ServiceProvider);
+            await ParseAndReportDuplicates(_requestInfo, NullNext);
         }
 
         [Test]

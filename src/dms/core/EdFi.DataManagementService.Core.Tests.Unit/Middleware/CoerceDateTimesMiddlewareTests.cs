@@ -99,7 +99,6 @@ public class CoerceDateTimesMiddlewareTests
 
             var frontEndRequest = new FrontendRequest(
                 "ed-fi/academicWeeks",
-                Body: requestBody,
                 Form: null,
                 Headers: [],
                 QueryParameters: [],
@@ -209,7 +208,6 @@ public class CoerceDateTimesMiddlewareTests
 
             var frontEndRequest = new FrontendRequest(
                 "ed-fi/academicWeeks",
-                Body: requestBody,
                 Form: null,
                 Headers: [],
                 QueryParameters: [],
@@ -291,7 +289,6 @@ public class CoerceDateTimesMiddlewareTests
 
             var frontEndRequest = new FrontendRequest(
                 "ed-fi/academicWeeks",
-                Body: requestBody,
                 Form: null,
                 Headers: [],
                 QueryParameters: [],
@@ -369,7 +366,6 @@ public class CoerceDateTimesMiddlewareTests
 
             var frontEndRequest = new FrontendRequest(
                 "ed-fi/academicWeeks",
-                Body: requestBody,
                 Form: null,
                 Headers: [],
                 QueryParameters: [],
@@ -466,7 +462,6 @@ public class CoerceDateTimesMiddlewareTests
 
             var frontEndRequest = new FrontendRequest(
                 "ed-fi/simpleResources",
-                Body: requestBody,
                 Form: null,
                 Headers: [],
                 QueryParameters: [],

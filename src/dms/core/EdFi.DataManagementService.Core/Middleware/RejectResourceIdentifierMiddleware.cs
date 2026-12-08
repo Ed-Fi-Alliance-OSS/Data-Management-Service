@@ -32,7 +32,7 @@ namespace EdFi.DataManagementService.Core.Middleware
                 "Entering RejectResourceIdentifierMiddleware - {TraceId}",
                 requestInfo.FrontendRequest.TraceId.Value
             );
-            if (requestInfo.ParsedBody is JsonNode body && PropertyExists(body, "id"))
+            if (requestInfo.ParsedBody is JsonObject body && body.ContainsKey("id"))
             {
                 requestInfo.FrontendResponse = new FrontendResponse(
                     StatusCode: 400,
@@ -46,21 +46,6 @@ namespace EdFi.DataManagementService.Core.Middleware
             }
 
             await next();
-
-            bool PropertyExists(JsonNode? jsonNode, string propertyName)
-            {
-                if (jsonNode is JsonObject jsonObject)
-                {
-                    var properties = jsonObject.Where(x =>
-                        x.Key.Equals(propertyName, StringComparison.InvariantCultureIgnoreCase)
-                    );
-                    if (properties.Any())
-                    {
-                        return true;
-                    }
-                }
-                return false;
-            }
         }
     }
 }

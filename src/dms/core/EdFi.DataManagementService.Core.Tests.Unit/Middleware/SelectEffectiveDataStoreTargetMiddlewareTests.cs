@@ -67,7 +67,6 @@ public class SelectEffectiveDataStoreTargetMiddlewareTests
 
         var frontendRequest = new FrontendRequest(
             Path: "/ed-fi/students",
-            Body: null,
             Form: null,
             Headers: headers,
             QueryParameters: [],

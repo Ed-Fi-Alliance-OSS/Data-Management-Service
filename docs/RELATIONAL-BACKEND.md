@@ -67,11 +67,22 @@ engine. It is the only descriptor URI index, and it introduces no component-wise
   and indexes `(UriLowered, ResourceKeyId)`.
 
 Descriptor writes, descriptor references and descriptor-valued query filters whose values contain
-the NUL character are rejected with HTTP 400 keyed by the offending field path. An
-unpaired-surrogate escape in any request-body string is rejected at body parse with the
-malformed-body 400, whose message names the path. Reference resolution and descriptor-valued query
-filters use the lowered-URI natural-key probes, which return both IDs in one lookup and fold case
-in SQL; original-case responses reconstruct the whole string. Resource POST target detection
+the NUL character are rejected with HTTP 400 keyed by the offending field path.
+
+For resource and descriptor POST and PUT requests, malformed JSON syntax or invalid UTF-8 bytes
+take precedence over a duplicate property. For syntactically valid JSON encoded as valid UTF-8,
+DMS scans sibling property names before decoding string values. At the first exact or case-only
+repeat, DMS returns HTTP 400 with the path of the second occurrence, using its submitted spelling
+(for example, `$.SchoolId` when `SchoolId` follows `schoolId`). This applies even if a string
+value or a later property name contains an unpaired-surrogate escape such as `\uD800`.
+
+If the scan encounters such an escape in a property name before finding a duplicate, the
+malformed-body 400 message names the containing object's path. If the scan finishes without a
+duplicate and decoding a string value encounters the escape, the message names the value's path.
+
+Reference resolution and descriptor-valued query filters use the lowered-URI natural-key probes,
+which return both IDs in one lookup and fold case in SQL; original-case responses reconstruct
+the whole string. Resource POST target detection
 uses the natural-key columns of the resource, and descriptor POST detects its target with the
 same lowered-URI probe; descriptor PUT addresses its target by document UUID and uses the probe
 only for its identity verdict. Core computes no UUIDv5 referential ids, and DMS DDL creates no

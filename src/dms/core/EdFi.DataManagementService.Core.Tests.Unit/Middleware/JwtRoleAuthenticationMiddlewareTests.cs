@@ -52,7 +52,6 @@ public class JwtRoleAuthenticationMiddlewareTests
         RequestInfo requestInfo = new(
             new FrontendRequest(
                 Path: "/test",
-                Body: "{}",
                 Form: null,
                 Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 {
@@ -104,7 +103,6 @@ public class JwtRoleAuthenticationMiddlewareTests
         {
             var frontendRequest = new FrontendRequest(
                 Path: "/test",
-                Body: "{}",
                 Form: null,
                 Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
                 QueryParameters: [],
@@ -173,7 +171,6 @@ public class JwtRoleAuthenticationMiddlewareTests
         {
             var frontendRequest = new FrontendRequest(
                 Path: "/test",
-                Body: "{}",
                 Form: null,
                 Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 {
@@ -228,7 +225,6 @@ public class JwtRoleAuthenticationMiddlewareTests
         {
             var frontendRequest = new FrontendRequest(
                 Path: "/test",
-                Body: "{}",
                 Form: null,
                 Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 {
@@ -288,7 +284,6 @@ public class JwtRoleAuthenticationMiddlewareTests
         {
             var frontendRequest = new FrontendRequest(
                 Path: "/test",
-                Body: "{}",
                 Form: null,
                 Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 {
@@ -369,7 +364,6 @@ public class JwtRoleAuthenticationMiddlewareTests
         {
             var frontendRequest = new FrontendRequest(
                 Path: "/test",
-                Body: "{}",
                 Form: null,
                 Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 {
@@ -439,7 +433,6 @@ public class JwtRoleAuthenticationMiddlewareTests
         {
             var frontendRequest = new FrontendRequest(
                 Path: "/test",
-                Body: "{}",
                 Form: null,
                 Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 {
@@ -815,7 +808,6 @@ public class JwtRoleAuthenticationMiddlewareTests
         {
             var frontendRequest = new FrontendRequest(
                 Path: "/test",
-                Body: "{}",
                 Form: null,
                 Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 {
@@ -887,7 +879,6 @@ public class JwtRoleAuthenticationMiddlewareTests
         {
             var frontendRequest = new FrontendRequest(
                 Path: "/test",
-                Body: "{}",
                 Form: null,
                 Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 {
@@ -940,7 +931,6 @@ public class JwtRoleAuthenticationMiddlewareTests
         {
             var frontendRequest = new FrontendRequest(
                 Path: "/test",
-                Body: "{}",
                 Form: null,
                 Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 {

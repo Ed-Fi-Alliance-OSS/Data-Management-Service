@@ -3,6 +3,7 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
+using System.Text;
 using System.Text.Json.Nodes;
 using EdFi.DataManagementService.Backend.External;
 using EdFi.DataManagementService.Core.ApiSchema;
@@ -35,6 +36,9 @@ public static class TestHelper
     /// Provides a no-op awaitable Next function
     /// </summary>
     public static readonly Func<Task> NullNext = () => Task.CompletedTask;
+
+    internal static MemoryStream? JsonBodyStream(string? json) =>
+        json is null ? null : new MemoryStream(Encoding.UTF8.GetBytes(json), writable: false);
 
     internal static RequestInfo RequestInfoWithRelationalMappingSet(
         string traceId = "",

@@ -65,6 +65,10 @@ public sealed class Given_Mssql_DescriptorRuntime : MssqlApiIntegrationTestBase
         DescriptorRuntimeScenario.It_rejects_nul_in_a_descriptor_reference(Harness);
 
     [Test]
+    public Task It_returns_the_same_write_body_errors_through_core_and_http() =>
+        BodyValidationScenario.It_returns_the_same_write_body_errors_through_core_and_http(Harness);
+
+    [Test]
     public Task It_rejects_unpaired_surrogate_escapes_as_malformed_bodies() =>
         DescriptorRuntimeScenario.It_rejects_unpaired_surrogate_escapes_as_malformed_bodies(Harness);
 }
