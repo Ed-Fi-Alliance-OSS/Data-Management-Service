@@ -419,7 +419,8 @@ names from generated output rather than composing them by hand.
 **This index-only change does not change `EffectiveSchemaHash` or `RelationalMappingVersion` (`v3`).**
 DMS starts normally against an otherwise compatible 8.1.0 database and cannot tell these index
 orders apart. This is not a compatibility guarantee for every earlier 8.1 build: different mapping
-hashes prevent startup, and older `v3` physical layouts can require
+hashes cause fingerprint validation to return HTTP 503 for requests routed to the affected
+instance while service startup continues, and older `v3` physical layouts can require
 [reprovisioning](#reprovisioning-and-legacy-data-carry-forward) even when the hash matches.
 The emitted DDL creates each index by name, so rerunning provisioning against a compatible existing
 database creates the new index next to the old one and drops nothing. Choose one path:

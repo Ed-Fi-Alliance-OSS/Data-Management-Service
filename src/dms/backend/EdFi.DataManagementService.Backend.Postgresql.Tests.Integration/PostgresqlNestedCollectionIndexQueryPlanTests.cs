@@ -5,6 +5,7 @@
 
 using System.Globalization;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using EdFi.DataManagementService.Backend.External;
 using EdFi.DataManagementService.Backend.External.Plans;
 using EdFi.DataManagementService.Backend.Plans;
@@ -244,7 +245,7 @@ public class Given_A_Postgresql_Nested_Collection_Index_Query_Plan(string fixtur
         return document.RootElement[0].GetProperty("Plan").Clone();
     }
 
-    private static string AssertRootIndexAccess(
+    internal static string AssertRootIndexAccess(
         JsonElement plan,
         NestedCollectionIndexCase scenario,
         string context
@@ -302,10 +303,18 @@ public class Given_A_Postgresql_Nested_Collection_Index_Query_Plan(string fixtur
         }
 
         var condition = indexNode.GetProperty("Index Cond").GetString()!;
+        var target = scenario.TargetDocumentId.ToString(CultureInfo.InvariantCulture);
+        const string qualifier = """(?:(?:"(?:[^"]|"")*"|[A-Za-z_][A-Za-z0-9_]*)\.)?""";
 
         foreach (var locator in scenario.RootLocatorColumns)
         {
-            condition.Should().Contain($"\"{locator.Value}\"", $"{context}: root locator equality");
+            var column = Regex.Escape($"\"{locator.Value.Replace("\"", "\"\"", StringComparison.Ordinal)}\"");
+            condition
+                .Should()
+                .MatchRegex(
+                    $"""^\(\s*{qualifier}{column}\s*=\s*(?:{target}|'{target}'::bigint)\s*\)$""",
+                    $"{context}: a standalone equality must bind the root locator to the target document"
+                );
         }
 
         foreach (
@@ -372,6 +381,56 @@ public class Given_A_Postgresql_Nested_Collection_Index_Query_Plan(string fixtur
             {
                 Visit(child, action);
             }
+        }
+    }
+}
+
+[TestFixture]
+public class Given_A_Postgresql_Nested_Collection_Index_Plan_Parser
+{
+    [TestCase("(\"Root\" = 1)", true)]
+    [TestCase("(t.\"Root\" = '1'::bigint)", true)]
+    [TestCase("(\"Root\" <= 1)", false)]
+    [TestCase("(\"Root\" >= 1)", false)]
+    [TestCase("(\"Root\" < 1)", false)]
+    [TestCase("(\"Root\" > 1)", false)]
+    [TestCase("(\"Root\" <> 1)", false)]
+    [TestCase("((\"Root\" = 1) OR (\"Root\" = 2))", false)]
+    [TestCase("((\"Root\" = 1) AND (\"Parent\" = 2))", false)]
+    public void It_requires_a_standalone_root_equality(string condition, bool valid)
+    {
+        using var document = JsonDocument.Parse(
+            $$"""
+            {"Node Type":"Index Scan","Relation Name":"Child","Schema":"edfi",
+             "Index Name":"IX_Child_Root_Parent","Index Searches":1,
+             "Index Cond":{{JsonSerializer.Serialize(condition)}}}
+            """
+        );
+        var scenario = new NestedCollectionIndexCase(
+            "synthetic",
+            new QualifiedResourceName("Ed-Fi", "School"),
+            "$.children[*]",
+            new DbTableName(new DbSchemaName("edfi"), "Child"),
+            [new DbColumnName("Root")],
+            [new DbColumnName("Parent"), new DbColumnName("Root")],
+            new DbTableName(new DbSchemaName("edfi"), "Parent"),
+            false,
+            1
+        );
+        Action act = () =>
+            Given_A_Postgresql_Nested_Collection_Index_Query_Plan.AssertRootIndexAccess(
+                document.RootElement,
+                scenario,
+                "synthetic hydration plan"
+            );
+
+        if (valid)
+        {
+            act.Should().NotThrow();
+        }
+        else
+        {
+            act.Should().Throw<AssertionException>();
         }
     }
 }

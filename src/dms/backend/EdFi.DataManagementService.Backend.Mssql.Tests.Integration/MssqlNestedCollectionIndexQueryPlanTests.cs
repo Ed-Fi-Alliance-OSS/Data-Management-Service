@@ -32,7 +32,7 @@ namespace EdFi.DataManagementService.Backend.Mssql.Tests.Integration;
 [Category("DatabaseIntegration")]
 [Category("MssqlIntegration")]
 [Category("NestedCollectionIndexPlan")]
-[Category(MssqlCiShards.Shard4)]
+[Category(MssqlCiShards.Shard1)]
 public class Given_A_Mssql_Nested_Collection_Index_Query_Plan(string fixtureName)
 {
     private static readonly XNamespace _showplan = "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
@@ -330,7 +330,7 @@ public class Given_A_Mssql_Nested_Collection_Index_Query_Plan(string fixtureName
     /// root locator columns (an equality prefix), not a residual predicate over a scan or a seek elsewhere.
     /// Returns the sought index name as showplan renders it.
     /// </summary>
-    private static string AssertRootSeek(XDocument plan, NestedCollectionIndexCase scenario, string context)
+    internal static string AssertRootSeek(XDocument plan, NestedCollectionIndexCase scenario, string context)
     {
         var accesses = plan.Descendants(_showplan + "Object")
             .Where(o =>
@@ -354,9 +354,22 @@ public class Given_A_Mssql_Nested_Collection_Index_Query_Plan(string fixtureName
             .Should()
             .Be("Index Seek", $"{context}: the affected table must be sought, not scanned");
 
-        var seekColumns = access
+        var seekKeys = access
             .Operator.Descendants(_showplan + "SeekPredicateNew")
-            .Descendants(_showplan + "RangeColumns")
+            .Elements(_showplan + "SeekKeys")
+            .Should()
+            .ContainSingle($"{context}: one root-bound seek predicate")
+            .Subject;
+        var prefix = seekKeys
+            .Elements()
+            .Should()
+            .ContainSingle($"{context}: an equality prefix without a range")
+            .Subject;
+        prefix.Name.Should().Be(_showplan + "Prefix", context);
+        ((string?)prefix.Attribute("ScanType")).Should().Be("EQ", context);
+
+        var seekColumns = prefix
+            .Elements(_showplan + "RangeColumns")
             .Descendants(_showplan + "ColumnReference")
             .Select(column => (string?)column.Attribute("Column"))
             .Select(name => name?.Trim('[', ']'))
@@ -413,6 +426,69 @@ public class Given_A_Mssql_Nested_Collection_Index_Query_Plan(string fixtureName
                     NestedCollectionIndexScenarioCatalog.TargetRowsPerAffectedTable,
                     $"{scenario.Table}: hydrated target rows"
                 );
+        }
+    }
+}
+
+[TestFixture]
+[Category(MssqlCiShards.Shard1)]
+public class Given_A_Mssql_Nested_Collection_Index_Plan_Parser
+{
+    [TestCase("Prefix", "EQ", true, false)]
+    [TestCase("Prefix", "LE", false, false)]
+    [TestCase("StartRange", "GE", false, false)]
+    [TestCase("EndRange", "LE", false, false)]
+    [TestCase("Prefix", "EQ", false, true)]
+    public void It_requires_an_equality_seek_prefix(
+        string rangeKind,
+        string scanType,
+        bool valid,
+        bool extraRange
+    )
+    {
+        var plan = XDocument.Parse(
+            $$"""
+            <ShowPlanXML xmlns="http://schemas.microsoft.com/sqlserver/2004/07/showplan">
+              <RelOp PhysicalOp="Index Seek"><IndexScan>
+                <Object Schema="[edfi]" Table="[Child]" Index="[IX_Child_Root_Parent]" />
+                <SeekPredicates><SeekPredicateNew><SeekKeys><{{rangeKind}} ScanType="{{scanType}}">
+                  <RangeColumns><ColumnReference Schema="[edfi]" Table="[Child]" Column="Root" /></RangeColumns>
+                </{{rangeKind}}>
+                {{(
+                extraRange
+                    ? "<EndRange ScanType=\"LE\"><RangeColumns><ColumnReference Schema=\"[edfi]\" Table=\"[Child]\" Column=\"Root\" /></RangeColumns></EndRange>"
+                    : string.Empty
+            )}}
+                </SeekKeys></SeekPredicateNew></SeekPredicates>
+              </IndexScan></RelOp>
+            </ShowPlanXML>
+            """
+        );
+        var scenario = new NestedCollectionIndexCase(
+            "synthetic",
+            new QualifiedResourceName("Ed-Fi", "School"),
+            "$.children[*]",
+            new DbTableName(new DbSchemaName("edfi"), "Child"),
+            [new DbColumnName("Root")],
+            [new DbColumnName("Parent"), new DbColumnName("Root")],
+            new DbTableName(new DbSchemaName("edfi"), "Parent"),
+            false,
+            1
+        );
+        Action act = () =>
+            Given_A_Mssql_Nested_Collection_Index_Query_Plan.AssertRootSeek(
+                plan,
+                scenario,
+                "synthetic hydration plan"
+            );
+
+        if (valid)
+        {
+            act.Should().NotThrow();
+        }
+        else
+        {
+            act.Should().Throw<AssertionException>();
         }
     }
 }

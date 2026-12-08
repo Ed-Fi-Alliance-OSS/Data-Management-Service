@@ -86,15 +86,29 @@ internal static class MssqlCascadePlanParser
 
         foreach (var read in reads)
         {
+            bool IsChildReference(XElement column) =>
+                (string?)column.Attribute("Schema") == (string?)read.Object.Attribute("Schema")
+                && (string?)column.Attribute("Table") == (string?)read.Object.Attribute("Table")
+                && (
+                    read.Object.Attribute("Database") is null
+                    || (string?)column.Attribute("Database") == (string?)read.Object.Attribute("Database")
+                )
+                && (
+                    read.Object.Attribute("Alias") is null
+                    || (string?)column.Attribute("Alias") == (string?)read.Object.Attribute("Alias")
+                );
+
             var seekColumns = read.Operator!.Descendants(_showplan + "SeekPredicateNew")
                 .Descendants(_showplan + "RangeColumns")
                 .Descendants(_showplan + "ColumnReference")
+                .Where(IsChildReference)
                 .Select(column => ((string?)column.Attribute("Column"))?.Trim('[', ']'))
                 .ToHashSet();
 
             var residualColumns = read
                 .Operator.Descendants(_showplan + "Predicate")
                 .Descendants(_showplan + "ColumnReference")
+                .Where(IsChildReference)
                 .Select(column => ((string?)column.Attribute("Column"))?.Trim('[', ']'))
                 .ToHashSet();
 
@@ -135,14 +149,18 @@ public class Given_A_Mssql_Cascade_Plan_Parser
         string schema = "edfi",
         string columns = "Parent,Root",
         bool lookup = false,
-        string? residual = null
+        string? residual = null,
+        string residualTable = "ChildTable",
+        string residualSchema = "edfi"
     )
     {
         var range = string.Join(
             string.Empty,
             columns
                 .Split(',', StringSplitOptions.RemoveEmptyEntries)
-                .Select(c => $"<ColumnReference Column=\"[{c}]\" />")
+                .Select(c =>
+                    $"<ColumnReference Schema=\"[{schema}]\" Table=\"[{table}]\" Column=\"[{c}]\" />"
+                )
         );
 
         return XDocument.Parse(
@@ -153,7 +171,7 @@ public class Given_A_Mssql_Cascade_Plan_Parser
             {(
                 residual is null
                     ? string.Empty
-                    : $"<Predicate><ScalarOperator><Compare><ScalarOperator><Identifier><ColumnReference Column=\"[{residual}]\" /></Identifier></ScalarOperator></Compare></ScalarOperator></Predicate>"
+                    : $"<Predicate><ScalarOperator><Compare><ScalarOperator><Identifier><ColumnReference Schema=\"[{residualSchema}]\" Table=\"[{residualTable}]\" Column=\"[{residual}]\" /></Identifier></ScalarOperator></Compare></ScalarOperator></Predicate>"
             )}
             <Object Schema="[{schema}]" Table="[{table}]" Index="[IX_Child]" /></IndexScan></RelOp>
             </QueryPlan></StmtSimple></Statements></Batch></BatchSequence></ShowPlanXML>
@@ -243,6 +261,50 @@ public class Given_A_Mssql_Cascade_Plan_Parser
             .BeTrue();
     }
 
+    [TestCase("ParentTable", "edfi")]
+    [TestCase("ChildTable", "other")]
+    public void It_rejects_a_residual_foreign_key_name_from_another_table_or_schema(
+        string residualTable,
+        string residualSchema
+    )
+    {
+        MssqlCascadePlanParser
+            .Evaluate(
+                [
+                    Plan(
+                        "Index Seek",
+                        columns: "Parent",
+                        residual: "Root",
+                        residualTable: residualTable,
+                        residualSchema: residualSchema
+                    ),
+                ],
+                _child,
+                _columns
+            )
+            .IsValid.Should()
+            .BeFalse();
+    }
+
+    [TestCase("Database")]
+    [TestCase("Alias")]
+    public void It_rejects_a_residual_foreign_key_from_a_different_database_or_alias(string attribute)
+    {
+        var plan = Plan("Index Seek", columns: "Parent", residual: "Root");
+        XNamespace showplan = "http://schemas.microsoft.com/sqlserver/2004/07/showplan";
+        plan.Descendants(showplan + "Object").Single().SetAttributeValue(attribute, "[expected]");
+        foreach (var column in plan.Descendants(showplan + "ColumnReference"))
+        {
+            column.SetAttributeValue(attribute, "[expected]");
+        }
+        plan.Descendants(showplan + "Predicate")
+            .Descendants(showplan + "ColumnReference")
+            .Single()
+            .SetAttributeValue(attribute, "[other]");
+
+        MssqlCascadePlanParser.Evaluate([plan], _child, _columns).IsValid.Should().BeFalse();
+    }
+
     [Test]
     public void It_rejects_a_seek_that_binds_no_foreign_key_column()
     {
@@ -283,7 +345,7 @@ public class Given_A_Mssql_Cascade_Plan_Parser
 [Category("DatabaseIntegration")]
 [Category("MssqlIntegration")]
 [Category("NestedCollectionIndexPlan")]
-[Category(MssqlCiShards.Shard4)]
+[Category(MssqlCiShards.Shard2)]
 public class Given_A_Mssql_Nested_Collection_Index_Cascade(string fixtureName)
 {
     private MssqlGeneratedDdlFixture _fixture = null!;
