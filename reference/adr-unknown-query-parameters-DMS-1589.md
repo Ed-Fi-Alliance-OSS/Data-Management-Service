@@ -16,9 +16,10 @@ parameter is harmless.
 
 DMS now ignores them too, as the [operation matrix](#operation-matrix) specifies. A query parameter
 that the operation does not use has no effect on the request or its result. Unlike the ODS/API, DMS
-reports the ignored parameter names, up to a fixed limit, in an `X-EdFi-Warning` response header. A malformed value for a known control, such as `limit=abc`, still returns `400`. The
-paging controls are the exception to ignoring: an operation that does not use them still rejects
-them by name, which is stricter than the ODS/API.
+reports the ignored parameter names, up to a fixed limit, in an `X-EdFi-Warning` response header.
+A GET-many request with `?limit=abc` still returns HTTP 400 because traditional paging requires a
+numeric limit. DMS also rejects paging controls by name on operations that do not support them,
+which is stricter than the ODS/API.
 
 ## Context
 
@@ -91,7 +92,7 @@ silently. DMS reduces it by naming what it ignored.
 A parameter is **consumed** when the operation uses it. A parameter is **ignored** when the
 operation does not use it and it is not a paging control. An ignored parameter has no effect on the
 operation, its value is not validated, and it is listed in the warning header. A paging control that
-the operation does not use is **rejected by name**.
+the operation does not support is **rejected by name**.
 
 | Operation | Consumed | Rejected by name | Ignored |
 | --- | --- | --- | --- |
@@ -102,8 +103,14 @@ the operation does not use is **rejected by name**.
 
 When a routed operation reads the query, DMS Core decodes the original query string and matches
 parameter names with `OrdinalIgnoreCase`. The operations above use the final value of each consumed
-name. A malformed value still returns `400`. A resource-filter validation error uses the final
-decoded spelling in its message and the schema spelling in its JSON path.
+name. If that value fails validation for the selected operation and paging mode, DMS returns the
+existing HTTP 400 response. A resource-filter validation error uses the final decoded spelling in
+its message and the schema spelling in its JSON path.
+
+For GET many, `?limit=5&pageSize=bad` without a `pageToken` selects traditional paging. DMS uses
+the limit of 5, skips validation of `pageSize` and omits `pageSize` from `X-EdFi-Warning`.
+For either `minChangeVersion` or `maxChangeVersion`, DMS treats an empty or whitespace-only final
+value as an absent bound.
 
 A name rejected by name returns `400` whatever its value, with the message it returned before this
 decision:
@@ -134,7 +141,7 @@ The warning header does not cover this risk. A cursor client reads `Next-Page-To
 The rules above have two client-visible consequences:
 
 - All ignored names are collected. Evaluation no longer stops at the first unknown name, so a
-  request that combines an unknown name with a malformed consumed value now gets the `400` for
+  request that combines an unknown name with a value that fails validation now gets the `400` for
   that value, together with the warning.
 - On Deletes and KeyChanges, a resource-filter value is never validated, because the filter is not
   consumed. `?birthDate=notadate` there is ignored. It no longer returns `400`.
