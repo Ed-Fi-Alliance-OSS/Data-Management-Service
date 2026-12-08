@@ -92,23 +92,22 @@ internal class ValidatePartitionQueryMiddleware(
         // fields on every enumeration.
         Lazy<QueryField[]> queryFields = new(() => requestInfo.ResourceSchema.QueryFields.ToArray());
 
-        // Decided before any validation can answer, so a rejection below carries the warning too. The
-        // reserved paging names are owned, because the partition phase rejects them by name, and the
-        // change-version names are matched case-insensitively, the way they are parsed.
+        ParsedQuery query = ParsedQuery.Parse(requestInfo.FrontendRequest.QueryString);
         await IgnoredQueryParameterWarning.ReportAround(
             requestInfo,
             IgnoredQueryParameterWarning.IgnoredNames(
-                requestInfo.FrontendRequest.QueryParameters.Keys,
+                query.Groups.Select(group => group.Key),
                 _ownedParameters,
                 queryFields
             ),
             _logger,
-            () => ValidateAndContinue(requestInfo, queryFields, next)
+            () => ValidateAndContinue(requestInfo, query.FinalValues, queryFields, next)
         );
     }
 
     private async Task ValidateAndContinue(
         RequestInfo requestInfo,
+        IReadOnlyDictionary<string, string> queryParameters,
         Lazy<QueryField[]> queryFields,
         Func<Task> next
     )
@@ -128,7 +127,7 @@ internal class ValidatePartitionQueryMiddleware(
         }
 
         ChangeVersionValidationResult changeVersionResult = ChangeVersionParameterValidator.Validate(
-            requestInfo.FrontendRequest.QueryParameters
+            queryParameters
         );
 
         if (changeVersionResult.Errors.Count > 0)
@@ -143,7 +142,7 @@ internal class ValidatePartitionQueryMiddleware(
         }
 
         ResourceQueryFilterResult filterResult = ResourceQueryFilterValidator.Validate(
-            requestInfo.FrontendRequest.QueryParameters,
+            queryParameters,
             queryFields.Value,
             _ownedParameters
         );
@@ -180,9 +179,7 @@ internal class ValidatePartitionQueryMiddleware(
                 );
         }
 
-        PartitionValidationResult partitionResult = PartitionRequestValidator.Validate(
-            requestInfo.FrontendRequest.QueryParameters
-        );
+        PartitionValidationResult partitionResult = PartitionRequestValidator.Validate(queryParameters);
 
         if (partitionResult.Errors.Count > 0)
         {

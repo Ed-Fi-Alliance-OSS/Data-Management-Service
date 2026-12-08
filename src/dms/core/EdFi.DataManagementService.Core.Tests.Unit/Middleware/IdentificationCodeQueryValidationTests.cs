@@ -51,11 +51,7 @@ public class IdentificationCodeQueryValidationTests
             Path: $"/ed-fi/{endpointName}",
             Form: null,
             Headers: [],
-            QueryParameters: queryParameters.ToDictionary(
-                static parameter => parameter.Key,
-                static parameter => parameter.Value,
-                StringComparer.Ordinal
-            ),
+            QueryParameters: [],
             TraceId: new TraceId(""),
             RouteQualifiers: []
         )

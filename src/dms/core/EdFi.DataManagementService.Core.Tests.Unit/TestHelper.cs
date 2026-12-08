@@ -6,6 +6,7 @@
 using System.Text;
 using System.Text.Json.Nodes;
 using EdFi.DataManagementService.Backend.External;
+using EdFi.DataManagementService.Backend.External.Plans;
 using EdFi.DataManagementService.Core.ApiSchema;
 using EdFi.DataManagementService.Core.Configuration;
 using EdFi.DataManagementService.Core.External.Backend;
@@ -48,6 +49,65 @@ public static class TestHelper
                     "&",
                     parameters.Select(p => $"{Uri.EscapeDataString(p.Key)}={Uri.EscapeDataString(p.Value)}")
                 );
+
+    internal static ApiSchemaDocuments BuildAcademicWeekQuerySchema() =>
+        new ApiSchemaBuilder()
+            .WithStartProject()
+            .WithStartResource("AcademicWeek")
+            .WithStartQueryFieldMapping()
+            .WithQueryField("schoolId", [new("$.schoolId", "number")])
+            .WithQueryField("beginDate", [new("$.beginDate", "date")])
+            .WithQueryField("number", [new("$.number", "number")])
+            .WithQueryField("weekIdentifier", [new("$.weekIdentifier", "string")])
+            .WithEndQueryFieldMapping()
+            .WithEndResource()
+            .WithEndProject()
+            .ToApiSchemaDocuments();
+
+    internal static MappingSet BuildMappingSetWith(params ResourceKeyEntry[] entries)
+    {
+        var effectiveSchema = new EffectiveSchemaInfo(
+            ApiSchemaFormatVersion: "1.0.0",
+            RelationalMappingVersion: "rmv-test",
+            EffectiveSchemaHash: "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+            ResourceKeyCount: (short)entries.Length,
+            ResourceKeySeedHash: Enumerable.Range(1, 32).Select(i => (byte)i).ToArray(),
+            SchemaComponentsInEndpointOrder:
+            [
+                new SchemaComponentInfo("ed-fi", "Ed-Fi", "5.0.0", false, "project-hash"),
+            ],
+            ResourceKeysInIdOrder: entries
+        );
+
+        return new MappingSet(
+            Key: new MappingSetKey(
+                effectiveSchema.EffectiveSchemaHash,
+                SqlDialect.Pgsql,
+                effectiveSchema.RelationalMappingVersion
+            ),
+            Model: new DerivedRelationalModelSet(
+                EffectiveSchema: effectiveSchema,
+                Dialect: SqlDialect.Pgsql,
+                ProjectSchemasInEndpointOrder:
+                [
+                    new ProjectSchemaInfo("ed-fi", "Ed-Fi", "5.0.0", false, new DbSchemaName("edfi")),
+                ],
+                ConcreteResourcesInNameOrder: [],
+                AbstractIdentityTablesInNameOrder: [],
+                AbstractUnionViewsInNameOrder: [],
+                IndexesInCreateOrder: [],
+                TriggersInCreateOrder: []
+            ),
+            WritePlansByResource: new Dictionary<QualifiedResourceName, ResourceWritePlan>(),
+            ReadPlansByResource: new Dictionary<QualifiedResourceName, ResourceReadPlan>(),
+            ResourceKeyIdByResource: entries.ToDictionary(e => e.Resource, e => e.ResourceKeyId),
+            ResourceKeyById: entries.ToDictionary(e => e.ResourceKeyId),
+            SecurableElementColumnPathsByResource: new Dictionary<
+                QualifiedResourceName,
+                IReadOnlyList<ResolvedSecurableElementPath>
+            >()
+        );
+    }
 
     internal static RequestInfo RequestInfoWithRelationalMappingSet(
         string traceId = "",

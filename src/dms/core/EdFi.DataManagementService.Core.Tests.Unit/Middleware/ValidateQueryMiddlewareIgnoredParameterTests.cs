@@ -28,18 +28,6 @@ public class ValidateQueryMiddlewareIgnoredParameterTests
     private const int MaximumPageSize = 500;
     private const string TraceId = "ignored-trace-id";
 
-    private static ApiSchemaDocuments NewApiSchemaDocuments() =>
-        new ApiSchemaBuilder()
-            .WithStartProject()
-            .WithStartResource("AcademicWeek")
-            .WithStartQueryFieldMapping()
-            .WithQueryField("schoolId", [new("$.schoolId", "number")])
-            .WithQueryField("beginDate", [new("$.beginDate", "date")])
-            .WithEndQueryFieldMapping()
-            .WithEndResource()
-            .WithEndProject()
-            .ToApiSchemaDocuments();
-
     private static RequestInfo RequestInfoFor(string queryString)
     {
         RequestInfo requestInfo = new(
@@ -58,7 +46,7 @@ public class ValidateQueryMiddlewareIgnoredParameterTests
             ServiceProviderWithEffectiveTarget()
         )
         {
-            ApiSchemaDocuments = NewApiSchemaDocuments(),
+            ApiSchemaDocuments = BuildAcademicWeekQuerySchema(),
             PathComponents = new(
                 ProjectEndpointName: new("ed-fi"),
                 EndpointName: new("academicWeeks"),
@@ -137,6 +125,18 @@ public class ValidateQueryMiddlewareIgnoredParameterTests
                 .Should()
                 .Equal(("schoolId", "255901"));
             WarningOf(requestInfo).Should().Be("Ignored query parameters: studentUniqueld, useJoinAuth");
+        }
+
+        [Test]
+        public async Task It_applies_the_final_number_as_a_collection_resource_filter()
+        {
+            RequestInfo requestInfo = await ExecuteGetMany("?number=2&NuMbEr=201");
+
+            requestInfo.FrontendResponse.StatusCode.Should().Be(200);
+            QueryElement filter = requestInfo.QueryElements.Should().ContainSingle().Subject;
+            filter.DocumentPaths.Should().Equal(new JsonPath("$.number"));
+            filter.Value.Should().Be("201");
+            WarningOf(requestInfo).Should().BeNull();
         }
 
         [Test]
