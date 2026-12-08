@@ -215,7 +215,7 @@ Until the setup below is done, the Ed-Fi CI publishes PostgreSQL templates unsig
 - The `build-attestation-companion` job packs the signed attestation into the companion package, `<PackageId>.Attestation`, at the template's version.
   It runs on its own runner, which never receives the key.
 - The publish job pushes the companion first and the template second, so a signed template never reaches the feed without its companion.
-  A failed, cancelled or rejected signing job publishes nothing for that run.
+  A failed or cancelled signing job publishes nothing for that run.
 - At a stable release, promotion moves the companion to the release view before the template.
 
 The signing job runs only when all of these hold:
@@ -225,19 +225,26 @@ The signing job runs only when all of these hold:
 - the repository variable `TEMPLATE_ATTESTATION_SIGNING_ENABLED` is `true`.
 
 The variable is a configuration switch, not a trust boundary.
-While it is unset, template runs skip the signing job without waiting for an approval, and log an "Unattested template build" notice.
+While it is unset, template runs skip the signing job and log an "Unattested template build" notice.
 Once it is `true`, an eligible run that cannot sign fails instead of publishing an unsigned template.
 
 The boundary is the environment.
 A pull request or manual run uses the workflow files from its own branch, so the `if:` conditions in the workflows cannot keep a secret from someone who can push a branch.
-GitHub releases an environment secret only to a job that passes the environment's protection rules.
+The environment releases its secret only to jobs that run on `main` or a `v*` tag.
 [CI Publishing Credentials](CI-PUBLISHING-CREDENTIALS.md#why-moving-env-alone-does-not-fix-this) explains this in more detail for the publishing tokens.
+
+Signing needs no approval for each run, so every merge publishes signed templates on its own.
+People review the code before it reaches those refs instead:
+
+- `main` accepts changes only through an approved pull request with code-owner review.
+- `.github/CODEOWNERS` sends changes to the workflows, the signing modules and the trust policy to the automation owners.
+- Only release maintainers can create `v*` tags; see [setup step 2](#2-restrict-release-tags).
 
 ### The settings
 
 | Name | Kind | Where it lives | Purpose |
 | --- | --- | --- | --- |
-| `template-attestation-signing` | environment | repository | Gates the signing job with required reviewers and deployment-ref rules |
+| `template-attestation-signing` | environment | repository | Limits the signing key to jobs on `main` and `v*` tags |
 | `TEMPLATE_ATTESTATION_PRIVATE_KEY` | secret | `template-attestation-signing` environment only | The `edfi-alliance-ci` private key, in PEM form |
 | `TEMPLATE_ATTESTATION_SIGNING_ENABLED` | variable | repository | Turns the signing job on for eligible runs |
 | `edfi-alliance-ci` | producer entry | `eng/docker-compose/template-trust-policy.json` | The public key that restore trusts |
@@ -262,12 +269,12 @@ Do them in this order:
 
 In **Settings → Environments**, create the `template-attestation-signing` environment.
 
-1. **Required reviewers.**
-   Add the release maintainers' team, the reviewers that [CI Publishing Credentials step 1](CI-PUBLISHING-CREDENTIALS.md#1-protect-the-publishing-and-release-automation-environments) gives the `publishing` environment, and turn on **Prevent self-review**.
-   Before approving, a reviewer checks that the run's commit is on `main`, or that its tag points at a commit that was reviewed and merged.
-2. **Deployment branches and tags: Selected branches and tags.**
+1. **Deployment branches and tags: Selected branches and tags.**
    Add a branch rule for `main` and a tag rule for `v*`.
-3. Turn off **Allow administrators to bypass configured protection rules**.
+2. Turn off **Allow administrators to bypass configured protection rules**.
+
+Leave **Required reviewers** off, so that merges publish without a manual step.
+[How CI signs templates](#how-ci-signs-templates) describes the review that happens instead.
 
 Add no secret yet.
 
@@ -285,6 +292,7 @@ In **Settings → Rules → Rulesets**, create a tag ruleset:
 4. **Bypass list:** the release maintainers.
 
 Release maintainers create `v*` tags by hand when they cut a release, and no workflow creates, moves or deletes them.
+Publishing a GitHub release for a new tag creates that tag, so whoever cuts releases must be on the bypass list.
 Keep the prerelease patterns `dms-pre-*` and `cs-pre-*` out of this ruleset.
 The merge-or-tag workflows create those tags with `EDFI_BUILD_AGENT_PAT`, and `On Release` deletes superseded ones with `GITHUB_TOKEN`.
 [CI Publishing Credentials step 4](CI-PUBLISHING-CREDENTIALS.md#4-restrict-release-tags) covers the prerelease patterns and that identity.
@@ -339,8 +347,8 @@ Restore checks that each `keyId` is the SHA-256 of its own `publicKeySpkiB64`, s
 gh variable set TEMPLATE_ATTESTATION_SIGNING_ENABLED --body true -R Ed-Fi-Alliance-OSS/Data-Management-Service
 ```
 
-Every push to `main` runs the template workflows, so the next merge starts signed runs.
-Each one waits for a reviewer at its signing job; see [Approving signing runs](#approving-signing-runs).
+Every push to `main` runs the template workflows, so the next merge publishes signed templates.
+[Releases](#releases) describes what happens at a release.
 
 #### 6. End the SQL Server hold
 
@@ -357,14 +365,14 @@ Then:
 gh variable set MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED --body true -R Ed-Fi-Alliance-OSS/Data-Management-Service
 ```
 
-From the next merge to `main`, SQL Server template runs publish signed templates too, and wait for a signing approval like the PostgreSQL ones.
+From the next merge to `main`, SQL Server template runs publish signed templates too.
 
 ### SQL Server templates
 
 SQL Server template publication has its own first-publication hold, which began with the move to native `json` storage.
 Pushes publish SQL Server templates only when both `MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED` and `TEMPLATE_ATTESTATION_SIGNING_ENABLED` are `true`.
 Setup step 5 alone publishes PostgreSQL templates only, and [step 6](#6-end-the-sql-server-hold) adds SQL Server.
-While the hold is on, SQL Server template runs build and verify their packages without signing them, so they wait for no approval.
+While the hold is on, SQL Server template runs build and verify their packages without signing them.
 
 Until step 6:
 
@@ -372,18 +380,14 @@ Until step 6:
 - Release promotion refuses a SQL Server template that has no companion.
 - Release readiness reports the SQL Server templates and their companions as missing, and notes the hold.
 
-### Approving signing runs
+### Releases
 
-Once signing is on, every PostgreSQL template run on `main` or a `v*` tag stops at its signing job until a reviewer approves it under **Review deployments** on the run's page.
-After step 6, SQL Server template runs stop there too.
-
-- Approve only after checking that the commit is on `main`, or that the tag points at a commit that was reviewed and merged.
-- Reject a run you cannot verify.
-  A rejected signing job publishes nothing for that run.
-- Runs on `main` do not cancel each other.
-  After several merges, more than one run can be waiting, and each one publishes its own prerelease version.
-- At a stable release, the `v*` tag push starts template runs that publish the release version.
-  Approve them before the release is published, because promotion moves the version that those runs published.
+- Every merge to `main` signs and publishes a prerelease version of each template.
+  Runs on `main` do not cancel each other, so each merge publishes its own version.
+- Publishing the GitHub release for a new `v*` tag as a pre-release pushes the tag, and the tag's template runs sign and publish the release version.
+- Flipping the release to a full release promotes each template's companion, then the template, to the release view.
+  Promotion signs nothing, so let the tag runs finish first.
+  Release readiness reports any template that is missing at the release version, and any SQL Server companion.
 
 ### Rotating the key
 
@@ -435,7 +439,7 @@ gh variable list -R Ed-Fi-Alliance-OSS/Data-Management-Service
 | 6. SQL Server packages pass the qualification gate | Passed on 2026-12-08 (see below) |
 
 1. **Settings are in place.**
-   The [inspection](#read-only-inspection) shows the environment with required reviewers, self-review prevented, administrator bypass off, and deployment refs limited to `main` and `v*`.
+   The [inspection](#read-only-inspection) shows the environment with deployment refs limited to `main` and `v*`, no required reviewers, and administrator bypass off.
    The environment lists `TEMPLATE_ATTESTATION_PRIVATE_KEY`, the repository does not, the `Stable release tags` ruleset is active, and `TEMPLATE_ATTESTATION_SIGNING_ENABLED` is `true`.
    After step 6, `MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED` is `true` as well.
 2. **Main runs publish signed templates.**
