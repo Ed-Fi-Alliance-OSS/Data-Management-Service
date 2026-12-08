@@ -321,7 +321,8 @@ resource of the API schema:
   compared ignoring case, such as `logicalSchema="Sample"`, as in the ODS/API
   (`ProfileResourceModel`). The element binds to the resource of that name in
   that project. A project the API schema does not have, or a project without
-  the resource, makes the profile invalid.
+  the resource, such as `logicalSchema="Sample"` on `School`, which Sample only
+  extends, makes the profile invalid.
 - An element without `logicalSchema` names the core resource, as the ODS/API
   defaults an omitted `logicalSchema` to Ed-Fi.
 - When the core project has no resource of that name, DMS also binds an
