@@ -1383,7 +1383,7 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
                 continue;
             }
 
-            // Keep identity fields (UniqueId, identity references)
+            // Keep identity fields (identity members, UniqueId, references)
             if (IsAlwaysIncludedProperty(propertyName, contentType, identityMembers))
             {
                 continue;
@@ -1479,11 +1479,13 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
 
     /// <summary>
     /// Determines if a property is an identity field that readable and writable schemas keep
-    /// whatever the profile rules: a natural key field (UniqueId), or a reference. The one
-    /// reference that is not kept is one an ExcludeOnly rule lists in an Object element and that
-    /// lies outside the resource's identity, such as a required courseReference on CourseOffering;
-    /// the request and response pipelines exclude it, so it follows the profile rules here too.
-    /// Without the resource's identity members, every reference is kept.
+    /// whatever the profile rules: a top-level member of the resource's identity, such as
+    /// schoolId on School, which the request and response pipelines also keep; a natural key
+    /// field (UniqueId); or a reference. The one reference that is not kept is one an ExcludeOnly
+    /// rule lists in an Object element and that lies outside the resource's identity, such as a
+    /// required courseReference on CourseOffering; the request and response pipelines exclude it,
+    /// so it follows the profile rules here too. Without the resource's identity members, every
+    /// UniqueId field and every reference is kept.
     /// </summary>
     private static bool IsAlwaysIncludedProperty(
         string propertyName,
@@ -1491,6 +1493,11 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
         IReadOnlySet<string>? identityMembers
     )
     {
+        if (identityMembers is not null && identityMembers.Contains(propertyName))
+        {
+            return true;
+        }
+
         if (propertyName.EndsWith(ReferenceSuffix, StringComparison.OrdinalIgnoreCase))
         {
             return !IsListedNonIdentityReferenceObject(propertyName, contentType, identityMembers);

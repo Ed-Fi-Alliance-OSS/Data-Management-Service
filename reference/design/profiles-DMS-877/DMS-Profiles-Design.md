@@ -2013,6 +2013,8 @@ profile filtering rules:
 - `link` - Self-reference link
 - `_etag` - Concurrency token
 - `_lastModifiedDate` - Last modification timestamp
+- Top-level members of the resource's identity, such as School's `schoolId`,
+  which the request and response pipelines also keep
 - Properties ending with `Reference` - Resource references, with the one
   exception below
 - Properties ending with `UniqueId` - Natural key identifiers
@@ -2026,8 +2028,9 @@ CourseOffering's required `courseReference` in an `<Object>` element removes
 it, while `schoolReference` and `sessionReference`, which carry the identity,
 stay. The filter looks up the identity by the project segment that starts the
 path and the resource name, so the schemas for `/homograph/schools` use the
-Homograph `School`'s identity. A reference that another element or mode names is kept, and every
-reference is kept when the filter has no identity information for the resource.
+Homograph `School`'s identity. A reference that another element or mode names is kept. When the
+filter has no identity information for the resource, it keeps every reference and every property
+ending with `UniqueId`, but no other identity member, such as `schoolId`.
 
 #### 13.5.2 Property Filtering Rules
 
@@ -2092,6 +2095,8 @@ The following properties are **always excluded** from writable schemas:
 
 The following properties are **always included** for identity purposes:
 
+- Top-level members of the resource's identity, such as School's `schoolId`
+  (13.5.1)
 - Properties ending with `Reference` - Required for referential integrity,
   except a reference outside the resource's identity that an `ExcludeOnly`
   rule lists in an `<Object>` element (13.5.1)
