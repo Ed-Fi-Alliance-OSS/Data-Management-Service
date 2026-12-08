@@ -62,10 +62,10 @@ internal class Given_upgrade_command_settings
             selection.Cms.Provider.Should().Be(DatabaseProvider.Postgresql);
             selection.Cms.ConnectionString.Should().Be(PgCms);
             selection
-                .Primaries.Select(p => p.Database.Provider)
+                .Primaries.Select(p => p.Provider)
                 .Should()
                 .Equal(DatabaseProvider.Postgresql, DatabaseProvider.Mssql);
-            selection.Primaries.Select(p => p.Database.ConnectionString).Should().Equal(PgDms, SqlDms);
+            selection.Primaries.Select(p => p.ConnectionString).Should().Equal(PgDms, SqlDms);
             selection.Primaries.Select(p => p.SchemaSet).Should().Equal("ds-5.2", "ds-6.1");
             return 23;
         });
@@ -98,6 +98,11 @@ internal class Given_upgrade_command_settings
     [TestCase(2, "credential-sentinel=invalid", "invalid for its provider")]
     [TestCase(0, "Host=localhost;Password=credential-sentinel", "specify a server and database")]
     [TestCase(2, "Server=localhost;Password=credential-sentinel", "specify a server and database")]
+    [TestCase(
+        2,
+        "Server=localhost;Database=test;AttachDbFilename=credential-sentinel",
+        "without attaching a file"
+    )]
     public void It_rejects_invalid_or_implicit_connection_targets(int index, string connection, string reason)
     {
         Environment.SetEnvironmentVariable(_connectionVariables[index], connection);
