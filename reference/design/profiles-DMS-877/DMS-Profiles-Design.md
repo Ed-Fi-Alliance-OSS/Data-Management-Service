@@ -2020,7 +2020,9 @@ pipelines exclude that reference, so the schema removes it from its properties
 and `required` array (13.5.2). For example, an `ExcludeOnly` rule that lists
 CourseOffering's required `courseReference` in an `<Object>` element removes
 it, while `schoolReference` and `sessionReference`, which carry the identity,
-stay. A reference that another element or mode names is kept, and every
+stay. The filter looks up the identity by the project segment that starts the
+path and the resource name, so the schemas for `/homograph/schools` use the
+Homograph `School`'s identity. A reference that another element or mode names is kept, and every
 reference is kept when the filter has no identity information for the resource.
 
 #### 13.5.2 Property Filtering Rules

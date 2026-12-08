@@ -66,8 +66,8 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
     /// <param name="baseSpecification">The base OpenAPI specification to filter</param>
     /// <param name="profileDefinition">The profile definition containing filter rules</param>
     /// <param name="resourceIdentityMembers">
-    /// The top-level members of each resource's identity, keyed by lowercase resource name, as
-    /// <see cref="CollectResourceIdentityMembers"/> reads them from the ApiSchema. For a resource
+    /// The top-level members of each resource's identity, keyed by lowercase resource name. An
+    /// entry applies to the resource of that name on the paths of every project. For a resource
     /// found here, a reference outside the identity that an ExcludeOnly rule lists in an Object
     /// element is removed. A resource not found here keeps every reference.
     /// </param>
@@ -76,6 +76,61 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
         JsonNode baseSpecification,
         ProfileDefinition profileDefinition,
         IReadOnlyDictionary<string, IReadOnlySet<string>>? resourceIdentityMembers = null
+    ) =>
+        CreateProfileSpecificationWithIdentity(baseSpecification, profileDefinition, (_, resourceName) =>
+            resourceIdentityMembers is not null
+            && resourceIdentityMembers.TryGetValue(
+                resourceName.ToLowerInvariant(),
+                out IReadOnlySet<string>? members
+            )
+                ? members
+                : null
+        );
+
+    /// <summary>
+    /// Creates a profile-filtered OpenAPI specification from a base specification, with the
+    /// identity members of each project's resources.
+    /// </summary>
+    /// <param name="baseSpecification">The base OpenAPI specification to filter</param>
+    /// <param name="profileDefinition">The profile definition containing filter rules</param>
+    /// <param name="resourceIdentityMembers">
+    /// The top-level members of each resource's identity, keyed by the lowercase endpoint name of
+    /// the resource's project and the lowercase resource name, such as <c>("homograph", "school")</c>,
+    /// as <see cref="CollectResourceIdentityMembers"/> reads them from the ApiSchema. A path's
+    /// resource is found by the project segment that starts the path, such as <c>homograph</c> in
+    /// <c>/homograph/schools</c>, so same-named resources of different projects each have their own
+    /// identity. A resource not found here keeps every reference.
+    /// </param>
+    /// <returns>A new filtered OpenAPI specification</returns>
+    internal JsonNode CreateProfileSpecificationByProjectResource(
+        JsonNode baseSpecification,
+        ProfileDefinition profileDefinition,
+        IReadOnlyDictionary<
+            (string ProjectEndpointName, string ResourceName),
+            IReadOnlySet<string>
+        > resourceIdentityMembers
+    ) =>
+        CreateProfileSpecificationWithIdentity(
+            baseSpecification,
+            profileDefinition,
+            (projectEndpointName, resourceName) =>
+                resourceIdentityMembers.TryGetValue(
+                    (projectEndpointName.ToLowerInvariant(), resourceName.ToLowerInvariant()),
+                    out IReadOnlySet<string>? members
+                )
+                    ? members
+                    : null
+        );
+
+    /// <summary>
+    /// Creates a profile-filtered OpenAPI specification, reading the identity members of the
+    /// resource of each path from <paramref name="identityMembersOf"/>, given the project segment
+    /// that starts the path and the resource name. A null result keeps every reference.
+    /// </summary>
+    private JsonNode CreateProfileSpecificationWithIdentity(
+        JsonNode baseSpecification,
+        ProfileDefinition profileDefinition,
+        Func<string, string, IReadOnlySet<string>?> identityMembersOf
     )
     {
         // Deep clone the specification to avoid modifying the cached base spec
@@ -107,7 +162,7 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
             specification,
             profileDefinition.ProfileName,
             resourceProfilesByName,
-            resourceIdentityMembers
+            identityMembersOf
         );
 
         // Step 5: Remove base schemas that now have suffixed versions, unless Change Query
@@ -155,7 +210,7 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
         JsonNode specification,
         string profileName,
         ILookup<string, ResourceProfile> resourceProfilesByName,
-        IReadOnlyDictionary<string, IReadOnlySet<string>>? resourceIdentityMembers
+        Func<string, string, IReadOnlySet<string>?> identityMembersOf
     )
     {
         if (
@@ -208,14 +263,10 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
                 continue;
             }
 
-            IReadOnlySet<string>? identityMembers =
-                resourceIdentityMembers is not null
-                && resourceIdentityMembers.TryGetValue(
-                    resourceName.ToLowerInvariant(),
-                    out IReadOnlySet<string>? members
-                )
-                    ? members
-                    : null;
+            IReadOnlySet<string>? identityMembers = identityMembersOf(
+                ProjectEndpointNameOf(pathKey),
+                resourceName
+            );
 
             // Process GET operations (readable)
             if (pathObject["get"] is JsonObject getOperation && resourceProfile.ReadContentType is not null)
@@ -715,7 +766,7 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
         string resourceName
     )
     {
-        string projectEndpointName = pathKey.TrimStart('/').Split('/')[0];
+        string projectEndpointName = ProjectEndpointNameOf(pathKey);
         return resourceProfilesByName[resourceName]
             .FirstOrDefault(resourceProfile =>
                 resourceProfile.Project is null
@@ -725,6 +776,12 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
                 )
             );
     }
+
+    /// <summary>
+    /// The project endpoint segment that starts a path, such as <c>homograph</c> for
+    /// <c>/homograph/contacts</c>.
+    /// </summary>
+    private static string ProjectEndpointNameOf(string pathKey) => pathKey.TrimStart('/').Split('/')[0];
 
     private static Dictionary<string, string> BuildResourceNamesByBasePath(JsonObject paths, ILogger logger)
     {
@@ -1453,19 +1510,21 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
 
     /// <summary>
     /// Reads the top-level members of each resource's identity from the identityJsonPaths of
-    /// the ApiSchema, keyed by the lowercase resource name that profile schema creation uses.
-    /// For example, CourseOffering's identity paths <c>$.localCourseCode</c> and
-    /// <c>$.schoolReference.schoolId</c> give <c>localCourseCode</c> and <c>schoolReference</c>.
-    /// Resource extensions are skipped, and a resource name that two projects share is left out,
-    /// so its references keep the fallback rule.
+    /// the ApiSchema, keyed by the lowercase endpoint name of the resource's project and the
+    /// lowercase resource name that profile schema creation uses. For example, the core
+    /// CourseOffering's identity paths <c>$.localCourseCode</c> and
+    /// <c>$.schoolReference.schoolId</c> give <c>localCourseCode</c> and <c>schoolReference</c>
+    /// under <c>("ed-fi", "courseoffering")</c>. A resource name that more than one project defines
+    /// has an entry for each project. Resource extensions are skipped: their members are part of
+    /// the extended resource's paths and schemas.
     /// </summary>
-    internal static IReadOnlyDictionary<string, IReadOnlySet<string>> CollectResourceIdentityMembers(
-        ApiSchemaDocumentNodes apiSchemaNodes,
-        ILogger logger
-    )
+    internal static IReadOnlyDictionary<
+        (string ProjectEndpointName, string ResourceName),
+        IReadOnlySet<string>
+    > CollectResourceIdentityMembers(ApiSchemaDocumentNodes apiSchemaNodes, ILogger logger)
     {
-        var membersByResource = new Dictionary<string, IReadOnlySet<string>>(StringComparer.Ordinal);
-        var sharedResourceNames = new HashSet<string>(StringComparer.Ordinal);
+        var membersByResource =
+            new Dictionary<(string ProjectEndpointName, string ResourceName), IReadOnlySet<string>>();
 
         foreach (
             ProjectSchema projectSchema in new ApiSchemaDocuments(
@@ -1482,21 +1541,15 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
                     continue;
                 }
 
-                string resourceKey = resourceSchema.ResourceName.Value.ToLowerInvariant();
-                HashSet<string> identityMembers = resourceSchema
+                membersByResource[
+                    (
+                        projectSchema.ProjectEndpointName.Value.ToLowerInvariant(),
+                        resourceSchema.ResourceName.Value.ToLowerInvariant()
+                    )
+                ] = resourceSchema
                     .IdentityJsonPaths.Select(path => TopLevelMemberName(path.Value))
                     .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-                if (!membersByResource.TryAdd(resourceKey, identityMembers))
-                {
-                    sharedResourceNames.Add(resourceKey);
-                }
             }
-        }
-
-        foreach (string resourceKey in sharedResourceNames)
-        {
-            membersByResource.Remove(resourceKey);
         }
 
         return membersByResource;

@@ -4,8 +4,10 @@
 // See the LICENSE and NOTICES files in the project root for more information.
 
 using System.Text.Json.Nodes;
+using EdFi.DataManagementService.Core.OpenApi;
 using EdFi.DataManagementService.Core.Profile;
 using FluentAssertions;
+using Microsoft.Extensions.Logging.Abstractions;
 using NUnit.Framework;
 
 namespace EdFi.DataManagementService.Core.Tests.Unit.OpenApi;
@@ -14,7 +16,8 @@ public partial class ProfileOpenApiSpecificationFilterTests
 {
     /// <summary>
     /// A specification with a core Contact and a Homograph extension project Contact, each on the
-    /// paths of its own project.
+    /// paths of its own project. Only the Homograph Contact has the nameReference and
+    /// schoolYearTypeReference reference objects.
     /// </summary>
     private static readonly string _sameNamedContactsOpenApiSpec = """
         {
@@ -89,8 +92,18 @@ public partial class ProfileOpenApiSpecificationFilterTests
                   "id": { "type": "string" },
                   "firstName": { "type": "string" },
                   "lastSurname": { "type": "string" },
-                  "nickname": { "type": "string" }
+                  "nickname": { "type": "string" },
+                  "nameReference": { "$ref": "#/components/schemas/Homograph_Name_Reference" },
+                  "schoolYearTypeReference": { "$ref": "#/components/schemas/EdFi_SchoolYearType_Reference" }
                 }
+              },
+              "Homograph_Name_Reference": {
+                "type": "object",
+                "properties": { "firstName": { "type": "string" }, "lastSurname": { "type": "string" } }
+              },
+              "EdFi_SchoolYearType_Reference": {
+                "type": "object",
+                "properties": { "schoolYear": { "type": "integer" } }
               }
             }
           }
@@ -108,17 +121,66 @@ public partial class ProfileOpenApiSpecificationFilterTests
     private static JsonObject SchemaProperties(JsonNode specification, string schemaName) =>
         specification["components"]!["schemas"]![schemaName]!["properties"]!.AsObject();
 
+    /// <summary>
+    /// The core Contact is identified by contactUniqueId and the Homograph Contact by its
+    /// nameReference, as the production collector reads them from an ApiSchema of both projects.
+    /// The Homograph rule's Object elements list nameReference and the non-identity
+    /// schoolYearTypeReference, so its schemas remove schoolYearTypeReference only when the filter
+    /// has the Homograph Contact's identity, and keep nameReference only when that identity is not
+    /// the core Contact's.
+    /// </summary>
     [TestFixture]
     public class Given_A_Profile_With_Rules_For_Same_Named_Resources_Of_Two_Projects
         : ProfileOpenApiSpecificationFilterTests
     {
+        private const string NameReference = "nameReference";
+        private const string SchoolYearTypeReference = "schoolYearTypeReference";
+
+        private IReadOnlyDictionary<
+            (string ProjectEndpointName, string ResourceName),
+            IReadOnlySet<string>
+        > _identityMembers = null!;
         private JsonNode _result = null!;
 
         [SetUp]
         public void Setup()
         {
+            _identityMembers = ProfileOpenApiSpecificationFilter.CollectResourceIdentityMembers(
+                new ApiSchemaBuilder()
+                    .WithStartProject("Ed-Fi", "5.2.0")
+                    .WithStartResource("Contact")
+                    .WithIdentityJsonPaths(["$.contactUniqueId"])
+                    .WithEndResource()
+                    .WithEndProject()
+                    .WithStartProject("Homograph", "1.0.0")
+                    .WithStartResource("Contact")
+                    .WithIdentityJsonPaths(["$.nameReference.firstName", "$.nameReference.lastSurname"])
+                    .WithEndResource()
+                    .WithEndProject()
+                    .AsApiSchemaNodes(),
+                NullLogger.Instance
+            );
+
             // The core Contact is read-only and shows only firstName; the Homograph Contact is
-            // readable and writable and hides firstName.
+            // readable and writable, hides firstName, and lists both of its references.
+            ContentTypeDefinition homographRules = new(
+                MemberSelection.ExcludeOnly,
+                [new PropertyRule("firstName")],
+                [
+                    new ObjectRule(NameReference, MemberSelection.IncludeAll, null, null, null, null, null),
+                    new ObjectRule(
+                        SchoolYearTypeReference,
+                        MemberSelection.IncludeAll,
+                        null,
+                        null,
+                        null,
+                        null,
+                        null
+                    ),
+                ],
+                [],
+                []
+            );
             var profile = new ProfileDefinition(
                 "Contact-Names",
                 [
@@ -132,15 +194,44 @@ public partial class ProfileOpenApiSpecificationFilterTests
                     new ResourceProfile(
                         "Contact",
                         "Homograph",
-                        Rules(MemberSelection.ExcludeOnly, "firstName"),
-                        Rules(MemberSelection.ExcludeOnly, "firstName"),
+                        homographRules,
+                        homographRules,
                         _homographProject
                     ),
                 ]
             );
 
             _result = CreateFilter()
-                .CreateProfileSpecification(JsonNode.Parse(_sameNamedContactsOpenApiSpec)!, profile);
+                .CreateProfileSpecificationByProjectResource(
+                    JsonNode.Parse(_sameNamedContactsOpenApiSpec)!,
+                    profile,
+                    _identityMembers
+                );
+        }
+
+        [Test]
+        public void It_reads_the_identity_of_each_project_contact()
+        {
+            _identityMembers[("ed-fi", "contact")].Should().BeEquivalentTo("contactUniqueId");
+            _identityMembers[("homograph", "contact")].Should().BeEquivalentTo(NameReference);
+        }
+
+        [Test]
+        public void It_removes_the_extension_reference_outside_its_identity()
+        {
+            SchemaProperties(_result, "Homograph_Contact_readable")
+                .Should()
+                .NotContainKey(SchoolYearTypeReference);
+            SchemaProperties(_result, "Homograph_Contact_writable")
+                .Should()
+                .NotContainKey(SchoolYearTypeReference);
+        }
+
+        [Test]
+        public void It_keeps_the_extension_reference_in_its_identity()
+        {
+            SchemaProperties(_result, "Homograph_Contact_readable").Should().ContainKey(NameReference);
+            SchemaProperties(_result, "Homograph_Contact_writable").Should().ContainKey(NameReference);
         }
 
         [Test]
