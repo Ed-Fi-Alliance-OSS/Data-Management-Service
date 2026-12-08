@@ -695,7 +695,10 @@ development producer registered there (see the next section).
 ### Building a dev-signed package locally
 
 Restore never accepts an unattested package, so a package built on your machine must be signed
-by a producer the trust policy knows. These are the commands the
+by a producer the trust policy knows. To build templates from your own data under your own
+package ID and key, and publish them for others, see
+[Signing and publishing your own templates](../../docs/TEMPLATE-ATTESTATION-SIGNING.md#signing-and-publishing-your-own-templates).
+These are the commands the
 `tests/Invoke-BootstrapRestoreSmoke.ps1` smoke runs. Run them in one PowerShell session, starting
 from `eng/docker-compose`, and choose the template kind and package directory once; every later
 step reads them.

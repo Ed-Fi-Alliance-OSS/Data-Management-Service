@@ -56,6 +56,9 @@ for detailed information on how to contribute source code.
 - [Docker](./docs/DOCKER.md)
 - [CI Publishing Credentials](./docs/CI-PUBLISHING-CREDENTIALS.md) — how the workflows hold the
   package and image publishing tokens, and the GitHub environment setup they require
+- [Template Attestation Signing](./docs/TEMPLATE-ATTESTATION-SIGNING.md) - how restore trusts a
+  database-template package, how to sign and publish your own templates, and how CI signs the
+  Ed-Fi ones
 - [Removing reference validation](./docs/REFERENCE-VALIDATION.md)
 - [Setting Up Development Environment](./docs/SETUP-DEV-ENVIRONMENT.md)
 - [School Year Loader](./docs/SCHOOL-YEAR-LOADER.md)
