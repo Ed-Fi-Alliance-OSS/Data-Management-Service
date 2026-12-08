@@ -125,11 +125,12 @@ Publish a template with real student or staff data only to storage that only aut
 | A NuGet feed that requires credentials | The companion package, then the template | `-PackageDirectory`, after downloading both; see [step 5](#5-tell-consumers-how-to-trust-and-restore-your-templates) |
 | Direct delivery | The `.nupkg` and its `.nupkg.attestation.json` | `-PackageDirectory` |
 
-Push the companion before the template, as the Ed-Fi CI does, so the template is never on the feed without its attestation:
+Push the companion before the template, as the Ed-Fi CI does, so the template is never on the feed without its attestation.
+Run these from the folder you moved the packages to in step 3:
 
 ```shell
-dotnet nuget push Contoso.Api.Minimal.Template.PostgreSql.5.2.0.Attestation.1.0.0.nupkg --source <feed URL> --api-key <key>
-dotnet nuget push Contoso.Api.Minimal.Template.PostgreSql.5.2.0.1.0.0.nupkg --source <feed URL> --api-key <key>
+dotnet nuget push Contoso.Api.Minimal.Template.PostgreSql.5.2.0.Attestation.1.0.0.nupkg --source '<feed URL>' --api-key '<key>'
+dotnet nuget push Contoso.Api.Minimal.Template.PostgreSql.5.2.0.1.0.0.nupkg --source '<feed URL>' --api-key '<key>'
 ```
 
 Never publish a version twice with different bytes.
@@ -243,9 +244,9 @@ What stands in for one depends on the ref:
 
 - On `main`, code arrives only through an approved pull request with code-owner review.
   `.github/CODEOWNERS` sends changes to the workflows, the signing modules and the trust policy to the automation owners.
-- On a `v*` tag, the only control is who can create the tag; see [setup step 2](#2-restrict-release-tags).
-  A tag can point at any commit, and its push runs that commit's workflow files with the key.
-  Release maintainers therefore hold signing authority: they cut a release only from a commit on `main`.
+- On a `v*` tag, the controls are which tags exist and who can create them; see [setup step 2](#2-restrict-release-tags).
+  A tag can point at any commit, and both its push and a manual run on it, which anyone with write access can start, run that commit's workflow files with the key.
+  So every `v*` tag must point at a commit on `main`, and release maintainers, who alone can create one, hold signing authority: they cut a release only from a commit on `main`.
 
 Publishing is separate from signing.
 The publish job runs in the `publishing` environment and follows that environment's rules, which [CI Publishing Credentials](CI-PUBLISHING-CREDENTIALS.md#1-protect-the-publishing-and-release-automation-environments) sets up.
@@ -286,6 +287,13 @@ In **Settings → Environments**, create the `template-attestation-signing` envi
 Leave **Required reviewers** off, so that merges and releases sign without a manual step.
 [How CI signs templates](#how-ci-signs-templates) describes the review that happens instead.
 
+That review depends on `main` requiring an approved pull request with code-owner review and an approval after the last push.
+Confirm it before you continue; this prints `1`, `true` and `true`:
+
+```shell
+gh api repos/Ed-Fi-Alliance-OSS/Data-Management-Service/rules/branches/main --jq '.[] | select(.type == "pull_request") | .parameters | .required_approving_review_count, .require_code_owner_review, .require_last_push_approval'
+```
+
 Add no secret yet.
 
 #### 2. Restrict release tags
@@ -293,8 +301,22 @@ Add no secret yet.
 The environment accepts runs on `v*` tags, and anyone who can push to the repository can create a tag.
 A deployment-ref rule checks the tag's name, not whether its commit was reviewed.
 A tag ruleset limits who can create a `v*` tag, though not which commit the tag points at.
+Anyone with write access can also run the template workflows manually on a tag that already exists.
 
-In **Settings → Rules → Rulesets**, create a tag ruleset:
+First, check that every existing `v*` tag points at a commit on `main`.
+From a checkout of the repository, this prints each tag that does not:
+
+```shell
+git fetch origin main
+git ls-remote --tags --refs origin 'v*' | while read -r sha ref; do
+  git fetch -q origin "$ref" && git merge-base --is-ancestor "$sha^{commit}" origin/main || echo "Not on main: ${ref#refs/tags/}"
+done
+```
+
+Delete each tag it prints, with `gh release delete <tag> --cleanup-tag` when a GitHub release uses the tag, or `git push origin --delete <tag>` otherwise.
+Once the ruleset below exists, only release maintainers can delete a `v*` tag.
+
+Then, in **Settings → Rules → Rulesets**, create a tag ruleset:
 
 1. **Name** `Release tag signing`, **Enforcement status** Active.
 2. **Target tags:** include the pattern `v*`.
@@ -406,7 +428,9 @@ Until step 6:
 - Flipping the release to a full release promotes each template's companion, then the template, to the release view.
   Promotion signs nothing, so let the tag runs finish first.
   For a version with no companion, PostgreSQL promotion moves the template alone, and SQL Server promotion fails.
-  Release readiness reports any template that is missing at the release version, and any SQL Server companion.
+  Release readiness reports any template that is missing at the release version, and any missing SQL Server companion.
+- None of this waits for an approval to sign.
+  Publishing follows the `publishing` environment's rules; see [How CI signs templates](#how-ci-signs-templates).
 
 ### Rotating the key
 
@@ -418,7 +442,8 @@ The script never overwrites an existing key file or producer entry.
 2. In a pull request, copy the new element of the printed `publicKeys` array into the `publicKeys` array of the existing `edfi-alliance-ci` producer.
    Do not add a second producer with the same name, because restore rejects it.
    Keep the old key in the array, so templates it already signed still restore.
-3. Right after that pull request merges, install the new private key with the last three lines of the step 3 snippet, which also check the result and delete the key file.
+3. Right after that pull request merges, set `$keyDirectory` to the directory from step 1 again if you are in a new session.
+   Then install the new private key with the last three lines of the step 3 snippet, which also check the result and delete the key file.
 
 If the private key may have been exposed, rotate it, and also remove the old key from `publicKeys` in the same pull request.
 Runs that sign between that merge and the secret replacement use the removed key, and their versions cannot be restored, so replace the secret right after the merge and cut no release in between.
@@ -442,9 +467,13 @@ gh secret list --env template-attestation-signing -R Ed-Fi-Alliance-OSS/Data-Man
 gh secret list -R Ed-Fi-Alliance-OSS/Data-Management-Service
 gh api repos/Ed-Fi-Alliance-OSS/Data-Management-Service/actions/organization-secrets --jq '.secrets[].name'
 
-# Rulesets, and the pull request rule on main (expect require_code_owner_review: true)
-gh api repos/Ed-Fi-Alliance-OSS/Data-Management-Service/rulesets
+# The Release tag signing ruleset with its rules and bypass list (the bypass list shows only to administrators)
+gh api "repos/Ed-Fi-Alliance-OSS/Data-Management-Service/rulesets/$(gh api repos/Ed-Fi-Alliance-OSS/Data-Management-Service/rulesets --jq '.[] | select(.name == "Release tag signing") | .id')"
+
+# The pull request rule on main (expect require_code_owner_review and require_last_push_approval: true)
 gh api repos/Ed-Fi-Alliance-OSS/Data-Management-Service/rules/branches/main --jq '.[] | select(.type == "pull_request") | .parameters'
+
+# Every v* tag points at a commit on main: run the check in setup step 2, which prints nothing when all do
 
 # Variables
 gh variable list -R Ed-Fi-Alliance-OSS/Data-Management-Service
@@ -464,7 +493,7 @@ gh variable list -R Ed-Fi-Alliance-OSS/Data-Management-Service
 1. **Settings are in place.**
    The [inspection](#read-only-inspection) shows the environment with deployment refs limited to `main` and `v*`, no required reviewers, and administrator bypass off.
    The environment lists `TEMPLATE_ATTESTATION_PRIVATE_KEY`, and neither the repository nor the organization does.
-   The `Release tag signing` ruleset is active, `main` requires pull requests with code-owner review, and `TEMPLATE_ATTESTATION_SIGNING_ENABLED` is `true`.
+   The `Release tag signing` ruleset is active with only release maintainers on its bypass list, every `v*` tag points at a commit on `main`, `main` requires pull requests with code-owner review, and `TEMPLATE_ATTESTATION_SIGNING_ENABLED` is `true`.
    After step 6, `MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED` is `true` as well.
 2. **Main runs publish signed templates.**
    After the next merge to `main`, the `Sign` and `Build ... Attestation Companion` jobs of each template run succeed for both Data Standards: PostgreSQL after step 5, and SQL Server after step 6.
@@ -480,10 +509,13 @@ gh variable list -R Ed-Fi-Alliance-OSS/Data-Management-Service
 
    ```powershell
    ./bootstrap-local-dms.ps1 -RestoreTemplate Minimal
+   ./bootstrap-local-dms.ps1 -d
    ./bootstrap-local-dms.ps1 -RestoreTemplate Populated
+   ./bootstrap-local-dms.ps1 -d
    ```
 
-   After step 6, repeat with `-DatabaseEngine mssql`.
+   Restore refuses to start while the stack is running, so each restore is followed by `-d`.
+   After step 6, repeat with `-DatabaseEngine mssql` on every command.
    For SQL Server, the rollout guide also asks for the run URLs and digests of the four published packages, and for a Configuration Service restore with `edfi-alliance-ci` in its trust policy.
 4. **Unsigned and untrusted templates are still refused.**
    A template version published before signing was turned on is refused because it has no companion.

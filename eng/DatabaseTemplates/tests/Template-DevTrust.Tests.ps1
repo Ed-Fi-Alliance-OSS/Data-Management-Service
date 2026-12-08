@@ -195,7 +195,9 @@ Describe "new-template-dev-trust.ps1 -Purpose CI" {
         foreach ($expected in @(
                 "*a ref name does not show that*its commit was reviewed*"
                 "*deployment refs restricted to main and the release tag pattern*"
+                "*administrator bypass off*"
                 "*no required reviewers*"
+                "*approved pull request with code-owner review*"
                 "*enforced tag ruleset restricting release-tag creation, updates, and deletion to*authorized release maintainers*"
                 "*release maintainers tag only commits from main*"
                 "*Never install it as a repository or organization secret*"
@@ -203,5 +205,21 @@ Describe "new-template-dev-trust.ps1 -Purpose CI" {
             $printed | Should -BeLike $expected
         }
         $printed | Should -Not -BeLike "*self-review*" -Because "the signing environment has no reviewers to approve a run"
+    }
+
+    It "describes the same signing-environment protections in its help" {
+        $content = Get-Content -LiteralPath $script:devTrustScript -Raw
+        $help = [regex]::Match($content, '(?s)<#(.*?)#>').Groups[1].Value -replace '\s+', ' '
+        foreach ($expected in @(
+                "*a ref name alone does not show that its commit was reviewed*"
+                "*limited to main and the release tag pattern, with administrator bypass off*"
+                "*no required reviewers*"
+                "*approved pull request with code-owner review*"
+                "*restricts creating, updating, and deleting release tags to authorized release maintainers*"
+                "*tag only commits from main*"
+            )) {
+            $help | Should -BeLike $expected
+        }
+        $help | Should -Not -BeLike "*self-review*" -Because "the signing environment has no reviewers to approve a run"
     }
 }

@@ -30,15 +30,17 @@
 
     The template workflows request that environment only for main and v*.*.* tag refs, but a
     ref name alone does not show that its commit was reviewed: anyone who can create or move
-    a v* tag could otherwise reach the key. GitHub releases an environment secret only after
-    the environment's protection rules pass, so before installing the key the administrator
-    configures:
+    a v* tag could otherwise reach the key. GitHub releases an environment secret only to jobs
+    on refs the environment accepts, so before installing the key the administrator makes sure
+    that all of these hold:
       - deployment-ref restrictions limited to main and the release tag pattern, with
         administrator bypass off;
-      - no required reviewers, so merges and releases sign without waiting: code reaches main
-        only through an approved pull request with code-owner review;
-      - an enforced tag ruleset that restricts creating, updating, and deleting release tags
-        to authorized release maintainers, who tag only commits from main.
+      - no required reviewers, so merges and releases sign without waiting;
+      - main accepts code only through an approved pull request with code-owner review;
+      - an enforced tag ruleset restricts creating, updating, and deleting release tags to
+        authorized release maintainers;
+      - every existing release tag points at a commit on main, and release maintainers tag
+        only commits from main.
 
     Last, the administrator sets the repository variable TEMPLATE_ATTESTATION_SIGNING_ENABLED to
     'true'. It is a non-secret configuration gate, not a trust boundary: while it is unset, template
@@ -157,13 +159,13 @@ if ($Purpose -eq "CI") {
     Write-Host "CI attestation signer generated." -ForegroundColor Green
     Write-Host "  1. Protect the GitHub environment 'template-attestation-signing' BEFORE installing the key."
     Write-Host "     The workflows' ref-name check (main, v*.*.*) is not enough: a ref name does not show that"
-    Write-Host "     its commit was reviewed. GitHub releases the secret only after these protection rules pass:"
+    Write-Host "     its commit was reviewed. Set up the environment and the repository so that all of these hold:"
     Write-Host "       - deployment refs restricted to main and the release tag pattern, with administrator bypass off;"
-    Write-Host "       - no required reviewers, so merges and releases sign without waiting: code reaches main only"
-    Write-Host "         through an approved pull request with code-owner review;"
+    Write-Host "       - no required reviewers, so merges and releases sign without waiting;"
+    Write-Host "       - main accepts code only through an approved pull request with code-owner review;"
     Write-Host "       - an enforced tag ruleset restricting release-tag creation, updates, and deletion to"
     Write-Host "         authorized release maintainers;"
-    Write-Host "       - release maintainers tag only commits from main."
+    Write-Host "       - every existing release tag points at a commit on main, and release maintainers tag only commits from main."
     Write-Host "  2. Install the PRIVATE key only as the secret TEMPLATE_ATTESTATION_PRIVATE_KEY of that environment."
     Write-Host "     Never install it as a repository or organization secret: pull request jobs can read those."
     Write-Host "       $privateKeyPath"

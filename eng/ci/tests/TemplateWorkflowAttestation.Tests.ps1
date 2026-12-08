@@ -233,6 +233,7 @@ Describe "template build workflow attestation wiring (<WorkflowFile>)" -ForEach 
                 "ONLY as a secret of the 'template-attestation-signing' environment"
                 "does not show that its commit was"
                 "deployment refs"
+                "administrator bypass off"
                 "no required reviewers"
                 "approved pull request with code-owner review"
                 "enforced tag ruleset"

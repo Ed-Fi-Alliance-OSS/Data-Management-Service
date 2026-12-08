@@ -602,12 +602,13 @@ jobs:
   # sign fails here rather than publishing unattested. Matching a ref name is not enough to
   # authorize signing either. The boundary is the environment's deployment-ref restrictions,
   # which GitHub checks before releasing the secret and which pull request code cannot edit,
-  # together with the review code needs to reach those refs: an approved pull request with
-  # code-owner review for main, and an enforced release-tag ruleset for v* tags. The environment
-  # has no required reviewers, so merges and releases sign without waiting. The key reaches this
-  # whole job, so it runs on a fresh runner that only downloads the packed template and attests
-  # those exact bytes: it runs no template build, database artifact, dependency restore, or
-  # package packing.
+  # together with what it takes to reach those refs: an approved pull request with code-owner
+  # review for main, and for v* tags an enforced ruleset that lets only release maintainers
+  # create them, so release maintainers hold signing authority and tag only commits from main.
+  # The environment has no required reviewers, so merges and releases sign without waiting.
+  # The key reaches this whole job, so it runs on a fresh runner that only downloads the packed
+  # template and attests those exact bytes: it runs no template build, database artifact,
+  # dependency restore, or package packing.
   sign-template-package:
     name: Sign Populated Template Package
     needs: build-template

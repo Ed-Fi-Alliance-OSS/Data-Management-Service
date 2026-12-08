@@ -1607,8 +1607,9 @@ example). The Configuration Service reads that one file; it does not merge the g
 
 Until a CI-signed release publishes its producer key, sign the packages you deploy with your own key:
 
-1. Create a P-256 signer with `eng/DatabaseTemplates/new-template-dev-trust.ps1 -Purpose Dev`, or keep an
-   equivalent key under your own key management.
+1. Create a P-256 signer with `eng/DatabaseTemplates/new-template-dev-trust.ps1 -Purpose CI`, as
+   [Signing and publishing your own templates](TEMPLATE-ATTESTATION-SIGNING.md#signing-and-publishing-your-own-templates)
+   describes, or keep an equivalent key under your own key management.
 2. Attest each package's exact bytes with `Write-TemplatePackageAttestation` from
    `eng/DatabaseTemplates/Template-Management.psm1`, and place the attestation next to the package as
    `<PackageId>.<Version>.nupkg.attestation.json` in `ArtifactDirectory`.

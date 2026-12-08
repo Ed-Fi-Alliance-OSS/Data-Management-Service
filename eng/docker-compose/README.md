@@ -347,6 +347,9 @@ A few things are specific to the MSSQL path:
   `EdFi.Api.Populated.Template.MsSql.yml` caller workflows invoke them with
   `database_engine: mssql` to build and publish `EdFi.Api.Minimal.Template.MsSql.*` and
   `EdFi.Api.Populated.Template.MsSql.*` NuGet packages alongside the existing PostgreSQL ones.
+  SQL Server publication is held until step 6 of the
+  [Template Attestation Signing setup](../../docs/TEMPLATE-ATTESTATION-SIGNING.md#6-end-the-sql-server-hold)
+  ends the hold; until then, pushes build and verify the SQL Server packages without publishing them.
   On MSSQL the package's data dump is a native `BACKUP DATABASE` `.bak` file (restored with
   `RESTORE DATABASE`); that `.bak` is coupled to the
   `mcr.microsoft.com/mssql/server:2025-latest` image line it was built and verified against
