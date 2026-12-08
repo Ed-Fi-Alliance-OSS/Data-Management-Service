@@ -67,11 +67,11 @@ These spikes investigate features explicitly deferred in `change-queries.md`. Ea
 
 ## Follow-on Stories (spawned by DMS-1185)
 
-Release disposition: none of the follow-ons is must-have for 8.1. Stories 33 and 35 are stretch candidates for 8.1: each ships in 8.1 only if its evidence gates pass before the release cut, and missing the cut moves it to the next release with no API impact, since both are additive index emission only. Stories 34, 36, and 37, and the cross-epic Authorization prerequisite, are post-8.1.
+Release disposition: none of the follow-ons is must-have for 8.1. Story 33 is a stretch candidate for 8.1: it ships in 8.1 only if its evidence gates pass before the release cut, and missing the cut moves it to the next release with no API impact, since it is additive index emission only. Stories 34, 36, and 37, and the cross-epic Authorization prerequisite, are post-8.1. Story 35 was rescoped to a plan-shape test and one predicate change with no index, because the storage-reduction epic left the existing lowered-URI index serving both descriptor probes; it targets 8.1.1 and 8.2.
 
 - `DMS-1357` - `33-tracked-change-index-emission.md` - Evaluate each Tier-1 category with pinned candidate overlays on both providers, emit only the finally selected categories, and rerun the gates against exact generated DDL (8.1 stretch)
 - `DMS-1358` - `34-readchanges-subject-cardinality.md` - After Story 33's candidate-evaluation phase, select and implement provider-appropriate `ReadChanges` relationship subject-cardinality shapes; if the PA category remains blocked, its candidate-overlay rerun triggers the dedicated PA re-evaluation ticket recorded in Story 33's closure rule (post-8.1)
-- `DMS-1359` - `35-mssql-descriptor-identity-index.md` - Emit the SQL Server live descriptor identity index selected by DMS-1185 (8.1 stretch)
+- `DMS-1359` - `35-mssql-descriptor-identity-index.md` - Pin the SQL Server descriptor `/deletes` probes to the existing `UX_Descriptor_UriLowered_ResourceKeyId` and remove a compatibility-level-160 key lookup; supersedes the DMS-1185 `(Discriminator, Namespace, CodeValue)` selection, so no index is added (8.1.1 and 8.2)
 - `DMS-1360` - `36-per-resource-edorg-person-index-emission.md` - After Stories 33 and 34, emit per-resource EdOrg/person tracked-change indexes (post-8.1)
 - `DMS-1361` - `37-tracked-namespace-index-emission.md` - After Story 33 and Authorization Story 22, adapt tracked Namespace predicates and emit tracked namespace indexes (post-8.1)
 

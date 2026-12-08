@@ -872,17 +872,20 @@ public class Given_TrackedChangeQueryPlanner
     [TestCase(
         SqlDialect.Pgsql,
         "LEFT JOIN \"dms\".\"Descriptor\" live ON live.\"ResourceKeyId\" = @ResourceKeyId AND lower((live.\"Namespace\" || '#' || live.\"CodeValue\") COLLATE \"pg_c_utf8\") = lower((c.\"OldNamespace\" || '#' || c.\"OldCodeValue\") COLLATE \"pg_c_utf8\")",
-        "live.\"DocumentId\" IS NULL"
+        "live.\"DescriptorId\" IS NULL",
+        "live.\"DocumentId\""
     )]
     [TestCase(
         SqlDialect.Mssql,
         "LEFT JOIN [dms].[Descriptor] live ON live.[ResourceKeyId] = @ResourceKeyId AND live.[UriLowered] = LOWER((c.[OldNamespace] + N'#' + c.[OldCodeValue]) COLLATE SQL_Latin1_General_CP1_CI_AS)",
-        "live.[DocumentId] IS NULL"
+        "live.[DescriptorId] IS NULL",
+        "live.[DocumentId]"
     )]
     public void It_suppresses_recreated_descriptors_by_resource_key_and_lowered_uri(
         SqlDialect dialect,
         string expectedLiveJoin,
-        string expectedTombstonePredicate
+        string expectedTombstonePredicate,
+        string uncoveredLiveColumn
     )
     {
         TrackedChangeColumnInfo namespaceColumn = ValueColumn(
@@ -922,7 +925,18 @@ public class Given_TrackedChangeQueryPlanner
         plan.Command.Should().NotBeNull();
         string sql = NormalizeSql(plan.Command!.CommandText);
         sql.Should().Contain(expectedLiveJoin);
-        sql.Should().Contain(expectedTombstonePredicate);
+        sql.Should()
+            .Contain(
+                expectedTombstonePredicate,
+                "SQL Server's lowered-URI index carries DescriptorId as its clustered key, so testing it "
+                    + "keeps the recreation probe inside the index it seeks"
+            );
+        sql.Should()
+            .NotContain(
+                uncoveredLiveColumn,
+                "DocumentId is not in SQL Server's lowered-URI index, so testing it costs a key lookup per "
+                    + "recreated descriptor at compatibility level 160"
+            );
         AssertParameter(plan.Command, "@ResourceKeyId", (short)17);
         sql.Should().NotContain("Discriminator");
     }
