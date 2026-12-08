@@ -84,6 +84,22 @@ internal interface IRelationalCompositeTargetCarrier
     /// </param>
     string EmitCaptureTarget(string targetPredicateSql);
 
+    /// <summary>
+    /// Emits the locking statement as <see cref="EmitCaptureTarget(string)"/> does, but reads
+    /// <paramref name="lookupSourceSql"/> first and joins <c>dms.Document</c> to it last, in that order, so
+    /// every natural-key lookup is resolved before the root table and the document are read. It is still one
+    /// statement. Only SQL Server emits this form; the default refuses it.
+    /// </summary>
+    /// <param name="targetPredicateSql">
+    /// Join predicate over the aliased <c>dms.Document</c> row and the source, for example
+    /// <c>d.[DocumentId] = nk.[DocumentId] AND d.[ResourceKeyId] = @resourceKeyId</c>.
+    /// </param>
+    /// <param name="lookupSourceSql">The table source the capture reads before <c>dms.Document</c>.</param>
+    string EmitCaptureTarget(string targetPredicateSql, string lookupSourceSql) =>
+        throw new NotSupportedException(
+            $"The {GetType().Name} captures its target through a predicate only, with no lookup source."
+        );
+
     /// <summary>Expression yielding the captured document id, or SQL NULL when no target was observed.</summary>
     string CapturedTargetIdExpression { get; }
 
@@ -273,19 +289,48 @@ internal sealed class MssqlCompositeTargetCarrier : IRelationalCompositeTargetCa
         ArgumentException.ThrowIfNullOrWhiteSpace(targetPredicateSql);
 
         return $"""
-            SELECT
-                @{DocumentIdVariable} = d.[DocumentId],
-                @{ContentVersionVariable} = d.[ContentVersion],
-                @{DocumentUuidVariable} = d.[DocumentUuid]
+            {CaptureAssignmentSelect}
             FROM [dms].[Document] d WITH (UPDLOCK, ROWLOCK)
             WHERE {targetPredicateSql};
 
-            SELECT
-                @{DocumentIdVariable} AS [DocumentId],
-                @{ContentVersionVariable} AS [ContentVersion],
-                @{DocumentUuidVariable} AS [DocumentUuid];
+            {CaptureProjectionSelect}
             """;
     }
+
+    /// <summary>
+    /// Reads the lookup source first and joins <c>dms.Document</c> last under <c>OPTION (FORCE ORDER)</c>.
+    /// The hint must cover the whole statement: on the predicate form it would put <c>dms.Document</c> first
+    /// and scan it. The resource-key filter sits in the inner join's <c>ON</c>, the same predicate as a
+    /// <c>WHERE</c> for an inner join.
+    /// </summary>
+    public string EmitCaptureTarget(string targetPredicateSql, string lookupSourceSql)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(targetPredicateSql);
+        ArgumentException.ThrowIfNullOrWhiteSpace(lookupSourceSql);
+
+        return $"""
+            {CaptureAssignmentSelect}
+            FROM {lookupSourceSql}
+            INNER JOIN [dms].[Document] d WITH (UPDLOCK, ROWLOCK) ON {targetPredicateSql}
+            OPTION (FORCE ORDER);
+
+            {CaptureProjectionSelect}
+            """;
+    }
+
+    private static string CaptureAssignmentSelect => $"""
+        SELECT
+            @{DocumentIdVariable} = d.[DocumentId],
+            @{ContentVersionVariable} = d.[ContentVersion],
+            @{DocumentUuidVariable} = d.[DocumentUuid]
+        """;
+
+    private static string CaptureProjectionSelect => $"""
+        SELECT
+            @{DocumentIdVariable} AS [DocumentId],
+            @{ContentVersionVariable} AS [ContentVersion],
+            @{DocumentUuidVariable} AS [DocumentUuid];
+        """;
 
     public string CapturedTargetIdExpression => $"@{DocumentIdVariable}";
 

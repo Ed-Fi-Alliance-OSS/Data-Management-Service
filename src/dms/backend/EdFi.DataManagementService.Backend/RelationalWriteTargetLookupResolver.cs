@@ -80,19 +80,39 @@ internal static class RelationalWriteTargetLookupSupport
     private const string ResourceKeyIdParameterName = "@resourceKeyId";
     private const string DocumentUuidParameterName = "@documentUuid";
     private const string DescriptorUriParameterName = "@descriptorUri";
+    private const string RootLinkAlias = "nk";
 
     /// <summary>
-    /// Builds the POST target predicate over the aliased <c>dms.Document</c> row <c>d</c> from the
-    /// resource's own natural key: one scalar <c>=</c> subselect reads the root table's
-    /// <c>DocumentId</c> through the <c>UX_&lt;R&gt;_NK</c> columns, filtered to the request's resource key.
-    /// Descriptor parts compare the stored <c>int DescriptorId</c> through a lowered-URI descriptor
-    /// subselect; each identity reference compares its <c>_DocumentId</c> FK through a subselect of the
-    /// referenced root or abstract identity table. Every level is a scalar subselect, so a key that admits
-    /// more than one row fails the statement instead of silently picking one. A value no stored row can
-    /// hold binds nothing and yields the no-match predicate. Returned as a <see cref="RelationalCommand"/>
-    /// whose text is the bare predicate, so the composite rewriter can rename its parameters.
+    /// Builds the POST captured target from the resource's own natural key: a predicate over the aliased
+    /// <c>dms.Document</c> row <c>d</c>, and on SQL Server a lookup source that the capture reads ahead of
+    /// <c>dms.Document</c>. One scalar subselect reads the root table's <c>DocumentId</c> through the
+    /// <c>UX_&lt;R&gt;_NK</c> columns, filtered to the request's resource key. Descriptor parts compare the
+    /// stored <c>int DescriptorId</c> through a lowered-URI descriptor lookup; each identity reference compares
+    /// its <c>_DocumentId</c> FK through a lookup of the referenced root or abstract identity table. Every
+    /// level is a scalar subselect, so a key that admits more than one row fails the statement instead of
+    /// silently picking one.
     /// </summary>
-    public static RelationalCommand BuildNaturalKeyCaptureTargetPredicate(
+    /// <remarks>
+    /// <para>
+    /// On PostgreSQL, and for a key of scalars only, the predicate holds the whole lookup inline,
+    /// <c>d.DocumentId = (&lt;root subselect&gt;) AND d.ResourceKeyId = @resourceKeyId</c>, carries every
+    /// parameter, and there is no lookup source.
+    /// </para>
+    /// <para>
+    /// On SQL Server, when the key holds a reference or a descriptor, the source chains each lookup as a
+    /// one-row derived table with <c>CROSS APPLY</c>, in dependency order, and ends with the root subselect as
+    /// <c>nk</c>: <c>&lt;lookups&gt; CROSS APPLY (SELECT (&lt;root subselect&gt;) AS [DocumentId]) nk</c>. It
+    /// carries every <c>@nkN</c> parameter. The predicate is
+    /// <c>d.[DocumentId] = nk.[DocumentId] AND d.[ResourceKeyId] = @resourceKeyId</c>. Read under
+    /// <c>OPTION (FORCE ORDER)</c>, every lookup is resolved before the root is read by one seek on every key
+    /// column, and the capture stays one statement.
+    /// </para>
+    /// <para>
+    /// A value no stored row can hold binds nothing and yields the no-match predicate with no source. Both
+    /// commands carry their own parameters, so the composite rewriter can rename them separately.
+    /// </para>
+    /// </remarks>
+    public static (RelationalCommand Predicate, RelationalCommand? LookupSource) BuildNaturalKeyCaptureTarget(
         MappingSet mappingSet,
         ResourceWritePlan writePlan,
         DocumentIdentity documentIdentity
@@ -111,27 +131,57 @@ internal static class RelationalWriteTargetLookupSupport
             documentIdentity
         );
         RelationalParameter resourceKeyIdParameter = new(ResourceKeyIdParameterName, resourceKeyId);
+        var resourceKeyPredicate =
+            $" AND {builder.Column("d", "ResourceKeyId")} = {ResourceKeyIdParameterName}";
 
-        return builder.TryBuildRootSubselect(out var rootSubselect)
-            ? new RelationalCommand(
-                $"{builder.Column("d", "DocumentId")} = {rootSubselect}"
-                    + $" AND {builder.Column("d", "ResourceKeyId")} = {ResourceKeyIdParameterName}",
-                [.. builder.Parameters, resourceKeyIdParameter]
-            )
-            : new RelationalCommand(
-                $"{builder.Column("d", "DocumentId")} IS NULL"
-                    + $" AND {builder.Column("d", "ResourceKeyId")} = {ResourceKeyIdParameterName}",
-                [resourceKeyIdParameter]
+        if (!builder.TryBuildRootSubselect(out var rootSubselect))
+        {
+            return (
+                new RelationalCommand(
+                    $"{builder.Column("d", "DocumentId")} IS NULL{resourceKeyPredicate}",
+                    [resourceKeyIdParameter]
+                ),
+                null
             );
+        }
+
+        if (builder.LookupChainSql is not { } lookupChainSql)
+        {
+            return (
+                new RelationalCommand(
+                    $"{builder.Column("d", "DocumentId")} = {rootSubselect}{resourceKeyPredicate}",
+                    [.. builder.Parameters, resourceKeyIdParameter]
+                ),
+                null
+            );
+        }
+
+        var documentIdColumn = NaturalKeyCapturePredicateBuilder.QuoteIdentifier(
+            mappingSet.Key.Dialect,
+            "DocumentId"
+        );
+
+        return (
+            new RelationalCommand(
+                $"{builder.Column("d", "DocumentId")} = {builder.Column(RootLinkAlias, "DocumentId")}"
+                    + resourceKeyPredicate,
+                [resourceKeyIdParameter]
+            ),
+            new RelationalCommand(
+                $"{lookupChainSql}\nCROSS APPLY (SELECT {rootSubselect} AS {documentIdColumn}) {RootLinkAlias}",
+                builder.Parameters
+            )
+        );
     }
 
     /// <summary>
     /// Appends the POST captured-target statement for <paramref name="documentIdentity"/> to
-    /// <paramref name="builder"/>: the natural-key capture predicate from
-    /// <see cref="BuildNaturalKeyCaptureTargetPredicate"/>, with its parameters renamed for the composite
-    /// command at the builder's next ordinal. The composite first phase and the database tests both capture
-    /// through this method, so the tests run the statement production runs. Returns the capture statement's
-    /// ordinal.
+    /// <paramref name="builder"/>: the natural-key capture target from
+    /// <see cref="BuildNaturalKeyCaptureTarget"/>, with the parameters of its lookup source and of its
+    /// predicate renamed for the composite command at the builder's next ordinal. Their parameters are
+    /// disjoint, so each is rewritten on its own; the source's come first. The composite first phase and the
+    /// database tests both capture through this method, so the tests run the statement production runs.
+    /// Returns the capture statement's ordinal.
     /// </summary>
     public static int AppendNaturalKeyCaptureTarget(
         RelationalCompositeCommandBuilder builder,
@@ -142,13 +192,22 @@ internal static class RelationalWriteTargetLookupSupport
     {
         ArgumentNullException.ThrowIfNull(builder);
 
-        var rewritten = RelationalCompositeStatementRewriter.Rewrite(
-            BuildNaturalKeyCaptureTargetPredicate(mappingSet, writePlan, documentIdentity),
+        var (predicate, lookupSource) = BuildNaturalKeyCaptureTarget(mappingSet, writePlan, documentIdentity);
+        var ordinal = builder.NextOrdinal;
+        var rewrittenSource = lookupSource is null
+            ? null
+            : RelationalCompositeStatementRewriter.Rewrite(lookupSource, builder.Allocator, ordinal);
+        var rewrittenPredicate = RelationalCompositeStatementRewriter.Rewrite(
+            predicate,
             builder.Allocator,
-            builder.NextOrdinal
+            ordinal
         );
 
-        return builder.AppendCaptureTarget(rewritten.Sql, rewritten.Parameters);
+        return builder.AppendCaptureTarget(
+            rewrittenPredicate.Sql,
+            [.. rewrittenSource?.Parameters ?? [], .. rewrittenPredicate.Parameters],
+            rewrittenSource?.Sql
+        );
     }
 
     /// <summary>

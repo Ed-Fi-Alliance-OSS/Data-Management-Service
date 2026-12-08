@@ -42,6 +42,7 @@ internal sealed class RelationalCompositeCommandBuilder
     private readonly RelationalCommandBudget _budget;
 
     private string? _capturedTargetPredicate;
+    private string? _capturedLookupSource;
     private bool _sealed;
 
     public RelationalCompositeCommandBuilder(
@@ -89,7 +90,17 @@ internal sealed class RelationalCompositeCommandBuilder
     /// <see cref="RelationalCompositeCapturedTarget"/>, or <see langword="null"/> when no target row
     /// matched the predicate.
     /// </summary>
-    public int AppendCaptureTarget(string targetPredicateSql, IReadOnlyList<RelationalParameter> parameters)
+    /// <param name="targetPredicateSql">Predicate over the aliased <c>dms.Document</c> row <c>d</c>.</param>
+    /// <param name="parameters">Every parameter of the predicate and of the lookup source.</param>
+    /// <param name="lookupSourceSql">
+    /// A table source the capture reads before <c>dms.Document</c>, or <see langword="null"/> when the
+    /// predicate alone addresses the target. Supported by the SQL Server carrier only.
+    /// </param>
+    public int AppendCaptureTarget(
+        string targetPredicateSql,
+        IReadOnlyList<RelationalParameter> parameters,
+        string? lookupSourceSql = null
+    )
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(targetPredicateSql);
 
@@ -111,13 +122,16 @@ internal sealed class RelationalCompositeCommandBuilder
 
         var ordinal = Append(
             "capture-target",
-            _dialect.Carrier.EmitCaptureTarget(targetPredicateSql),
+            lookupSourceSql is null
+                ? _dialect.Carrier.EmitCaptureTarget(targetPredicateSql)
+                : _dialect.Carrier.EmitCaptureTarget(targetPredicateSql, lookupSourceSql),
             parameters,
             RelationalCompositeResultShape.Rows,
             ReadCapturedTargetAsync
         );
 
         _capturedTargetPredicate = targetPredicateSql;
+        _capturedLookupSource = lookupSourceSql;
 
         return ordinal;
     }
@@ -304,20 +318,24 @@ internal sealed class RelationalCompositeCommandBuilder
     /// Fails the build when a statement after the capture re-observes the target instead of consuming the
     /// captured decision. This is the mechanical guarantee behind same-state correctness: each statement
     /// takes its own snapshot under READ COMMITTED, so a repeated predicate is a new observation that a
-    /// concurrent insert can satisfy.
+    /// concurrent insert can satisfy. A capture with a lookup source keeps the natural-key lookup in the
+    /// source, so repeating the source is a fresh observation too.
     /// </summary>
     private void GuardAgainstFreshTargetRecheck(string label, string sql)
     {
-        if (
-            _capturedTargetPredicate is null
-            || !sql.Contains(_capturedTargetPredicate, StringComparison.Ordinal)
-        )
+        GuardAgainstRepeated(label, sql, "predicate", _capturedTargetPredicate);
+        GuardAgainstRepeated(label, sql, "lookup source", _capturedLookupSource);
+    }
+
+    private void GuardAgainstRepeated(string label, string sql, string capturedPart, string? capturedSql)
+    {
+        if (capturedSql is null || !sql.Contains(capturedSql, StringComparison.Ordinal))
         {
             return;
         }
 
         throw new InvalidOperationException(
-            $"Statement '{label}' repeats the captured target predicate '{_capturedTargetPredicate}'. "
+            $"Statement '{label}' repeats the captured target {capturedPart} '{capturedSql}'. "
                 + "Statements after the capture must consume the carrier's captured expressions "
                 + $"('{_dialect.Carrier.CapturedTargetIdExpression}' / "
                 + $"'{_dialect.Carrier.CapturedTargetPresentPredicate}'), because each statement takes a "

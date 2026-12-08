@@ -76,16 +76,34 @@ internal static class NaturalKeyCaptureTestIdentities
             )),
         ]);
 
-    public static RelationalCommand Build(
+    public static (RelationalCommand Predicate, RelationalCommand? LookupSource) BuildTarget(
         MappingSet mappingSet,
         QualifiedResourceName resource,
         DocumentIdentity identity
     ) =>
-        RelationalWriteTargetLookupSupport.BuildNaturalKeyCaptureTargetPredicate(
+        RelationalWriteTargetLookupSupport.BuildNaturalKeyCaptureTarget(
             mappingSet,
             mappingSet.WritePlansByResource[resource],
             identity
         );
+
+    /// <summary>
+    /// The capture target as one command: the predicate's text, with every parameter in the order the capture
+    /// statement binds them, the lookup source's first and then the predicate's.
+    /// </summary>
+    public static RelationalCommand Build(
+        MappingSet mappingSet,
+        QualifiedResourceName resource,
+        DocumentIdentity identity
+    )
+    {
+        var (predicate, lookupSource) = BuildTarget(mappingSet, resource, identity);
+
+        return new RelationalCommand(
+            predicate.CommandText,
+            [.. lookupSource?.Parameters ?? [], .. predicate.Parameters]
+        );
+    }
 }
 
 [TestFixture]
@@ -93,6 +111,10 @@ public class Given_The_Natural_Key_Capture_Predicate_Builder
 {
     private const string PgsqlNoMatch = """d."DocumentId" IS NULL AND d."ResourceKeyId" = @resourceKeyId""";
     private const string MssqlNoMatch = "d.[DocumentId] IS NULL AND d.[ResourceKeyId] = @resourceKeyId";
+
+    /// <summary>The SQL Server predicate whenever the key holds a lookup: the root is read in the source.</summary>
+    private const string MssqlLinkedPredicate =
+        "d.[DocumentId] = nk.[DocumentId] AND d.[ResourceKeyId] = @resourceKeyId";
 
     private static MappingSet MappingSet(SqlDialect dialect) => NaturalKeyLookupTestMappingSets.Ds52(dialect);
 
@@ -115,6 +137,14 @@ public class Given_The_Natural_Key_Capture_Predicate_Builder
         );
 
         command.CommandText.Should().Be(expectedSql);
+        NaturalKeyCaptureTestIdentities
+            .BuildTarget(
+                mappingSet,
+                NaturalKeyCaptureTestIdentities.School,
+                NaturalKeyCaptureTestIdentities.SchoolIdentity()
+            )
+            .LookupSource.Should()
+            .BeNull("a key of scalars only keeps the inline predicate on both engines");
         command
             .Parameters.Select(parameter => (parameter.Name, parameter.Value))
             .Should()
@@ -130,28 +160,42 @@ public class Given_The_Natural_Key_Capture_Predicate_Builder
     )]
     [TestCase(
         SqlDialect.Mssql,
-        "d.[DocumentId] = (SELECT root.[DocumentId] FROM [edfi].[Program] root WHERE root.[EducationOrganization_DocumentId] = (SELECT t1.[DocumentId] FROM [edfi].[EducationOrganizationIdentity] t1 WHERE t1.[EducationOrganizationId] = @nk1) AND root.[ProgramName] = @nk2 AND root.[ProgramTypeDescriptor_DescriptorId] = (SELECT x1.[DescriptorId] FROM [dms].[Descriptor] x1 WHERE x1.[UriLowered] = LOWER(@nk3 COLLATE SQL_Latin1_General_CP1_CI_AS) AND x1.[ResourceKeyId] = CAST({0} AS smallint))) AND d.[ResourceKeyId] = @resourceKeyId"
+        MssqlLinkedPredicate,
+        """
+        (SELECT (SELECT t1.[DocumentId] FROM [edfi].[EducationOrganizationIdentity] t1 WHERE t1.[EducationOrganizationId] = @nk1) AS [Id]) k1
+        CROSS APPLY (SELECT (SELECT x1.[DescriptorId] FROM [dms].[Descriptor] x1 WHERE x1.[UriLowered] = LOWER(@nk3 COLLATE SQL_Latin1_General_CP1_CI_AS) AND x1.[ResourceKeyId] = CAST({0} AS smallint)) AS [Id]) k2
+        CROSS APPLY (SELECT (SELECT root.[DocumentId] FROM [edfi].[Program] root WHERE root.[EducationOrganization_DocumentId] = k1.[Id] AND root.[ProgramName] = @nk2 AND root.[ProgramTypeDescriptor_DescriptorId] = k2.[Id]) AS [DocumentId]) nk
+        """
     )]
     public void It_captures_an_own_descriptor_part_and_an_abstract_reference_target(
         SqlDialect dialect,
-        string expectedSqlFormat
+        string expectedSqlFormat,
+        string? expectedSourceFormat = null
     )
     {
         var mappingSet = MappingSet(dialect);
+        var descriptorResourceKeyId = mappingSet.ResourceKeyIdByResource[
+            NaturalKeyLookupTestMappingSets.ProgramTypeDescriptor
+        ];
 
+        var target = NaturalKeyCaptureTestIdentities.BuildTarget(
+            mappingSet,
+            NaturalKeyCaptureTestIdentities.Program,
+            NaturalKeyCaptureTestIdentities.ProgramIdentity()
+        );
         var command = NaturalKeyCaptureTestIdentities.Build(
             mappingSet,
             NaturalKeyCaptureTestIdentities.Program,
             NaturalKeyCaptureTestIdentities.ProgramIdentity()
         );
 
-        command
-            .CommandText.Should()
+        target.Predicate.CommandText.Should().Be(string.Format(expectedSqlFormat, descriptorResourceKeyId));
+        (target.LookupSource?.CommandText)
+            .Should()
             .Be(
-                string.Format(
-                    expectedSqlFormat,
-                    mappingSet.ResourceKeyIdByResource[NaturalKeyLookupTestMappingSets.ProgramTypeDescriptor]
-                )
+                expectedSourceFormat is null
+                    ? null
+                    : string.Format(expectedSourceFormat, descriptorResourceKeyId)
             );
         command
             .Parameters.Select(parameter => parameter.Value)
@@ -170,22 +214,33 @@ public class Given_The_Natural_Key_Capture_Predicate_Builder
     )]
     [TestCase(
         SqlDialect.Mssql,
-        "d.[DocumentId] = (SELECT root.[DocumentId] FROM [edfi].[Section] root WHERE root.[CourseOffering_DocumentId] = (SELECT t1.[DocumentId] FROM [edfi].[CourseOffering] t1 WHERE t1.[LocalCourseCode] = @nk1 AND t1.[SchoolId_Unified] = @nk2 AND t1.[Session_SchoolYear] = @nk3 AND t1.[Session_SessionName] = @nk4) AND root.[SectionIdentifier] = @nk5) AND d.[ResourceKeyId] = @resourceKeyId"
+        MssqlLinkedPredicate,
+        """
+        (SELECT (SELECT t1.[DocumentId] FROM [edfi].[CourseOffering] t1 WHERE t1.[LocalCourseCode] = @nk1 AND t1.[SchoolId_Unified] = @nk2 AND t1.[Session_SchoolYear] = @nk3 AND t1.[Session_SessionName] = @nk4) AS [Id]) k1
+        CROSS APPLY (SELECT (SELECT root.[DocumentId] FROM [edfi].[Section] root WHERE root.[CourseOffering_DocumentId] = k1.[Id] AND root.[SectionIdentifier] = @nk5) AS [DocumentId]) nk
+        """
     )]
     public void It_captures_a_reference_once_and_writes_a_key_unified_target_column_once(
         SqlDialect dialect,
-        string expectedSql
+        string expectedSql,
+        string? expectedSource = null
     )
     {
         // CourseOffering's schoolReference.schoolId and sessionReference.schoolId share SchoolId_Unified, and
         // Section feeds both from $.courseOfferingReference.schoolId.
+        var target = NaturalKeyCaptureTestIdentities.BuildTarget(
+            MappingSet(dialect),
+            NaturalKeyCaptureTestIdentities.Section,
+            NaturalKeyCaptureTestIdentities.SectionIdentity()
+        );
         var command = NaturalKeyCaptureTestIdentities.Build(
             MappingSet(dialect),
             NaturalKeyCaptureTestIdentities.Section,
             NaturalKeyCaptureTestIdentities.SectionIdentity()
         );
 
-        command.CommandText.Should().Be(expectedSql);
+        target.Predicate.CommandText.Should().Be(expectedSql);
+        (target.LookupSource?.CommandText).Should().Be(expectedSource);
         command
             .Parameters.Take(5)
             .Select(parameter => parameter.Value)
@@ -199,33 +254,50 @@ public class Given_The_Natural_Key_Capture_Predicate_Builder
     )]
     [TestCase(
         SqlDialect.Mssql,
-        "d.[DocumentId] = (SELECT root.[DocumentId] FROM [edfi].[Grade] root WHERE root.[GradeTypeDescriptor_DescriptorId] = (SELECT x1.[DescriptorId] FROM [dms].[Descriptor] x1 WHERE x1.[UriLowered] = LOWER(@nk1 COLLATE SQL_Latin1_General_CP1_CI_AS) AND x1.[ResourceKeyId] = CAST({0} AS smallint)) AND root.[GradingPeriodGradingPeriod_DocumentId] = (SELECT t1.[DocumentId] FROM [edfi].[GradingPeriod] t1 WHERE t1.[GradingPeriodDescriptor_DescriptorId] = (SELECT x2.[DescriptorId] FROM [dms].[Descriptor] x2 WHERE x2.[UriLowered] = LOWER(@nk2 COLLATE SQL_Latin1_General_CP1_CI_AS) AND x2.[ResourceKeyId] = CAST({1} AS smallint)) AND t1.[GradingPeriodName] = @nk3 AND t1.[School_SchoolId] = @nk4 AND t1.[SchoolYear_SchoolYear] = @nk5) AND root.[StudentSectionAssociation_DocumentId] = (SELECT t2.[DocumentId] FROM [edfi].[StudentSectionAssociation] t2 WHERE t2.[BeginDate] = @nk6 AND t2.[Section_LocalCourseCode] = @nk7 AND t2.[Section_SchoolId] = @nk8 AND t2.[Section_SchoolYear] = @nk9 AND t2.[Section_SectionIdentifier] = @nk10 AND t2.[Section_SessionName] = @nk11 AND t2.[Student_StudentUniqueId] = @nk12)) AND d.[ResourceKeyId] = @resourceKeyId"
+        MssqlLinkedPredicate,
+        """
+        (SELECT (SELECT x1.[DescriptorId] FROM [dms].[Descriptor] x1 WHERE x1.[UriLowered] = LOWER(@nk1 COLLATE SQL_Latin1_General_CP1_CI_AS) AND x1.[ResourceKeyId] = CAST({0} AS smallint)) AS [Id]) k1
+        CROSS APPLY (SELECT (SELECT x2.[DescriptorId] FROM [dms].[Descriptor] x2 WHERE x2.[UriLowered] = LOWER(@nk2 COLLATE SQL_Latin1_General_CP1_CI_AS) AND x2.[ResourceKeyId] = CAST({1} AS smallint)) AS [Id]) k2
+        CROSS APPLY (SELECT (SELECT t1.[DocumentId] FROM [edfi].[GradingPeriod] t1 WHERE t1.[GradingPeriodDescriptor_DescriptorId] = k2.[Id] AND t1.[GradingPeriodName] = @nk3 AND t1.[School_SchoolId] = @nk4 AND t1.[SchoolYear_SchoolYear] = @nk5) AS [Id]) k3
+        CROSS APPLY (SELECT (SELECT t2.[DocumentId] FROM [edfi].[StudentSectionAssociation] t2 WHERE t2.[BeginDate] = @nk6 AND t2.[Section_LocalCourseCode] = @nk7 AND t2.[Section_SchoolId] = @nk8 AND t2.[Section_SchoolYear] = @nk9 AND t2.[Section_SectionIdentifier] = @nk10 AND t2.[Section_SessionName] = @nk11 AND t2.[Student_StudentUniqueId] = @nk12) AS [Id]) k4
+        CROSS APPLY (SELECT (SELECT root.[DocumentId] FROM [edfi].[Grade] root WHERE root.[GradeTypeDescriptor_DescriptorId] = k1.[Id] AND root.[GradingPeriodGradingPeriod_DocumentId] = k3.[Id] AND root.[StudentSectionAssociation_DocumentId] = k4.[Id]) AS [DocumentId]) nk
+        """
     )]
     public void It_resolves_descriptor_parts_inside_referenced_identities_to_descriptor_ids(
         SqlDialect dialect,
-        string expectedSqlFormat
+        string expectedSqlFormat,
+        string? expectedSourceFormat = null
     )
     {
         var mappingSet = MappingSet(dialect);
+        object[] descriptorResourceKeyIds =
+        [
+            mappingSet.ResourceKeyIdByResource[new QualifiedResourceName("Ed-Fi", "GradeTypeDescriptor")],
+            mappingSet.ResourceKeyIdByResource[new QualifiedResourceName("Ed-Fi", "GradingPeriodDescriptor")],
+        ];
 
+        var target = NaturalKeyCaptureTestIdentities.BuildTarget(
+            mappingSet,
+            NaturalKeyCaptureTestIdentities.Grade,
+            NaturalKeyCaptureTestIdentities.GradeIdentity()
+        );
         var command = NaturalKeyCaptureTestIdentities.Build(
             mappingSet,
             NaturalKeyCaptureTestIdentities.Grade,
             NaturalKeyCaptureTestIdentities.GradeIdentity()
         );
 
-        command
-            .CommandText.Should()
+        // On SQL Server the descriptor inside the GradingPeriod reference (k2) is linked before GradingPeriod
+        // (k3), which reads it.
+        target
+            .Predicate.CommandText.Should()
+            .Be(string.Format(expectedSqlFormat, descriptorResourceKeyIds));
+        (target.LookupSource?.CommandText)
+            .Should()
             .Be(
-                string.Format(
-                    expectedSqlFormat,
-                    mappingSet.ResourceKeyIdByResource[
-                        new QualifiedResourceName("Ed-Fi", "GradeTypeDescriptor")
-                    ],
-                    mappingSet.ResourceKeyIdByResource[
-                        new QualifiedResourceName("Ed-Fi", "GradingPeriodDescriptor")
-                    ]
-                )
+                expectedSourceFormat is null
+                    ? null
+                    : string.Format(expectedSourceFormat, descriptorResourceKeyIds)
             );
         command.Parameters[5].Value.Should().Be(new DateOnly(2026, 8, 20));
     }
@@ -236,41 +308,37 @@ public class Given_The_Natural_Key_Capture_Predicate_Builder
     )
     {
         var mappingSet = MappingSet(dialect);
-        RelationalCommand[] commands =
+        (QualifiedResourceName Resource, DocumentIdentity Identity)[] keys =
         [
-            NaturalKeyCaptureTestIdentities.Build(
-                mappingSet,
-                NaturalKeyCaptureTestIdentities.School,
-                NaturalKeyCaptureTestIdentities.SchoolIdentity()
-            ),
-            NaturalKeyCaptureTestIdentities.Build(
-                mappingSet,
-                NaturalKeyCaptureTestIdentities.Program,
-                NaturalKeyCaptureTestIdentities.ProgramIdentity()
-            ),
-            NaturalKeyCaptureTestIdentities.Build(
-                mappingSet,
-                NaturalKeyCaptureTestIdentities.Section,
-                NaturalKeyCaptureTestIdentities.SectionIdentity()
-            ),
-            NaturalKeyCaptureTestIdentities.Build(
-                mappingSet,
-                NaturalKeyCaptureTestIdentities.Grade,
-                NaturalKeyCaptureTestIdentities.GradeIdentity()
-            ),
+            (NaturalKeyCaptureTestIdentities.School, NaturalKeyCaptureTestIdentities.SchoolIdentity()),
+            (NaturalKeyCaptureTestIdentities.Program, NaturalKeyCaptureTestIdentities.ProgramIdentity()),
+            (NaturalKeyCaptureTestIdentities.Section, NaturalKeyCaptureTestIdentities.SectionIdentity()),
+            (NaturalKeyCaptureTestIdentities.Grade, NaturalKeyCaptureTestIdentities.GradeIdentity()),
         ];
 
-        foreach (var command in commands)
+        foreach (var (resource, identity) in keys)
         {
-            foreach (var forbidden in new[] { " TOP ", " LIMIT ", " IN ", " IN(", "EXISTS", " JOIN ", "@g" })
-            {
-                command.CommandText.Should().NotContainEquivalentOf(forbidden);
-            }
+            var (predicate, lookupSource) = NaturalKeyCaptureTestIdentities.BuildTarget(
+                mappingSet,
+                resource,
+                identity
+            );
 
-            command
-                .Parameters.Select(parameter => parameter.Name)
-                .Should()
-                .OnlyContain(name => name.StartsWith("@nk") || name == "@resourceKeyId");
+            // The SQL Server lookup chain joins its links with CROSS APPLY, never with JOIN.
+            foreach (var command in new[] { predicate, lookupSource }.OfType<RelationalCommand>())
+            {
+                foreach (
+                    var forbidden in new[] { " TOP ", " LIMIT ", " IN ", " IN(", "EXISTS", " JOIN ", "@g" }
+                )
+                {
+                    command.CommandText.Should().NotContainEquivalentOf(forbidden);
+                }
+
+                command
+                    .Parameters.Select(parameter => parameter.Name)
+                    .Should()
+                    .OnlyContain(name => name.StartsWith("@nk") || name == "@resourceKeyId");
+            }
         }
     }
 
@@ -279,13 +347,13 @@ public class Given_The_Natural_Key_Capture_Predicate_Builder
         [Values(SqlDialect.Pgsql, SqlDialect.Mssql)] SqlDialect dialect
     )
     {
-        var command = NaturalKeyCaptureTestIdentities.Build(
+        var target = NaturalKeyCaptureTestIdentities.BuildTarget(
             MappingSet(dialect),
             NaturalKeyCaptureTestIdentities.Program,
             NaturalKeyCaptureTestIdentities.ProgramIdentity(programName: new string('p', 61))
         );
 
-        AssertNoMatch(dialect, command);
+        AssertNoMatch(dialect, target);
     }
 
     [Test]
@@ -293,7 +361,7 @@ public class Given_The_Natural_Key_Capture_Predicate_Builder
         [Values(SqlDialect.Pgsql, SqlDialect.Mssql)] SqlDialect dialect
     )
     {
-        var command = NaturalKeyCaptureTestIdentities.Build(
+        var target = NaturalKeyCaptureTestIdentities.BuildTarget(
             MappingSet(dialect),
             NaturalKeyCaptureTestIdentities.Program,
             NaturalKeyCaptureTestIdentities.ProgramIdentity(
@@ -302,19 +370,19 @@ public class Given_The_Natural_Key_Capture_Predicate_Builder
             )
         );
 
-        AssertNoMatch(dialect, command);
+        AssertNoMatch(dialect, target);
     }
 
     [Test]
     public void It_matches_nothing_on_postgresql_when_a_value_contains_nul()
     {
-        var command = NaturalKeyCaptureTestIdentities.Build(
+        var target = NaturalKeyCaptureTestIdentities.BuildTarget(
             MappingSet(SqlDialect.Pgsql),
             NaturalKeyCaptureTestIdentities.Program,
             NaturalKeyCaptureTestIdentities.ProgramIdentity(programName: "Robo\0tics")
         );
 
-        AssertNoMatch(SqlDialect.Pgsql, command);
+        AssertNoMatch(SqlDialect.Pgsql, target);
     }
 
     [Test]
@@ -322,13 +390,13 @@ public class Given_The_Natural_Key_Capture_Predicate_Builder
         [Values(SqlDialect.Pgsql, SqlDialect.Mssql)] SqlDialect dialect
     )
     {
-        var command = NaturalKeyCaptureTestIdentities.Build(
+        var target = NaturalKeyCaptureTestIdentities.BuildTarget(
             MappingSet(dialect),
             NaturalKeyCaptureTestIdentities.Program,
             NaturalKeyCaptureTestIdentities.ProgramIdentity(educationOrganizationId: "not-a-number")
         );
 
-        AssertNoMatch(dialect, command);
+        AssertNoMatch(dialect, target);
     }
 
     [Test]
@@ -365,30 +433,42 @@ public class Given_The_Natural_Key_Capture_Predicate_Builder
         [Values(SqlDialect.Pgsql, SqlDialect.Mssql)] SqlDialect dialect
     )
     {
-        var command = NaturalKeyCaptureTestIdentities.Build(
+        var (predicate, lookupSource) = NaturalKeyCaptureTestIdentities.BuildTarget(
             MappingSet(dialect),
             NaturalKeyCaptureTestIdentities.Grade,
             NaturalKeyCaptureTestIdentities.GradeIdentity()
         );
+        var allocator = new RelationalCompositeParameterAllocator();
 
-        var rewritten = RelationalCompositeStatementRewriter.Rewrite(
-            command,
-            new RelationalCompositeParameterAllocator(),
-            statementOrdinal: 0
-        );
+        (lookupSource is null).Should().Be(dialect == SqlDialect.Pgsql);
 
-        // @nk1 and @nk10..@nk12 share a prefix; each token must rename to its own issued name.
-        rewritten.Sql.Should().Be(Regex.Replace(command.CommandText, @"@(\w+)", "@$1_s0"));
-        rewritten
-            .Parameters.Select(parameter => parameter.Value)
-            .Should()
-            .Equal(command.Parameters.Select(parameter => parameter.Value));
+        // The source and the predicate are rewritten separately at one ordinal, as the capture does, so their
+        // parameters must be disjoint and each must reference every parameter it declares.
+        foreach (var command in new[] { lookupSource, predicate }.OfType<RelationalCommand>())
+        {
+            var rewritten = RelationalCompositeStatementRewriter.Rewrite(
+                command,
+                allocator,
+                statementOrdinal: 0
+            );
+
+            // @nk1 and @nk10..@nk12 share a prefix; each token must rename to its own issued name.
+            rewritten.Sql.Should().Be(Regex.Replace(command.CommandText, @"@(\w+)", "@$1_s0"));
+            rewritten
+                .Parameters.Select(parameter => parameter.Value)
+                .Should()
+                .Equal(command.Parameters.Select(parameter => parameter.Value));
+        }
     }
 
-    private static void AssertNoMatch(SqlDialect dialect, RelationalCommand command)
+    private static void AssertNoMatch(
+        SqlDialect dialect,
+        (RelationalCommand Predicate, RelationalCommand? LookupSource) target
+    )
     {
-        command.CommandText.Should().Be(dialect == SqlDialect.Pgsql ? PgsqlNoMatch : MssqlNoMatch);
-        command.Parameters.Select(parameter => parameter.Name).Should().Equal("@resourceKeyId");
+        target.Predicate.CommandText.Should().Be(dialect == SqlDialect.Pgsql ? PgsqlNoMatch : MssqlNoMatch);
+        target.Predicate.Parameters.Select(parameter => parameter.Name).Should().Equal("@resourceKeyId");
+        target.LookupSource.Should().BeNull("a key no stored row can hold emits no lookups");
     }
 }
 

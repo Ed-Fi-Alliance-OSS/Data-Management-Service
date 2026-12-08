@@ -262,6 +262,70 @@ public class Given_A_Relational_Composite_Command_Dialect
     }
 
     [Test]
+    public void It_emits_the_sql_server_forced_order_capture_statement_for_a_lookup_source_byte_for_byte()
+    {
+        var carrier = IRelationalCompositeCommandDialect.Create(SqlDialect.Mssql).Carrier;
+
+        // The source is read first and dms.Document joined last, under a hint that covers the whole statement.
+        carrier
+            .EmitCaptureTarget(
+                "d.[DocumentId] = nk.[DocumentId] AND d.[ResourceKeyId] = @resourceKeyId_s0",
+                """
+                (SELECT (SELECT x1.[DescriptorId] FROM [dms].[Descriptor] x1 WHERE x1.[UriLowered] = LOWER(@nk1_s0)) AS [Id]) k1
+                CROSS APPLY (SELECT (SELECT root.[DocumentId] FROM [edfi].[Program] root WHERE root.[ProgramTypeDescriptor_DescriptorId] = k1.[Id]) AS [DocumentId]) nk
+                """
+            )
+            .Should()
+            .Be(
+                """
+                SELECT
+                    @dms_composite_target_documentid = d.[DocumentId],
+                    @dms_composite_target_contentversion = d.[ContentVersion],
+                    @dms_composite_target_documentuuid = d.[DocumentUuid]
+                FROM (SELECT (SELECT x1.[DescriptorId] FROM [dms].[Descriptor] x1 WHERE x1.[UriLowered] = LOWER(@nk1_s0)) AS [Id]) k1
+                CROSS APPLY (SELECT (SELECT root.[DocumentId] FROM [edfi].[Program] root WHERE root.[ProgramTypeDescriptor_DescriptorId] = k1.[Id]) AS [DocumentId]) nk
+                INNER JOIN [dms].[Document] d WITH (UPDLOCK, ROWLOCK) ON d.[DocumentId] = nk.[DocumentId] AND d.[ResourceKeyId] = @resourceKeyId_s0
+                OPTION (FORCE ORDER);
+
+                SELECT
+                    @dms_composite_target_documentid AS [DocumentId],
+                    @dms_composite_target_contentversion AS [ContentVersion],
+                    @dms_composite_target_documentuuid AS [DocumentUuid];
+                """
+            );
+    }
+
+    [TestCase("")]
+    [TestCase("  ")]
+    public void It_rejects_a_blank_sql_server_lookup_source(string lookupSource)
+    {
+        var carrier = IRelationalCompositeCommandDialect.Create(SqlDialect.Mssql).Carrier;
+
+        var act = () =>
+            carrier.EmitCaptureTarget(
+                "d.[DocumentId] = nk.[DocumentId] AND d.[ResourceKeyId] = @resourceKeyId_s0",
+                lookupSource
+            );
+
+        act.Should().Throw<ArgumentException>();
+    }
+
+    [Test]
+    public void It_refuses_a_lookup_source_on_postgresql()
+    {
+        var carrier = IRelationalCompositeCommandDialect.Create(SqlDialect.Pgsql).Carrier;
+
+        // PostgreSQL keeps its lookups inline in the predicate, so its capture never takes a source.
+        var act = () =>
+            carrier.EmitCaptureTarget(
+                "d.\"DocumentId\" = nk.\"DocumentId\" AND d.\"ResourceKeyId\" = @resourceKeyId_s0",
+                "(SELECT 1 AS \"DocumentId\") nk"
+            );
+
+        act.Should().Throw<NotSupportedException>();
+    }
+
+    [Test]
     public void It_emits_the_sql_server_carrier_declaration_before_the_capture_statement()
     {
         var builder = new RelationalCompositeCommandBuilder(
