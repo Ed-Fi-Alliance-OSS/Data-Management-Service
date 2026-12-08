@@ -1,0 +1,21 @@
+{
+  "cms": {
+    "label": "Configuration Service",
+    "provider": "postgresql",
+    "connectionStringEnvironmentVariable": "UPGRADE811_CMS_CONNECTION"
+  },
+  "primaries": [
+    {
+      "label": "District PostgreSQL",
+      "provider": "postgresql",
+      "connectionStringEnvironmentVariable": "UPGRADE811_DISTRICT_PG_CONNECTION",
+      "schemaSet": "ds-5.2"
+    },
+    {
+      "label": "District SQL Server",
+      "provider": "mssql",
+      "connectionStringEnvironmentVariable": "UPGRADE811_DISTRICT_SQL_CONNECTION",
+      "schemaSet": "ds-6.1"
+    }
+  ]
+}
