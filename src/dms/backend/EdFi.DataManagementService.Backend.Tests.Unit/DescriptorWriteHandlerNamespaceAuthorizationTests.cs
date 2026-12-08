@@ -2519,7 +2519,8 @@ public partial class Given_Descriptor_Write_Handler_Namespace_Authorization
         );
 
     private static bool IsDocumentInsert(RelationalCommand command) =>
-        command.CommandText.Contains("INSERT INTO dms.\"Document\"", StringComparison.Ordinal);
+        command.CommandText.Contains("INSERT INTO dms.\"Document\"", StringComparison.Ordinal)
+        || command.CommandText.Contains("INSERT INTO [dms].[Document]", StringComparison.Ordinal);
 
     private static bool IsDescriptorUpdate(RelationalCommand command) =>
         command.CommandText.Contains("UPDATE dms.\"Descriptor\"", StringComparison.Ordinal);
