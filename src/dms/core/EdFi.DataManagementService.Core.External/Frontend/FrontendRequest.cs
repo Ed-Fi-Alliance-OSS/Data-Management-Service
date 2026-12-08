@@ -25,8 +25,9 @@ public record FrontendRequest(
     /// </summary>
     Dictionary<string, string> Headers,
     /// <summary>
-    /// The original query string, including the leading <c>?</c> when present, or
-    /// <see cref="string.Empty"/> when the request has no query.
+    /// Pass the query exactly as received, including any leading <c>?</c>, percent escapes,
+    /// and literal <c>+</c> signs. Core decodes each name and value once.
+    /// Use <see cref="string.Empty"/> when the request has no query.
     /// </summary>
     string QueryString,
     /// <summary>
