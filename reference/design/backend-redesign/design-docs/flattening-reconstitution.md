@@ -1041,7 +1041,7 @@ ORDER BY c.<RootDocumentIdColumn>, c.<ParentScopeColumn>, c.Ordinal;
 ```
 
 The result-set order, column order, and ordering guarantees are identical to the keyset shape, so the reader consuming them does not branch.
-The batch is pure `SELECT`s, which has a second consequence the keyset shape does not have: it can be co-batched into a composite write command, where the write path substitutes its captured-target id for `@DocumentId`.
+The batch is pure `SELECT`s, so it can be co-batched into a composite write command, where the write path substitutes its captured-target id for `@DocumentId`; of the keyset shapes, only the guarded single-document fallback below is built for that.
 An absent captured target compares as `= NULL` and yields zero rows from every statement, which is the same outcome as an empty page keyset.
 
 This applies to both engines and to every caller that hydrates one known document: GET by id, current-state loads during a write, and document-cache materialization.
