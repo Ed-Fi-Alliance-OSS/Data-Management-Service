@@ -18,7 +18,13 @@ internal static class UpgradeCommand
     private static int Main(string[] args)
     {
         var inspector = new ConnectedDatabaseInspector(
-            (_, _) => new(UpgradeState.Blocked, "Release catalog inspection is unavailable in this build.")
+            (connection, database) =>
+                database.SchemaSet is null
+                    ? CmsJournal.Inspect(connection, database.Provider)
+                    : new(
+                        UpgradeState.Blocked,
+                        "DMS release catalog inspection is unavailable in this build."
+                    )
         );
         var preflight = new SelectionPreflight(Console.Out, inspector.Inspect, _ =>
         {

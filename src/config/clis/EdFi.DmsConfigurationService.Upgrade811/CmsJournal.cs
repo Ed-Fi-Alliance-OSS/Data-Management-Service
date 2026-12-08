@@ -1,0 +1,147 @@
+// SPDX-License-Identifier: Apache-2.0
+// Licensed to the Ed-Fi Alliance under one or more agreements.
+// The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
+// See the LICENSE and NOTICES files in the project root for more information.
+
+using System.Data.Common;
+using System.Text.Json;
+using Dapper;
+using MssqlDeploy = EdFi.DmsConfigurationService.Backend.Mssql.Deploy.DatabaseDeploy;
+using PostgresqlDeploy = EdFi.DmsConfigurationService.Backend.Postgresql.Deploy.DatabaseDeploy;
+
+namespace EdFi.DmsConfigurationService.Upgrade811;
+
+internal sealed class CmsJournal
+{
+    internal const string NameKey = "0039_Add_DataStore_NameComparisonKey.sql";
+    internal const string ProjectionClaim = "0039_Add_EducationOrganizationProjection_Claim.sql";
+    internal const string Uniqueness = "0040_Replace_DataStore_Name_Uniqueness.sql";
+    internal const string Manage = "0041_Create_DataStoreManage_Table.sql";
+    internal const string Snapshots = "0042_Create_EducationOrganizationSnapshot_Tables.sql";
+
+    private readonly string _prefix;
+    private readonly HashSet<string> _applied;
+
+    private CmsJournal(DatabaseProvider provider, HashSet<string> applied)
+    {
+        _prefix = $"EdFi.DmsConfigurationService.Backend.{provider}.Deploy.Scripts.";
+        _applied = applied;
+    }
+
+    internal bool IsPending(string script) => !_applied.Contains(_prefix + script);
+
+    internal static string[] DeployableResourceNames(DatabaseProvider provider) =>
+        provider == DatabaseProvider.Postgresql
+            ? typeof(PostgresqlDeploy).Assembly.GetManifestResourceNames()
+            : typeof(MssqlDeploy)
+                .Assembly.GetManifestResourceNames()
+                .Where(name =>
+                    name.Contains(".Deploy.Scripts.", StringComparison.Ordinal)
+                    && name.EndsWith(".sql", StringComparison.OrdinalIgnoreCase)
+                )
+                .ToArray();
+
+    internal static DatabaseInspection Inspect(DbConnection connection, DatabaseProvider provider)
+    {
+        var directory = Path.Combine(AppContext.BaseDirectory, "ReleaseData", "Cms");
+        using var inventory = JsonDocument.Parse(
+            File.ReadAllBytes(Path.Combine(directory, "inventory.json"))
+        );
+        var reference = inventory.RootElement.GetProperty("providers").GetProperty(provider.ToString());
+        var baseline = reference
+            .GetProperty("baselineScripts")
+            .EnumerateObject()
+            .Select(p => p.Name)
+            .ToArray();
+        var additions = reference
+            .GetProperty("additionalScripts")
+            .EnumerateObject()
+            .Select(p => p.Name)
+            .Order(StringComparer.Ordinal)
+            .ToArray();
+        var allowed = baseline.Concat(additions).ToHashSet(StringComparer.Ordinal);
+        if (!allowed.SetEquals(DeployableResourceNames(provider)))
+        {
+            return new(UpgradeState.Blocked, "The CMS deployer's resources differ from the pinned release.");
+        }
+
+        var postgres = provider == DatabaseProvider.Postgresql;
+        var rows = connection
+            .Query<string>(
+                postgres
+                    ? """SELECT scriptname FROM public."dmscs_SchemaVersions" """
+                    : "SELECT ScriptName FROM dbo.dmscs_SchemaVersions"
+            )
+            .AsList();
+        var applied = rows.ToHashSet(StringComparer.Ordinal);
+        if (!applied.IsSubsetOf(allowed) || rows.Count != applied.Count)
+        {
+            return new(UpgradeState.Blocked, "The CMS journal contains an unknown or duplicate resource.");
+        }
+        if (!applied.IsSupersetOf(baseline))
+        {
+            return new(UpgradeState.Blocked, "The CMS journal is missing an 8.1.0 baseline resource.");
+        }
+
+        var journal = new CmsJournal(provider, applied);
+        var pending = additions.Where(name => !applied.Contains(name)).ToArray();
+        // A restored journal row can have a later Id. Use membership in deployment order.
+        // The name-key deployer also demonstrates replay after only the other 0039 was journaled.
+        var committed = additions.Where(applied.Contains).ToArray();
+        if (
+            !committed.SequenceEqual(additions.Take(committed.Length))
+            && !committed.SequenceEqual([journal._prefix + ProjectionClaim])
+        )
+        {
+            return new(
+                UpgradeState.Blocked,
+                "The CMS journal has an unsupported gap among the 8.1.1 scripts."
+            );
+        }
+
+        using var catalog = JsonDocument.Parse(
+            File.ReadAllBytes(
+                Path.Combine(directory, postgres ? "postgresql-catalog.json" : "mssql-catalog.json")
+            )
+        );
+        var blocker = postgres
+            ? PostgresqlCmsNameKey.Inspect(connection, journal, catalog.RootElement)
+            : MssqlCmsNameKey.Inspect(connection, journal, catalog.RootElement);
+        if (blocker is not null)
+        {
+            return new(UpgradeState.Blocked, blocker);
+        }
+
+        return pending.Length == 0
+            ? new(UpgradeState.Target, "The CMS journal and DataStore name key match the target.")
+            : new(
+                UpgradeState.Pending,
+                $"Pending CMS scripts: {string.Join(", ", pending.Select(n => n[journal._prefix.Length..]))}."
+            );
+    }
+
+    internal string? CheckNameKeyBoundary(bool keyExists, bool canonicalUniqueness)
+    {
+        if (!keyExists && (!IsPending(NameKey) || !IsPending(ProjectionClaim)))
+        {
+            return "The 0039 CMS journal boundary requires the DataStore NameComparisonKey column.";
+        }
+        if (canonicalUniqueness && (IsPending(NameKey) || IsPending(ProjectionClaim)))
+        {
+            return "The canonical DataStore uniqueness constraint precedes a required 0039 journal entry.";
+        }
+        if (!canonicalUniqueness && !IsPending(Uniqueness))
+        {
+            return "The journaled 0040 script requires the canonical DataStore uniqueness constraint.";
+        }
+        return null;
+    }
+
+    internal static JsonElement NameKeyColumn(JsonElement catalog) =>
+        catalog
+            .GetProperty("targetTables")
+            .GetProperty("DataStore")
+            .GetProperty("columns")
+            .EnumerateArray()
+            .Single(c => c.GetProperty("name").GetString() == "NameComparisonKey");
+}
