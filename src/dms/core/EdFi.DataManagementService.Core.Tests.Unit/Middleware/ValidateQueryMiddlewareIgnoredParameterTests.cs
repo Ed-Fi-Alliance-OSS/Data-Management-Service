@@ -35,13 +35,10 @@ public class ValidateQueryMiddlewareIgnoredParameterTests
                 Path: "/ed-fi/academicWeeks",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: queryString,
                 TraceId: new TraceId(TraceId),
                 RouteQualifiers: []
-            )
-            {
-                QueryString = queryString,
-            },
+            ),
             RequestMethod.GET,
             ServiceProviderWithEffectiveTarget()
         )

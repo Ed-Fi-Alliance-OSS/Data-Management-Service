@@ -57,7 +57,7 @@ public class JwtRoleAuthenticationMiddlewareTests
                 {
                     ["Authorization"] = "Bearer valid-token",
                 },
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("trace123"),
                 RouteQualifiers: []
             ),
@@ -105,7 +105,7 @@ public class JwtRoleAuthenticationMiddlewareTests
                 Path: "/test",
                 Form: null,
                 Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("trace123"),
                 RouteQualifiers: []
             );
@@ -176,7 +176,7 @@ public class JwtRoleAuthenticationMiddlewareTests
                 {
                     ["Authorization"] = "Invalid token",
                 },
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("trace123"),
                 RouteQualifiers: []
             );
@@ -230,7 +230,7 @@ public class JwtRoleAuthenticationMiddlewareTests
                 {
                     ["Authorization"] = "Bearer invalid-token",
                 },
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("trace123"),
                 RouteQualifiers: []
             );
@@ -289,7 +289,7 @@ public class JwtRoleAuthenticationMiddlewareTests
                 {
                     ["Authorization"] = "Bearer valid-token",
                 },
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("trace123"),
                 RouteQualifiers: []
             );
@@ -369,7 +369,7 @@ public class JwtRoleAuthenticationMiddlewareTests
                 {
                     ["Authorization"] = "Bearer valid-token",
                 },
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("trace123"),
                 RouteQualifiers: []
             );
@@ -438,7 +438,7 @@ public class JwtRoleAuthenticationMiddlewareTests
                 {
                     ["Authorization"] = "Bearer valid-token",
                 },
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("trace123"),
                 RouteQualifiers: []
             );
@@ -813,7 +813,7 @@ public class JwtRoleAuthenticationMiddlewareTests
                 {
                     ["Authorization"] = "Bearer valid-token",
                 },
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("trace123"),
                 RouteQualifiers: []
             );
@@ -884,7 +884,7 @@ public class JwtRoleAuthenticationMiddlewareTests
                 {
                     ["Authorization"] = _authHeader,
                 },
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("trace123"),
                 RouteQualifiers: []
             );
@@ -936,7 +936,7 @@ public class JwtRoleAuthenticationMiddlewareTests
                 {
                     ["authorization"] = "Bearer valid-token", // lowercase
                 },
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("trace123"),
                 RouteQualifiers: []
             );

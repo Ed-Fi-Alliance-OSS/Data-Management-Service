@@ -131,7 +131,7 @@ public class ApiServiceDeleteAndTokenInfoCancellationTests
             {
                 ["Authorization"] = $"Bearer {BearerToken}",
             },
-            QueryParameters: [],
+            QueryString: string.Empty,
             TraceId: new TraceId("api-service-delete-and-token-info-cancellation"),
             RouteQualifiers: []
         );

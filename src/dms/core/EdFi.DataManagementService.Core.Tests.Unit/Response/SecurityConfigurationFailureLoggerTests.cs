@@ -34,7 +34,7 @@ public class SecurityConfigurationFailureLoggerTests
             Form: null,
             Headers: [],
             Path: "ed-fi/schools",
-            QueryParameters: [],
+            QueryString: string.Empty,
             TraceId: new TraceId("traceId"),
             RouteQualifiers: []
         );

@@ -455,13 +455,10 @@ internal static class EducationOrganizationProjectionWalkMeasurement
                     Path: "/management/education-organizations",
                     Form: null,
                     Headers: [],
-                    QueryParameters: [],
+                    QueryString: query.ToString(),
                     TraceId: new TraceId("projection-walk"),
                     RouteQualifiers: []
-                )
-                {
-                    QueryString = query.ToString(),
-                },
+                ),
                 RequestMethod.GET,
                 new ReaderOverride(scope.ServiceProvider, reader),
                 CancellationToken.None

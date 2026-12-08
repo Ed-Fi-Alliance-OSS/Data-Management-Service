@@ -65,14 +65,11 @@ public abstract class ParseEducationOrganizationProjectionRequestMiddlewareTests
             Path: "/management/education-organizations",
             Form: null,
             Headers: [],
-            QueryParameters: [],
+            QueryString: queryString,
             TraceId: new TraceId("projection-parse"),
             RouteQualifiers: routeQualifiers ?? ProjectionCursorFixtures.WorkedQualifiers(),
             Tenant: tenant
-        )
-        {
-            QueryString = queryString,
-        };
+        );
 
         RequestInfo = new RequestInfo(frontendRequest, RequestMethod.GET, No.ServiceProvider);
         NextCalled = false;

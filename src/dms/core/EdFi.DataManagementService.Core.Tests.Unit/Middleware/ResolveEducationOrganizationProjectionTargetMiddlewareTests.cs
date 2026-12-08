@@ -103,7 +103,7 @@ public abstract class ResolveEducationOrganizationProjectionTargetMiddlewareTest
             Path: "/management/education-organizations",
             Form: null,
             Headers: [],
-            QueryParameters: [],
+            QueryString: string.Empty,
             TraceId: new TraceId("projection-target"),
             RouteQualifiers: Qualifiers("255901", "2025"),
             Tenant: Tenant

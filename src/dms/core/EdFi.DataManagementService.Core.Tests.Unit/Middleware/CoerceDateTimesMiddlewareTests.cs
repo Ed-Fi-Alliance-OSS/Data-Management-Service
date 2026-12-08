@@ -101,7 +101,7 @@ public class CoerceDateTimesMiddlewareTests
                 "ed-fi/academicWeeks",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
@@ -210,7 +210,7 @@ public class CoerceDateTimesMiddlewareTests
                 "ed-fi/academicWeeks",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
@@ -291,7 +291,7 @@ public class CoerceDateTimesMiddlewareTests
                 "ed-fi/academicWeeks",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
@@ -368,7 +368,7 @@ public class CoerceDateTimesMiddlewareTests
                 "ed-fi/academicWeeks",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
@@ -464,7 +464,7 @@ public class CoerceDateTimesMiddlewareTests
                 "ed-fi/simpleResources",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );

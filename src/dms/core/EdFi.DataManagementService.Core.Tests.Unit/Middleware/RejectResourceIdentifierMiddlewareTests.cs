@@ -38,7 +38,7 @@ public class RejectResourceIdentifierMiddlewareTests
                 Path: "/ed-fi/students",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
             );
@@ -88,7 +88,7 @@ public class RejectResourceIdentifierMiddlewareTests
                 Path: "/ed-fi/students",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
             );

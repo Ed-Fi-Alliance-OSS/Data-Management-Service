@@ -67,13 +67,10 @@ public class ValidateQueryMiddlewareCursorTests
             Path: "/ed-fi/academicWeeks",
             Form: null,
             Headers: [],
-            QueryParameters: [],
+            QueryString: queryString,
             TraceId: new TraceId(TraceId),
             RouteQualifiers: []
-        )
-        {
-            QueryString = queryString,
-        };
+        );
 
         RequestInfo requestInfo = new(
             frontendRequest,

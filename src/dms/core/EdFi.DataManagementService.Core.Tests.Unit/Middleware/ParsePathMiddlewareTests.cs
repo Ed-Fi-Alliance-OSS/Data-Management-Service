@@ -52,7 +52,7 @@ public class ParsePathMiddlewareTests
             Form: null,
             Headers: AuthorizationHeaders,
             Path: path,
-            QueryParameters: [],
+            QueryString: string.Empty,
             TraceId: new TraceId("test-trace-id"),
             RouteQualifiers: []
         );
@@ -238,7 +238,7 @@ public class ParsePathMiddlewareTests
                 Form: null,
                 Headers: [],
                 Path: "",
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
             );
@@ -272,7 +272,7 @@ public class ParsePathMiddlewareTests
                 Form: null,
                 Headers: [],
                 Path: "badpath",
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
             );
@@ -306,7 +306,7 @@ public class ParsePathMiddlewareTests
                 Form: null,
                 Headers: [],
                 Path: path,
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
             );
@@ -333,7 +333,7 @@ public class ParsePathMiddlewareTests
                 Form: null,
                 Headers: [],
                 Path: "/ed-fi/endpointName",
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
             );
@@ -372,7 +372,7 @@ public class ParsePathMiddlewareTests
                 Form: null,
                 Headers: [],
                 Path: $"/ed-fi/endpointName/{documentUuid}",
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
             );
@@ -411,7 +411,7 @@ public class ParsePathMiddlewareTests
                 Form: null,
                 Headers: [],
                 Path: "/ed-fi/endpointName/invalidId",
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
             );
@@ -455,7 +455,7 @@ public class ParsePathMiddlewareTests
                 Form: null,
                 Headers: [],
                 Path: $"/ed-fi/endpointName/{segment}",
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
             );
@@ -499,7 +499,7 @@ public class ParsePathMiddlewareTests
                 Form: null,
                 Headers: [],
                 Path: $"/ed-fi/endpointName/{Guid.NewGuid()}",
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
             );
@@ -533,7 +533,7 @@ public class ParsePathMiddlewareTests
                 Form: null,
                 Headers: [],
                 Path: "/ed-fi/endpointName/",
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
             );
@@ -567,7 +567,7 @@ public class ParsePathMiddlewareTests
                 Form: null,
                 Headers: [],
                 Path: "/ed-fi/endpointName/",
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
             );

@@ -55,7 +55,7 @@ public class DocumentValidatorTests
             Path: "ed-fi/schools",
             Form: null,
             Headers: [],
-            QueryParameters: [],
+            QueryString: string.Empty,
             TraceId: new TraceId("trace"),
             RouteQualifiers: []
         );
@@ -180,7 +180,7 @@ public class DocumentValidatorTests
                 Path: "ed-fi/schools",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("trace"),
                 RouteQualifiers: []
             ),

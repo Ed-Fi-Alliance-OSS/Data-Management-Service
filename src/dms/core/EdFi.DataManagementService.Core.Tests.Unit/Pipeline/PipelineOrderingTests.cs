@@ -759,13 +759,10 @@ public class PipelineOrderingTests
                 Path: "/ed-fi/academicWeeks",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: "?limit=-1",
                 TraceId: new TraceId("pipeline-composition"),
                 RouteQualifiers: []
-            )
-            {
-                QueryString = "?limit=-1",
-            };
+            );
             RequestInfo requestInfo = new(
                 frontendRequest,
                 RequestMethod.GET,
@@ -2521,7 +2518,7 @@ public class PipelineOrderingTests
                     : collectionPath,
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new("write-id"),
                 RouteQualifiers: [],
                 BodyStream: new MemoryStream(Encoding.UTF8.GetBytes(body))

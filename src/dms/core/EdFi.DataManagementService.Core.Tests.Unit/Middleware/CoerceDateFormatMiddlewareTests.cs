@@ -101,7 +101,7 @@ namespace EdFi.DataManagementService.Core.Tests.Unit.Middleware
                     "ed-fi/academicWeeks",
                     Form: null,
                     Headers: [],
-                    QueryParameters: [],
+                    QueryString: string.Empty,
                     TraceId: new TraceId("traceId"),
                     RouteQualifiers: []
                 );
@@ -200,7 +200,7 @@ namespace EdFi.DataManagementService.Core.Tests.Unit.Middleware
                     "ed-fi/academicWeeks",
                     Form: null,
                     Headers: [],
-                    QueryParameters: [],
+                    QueryString: string.Empty,
                     TraceId: new TraceId("traceId"),
                     RouteQualifiers: []
                 );
@@ -278,7 +278,7 @@ namespace EdFi.DataManagementService.Core.Tests.Unit.Middleware
                     "ed-fi/academicWeeks",
                     Form: null,
                     Headers: [],
-                    QueryParameters: [],
+                    QueryString: string.Empty,
                     TraceId: new TraceId("traceId"),
                     RouteQualifiers: []
                 );
@@ -356,7 +356,7 @@ namespace EdFi.DataManagementService.Core.Tests.Unit.Middleware
                     "ed-fi/academicWeeks",
                     Form: null,
                     Headers: [],
-                    QueryParameters: [],
+                    QueryString: string.Empty,
                     TraceId: new TraceId("traceId"),
                     RouteQualifiers: []
                 );
@@ -435,7 +435,7 @@ namespace EdFi.DataManagementService.Core.Tests.Unit.Middleware
                     "ed-fi/academicWeeks",
                     Form: null,
                     Headers: [],
-                    QueryParameters: [],
+                    QueryString: string.Empty,
                     TraceId: new TraceId("traceId"),
                     RouteQualifiers: []
                 );
@@ -522,7 +522,7 @@ namespace EdFi.DataManagementService.Core.Tests.Unit.Middleware
                     "ed-fi/academicWeeks",
                     Form: null,
                     Headers: [],
-                    QueryParameters: [],
+                    QueryString: string.Empty,
                     TraceId: new TraceId("traceId"),
                     RouteQualifiers: []
                 );

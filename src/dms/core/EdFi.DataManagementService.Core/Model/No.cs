@@ -95,7 +95,7 @@ internal static class No
             Form: [],
             Headers: [],
             Path: "",
-            QueryParameters: [],
+            QueryString: string.Empty,
             TraceId: new TraceId(traceId),
             RouteQualifiers: []
         );

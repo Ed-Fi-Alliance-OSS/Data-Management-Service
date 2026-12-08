@@ -139,7 +139,7 @@ public class IdentityPipelineOrderingTests
                 ["Authorization"] = $"Bearer {BearerToken}",
                 ["Content-Type"] = "application/json",
             },
-            QueryParameters: [],
+            QueryString: string.Empty,
             TraceId: new TraceId("identity-pipeline-ordering"),
             RouteQualifiers: [],
             Tenant: tenant,

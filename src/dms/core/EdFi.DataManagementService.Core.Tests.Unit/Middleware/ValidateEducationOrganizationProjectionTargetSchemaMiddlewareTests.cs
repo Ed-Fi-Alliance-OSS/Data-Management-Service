@@ -108,7 +108,7 @@ public abstract class ValidateEducationOrganizationProjectionTargetSchemaMiddlew
             Path: "/management/education-organizations",
             Form: null,
             Headers: [],
-            QueryParameters: [],
+            QueryString: string.Empty,
             TraceId: new TraceId("projection-schema"),
             RouteQualifiers: [],
             Tenant: "Tenant_255901"

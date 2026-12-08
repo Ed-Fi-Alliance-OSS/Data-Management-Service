@@ -309,7 +309,7 @@ public class IdentityCmsCancellationTests
                 {
                     ["Authorization"] = $"Bearer {BearerToken}",
                 },
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId($"identity-cms-cancellation-{uniqueId}"),
                 RouteQualifiers: [],
                 Tenant: TenantName

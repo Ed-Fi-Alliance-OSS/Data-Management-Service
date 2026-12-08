@@ -18,8 +18,8 @@ namespace EdFi.DataManagementService.Tests.Integration.Scenarios;
 /// a result object. They cannot show the status code, the media type, the ProblemDetails fields, or
 /// that a rejected request produced no page at all. Handler tests already pin the continuation-header
 /// rules, but they construct a <c>QuerySuccess</c> rather than selecting one. These tests observe both
-/// through the assembled host, which is the only place the frontend's parameter canonicalization, Core
-/// validation, page selection, and response assembly are the ones a client meets.
+/// through the assembled host, from Core's query parsing and validation through page selection and
+/// response assembly.
 /// </para>
 ///
 /// <para>

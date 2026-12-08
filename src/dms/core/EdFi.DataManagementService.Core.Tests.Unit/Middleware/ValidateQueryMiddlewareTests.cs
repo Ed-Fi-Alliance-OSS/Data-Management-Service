@@ -127,13 +127,10 @@ public class ValidateQueryMiddlewareTests
                 Path: "/ed-fi/schools",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: "?offset=I&limit=-1&totalCount=100",
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
-            )
-            {
-                QueryString = "?offset=I&limit=-1&totalCount=100",
-            };
+            );
             _requestInfo = new(frontendRequest, RequestMethod.GET, ServiceProviderWithEffectiveTarget());
             await Middleware().Execute(_requestInfo, NullNext);
         }
@@ -187,13 +184,10 @@ public class ValidateQueryMiddlewareTests
                 Path: "/ed-fi/schools",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: "?offset=0&limit=800&totalCount=true",
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
-            )
-            {
-                QueryString = "?offset=0&limit=800&totalCount=true",
-            };
+            );
             _requestInfo = new(frontendRequest, RequestMethod.GET, ServiceProviderWithEffectiveTarget());
             await Middleware().Execute(_requestInfo, NullNext);
         }
@@ -280,15 +274,11 @@ public class ValidateQueryMiddlewareTests
                 Path: "/ed-fi/academicWeeks",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: "?beginDate=2024-30-12&totalInstructionalDays=Total&schoolId=School&isRequired=123"
+                    + "&endDate=2025-12-30%2033:00:00.000&classStartTime=44:80:99.123",
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
-            )
-            {
-                QueryString =
-                    "?beginDate=2024-30-12&totalInstructionalDays=Total&schoolId=School&isRequired=123"
-                    + "&endDate=2025-12-30%2033:00:00.000&classStartTime=44:80:99.123",
-            };
+            );
 
             _requestInfo = NewRequestInfo(frontendRequest, RequestMethod.GET);
 
@@ -399,13 +389,10 @@ public class ValidateQueryMiddlewareTests
                 Path: "/ed-fi/students",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: BuildQueryString(("studentUniqueId", studentUniqueId)),
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
-            )
-            {
-                QueryString = BuildQueryString(("studentUniqueId", studentUniqueId)),
-            };
+            );
 
             RequestInfo requestInfo = new(
                 frontendRequest,
@@ -536,15 +523,11 @@ public class ValidateQueryMiddlewareTests
                 Path: "/ed-fi/academicWeeks",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: "?beginDate=2025-01-01&totalInstructionalDays=123&schoolId=456&isRequired=true"
+                    + "&endDate=2025-12-31&classStartTime=10:30:00",
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
-            )
-            {
-                QueryString =
-                    "?beginDate=2025-01-01&totalInstructionalDays=123&schoolId=456&isRequired=true"
-                    + "&endDate=2025-12-31&classStartTime=10:30:00",
-            };
+            );
 
             _requestInfo = NewRequestInfo(frontendRequest, RequestMethod.GET);
 
@@ -607,13 +590,10 @@ public class ValidateQueryMiddlewareTests
                 Path: "/ed-fi/academicWeeks",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: "?isRequired=false",
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
-            )
-            {
-                QueryString = "?isRequired=false",
-            };
+            );
 
             _requestInfo = NewRequestInfo(frontendRequest, RequestMethod.GET);
 
@@ -677,13 +657,10 @@ public class ValidateQueryMiddlewareTests
                 Path: "/ed-fi/academicWeeks",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: "?beginDate=2025-12-30%2022:33:55.000",
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
-            )
-            {
-                QueryString = "?beginDate=2025-12-30%2022:33:55.000",
-            };
+            );
 
             _requestInfo = NewRequestInfo(frontendRequest, RequestMethod.GET);
 
@@ -744,13 +721,10 @@ public class ValidateQueryMiddlewareTests
                 Path: "/ed-fi/academicWeeks",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: "?SchoolId=456",
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
-            )
-            {
-                QueryString = "?SchoolId=456",
-            };
+            );
 
             _requestInfo = NewRequestInfo(frontendRequest, RequestMethod.GET);
 
@@ -839,13 +813,10 @@ public class ValidateQueryMiddlewareTests
                 Path: "/ed-fi/academicWeeks",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: "?IDENTIFIER=456",
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
-            )
-            {
-                QueryString = "?IDENTIFIER=456",
-            };
+            );
 
             _requestInfo = NewRequestInfo(frontendRequest, RequestMethod.GET);
 
@@ -931,13 +902,10 @@ public class ValidateQueryMiddlewareTests
                 Path: "/ed-fi/academicWeeks",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: "?invalidSchoolId=456&schoolId=255901",
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
-            )
-            {
-                QueryString = "?invalidSchoolId=456&schoolId=255901",
-            };
+            );
 
             _requestInfo = NewRequestInfo(frontendRequest, RequestMethod.GET);
 
@@ -984,13 +952,10 @@ public class ValidateQueryMiddlewareTests
                 Path: "/ed-fi/schools",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: "?minChangeVersion=abc",
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
-            )
-            {
-                QueryString = "?minChangeVersion=abc",
-            };
+            );
             _requestInfo = new(frontendRequest, RequestMethod.GET, ServiceProviderWithEffectiveTarget());
             await Middleware().Execute(_requestInfo, NullNext);
         }
@@ -1030,13 +995,10 @@ public class ValidateQueryMiddlewareTests
                 Path: "/ed-fi/schools",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: "?maxChangeVersion=-2",
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
-            )
-            {
-                QueryString = "?maxChangeVersion=-2",
-            };
+            );
             _requestInfo = new(frontendRequest, RequestMethod.GET, ServiceProviderWithEffectiveTarget());
             await Middleware().Execute(_requestInfo, NullNext);
         }
@@ -1076,13 +1038,10 @@ public class ValidateQueryMiddlewareTests
                 Path: "/ed-fi/schools",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: "?minChangeVersion=10&maxChangeVersion=5",
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
-            )
-            {
-                QueryString = "?minChangeVersion=10&maxChangeVersion=5",
-            };
+            );
             _requestInfo = new(frontendRequest, RequestMethod.GET, ServiceProviderWithEffectiveTarget());
             await Middleware().Execute(_requestInfo, NullNext);
         }
@@ -1155,13 +1114,10 @@ public class ValidateQueryMiddlewareTests
                 Path: "/ed-fi/academicWeeks",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: "?minChangeVersion=1&maxChangeVersion=2",
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
-            )
-            {
-                QueryString = "?minChangeVersion=1&maxChangeVersion=2",
-            };
+            );
 
             _requestInfo = NewRequestInfo(frontendRequest, RequestMethod.GET);
             await Middleware().Execute(_requestInfo, NullNext);
@@ -1228,13 +1184,10 @@ public class ValidateQueryMiddlewareTests
                 Path: "/ed-fi/academicWeeks",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: "?MinChangeVersion=1&maxChangeVersion=2",
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
-            )
-            {
-                QueryString = "?MinChangeVersion=1&maxChangeVersion=2",
-            };
+            );
 
             _requestInfo = NewRequestInfo(frontendRequest, RequestMethod.GET);
             await Middleware().Execute(_requestInfo, NullNext);
@@ -1293,13 +1246,10 @@ public class ValidateQueryMiddlewareTests
                 Path: "/ed-fi/academicWeeks",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: "?Limit=-1",
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
-            )
-            {
-                QueryString = "?Limit=-1",
-            };
+            );
 
             _requestInfo = NewRequestInfo(frontendRequest, RequestMethod.GET);
             await Middleware().Execute(_requestInfo, NextAnsweringOk(_requestInfo));
@@ -1358,13 +1308,10 @@ public class ValidateQueryMiddlewareTests
                 Path: "/ed-fi/academicWeeks",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: BuildQueryString(queryParameters),
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
-            )
-            {
-                QueryString = BuildQueryString(queryParameters),
-            };
+            );
 
             RequestInfo requestInfo = new(
                 frontendRequest,

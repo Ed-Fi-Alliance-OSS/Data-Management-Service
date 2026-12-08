@@ -73,7 +73,7 @@ public class ServiceClaimAuthorizationMiddlewareTests
             Path: "/identity/v2/identities",
             Form: null,
             Headers: [],
-            QueryParameters: [],
+            QueryString: string.Empty,
             TraceId: new TraceId(traceId),
             RouteQualifiers: [],
             Tenant: Tenant

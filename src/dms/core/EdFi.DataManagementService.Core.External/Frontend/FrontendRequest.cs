@@ -25,9 +25,10 @@ public record FrontendRequest(
     /// </summary>
     Dictionary<string, string> Headers,
     /// <summary>
-    /// Query parameters provided by the frontend service as a dictionary.
+    /// The original query string, including the leading <c>?</c> when present, or
+    /// <see cref="string.Empty"/> when the request has no query.
     /// </summary>
-    Dictionary<string, string> QueryParameters,
+    string QueryString,
     /// <summary>
     /// A request identifier provided by the frontend service, used for log tracing
     /// </summary>
@@ -64,11 +65,4 @@ public record FrontendRequest(
     /// Raw JSON text for /oauth/token_info. Form submissions use Form.
     /// </summary>
     string? TokenIntrospectionBody = null
-)
-{
-    /// <summary>
-    /// The original query string, including the leading <c>?</c> when present, or
-    /// <see cref="string.Empty"/> when the request has no query.
-    /// </summary>
-    public string QueryString { get; init; } = string.Empty;
-}
+);

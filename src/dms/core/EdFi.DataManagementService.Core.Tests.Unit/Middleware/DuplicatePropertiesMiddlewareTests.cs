@@ -35,7 +35,7 @@ public class DuplicatePropertiesMiddlewareTest
                 BodyStream: JsonBodyStream(body),
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             ),
@@ -291,7 +291,7 @@ public class DuplicatePropertiesMiddlewareTest
                 BodyStream: JsonBodyStream(jsonBody),
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
@@ -334,7 +334,7 @@ public class DuplicatePropertiesMiddlewareTest
                 Path: "ed-fi/schools",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
@@ -402,7 +402,7 @@ public class DuplicatePropertiesMiddlewareTest
                 BodyStream: JsonBodyStream(jsonBody),
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
@@ -470,7 +470,7 @@ public class DuplicatePropertiesMiddlewareTest
                 BodyStream: JsonBodyStream(jsonBody),
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
@@ -536,7 +536,7 @@ public class DuplicatePropertiesMiddlewareTest
                 BodyStream: JsonBodyStream(jsonBody),
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
@@ -602,7 +602,7 @@ public class DuplicatePropertiesMiddlewareTest
                 BodyStream: JsonBodyStream(jsonBody),
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
@@ -658,7 +658,7 @@ public class DuplicatePropertiesMiddlewareTest
                 BodyStream: JsonBodyStream(jsonBody),
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
@@ -727,7 +727,7 @@ public class DuplicatePropertiesMiddlewareTest
                 BodyStream: JsonBodyStream(jsonBody),
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
@@ -854,7 +854,7 @@ public class DuplicatePropertiesMiddlewareTest
                 Path: "identities",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
@@ -906,7 +906,7 @@ public class DuplicatePropertiesMiddlewareTest
                 BodyStream: JsonBodyStream(body),
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );

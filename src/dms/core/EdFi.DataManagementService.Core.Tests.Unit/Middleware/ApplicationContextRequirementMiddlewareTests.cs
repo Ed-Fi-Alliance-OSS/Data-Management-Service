@@ -346,7 +346,7 @@ public class ApplicationContextRequirementMiddlewareTests
             Path: "/ed-fi/students",
             Form: null,
             Headers: [],
-            QueryParameters: [],
+            QueryString: string.Empty,
             TraceId: new TraceId("application-context-requirement"),
             RouteQualifiers: [],
             Tenant: Tenant

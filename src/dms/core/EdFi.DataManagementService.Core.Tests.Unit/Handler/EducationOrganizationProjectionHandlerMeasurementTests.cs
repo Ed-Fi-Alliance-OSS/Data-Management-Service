@@ -139,13 +139,10 @@ public class Given_A_Full_Walk_Of_The_Handler_At_The_Cap
                         Path: "/management/education-organizations",
                         Form: null,
                         Headers: [],
-                        QueryParameters: [],
+                        QueryString: query.ToString(),
                         TraceId: new TraceId("projection-measure"),
                         RouteQualifiers: []
-                    )
-                    {
-                        QueryString = query.ToString(),
-                    },
+                    ),
                     RequestMethod.GET,
                     services
                 )

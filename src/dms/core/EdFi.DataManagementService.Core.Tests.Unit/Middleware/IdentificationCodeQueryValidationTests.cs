@@ -51,13 +51,10 @@ public class IdentificationCodeQueryValidationTests
             Path: $"/ed-fi/{endpointName}",
             Form: null,
             Headers: [],
-            QueryParameters: [],
+            QueryString: BuildQueryString(queryParameters),
             TraceId: new TraceId(""),
             RouteQualifiers: []
-        )
-        {
-            QueryString = BuildQueryString(queryParameters),
-        };
+        );
 
         RequestInfo requestInfo = new(
             frontendRequest,

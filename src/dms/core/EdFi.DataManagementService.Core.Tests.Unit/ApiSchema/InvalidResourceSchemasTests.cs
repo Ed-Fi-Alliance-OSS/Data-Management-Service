@@ -240,7 +240,7 @@ public class InvalidResourceSchemasTests
                     Path: new("/ed-fi/noresourcenames/123"),
                     Form: null,
                     Headers: AuthHeaders,
-                    QueryParameters: [],
+                    QueryString: string.Empty,
                     TraceId: new TraceId(""),
                     RouteQualifiers: []
                 );
@@ -262,7 +262,7 @@ public class InvalidResourceSchemasTests
                     Path: new("/ed-fi/noIsDescriptors/123"),
                     Form: null,
                     Headers: AuthHeaders,
-                    QueryParameters: [],
+                    QueryString: string.Empty,
                     TraceId: new TraceId(""),
                     RouteQualifiers: []
                 );
@@ -284,7 +284,7 @@ public class InvalidResourceSchemasTests
                     Path: new("/ed-fi/noallowidentityupdates/123"),
                     Form: null,
                     Headers: AuthHeaders,
-                    QueryParameters: [],
+                    QueryString: string.Empty,
                     TraceId: new TraceId(""),
                     RouteQualifiers: []
                 );
@@ -311,7 +311,7 @@ public class InvalidResourceSchemasTests
                     Path: new("/ed-fi/noIsSchoolYearEnumerations/123"),
                     Form: null,
                     Headers: AuthHeaders,
-                    QueryParameters: [],
+                    QueryString: string.Empty,
                     TraceId: new TraceId(""),
                     RouteQualifiers: []
                 );
@@ -333,7 +333,7 @@ public class InvalidResourceSchemasTests
                     Path: new("/ed-fi/noJsonSchemaForInserts/123"),
                     Form: null,
                     Headers: AuthHeaders,
-                    QueryParameters: [],
+                    QueryString: string.Empty,
                     TraceId: new TraceId(""),
                     RouteQualifiers: []
                 );
@@ -355,7 +355,7 @@ public class InvalidResourceSchemasTests
                     Path: new("/ed-fi/noidentityjsonpaths/123"),
                     Form: null,
                     Headers: AuthHeaders,
-                    QueryParameters: [],
+                    QueryString: string.Empty,
                     TraceId: new TraceId(""),
                     RouteQualifiers: []
                 );
@@ -377,7 +377,7 @@ public class InvalidResourceSchemasTests
                     Path: new("/ed-fi/noequalityconstraints/123"),
                     Form: null,
                     Headers: AuthHeaders,
-                    QueryParameters: [],
+                    QueryString: string.Empty,
                     TraceId: new TraceId(""),
                     RouteQualifiers: []
                 );
@@ -399,7 +399,7 @@ public class InvalidResourceSchemasTests
                     Path: new("/ed-fi/noIsSubclasses/123"),
                     Form: null,
                     Headers: AuthHeaders,
-                    QueryParameters: [],
+                    QueryString: string.Empty,
                     TraceId: new TraceId(""),
                     RouteQualifiers: []
                 );
@@ -421,7 +421,7 @@ public class InvalidResourceSchemasTests
                     Path: new("/ed-fi/noSubClassTypes/123"),
                     Form: null,
                     Headers: AuthHeaders,
-                    QueryParameters: [],
+                    QueryString: string.Empty,
                     TraceId: new TraceId(""),
                     RouteQualifiers: []
                 );
@@ -443,7 +443,7 @@ public class InvalidResourceSchemasTests
                     Path: new("/ed-fi/nosuperclassresourcenames/123"),
                     Form: null,
                     Headers: AuthHeaders,
-                    QueryParameters: [],
+                    QueryString: string.Empty,
                     TraceId: new TraceId(""),
                     RouteQualifiers: []
                 );
@@ -465,7 +465,7 @@ public class InvalidResourceSchemasTests
                     Path: new("/ed-fi/nosuperclassprojectnames/123"),
                     Form: null,
                     Headers: AuthHeaders,
-                    QueryParameters: [],
+                    QueryString: string.Empty,
                     TraceId: new TraceId(""),
                     RouteQualifiers: []
                 );
@@ -487,7 +487,7 @@ public class InvalidResourceSchemasTests
                     Path: new("/ed-fi/nosuperclassidentitydocumentkeys/123"),
                     Form: null,
                     Headers: AuthHeaders,
-                    QueryParameters: [],
+                    QueryString: string.Empty,
                     TraceId: new TraceId(""),
                     RouteQualifiers: []
                 );
@@ -509,7 +509,7 @@ public class InvalidResourceSchemasTests
                     Path: new("/ed-fi/noSubclassIdentityDocumentKeys/123"),
                     Form: null,
                     Headers: AuthHeaders,
-                    QueryParameters: [],
+                    QueryString: string.Empty,
                     TraceId: new TraceId(""),
                     RouteQualifiers: []
                 );

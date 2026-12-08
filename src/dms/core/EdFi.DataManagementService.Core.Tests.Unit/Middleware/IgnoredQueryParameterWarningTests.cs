@@ -186,7 +186,7 @@ public class IgnoredQueryParameterWarningTests
                     Path: "/ed-fi/academicWeeks",
                     Form: null,
                     Headers: [],
-                    QueryParameters: [],
+                    QueryString: string.Empty,
                     TraceId: new TraceId("warning-trace-id"),
                     RouteQualifiers: []
                 ),
@@ -304,7 +304,7 @@ public class IgnoredQueryParameterWarningTests
                     Path: "/ed-fi/academicWeeks",
                     Form: null,
                     Headers: [],
-                    QueryParameters: [],
+                    QueryString: string.Empty,
                     TraceId: new TraceId("t"),
                     RouteQualifiers: []
                 ),
