@@ -43,16 +43,23 @@ public record ProfileDefinition(string ProfileName, IReadOnlyList<ResourceProfil
 /// "Sample", or null for the core resource (see <see cref="ProfileResourceBinder"/>)</param>
 /// <param name="ReadContentType">Rules for read operations, or null if not readable</param>
 /// <param name="WriteContentType">Rules for write operations, or null if not writable</param>
-/// <param name="Project">The project of the API schema resource the rules apply to, which the
-/// profile catalog records when it loads the profile, or null for rules it has not loaded</param>
 public record ResourceProfile(
     string ResourceName,
     string? LogicalSchema,
     ContentTypeDefinition? ReadContentType,
-    ContentTypeDefinition? WriteContentType,
-    ProfileResourceProject? Project = null
+    ContentTypeDefinition? WriteContentType
 )
 {
+    /// <summary>
+    /// The project of the API schema resource the rules apply to, which the profile catalog
+    /// records when it loads the profile, or null for rules it has not loaded.
+    /// </summary>
+    /// <remarks>
+    /// A property rather than a constructor parameter, so the record keeps the constructor and
+    /// <c>Deconstruct</c> signatures that compiled consumers of this package bind to.
+    /// </remarks>
+    public ProfileResourceProject? Project { get; init; }
+
     /// <summary>
     /// Whether the catalog applies the rules to the named resource of the named project, the
     /// resource an endpoint serves: the resource the catalog bound them to when it loaded the

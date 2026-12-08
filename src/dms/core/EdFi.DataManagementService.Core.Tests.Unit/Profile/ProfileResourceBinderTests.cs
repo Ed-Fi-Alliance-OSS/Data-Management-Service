@@ -166,17 +166,34 @@ public class Given_Profile_Resources_Bound_To_The_Projects_Of_The_Api_Schema
     [Test]
     public void It_applies_bound_rules_only_to_the_resource_of_their_project()
     {
-        ResourceProfile bound = new(
-            "Contact",
-            "Homograph",
-            null,
-            null,
-            new ProfileResourceProject("Homograph", "homograph")
-        );
+        ResourceProfile bound = new("Contact", "Homograph", null, null)
+        {
+            Project = new ProfileResourceProject("Homograph", "homograph"),
+        };
 
         bound.AppliesTo("Homograph", "contact").Should().BeTrue();
         bound.AppliesTo("Ed-Fi", "Contact").Should().BeFalse();
         bound.AppliesTo("Homograph", "Widget").Should().BeFalse();
+    }
+
+    [Test]
+    public void It_records_the_project_without_changing_the_public_record_signatures()
+    {
+        // ResourceProfile ships in the packable Core assembly. A compiled consumer binds to the
+        // four-parameter constructor and the four-output Deconstruct, so the project must not be
+        // a positional parameter.
+        Type contentType = typeof(ContentTypeDefinition);
+        Type[] positionalTypes = [typeof(string), typeof(string), contentType, contentType];
+        Type[] deconstructTypes = [.. positionalTypes.Select(type => type.MakeByRefType())];
+
+        typeof(ResourceProfile).GetConstructor(positionalTypes).Should().NotBeNull();
+        typeof(ResourceProfile).GetMethod("Deconstruct", deconstructTypes).Should().NotBeNull();
+        typeof(ResourceProfile)
+            .GetConstructors()
+            .Where(constructor => constructor.IsPublic)
+            .Should()
+            .ContainSingle("only the positional constructor is public");
+        typeof(ResourceProfile).GetMethods().Count(method => method.Name == "Deconstruct").Should().Be(1);
     }
 
     [Test]

@@ -248,9 +248,11 @@ public record ResourceProfile(
     string ResourceName,
     string? LogicalSchema,                    // Project the element names, or null (4.4)
     ContentTypeDefinition? ReadContentType,
-    ContentTypeDefinition? WriteContentType,
-    ProfileResourceProject? Project = null    // Bound resource's project, set at catalog load
-);
+    ContentTypeDefinition? WriteContentType
+)
+{
+    public ProfileResourceProject? Project { get; init; } // Bound resource's project, set at catalog load
+}
 
 public record ProfileResourceProject(
     string ProjectName,                       // Canonical project name, e.g. "Ed-Fi", "Homograph"

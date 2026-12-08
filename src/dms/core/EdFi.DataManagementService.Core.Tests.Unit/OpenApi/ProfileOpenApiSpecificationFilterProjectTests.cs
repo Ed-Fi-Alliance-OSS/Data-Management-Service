@@ -188,16 +188,15 @@ public partial class ProfileOpenApiSpecificationFilterTests
                         "Contact",
                         null,
                         Rules(MemberSelection.IncludeOnly, "firstName"),
-                        null,
-                        _edFiProject
-                    ),
-                    new ResourceProfile(
-                        "Contact",
-                        "Homograph",
-                        homographRules,
-                        homographRules,
-                        _homographProject
-                    ),
+                        null
+                    )
+                    {
+                        Project = _edFiProject,
+                    },
+                    new ResourceProfile("Contact", "Homograph", homographRules, homographRules)
+                    {
+                        Project = _homographProject,
+                    },
                 ]
             );
 
@@ -289,9 +288,11 @@ public partial class ProfileOpenApiSpecificationFilterTests
                         "Contact",
                         "Homograph",
                         Rules(MemberSelection.IncludeAll),
-                        Rules(MemberSelection.IncludeAll),
-                        _homographProject
-                    ),
+                        Rules(MemberSelection.IncludeAll)
+                    )
+                    {
+                        Project = _homographProject,
+                    },
                 ]
             );
 
