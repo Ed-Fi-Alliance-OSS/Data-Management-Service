@@ -3,6 +3,7 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
+using System.Data;
 using System.Data.Common;
 using System.Runtime.ExceptionServices;
 using EdFi.DataManagementService.Backend.External;
@@ -44,6 +45,12 @@ internal sealed class PostgresqlCanonicalWriteCountObserver(DerivedRelationalMod
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
+            if (connection.State != ConnectionState.Open)
+            {
+                // BEGIN cannot recover this connection. Keep the provider error available to the
+                // normal write-failure mapper instead of replacing it with a closed-connection error.
+                throw;
+            }
             _baseline = new CanonicalWriteCountObservation(
                 null,
                 CanonicalWriteUnavailableReason.ObservationFailed

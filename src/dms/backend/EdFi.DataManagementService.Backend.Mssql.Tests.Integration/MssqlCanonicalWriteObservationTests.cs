@@ -9,6 +9,7 @@ using System.Diagnostics.Metrics;
 using EdFi.DataManagementService.Backend;
 using EdFi.DataManagementService.Backend.External;
 using EdFi.DataManagementService.Backend.Mssql;
+using EdFi.DataManagementService.Backend.Tests.Common;
 using EdFi.DataManagementService.Backend.Tests.Integration.Common;
 using EdFi.DataManagementService.Core.Configuration;
 using EdFi.DataManagementService.Core.External.Backend;
@@ -251,6 +252,159 @@ public class Given_Mssql_CanonicalWriteObservation
         result.Counts.Should().Be(new CanonicalWriteCounts(0, 0));
         result.Reason.Should().BeNull();
         await transaction.RollbackAsync();
+    }
+
+    [TestCase(16, true)]
+    [TestCase(20, false)]
+    public async Task It_retires_only_reusable_sessions_when_cleanup_faults_before_state_changes(
+        byte severity,
+        bool shouldClearPool
+    )
+    {
+        await using var connection = new SqlConnection(_database.ConnectionString);
+        await connection.OpenAsync();
+        var poolClearing = new RecordingPoolClearing();
+        int calls = 0;
+        var observer = await MssqlCanonicalWriteCountObserver.PrepareAsync(
+            connection,
+            new CanonicalWriteContext(
+                new QualifiedResourceName("Ed-Fi", "School"),
+                CanonicalWriteOperation.Put,
+                _fixture.MappingSet,
+                null
+            ),
+            new CanonicalWriteCapability(true, null),
+            poolClearing,
+            new CanonicalWriteTelemetry(NullLogger<CanonicalWriteTelemetry>.Instance),
+            CancellationToken.None,
+            executeNonQueryAsync: (_, _) =>
+                ++calls == 1
+                    ? Task.FromResult(0)
+                    : Task.FromException<int>(SqlExceptionTestFactory.Create(16, severity))
+        );
+
+        await observer.DisposeAsync();
+#pragma warning disable S3966 // Repeated disposal verifies cleanup is idempotent.
+        await observer.DisposeAsync();
+#pragma warning restore S3966
+
+        connection.State.Should().Be(ConnectionState.Open, "the deferred close has not run");
+        calls.Should().Be(2);
+        if (shouldClearPool)
+        {
+            poolClearing.ClearedConnections.Should().ContainSingle().Which.Should().BeSameAs(connection);
+        }
+        else
+        {
+            poolClearing.ClearedConnections.Should().BeEmpty();
+        }
+        poolClearing.ClearedConnectionStrings.Should().BeEmpty();
+    }
+
+    [TestCase(16, 16, false)]
+    [TestCase(20, 16, true)]
+    [TestCase(16, 20, true)]
+    public async Task It_preserves_setup_errors_when_setup_or_cleanup_discards_the_session(
+        byte setupSeverity,
+        byte cleanupSeverity,
+        bool shouldThrow
+    )
+    {
+        await using var connection = new SqlConnection(_database.ConnectionString);
+        await connection.OpenAsync();
+        var poolClearing = new RecordingPoolClearing();
+        SqlException setupFailure = SqlExceptionTestFactory.Create(16, setupSeverity);
+        SqlException cleanupFailure = SqlExceptionTestFactory.Create(16, cleanupSeverity);
+        int calls = 0;
+        Task<MssqlCanonicalWriteCountObserver> PrepareAsync() =>
+            MssqlCanonicalWriteCountObserver.PrepareAsync(
+                connection,
+                new CanonicalWriteContext(
+                    new QualifiedResourceName("Ed-Fi", "School"),
+                    CanonicalWriteOperation.Put,
+                    _fixture.MappingSet,
+                    null
+                ),
+                new CanonicalWriteCapability(true, null),
+                poolClearing,
+                new CanonicalWriteTelemetry(NullLogger<CanonicalWriteTelemetry>.Instance),
+                CancellationToken.None,
+                executeNonQueryAsync: (_, _) =>
+                    Task.FromException<int>(++calls == 1 ? setupFailure : cleanupFailure)
+            );
+
+        if (shouldThrow)
+        {
+            Func<Task> prepare = async () => await PrepareAsync();
+            (await prepare.Should().ThrowAsync<SqlException>()).Which.Should().BeSameAs(setupFailure);
+        }
+        else
+        {
+            await using var observer = await PrepareAsync();
+            poolClearing.ClearedConnections.Should().ContainSingle().Which.Should().BeSameAs(connection);
+        }
+        connection.State.Should().Be(ConnectionState.Open, "the deferred close has not run");
+        calls.Should().Be(setupSeverity >= 20 ? 1 : 2);
+        if (shouldThrow)
+        {
+            poolClearing.ClearedConnections.Should().BeEmpty();
+        }
+        poolClearing.ClearedConnectionStrings.Should().BeEmpty();
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task It_preserves_a_terminated_sessions_pool_and_original_setup_failure(bool failSetup)
+    {
+        var settings = new SqlConnectionStringBuilder(_database.ConnectionString) { ConnectRetryCount = 0 };
+        await using var connection = new SqlConnection(settings.ConnectionString);
+        await connection.OpenAsync();
+        var poolClearing = new RecordingPoolClearing();
+        var context = new CanonicalWriteContext(
+            new QualifiedResourceName("Ed-Fi", "School"),
+            CanonicalWriteOperation.Put,
+            _fixture.MappingSet,
+            null
+        );
+        Task<MssqlCanonicalWriteCountObserver> PrepareAsync() =>
+            MssqlCanonicalWriteCountObserver.PrepareAsync(
+                connection,
+                context,
+                new CanonicalWriteCapability(true, null),
+                poolClearing,
+                new CanonicalWriteTelemetry(NullLogger<CanonicalWriteTelemetry>.Instance),
+                CancellationToken.None
+            );
+        MssqlCanonicalWriteCountObserver? observer = failSetup ? null : await PrepareAsync();
+        try
+        {
+            // KILL completes on a separate session before the observer's next command. No sleeps or
+            // polling are needed, and the victim remains leased while disposal discovers the failure.
+            await using var control = new SqlConnection(_database.ConnectionString);
+            await control.OpenAsync();
+            await using var kill = control.CreateCommand();
+            kill.CommandText = $"KILL {connection.ServerProcessId};";
+            await kill.ExecuteNonQueryAsync();
+
+            if (failSetup)
+            {
+                Func<Task> prepare = async () => await PrepareAsync();
+                await prepare.Should().ThrowAsync<SqlException>();
+            }
+            else
+            {
+                await observer!.DisposeAsync();
+            }
+            poolClearing.ClearedConnections.Should().BeEmpty();
+            poolClearing.ClearedConnectionStrings.Should().BeEmpty();
+        }
+        finally
+        {
+            if (observer is not null)
+            {
+                await observer.DisposeAsync();
+            }
+        }
     }
 
     [Test]

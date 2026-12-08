@@ -160,24 +160,36 @@ internal sealed class MssqlRelationalWriteSessionFactory : IRelationalWriteSessi
         }
 
         CanonicalWriteCapability capability;
+        bool validatedOnThisConnection = false;
         try
         {
             capability = await _capabilityCache
                 .GetOrValidateAsync(context, _dataStoreSelection.GetEffectiveTarget(), () =>
-                    MssqlCanonicalWriteCapabilityValidator.ValidateAsync(
+                {
+                    validatedOnThisConnection = true;
+                    return MssqlCanonicalWriteCapabilityValidator.ValidateAsync(
                         connection,
                         context.MappingSet.Model,
                         cancellationToken
-                    )
-                )
+                    );
+                })
                 .ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             throw;
         }
-        catch
+        catch (Exception exception)
         {
+            // A cached/coalesced failure can belong to another write's connection. Only a fatal
+            // error from this validation, or this connection's state, proves BEGIN cannot proceed.
+            if (
+                connection.State != ConnectionState.Open
+                || (validatedOnThisConnection && MssqlCanonicalWriteCountObserver.HasFatalError(exception))
+            )
+            {
+                throw;
+            }
             capability = new CanonicalWriteCapability(
                 false,
                 CanonicalWriteUnavailableReason.MetadataUnavailable

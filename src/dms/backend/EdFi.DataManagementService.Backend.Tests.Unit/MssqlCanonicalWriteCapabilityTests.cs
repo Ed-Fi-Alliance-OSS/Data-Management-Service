@@ -249,7 +249,7 @@ public class Given_Mssql_CanonicalWriteCapability
     [Test]
     public async Task It_remembers_a_validation_failure_for_a_cooldown_and_then_retries()
     {
-        var time = new FakeTimeProvider();
+        var time = new IndependentTimeProvider();
         var cache = new MssqlCanonicalWriteCapabilityCache(time);
         CanonicalWriteContext context = CreateContext("schema-transient");
         EffectiveDataStoreTarget target = EffectiveDataStoreTarget.Primary("Server=localhost;Database=dms");
@@ -268,10 +268,15 @@ public class Given_Mssql_CanonicalWriteCapability
         Func<Task> attempt = async () => await cache.GetOrValidateAsync(context, target, validate);
         await attempt.Should().ThrowAsync<InvalidOperationException>();
 
+        time.UtcNow += TimeSpan.FromDays(1);
+        await attempt.Should().ThrowAsync<InvalidOperationException>();
+        calls.Should().Be(1, "a forward UTC adjustment must not expire the elapsed cooldown");
+
         time.Advance(MssqlCanonicalWriteCapabilityCache.FailureCooldown - TimeSpan.FromSeconds(1));
         await attempt.Should().ThrowAsync<InvalidOperationException>();
         calls.Should().Be(1, "writes inside the cooldown must not re-run the capability query");
 
+        time.UtcNow -= TimeSpan.FromDays(2);
         time.Advance(TimeSpan.FromSeconds(1));
         (await cache.GetOrValidateAsync(context, target, validate)).IsAvailable.Should().BeTrue();
         calls.Should().Be(2);
@@ -396,6 +401,21 @@ public class Given_Mssql_CanonicalWriteCapability
 
         capability.IsAvailable.Should().BeFalse();
         capability.Reason.Should().Be(CanonicalWriteUnavailableReason.MetadataUnavailable);
+    }
+
+    private sealed class IndependentTimeProvider : TimeProvider
+    {
+        private long _timestamp;
+
+        public DateTimeOffset UtcNow { get; set; } = DateTimeOffset.UnixEpoch;
+
+        public override DateTimeOffset GetUtcNow() => UtcNow;
+
+        public override long TimestampFrequency => TimeSpan.TicksPerSecond;
+
+        public override long GetTimestamp() => _timestamp;
+
+        public void Advance(TimeSpan elapsed) => _timestamp += elapsed.Ticks;
     }
 
     private static CanonicalWriteContext CreateContext(string schemaHash)

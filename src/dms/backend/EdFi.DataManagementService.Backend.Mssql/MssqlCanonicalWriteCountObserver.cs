@@ -4,6 +4,7 @@
 // See the LICENSE and NOTICES files in the project root for more information.
 
 using System.Data;
+using System.Data.Common;
 using System.Globalization;
 using EdFi.DataManagementService.Backend.External;
 using Microsoft.Data.SqlClient;
@@ -19,6 +20,10 @@ internal sealed class MssqlCanonicalWriteCountObserver : ICanonicalWriteCountObs
     private readonly bool _openWhenPrepared;
     private readonly object _gate = new();
     private readonly SqlInfoMessageEventHandler? _handler;
+    private readonly Func<SqlCommand, CancellationToken, Task<int>> _executeNonQueryAsync = static (
+        command,
+        cancellationToken
+    ) => command.ExecuteNonQueryAsync(cancellationToken);
     private long _stampUpdates;
     private long _historyInserts;
     private bool _sawObservation;
@@ -43,7 +48,8 @@ internal sealed class MssqlCanonicalWriteCountObserver : ICanonicalWriteCountObs
         SqlConnection connection,
         string token,
         ISqlServerPoolClearing poolClearing,
-        Action<CanonicalWriteUnavailableReason> reportUnavailable
+        Action<CanonicalWriteUnavailableReason> reportUnavailable,
+        Func<SqlCommand, CancellationToken, Task<int>>? executeNonQueryAsync = null
     )
         : this(token)
     {
@@ -51,6 +57,7 @@ internal sealed class MssqlCanonicalWriteCountObserver : ICanonicalWriteCountObs
         _openWhenPrepared = connection.State == ConnectionState.Open;
         _poolClearing = poolClearing;
         _reportUnavailable = reportUnavailable;
+        _executeNonQueryAsync = executeNonQueryAsync ?? _executeNonQueryAsync;
         _handler = OnInfoMessage;
         connection.InfoMessage += _handler;
         _subscribed = true;
@@ -62,7 +69,8 @@ internal sealed class MssqlCanonicalWriteCountObserver : ICanonicalWriteCountObs
         CanonicalWriteCapability capability,
         ISqlServerPoolClearing poolClearing,
         ICanonicalWriteTelemetry telemetry,
-        CancellationToken cancellationToken
+        CancellationToken cancellationToken,
+        Func<SqlCommand, CancellationToken, Task<int>>? executeNonQueryAsync = null
     )
     {
         ArgumentNullException.ThrowIfNull(connection);
@@ -77,8 +85,12 @@ internal sealed class MssqlCanonicalWriteCountObserver : ICanonicalWriteCountObs
         }
 
         string token = Guid.NewGuid().ToString("N");
-        var observer = new MssqlCanonicalWriteCountObserver(connection, token, poolClearing, reason =>
-            telemetry.RecordUnavailable(context, reason)
+        var observer = new MssqlCanonicalWriteCountObserver(
+            connection,
+            token,
+            poolClearing,
+            reason => telemetry.RecordUnavailable(context, reason),
+            executeNonQueryAsync
         );
 
         try
@@ -86,7 +98,7 @@ internal sealed class MssqlCanonicalWriteCountObserver : ICanonicalWriteCountObs
             // If cancellation or a command error interrupts the two-statement setup, assume the
             // private key may have been set and require explicit disarm/pool retirement.
             observer._armed = true;
-            await SetSessionTokenAsync(connection, token, cancellationToken).ConfigureAwait(false);
+            await observer.SetSessionTokenAsync(connection, token, cancellationToken).ConfigureAwait(false);
             return observer;
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -94,19 +106,33 @@ internal sealed class MssqlCanonicalWriteCountObserver : ICanonicalWriteCountObs
             await observer.DisposeAsync().ConfigureAwait(false);
             throw;
         }
-        catch
+        catch (Exception exception)
         {
             observer._invalid = true;
             observer._completedObservation = new CanonicalWriteCountObservation(
                 null,
                 CanonicalWriteUnavailableReason.ObservationFailed
             );
-            await observer
-                .ClearSessionContextSafelyAsync(CanonicalWriteUnavailableReason.CleanupFailed)
-                .ConfigureAwait(false);
+            bool sessionDiscarded = HasFatalError(exception);
+            if (sessionDiscarded)
+            {
+                // SqlClient discards this physical session, even if its asynchronous close has not
+                // updated the public State yet. There is no reusable session to disarm or retire.
+                observer._armed = false;
+            }
+            else
+            {
+                sessionDiscarded = await observer
+                    .ClearSessionContextSafelyAsync(CanonicalWriteUnavailableReason.CleanupFailed)
+                    .ConfigureAwait(false);
+            }
             connection.InfoMessage -= observer._handler;
             observer._subscribed = false;
             observer.LogUnavailable(CanonicalWriteUnavailableReason.ObservationFailed);
+            if (exception is DbException && (connection.State != ConnectionState.Open || sessionDiscarded))
+            {
+                throw;
+            }
             return observer;
         }
     }
@@ -261,7 +287,7 @@ internal sealed class MssqlCanonicalWriteCountObserver : ICanonicalWriteCountObs
         }
     }
 
-    private static async Task SetSessionTokenAsync(
+    private async Task SetSessionTokenAsync(
         SqlConnection connection,
         string? token,
         CancellationToken cancellationToken
@@ -275,14 +301,14 @@ internal sealed class MssqlCanonicalWriteCountObserver : ICanonicalWriteCountObs
             CanonicalWriteObservationProtocol.SessionContextKey;
         command.Parameters.Add("@contextValue", SqlDbType.NVarChar, 32).Value = (object?)token
             ?? DBNull.Value;
-        await command.ExecuteNonQueryAsync(cancellationToken).ConfigureAwait(false);
+        await _executeNonQueryAsync(command, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task ClearSessionContextSafelyAsync(CanonicalWriteUnavailableReason reason)
+    private async Task<bool> ClearSessionContextSafelyAsync(CanonicalWriteUnavailableReason reason)
     {
         if (_connection is null)
         {
-            return;
+            return false;
         }
 
         try
@@ -291,16 +317,19 @@ internal sealed class MssqlCanonicalWriteCountObserver : ICanonicalWriteCountObs
             command.CommandText = "EXEC sys.sp_set_session_context @key = @contextKey, @value = NULL;";
             command.Parameters.Add("@contextKey", SqlDbType.NVarChar, 128).Value =
                 CanonicalWriteObservationProtocol.SessionContextKey;
-            await command.ExecuteNonQueryAsync(CancellationToken.None).ConfigureAwait(false);
+            await _executeNonQueryAsync(command, CancellationToken.None).ConfigureAwait(false);
             _armed = false;
+            return false;
         }
-        catch
+        catch (Exception exception)
         {
+            bool sessionDiscarded = false;
             try
             {
-                if (IsSessionDiscarded(_openWhenPrepared, _connection.State))
+                sessionDiscarded = IsSessionDiscarded(_openWhenPrepared, _connection.State, exception);
+                if (sessionDiscarded)
                 {
-                    // SqlClient already closed the broken physical session, so the token cannot reach
+                    // SqlClient discards the broken physical session, so the token cannot reach
                     // another request and retiring the pool would only evict healthy connections.
                     _armed = false;
                 }
@@ -316,15 +345,23 @@ internal sealed class MssqlCanonicalWriteCountObserver : ICanonicalWriteCountObs
             }
 
             LogUnavailable(reason);
+            return sessionDiscarded;
         }
     }
 
     /// <summary>
-    /// A connection that was open when the observer was prepared and is no longer open has had its
-    /// physical session discarded. A connection that was never open gives no such evidence.
+    /// Fatal SqlClient errors discard the physical session before the public State necessarily changes.
+    /// Otherwise, require evidence that a previously open connection is no longer open.
     /// </summary>
-    internal static bool IsSessionDiscarded(bool openWhenPrepared, ConnectionState currentState) =>
-        openWhenPrepared && currentState != ConnectionState.Open;
+    internal static bool IsSessionDiscarded(
+        bool openWhenPrepared,
+        ConnectionState currentState,
+        Exception? exception = null
+    ) => HasFatalError(exception) || (openWhenPrepared && currentState != ConnectionState.Open);
+
+    internal static bool HasFatalError(Exception? exception) =>
+        exception is SqlException sqlException
+        && sqlException.Errors.Cast<SqlError>().Any(error => error.Class >= 20);
 
     private void LogUnavailable(CanonicalWriteUnavailableReason reason)
     {

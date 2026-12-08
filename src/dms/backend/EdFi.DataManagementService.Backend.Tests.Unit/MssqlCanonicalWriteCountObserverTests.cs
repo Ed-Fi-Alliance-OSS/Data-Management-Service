@@ -20,6 +20,24 @@ public class Given_Mssql_CanonicalWriteObservation
 {
     private const string Token = "d682f7f608784d948034c34d3dd098a7";
 
+    [TestCase(16, false)]
+    [TestCase(19, false)]
+    [TestCase(20, true)]
+    [TestCase(25, true)]
+    public void It_recognizes_fatal_cleanup_errors_even_before_the_public_connection_state_changes(
+        byte severity,
+        bool expectedDiscarded
+    )
+    {
+        // SqlException.Class exposes only the first error. A later fatal error still breaks the session.
+        SqlException exception = SqlExceptionTestFactory.Create(16, severity);
+
+        MssqlCanonicalWriteCountObserver
+            .IsSessionDiscarded(true, ConnectionState.Open, exception)
+            .Should()
+            .Be(expectedDiscarded);
+    }
+
     [TestCase(false)]
     [TestCase(true)]
     public async Task It_retries_failed_arming_cleanup_only_when_pool_retirement_also_failed(

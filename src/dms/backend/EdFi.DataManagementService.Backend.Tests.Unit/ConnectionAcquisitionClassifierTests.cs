@@ -8,7 +8,6 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using EdFi.DataManagementService.Backend.Mssql;
 using EdFi.DataManagementService.Backend.Postgresql;
-using EdFi.DataManagementService.Core.External.Backend;
 using FluentAssertions;
 using Microsoft.Data.SqlClient;
 using Npgsql;
@@ -202,21 +201,6 @@ public class ConnectionAcquisitionClassifierTests
                 .IsExpected(new StubDbException("some other provider"))
                 .Should()
                 .BeFalse();
-        }
-
-        [TestCase(PostgresErrorCodes.DeadlockDetected, WriteConflictCause.Deadlock)]
-        [TestCase(PostgresErrorCodes.SerializationFailure, WriteConflictCause.SerializationFailure)]
-        [TestCase(PostgresErrorCodes.LockNotAvailable, WriteConflictCause.LockTimeout)]
-        [TestCase(PostgresErrorCodes.UniqueViolation, WriteConflictCause.Unspecified)]
-        public void It_maps_server_failures_to_a_bounded_write_conflict_cause(
-            string sqlState,
-            WriteConflictCause expectedCause
-        )
-        {
-            new PostgresqlRelationalWriteExceptionClassifier()
-                .GetTransientFailureCause(new PostgresException("failure", "ERROR", "ERROR", sqlState))
-                .Should()
-                .Be(expectedCause);
         }
 
         /// <summary>

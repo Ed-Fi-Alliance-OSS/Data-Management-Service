@@ -7,6 +7,7 @@ using System.Data.Common;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using EdFi.DataManagementService.Backend.Mssql;
+using EdFi.DataManagementService.Core.External.Backend;
 using FluentAssertions;
 using Microsoft.Data.SqlClient;
 using NUnit.Framework;
@@ -23,6 +24,24 @@ public class Given_MssqlRelationalWriteExceptionClassifier
     public void Setup()
     {
         _sut = new MssqlRelationalWriteExceptionClassifier();
+    }
+
+    [TestCase(1205, WriteConflictCause.Deadlock)]
+    [TestCase(1222, WriteConflictCause.LockTimeout)]
+    [TestCase(3960, WriteConflictCause.SerializationFailure)]
+    [TestCase(41301, WriteConflictCause.SerializationFailure)]
+    [TestCase(41302, WriteConflictCause.SerializationFailure)]
+    [TestCase(41305, WriteConflictCause.SerializationFailure)]
+    [TestCase(41325, WriteConflictCause.SerializationFailure)]
+    [TestCase(547, WriteConflictCause.Unspecified)]
+    public void It_maps_provider_failures_to_a_bounded_write_conflict_cause(
+        int errorNumber,
+        WriteConflictCause expectedCause
+    )
+    {
+        SqlException exception = CreateSqlException(errorNumber, "provider failure.");
+
+        _sut.GetTransientFailureCause(exception).Should().Be(expectedCause);
     }
 
     [Test]

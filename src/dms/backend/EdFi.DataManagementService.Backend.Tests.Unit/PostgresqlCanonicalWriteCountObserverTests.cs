@@ -3,6 +3,7 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
+using System.Data;
 using System.Data.Common;
 using EdFi.DataManagementService.Backend;
 using EdFi.DataManagementService.Backend.External;
@@ -148,6 +149,7 @@ public class Given_PostgresqlCanonicalWriteCountObserver
             CandidateProbePlannerInputs.CreateDescriptorMappingSet(SqlDialect.Pgsql).Model
         );
         var connection = A.Fake<DbConnection>();
+        A.CallTo(() => connection.State).Returns(ConnectionState.Open);
         var command = A.Fake<DbCommand>();
         A.CallTo(connection)
             .WithReturnType<DbCommand>()

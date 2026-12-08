@@ -14,6 +14,7 @@ using EdFi.DataManagementService.Core.Configuration;
 using EdFi.DataManagementService.Core.External.Backend;
 using FakeItEasy;
 using FluentAssertions;
+using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Logging.Abstractions;
 using NUnit.Framework;
 
@@ -22,6 +23,139 @@ namespace EdFi.DataManagementService.Backend.Tests.Unit;
 [TestFixture]
 public class Given_CanonicalWriteSessionFactories
 {
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task It_preserves_its_own_fatal_validation_failure_but_allows_a_healthy_cached_caller(
+        bool cachedFailure
+    )
+    {
+        SqlException failure = SqlExceptionTestFactory.Create(16, 20);
+        var reader = A.Fake<DbDataReader>();
+        A.CallTo(() => reader.ReadAsync(A<CancellationToken>._)).Throws(failure);
+        var connection = new RecordingDbConnection(new RecordingDbCommand(reader));
+        var context = new CanonicalWriteContext(
+            new QualifiedResourceName("ed-fi", "School"),
+            CanonicalWriteOperation.Put,
+            CandidateProbePlannerInputs.CreateDescriptorMappingSet(SqlDialect.Mssql),
+            null
+        );
+        EffectiveDataStoreTarget target = EffectiveDataStoreTarget.Primary("Server=localhost;Database=test");
+        var selection = new DataStoreSelection();
+        selection.SetEffectiveTarget(target);
+        var cache = new MssqlCanonicalWriteCapabilityCache();
+        if (cachedFailure)
+        {
+            Func<Task> validate = async () =>
+                await cache.GetOrValidateAsync(context, target, () => throw failure);
+            await validate.Should().ThrowAsync<SqlException>();
+        }
+        var telemetry = A.Fake<ICanonicalWriteTelemetry>();
+        A.CallTo(() => telemetry.IsCountCollectionEnabled).Returns(true);
+        var factory = new MssqlRelationalWriteSessionFactory(
+            _ => Task.FromResult<DbConnection>(connection),
+            IsolationLevel.ReadCommitted,
+            selection,
+            cache,
+            telemetry: telemetry
+        );
+
+        if (cachedFailure)
+        {
+            await using var session = await factory.CreateAsync(context);
+            connection.BeginTransactionCallCount.Should().Be(1);
+            connection.CreateCommandCallCount.Should().Be(0);
+            await session.CommitAsync();
+        }
+        else
+        {
+            Func<Task> create = async () => await factory.CreateAsync(context);
+            (await create.Should().ThrowAsync<SqlException>()).Which.Should().BeSameAs(failure);
+            connection.BeginTransactionCallCount.Should().Be(0);
+            connection.DisposeCallCount.Should().Be(1);
+        }
+    }
+
+    [TestCase(SqlDialect.Pgsql, false)]
+    [TestCase(SqlDialect.Pgsql, true)]
+    [TestCase(SqlDialect.Mssql, false)]
+    [TestCase(SqlDialect.Mssql, true)]
+    public async Task It_preserves_setup_failures_only_when_the_write_connection_is_unusable(
+        SqlDialect dialect,
+        bool breaksConnection
+    )
+    {
+        var connection = A.Fake<DbConnection>();
+        var transaction = A.Fake<DbTransaction>();
+        var command = A.Fake<DbCommand>();
+        var failure = new ObservationDbException();
+        var events = new List<string>();
+        ConnectionState state = ConnectionState.Open;
+        A.CallTo(() => connection.State).ReturnsLazily(() => state);
+        A.CallTo(connection)
+            .WithReturnType<DbCommand>()
+            .Where(call => call.Method.Name == "CreateDbCommand")
+            .Returns(command);
+        A.CallTo(connection)
+            .WithReturnType<ValueTask<DbTransaction>>()
+            .Where(call => call.Method.Name == "BeginDbTransactionAsync")
+            .ReturnsLazily(() =>
+            {
+                events.Add("begin");
+                return new ValueTask<DbTransaction>(transaction);
+            });
+        A.CallTo(() => connection.DisposeAsync())
+            .Invokes(() => events.Add("dispose"))
+            .Returns(ValueTask.CompletedTask);
+
+        Task<T> FailObservation<T>()
+        {
+            events.Add("observe");
+            if (breaksConnection)
+            {
+                state = ConnectionState.Broken;
+            }
+            return Task.FromException<T>(failure);
+        }
+
+        A.CallTo(() => command.ExecuteNonQueryAsync(A<CancellationToken>._))
+            .ReturnsLazily(() => FailObservation<int>());
+        A.CallTo(command)
+            .WithReturnType<Task<DbDataReader>>()
+            .Where(call => call.Method.Name == "ExecuteDbDataReaderAsync")
+            .ReturnsLazily(() => FailObservation<DbDataReader>());
+        var selection = new DataStoreSelection();
+        selection.SetEffectiveTarget(EffectiveDataStoreTarget.Primary("Server=localhost;Database=test"));
+        var telemetry = new RecordingTelemetry();
+        IRelationalWriteSessionFactory factory =
+            dialect == SqlDialect.Pgsql
+                ? new PostgresqlRelationalWriteSessionFactory(
+                    _ => Task.FromResult(connection),
+                    IsolationLevel.ReadCommitted,
+                    telemetry
+                )
+                : new MssqlRelationalWriteSessionFactory(
+                    _ => Task.FromResult(connection),
+                    IsolationLevel.ReadCommitted,
+                    selection,
+                    telemetry: telemetry
+                );
+
+        if (breaksConnection)
+        {
+            Func<Task> create = async () => await factory.CreateAsync(CreateContext(dialect));
+            (await create.Should().ThrowAsync<ObservationDbException>()).Which.Should().BeSameAs(failure);
+            events.Should().Equal("observe", "dispose");
+        }
+        else
+        {
+            await using var session = await factory.CreateAsync(CreateContext(dialect));
+            events.Should().Equal("observe", "begin");
+            await session.CommitAsync();
+            telemetry.UnavailableReasons.Should().ContainSingle();
+            telemetry.PublishedCounts.Should().BeEmpty();
+        }
+    }
+
     [Test]
     public async Task It_preserves_observation_context_and_noop_kind_through_recording_decorators()
     {
@@ -243,6 +377,8 @@ public class Given_CanonicalWriteSessionFactories
         telemetry.UnavailableReasons.Should().Equal(reason);
         telemetry.PublishedCounts.Should().BeEmpty();
     }
+
+    private sealed class ObservationDbException : DbException;
 
     private sealed class RecordingTelemetry : ICanonicalWriteTelemetry
     {

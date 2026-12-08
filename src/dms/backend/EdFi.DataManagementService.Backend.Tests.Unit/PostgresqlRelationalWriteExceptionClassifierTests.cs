@@ -28,6 +28,20 @@ public class Given_PostgresqlRelationalWriteExceptionClassifier
         _sut = new PostgresqlRelationalWriteExceptionClassifier();
     }
 
+    [TestCase(PostgresErrorCodes.DeadlockDetected, WriteConflictCause.Deadlock)]
+    [TestCase(PostgresErrorCodes.SerializationFailure, WriteConflictCause.SerializationFailure)]
+    [TestCase(PostgresErrorCodes.LockNotAvailable, WriteConflictCause.LockTimeout)]
+    [TestCase(PostgresErrorCodes.UniqueViolation, WriteConflictCause.Unspecified)]
+    public void It_maps_server_failures_to_a_bounded_write_conflict_cause(
+        string sqlState,
+        WriteConflictCause expectedCause
+    )
+    {
+        _sut.GetTransientFailureCause(new PostgresException("failure", "ERROR", "ERROR", sqlState))
+            .Should()
+            .Be(expectedCause);
+    }
+
     [Test]
     public void It_classifies_unique_constraint_violations_using_the_final_constraint_name()
     {
