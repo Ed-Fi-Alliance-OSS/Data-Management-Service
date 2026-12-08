@@ -391,12 +391,6 @@ public class Given_Mssql_CanonicalWriteObservation
                 Func<Task> prepare = async () => await PrepareAsync();
                 await prepare.Should().ThrowAsync<SqlException>();
             }
-            else
-            {
-                await observer!.DisposeAsync();
-            }
-            poolClearing.ClearedConnections.Should().BeEmpty();
-            poolClearing.ClearedConnectionStrings.Should().BeEmpty();
         }
         finally
         {
@@ -405,6 +399,8 @@ public class Given_Mssql_CanonicalWriteObservation
                 await observer.DisposeAsync();
             }
         }
+        poolClearing.ClearedConnections.Should().BeEmpty();
+        poolClearing.ClearedConnectionStrings.Should().BeEmpty();
     }
 
     [Test]
