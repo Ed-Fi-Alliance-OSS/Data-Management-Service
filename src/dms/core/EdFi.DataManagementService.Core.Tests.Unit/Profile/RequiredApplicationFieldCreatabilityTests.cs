@@ -210,7 +210,6 @@ public class Given_A_Profile_That_Hides_Required_Application_Fields_Of_Collectio
         var requestInfo = new RequestInfo(
             new FrontendRequest(
                 Path: "ed-fi/enrollments",
-                Body: null,
                 Form: null,
                 Headers: [],
                 QueryParameters: [],

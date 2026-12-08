@@ -1317,7 +1317,6 @@ public class DocumentValidatorTests
             var requestInfo = new RequestInfo(
                 new FrontendRequest(
                     Path: "ed-fi/gradeLevelDescriptors",
-                    Body: null,
                     Form: null,
                     Headers: [],
                     QueryParameters: [],
@@ -1544,7 +1543,6 @@ public class DocumentValidatorTests
             var requestInfo = new RequestInfo(
                 new FrontendRequest(
                     Path: "ed-fi/courses",
-                    Body: null,
                     Form: null,
                     Headers: [],
                     QueryParameters: [],

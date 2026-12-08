@@ -1152,7 +1152,6 @@ internal static class HiddenFilterMemberProfileRequest
         return new RequestInfo(
             new FrontendRequest(
                 Path: "/ed-fi/schools/00000000-0000-4000-8000-000000000000",
-                Body: body,
                 Form: null,
                 Headers: [],
                 QueryParameters: [],
