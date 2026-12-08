@@ -17,14 +17,12 @@ internal static class UpgradeCommand
 {
     private static int Main(string[] args)
     {
+        var dms = new DmsSchemaIdentity(DmsReleaseInventory.Load());
         var inspector = new ConnectedDatabaseInspector(
             (connection, database) =>
                 database.SchemaSet is null
                     ? CmsJournal.Inspect(connection, database.Provider)
-                    : new(
-                        UpgradeState.Blocked,
-                        "DMS release catalog inspection is unavailable in this build."
-                    )
+                    : dms.Inspect(connection, database)
         );
         var preflight = new SelectionPreflight(Console.Out, inspector.Inspect, _ =>
         {
