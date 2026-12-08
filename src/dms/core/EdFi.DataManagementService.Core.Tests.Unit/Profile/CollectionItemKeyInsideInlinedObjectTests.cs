@@ -219,6 +219,34 @@ public class Given_A_Profile_That_Leaves_Out_An_Inlined_Object_Holding_An_Item_K
             .BeEmpty();
     }
 
+    /// <summary>
+    /// The request item has the stored item's address, keyed by the code and schoolReference
+    /// inside details, so the write updates the stored item, and keeps its hidden note, rather
+    /// than replacing it with a new item.
+    /// </summary>
+    [Test]
+    public void It_matches_the_request_item_to_the_stored_item()
+    {
+        ProfileAppliedWriteContext context = ExecuteUpdate().Context!;
+
+        VisibleRequestCollectionItem requestItem = context
+            .Request.VisibleRequestCollectionItems.Should()
+            .ContainSingle()
+            .Subject;
+        VisibleStoredCollectionRow storedRow = context
+            .VisibleStoredCollectionRows.Should()
+            .ContainSingle(row => row.Address.JsonScope == "$.things[*]")
+            .Subject;
+        CollectionRowAddressComparer
+            .Instance.Equals(requestItem.Address, storedRow.Address)
+            .Should()
+            .BeTrue(
+                "the request item {0} matches the stored item {1}",
+                string.Join(", ", requestItem.Address.SemanticIdentityInOrder.Select(part => part.Value)),
+                string.Join(", ", storedRow.Address.SemanticIdentityInOrder.Select(part => part.Value))
+            );
+    }
+
     /// <summary>Runs the write pipeline for a PUT of the request body over the stored body.</summary>
     private ProfileWritePipelineResult ExecuteUpdate() =>
         ProfileWritePipeline.Execute(
