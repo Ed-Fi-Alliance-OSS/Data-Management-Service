@@ -19,6 +19,74 @@ namespace EdFi.DataManagementService.Backend.Tests.Unit;
 [TestFixture]
 public class Given_PostgresqlCanonicalWriteCountObserver
 {
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task It_propagates_cancellation_during_recovery_without_committing(bool providerCancellation)
+    {
+        using var cancellation = new CancellationTokenSource();
+        var recoveryStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var recovery = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var connection = A.Fake<DbConnection>();
+        var transaction = A.Fake<DbTransaction>();
+        A.CallTo(() => connection.State).Returns(ConnectionState.Open);
+        A.CallTo(connection)
+            .WithReturnType<DbCommand>()
+            .Where(call => call.Method.Name == "CreateDbCommand")
+            .ReturnsLazily(() =>
+            {
+                var command = A.Fake<DbCommand>();
+                A.CallTo(() => command.ExecuteNonQueryAsync(A<CancellationToken>._))
+                    .ReturnsLazily(() =>
+                    {
+                        if (
+                            command.CommandText.StartsWith("ROLLBACK TO SAVEPOINT ", StringComparison.Ordinal)
+                        )
+                        {
+                            recoveryStarted.TrySetResult();
+                            return recovery.Task;
+                        }
+                        return Task.FromResult(0);
+                    });
+                A.CallTo(command)
+                    .WithReturnType<Task<DbDataReader>>()
+                    .Where(call => call.Method.Name == "ExecuteDbDataReaderAsync")
+                    .ReturnsLazily(() => Task.FromException<DbDataReader>(new ObservationDbException()));
+                return command;
+            });
+        var observer = new PostgresqlCanonicalWriteCountObserver(
+            CandidateProbePlannerInputs.CreateDescriptorMappingSet(SqlDialect.Pgsql).Model
+        );
+        await observer.PrepareAsync(connection, cancellation.Token);
+        await using var session = new RelationalWriteSession(
+            connection,
+            transaction,
+            canonicalWriteCountObserver: observer
+        );
+        Task commit = session.CommitAsync(cancellation.Token);
+        try
+        {
+            await recoveryStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            cancellation.Cancel();
+            if (providerCancellation)
+            {
+                recovery.SetException(new ObservationDbException());
+            }
+            else
+            {
+                recovery.SetCanceled(cancellation.Token);
+            }
+            Func<Task> complete = async () => await commit.WaitAsync(TimeSpan.FromSeconds(10));
+            (await complete.Should().ThrowAsync<OperationCanceledException>())
+                .Which.CancellationToken.Should()
+                .Be(cancellation.Token);
+            A.CallTo(() => transaction.CommitAsync(A<CancellationToken>._)).MustNotHaveHappened();
+        }
+        finally
+        {
+            recovery.TrySetCanceled();
+        }
+    }
+
     [Test]
     public async Task It_recovers_a_count_decoding_failure_before_committing()
     {

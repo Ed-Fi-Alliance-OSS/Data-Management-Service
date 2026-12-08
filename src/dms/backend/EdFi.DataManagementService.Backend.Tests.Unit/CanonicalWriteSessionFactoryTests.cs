@@ -23,6 +23,70 @@ namespace EdFi.DataManagementService.Backend.Tests.Unit;
 [TestFixture]
 public class Given_CanonicalWriteSessionFactories
 {
+    [Test]
+    public async Task It_does_not_cache_inflight_provider_cancellation_or_cancel_healthy_validation_waiters()
+    {
+        using var cancellation = new CancellationTokenSource();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reply = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reader = A.Fake<DbDataReader>();
+        A.CallTo(() => reader.ReadAsync(A<CancellationToken>._))
+            .Invokes(() => started.TrySetResult())
+            .Returns(reply.Task);
+        var ownerConnection = new RecordingDbConnection(new RecordingDbCommand(reader));
+        var waiterConnection = new RecordingDbConnection(
+            new RecordingDbCommand(new DataTable().CreateDataReader())
+        );
+        var retryConnection = new RecordingDbConnection(
+            new RecordingDbCommand(new DataTable().CreateDataReader())
+        );
+        var cache = new MssqlCanonicalWriteCapabilityCache();
+        var selection = new DataStoreSelection();
+        selection.SetEffectiveTarget(EffectiveDataStoreTarget.Primary("Server=localhost;Database=test"));
+        var telemetry = new RecordingTelemetry();
+        MssqlRelationalWriteSessionFactory Factory(RecordingDbConnection connection) =>
+            new(
+                _ => Task.FromResult<DbConnection>(connection),
+                IsolationLevel.ReadCommitted,
+                selection,
+                cache,
+                telemetry: telemetry
+            );
+        var context = CreateContext(SqlDialect.Mssql);
+        Task<IRelationalWriteSession> owner = Factory(ownerConnection)
+            .CreateAsync(context, cancellation.Token);
+        try
+        {
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            Task<IRelationalWriteSession> waiter = Factory(waiterConnection).CreateAsync(context);
+            waiter.IsCompleted.Should().BeFalse("validation is shared until its owner finishes");
+            cancellation.Cancel();
+            // SqlClient can fault a command with SqlException after an in-flight cancellation.
+            reply.SetException(SqlExceptionTestFactory.Create(11));
+
+            Func<Task> create = async () => await owner.WaitAsync(TimeSpan.FromSeconds(10));
+            (await create.Should().ThrowAsync<OperationCanceledException>())
+                .Which.CancellationToken.Should()
+                .Be(cancellation.Token);
+            ownerConnection.BeginTransactionCallCount.Should().Be(0);
+            ownerConnection.DisposeCallCount.Should().Be(1);
+            await using var healthySession = await waiter.WaitAsync(TimeSpan.FromSeconds(10));
+            waiterConnection.BeginTransactionCallCount.Should().Be(1);
+            waiterConnection.CreateCommandCallCount.Should().Be(0);
+            await healthySession.CommitAsync();
+
+            await using var retrySession = await Factory(retryConnection).CreateAsync(context);
+            retryConnection
+                .CreateCommandCallCount.Should()
+                .Be(1, "cancellation must not start a shared failure cooldown");
+            await retrySession.CommitAsync();
+        }
+        finally
+        {
+            reply.TrySetCanceled();
+        }
+    }
+
     [TestCase(false)]
     [TestCase(true)]
     public async Task It_preserves_its_own_fatal_validation_failure_but_allows_a_healthy_cached_caller(
@@ -268,18 +332,29 @@ public class Given_CanonicalWriteSessionFactories
         }
     }
 
-    [TestCase(IsolationLevel.ReadCommitted)]
-    [TestCase(IsolationLevel.RepeatableRead)]
-    [TestCase(IsolationLevel.Serializable)]
+    [TestCase(IsolationLevel.ReadCommitted, false)]
+    [TestCase(IsolationLevel.RepeatableRead, false)]
+    [TestCase(IsolationLevel.Serializable, false)]
+    [TestCase(IsolationLevel.ReadCommitted, true)]
+    [TestCase(IsolationLevel.RepeatableRead, true)]
+    [TestCase(IsolationLevel.Serializable, true)]
     public async Task It_flushes_pending_counts_before_begin_without_observing_the_write_snapshot(
-        IsolationLevel isolationLevel
+        IsolationLevel isolationLevel,
+        bool histogramOnly
     )
     {
         using var meter = new Meter("canonical-write-baseline-test");
         using var listener = new MeterListener();
         listener.InstrumentPublished = (instrument, current) =>
         {
-            if (instrument.Meter == meter && instrument is Counter<long>)
+            if (
+                instrument.Meter == meter
+                && (
+                    histogramOnly
+                        ? instrument.Name == CanonicalWriteTelemetry.StampUpdatesPerTransactionName
+                        : instrument is Counter<long>
+                )
+            )
             {
                 current.EnableMeasurementEvents(instrument);
             }
@@ -326,12 +401,19 @@ public class Given_CanonicalWriteSessionFactories
         session.SetCanonicalWriteKind(CanonicalWriteKind.Applied);
         await session.CommitAsync();
 
-        counts
-            .Should()
-            .Equal(
-                (CanonicalWriteTelemetry.StampUpdatesName, 1L),
-                (CanonicalWriteTelemetry.HistoryInsertsName, 1L)
-            );
+        if (histogramOnly)
+        {
+            counts.Should().Equal((CanonicalWriteTelemetry.StampUpdatesPerTransactionName, 1L));
+        }
+        else
+        {
+            counts
+                .Should()
+                .Equal(
+                    (CanonicalWriteTelemetry.StampUpdatesName, 1L),
+                    (CanonicalWriteTelemetry.HistoryInsertsName, 1L)
+                );
+        }
         connection.Command.ExecuteReaderCallCount.Should().Be(1);
         connection.Command.Transaction.Should().BeSameAs(connection.LastTransaction);
         connection.LastTransaction!.CommitCallCount.Should().Be(1);

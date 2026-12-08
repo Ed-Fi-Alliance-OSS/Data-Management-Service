@@ -342,10 +342,11 @@ internal sealed class DescriptorWriteHandler(
             }
 
             _logger.LogDebug(
-                ex,
                 "Unique constraint violation on descriptor POST for {Resource} - {TraceId}",
-                RelationalWriteSupport.FormatResource(request.Resource),
-                request.TraceId.Value
+                LoggingSanitizer.SanitizeInternalValueForLogging(
+                    RelationalWriteSupport.FormatResource(request.Resource)
+                ),
+                LoggingSanitizer.SanitizeCorrelationId(request.TraceId.Value)
             );
 
             // A unique violation can come from the generated DocumentUuid rather than the descriptor

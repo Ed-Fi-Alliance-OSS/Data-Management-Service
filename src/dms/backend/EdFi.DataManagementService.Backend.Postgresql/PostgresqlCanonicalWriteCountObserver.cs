@@ -219,6 +219,7 @@ internal sealed class PostgresqlCanonicalWriteCountObserver(DerivedRelationalMod
         }
         catch (Exception recoveryException)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             if (originalException is DbException databaseFailure)
             {
                 session.ReportDatabaseFailure(databaseFailure);

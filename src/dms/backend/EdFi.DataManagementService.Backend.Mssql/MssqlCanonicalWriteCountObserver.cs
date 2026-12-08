@@ -129,6 +129,16 @@ internal sealed class MssqlCanonicalWriteCountObserver : ICanonicalWriteCountObs
             connection.InfoMessage -= observer._handler;
             observer._subscribed = false;
             observer.LogUnavailable(CanonicalWriteUnavailableReason.ObservationFailed);
+            if (cancellationToken.IsCancellationRequested)
+            {
+                // SqlClient can report in-flight cancellation as a provider error. Preserve cleanup
+                // above, since the interrupted setup may already have installed the session token.
+                throw new OperationCanceledException(
+                    "Canonical write observation setup was canceled.",
+                    exception,
+                    cancellationToken
+                );
+            }
             if (exception is DbException && (connection.State != ConnectionState.Open || sessionDiscarded))
             {
                 throw;

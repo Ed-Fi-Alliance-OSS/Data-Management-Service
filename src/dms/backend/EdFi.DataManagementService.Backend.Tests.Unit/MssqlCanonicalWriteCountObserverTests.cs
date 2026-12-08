@@ -20,6 +20,72 @@ public class Given_Mssql_CanonicalWriteObservation
 {
     private const string Token = "d682f7f608784d948034c34d3dd098a7";
 
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task It_propagates_inflight_provider_cancellation_only_after_disarming_or_retiring_the_pool(
+        bool cleanupFails
+    )
+    {
+        using var connection = new SqlConnection();
+        using var cancellation = new CancellationTokenSource();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reply = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var poolClearing = A.Fake<ISqlServerPoolClearing>();
+        var context = new CanonicalWriteContext(
+            new QualifiedResourceName("ed-fi", "School"),
+            CanonicalWriteOperation.Put,
+            CandidateProbePlannerInputs.CreateDescriptorMappingSet(SqlDialect.Mssql),
+            null
+        );
+        var commands = new List<string>();
+        Task<MssqlCanonicalWriteCountObserver> prepare = MssqlCanonicalWriteCountObserver.PrepareAsync(
+            connection,
+            context,
+            new CanonicalWriteCapability(true, null),
+            poolClearing,
+            A.Fake<ICanonicalWriteTelemetry>(),
+            cancellation.Token,
+            executeNonQueryAsync: (command, token) =>
+            {
+                commands.Add(command.CommandText);
+                if (commands.Count == 1)
+                {
+                    token.Should().Be(cancellation.Token);
+                    started.TrySetResult();
+                    return reply.Task;
+                }
+                token.Should().Be(CancellationToken.None, "cleanup must not inherit the cancelled token");
+                return cleanupFails
+                    ? Task.FromException<int>(SqlExceptionTestFactory.Create(16))
+                    : Task.FromResult(0);
+            }
+        );
+        try
+        {
+            await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            cancellation.Cancel();
+            reply.SetException(SqlExceptionTestFactory.Create(11));
+            Func<Task> attempt = async () => await prepare.WaitAsync(TimeSpan.FromSeconds(10));
+            (await attempt.Should().ThrowAsync<OperationCanceledException>())
+                .Which.CancellationToken.Should()
+                .Be(cancellation.Token);
+            commands.Should().HaveCount(2);
+            commands[1].Should().Be("EXEC sys.sp_set_session_context @key = @contextKey, @value = NULL;");
+            if (cleanupFails)
+            {
+                A.CallTo(() => poolClearing.ClearPool(connection)).MustHaveHappenedOnceExactly();
+            }
+            else
+            {
+                A.CallTo(() => poolClearing.ClearPool(connection)).MustNotHaveHappened();
+            }
+        }
+        finally
+        {
+            reply.TrySetCanceled();
+        }
+    }
+
     [TestCase(16, false)]
     [TestCase(19, false)]
     [TestCase(20, true)]

@@ -164,14 +164,25 @@ internal sealed class MssqlRelationalWriteSessionFactory : IRelationalWriteSessi
         try
         {
             capability = await _capabilityCache
-                .GetOrValidateAsync(context, _dataStoreSelection.GetEffectiveTarget(), () =>
+                .GetOrValidateAsync(context, _dataStoreSelection.GetEffectiveTarget(), async () =>
                 {
                     validatedOnThisConnection = true;
-                    return MssqlCanonicalWriteCapabilityValidator.ValidateAsync(
-                        connection,
-                        context.MappingSet.Model,
-                        cancellationToken
-                    );
+                    try
+                    {
+                        return await MssqlCanonicalWriteCapabilityValidator
+                            .ValidateAsync(connection, context.MappingSet.Model, cancellationToken)
+                            .ConfigureAwait(false);
+                    }
+                    catch (DbException exception) when (cancellationToken.IsCancellationRequested)
+                    {
+                        // Classify using the token of the validation owner, before its shared task
+                        // reaches the cache. A waiter's token says nothing about this failure.
+                        throw new OperationCanceledException(
+                            "Canonical write capability validation was canceled.",
+                            exception,
+                            cancellationToken
+                        );
+                    }
                 })
                 .ConfigureAwait(false);
         }

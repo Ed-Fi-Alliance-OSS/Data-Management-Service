@@ -245,15 +245,26 @@ public class Given_A_Relational_Write_Session_Rolling_Back
         );
         session.SetCanonicalWriteKind(CanonicalWriteKind.Applied);
 
-        Task commitTask = session.CommitAsync();
-        await commitStarted.Task;
-        observer.CompleteCallCount.Should().Be(1);
-        telemetry.PublishedCounts.Should().BeFalse();
-
-        releaseCommit.SetResult();
-        await commitTask;
-        telemetry.PublishedCounts.Should().BeTrue();
-        await session.DisposeAsync();
+        try
+        {
+            Task commitTask = session.CommitAsync();
+            try
+            {
+                await commitStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
+                observer.CompleteCallCount.Should().Be(1);
+                telemetry.PublishedCounts.Should().BeFalse();
+            }
+            finally
+            {
+                releaseCommit.TrySetResult();
+                await commitTask.WaitAsync(TimeSpan.FromSeconds(10));
+            }
+            telemetry.PublishedCounts.Should().BeTrue();
+        }
+        finally
+        {
+            await session.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10));
+        }
 
         events
             .Should()
@@ -319,15 +330,15 @@ public class Given_A_Relational_Write_Session_Rolling_Back
         var session = new RelationalWriteSession(connection, transaction, canonicalWriteAttempt: attempt);
 
         Task dispose = session.DisposeAsync().AsTask();
-        await disposeStarted.Task;
         try
         {
+            await disposeStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
             telemetry.Outcomes.Should().BeEmpty();
         }
         finally
         {
-            releaseDispose.SetResult();
-            await dispose;
+            releaseDispose.TrySetResult();
+            await dispose.WaitAsync(TimeSpan.FromSeconds(10));
         }
 #pragma warning disable S3966 // Repeated disposal verifies that an abandoned attempt is recorded only once.
         await session.DisposeAsync();

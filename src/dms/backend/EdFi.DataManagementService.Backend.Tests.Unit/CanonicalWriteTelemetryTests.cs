@@ -23,7 +23,8 @@ public class Given_CanonicalWriteTelemetry
 
     [TestCase(CanonicalWriteTelemetry.StampUpdatesName)]
     [TestCase(CanonicalWriteTelemetry.HistoryInsertsName)]
-    public void It_collects_counts_only_while_a_row_counter_has_a_listener(string counterName)
+    [TestCase(CanonicalWriteTelemetry.StampUpdatesPerTransactionName)]
+    public void It_collects_counts_only_while_a_row_instrument_has_a_listener(string counterName)
     {
         using var meter = new Meter("canonical-write-listener-test");
         var telemetry = new CanonicalWriteTelemetry(meter, NullLogger.Instance);
@@ -77,7 +78,8 @@ public class Given_CanonicalWriteTelemetry
             .BeEquivalentTo(
                 CanonicalWriteTelemetry.TransactionDurationName,
                 CanonicalWriteTelemetry.StampUpdatesName,
-                CanonicalWriteTelemetry.HistoryInsertsName
+                CanonicalWriteTelemetry.HistoryInsertsName,
+                CanonicalWriteTelemetry.StampUpdatesPerTransactionName
             );
         Measurement duration = measurements.Single(m =>
             m.Name == CanonicalWriteTelemetry.TransactionDurationName
@@ -99,7 +101,7 @@ public class Given_CanonicalWriteTelemetry
     }
 
     [Test]
-    public void It_omits_unavailable_counts_and_does_not_emit_zero_increments()
+    public void It_omits_unavailable_counts_and_zero_counter_increments_but_records_known_zero_size()
     {
         using var meter = new Meter(CanonicalWriteTelemetry.MeterName);
         using var listener = CreateListener(meter);
@@ -112,7 +114,81 @@ public class Given_CanonicalWriteTelemetry
         telemetry.RecordCommittedCounts(CreateContext(), new CanonicalWriteCounts(0, 0));
         telemetry.RecordUnavailable(CreateContext(), CanonicalWriteUnavailableReason.ObservationFailed);
 
-        names.Should().BeEmpty();
+        names.Should().Equal(CanonicalWriteTelemetry.StampUpdatesPerTransactionName);
+    }
+
+    [TestCase(SqlDialect.Pgsql, "postgresql")]
+    [TestCase(SqlDialect.Mssql, "sqlserver")]
+    public void It_records_each_acknowledged_attempt_size_without_rolled_back_or_unknown_counts(
+        SqlDialect dialect,
+        string provider
+    )
+    {
+        using var meter = new Meter("canonical-write-attempt-size-test");
+        using var listener = CreateListener(meter);
+        var sizes = new List<Measurement>();
+        Instrument? sizeInstrument = null;
+        var totals = new List<long>();
+        listener.SetMeasurementEventCallback<long>(
+            (instrument, value, tags, _) =>
+            {
+                if (instrument.Name == CanonicalWriteTelemetry.StampUpdatesPerTransactionName)
+                {
+                    sizeInstrument = instrument;
+                    sizes.Add(new Measurement(instrument.Name, instrument.Unit, value, tags.ToArray()));
+                }
+                else if (instrument.Name == CanonicalWriteTelemetry.StampUpdatesName)
+                {
+                    totals.Add(value);
+                }
+            }
+        );
+        listener.Start();
+        var telemetry = new CanonicalWriteTelemetry(meter, NullLogger.Instance);
+        var context = CreateContext() with
+        {
+            MappingSet = CandidateProbePlannerInputs.CreateDescriptorMappingSet(dialect),
+        };
+        void Complete(CanonicalWriteOutcome outcome, CanonicalWriteCounts? counts)
+        {
+            var attempt = new CanonicalWriteAttempt(context, telemetry, TimeProvider.System);
+            attempt.BeginStarting();
+            var observation = counts is null
+                ? new CanonicalWriteCountObservation(null, CanonicalWriteUnavailableReason.ObservationFailed)
+                : new CanonicalWriteCountObservation(counts, null);
+            attempt.Complete(outcome, observation);
+            attempt.Complete(outcome, observation);
+        }
+
+        Complete(CanonicalWriteOutcome.Committed, new CanonicalWriteCounts(12, 3));
+        Complete(CanonicalWriteOutcome.RolledBack, new CanonicalWriteCounts(8, 2));
+        Complete(CanonicalWriteOutcome.CompletionFailed, new CanonicalWriteCounts(9, 1));
+        Complete(CanonicalWriteOutcome.Committed, new CanonicalWriteCounts(3, 1));
+        Complete(CanonicalWriteOutcome.Committed, new CanonicalWriteCounts(0, 0));
+        Complete(CanonicalWriteOutcome.Committed, null);
+
+        sizeInstrument.Should().BeOfType<Histogram<long>>();
+        sizes.Select(measurement => (long)measurement.Value).Should().Equal(12, 3, 0);
+        sizes
+            .Should()
+            .AllSatisfy(measurement =>
+            {
+                measurement.Unit.Should().Be("{row}");
+                measurement
+                    .Tags.Should()
+                    .Contain(new KeyValuePair<string, object?>("resource", "ed-fi.School"));
+                measurement.Tags.Should().Contain(new KeyValuePair<string, object?>("operation", "post"));
+                measurement.Tags.Should().Contain(new KeyValuePair<string, object?>("provider", provider));
+                measurement
+                    .Tags.Should()
+                    .Contain(
+                        new KeyValuePair<string, object?>(
+                            "target",
+                            DocumentCacheTelemetryTargetLabel.FromTargetKey(TargetKey)
+                        )
+                    );
+            });
+        totals.Should().Equal(12, 3);
     }
 
     [Test]
@@ -258,7 +334,8 @@ public class Given_CanonicalWriteTelemetry
             .BeEquivalentTo(
                 CanonicalWriteTelemetry.TransactionDurationName,
                 CanonicalWriteTelemetry.StampUpdatesName,
-                CanonicalWriteTelemetry.HistoryInsertsName
+                CanonicalWriteTelemetry.HistoryInsertsName,
+                CanonicalWriteTelemetry.StampUpdatesPerTransactionName
             );
     }
 

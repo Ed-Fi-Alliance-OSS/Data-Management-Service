@@ -464,9 +464,20 @@ public class Given_Mssql_CanonicalWriteObservation
             }
         };
         var counts = new List<(string Instrument, long Value)>();
+        var sizes = new List<long>();
         var durations = new List<double>();
         listener.SetMeasurementEventCallback<long>(
-            (instrument, value, _, _) => counts.Add((instrument.Name, value))
+            (instrument, value, _, _) =>
+            {
+                if (instrument.Name == CanonicalWriteTelemetry.StampUpdatesPerTransactionName)
+                {
+                    sizes.Add(value);
+                }
+                else
+                {
+                    counts.Add((instrument.Name, value));
+                }
+            }
         );
         listener.SetMeasurementEventCallback<double>((_, value, _, _) => durations.Add(value));
         listener.Start();
@@ -519,6 +530,7 @@ public class Given_Mssql_CanonicalWriteObservation
             }
             session.SetCanonicalWriteKind(CanonicalWriteKind.Applied);
             counts.Should().BeEmpty("counts must wait for commit acknowledgement");
+            sizes.Should().BeEmpty("attempt size must wait for commit acknowledgement");
             if (commit)
             {
                 await session.CommitAsync();
@@ -528,11 +540,13 @@ public class Given_Mssql_CanonicalWriteObservation
                         (CanonicalWriteTelemetry.StampUpdatesName, 1L),
                         (CanonicalWriteTelemetry.HistoryInsertsName, 1L)
                     );
+                sizes.Should().Equal(1L);
             }
             else
             {
                 await session.RollbackAsync();
                 counts.Should().BeEmpty();
+                sizes.Should().BeEmpty();
             }
         }
 

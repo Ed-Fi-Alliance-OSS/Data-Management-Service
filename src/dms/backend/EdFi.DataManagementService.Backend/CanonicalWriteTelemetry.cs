@@ -18,11 +18,14 @@ internal sealed class CanonicalWriteTelemetry : ICanonicalWriteTelemetry
     internal const string TransactionDurationName = "edfi.dms.canonical_write.transaction.duration";
     internal const string StampUpdatesName = "edfi.dms.canonical_write.stamp_updates";
     internal const string HistoryInsertsName = "edfi.dms.canonical_write.history_inserts";
+    internal const string StampUpdatesPerTransactionName =
+        "edfi.dms.canonical_write.stamp_updates_per_transaction";
 
     private static readonly Meter SharedMeter = new(MeterName);
     private readonly Histogram<double> _transactionDuration;
     private readonly Counter<long> _stampUpdates;
     private readonly Counter<long> _historyInserts;
+    private readonly Histogram<long> _stampUpdatesPerTransaction;
     private readonly ILogger _logger;
     private readonly TimeProvider _timeProvider;
     private readonly object _warningGate = new();
@@ -44,9 +47,11 @@ internal sealed class CanonicalWriteTelemetry : ICanonicalWriteTelemetry
         _transactionDuration = meter.CreateHistogram<double>(TransactionDurationName, "ms");
         _stampUpdates = meter.CreateCounter<long>(StampUpdatesName, "{row}");
         _historyInserts = meter.CreateCounter<long>(HistoryInsertsName, "{row}");
+        _stampUpdatesPerTransaction = meter.CreateHistogram<long>(StampUpdatesPerTransactionName, "{row}");
     }
 
-    public bool IsCountCollectionEnabled => _stampUpdates.Enabled || _historyInserts.Enabled;
+    public bool IsCountCollectionEnabled =>
+        _stampUpdates.Enabled || _historyInserts.Enabled || _stampUpdatesPerTransaction.Enabled;
 
     public void RecordDuration(
         CanonicalWriteContext context,
@@ -93,6 +98,15 @@ internal sealed class CanonicalWriteTelemetry : ICanonicalWriteTelemetry
             {
                 LogFailure(context, "history_inserts", exception);
             }
+        }
+
+        try
+        {
+            _stampUpdatesPerTransaction.Record(counts.StampUpdates, tags);
+        }
+        catch (Exception exception)
+        {
+            LogFailure(context, "stamp_updates_per_transaction", exception);
         }
     }
 
