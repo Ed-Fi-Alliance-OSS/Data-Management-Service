@@ -272,6 +272,112 @@ public partial class ProfileOpenApiSpecificationFilterTests
         }
     }
 
+    /// <summary>
+    /// A readable core Contact rule and a write-only Homograph Contact rule. The filter removes the
+    /// Homograph GET operations, which it also reads each path's resource from, so the Homograph POST
+    /// and PUT must still be rewritten to the profile's writable media type and schema.
+    /// </summary>
+    [TestFixture]
+    public class Given_A_Readable_Core_Resource_And_A_Write_Only_Extension_Resource_Of_The_Same_Name
+        : ProfileOpenApiSpecificationFilterTests
+    {
+        private const string WritableMediaType = "application/vnd.ed-fi.contact.contact-split.writable+json";
+
+        private JsonNode _result = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            JsonNode specification = JsonNode.Parse(_sameNamedContactsOpenApiSpec)!;
+            specification["paths"]!["/homograph/contacts/{id}"] = JsonNode.Parse(
+                """
+                {
+                  "get": {
+                    "tags": ["contacts"],
+                    "responses": {
+                      "200": {
+                        "content": {
+                          "application/json": { "schema": { "$ref": "#/components/schemas/Homograph_Contact" } }
+                        }
+                      }
+                    }
+                  },
+                  "put": {
+                    "tags": ["contacts"],
+                    "requestBody": {
+                      "content": {
+                        "application/json": { "schema": { "$ref": "#/components/schemas/Homograph_Contact" } }
+                      }
+                    },
+                    "responses": { "204": { "description": "Updated" } }
+                  }
+                }
+                """
+            );
+
+            var profile = new ProfileDefinition(
+                "Contact-Split",
+                [
+                    new ResourceProfile(
+                        "Contact",
+                        null,
+                        Rules(MemberSelection.IncludeOnly, "firstName"),
+                        null
+                    )
+                    {
+                        Project = _edFiProject,
+                    },
+                    new ResourceProfile(
+                        "Contact",
+                        "Homograph",
+                        null,
+                        Rules(MemberSelection.IncludeOnly, "lastSurname")
+                    )
+                    {
+                        Project = _homographProject,
+                    },
+                ]
+            );
+
+            _result = CreateFilter().CreateProfileSpecification(specification, profile);
+        }
+
+        [TestCase("/homograph/contacts", "post")]
+        [TestCase("/homograph/contacts/{id}", "put")]
+        public void It_advertises_the_writable_media_type_and_schema_on_each_write_route(
+            string path,
+            string method
+        )
+        {
+            JsonObject operations = _result["paths"]![path]!.AsObject();
+            JsonObject requestContent = operations[method]!["requestBody"]!["content"]!.AsObject();
+
+            operations.Should().NotContainKey("get", "the Homograph rule has no read content type");
+            requestContent.Should().NotContainKey("application/json");
+            string? schemaReference = requestContent[WritableMediaType]
+                ?["schema"]?["$ref"]?.GetValue<string>();
+            schemaReference.Should().Be("#/components/schemas/Homograph_Contact_writable");
+        }
+
+        [Test]
+        public void It_filters_the_writable_schema_by_the_extension_rule()
+        {
+            JsonObject writable = SchemaProperties(_result, "Homograph_Contact_writable");
+
+            writable.Should().ContainKey("lastSurname");
+            writable.Should().NotContainKeys("firstName", "nickname");
+        }
+
+        [Test]
+        public void It_still_shows_the_core_contact_through_the_core_rule()
+        {
+            _result["paths"]!["/ed-fi/contacts"]!["get"]!["responses"]!["200"]!["content"]!
+                .AsObject()
+                .Should()
+                .ContainKey("application/vnd.ed-fi.contact.contact-split.readable+json");
+        }
+    }
+
     [TestFixture]
     public class Given_A_Profile_With_Rules_For_Only_The_Extension_Project_Resource
         : ProfileOpenApiSpecificationFilterTests

@@ -1931,7 +1931,9 @@ The transformation follows a 7-step pipeline:
 1. **Filter Paths** - Remove paths for resources not covered by the profile and disallowed operations
 2. **Remove Unused Parameters** - Clean up component parameters no longer referenced
 3. **Remove Unused Schemas (First Pass)** - Clean up schemas not referenced by remaining paths
-4. **Create Profile Schemas** - Generate `_readable` and `_writable` schema variants
+4. **Create Profile Schemas** - Generate `_readable` and `_writable` schema variants.
+   Each path's resource is read from its GET response before step 1 removes any
+   operation, so the POST and PUT of a write-only resource are still rewritten.
 5. **Remove Base Schemas** - Remove original schemas that now have suffixed versions
 6. **Remove Unused Schemas (Final Pass)** - Final cleanup after profile schema creation
 7. **Remove Unused Tags** - Clean up tags not referenced by remaining paths

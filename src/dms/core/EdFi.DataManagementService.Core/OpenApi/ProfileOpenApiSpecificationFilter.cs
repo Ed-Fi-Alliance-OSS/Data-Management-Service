@@ -146,6 +146,13 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
             StringComparer.OrdinalIgnoreCase
         );
 
+        // The resource of each path, read from its GET response before Step 1 removes the GET
+        // operations a profile does not allow. A write-only rule keeps a resource's POST and PUT but
+        // not its GET, and Step 4 must still rewrite them.
+        Dictionary<string, string> resourceNamesByBasePath = specification["paths"] is JsonObject allPaths
+            ? BuildResourceNamesByBasePath(allPaths, logger)
+            : new(StringComparer.OrdinalIgnoreCase);
+
         // Step 1: Filter paths to only include resources covered by the profile and remove disallowed operations
         FilterPaths(specification, resourceProfilesByName);
 
@@ -162,6 +169,7 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
             specification,
             profileDefinition.ProfileName,
             resourceProfilesByName,
+            resourceNamesByBasePath,
             identityMembersOf
         );
 
@@ -206,10 +214,14 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
     /// Creates _readable/_writable schemas for profile resources and rewrites operations.
     /// Ensures suffixes are only added once to avoid double-suffixing.
     /// </summary>
+    /// <param name="resourceNamesByBasePath">The resource of each base path, read before
+    /// <see cref="FilterPaths"/> removed any operation, so a path whose GET the profile removed
+    /// still has its POST and PUT rewritten.</param>
     private void CreateProfileSchemasAndRewriteOperations(
         JsonNode specification,
         string profileName,
         ILookup<string, ResourceProfile> resourceProfilesByName,
+        IReadOnlyDictionary<string, string> resourceNamesByBasePath,
         Func<string, string, IReadOnlySet<string>?> identityMembersOf
     )
     {
@@ -229,8 +241,6 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
         // Track which suffixed schemas have been created to avoid duplicates
         var createdSuffixedSchemas = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        Dictionary<string, string> resourceNamesByBasePath = BuildResourceNamesByBasePath(paths, logger);
-
         // Process each path and its operations
         foreach ((string pathKey, JsonNode? pathValue) in paths)
         {
@@ -249,8 +259,7 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
                 continue;
             }
 
-            string? resourceName = ExtractResourceNameFromPath(pathObject, logger);
-            if (resourceName is null)
+            if (!resourceNamesByBasePath.TryGetValue(pathKey, out string? resourceName))
             {
                 continue;
             }

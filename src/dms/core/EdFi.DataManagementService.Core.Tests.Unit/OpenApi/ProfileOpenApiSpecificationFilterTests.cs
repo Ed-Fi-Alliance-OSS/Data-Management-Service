@@ -617,6 +617,28 @@ public partial class ProfileOpenApiSpecificationFilterTests
             studentsPath!.ContainsKey("get").Should().BeFalse();
             studentsPath.ContainsKey("post").Should().BeTrue();
         }
+
+        [TestCase("/ed-fi/students", "post")]
+        [TestCase("/ed-fi/students/{id}", "put")]
+        public void It_advertises_the_writable_media_type_and_schema_on_each_write_route(
+            string path,
+            string method
+        )
+        {
+            JsonNode result = CreateFilter()
+                .CreateProfileSpecification(GetBaseSpec(), CreateWriteOnlyStudentProfile());
+            JsonObject requestContent = result["paths"]![path]![method]!["requestBody"]![
+                "content"
+            ]!.AsObject();
+
+            requestContent.Should().NotContainKey("application/json");
+            string? schemaReference = requestContent[
+                "application/vnd.ed-fi.student.writeonlystudentprofile.writable+json"
+            ]
+                ?["schema"]?["$ref"]?.GetValue<string>();
+            schemaReference.Should().Be("#/components/schemas/EdFi_Student_writable");
+            result["components"]!["schemas"]!.AsObject().Should().ContainKey("EdFi_Student_writable");
+        }
     }
 
     [TestFixture]
