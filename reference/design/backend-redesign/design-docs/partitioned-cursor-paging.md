@@ -161,6 +161,10 @@ to continue.
 
 ### Query-parameter name canonicalization
 
+DMS-1733 moved the frontend canonicalization described in this design into Core, which receives the
+raw query string, matches names case-insensitively, and selects the last value for each paging
+parameter. See the [query parameter ADR](../../../adr-unknown-query-parameters-DMS-1589.md#operation-matrix).
+
 `pageToken`, `pageSize`, and the partition `number` parameter are case-insensitive at the HTTP
 boundary and are canonicalized before Core validation. The canonicalization this design adds is
 scoped to exactly those three names, and `number` only on the partitions operation.

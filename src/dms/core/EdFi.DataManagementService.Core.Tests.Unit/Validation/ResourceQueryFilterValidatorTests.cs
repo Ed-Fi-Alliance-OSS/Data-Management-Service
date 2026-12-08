@@ -404,7 +404,7 @@ public class ResourceQueryFilterValidatorTests
         {
             var result = ResourceQueryFilterValidator.Validate(
                 new Dictionary<string, string> { ["limit"] = "10", ["schoolId"] = "1" },
-                Fields(),
+                [Field("limit", "number"), Field("schoolId", "number")],
                 excludedNames: ["limit"]
             );
 
@@ -431,7 +431,7 @@ public class ResourceQueryFilterValidatorTests
         {
             var result = ResourceQueryFilterValidator.Validate(
                 new Dictionary<string, string> { ["MINCHANGEVERSION"] = "5", ["schoolId"] = "1" },
-                Fields(),
+                [Field("minChangeVersion", "number"), Field("schoolId", "number")],
                 excludedNames: ["minChangeVersion"]
             );
 
