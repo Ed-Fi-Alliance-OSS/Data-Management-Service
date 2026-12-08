@@ -18,6 +18,7 @@
         <Using Include="NUnit.Framework" />
     </ItemGroup>
     <ItemGroup>
+        <None Update="Fixtures/dms-legacy-inventory.json" CopyToOutputDirectory="PreserveNewest" />
         <ProjectReference Include="../EdFi.DmsConfigurationService.Upgrade811/EdFi.DmsConfigurationService.Upgrade811.csproj" />
     </ItemGroup>
 </Project>
