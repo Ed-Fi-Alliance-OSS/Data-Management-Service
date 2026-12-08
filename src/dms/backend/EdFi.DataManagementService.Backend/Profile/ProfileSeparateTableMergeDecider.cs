@@ -17,7 +17,7 @@ namespace EdFi.DataManagementService.Backend.Profile;
 internal enum ProfileSeparateTableMergeOutcome
 {
     /// <summary>
-    /// Request-side visible-present with no matched stored row and the scope is
+    /// Request-side visible-present with no stored row for the scope and the scope is
     /// creatable under the writable profile. Synthesizer should emit a merged row
     /// without a corresponding current row (insert semantics in the persister).
     /// </summary>
@@ -26,8 +26,11 @@ internal enum ProfileSeparateTableMergeOutcome
     /// <summary>
     /// Request-side visible-present with a matched stored visible row. Synthesizer
     /// should emit both a current row and a merged row (update semantics in the
-    /// persister). The synthesizer also reports this outcome when it keeps a row the
-    /// decider marked <see cref="Delete"/>, as described there.
+    /// persister). The decider also reports this outcome for a creatable scope whose
+    /// stored row the stored document omits, such as an extension row left with no
+    /// data, so the write reuses the row instead of inserting its key again. The
+    /// synthesizer also reports this outcome when it keeps a row the decider marked
+    /// <see cref="Delete"/>, as described there.
     /// </summary>
     Update,
 
@@ -126,9 +129,20 @@ internal sealed class ProfileSeparateTableMergeDecider : IProfileSeparateTableMe
             {
                 return ProfileSeparateTableMergeOutcome.Update;
             }
-            return requestScopeState!.Creatable
-                ? ProfileSeparateTableMergeOutcome.Insert
-                : ProfileSeparateTableMergeOutcome.RejectCreateDenied;
+            if (!requestScopeState!.Creatable)
+            {
+                return ProfileSeparateTableMergeOutcome.RejectCreateDenied;
+            }
+
+            // The stored document omits a row that holds no data, such as an extension row
+            // whose last collection item was removed, but the row still holds its key. The
+            // request creates the scope as far as the profile can see, so creatability still
+            // gates it, and the write then reuses the row rather than inserting the key again.
+            bool storedVisibleAbsentWithRow =
+                storedScopeState is { Visibility: ProfileVisibilityKind.VisibleAbsent } && storedRowExists;
+            return storedVisibleAbsentWithRow
+                ? ProfileSeparateTableMergeOutcome.Update
+                : ProfileSeparateTableMergeOutcome.Insert;
         }
 
         // Only an explicit request-side VisibleAbsent + matched stored visible row drives
