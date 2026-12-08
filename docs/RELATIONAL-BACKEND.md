@@ -398,9 +398,11 @@ WHERE object_id = OBJECT_ID(N'dms.DocumentCache') AND name = N'ContentCreatedAt'
 Release 8.1.1 changes the generated foreign-key support index of nested collection tables and
 collection-aligned extension scope tables so it leads with the owning document's root locator
 column (see [FK index policy](../reference/design/backend-redesign/design-docs/ddl-generation.md#fk-index-policy-v1)).
-Single-document reads filter those tables by the root locator alone, which the previous
-parent-first column order could not seek. The index keeps the same column set; foreign keys,
-primary keys and unique keys do not change.
+Single-document reads filter those tables by the root locator alone. Leading with that locator
+enables one direct lookup without repeated searches across parent keys. PostgreSQL 18 can use
+a skip scan with the previous parent-first order when there are few distinct parent keys
+(see [multicolumn indexes](https://www.postgresql.org/docs/18/indexes-multicolumn.html)).
+The index keeps the same column set; foreign keys, primary keys and unique keys do not change.
 
 | Dialect | Previous index (8.1.0) | Current index (8.1.1) |
 | --- | --- | --- |
