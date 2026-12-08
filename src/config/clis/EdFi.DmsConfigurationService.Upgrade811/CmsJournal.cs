@@ -109,6 +109,7 @@ internal sealed class CmsJournal
                 ?? PostgresqlCmsObjects.Inspect(connection, journal, catalog.RootElement)
             : MssqlCmsNameKey.Inspect(connection, journal, catalog.RootElement)
                 ?? MssqlCmsObjects.Inspect(connection, journal, catalog.RootElement);
+        blocker ??= CmsCollisions.Inspect(connection, provider, journal);
         if (blocker is not null)
         {
             return new(UpgradeState.Blocked, blocker);

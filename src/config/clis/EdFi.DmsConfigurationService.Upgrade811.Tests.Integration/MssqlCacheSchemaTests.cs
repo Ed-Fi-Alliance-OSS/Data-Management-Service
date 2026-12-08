@@ -3,10 +3,8 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
-using System.Diagnostics;
 using Dapper;
 using FluentAssertions;
-using Microsoft.Data.SqlClient.Diagnostics;
 
 namespace EdFi.DmsConfigurationService.Upgrade811.Tests.Integration;
 
@@ -56,49 +54,8 @@ internal class Given_a_sql_server_document_cache : DmsIdentityFixture
             Primary
         );
 
-    // Observe the commands SqlClient actually sends on this fixture's connection.
-    private sealed class Observer<T>(Action<T> onNext) : IObserver<T>
-    {
-        public void OnNext(T value) => onNext(value);
-
-        public void OnCompleted() { }
-
-        public void OnError(Exception error) => throw error;
-    }
-
-    private (DatabaseInspection Result, List<string> Commands) Trace(DmsReleaseInventory inventory)
-    {
-        var commands = new List<string>();
-        IDisposable? events = null;
-        using var listeners = DiagnosticListener.AllListeners.Subscribe(
-            new Observer<DiagnosticListener>(listener =>
-            {
-                if (listener.Name == "SqlClientDiagnosticListener")
-                {
-                    events = listener.Subscribe(
-                        new Observer<KeyValuePair<string, object?>>(item =>
-                        {
-                            if (
-                                item.Value is SqlClientCommandBefore before
-                                && before.Command.Connection == Connection
-                            )
-                            {
-                                commands.Add(before.Command.CommandText);
-                            }
-                        })
-                    );
-                }
-            })
-        );
-        try
-        {
-            return (InspectConnected(inventory), commands);
-        }
-        finally
-        {
-            events?.Dispose();
-        }
-    }
+    private (DatabaseInspection Result, List<string> Commands) Trace(DmsReleaseInventory inventory) =>
+        SqlClientCommandTrace.Capture(Connection, () => InspectConnected(inventory));
 
     [Test]
     public void It_checks_the_engine_before_classifying_the_same_v1_shape()
