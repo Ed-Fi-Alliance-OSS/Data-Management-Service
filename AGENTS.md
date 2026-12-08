@@ -59,3 +59,10 @@ and [provisioning guide](docs/RELATIONAL-BACKEND.md#reprovisioning-and-legacy-da
 
 - Normalize / sanitize client-derived strings before logging them.
 - Log the already-normalized string (`someId.Value`), never the wrapping record/struct itself.
+
+## PowerShell Configuration-Flow Reviews
+
+When reviewing a change that modifies, or whose behavior depends on, PowerShell, Docker Compose or
+`.env` files, database-template packages, or the workflows that build or publish them, you must
+read and follow the [configuration-flow review guide](.agents/reviews/powershell-configuration-flow.md)
+before reporting findings. The guide is the only copy of the procedure; do not restate it here.

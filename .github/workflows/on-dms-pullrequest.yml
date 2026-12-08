@@ -193,8 +193,16 @@ jobs:
       - name: Refuse ref, tag and secret expressions in run scripts
         run: ./eng/ci/Test-WorkflowRefInjection.ps1
 
-      - name: Install Pester
-        run: Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force
+      # PowerShellReviewEvidence.Tests.ps1 needs the PSScriptAnalyzer version and repository pinned
+      # in eng/RequiredResources.psd1; the pin stays in that file only.
+      - name: Install Pester and pinned PSScriptAnalyzer
+        run: |
+          Install-Module Pester -RequiredVersion 5.7.1 -Scope CurrentUser -Force
+          $analyzer = (Import-PowerShellDataFile -LiteralPath eng/RequiredResources.psd1).PSScriptAnalyzer
+          if (-not $analyzer.version -or -not $analyzer.repository) {
+              throw "eng/RequiredResources.psd1 needs a PSScriptAnalyzer version and repository."
+          }
+          Install-Module PSScriptAnalyzer -RequiredVersion $analyzer.version -Repository $analyzer.repository -Scope CurrentUser -Force -ErrorAction Stop
 
       - name: Setup dotnet
         uses: actions/setup-dotnet@a98b56852c35b8e3190ac28c8c2271da59106c68 # v6.0.0
@@ -299,6 +307,7 @@ jobs:
             "eng/ci/tests/IdentityContractPublication.Tests.ps1",
             "eng/ci/tests/DockerAnalysisWorkflowCredentials.Tests.ps1",
             "eng/ci/tests/ReleasePublishingCredentials.Tests.ps1",
+            "eng/ci/tests/PowerShellReviewEvidence.Tests.ps1",
             "eng/DatabaseTemplates/tests/Template-Management.Tests.ps1",
             "eng/DatabaseTemplates/tests/Template-RestoreCore.Tests.ps1",
             "eng/DatabaseTemplates/tests/Template-RestoreTrust.Tests.ps1",
