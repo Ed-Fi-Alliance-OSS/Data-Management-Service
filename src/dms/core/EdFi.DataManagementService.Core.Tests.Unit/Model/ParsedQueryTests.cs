@@ -70,6 +70,21 @@ public class Given_A_Raw_Query_String
         query.Pairs.Select(pair => (pair.Key, pair.Value)).Should().Equal(("a b+&=", "c=d&e"));
     }
 
+    [TestCase("?%zz=1", "%zz", "1")]
+    [TestCase("?a=100%", "a", "100%")]
+    [TestCase("?a=%FF", "a", "%FF")]
+    [TestCase("?a=%C3", "a", "%C3")]
+    [TestCase("?a=%u0041", "a", "%u0041")]
+    [TestCase("?%C3%A9=x", "é", "x")]
+    [TestCase("?a=1;b=2", "a", "1;b=2")]
+    [TestCase("a=1", "a", "1")]
+    public void It_parses_a_single_query_pair(string queryString, string expectedName, string expectedValue)
+    {
+        var query = ParsedQuery.Parse(queryString);
+
+        query.Pairs.Select(pair => (pair.Key, pair.Value)).Should().Equal((expectedName, expectedValue));
+    }
+
     [Test]
     public void It_keeps_the_kelvin_sign_lookalike_separate_from_page_token()
     {
