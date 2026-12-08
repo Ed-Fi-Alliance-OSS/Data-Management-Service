@@ -66,7 +66,7 @@ public class Given_PostgresqlCanonicalWriteCountObserver
         try
         {
             await recoveryStarted.Task.WaitAsync(TimeSpan.FromSeconds(10));
-            cancellation.Cancel();
+            await cancellation.CancelAsync();
             if (providerCancellation)
             {
                 recovery.SetException(new ObservationDbException());

@@ -234,7 +234,7 @@ public class Given_Mssql_CanonicalWriteCapability
         try
         {
             calls.Should().Be(1);
-            cancellation.Cancel();
+            await cancellation.CancelAsync();
             Func<Task> wait = async () => await waiter.WaitAsync(TimeSpan.FromSeconds(10));
             (await wait.Should().ThrowAsync<OperationCanceledException>())
                 .Which.CancellationToken.Should()

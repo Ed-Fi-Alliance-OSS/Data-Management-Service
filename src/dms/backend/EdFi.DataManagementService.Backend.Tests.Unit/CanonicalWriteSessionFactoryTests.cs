@@ -63,7 +63,7 @@ public class Given_CanonicalWriteSessionFactories
             await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
             Task<IRelationalWriteSession> waiter = Factory(waiterConnection).CreateAsync(context);
             waiter.IsCompleted.Should().BeFalse("validation is shared until its owner finishes");
-            cancellation.Cancel();
+            await cancellation.CancelAsync();
             // SqlClient can fault a command with SqlException after an in-flight cancellation.
             reply.SetException(
                 invalidOperationCancellation
@@ -127,7 +127,7 @@ public class Given_CanonicalWriteSessionFactories
             await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
             Task<IRelationalWriteSession> waiter = Factory(waiterConnection)
                 .CreateAsync(context, cancellation.Token);
-            cancellation.Cancel();
+            await cancellation.CancelAsync();
             Func<Task> wait = async () => await waiter.WaitAsync(TimeSpan.FromSeconds(10));
             (await wait.Should().ThrowAsync<OperationCanceledException>())
                 .Which.CancellationToken.Should()

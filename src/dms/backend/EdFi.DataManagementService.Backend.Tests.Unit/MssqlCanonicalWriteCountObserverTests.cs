@@ -64,7 +64,7 @@ public class Given_Mssql_CanonicalWriteObservation
         try
         {
             await started.Task.WaitAsync(TimeSpan.FromSeconds(10));
-            cancellation.Cancel();
+            await cancellation.CancelAsync();
             reply.SetException(SqlExceptionTestFactory.Create(11));
             Func<Task> attempt = async () => await prepare.WaitAsync(TimeSpan.FromSeconds(10));
             (await attempt.Should().ThrowAsync<OperationCanceledException>())
