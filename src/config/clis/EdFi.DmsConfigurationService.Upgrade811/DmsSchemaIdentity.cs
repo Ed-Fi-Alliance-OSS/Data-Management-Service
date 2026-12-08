@@ -113,19 +113,13 @@ internal sealed class DmsSchemaIdentity(DmsReleaseInventory inventory)
             );
         }
 
-        if (!postgres)
-        {
-            return new(
-                UpgradeState.Blocked,
-                "DMS schema identity verified. SQL Server cache inspection is unavailable in this build."
-            );
-        }
         if (stamp.Hash != set.TargetEffectiveSchemaHash)
         {
-            return new(
-                UpgradeState.Blocked,
-                "No PostgreSQL migration is qualified for this source schema hash."
-            );
+            return new(UpgradeState.Blocked, "No migration is qualified for this source schema hash.");
+        }
+        if (!postgres)
+        {
+            return MssqlCacheSchema.Inspect(connection, inventory.MssqlCacheTarget);
         }
         if (!connection.ExecuteScalar<bool>(PostgresqlCacheMatches))
         {

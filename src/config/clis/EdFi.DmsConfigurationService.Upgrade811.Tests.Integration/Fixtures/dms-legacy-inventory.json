@@ -20,6 +20,27 @@
           "isExtensionProject": false
         }
       ]
+    },
+    "ds-5.2-sample": {
+      "sourceEffectiveSchemaHash": "503320012a2bca91fc6c2aab1006ecb1ca004a108fd3d8fdefe5280fff9cf4ed",
+      "targetEffectiveSchemaHash": "503320012a2bca91fc6c2aab1006ecb1ca004a108fd3d8fdefe5280fff9cf4ed",
+      "apiSchemaFormatVersion": "1.0.0",
+      "resourceKeyCount": 358,
+      "resourceKeySeedHash": "b2bc1f88c9075a93585e3abfdc25c5c6018c09f18fae7221816b1826eb4190c4",
+      "schemaComponents": [
+        {
+          "projectEndpointName": "ed-fi",
+          "projectName": "Ed-Fi",
+          "projectVersion": "5.2.0",
+          "isExtensionProject": false
+        },
+        {
+          "projectEndpointName": "sample",
+          "projectName": "Sample",
+          "projectVersion": "1.0.0",
+          "isExtensionProject": true
+        }
+      ]
     }
   }
 }
