@@ -51,7 +51,7 @@ internal static class MssqlCmsNameKey
         JOIN sys.indexes i ON i.object_id = k.parent_object_id AND i.index_id = k.unique_index_id
         JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
         JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
-        WHERE k.parent_object_id = OBJECT_ID(N'dmscs.DataStore') AND k.type = 'UQ' AND k.name = N'UX_DataStore_TenantId_Name'
+        WHERE k.parent_object_id = OBJECT_ID(@Table, 'U') AND k.type = 'UQ' AND k.name = @Constraint
           AND i.is_unique = 1 AND i.is_unique_constraint = 1 AND i.type = 2
           AND i.is_disabled = 0 AND i.is_hypothetical = 0 AND i.has_filter = 0 AND i.ignore_dup_key = 0
         ORDER BY ic.key_ordinal
@@ -119,7 +119,7 @@ internal static class MssqlCmsNameKey
             }
         }
 
-        var columns = connection.Query<string>(Uniqueness).ToArray();
+        var columns = UniqueKeyColumns(connection, "dmscs.DataStore", "UX_DataStore_TenantId_Name");
         var canonical = columns is ["TenantId", "NameComparisonKey"];
         if (!canonical && columns is not ["TenantId", "Name"])
         {
@@ -127,6 +127,9 @@ internal static class MssqlCmsNameKey
         }
         return journal.CheckNameKeyBoundary(key is not null, canonical);
     }
+
+    internal static string[] UniqueKeyColumns(DbConnection connection, string table, string constraint) =>
+        connection.Query<string>(Uniqueness, new { Table = table, Constraint = constraint }).ToArray();
 
     private static string? CheckPrerequisites(DbConnection connection, CmsJournal journal)
     {
