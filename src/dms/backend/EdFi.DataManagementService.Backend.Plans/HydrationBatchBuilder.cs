@@ -675,7 +675,9 @@ public static class HydrationBatchBuilder
     /// <remarks>
     /// The guard predicate is caller-supplied SQL, so the parameter's name can appear there as inert text.
     /// As the composite statement rewriter does, this skips string literals, quoted identifiers, line and
-    /// block comments, and dollar-quoted strings, and reports only an executable bind marker.
+    /// block comments, and dollar-quoted strings, and reports only an executable bind marker. It also
+    /// honors backslash escapes in escape strings (<c>E'…'</c>), and, as the rewriter does, does not read
+    /// an <c>@</c> that follows another <c>@</c> (as in the <c>@@</c> operator) as a bind marker.
     /// </remarks>
     private static bool ReadsPgsqlKeysetArray(string sql, SqlRelationRef.PgsqlPageKeyset pageKeyset)
     {
@@ -687,7 +689,11 @@ public static class HydrationBatchBuilder
             var current = sql[index];
             var next = index + 1 < sql.Length ? sql[index + 1] : '\0';
 
-            if (current is '\'' or '"')
+            if (current == '\'' && IsEscapeStringPrefix(sql, index))
+            {
+                index = SkipEscapeString(sql, index);
+            }
+            else if (current is '\'' or '"')
             {
                 index = SkipDelimited(sql, index, current);
             }
@@ -707,6 +713,7 @@ public static class HydrationBatchBuilder
             }
             else if (
                 current == '@'
+                && (index == 0 || sql[index - 1] != '@')
                 && string.CompareOrdinal(sql, index, marker, 0, marker.Length) == 0
                 && (index + marker.Length == sql.Length || !IsSqlNamePart(sql[index + marker.Length]))
             )
@@ -732,6 +739,37 @@ public static class HydrationBatchBuilder
                     index++;
                 }
                 else if (index + 1 < sql.Length && sql[index + 1] == delimiter)
+                {
+                    index += 2;
+                }
+                else
+                {
+                    return index + 1;
+                }
+            }
+
+            return sql.Length;
+        }
+
+        // An "E" or "e" that starts a token, directly before the quote, makes the literal an escape string.
+        static bool IsEscapeStringPrefix(string sql, int quote) =>
+            quote > 0 && sql[quote - 1] is 'E' or 'e' && (quote == 1 || !IsSqlNamePart(sql[quote - 2]));
+
+        static int SkipEscapeString(string sql, int start)
+        {
+            var index = start + 1;
+
+            while (index < sql.Length)
+            {
+                if (sql[index] == '\\')
+                {
+                    index += 2;
+                }
+                else if (sql[index] != '\'')
+                {
+                    index++;
+                }
+                else if (index + 1 < sql.Length && sql[index + 1] == '\'')
                 {
                     index += 2;
                 }

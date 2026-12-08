@@ -369,11 +369,14 @@ public class Given_Postgresql_Hydration_Batches_Without_A_Keyset_Temp_Table
         batch.Should().NotContain(_pageRelation);
         Statements(batch).Should().HaveCount(resultSetCount);
 
-        // A guard may name the keyset parameter inside a string literal. Only those exact literals are
-        // masked, so an executable reference anywhere else in the guard would still be caught.
+        // A guard may name the keyset parameter inside a string literal or as the right operand of "@@".
+        // Only those exact texts are masked, so an executable reference anywhere else in the guard would
+        // still be caught.
         var executableSql = rewritten
             .Sql.Replace(QuotedKeysetParameterLiteral, "''", StringComparison.Ordinal)
-            .Replace(DollarQuotedKeysetParameterLiteral, "''", StringComparison.Ordinal);
+            .Replace(DollarQuotedKeysetParameterLiteral, "''", StringComparison.Ordinal)
+            .Replace(EscapeStringKeysetParameterLiteral, "''", StringComparison.Ordinal)
+            .Replace(TextSearchMatchOnKeysetNamedColumn, "TRUE", StringComparison.Ordinal);
 
         rewritten.Parameters.Should().BeEmpty();
         executableSql.Should().NotContain("@");
@@ -409,11 +412,27 @@ public class Given_Postgresql_Hydration_Batches_Without_A_Keyset_Temp_Table
         yield return new TestCaseData(
             "AND EXISTS (\n    SELECT 1 AS a$t$\n    WHERE cardinality(@page_document_ids) > 0\n    ORDER BY a$t$\n)"
         ).SetArgDisplayNames("reference between identifiers ending in a dollar-quote tag");
+
+        // Each E'\'' is one complete escape string, so the reference between them is executable. Read
+        // with only doubled-quote escapes, the reference falls inside a literal.
+        yield return new TestCaseData(
+            @"AND E'\'' <> '' AND cardinality(@page_document_ids) > 0 AND E'\'' <> ''"
+        ).SetArgDisplayNames("reference between escape strings holding an escaped quote");
     }
 
     private const string QuotedKeysetParameterLiteral = "'@page_document_ids'";
 
     private const string DollarQuotedKeysetParameterLiteral = "$t$@page_document_ids$t$";
+
+    // An escape string whose backslash-escaped quotes surround the parameter name. Read with only
+    // doubled-quote escapes, it closes at the first "\'" and leaves the name outside the literal.
+    private const string EscapeStringKeysetParameterLiteral = @"E'foo\'x@page_document_ids\'bar'";
+
+    // "@@" is the text-search match operator; its right operand is the subquery's column, not a bind
+    // marker. Every column reference resolves inside the EXISTS subquery.
+    private const string TextSearchMatchOnKeysetNamedColumn =
+        "EXISTS (SELECT 1 FROM (SELECT to_tsvector('simple', 'x') AS v, to_tsquery('simple', 'x') AS "
+        + "page_document_ids) AS t WHERE t.v @@page_document_ids)";
 
     private static IEnumerable<TestCaseData> CompositeGuards()
     {
@@ -433,6 +452,12 @@ public class Given_Postgresql_Hydration_Batches_Without_A_Keyset_Temp_Table
         yield return new TestCaseData(
             $"{guard} AND length({DollarQuotedKeysetParameterLiteral}) > 0"
         ).SetArgDisplayNames("guard dollar-quoting the keyset parameter name");
+        yield return new TestCaseData(
+            $"{guard} AND length({EscapeStringKeysetParameterLiteral}) > 0"
+        ).SetArgDisplayNames("guard naming the keyset parameter inside an escape string");
+        yield return new TestCaseData($"{guard} AND {TextSearchMatchOnKeysetNamedColumn}").SetArgDisplayNames(
+            "guard matching a column named like the keyset parameter with @@"
+        );
     }
 
     [Test]
