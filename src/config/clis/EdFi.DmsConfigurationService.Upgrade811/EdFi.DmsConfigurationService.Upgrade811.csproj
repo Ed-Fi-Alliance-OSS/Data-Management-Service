@@ -10,5 +10,6 @@
         <ProjectReference Include="../../backend/EdFi.DmsConfigurationService.Backend.Postgresql/EdFi.DmsConfigurationService.Backend.Postgresql.csproj" />
         <InternalsVisibleTo Include="EdFi.DmsConfigurationService.Upgrade811.Tests.Integration" />
         <None Update="settings.example.json" CopyToOutputDirectory="PreserveNewest" />
+        <None Update="ReleaseData/Cms/*" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
 </Project>

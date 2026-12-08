@@ -1,0 +1,259 @@
+{
+  "existingColumnCollations": {
+    "DataStore": {
+      "DataStoreType": "database_default",
+      "Name": "database_default",
+      "Provider": "database_default",
+      "CreatedBy": "database_default",
+      "ModifiedBy": "database_default"
+    },
+    "ResourceClaim": {
+      "ResourceName": "database_default",
+      "ClaimName": "database_default",
+      "CreatedBy": "database_default",
+      "ModifiedBy": "database_default"
+    },
+    "ClaimsHierarchy": {
+      "Hierarchy": "database_default",
+      "CreatedBy": "database_default",
+      "ModifiedBy": "database_default"
+    }
+  },
+  "nameKeyFunction": {
+    "name": "dmscs.DataStoreNameComparisonKey",
+    "parameter": "@Name nvarchar(256)",
+    "returns": "varbinary(516)",
+    "schemaBound": true,
+    "ansiNulls": true,
+    "quotedIdentifier": true,
+    "definitionUtf8LfSha256": "ca5cf5328d23394803b811aef80447f1b136a83e09ad3491d7b778e193989515"
+  },
+  "baselineNameUniqueness": {
+    "name": "UX_DataStore_TenantId_Name",
+    "index": {
+      "type": "NONCLUSTERED",
+      "keys": [
+        "TenantId",
+        "Name"
+      ],
+      "constraint": "UNIQUE",
+      "unique": true
+    }
+  },
+  "targetTables": {
+    "DataStore": {
+      "columns": [
+        {"name": "Name", "type": "nvarchar(256)", "nullable": false, "collation": "database_default"},
+        {"name": "TenantId", "type": "bigint", "nullable": true},
+        {"name": "NameComparisonKey", "type": "varbinary(516)", "nullable": true, "persistedExpression": "([dmscs].[DataStoreNameComparisonKey]([Name]))"}
+      ],
+      "indexes": {
+        "UX_DataStore_TenantId_Name": {
+          "type": "NONCLUSTERED",
+          "keys": [
+            "TenantId",
+            "NameComparisonKey"
+          ],
+          "constraint": "UNIQUE",
+          "unique": true
+        }
+      }
+    },
+    "DataStoreManage": {
+      "columns": [
+        {"name": "Id", "type": "int", "nullable": false, "identity": {"seed": 1, "increment": 1}},
+        {"name": "TenantId", "type": "bigint", "nullable": true},
+        {"name": "Name", "type": "nvarchar(46)", "nullable": false, "collation": "database_default"},
+        {"name": "NameComparisonKey", "type": "varbinary(516)", "nullable": true, "persistedExpression": "([dmscs].[DataStoreNameComparisonKey]([Name]))"},
+        {"name": "Template", "type": "varchar(16)", "nullable": false, "collation": "Latin1_General_100_BIN2"},
+        {"name": "Status", "type": "varchar(32)", "nullable": false, "collation": "Latin1_General_100_BIN2"},
+        {"name": "DataStoreId", "type": "int", "nullable": true},
+        {"name": "HistoricalDataStoreId", "type": "int", "nullable": true},
+        {"name": "HistoricalDataStoreName", "type": "nvarchar(46)", "nullable": true, "collation": "database_default"},
+        {"name": "TargetDatabaseName", "type": "varchar(63)", "nullable": false, "collation": "Latin1_General_100_BIN2"},
+        {"name": "TargetDatabaseNameKey", "type": "varchar(8000)", "nullable": true, "collation": "Latin1_General_100_BIN2", "persistedExpression": "(translate([TargetDatabaseName],'ABCDEFGHIJKLMNOPQRSTUVWXYZ','abcdefghijklmnopqrstuvwxyz'))"},
+        {"name": "ExpectedSourceIdentity", "type": "uniqueidentifier", "nullable": false},
+        {"name": "EndpointDescriptor", "type": "nvarchar(max)", "nullable": false, "collation": "database_default"},
+        {"name": "EndpointDigest", "type": "binary(32)", "nullable": true, "persistedExpression": "(CONVERT([binary](32),hashbytes('SHA2_256',[EndpointDescriptor])))"},
+        {"name": "CreateJobId", "type": "nvarchar(150)", "nullable": false, "collation": "database_default"},
+        {"name": "DeleteJobId", "type": "nvarchar(150)", "nullable": true, "collation": "database_default"},
+        {"name": "LastAttempt", "type": "int", "nullable": false, "default": "((0))"},
+        {"name": "LastFailureCategory", "type": "varchar(64)", "nullable": true, "collation": "Latin1_General_100_BIN2"},
+        {"name": "LastFailureProvisioningCode", "type": "varchar(64)", "nullable": true, "collation": "Latin1_General_100_BIN2"},
+        {"name": "LastFailureJobCode", "type": "varchar(64)", "nullable": true, "collation": "Latin1_General_100_BIN2"},
+        {"name": "CreatedAt", "type": "datetime2(7)", "nullable": false},
+        {"name": "UpdatedAt", "type": "datetime2(7)", "nullable": false},
+        {"name": "DeletedAt", "type": "datetime2(7)", "nullable": true},
+        {"name": "LastRefreshed", "type": "datetime2(7)", "nullable": false},
+        {"name": "LastModifiedDate", "type": "datetime2(7)", "nullable": false},
+        {"name": "PinnedContractVersion", "type": "int", "nullable": true},
+        {"name": "PinnedProvider", "type": "nvarchar(10)", "nullable": true, "collation": "database_default"},
+        {"name": "PinnedPackageId", "type": "nvarchar(100)", "nullable": true, "collation": "database_default"},
+        {"name": "PinnedPackageVersion", "type": "nvarchar(max)", "nullable": true, "collation": "database_default"},
+        {"name": "PinnedPackageSha256", "type": "nvarchar(64)", "nullable": true, "collation": "database_default"},
+        {"name": "PinnedArtifactSha256", "type": "nvarchar(64)", "nullable": true, "collation": "database_default"},
+        {"name": "PinnedTemplateKind", "type": "nvarchar(9)", "nullable": true, "collation": "database_default"},
+        {"name": "PinnedDataStandardVersion", "type": "nvarchar(100)", "nullable": true, "collation": "database_default"},
+        {"name": "PinnedEffectiveSchemaHash", "type": "nvarchar(64)", "nullable": true, "collation": "database_default"},
+        {"name": "PinnedInventorySha256", "type": "nvarchar(64)", "nullable": true, "collation": "database_default"},
+        {"name": "PinnedApiSchemaFormatVersion", "type": "nvarchar(max)", "nullable": true, "collation": "database_default"},
+        {"name": "PinnedRelationalMappingVersion", "type": "nvarchar(max)", "nullable": true, "collation": "database_default"}
+      ],
+      "checks": {
+        "CK_DataStoreManage_ArtifactPin": "([PinnedContractVersion] IS NULL AND [PinnedProvider] IS NULL AND [PinnedPackageId] IS NULL AND [PinnedPackageVersion] IS NULL AND [PinnedPackageSha256] IS NULL AND [PinnedArtifactSha256] IS NULL AND [PinnedTemplateKind] IS NULL AND [PinnedDataStandardVersion] IS NULL AND [PinnedEffectiveSchemaHash] IS NULL AND [PinnedInventorySha256] IS NULL AND [PinnedApiSchemaFormatVersion] IS NULL AND [PinnedRelationalMappingVersion] IS NULL OR [PinnedContractVersion] IS NOT NULL AND [PinnedProvider] IS NOT NULL AND [PinnedPackageId] IS NOT NULL AND [PinnedPackageVersion] IS NOT NULL AND [PinnedPackageSha256] IS NOT NULL AND [PinnedArtifactSha256] IS NOT NULL AND [PinnedTemplateKind] IS NOT NULL AND [PinnedDataStandardVersion] IS NOT NULL AND [PinnedEffectiveSchemaHash] IS NOT NULL AND [PinnedInventorySha256] IS NOT NULL AND [PinnedApiSchemaFormatVersion] IS NOT NULL AND [PinnedRelationalMappingVersion] IS NOT NULL)",
+        "CK_DataStoreManage_ArtifactPinBounds": "(([PinnedPackageVersion] IS NULL OR datalength(CONVERT([varchar](max),([PinnedPackageVersion]) collate Latin1_General_100_BIN2_UTF8))<=(16777216)) AND ([PinnedApiSchemaFormatVersion] IS NULL OR datalength(CONVERT([varchar](max),([PinnedApiSchemaFormatVersion]) collate Latin1_General_100_BIN2_UTF8))<=(16777216)) AND ([PinnedRelationalMappingVersion] IS NULL OR datalength(CONVERT([varchar](max),([PinnedRelationalMappingVersion]) collate Latin1_General_100_BIN2_UTF8))<=(16777216)))",
+        "CK_DataStoreManage_EndpointDescriptor": "(case when isjson([EndpointDescriptor])=(1) then case when json_value([EndpointDescriptor],'$[0]') IS NOT NULL AND json_value([EndpointDescriptor],'$[0]')=N'1' AND datalength(json_value([EndpointDescriptor],'$[0]'))=(2) AND json_value([EndpointDescriptor],'$[1]') IS NOT NULL AND ((json_value([EndpointDescriptor],'$[1]')) collate Latin1_General_100_BIN2=N'mssql' OR (json_value([EndpointDescriptor],'$[1]')) collate Latin1_General_100_BIN2=N'postgresql') AND datalength(json_value([EndpointDescriptor],'$[1]'))=(2)*len(json_value([EndpointDescriptor],'$[1]')) then (1) else (0) end else (0) end=(1))",
+        "CK_DataStoreManage_ExpectedSourceIdentity": "([ExpectedSourceIdentity]<>'00000000-0000-0000-0000-000000000000')",
+        "CK_DataStoreManage_JobIds": "(len([CreateJobId])>(0) AND ([DeleteJobId] IS NULL OR len([DeleteJobId])>(0)))",
+        "CK_DataStoreManage_LastAttempt": "([LastAttempt]>=(0))",
+        "CK_DataStoreManage_LastFailure": "([LastFailureCategory] IS NULL AND [LastFailureProvisioningCode] IS NULL AND [LastFailureJobCode] IS NULL OR [LastFailureCategory] IS NOT NULL AND ([LastFailureCategory]='OperatorInspectionRequired' OR [LastFailureCategory]='Permanent' OR [LastFailureCategory]='Transient' OR [LastFailureCategory]='NotReady' OR [LastFailureCategory]='InvalidRequest') AND datalength([LastFailureCategory])=len([LastFailureCategory]) AND ([LastFailureProvisioningCode] IS NOT NULL AND len([LastFailureProvisioningCode])>(0) AND [LastFailureJobCode] IS NULL OR [LastFailureProvisioningCode] IS NULL AND [LastFailureJobCode] IS NOT NULL AND len([LastFailureJobCode])>(0)))",
+        "CK_DataStoreManage_Name": "(datalength([NameComparisonKey])>(4))",
+        "CK_DataStoreManage_Status": "(([Status]='Deleted' OR [Status]='DeleteError' OR [Status]='DeleteFailed' OR [Status]='DeleteInProgress' OR [Status]='PendingDelete' OR [Status]='Created' OR [Status]='CreateError' OR [Status]='CreateFailed' OR [Status]='CreateInProgress' OR [Status]='PendingCreate') AND datalength([Status])=len([Status]))",
+        "CK_DataStoreManage_TargetDatabaseName": "([TargetDatabaseName] like '[A-Za-z]%' AND NOT [TargetDatabaseName] like '%[^A-Za-z0-9_]%' AND datalength([TargetDatabaseName])=len([TargetDatabaseName]))",
+        "CK_DataStoreManage_Template": "(([Template]='Sample' OR [Template]='Minimal') AND datalength([Template])=len([Template]))"
+      },
+      "foreignKeys": {
+        "FK_DataStoreManage_DataStore": {
+          "column": "DataStoreId",
+          "references": "dmscs.DataStore(Id)",
+          "onDelete": "NO_ACTION",
+          "onUpdate": "NO_ACTION"
+        },
+        "FK_DataStoreManage_Tenant": {
+          "column": "TenantId",
+          "references": "dmscs.Tenant(Id)",
+          "onDelete": "NO_ACTION",
+          "onUpdate": "NO_ACTION"
+        }
+      },
+      "indexes": {
+        "IX_DataStoreManage_TenantId": {
+          "type": "NONCLUSTERED",
+          "keys": [
+            "TenantId"
+          ]
+        },
+        "PK_DataStoreManage": {
+          "type": "CLUSTERED",
+          "keys": [
+            "Id"
+          ],
+          "constraint": "PRIMARY KEY",
+          "unique": true
+        },
+        "UX_DataStoreManage_ActiveTarget": {
+          "type": "NONCLUSTERED",
+          "keys": [
+            "EndpointDigest",
+            "TargetDatabaseNameKey"
+          ],
+          "unique": true,
+          "filter": "([Status]<>'Deleted')"
+        },
+        "UX_DataStoreManage_DataStoreId": {
+          "type": "NONCLUSTERED",
+          "keys": [
+            "DataStoreId"
+          ],
+          "unique": true,
+          "filter": "([DataStoreId] IS NOT NULL)"
+        },
+        "UX_DataStoreManage_TenantId_Name": {
+          "type": "NONCLUSTERED",
+          "keys": [
+            "TenantId",
+            "NameComparisonKey"
+          ],
+          "unique": true,
+          "filter": "([Status]<>'Deleted')"
+        }
+      }
+    },
+    "EducationOrganizationSnapshot": {
+      "columns": [
+        {"name": "DataStoreId", "type": "int", "nullable": false},
+        {"name": "Generation", "type": "bigint", "nullable": false},
+        {"name": "TenantId", "type": "bigint", "nullable": true},
+        {"name": "EducationOrganizationId", "type": "bigint", "nullable": false},
+        {"name": "NameOfInstitution", "type": "nvarchar(256)", "nullable": false, "collation": "database_default"},
+        {"name": "ShortNameOfInstitution", "type": "nvarchar(256)", "nullable": true, "collation": "database_default"},
+        {"name": "Discriminator", "type": "nvarchar(128)", "nullable": false, "collation": "database_default"},
+        {"name": "ParentId", "type": "bigint", "nullable": true},
+        {"name": "RefreshedAt", "type": "datetime2(7)", "nullable": false},
+        {"name": "SourceContractVersion", "type": "nvarchar(100)", "nullable": false, "collation": "database_default"}
+      ],
+      "checks": {
+        "CK_EducationOrganizationSnapshot_Generation": "([Generation]>=(1))"
+      },
+      "foreignKeys": {
+        "FK_EducationOrganizationSnapshot_Target": {
+          "column": "DataStoreId",
+          "references": "dmscs.EducationOrganizationSnapshotTarget(DataStoreId)",
+          "onDelete": "CASCADE",
+          "onUpdate": "NO_ACTION"
+        }
+      },
+      "indexes": {
+        "PK_EducationOrganizationSnapshot": {
+          "type": "CLUSTERED",
+          "keys": [
+            "DataStoreId",
+            "Generation",
+            "EducationOrganizationId"
+          ],
+          "constraint": "PRIMARY KEY",
+          "unique": true
+        }
+      }
+    },
+    "EducationOrganizationSnapshotTarget": {
+      "columns": [
+        {"name": "DataStoreId", "type": "int", "nullable": false},
+        {"name": "TenantId", "type": "bigint", "nullable": true},
+        {"name": "LastGeneration", "type": "bigint", "nullable": false, "default": "((0))", "defaultConstraint": "DF_EducationOrganizationSnapshotTarget_LastGeneration"},
+        {"name": "ActiveGeneration", "type": "bigint", "nullable": true},
+        {"name": "RefreshedAt", "type": "datetime2(7)", "nullable": true},
+        {"name": "SourceContractVersion", "type": "nvarchar(100)", "nullable": true, "collation": "database_default"},
+        {"name": "LeaseOwner", "type": "nvarchar(32)", "nullable": true, "collation": "Latin1_General_BIN2"},
+        {"name": "LeaseGeneration", "type": "bigint", "nullable": true},
+        {"name": "LeaseExpiresAt", "type": "datetime2(7)", "nullable": true},
+        {"name": "CreatedAt", "type": "datetime2(7)", "nullable": false, "default": "(sysutcdatetime())", "defaultConstraint": "DF_EducationOrganizationSnapshotTarget_CreatedAt"},
+        {"name": "LastModifiedAt", "type": "datetime2(7)", "nullable": true}
+      ],
+      "checks": {
+        "CK_EducationOrganizationSnapshotTarget_Generations": "([LastGeneration]>=(0) AND ([ActiveGeneration] IS NULL OR [ActiveGeneration]>=(1) AND [ActiveGeneration]<=[LastGeneration]))",
+        "CK_EducationOrganizationSnapshotTarget_Lease": "([LeaseOwner] IS NULL AND [LeaseGeneration] IS NULL AND [LeaseExpiresAt] IS NULL OR [LeaseOwner] IS NOT NULL AND [LeaseGeneration] IS NOT NULL AND [LeaseExpiresAt] IS NOT NULL AND ([LeaseGeneration]>=(1) AND [LeaseGeneration]<=[LastGeneration]))"
+      },
+      "foreignKeys": {
+        "FK_EducationOrganizationSnapshotTarget_DataStore": {
+          "column": "DataStoreId",
+          "references": "dmscs.DataStore(Id)",
+          "onDelete": "CASCADE",
+          "onUpdate": "NO_ACTION"
+        },
+        "FK_EducationOrganizationSnapshotTarget_Tenant": {
+          "column": "TenantId",
+          "references": "dmscs.Tenant(Id)",
+          "onDelete": "NO_ACTION",
+          "onUpdate": "NO_ACTION"
+        }
+      },
+      "indexes": {
+        "IX_EducationOrganizationSnapshotTarget_TenantId": {
+          "type": "NONCLUSTERED",
+          "keys": [
+            "TenantId"
+          ]
+        },
+        "PK_EducationOrganizationSnapshotTarget": {
+          "type": "CLUSTERED",
+          "keys": [
+            "DataStoreId"
+          ],
+          "constraint": "PRIMARY KEY",
+          "unique": true
+        }
+      }
+    }
+  }
+}
