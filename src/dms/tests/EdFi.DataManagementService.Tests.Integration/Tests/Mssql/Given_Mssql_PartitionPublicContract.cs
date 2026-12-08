@@ -15,12 +15,10 @@ namespace EdFi.DataManagementService.Tests.Integration.Tests.Mssql;
 /// selection are compiled and executed per provider, so each engine has to be asked.
 /// </summary>
 /// <remarks>
-/// The validation rows are deliberately absent. The change-version, filter, count, and
-/// reserved-parameter phases all answer before a provider is involved and return the same response
-/// from the same code on both engines, so binding them here would duplicate a PostgreSQL answer rather
-/// than test SQL Server. The count-canonicalization row is absent for the same reason even though it
-/// reaches provider SQL: what it pins down is which value survives the HTTP boundary, and that boundary
-/// is the same code on both engines.
+/// PostgreSQL covers the shared change-version, filter, count, and reserved-parameter validation
+/// that runs before provider execution. Core also selects the final partition count across case
+/// variants before calling either provider. The PostgreSQL scenario verifies that
+/// <c>?number=abc&amp;NUMBER=1</c> produces the same partition boundaries as <c>?number=1</c>.
 /// </remarks>
 public sealed class Given_Mssql_PartitionPublicContract : MssqlApiIntegrationTestBase
 {
