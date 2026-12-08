@@ -106,18 +106,26 @@ internal sealed class CmsJournal
         );
         var blocker = postgres
             ? PostgresqlCmsNameKey.Inspect(connection, journal, catalog.RootElement)
+                ?? PostgresqlCmsObjects.Inspect(connection, journal, catalog.RootElement)
             : MssqlCmsNameKey.Inspect(connection, journal, catalog.RootElement);
         if (blocker is not null)
         {
             return new(UpgradeState.Blocked, blocker);
         }
 
-        return pending.Length == 0
-            ? new(UpgradeState.Target, "The CMS journal and DataStore name key match the target.")
-            : new(
-                UpgradeState.Pending,
-                $"Pending CMS scripts: {string.Join(", ", pending.Select(n => n[journal._prefix.Length..]))}."
+        if (pending.Length == 0)
+        {
+            return new(
+                UpgradeState.Target,
+                postgres
+                    ? "The CMS journal, DataStore name key, managed table and snapshot tables match the target."
+                    : "The CMS journal and DataStore name key match the target."
             );
+        }
+        return new(
+            UpgradeState.Pending,
+            $"Pending CMS scripts: {string.Join(", ", pending.Select(n => n[journal._prefix.Length..]))}."
+        );
     }
 
     internal string? CheckNameKeyBoundary(bool keyExists, bool canonicalUniqueness)
