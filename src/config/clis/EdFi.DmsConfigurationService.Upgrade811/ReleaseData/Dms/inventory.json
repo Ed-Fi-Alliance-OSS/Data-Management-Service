@@ -6,63 +6,6 @@
     "mssqlNativeDocumentCache": false
   },
   "schemaSets": {
-    "ds-5.2": {
-      "sourceEffectiveSchemaHash": "a0d39468ef30d3e99273065256bfffa42b799404ca5fbc09a8648f349d9217e1",
-      "targetEffectiveSchemaHash": "a0d39468ef30d3e99273065256bfffa42b799404ca5fbc09a8648f349d9217e1",
-      "apiSchemaFormatVersion": "1.0.0",
-      "resourceKeyCount": 351,
-      "resourceKeySeedHash": "fae376b7b81722efe1878226a49200d74ae68febac7d21f5121a0824236e981b",
-      "schemaComponents": [
-        {
-          "projectEndpointName": "ed-fi",
-          "projectName": "Ed-Fi",
-          "projectVersion": "5.2.0",
-          "isExtensionProject": false
-        }
-      ]
-    },
-    "ds-5.2-tpdm": {
-      "sourceEffectiveSchemaHash": "6f7cac1476c6ede6140762df73f04c9b71f3af95f57b0ed03e0e6fa44a799d78",
-      "targetEffectiveSchemaHash": "6f7cac1476c6ede6140762df73f04c9b71f3af95f57b0ed03e0e6fa44a799d78",
-      "apiSchemaFormatVersion": "1.0.0",
-      "resourceKeyCount": 384,
-      "resourceKeySeedHash": "f7816f4770f793d5e211735a3159b82645766f95178dc8cb784dc6b5cf0bcfb6",
-      "schemaComponents": [
-        {
-          "projectEndpointName": "ed-fi",
-          "projectName": "Ed-Fi",
-          "projectVersion": "5.2.0",
-          "isExtensionProject": false
-        },
-        {
-          "projectEndpointName": "tpdm",
-          "projectName": "TPDM",
-          "projectVersion": "1.1.0",
-          "isExtensionProject": true
-        }
-      ]
-    },
-    "ds-5.2-sample": {
-      "sourceEffectiveSchemaHash": "503320012a2bca91fc6c2aab1006ecb1ca004a108fd3d8fdefe5280fff9cf4ed",
-      "targetEffectiveSchemaHash": "503320012a2bca91fc6c2aab1006ecb1ca004a108fd3d8fdefe5280fff9cf4ed",
-      "apiSchemaFormatVersion": "1.0.0",
-      "resourceKeyCount": 358,
-      "resourceKeySeedHash": "b2bc1f88c9075a93585e3abfdc25c5c6018c09f18fae7221816b1826eb4190c4",
-      "schemaComponents": [
-        {
-          "projectEndpointName": "ed-fi",
-          "projectName": "Ed-Fi",
-          "projectVersion": "5.2.0",
-          "isExtensionProject": false
-        },
-        {
-          "projectEndpointName": "sample",
-          "projectName": "Sample",
-          "projectVersion": "1.0.0",
-          "isExtensionProject": true
-        }
-      ]
-    },
     "ds-5.2-tpdm-sample-homograph": {
       "indexInventory": "ds-5.2-tpdm-sample-homograph",
       "sourceEffectiveSchemaHash": "fd0c20a48db4f695dcb40d9fa67bdfc6fb87a2ec8ac6cbaf3ded20fa038751f1",
@@ -94,21 +37,6 @@
           "projectName": "TPDM",
           "projectVersion": "1.1.0",
           "isExtensionProject": true
-        }
-      ]
-    },
-    "ds-6.1": {
-      "sourceEffectiveSchemaHash": "d7662d02379c6b987e0ef6a68fb0942e2bcf34478c1188c430c079b224f72efc",
-      "targetEffectiveSchemaHash": "d7662d02379c6b987e0ef6a68fb0942e2bcf34478c1188c430c079b224f72efc",
-      "apiSchemaFormatVersion": "1.0.0",
-      "resourceKeyCount": 474,
-      "resourceKeySeedHash": "7a4383d2426c6e4fae1c812557ae31dfb0115c1c0e50f33d4b9dfdee3bb893cb",
-      "schemaComponents": [
-        {
-          "projectEndpointName": "ed-fi",
-          "projectName": "Ed-Fi",
-          "projectVersion": "6.1.0",
-          "isExtensionProject": false
         }
       ]
     },

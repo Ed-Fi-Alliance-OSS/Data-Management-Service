@@ -191,7 +191,7 @@ internal class Given_a_populated_postgresql_cms_and_a_pending_primary()
             """
         );
 
-        var dms = new DmsSchemaIdentity(DmsReleaseInventory.Load());
+        var dms = new DmsSchemaIdentity(DmsTestDatabase.CacheInventory());
         var inspector = new ConnectedDatabaseInspector(
             (connection, database) =>
                 database.SchemaSet is null

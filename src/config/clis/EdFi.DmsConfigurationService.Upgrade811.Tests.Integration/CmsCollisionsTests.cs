@@ -235,7 +235,7 @@ internal class Given_a_pending_projection_claim_and_sql_server_primary(DatabaseP
         );
         var journal = $"SELECT ScriptName FROM {cms.JournalTable} ORDER BY ScriptName";
         var before = cms.Connection.Query<string>(journal).ToArray();
-        var dms = new DmsSchemaIdentity(DmsReleaseInventory.Load());
+        var dms = new DmsSchemaIdentity(DmsTestDatabase.CacheInventory());
         var inspector = new ConnectedDatabaseInspector(
             (connection, db) =>
                 db.SchemaSet is null

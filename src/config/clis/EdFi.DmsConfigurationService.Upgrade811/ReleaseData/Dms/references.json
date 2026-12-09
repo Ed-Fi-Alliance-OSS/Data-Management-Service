@@ -1,11 +1,5 @@
 {
   "builds": {
-    "pilot": {
-      "commit": "583a09b9c93ef353fff0f342e9323c2845bbe5b8",
-      "packageVersion": "8.1.1-alpha.0.52",
-      "schemaToolsPackageSha256": "bb7b2b052c689464ad070f9901048e3198bd03d202ec132995fbe0830ed1e793",
-      "schemaToolsDllSha256": "ff5c5bc38d9901f89ef098976f767e3b3fbea187c636a638b3878ac4ce37146d"
-    },
     "source": {
       "tag": "v8.1.0",
       "commit": "59937bba526a39526649b0071ceb3342ab359387",
@@ -17,14 +11,14 @@
       "apiImageLinuxAmd64": "edfialliance/ed-fi-api@sha256:1b280ab1515cef749739d07d19075a4b1890fc4457436b05641d18c2372bf7ad"
     },
     "target": {
-      "tag": "dms-pre-8.1.1-alpha.0.47",
-      "commit": "e7a1265994862c1aeae0b79e9dc92dca42987791",
-      "packageVersion": "8.1.1-alpha.0.47",
-      "schemaToolsPackageSha256": "651a4017246e8dec1967f33150f837d68b3e977bffb61367dbd4630fc9ec1505",
-      "schemaToolsDllSha256": "6605c18b1fd8384ddbc06f638174aa6289ccc53f6ac6a0fbff2e7a39704d07d1",
-      "apiPackageSha256": "2538fd5ee97e241256b535359776fe6a33b36b8460b72d3aabb254e7a004f3c1",
-      "apiImageIndex": "edfialliance/ed-fi-api@sha256:a383329c53925c5d5e3fa9f00a76e75e4c0c39f61bddcf4b816ac67f3a28cabe",
-      "apiImageLinuxAmd64": "edfialliance/ed-fi-api@sha256:ba3f630d34e66dc314d4106ff904b456459e6b038f66830b2b8d8ffb8e610fb8"
+      "tag": "dms-pre-8.1.1-alpha.0.52",
+      "commit": "583a09b9c93ef353fff0f342e9323c2845bbe5b8",
+      "packageVersion": "8.1.1-alpha.0.52",
+      "schemaToolsPackageSha256": "bb7b2b052c689464ad070f9901048e3198bd03d202ec132995fbe0830ed1e793",
+      "schemaToolsDllSha256": "ff5c5bc38d9901f89ef098976f767e3b3fbea187c636a638b3878ac4ce37146d",
+      "apiPackageSha256": "f7d001ab5c3ab0f30de5c010d0fd99f5dc11370be878017ffc87cd3fc5983e0b",
+      "apiImageIndex": "edfialliance/ed-fi-api@sha256:d884405a3c6b3af49121f722a951006e7e53683d719de31d7f8d25290885f383",
+      "apiImageLinuxAmd64": "edfialliance/ed-fi-api@sha256:2124c5261c9e20ddb9e6c61726fbed0a96d14d8fd7c45f588a54c994037d7c52"
     }
   },
   "schemaToolsRuntime": ".NET 10.0.2, linux-x64",
@@ -93,131 +87,6 @@
     "qualificationRunUrl": "https://github.com/Ed-Fi-Alliance-OSS/Ed-Fi-Kafka-Connect/actions/runs/41711276619"
   },
   "schemaSets": {
-    "ds-5.2": {
-      "packages": [
-        "EdFi.DataStandard52.ApiSchema"
-      ],
-      "pgsql": {
-        "source": {
-          "ddlSha256": "73bab69c36fe39cafa732857405caa3ca2abbbf5deaadbc311ab5d8976e44c0d",
-          "ddlStatementCount": 7466,
-          "provisionedManifestSha256": "018cf73eeb8ba58b12fc965bf74b7edee8be7d22c8e9d533a25876b4de187cc3",
-          "tables": 617,
-          "indexesIncludingKeys": 2749,
-          "triggers": 1165
-        },
-        "target": {
-          "ddlSha256": "73bab69c36fe39cafa732857405caa3ca2abbbf5deaadbc311ab5d8976e44c0d",
-          "ddlStatementCount": 7466,
-          "provisionedManifestSha256": "018cf73eeb8ba58b12fc965bf74b7edee8be7d22c8e9d533a25876b4de187cc3",
-          "tables": 617,
-          "indexesIncludingKeys": 2749,
-          "triggers": 1165
-        }
-      },
-      "mssql": {
-        "source": {
-          "ddlSha256": "4a936941198d7d3f1235325bc336dd502390c6f9ab5780263e4f0c5b79cadbf0",
-          "ddlStatementCount": 4184,
-          "provisionedManifestSha256": "97b921552a1fa6b66f0606db803f911dd3fa12fc3be2a3061625709f378f1959",
-          "tables": 617,
-          "indexesIncludingKeys": 2749,
-          "triggers": 510
-        },
-        "target": {
-          "ddlSha256": "e428ae3abd5f9470e9c1501ec0d23bf073a86305e03cf24788b06f9ad1cda297",
-          "ddlStatementCount": 4207,
-          "provisionedManifestSha256": "934c987617ec97648557597eb737b311b096d782e123228448d2535b9ad4477b",
-          "tables": 618,
-          "indexesIncludingKeys": 2750,
-          "triggers": 510
-        }
-      }
-    },
-    "ds-5.2-tpdm": {
-      "packages": [
-        "EdFi.DataStandard52.ApiSchema",
-        "EdFi.DataStandard52.TPDM.ApiSchema"
-      ],
-      "pgsql": {
-        "source": {
-          "ddlSha256": "6a830cf700d371397d1fac37b637824b4e8ffc76fe8b1f1cf8d5940937a8f895",
-          "ddlStatementCount": 8215,
-          "provisionedManifestSha256": "87d48ac155e4f5b12928448ef46a43fbe144b81c33542156f966bc1ba0177093",
-          "tables": 676,
-          "indexesIncludingKeys": 3038,
-          "triggers": 1267
-        },
-        "target": {
-          "ddlSha256": "6a830cf700d371397d1fac37b637824b4e8ffc76fe8b1f1cf8d5940937a8f895",
-          "ddlStatementCount": 8215,
-          "provisionedManifestSha256": "87d48ac155e4f5b12928448ef46a43fbe144b81c33542156f966bc1ba0177093",
-          "tables": 676,
-          "indexesIncludingKeys": 3038,
-          "triggers": 1267
-        }
-      },
-      "mssql": {
-        "source": {
-          "ddlSha256": "d303c47c8bb67f47c02b06c7e647840109b530e1be1f1bfe7158ee24be44e714",
-          "ddlStatementCount": 4642,
-          "provisionedManifestSha256": "5f13483fb83d2d91a2c0a599134c9940d47e883d0561652e5505dc27412d058a",
-          "tables": 676,
-          "indexesIncludingKeys": 3038,
-          "triggers": 554
-        },
-        "target": {
-          "ddlSha256": "41b9d19cae77390a5820a6b3ac9b86fc7176dec2111ca0ed1e30051eacb13b08",
-          "ddlStatementCount": 4665,
-          "provisionedManifestSha256": "ec0fe28aadd176414017fd1dd43be358564273aa4868178ba3429068bf926103",
-          "tables": 677,
-          "indexesIncludingKeys": 3039,
-          "triggers": 554
-        }
-      }
-    },
-    "ds-5.2-sample": {
-      "packages": [
-        "EdFi.DataStandard52.ApiSchema",
-        "EdFi.DataStandard52.Sample.ApiSchema"
-      ],
-      "pgsql": {
-        "source": {
-          "ddlSha256": "ff1a048c2d92d5b2d49cf3c3379d8483a553714ed4d8576374054319f4185576",
-          "ddlStatementCount": 8242,
-          "provisionedManifestSha256": "7ff3b187f50c50317ea683808bbb777f32278b345ad7edc30b5d76b341e936f9",
-          "tables": 678,
-          "indexesIncludingKeys": 2961,
-          "triggers": 1329
-        },
-        "target": {
-          "ddlSha256": "ff1a048c2d92d5b2d49cf3c3379d8483a553714ed4d8576374054319f4185576",
-          "ddlStatementCount": 8242,
-          "provisionedManifestSha256": "7ff3b187f50c50317ea683808bbb777f32278b345ad7edc30b5d76b341e936f9",
-          "tables": 678,
-          "indexesIncludingKeys": 2961,
-          "triggers": 1329
-        }
-      },
-      "mssql": {
-        "source": {
-          "ddlSha256": "0435962fe76816ef50c69a28a9822fb6569a56a12762e85f8b4022036093c1fd",
-          "ddlStatementCount": 4473,
-          "provisionedManifestSha256": "49fb7174838d7e68fc513d9e7d26dcb376a5817f93ce33682e1193a5c9c8ee5a",
-          "tables": 678,
-          "indexesIncludingKeys": 2961,
-          "triggers": 568
-        },
-        "target": {
-          "ddlSha256": "974c8a57145a645f3d2b917290f898900ff665c57d11c0e2310974be7efed13e",
-          "ddlStatementCount": 4496,
-          "provisionedManifestSha256": "b9a1663162b60d8e240c8a8a20385ea14cce407110636f63163355529040cce6",
-          "tables": 679,
-          "indexesIncludingKeys": 2962,
-          "triggers": 568
-        }
-      }
-    },
     "ds-5.2-tpdm-sample-homograph": {
       "packages": [
         "EdFi.DataStandard52.ApiSchema",
@@ -235,11 +104,11 @@
           "triggers": 1450
         },
         "target": {
-          "ddlSha256": "2199148a07507e6e8549dcd4dfdf23fc445cc7e4229337442f73afec2b1dffae",
-          "ddlStatementCount": 9116,
-          "provisionedManifestSha256": "386220d954e411802b6f89adc7792f0cc1cecb4276f539c08b33497713079515",
+          "ddlSha256": "a92f444121dba6a4bd04af8456b3c109967f34cbbd50a237f9a7b1d1a5eb5495",
+          "ddlStatementCount": 9119,
+          "provisionedManifestSha256": "2145b1593a672a02dc2d11de914a3da6175311533b2025ebeef51a91ea623d3c",
           "tables": 755,
-          "indexesIncludingKeys": 3304,
+          "indexesIncludingKeys": 3307,
           "triggers": 1450
         }
       },
@@ -253,53 +122,12 @@
           "triggers": 623
         },
         "target": {
-          "ddlSha256": "fb9799b6f36521c48edd35e5e1a77b876f61fcd1d9f616186d61cf5fdda5742e",
-          "ddlStatementCount": 5029,
-          "provisionedManifestSha256": "51eadd433582b24f8f52b39b2b61689949d303cdda932d15ac59fc9e71b189a9",
+          "ddlSha256": "e64187512836d977a8d2db197b4b07cfe54d7d58ec4b76fd27103d6a0e2e0128",
+          "ddlStatementCount": 5032,
+          "provisionedManifestSha256": "98f39dd35015032813ff9c3352b0379a037c52a4ee33f803db90989b24c31e8f",
           "tables": 756,
-          "indexesIncludingKeys": 3305,
+          "indexesIncludingKeys": 3308,
           "triggers": 623
-        }
-      }
-    },
-    "ds-6.1": {
-      "packages": [
-        "EdFi.DataStandard61.ApiSchema"
-      ],
-      "pgsql": {
-        "source": {
-          "ddlSha256": "be768d41b33cc4b8fe138235908a94ee1ce9af9ad7541e389fbbd0437ae02e65",
-          "ddlStatementCount": 9789,
-          "provisionedManifestSha256": "c2c7a4eba69f6e2abca7e3f1a70b5f770000774a41b1102ddf0b6659ca62fa47",
-          "tables": 809,
-          "indexesIncludingKeys": 3696,
-          "triggers": 1471
-        },
-        "target": {
-          "ddlSha256": "be768d41b33cc4b8fe138235908a94ee1ce9af9ad7541e389fbbd0437ae02e65",
-          "ddlStatementCount": 9789,
-          "provisionedManifestSha256": "c2c7a4eba69f6e2abca7e3f1a70b5f770000774a41b1102ddf0b6659ca62fa47",
-          "tables": 809,
-          "indexesIncludingKeys": 3696,
-          "triggers": 1471
-        }
-      },
-      "mssql": {
-        "source": {
-          "ddlSha256": "275d3c3f6945dfca5a128ffc38d042db484305c86abf682e10a6db2ea4c2aa8e",
-          "ddlStatementCount": 5643,
-          "provisionedManifestSha256": "7d847ca4ed511eebf62d20835682bfa984788de7228d3290d7c518580b168aad",
-          "tables": 809,
-          "indexesIncludingKeys": 3696,
-          "triggers": 648
-        },
-        "target": {
-          "ddlSha256": "2389bb64fb2afabf7f65c9109d6ff27134d0ac668b3275412c85ea928015df69",
-          "ddlStatementCount": 5666,
-          "provisionedManifestSha256": "cdc58d254a91194ea21877f0d7d107a9bb2c2c743857fa0b25be8867ddfcb4e5",
-          "tables": 810,
-          "indexesIncludingKeys": 3697,
-          "triggers": 648
         }
       }
     },
@@ -319,11 +147,11 @@
           "triggers": 1660
         },
         "target": {
-          "ddlSha256": "6abdb39ba017a12c823325e4d7d69957180ba051d92e85e42fe425a8da1fd4f7",
-          "ddlStatementCount": 10714,
-          "provisionedManifestSha256": "ef5e8fac05f001499df73404b6065b6c86fbe2c799f379718dc31371c33efa96",
+          "ddlSha256": "4fa2555782113314b15a2b298004e4314d3cb59a4322bf8d03ae84f8713d94df",
+          "ddlStatementCount": 10717,
+          "provisionedManifestSha256": "cc25258c6539cbb3bb317e5a6aaf225c5cbd16de15f4feaf8e19a0ce4268a7d0",
           "tables": 890,
-          "indexesIncludingKeys": 3964,
+          "indexesIncludingKeys": 3967,
           "triggers": 1660
         }
       },
@@ -337,11 +165,11 @@
           "triggers": 719
         },
         "target": {
-          "ddlSha256": "686910e84a51f6e2d51141af87752de35307d6fcd8a30cd517d9d79d8a12123f",
-          "ddlStatementCount": 6036,
-          "provisionedManifestSha256": "fb8d23241c9dcdbcefe9bd00380d7b9280c25362e567c04f72b96070e04bca2e",
+          "ddlSha256": "bf1cc7e51fc2df94b739aa6a04feffbec777b8237324e277d02456f3c91797ca",
+          "ddlStatementCount": 6039,
+          "provisionedManifestSha256": "dd533380ba67a01d1e5c81e14232f110368222aacf183e203b9959062b046a6a",
           "tables": 891,
-          "indexesIncludingKeys": 3965,
+          "indexesIncludingKeys": 3968,
           "triggers": 719
         }
       }

@@ -32,7 +32,7 @@ internal class Given_the_pilot_index_changes(DatabaseProvider provider, string s
         _source.CreateEmpty("8.1.0", schemaSet);
         _source.Provision("source");
         _target.CreateEmpty("8.1.1-alpha.0.52", schemaSet);
-        _target.Provision("pilot");
+        _target.Provision("target");
     }
 
     [OneTimeTearDown]

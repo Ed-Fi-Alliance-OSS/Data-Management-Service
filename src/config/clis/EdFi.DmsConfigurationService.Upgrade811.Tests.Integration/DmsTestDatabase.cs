@@ -23,6 +23,16 @@ internal sealed class DmsTestDatabase(DatabaseProvider provider) : IDisposable
     private const string SchemaSet = "ds-5.2-sample";
     private const string Hash = "503320012a2bca91fc6c2aab1006ecb1ca004a108fd3d8fdefe5280fff9cf4ed";
 
+    // The focused cache tests provision only the 5.2 + Sample identity and cache tables.
+    internal static DmsReleaseInventory CacheInventory(MssqlCacheTarget target = MssqlCacheTarget.NativeJson)
+    {
+        using var stream = File.OpenRead(
+            Path.Combine(AppContext.BaseDirectory, "Fixtures", "dms-legacy-inventory.json")
+        );
+        var inventory = DmsReleaseInventory.Read(stream);
+        return inventory with { MssqlCacheTarget = target };
+    }
+
     internal void CreateEmpty(string label, string schemaSet, string databaseOptions = "")
     {
         bool postgres = provider == DatabaseProvider.Postgresql;

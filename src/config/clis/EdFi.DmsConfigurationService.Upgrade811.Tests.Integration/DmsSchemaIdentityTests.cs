@@ -15,7 +15,7 @@ internal abstract class DmsIdentityFixture(DatabaseProvider provider)
 {
     private readonly DmsTestDatabase _database = new(provider);
     private readonly ConnectedDatabaseInspector _inspector = new(
-        new DmsSchemaIdentity(DmsReleaseInventory.Load()).Inspect
+        new DmsSchemaIdentity(DmsTestDatabase.CacheInventory()).Inspect
     );
 
     protected DatabaseSelection Primary => _database.Primary;
@@ -133,8 +133,8 @@ internal class Given_a_postgresql_dms_primary : DmsIdentityFixture
 
     [TestCase(UpgradeMode.Apply, null)]
     [TestCase(UpgradeMode.DryRun, null)]
-    [TestCase(UpgradeMode.Apply, "ds-6.1")]
-    [TestCase(UpgradeMode.DryRun, "ds-6.1")]
+    [TestCase(UpgradeMode.Apply, "ds-5.2")]
+    [TestCase(UpgradeMode.DryRun, "ds-5.2")]
     [TestCase(UpgradeMode.Apply, "unapproved-schema")]
     public void It_checks_each_selection_without_writing(UpgradeMode mode, string? secondSchema)
     {
@@ -199,7 +199,7 @@ internal class Given_a_postgresql_dms_primary : DmsIdentityFixture
                 .ToString()
                 .Should()
                 .Contain("second [Blocked]")
-                .And.Contain(secondSchema == "ds-6.1" ? "fingerprint" : "release inventory");
+                .And.Contain(secondSchema == "ds-5.2" ? "fingerprint" : "release inventory");
         }
         Snapshot().Should().Equal(before);
     }

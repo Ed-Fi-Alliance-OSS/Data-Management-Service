@@ -9,13 +9,13 @@
       "label": "District PostgreSQL",
       "provider": "postgresql",
       "connectionStringEnvironmentVariable": "UPGRADE811_DISTRICT_PG_CONNECTION",
-      "schemaSet": "ds-5.2"
+      "schemaSet": "ds-5.2-tpdm-sample-homograph"
     },
     {
       "label": "District SQL Server",
       "provider": "mssql",
       "connectionStringEnvironmentVariable": "UPGRADE811_DISTRICT_SQL_CONNECTION",
-      "schemaSet": "ds-6.1"
+      "schemaSet": "ds-6.1-sample-homograph"
     }
   ]
 }

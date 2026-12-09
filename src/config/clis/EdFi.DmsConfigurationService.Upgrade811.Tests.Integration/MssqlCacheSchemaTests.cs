@@ -56,14 +56,6 @@ internal abstract class MssqlCacheFixture() : DmsIdentityFixture(DatabaseProvide
 [TestFixture]
 internal class Given_a_sql_server_document_cache : MssqlCacheFixture
 {
-    private static DmsReleaseInventory LegacyInventory()
-    {
-        using var stream = File.OpenRead(
-            Path.Combine(AppContext.BaseDirectory, "Fixtures", "dms-legacy-inventory.json")
-        );
-        return DmsReleaseInventory.Read(stream);
-    }
-
     private (DatabaseInspection Result, List<string> Commands) Trace(DmsReleaseInventory inventory) =>
         SqlClientCommandTrace.Capture(Connection, () => InspectConnected(inventory));
 
@@ -74,7 +66,7 @@ internal class Given_a_sql_server_document_cache : MssqlCacheFixture
         var major = Connection.ExecuteScalar<int>(
             "SELECT CONVERT(int, SERVERPROPERTY('ProductMajorVersion'))"
         );
-        var (result, commands) = Trace(DmsReleaseInventory.Load());
+        var (result, commands) = Trace(DmsTestDatabase.CacheInventory());
         int guard = commands.FindIndex(sql => sql.Contains("ProductMajorVersion"));
         guard.Should().BeGreaterThanOrEqualTo(0);
         if (major < 17)
@@ -101,7 +93,7 @@ internal class Given_a_sql_server_document_cache : MssqlCacheFixture
         Connection.Execute(
             "CREATE INDEX cache_include ON dms.DocumentCache(DocumentId) INCLUDE (DocumentJson)"
         );
-        var (result, commands) = Trace(LegacyInventory());
+        var (result, commands) = Trace(DmsTestDatabase.CacheInventory(MssqlCacheTarget.Legacy));
         result.State.Should().Be(UpgradeState.Target, result.Detail);
         result.CdcGuidance.Should().BeNull();
         commands.Should().Contain(sql => sql.Contains("sys.check_constraints"));
@@ -138,7 +130,7 @@ internal class Given_a_sql_server_document_cache : MssqlCacheFixture
         );
         try
         {
-            var (result, commands) = Trace(DmsReleaseInventory.Load());
+            var (result, commands) = Trace(DmsTestDatabase.CacheInventory());
             result.State.Should().Be(UpgradeState.Target, result.Detail);
             string trace = string.Join("\n", commands);
             trace.Should().Contain("FROM [dms].[MssqlPhysicalSchema]");
@@ -168,7 +160,9 @@ internal class Given_a_sql_server_document_cache : MssqlCacheFixture
         CreateCache();
         Connection.Execute(change);
         Inspect(Primary).State.Should().Be(UpgradeState.Blocked);
-        InspectConnected(LegacyInventory()).State.Should().Be(UpgradeState.Blocked);
+        InspectConnected(DmsTestDatabase.CacheInventory(MssqlCacheTarget.Legacy))
+            .State.Should()
+            .Be(UpgradeState.Blocked);
     }
 
     [Test]
@@ -177,7 +171,9 @@ internal class Given_a_sql_server_document_cache : MssqlCacheFixture
         Connection.Execute("CREATE TYPE dbo.cache_text FROM nvarchar(max) NOT NULL");
         CreateCache("dbo.cache_text NOT NULL");
         Inspect(Primary).State.Should().Be(UpgradeState.Blocked);
-        InspectConnected(LegacyInventory()).State.Should().Be(UpgradeState.Blocked);
+        InspectConnected(DmsTestDatabase.CacheInventory(MssqlCacheTarget.Legacy))
+            .State.Should()
+            .Be(UpgradeState.Blocked);
     }
 
     [TestCase(true)]
@@ -198,7 +194,7 @@ internal class Given_a_sql_server_document_cache : MssqlCacheFixture
         Connection.Execute("EXECUTE AS USER = 'catalog_reader'");
         try
         {
-            var result = InspectConnected(DmsReleaseInventory.Load());
+            var result = InspectConnected(DmsTestDatabase.CacheInventory());
             result.State.Should().Be(UpgradeState.Blocked);
             result.Detail.Should().Contain("absence of dms.MssqlPhysicalSchema").And.Contain("dbo");
         }
@@ -261,6 +257,8 @@ internal class Given_a_sql_server_document_cache : MssqlCacheFixture
         Connection.Execute(Marker);
         Connection.Execute(change);
         Inspect(Primary).State.Should().Be(UpgradeState.Blocked);
-        InspectConnected(LegacyInventory()).State.Should().Be(UpgradeState.Blocked);
+        InspectConnected(DmsTestDatabase.CacheInventory(MssqlCacheTarget.Legacy))
+            .State.Should()
+            .Be(UpgradeState.Blocked);
     }
 }

@@ -1,6 +1,6 @@
-# CMS reference catalogs for the 8.1.1 rehearsal
+# CMS reference catalogs for the 8.1.1 pilot
 
-The source is CMS 8.1.0. The preliminary target is CMS 8.1.1-alpha.0.43. The reference deployments used the four provider DLLs from the published `EdFi.Api.ConfigurationService` NuGet packages. The inventory pins the package bytes, provider assembly identities and bytes, Git commits, database images and connected engine builds. Repeat this comparison with the final pilot artifacts. [Release inventory](inventory.json)
+The source is CMS 8.1.0. The pilot target is CMS 8.1.1-alpha.0.43. The reference deployments used the four provider DLLs from the published `EdFi.Api.ConfigurationService` NuGet packages. The inventory pins the package bytes, provider assembly identities and bytes, Git commits, database images and connected engine builds. The pilot repeated the source and target deployments on PostgreSQL 18.6 and SQL Server 17.0.5065.9. [Release inventory](inventory.json)
 
 ## Journal and replay boundaries
 
@@ -32,4 +32,17 @@ For SQL Server, resolve `database_default` against the selected CMS database. Ev
 2. On each engine, give the source and target deployers separate, fresh disposable databases. Invoke the package provider's `Deploy.DatabaseDeploy.DeployDatabase(connectionString)` and require `DatabaseDeploySuccess`. Read the full script names from the provider's journal. Compare them to the deployable resources read with `Assembly.GetManifestResourceNames()` and `GetManifestResourceStream(name)`. PostgreSQL deploys its embedded scripts. The target SQL Server deployer selects names containing `.Deploy.Scripts.` and ending in `.sql` and excludes the embedded `MssqlDocumentCacheCatalog.sql` probe.
 3. Hash the raw bytes from `git show TAG:path/to/script.sql` for every script in each provider's Deploy/Scripts tree. The reference run matched all 166 source/target embedded resource digests to their pinned Git blobs. Compare the two inventories with `git diff --name-status v8.1.0 cs-pre-8.1.1-alpha.0.43 -- 'src/config/backend/*/Deploy/Scripts/*'`. Both comparisons found five additions per provider.
 4. Inspect the affected tables with pg_attribute, pg_attrdef, pg_constraint and pg_index, or sys.columns, sys.computed_columns, sys.sql_modules and the SQL Server constraint and index catalogs. Compare the fresh targets with the incrementally upgraded sources. Repeat the SQL Server check with the second database default named in the inventory. Verify column collations against the script that defines each column or its computed expression. Keep databases, raw query output and package extracts disposable.
-5. For a rebuilt utility provider, resolve each `gitObjects` entry relative to `src/config/backend/EdFi.DmsConfigurationService.Backend.<provider>/` at the pinned commit. The Deploy tree includes the deployer and scripts. The same commit pins shared build inputs, including `src/Directory.Packages.props`, `src/config/Directory.Build.{props,targets}`, project references, the SQL Server shared catalog query, and the release packaging workflow in `.github/workflows/on-prerelease.yml` and `build-config.ps1`. Review any difference in deployer logic. The rebuilt MSSQL deployer in this rehearsal differs in call formatting only. Compare the **actual published assembly's** deployable names and raw resource digests with the inventory when packaging the pilot.
+5. For a rebuilt utility provider, resolve each `gitObjects` entry relative to `src/config/backend/EdFi.DmsConfigurationService.Backend.<provider>/` at the pinned commit. The Deploy tree includes the deployer and scripts. The same commit pins shared build inputs, including `src/Directory.Packages.props`, `src/config/Directory.Build.{props,targets}`, project references, the SQL Server shared catalog query, and the release packaging workflow in `.github/workflows/on-prerelease.yml` and `build-config.ps1`. Review any difference in deployer logic. The rebuilt MSSQL deployer in the pilot differs in call formatting only. Compare the **actual published assembly's** deployable names and raw resource digests with the inventory when packaging the pilot.
+
+## Publish and verify the pilot
+
+From the ticket checkout, publish into an empty directory with .NET SDK 10. Set `CMS_NUPKG` and `SCHEMATOOLS_NUPKG` to the downloaded EdFi.Api.ConfigurationService 8.1.1-alpha.0.43 and EdFi.Api.SchemaTools 8.1.1-alpha.0.52 packages. Verify the actual output before running either verb or handing it to the operator.
+
+```sh
+cli=src/config/clis/EdFi.DmsConfigurationService.Upgrade811
+dotnet publish "$cli" -c Release -o "$PILOT_OUTPUT"
+pwsh -NoProfile -File "$cli.Tests.Integration/Fixtures/Verify-PilotPackage.ps1" \
+    -PublishDirectory "$PILOT_OUTPUT" -CmsPackage "$CMS_NUPKG" -SchemaToolsPackage "$SCHEMATOOLS_NUPKG"
+```
+
+The check reads the reference DLLs from the digest-pinned package and compares their identities and every deployable SQL resource with the inventory. It checks the rebuilt providers' deployer inputs, then compares their embedded names and SQL bytes with the same pins. It also matches the embedded index inventories and the worker manifest from the pinned SchemaTools package. The resulting `package-inventory.json` records the digests of every published DLL, the rebuilt provider identities and all 45 PostgreSQL and 43 SQL Server scripts. Retain that file with the complete published directory and use those same bytes for the populated qualification.
