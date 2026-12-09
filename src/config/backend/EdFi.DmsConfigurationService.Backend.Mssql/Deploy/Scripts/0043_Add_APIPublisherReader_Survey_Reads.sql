@@ -1,0 +1,700 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Licensed to the Ed-Fi Alliance under one or more agreements.
+-- The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
+-- See the LICENSE and NOTICES files in the project root for more information.
+
+-- DMS-1677: grants the shipped EdFiAPIPublisherReader claim set Read and ReadChanges on the survey
+-- domain of a catalog that was loaded before the DS 6.1 embedded claims carried that assignment.
+-- This is the SQL Server counterpart of the PostgreSQL script of the same name and has the same
+-- observable behavior; see that script for the classification table.
+--
+--   * Both claims tables empty: nothing to do. The first load uses the configured source.
+--   * A populated catalog must hold exactly one stored hierarchy array with exactly one survey
+--     domain, at the root (DS 6.1) or directly under relationshipBasedData (DS 5.2), and exactly
+--     one catalog claim set equivalent to the Reader.
+--   * Root domain: only the missing Read / ReadChanges action objects are appended, in that order;
+--     the assignment is created only when absent. Nested domain: nothing is added.
+--   * The resulting effective Reader policy of every survey leaf must be exactly Read and
+--     ReadChanges, each NamespaceBased, by the resolver's leaf-to-root union and nearest-default
+--     rules. Anything else raises an error naming a stable reason and JSON location, writes
+--     nothing and is not journaled.
+--
+-- Names match as CMS matches them: exact, then OrdinalIgnoreCase. For all-ASCII names that is an
+-- ASCII-only name of the same length that is equal after ASCII upper-casing. Comparisons use a
+-- binary collation so they do not depend on the database collation; the ASCII check keeps UPPER()
+-- from folding a non-ASCII letter onto an ASCII one, and the DATALENGTH check stops = from
+-- ignoring trailing spaces. JSON keys, action names and strategy names are compared binary too.
+--
+-- The hierarchy is locked exclusively and the catalog shared before anything is read, inside one
+-- script-owned transaction, so a concurrent writer is serialized and its committed change is what
+-- is classified. A changed hierarchy advances LastModifiedDate (the optimistic concurrency token)
+-- strictly above its previous value. A no-op updates no row.
+SET NOCOUNT ON;
+SET XACT_ABORT ON;
+
+BEGIN TRY
+    BEGIN TRANSACTION;
+
+    DECLARE @script NVARCHAR(100) = N'0043_Add_APIPublisherReader_Survey_Reads';
+    DECLARE @domain NVARCHAR(200) = N'http://ed-fi.org/identity/claims/domains/surveyDomain';
+    DECLARE @parent NVARCHAR(200) = N'http://ed-fi.org/identity/claims/domains/relationshipBasedData';
+    DECLARE @reader NVARCHAR(100) = N'EdFiAPIPublisherReader';
+
+    DECLARE @hierarchyRows BIGINT;
+    DECLARE @claimSetRows BIGINT;
+    DECLARE @hierarchyId BIGINT;
+    DECLARE @doc NVARCHAR(MAX);
+    DECLARE @patched NVARCHAR(MAX);
+    DECLARE @oldToken DATETIME2;
+    DECLARE @newToken DATETIME2;
+    DECLARE @msg NVARCHAR(2047);
+    DECLARE @loc NVARCHAR(400);
+    DECLARE @detail NVARCHAR(200);
+    DECLARE @changed BIT = 0;
+
+    SELECT @hierarchyRows = COUNT_BIG(*) FROM dmscs.ClaimsHierarchy WITH (TABLOCKX, HOLDLOCK);
+    SELECT @claimSetRows = COUNT_BIG(*) FROM dmscs.ClaimSet WITH (TABLOCK, HOLDLOCK);
+
+    IF @hierarchyRows = 0 AND @claimSetRows = 0
+    BEGIN
+        PRINT CONCAT(@script, N': claims tables are empty; the first claims load supplies the Reader policy.');
+        COMMIT TRANSACTION;
+        RETURN;
+    END;
+
+    IF @hierarchyRows = 0
+    BEGIN
+        SET @msg = CONCAT(@script, N': hierarchy-missing (a populated catalog has no stored claims hierarchy)');
+        THROW 50000, @msg, 1;
+    END;
+
+    IF @hierarchyRows > 1
+    BEGIN
+        SET @msg = CONCAT(@script, N': multiple-hierarchies (', @hierarchyRows, N' stored claims hierarchies)');
+        THROW 50000, @msg, 1;
+    END;
+
+    SELECT @hierarchyId = Id, @doc = Hierarchy, @oldToken = LastModifiedDate FROM dmscs.ClaimsHierarchy;
+
+    IF ISJSON(@doc) <> 1
+    BEGIN
+        SET @msg = CONCAT(@script, N': hierarchy-invalid-json (hierarchy ', @hierarchyId, N', location root)');
+        THROW 50000, @msg, 1;
+    END;
+
+    IF SUBSTRING(@doc, PATINDEX(N'%[^ ' + NCHAR(9) + NCHAR(10) + NCHAR(13) + N']%', @doc), 1) <> N'['
+    BEGIN
+        SET @msg = CONCAT(@script, N': hierarchy-not-array (hierarchy ', @hierarchyId, N', location root)');
+        THROW 50000, @msg, 1;
+    END;
+
+    DROP TABLE IF EXISTS #Nodes;
+    DROP TABLE IF EXISTS #Grants;
+    DROP TABLE IF EXISTS #Actions;
+    DROP TABLE IF EXISTS #DefActs;
+    DROP TABLE IF EXISTS #Lineage;
+    DROP TABLE IF EXISTS #LeafGranted;
+    DROP TABLE IF EXISTS #LeafDefaults;
+
+    CREATE TABLE #Nodes (
+        Path NVARCHAR(400) COLLATE Latin1_General_100_BIN2 NOT NULL PRIMARY KEY,
+        ParentPath NVARCHAR(400) COLLATE Latin1_General_100_BIN2 NULL,
+        Depth INT NOT NULL,
+        Node NVARCHAR(MAX) NULL,
+        NodeType INT NOT NULL,
+        ClaimsType INT NULL,
+        NameType INT NULL,
+        NameValue NVARCHAR(4000) NULL,
+        ClaimSetsType INT NULL,
+        DefaultType INT NULL,
+        DefaultActionsType INT NULL,
+        DefaultActionsJson NVARCHAR(MAX) NULL,
+        ChildCount INT NOT NULL DEFAULT 0,
+        Rel BIT NOT NULL DEFAULT 0
+    );
+
+    -- Every claim of the stored hierarchy, with its JSON path, one tree level at a time.
+    INSERT INTO #Nodes (Path, ParentPath, Depth, Node, NodeType)
+    SELECT CONCAT(N'$[', e.[key], N']'), NULL, 0, e.[value], e.[type]
+    FROM OPENJSON(@doc) e;
+
+    DECLARE @depth INT = 0;
+    DECLARE @added INT = 1;
+
+    WHILE @added > 0
+    BEGIN
+        UPDATE n
+        SET ClaimsType = a.ClaimsType,
+            NameType = a.NameType,
+            NameValue = a.NameValue,
+            ClaimSetsType = a.ClaimSetsType,
+            DefaultType = a.DefaultType
+        FROM #Nodes n
+        CROSS APPLY (
+            SELECT
+                MAX(CASE WHEN o.[key] COLLATE Latin1_General_100_BIN2 = N'claims' THEN o.[type] END) AS ClaimsType,
+                MAX(CASE WHEN o.[key] COLLATE Latin1_General_100_BIN2 = N'name' THEN o.[type] END) AS NameType,
+                MAX(CASE WHEN o.[key] COLLATE Latin1_General_100_BIN2 = N'name' THEN o.[value] END) AS NameValue,
+                MAX(CASE WHEN o.[key] COLLATE Latin1_General_100_BIN2 = N'claimSets' THEN o.[type] END) AS ClaimSetsType,
+                MAX(CASE WHEN o.[key] COLLATE Latin1_General_100_BIN2 = N'defaultAuthorization' THEN o.[type] END) AS DefaultType
+            FROM OPENJSON(n.Node) o
+        ) a
+        WHERE n.Depth = @depth AND n.NodeType = 5;
+
+        UPDATE n
+        SET ChildCount = (SELECT COUNT(*) FROM OPENJSON(n.Node, N'$.claims'))
+        FROM #Nodes n
+        WHERE n.Depth = @depth AND n.NodeType = 5 AND n.ClaimsType = 4;
+
+        INSERT INTO #Nodes (Path, ParentPath, Depth, Node, NodeType)
+        SELECT CONCAT(n.Path, N'.claims[', c.[key], N']'), n.Path, n.Depth + 1, c.[value], c.[type]
+        FROM #Nodes n
+        CROSS APPLY OPENJSON(n.Node, N'$.claims') c
+        WHERE n.Depth = @depth AND n.NodeType = 5 AND n.ClaimsType = 4;
+
+        SET @added = @@ROWCOUNT;
+        SET @depth = @depth + 1;
+    END;
+
+    -- Structure that every classification relies on, wherever the node is.
+    SELECT TOP (1) @loc = Path FROM #Nodes WHERE NodeType <> 5 ORDER BY Path;
+    IF @loc IS NOT NULL
+    BEGIN
+        SET @msg = CONCAT(@script, N': claim-not-object (hierarchy ', @hierarchyId, N', location ', @loc, N')');
+        THROW 50000, @msg, 1;
+    END;
+
+    SELECT TOP (1) @loc = Path FROM #Nodes WHERE ClaimsType IS NOT NULL AND ClaimsType <> 4 ORDER BY Path;
+    IF @loc IS NOT NULL
+    BEGIN
+        SET @msg = CONCAT(@script, N': claims-not-array (hierarchy ', @hierarchyId, N', location ', @loc, N')');
+        THROW 50000, @msg, 1;
+    END;
+
+    SELECT TOP (1) @loc = Path FROM #Nodes WHERE NameType IS NOT NULL AND NameType <> 1 ORDER BY Path;
+    IF @loc IS NOT NULL
+    BEGIN
+        SET @msg = CONCAT(@script, N': malformed-policy (hierarchy ', @hierarchyId, N', location ', @loc, N', claim name is not a string)');
+        THROW 50000, @msg, 1;
+    END;
+
+    -- Exactly one survey domain.
+    DECLARE @domainRows INT;
+    DECLARE @dp NVARCHAR(400);
+    SELECT @domainRows = COUNT(*), @dp = MIN(Path)
+    FROM #Nodes n
+    WHERE n.NameValue COLLATE Latin1_General_100_BIN2 NOT LIKE N'%[^ -~]%'
+      AND DATALENGTH(n.NameValue) = DATALENGTH(@domain)
+      AND UPPER(n.NameValue COLLATE Latin1_General_100_BIN2) = UPPER(@domain COLLATE Latin1_General_100_BIN2);
+
+    IF @domainRows = 0
+    BEGIN
+        SET @msg = CONCAT(@script, N': survey-domain-missing (hierarchy ', @hierarchyId, N')');
+        THROW 50000, @msg, 1;
+    END;
+
+    IF @domainRows > 1
+    BEGIN
+        SET @msg = CONCAT(@script, N': survey-domain-duplicate (hierarchy ', @hierarchyId, N', ', @domainRows, N' matches)');
+        THROW 50000, @msg, 1;
+    END;
+
+    -- Placement: the DS 6.1 root, or directly beneath a root relationshipBasedData (DS 5.2).
+    DECLARE @placement NVARCHAR(10);
+    DECLARE @domainParent NVARCHAR(400);
+    DECLARE @domainDepth INT;
+    SELECT @domainParent = ParentPath, @domainDepth = Depth FROM #Nodes WHERE Path = @dp;
+
+    IF @domainDepth = 0
+        SET @placement = N'root';
+    ELSE IF @domainDepth = 1 AND EXISTS (
+        SELECT 1 FROM #Nodes p
+        WHERE p.Path = @domainParent AND p.Depth = 0
+          AND p.NameValue COLLATE Latin1_General_100_BIN2 NOT LIKE N'%[^ -~]%'
+          AND DATALENGTH(p.NameValue) = DATALENGTH(@parent)
+          AND UPPER(p.NameValue COLLATE Latin1_General_100_BIN2) = UPPER(@parent COLLATE Latin1_General_100_BIN2)
+    )
+        SET @placement = N'nested';
+    ELSE
+    BEGIN
+        SET @msg = CONCAT(@script, N': survey-domain-placement (hierarchy ', @hierarchyId, N', location ', @dp, N')');
+        THROW 50000, @msg, 1;
+    END;
+
+    -- Exactly one catalog identity for the Reader; its spelling is the one a new assignment uses.
+    DECLARE @readerRows INT;
+    DECLARE @readerName NVARCHAR(256);
+    SELECT @readerRows = COUNT(*), @readerName = MIN(ClaimSetName COLLATE Latin1_General_100_BIN2)
+    FROM dmscs.ClaimSet
+    WHERE ClaimSetName COLLATE Latin1_General_100_BIN2 NOT LIKE N'%[^ -~]%'
+      AND DATALENGTH(ClaimSetName) = DATALENGTH(@reader)
+      AND UPPER(ClaimSetName COLLATE Latin1_General_100_BIN2) = UPPER(@reader COLLATE Latin1_General_100_BIN2);
+
+    IF @readerRows = 0
+    BEGIN
+        SET @msg = CONCAT(@script, N': reader-catalog-missing (claim set ', @reader, N')');
+        THROW 50000, @msg, 1;
+    END;
+
+    IF @readerRows > 1
+    BEGIN
+        SET @msg = CONCAT(@script, N': reader-catalog-duplicate (', @readerRows, N' equivalent claim sets)');
+        THROW 50000, @msg, 1;
+    END;
+
+    -- The claims that take part in the Reader's effective policy: the domain, its descendants and
+    -- its ancestors.
+    UPDATE #Nodes
+    SET Rel = 1
+    WHERE Path = @dp
+       OR LEFT(Path, LEN(@dp + N'x') - 1 + 1) = @dp + N'.'
+       OR LEFT(@dp, LEN(Path + N'x') - 1 + 1) = Path + N'.';
+
+    UPDATE n
+    SET DefaultActionsType = a.ActionsType
+    FROM #Nodes n
+    CROSS APPLY (
+        SELECT MAX(CASE WHEN o.[key] COLLATE Latin1_General_100_BIN2 = N'actions' THEN o.[type] END) AS ActionsType
+        FROM OPENJSON(n.Node, N'$.defaultAuthorization') o
+    ) a
+    WHERE n.Rel = 1 AND n.DefaultType = 5;
+
+    UPDATE #Nodes
+    SET DefaultActionsJson = JSON_QUERY(Node, N'$.defaultAuthorization.actions')
+    WHERE Rel = 1 AND DefaultActionsType = 4;
+
+    SELECT TOP (1) @loc = Path FROM #Nodes
+    WHERE Rel = 1 AND DefaultType IS NOT NULL AND DefaultType NOT IN (0, 5)
+       OR Rel = 1 AND DefaultType = 5 AND DefaultActionsType IS NOT NULL AND DefaultActionsType <> 4
+    ORDER BY Path;
+    IF @loc IS NOT NULL
+    BEGIN
+        SET @msg = CONCAT(@script, N': malformed-policy (hierarchy ', @hierarchyId, N', location ', @loc, N', defaultAuthorization)');
+        THROW 50000, @msg, 1;
+    END;
+
+    SELECT TOP (1) @loc = Path FROM #Nodes WHERE Rel = 1 AND ClaimSetsType IS NOT NULL AND ClaimSetsType <> 4 ORDER BY Path;
+    IF @loc IS NOT NULL
+    BEGIN
+        SET @msg = CONCAT(@script, N': malformed-policy (hierarchy ', @hierarchyId, N', location ', @loc, N', claimSets)');
+        THROW 50000, @msg, 1;
+    END;
+
+    CREATE TABLE #DefActs (
+        NodePath NVARCHAR(400) COLLATE Latin1_General_100_BIN2 NOT NULL,
+        ActIdx INT NOT NULL,
+        ActType INT NOT NULL,
+        ActValue NVARCHAR(MAX) NULL,
+        ActName NVARCHAR(4000) COLLATE Latin1_General_100_BIN2 NULL,
+        StratType INT NULL,
+        StratJson NVARCHAR(MAX) NULL,
+        StratCount INT NOT NULL DEFAULT 0,
+        StratInvalid INT NOT NULL DEFAULT 0,
+        FirstStrat NVARCHAR(4000) COLLATE Latin1_General_100_BIN2 NULL
+    );
+
+    INSERT INTO #DefActs (NodePath, ActIdx, ActType, ActValue)
+    SELECT n.Path, CAST(a.[key] AS INT), a.[type], a.[value]
+    FROM #Nodes n
+    CROSS APPLY OPENJSON(n.DefaultActionsJson) a
+    WHERE n.Rel = 1 AND n.DefaultActionsType = 4;
+
+    UPDATE d
+    SET ActName = JSON_VALUE(d.ActValue, N'$.name'),
+        StratType = x.StratType,
+        StratJson = x.StratJson
+    FROM #DefActs d
+    CROSS APPLY (
+        SELECT
+            MAX(CASE WHEN o.[key] COLLATE Latin1_General_100_BIN2 = N'authorizationStrategies' THEN o.[type] END) AS StratType,
+            MAX(CASE WHEN o.[key] COLLATE Latin1_General_100_BIN2 = N'authorizationStrategies' THEN o.[value] END) AS StratJson
+        FROM OPENJSON(d.ActValue) o
+    ) x
+    WHERE d.ActType = 5;
+
+    SELECT TOP (1) @loc = NodePath FROM #DefActs
+    WHERE ActType <> 5 OR ActName IS NULL OR (StratType IS NOT NULL AND StratType <> 4)
+    ORDER BY NodePath;
+    IF @loc IS NOT NULL
+    BEGIN
+        SET @msg = CONCAT(@script, N': malformed-policy (hierarchy ', @hierarchyId, N', location ', @loc, N', default action)');
+        THROW 50000, @msg, 1;
+    END;
+
+    UPDATE d
+    SET StratCount = (SELECT COUNT(*) FROM OPENJSON(d.StratJson)),
+        StratInvalid = (
+            SELECT COUNT(*) FROM OPENJSON(d.StratJson) s
+            WHERE s.[type] <> 5 OR JSON_VALUE(s.[value], N'$.name') IS NULL
+        ),
+        FirstStrat = (
+            SELECT TOP (1) JSON_VALUE(s.[value], N'$.name') FROM OPENJSON(d.StratJson) s
+            ORDER BY CAST(s.[key] AS INT)
+        )
+    FROM #DefActs d
+    WHERE d.StratType = 4;
+
+    SELECT TOP (1) @loc = NodePath FROM #DefActs WHERE StratInvalid > 0 ORDER BY NodePath;
+    IF @loc IS NOT NULL
+    BEGIN
+        SET @msg = CONCAT(@script, N': malformed-policy (hierarchy ', @hierarchyId, N', location ', @loc, N', default strategy)');
+        THROW 50000, @msg, 1;
+    END;
+
+    CREATE TABLE #Grants (
+        NodePath NVARCHAR(400) COLLATE Latin1_General_100_BIN2 NOT NULL,
+        GrantIdx INT NOT NULL,
+        GrantType INT NOT NULL,
+        GrantValue NVARCHAR(MAX) NULL,
+        GrantName NVARCHAR(4000) NULL,
+        ActionsType INT NULL,
+        ActionsJson NVARCHAR(MAX) NULL,
+        IsReader BIT NOT NULL DEFAULT 0
+    );
+
+    INSERT INTO #Grants (NodePath, GrantIdx, GrantType, GrantValue)
+    SELECT n.Path, CAST(g.[key] AS INT), g.[type], g.[value]
+    FROM #Nodes n
+    CROSS APPLY OPENJSON(n.Node, N'$.claimSets') g
+    WHERE n.Rel = 1 AND n.ClaimSetsType = 4;
+
+    UPDATE g
+    SET GrantName = JSON_VALUE(g.GrantValue, N'$.name'),
+        ActionsType = x.ActionsType,
+        ActionsJson = x.ActionsJson
+    FROM #Grants g
+    CROSS APPLY (
+        SELECT
+            MAX(CASE WHEN o.[key] COLLATE Latin1_General_100_BIN2 = N'actions' THEN o.[type] END) AS ActionsType,
+            MAX(CASE WHEN o.[key] COLLATE Latin1_General_100_BIN2 = N'actions' THEN o.[value] END) AS ActionsJson
+        FROM OPENJSON(g.GrantValue) o
+    ) x
+    WHERE g.GrantType = 5;
+
+    SELECT TOP (1) @loc = NodePath FROM #Grants
+    WHERE GrantType <> 5 OR GrantName IS NULL OR (ActionsType IS NOT NULL AND ActionsType <> 4)
+    ORDER BY NodePath;
+    IF @loc IS NOT NULL
+    BEGIN
+        SET @msg = CONCAT(@script, N': malformed-policy (hierarchy ', @hierarchyId, N', location ', @loc, N', claim set grant)');
+        THROW 50000, @msg, 1;
+    END;
+
+    UPDATE #Grants
+    SET IsReader = 1
+    WHERE GrantName COLLATE Latin1_General_100_BIN2 NOT LIKE N'%[^ -~]%'
+      AND DATALENGTH(GrantName) = DATALENGTH(@reader)
+      AND UPPER(GrantName COLLATE Latin1_General_100_BIN2) = UPPER(@reader COLLATE Latin1_General_100_BIN2);
+
+    CREATE TABLE #Actions (
+        NodePath NVARCHAR(400) COLLATE Latin1_General_100_BIN2 NOT NULL,
+        GrantIdx INT NOT NULL,
+        ActIdx INT NOT NULL,
+        ActType INT NOT NULL,
+        ActValue NVARCHAR(MAX) NULL,
+        ActName NVARCHAR(4000) COLLATE Latin1_General_100_BIN2 NULL,
+        OverridesType INT NULL,
+        OverridesJson NVARCHAR(MAX) NULL,
+        OverridesCount INT NOT NULL DEFAULT 0,
+        OverridesInvalid INT NOT NULL DEFAULT 0,
+        FirstOverride NVARCHAR(4000) COLLATE Latin1_General_100_BIN2 NULL
+    );
+
+    INSERT INTO #Actions (NodePath, GrantIdx, ActIdx, ActType, ActValue)
+    SELECT g.NodePath, g.GrantIdx, CAST(a.[key] AS INT), a.[type], a.[value]
+    FROM #Grants g
+    CROSS APPLY OPENJSON(g.ActionsJson) a
+    WHERE g.ActionsType = 4;
+
+    UPDATE a
+    SET ActName = JSON_VALUE(a.ActValue, N'$.name'),
+        OverridesType = x.OverridesType,
+        OverridesJson = x.OverridesJson
+    FROM #Actions a
+    CROSS APPLY (
+        SELECT
+            MAX(CASE WHEN o.[key] COLLATE Latin1_General_100_BIN2 = N'authorizationStrategyOverrides' THEN o.[type] END) AS OverridesType,
+            MAX(CASE WHEN o.[key] COLLATE Latin1_General_100_BIN2 = N'authorizationStrategyOverrides' THEN o.[value] END) AS OverridesJson
+        FROM OPENJSON(a.ActValue) o
+    ) x
+    WHERE a.ActType = 5;
+
+    SELECT TOP (1) @loc = NodePath FROM #Actions
+    WHERE ActType <> 5 OR ActName IS NULL OR (OverridesType IS NOT NULL AND OverridesType <> 4)
+    ORDER BY NodePath;
+    IF @loc IS NOT NULL
+    BEGIN
+        SET @msg = CONCAT(@script, N': malformed-policy (hierarchy ', @hierarchyId, N', location ', @loc, N', action)');
+        THROW 50000, @msg, 1;
+    END;
+
+    UPDATE a
+    SET OverridesCount = (SELECT COUNT(*) FROM OPENJSON(a.OverridesJson)),
+        OverridesInvalid = (
+            SELECT COUNT(*) FROM OPENJSON(a.OverridesJson) s
+            WHERE s.[type] <> 5 OR JSON_VALUE(s.[value], N'$.name') IS NULL
+        ),
+        FirstOverride = (
+            SELECT TOP (1) JSON_VALUE(s.[value], N'$.name') FROM OPENJSON(a.OverridesJson) s
+            ORDER BY CAST(s.[key] AS INT)
+        )
+    FROM #Actions a
+    WHERE a.OverridesType = 4;
+
+    SELECT TOP (1) @loc = NodePath FROM #Actions WHERE OverridesInvalid > 0 ORDER BY NodePath;
+    IF @loc IS NOT NULL
+    BEGIN
+        SET @msg = CONCAT(@script, N': malformed-policy (hierarchy ', @hierarchyId, N', location ', @loc, N', override)');
+        THROW 50000, @msg, 1;
+    END;
+
+    -- More than one equivalent Reader assignment on a claim is ambiguous, and so is a repeated
+    -- action name inside one Reader assignment.
+    SELECT TOP (1) @loc = NodePath FROM #Grants WHERE IsReader = 1 GROUP BY NodePath HAVING COUNT(*) > 1 ORDER BY NodePath;
+    IF @loc IS NOT NULL
+    BEGIN
+        SET @msg = CONCAT(@script, N': reader-assignment-duplicate (hierarchy ', @hierarchyId, N', location ', @loc, N')');
+        THROW 50000, @msg, 1;
+    END;
+
+    SELECT TOP (1) @loc = a.NodePath
+    FROM #Actions a
+    JOIN #Grants g ON g.NodePath = a.NodePath AND g.GrantIdx = a.GrantIdx AND g.IsReader = 1
+    GROUP BY a.NodePath, a.GrantIdx, a.ActName
+    HAVING COUNT(*) > 1
+    ORDER BY a.NodePath;
+    IF @loc IS NOT NULL
+    BEGIN
+        SET @msg = CONCAT(@script, N': reader-action-duplicate (hierarchy ', @hierarchyId, N', location ', @loc, N')');
+        THROW 50000, @msg, 1;
+    END;
+
+    SET @patched = @doc;
+
+    IF @placement = N'root'
+    BEGIN
+        -- The domain defaults for the two required actions must each be exactly NamespaceBased.
+        DECLARE @requiredAction NVARCHAR(20);
+        DECLARE required_actions CURSOR LOCAL FAST_FORWARD FOR SELECT N'Read' UNION ALL SELECT N'ReadChanges';
+        OPEN required_actions;
+        FETCH NEXT FROM required_actions INTO @requiredAction;
+        WHILE @@FETCH_STATUS = 0
+        BEGIN
+            IF (SELECT COUNT(*) FROM #DefActs d WHERE d.NodePath = @dp AND d.ActName = @requiredAction) <> 1
+               OR NOT EXISTS (
+                    SELECT 1 FROM #DefActs d
+                    WHERE d.NodePath = @dp AND d.ActName = @requiredAction
+                      AND d.StratCount = 1 AND d.FirstStrat = N'NamespaceBased'
+               )
+            BEGIN
+                SET @msg = CONCAT(@script, N': domain-default-incompatible (hierarchy ', @hierarchyId, N', location ', @dp, N', action ', @requiredAction, N')');
+                THROW 50000, @msg, 1;
+            END;
+
+            FETCH NEXT FROM required_actions INTO @requiredAction;
+        END;
+        CLOSE required_actions;
+        DEALLOCATE required_actions;
+
+        DECLARE @readerIndex INT;
+        DECLARE @domainClaimSetsType INT;
+        DECLARE @readerActionsType INT;
+        DECLARE @hasRead BIT = 0;
+        DECLARE @hasReadChanges BIT = 0;
+        DECLARE @readerPath NVARCHAR(400);
+        DECLARE @assignment NVARCHAR(MAX);
+
+        SELECT @domainClaimSetsType = ClaimSetsType FROM #Nodes WHERE Path = @dp;
+        SELECT @readerIndex = GrantIdx, @readerActionsType = ActionsType FROM #Grants WHERE NodePath = @dp AND IsReader = 1;
+
+        IF @readerIndex IS NOT NULL
+        BEGIN
+            SELECT TOP (1) @detail = a.ActName
+            FROM #Actions a
+            WHERE a.NodePath = @dp AND a.GrantIdx = @readerIndex
+              AND a.ActName NOT IN (N'Read', N'ReadChanges')
+            ORDER BY a.ActIdx;
+            IF @detail IS NOT NULL
+            BEGIN
+                SET @msg = CONCAT(@script, N': reader-action-unsupported (hierarchy ', @hierarchyId, N', location ', @dp, N', action ', @detail, N')');
+                THROW 50000, @msg, 1;
+            END;
+
+            SELECT TOP (1) @detail = a.ActName
+            FROM #Actions a
+            WHERE a.NodePath = @dp AND a.GrantIdx = @readerIndex AND a.OverridesCount > 0
+            ORDER BY a.ActIdx;
+            IF @detail IS NOT NULL
+            BEGIN
+                SET @msg = CONCAT(@script, N': reader-override (hierarchy ', @hierarchyId, N', location ', @dp, N', action ', @detail, N')');
+                THROW 50000, @msg, 1;
+            END;
+
+            IF EXISTS (SELECT 1 FROM #Actions WHERE NodePath = @dp AND GrantIdx = @readerIndex AND ActName = N'Read')
+                SET @hasRead = 1;
+            IF EXISTS (SELECT 1 FROM #Actions WHERE NodePath = @dp AND GrantIdx = @readerIndex AND ActName = N'ReadChanges')
+                SET @hasReadChanges = 1;
+
+            SET @readerPath = CONCAT(@dp, N'.claimSets[', @readerIndex, N']');
+
+            IF @hasRead = 0 OR @hasReadChanges = 0
+            BEGIN
+                SET @changed = 1;
+                IF @readerActionsType IS NULL
+                    SET @patched = JSON_MODIFY(@patched, CONCAT(@readerPath, N'.actions'),
+                        JSON_QUERY(N'[{"name":"Read"},{"name":"ReadChanges"}]'));
+                ELSE
+                BEGIN
+                    IF @hasRead = 0
+                        SET @patched = JSON_MODIFY(@patched, CONCAT(N'append ', @readerPath, N'.actions'),
+                            JSON_QUERY(N'{"name":"Read"}'));
+                    IF @hasReadChanges = 0
+                        SET @patched = JSON_MODIFY(@patched, CONCAT(N'append ', @readerPath, N'.actions'),
+                            JSON_QUERY(N'{"name":"ReadChanges"}'));
+                END;
+
+                -- The same completion, as the effective policy check below will see it.
+                IF @hasRead = 0
+                    INSERT INTO #Actions (NodePath, GrantIdx, ActIdx, ActType, ActName)
+                    VALUES (@dp, @readerIndex, 1000, 5, N'Read');
+                IF @hasReadChanges = 0
+                    INSERT INTO #Actions (NodePath, GrantIdx, ActIdx, ActType, ActName)
+                    VALUES (@dp, @readerIndex, 1001, 5, N'ReadChanges');
+            END;
+        END;
+        ELSE
+        BEGIN
+            SET @changed = 1;
+            SET @assignment = JSON_MODIFY(
+                N'{"name":"","actions":[{"name":"Read"},{"name":"ReadChanges"}]}', N'$.name', @readerName);
+
+            IF @domainClaimSetsType IS NULL
+                SET @patched = JSON_MODIFY(@patched, CONCAT(@dp, N'.claimSets'),
+                    JSON_QUERY(CONCAT(N'[', @assignment, N']')));
+            ELSE
+                SET @patched = JSON_MODIFY(@patched, CONCAT(N'append ', @dp, N'.claimSets'), JSON_QUERY(@assignment));
+
+            INSERT INTO #Grants (NodePath, GrantIdx, GrantType, GrantName, ActionsType, IsReader)
+            VALUES (@dp, -1, 5, @readerName, 4, 1);
+            INSERT INTO #Actions (NodePath, GrantIdx, ActIdx, ActType, ActName)
+            VALUES (@dp, -1, 0, 5, N'Read'), (@dp, -1, 1, 5, N'ReadChanges');
+        END;
+    END;
+
+    -- The resulting effective Reader policy of every survey leaf, as the resolver computes it:
+    -- each leaf's lineage runs from the leaf to the root, the nearest grant of an action and the
+    -- nearest default win.
+    CREATE TABLE #Lineage (
+        LeafPath NVARCHAR(400) COLLATE Latin1_General_100_BIN2 NOT NULL,
+        NodePath NVARCHAR(400) COLLATE Latin1_General_100_BIN2 NOT NULL,
+        Rnk INT NOT NULL,
+        ParentPath NVARCHAR(400) COLLATE Latin1_General_100_BIN2 NULL
+    );
+
+    WITH Walk AS (
+        SELECT l.Path AS LeafPath, l.Path AS NodePath, 0 AS Rnk, l.ParentPath
+        FROM #Nodes l
+        WHERE l.ChildCount = 0
+          AND (l.Path = @dp OR LEFT(l.Path, LEN(@dp + N'x') - 1 + 1) = @dp + N'.')
+        UNION ALL
+        SELECT w.LeafPath, p.Path, w.Rnk + 1, p.ParentPath
+        FROM Walk w
+        JOIN #Nodes p ON p.Path = w.ParentPath
+    )
+    INSERT INTO #Lineage (LeafPath, NodePath, Rnk, ParentPath)
+    SELECT LeafPath, NodePath, Rnk, ParentPath FROM Walk;
+
+    SELECT TOP (1) @loc = leaf.LeafPath
+    FROM (SELECT DISTINCT LeafPath FROM #Lineage) leaf
+    WHERE NOT EXISTS (
+        SELECT 1 FROM #Lineage li
+        JOIN #Grants g ON g.NodePath = li.NodePath AND g.IsReader = 1
+        WHERE li.LeafPath = leaf.LeafPath
+    )
+    ORDER BY leaf.LeafPath;
+    IF @loc IS NOT NULL
+    BEGIN
+        SET @msg = CONCAT(@script, N': reader-leaf-not-granted (hierarchy ', @hierarchyId, N', location ', @loc, N')');
+        THROW 50000, @msg, 1;
+    END;
+
+    SELECT g.LeafPath, g.ActName, g.OverridesCount, g.FirstOverride
+    INTO #LeafGranted
+    FROM (
+        SELECT li.LeafPath, a.ActName, a.OverridesCount, a.FirstOverride,
+               ROW_NUMBER() OVER (PARTITION BY li.LeafPath, a.ActName ORDER BY li.Rnk, a.ActIdx) AS rn
+        FROM #Lineage li
+        JOIN #Grants g ON g.NodePath = li.NodePath AND g.IsReader = 1
+        JOIN #Actions a ON a.NodePath = g.NodePath AND a.GrantIdx = g.GrantIdx
+    ) g
+    WHERE g.rn = 1;
+
+    SELECT d.LeafPath, d.ActName, d.StratCount, d.FirstStrat
+    INTO #LeafDefaults
+    FROM (
+        SELECT li.LeafPath, a.ActName, a.StratCount, a.FirstStrat,
+               ROW_NUMBER() OVER (PARTITION BY li.LeafPath, a.ActName ORDER BY li.Rnk, a.ActIdx) AS rn
+        FROM #Lineage li
+        JOIN #DefActs a ON a.NodePath = li.NodePath
+    ) d
+    WHERE d.rn = 1;
+
+    -- Exactly Read and ReadChanges are granted.
+    SELECT TOP (1) @loc = x.LeafPath, @detail = x.ActName
+    FROM (
+        SELECT lg.LeafPath, lg.ActName FROM #LeafGranted lg WHERE lg.ActName NOT IN (N'Read', N'ReadChanges')
+        UNION ALL
+        SELECT lf.LeafPath, r.ActName
+        FROM (SELECT DISTINCT LeafPath FROM #Lineage) lf
+        CROSS JOIN (VALUES (N'Read'), (N'ReadChanges')) r(ActName)
+        WHERE NOT EXISTS (
+            SELECT 1 FROM #LeafGranted lg WHERE lg.LeafPath = lf.LeafPath AND lg.ActName = r.ActName
+        )
+    ) x
+    ORDER BY x.LeafPath, x.ActName;
+    IF @loc IS NOT NULL
+    BEGIN
+        SET @msg = CONCAT(@script, N': reader-effective-policy (hierarchy ', @hierarchyId, N', location ', @loc, N', action ', @detail, N')');
+        THROW 50000, @msg, 1;
+    END;
+
+    -- Each effective strategy list is exactly NamespaceBased: an explicit override wins, otherwise
+    -- the nearest default of that action.
+    SELECT TOP (1) @loc = lg.LeafPath, @detail = lg.ActName
+    FROM #LeafGranted lg
+    LEFT JOIN #LeafDefaults ld ON ld.LeafPath = lg.LeafPath AND ld.ActName = lg.ActName
+    WHERE NOT (
+        CASE
+            WHEN lg.OverridesCount > 0 THEN CASE WHEN lg.OverridesCount = 1 AND lg.FirstOverride = N'NamespaceBased' THEN 1 ELSE 0 END
+            WHEN ld.StratCount = 1 AND ld.FirstStrat = N'NamespaceBased' THEN 1
+            ELSE 0
+        END = 1
+    )
+    ORDER BY lg.LeafPath, lg.ActName;
+    IF @loc IS NOT NULL
+    BEGIN
+        SET @msg = CONCAT(@script, N': reader-effective-policy (hierarchy ', @hierarchyId, N', location ', @loc, N', action ', @detail, N')');
+        THROW 50000, @msg, 1;
+    END;
+
+    IF @changed = 1
+    BEGIN
+        SET @newToken = SYSUTCDATETIME();
+        IF @newToken <= @oldToken
+            SET @newToken = DATEADD(MICROSECOND, 1, @oldToken);
+
+        UPDATE dmscs.ClaimsHierarchy
+        SET Hierarchy = @patched,
+            LastModifiedDate = @newToken,
+            LastModifiedAt = SYSUTCDATETIME(),
+            ModifiedBy = @script
+        WHERE Id = @hierarchyId;
+    END;
+
+    COMMIT TRANSACTION;
+END TRY
+BEGIN CATCH
+    IF @@TRANCOUNT > 0
+        ROLLBACK TRANSACTION;
+    THROW;
+END CATCH;
