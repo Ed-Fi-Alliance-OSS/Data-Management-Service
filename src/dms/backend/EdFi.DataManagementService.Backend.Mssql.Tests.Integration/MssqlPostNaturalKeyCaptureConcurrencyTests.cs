@@ -534,17 +534,26 @@ public class Given_A_Mssql_Relational_Post_With_A_Reference_Natural_Key
             () => PostResourceAAsync(serviceProvider, keyMove.ResourceAId, keyMove.K1, NewUuid()),
             whileHeld: async () =>
             {
-                await MoveKeyAsync(session2, transaction, keyMove);
-                a1ContentVersionAfterMove = await ReadContentVersionInSessionAsync(
-                    session2,
-                    transaction,
-                    keyMove.A1DocumentId
-                );
-                a2ContentVersionAfterMove = await ReadContentVersionInSessionAsync(
-                    session2,
-                    transaction,
-                    keyMove.A2DocumentId
-                );
+                try
+                {
+                    await MoveKeyAsync(session2, transaction, keyMove);
+                    a1ContentVersionAfterMove = await ReadContentVersionInSessionAsync(
+                        session2,
+                        transaction,
+                        keyMove.A1DocumentId
+                    );
+                    a2ContentVersionAfterMove = await ReadContentVersionInSessionAsync(
+                        session2,
+                        transaction,
+                        keyMove.A2DocumentId
+                    );
+                }
+                catch
+                {
+                    // Release the move's locks, so the helper's drain does not wait on them.
+                    await transaction.RollbackAsync();
+                    throw;
+                }
             },
             afterRelease: async postTask =>
             {

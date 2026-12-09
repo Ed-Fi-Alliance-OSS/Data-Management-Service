@@ -102,7 +102,7 @@ public class Given_Mssql_Natural_Key_Lookup_Database : NaturalKeyLookupDatabaseT
             SeededAssociationIdentity,
             StudentProgramAssociationTable
         );
-        Report("student-program-association", ("reads", cached.LastLogicalReads, plan));
+        Report("student-program-association", ("reads", cached.LastLogicalReads));
 
         using (new AssertionScope())
         {
@@ -154,11 +154,11 @@ public class Given_Mssql_Natural_Key_Lookup_Database : NaturalKeyLookupDatabaseT
 
             Report(
                 "attendance",
-                ("stage-1-hit", stageOneHit.LogicalReads, stageOneHit.Plan),
-                ("stage-1-miss", stageOneMiss.LogicalReads, stageOneMiss.Plan),
-                ("stage-2-hit", stageTwoHit.LogicalReads, stageTwoHit.Plan),
-                ("stage-2-miss", stageTwoMiss.LogicalReads, stageTwoMiss.Plan),
-                ("stage-2-light", stageTwoLight.LogicalReads, stageTwoLight.Plan)
+                ("stage-1-hit", stageOneHit.LogicalReads),
+                ("stage-1-miss", stageOneMiss.LogicalReads),
+                ("stage-2-hit", stageTwoHit.LogicalReads),
+                ("stage-2-miss", stageTwoMiss.LogicalReads),
+                ("stage-2-light", stageTwoLight.LogicalReads)
             );
 
             using (new AssertionScope())
@@ -615,20 +615,12 @@ public class Given_Mssql_Natural_Key_Lookup_Database : NaturalKeyLookupDatabaseT
         return problems;
     }
 
-    /// <summary>Writes each measurement's reads to the test output and its plan beside the test assembly.</summary>
-    private static void Report(
-        string name,
-        params (string Label, long LogicalReads, XDocument Plan)[] measurements
-    )
+    /// <summary>Writes each measurement's reads to the test output.</summary>
+    private static void Report(string name, params (string Label, long LogicalReads)[] measurements)
     {
-        var directory = Path.Combine(TestContext.CurrentContext.WorkDirectory, "dms-1724-capture-plans");
-        Directory.CreateDirectory(directory);
-
-        foreach (var (label, logicalReads, plan) in measurements)
+        foreach (var (label, logicalReads) in measurements)
         {
-            var path = Path.Combine(directory, $"{name}-{label}.sqlplan");
-            plan.Save(path);
-            TestContext.Out.WriteLine($"{name} {label}: {logicalReads} logical reads; plan {path}");
+            TestContext.Out.WriteLine($"{name} {label}: {logicalReads} logical reads");
         }
     }
 

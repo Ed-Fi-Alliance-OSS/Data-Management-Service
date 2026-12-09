@@ -319,7 +319,9 @@ internal sealed class RelationalCompositeCommandBuilder
     /// captured decision. This is the mechanical guarantee behind same-state correctness: each statement
     /// takes its own snapshot under READ COMMITTED, so a repeated predicate is a new observation that a
     /// concurrent insert can satisfy. A capture with a lookup source keeps the natural-key lookup in the
-    /// source, so repeating the source is a fresh observation too.
+    /// source, so the guard also rejects a statement that repeats the whole source. Both checks match the
+    /// captured text exactly: they catch reuse of the captured SQL, not a statement that rebuilds part of
+    /// the lookup or renames its parameters.
     /// </summary>
     private void GuardAgainstFreshTargetRecheck(string label, string sql)
     {
