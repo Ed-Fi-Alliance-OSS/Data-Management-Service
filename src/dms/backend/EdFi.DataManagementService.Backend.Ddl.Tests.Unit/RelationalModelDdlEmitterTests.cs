@@ -1200,10 +1200,13 @@ public class Given_RelationalModelDdlEmitter_With_Pgsql_DocumentStamping
     }
 
     [Test]
-    public void It_should_record_the_marker_before_the_root_mirror_when_a_child_write_stamps_one_document()
+    public void It_should_use_keyed_statements_and_record_the_marker_when_a_child_write_stamps_one_document()
     {
-        // The mirror update fires the root stamp trigger again. The marker has to exist by then, so
-        // that firing returns instead of stamping the document a second time.
+        // A firing that stamps one document, the usual case, takes a branch of keyed statements:
+        // PostgreSQL reuses their cached plan, while it plans the set-based statement again on every
+        // execution. The branch records the marker. Its place relative to the root mirror update is
+        // free, because the root trigger's no-op check returns for that update before it reads the
+        // marker.
         foreach (var suffix in new[] { "ins", "upd", "del" })
         {
             var functionBody = GetPerEventStampFunctionBody("SchoolAddress", suffix);
@@ -1245,10 +1248,13 @@ public class Given_RelationalModelDdlEmitter_With_Pgsql_DocumentStamping
             rootGuardStart.Should().BeGreaterThan(nextvalStart);
             returningStart.Should().BeGreaterThan(rootGuardStart);
             markerStart.Should().BeGreaterThan(returningStart);
-            mirrorSetStart.Should().BeGreaterThan(markerStart);
+            mirrorSetStart.Should().BeGreaterThan(returningStart);
             multiDocumentStart
                 .Should()
-                .BeGreaterThan(mirrorSetStart, "a statement over several documents records no marker");
+                .BeGreaterThan(
+                    Math.Max(markerStart, mirrorSetStart),
+                    "a statement over several documents records no marker"
+                );
             functionBody
                 .Substring(multiDocumentStart)
                 .Should()

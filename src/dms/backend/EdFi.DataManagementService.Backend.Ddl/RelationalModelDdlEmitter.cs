@@ -936,13 +936,22 @@ public sealed class RelationalModelDdlEmitter(ISqlDialect dialect)
     /// a root-existence guard, then copies its version and stamps the owning root's timestamp.
     /// </summary>
     /// <remarks>
+    /// <para>
     /// The function first checks the transaction-local single-document stamp marker
     /// (<see cref="PgsqlDocumentStampMarker"/>). When every row of the firing's transition tables
     /// belongs to the marker document and <c>dms.Document</c> still carries the marker version, the
     /// document was already stamped in this transaction and the firing returns immediately. Otherwise a
-    /// single-document workset is stamped by separate statements so the marker is recorded before the
-    /// root mirror update (whose nested root-trigger firing then hits it); a multi-document workset
-    /// keeps the set-based CTE and records no marker.
+    /// single-document workset is stamped by keyed statements of its own, which also record the marker;
+    /// a multi-document workset keeps the set-based CTE and records no marker.
+    /// </para>
+    /// <para>
+    /// The single-document branch is there for speed, not for statement order. PostgreSQL plans the
+    /// set-based statement again on every execution, because it joins the array of document ids, while
+    /// the keyed statements reuse a cached plan: measured for DMS-1723, a stamp through the set-based
+    /// statement took about three times as long. The marker may be recorded before or after the root
+    /// mirror update: that update fires the root trigger, whose no-op check returns before the marker
+    /// is read.
+    /// </para>
     /// </remarks>
     private void EmitPgsqlNonRootStampFunction(
         SqlWriter writer,
@@ -1635,9 +1644,13 @@ public sealed class RelationalModelDdlEmitter(ISqlDialect dialect)
         }
         writer.AppendLine("END IF;");
 
-        var hasKeyChangeTracking =
+        // The plan of the key-change row this trigger writes on an identity change, or null when it
+        // writes none. The marker skip and the key-change block below both test it.
+        var keyChangePlan =
             trigger.IdentityProjectionColumns.Count > 0
-            && trackedChangePlan is { Table.Kind: TrackedChangeTableKind.Resource };
+            && trackedChangePlan is { Table.Kind: TrackedChangeTableKind.Resource }
+                ? trackedChangePlan
+                : null;
 
         // Root INSERTs copy the document version; changed UPDATEs allocate a new version.
         // The root owns its timestamp, so neither path reads one from dms.Document.
@@ -1663,7 +1676,7 @@ public sealed class RelationalModelDdlEmitter(ISqlDialect dialect)
                     writer.Append(quotedKeyColumn);
                     writer.Append(" = NEW.");
                     writer.AppendLine(quotedKeyColumn);
-                    if (hasKeyChangeTracking)
+                    if (keyChangePlan is not null)
                     {
                         writer.Append("AND NOT (");
                         EmitPgsqlValueDiffDisjunction(writer, trigger.IdentityProjectionColumns);
@@ -1740,10 +1753,7 @@ public sealed class RelationalModelDdlEmitter(ISqlDialect dialect)
             );
         }
 
-        if (
-            trigger.IdentityProjectionColumns.Count > 0
-            && trackedChangePlan is { Table.Kind: TrackedChangeTableKind.Resource }
-        )
+        if (keyChangePlan is not null)
         {
             writer.Append("IF TG_OP = 'UPDATE' AND (");
             EmitPgsqlValueDiffDisjunction(writer, trigger.IdentityProjectionColumns);
@@ -1753,7 +1763,7 @@ public sealed class RelationalModelDdlEmitter(ISqlDialect dialect)
                 TrackedChangeTriggerBodyEmitter.EmitPgsqlKeyChangeInsert(
                     writer,
                     _dialect,
-                    trackedChangePlan,
+                    keyChangePlan,
                     keyColumn
                 );
             }
@@ -1977,9 +1987,14 @@ public sealed class RelationalModelDdlEmitter(ISqlDialect dialect)
         // workset on a Resource-kind attachment) throw even when neither tracked-change block below
         // is emitted.
         var trackedChangePlan = TryBuildTrackedChangePlan(trigger, tableModel, trackedChangeTablesByName);
-        var hasKeyChangeTracking =
+
+        // The plan of the key-change rows this trigger writes on an identity change, or null when it
+        // writes none. The marker skip and the key-change block below both test it.
+        var keyChangePlan =
             trigger.IdentityProjectionColumns.Count > 0
-            && trackedChangePlan is { Table.Kind: TrackedChangeTableKind.Resource };
+            && trackedChangePlan is { Table.Kind: TrackedChangeTableKind.Resource }
+                ? trackedChangePlan
+                : null;
 
         // A firing with no rows can neither stamp nor write tracked-change rows.
         writer.AppendLine("IF NOT EXISTS (SELECT 1 FROM inserted) AND NOT EXISTS (SELECT 1 FROM deleted)");
@@ -2003,7 +2018,7 @@ public sealed class RelationalModelDdlEmitter(ISqlDialect dialect)
                     tableModel,
                     documentTable,
                     quotedKeyColumn,
-                    hasKeyChangeTracking ? trigger.IdentityProjectionColumns : []
+                    keyChangePlan is not null ? trigger.IdentityProjectionColumns : []
                 );
             }
             writer.AppendLine("END");
@@ -2241,12 +2256,9 @@ public sealed class RelationalModelDdlEmitter(ISqlDialect dialect)
             writer.AppendLine("END");
         }
 
-        if (
-            trigger.IdentityProjectionColumns.Count > 0
-            && trackedChangePlan is { Table.Kind: TrackedChangeTableKind.Resource }
-        )
+        if (keyChangePlan is not null)
         {
-            EmitMssqlIdentityKeyChange(writer, trigger, tableModel, keyColumn, trackedChangePlan);
+            EmitMssqlIdentityKeyChange(writer, trigger, tableModel, keyColumn, keyChangePlan);
         }
 
         MssqlCanonicalWriteObservationEmitter.EmitMessage(
