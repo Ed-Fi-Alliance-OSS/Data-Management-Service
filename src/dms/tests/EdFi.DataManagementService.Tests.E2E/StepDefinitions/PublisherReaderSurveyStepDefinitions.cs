@@ -523,8 +523,21 @@ public partial class StepDefinitions
                 "Local Education Agency"
             ),
         ];
+        // The DS 6.1 evaluation chain (and its descriptors) does not exist in DS 5.2.
+        string[] evaluationChainDescriptors =
+        [
+            "EvaluationPeriodDescriptor",
+            "PerformanceEvaluationTypeDescriptor",
+            "LocalEducationAgencyCategoryDescriptor",
+            "EducationOrganizationCategoryDescriptor",
+        ];
         foreach (var (endpoint, name, code) in descriptors)
         {
+            if (standardVersion != "6.1" && evaluationChainDescriptors.Contains(name))
+            {
+                continue;
+            }
+
             await PublisherCreateAsync(
                 endpoint,
                 new JsonObject

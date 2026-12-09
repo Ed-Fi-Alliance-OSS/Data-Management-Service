@@ -175,6 +175,21 @@ migration tests in the Configuration Service backend integration projects establ
 already-populated catalog; these scenarios establish that the real API consumes the result. Operational
 upgrade guidance lives in `docs/CLAIMS-LOADING-GUIDE.md`.
 
+#### DS 5.2 inheritance
+
+`Features/Authorization/PublisherReaderSurveys52.feature` (`@DMS1677 @DMS1677Ds52`, shard 3, SQL Server
+representative) proves the unchanged DS 5.2 hierarchy already gives the shipped Reader the same behavior on
+the six core survey routes and the two `tpdm` person-target association routes (no aggregate response and no
+evaluation chain exist in DS 5.2). It runs on the default DS 5.2 stack and is expected to pass without a RED
+phase. Run it after building the E2E project so the generated feature code is current:
+
+```pwsh
+pwsh ./build-dms.ps1 E2ETest -Configuration Release -DatabaseEngine postgresql -IdentityProvider self-contained -EnvironmentFile './.env.e2e' -TestFilter '(Category=@DMS1677Ds52)&(Category!=@StandardVersion-6_1)&(Category!=@MssqlOnly)'
+pwsh ./build-dms.ps1 E2ETest -Configuration Release -DatabaseEngine mssql -IdentityProvider self-contained -EnvironmentFile './.env.e2e' -TestFilter '(Category=@DMS1677Ds52)&(Category!=@StandardVersion-6_1)&(Category!=@PostgresqlOnly)'
+```
+
+Each run must report 42 executed scenarios.
+
 The hosted DocumentCache fixture has an explicit environment overlay so ordinary E2E runs retain
 the production default of disabled read acceleration:
 
