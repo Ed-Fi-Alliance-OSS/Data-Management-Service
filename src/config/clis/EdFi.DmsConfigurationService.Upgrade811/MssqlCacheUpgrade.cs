@@ -79,10 +79,7 @@ internal sealed class MssqlCacheUpgrade(
             // Disposing the local transaction rolls back precommit failures. Once commit starts,
             // the client cannot infer whether the server committed from a provider exception.
             return commitAttempted
-                ? new(
-                    UpgradeState.CommitOutcomeUnknown,
-                    "The cache conversion commit outcome is unknown. Keep services offline and rerun dry-run over the whole selection."
-                )
+                ? new(UpgradeState.CommitOutcomeUnknown, "The cache conversion commit outcome is unknown.")
                 : new(UpgradeState.Blocked, "The SQL Server cache conversion failed before commit.");
         }
     }

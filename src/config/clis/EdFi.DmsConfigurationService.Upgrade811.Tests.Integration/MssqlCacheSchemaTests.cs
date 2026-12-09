@@ -3,6 +3,7 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
+using System.Data.Common;
 using Dapper;
 using FluentAssertions;
 
@@ -24,9 +25,18 @@ internal abstract class MssqlCacheFixture() : DmsIdentityFixture(DatabaseProvide
         INSERT INTO dms.MssqlPhysicalSchema VALUES (1, 'v2')
         """;
 
-    protected void CreateCache(string carrier = "nvarchar(max) NOT NULL", string predicate = LegacyPredicate)
+    protected void CreateCache(
+        string carrier = "nvarchar(max) NOT NULL",
+        string predicate = LegacyPredicate
+    ) => CreateCache(Connection, carrier, predicate);
+
+    internal static void CreateCache(
+        DbConnection connection,
+        string carrier = "nvarchar(max) NOT NULL",
+        string predicate = LegacyPredicate
+    )
     {
-        Connection.Execute(
+        connection.Execute(
             $"""
             CREATE TABLE dms.DocumentCache (
                 DocumentId bigint PRIMARY KEY, DocumentJson {carrier}, CONSTRAINT {Check} CHECK ({predicate})

@@ -1,0 +1,108 @@
+// SPDX-License-Identifier: Apache-2.0
+// Licensed to the Ed-Fi Alliance under one or more agreements.
+// The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
+// See the LICENSE and NOTICES files in the project root for more information.
+
+using System.Data.Common;
+using Dapper;
+using Microsoft.Data.SqlClient;
+using Npgsql;
+
+namespace EdFi.DmsConfigurationService.Upgrade811.Tests.Integration;
+
+internal sealed class DmsTestDatabase(DatabaseProvider provider) : IDisposable
+{
+    internal DatabaseSelection Primary { get; private set; } = null!;
+    internal DbConnection Connection { get; private set; } = null!;
+    private DbConnection? _admin;
+    private string _name = null!;
+    private const string SchemaSet = "ds-5.2-sample";
+    private const string Hash = "503320012a2bca91fc6c2aab1006ecb1ca004a108fd3d8fdefe5280fff9cf4ed";
+
+    internal void Create(string label, string databaseOptions = "")
+    {
+        bool postgres = provider == DatabaseProvider.Postgresql;
+        var variable = postgres ? "ConnectionStrings__PostgresAdmin" : "ConnectionStrings__MssqlAdmin";
+        var settings = Environment.GetEnvironmentVariable(variable);
+        if (string.IsNullOrWhiteSpace(settings))
+        {
+            Assert.Ignore($"Set {variable} for disposable upgrade databases.");
+        }
+
+        DbConnection CreateConnection(string database) =>
+            postgres
+                ? new NpgsqlConnection(
+                    new NpgsqlConnectionStringBuilder(settings)
+                    {
+                        Database = database,
+                        Pooling = false,
+                    }.ConnectionString
+                )
+                : new SqlConnection(
+                    new SqlConnectionStringBuilder(settings)
+                    {
+                        InitialCatalog = database,
+                        Pooling = false,
+                    }.ConnectionString
+                );
+
+        _name = $"identity_{Guid.NewGuid():N}";
+        _admin = CreateConnection(postgres ? "postgres" : "master");
+        _admin.Open();
+        _admin.Execute($"CREATE DATABASE {_name} {databaseOptions}");
+        Connection = CreateConnection(_name);
+        Primary = new(label, provider, Connection.ConnectionString, SchemaSet);
+        Connection.Open();
+        Connection.Execute("CREATE SCHEMA dms");
+        string binary = postgres ? "bytea" : "binary(32)";
+        string boolean = postgres ? "boolean" : "bit";
+        Connection.Execute(
+            $"""
+            CREATE TABLE dms."EffectiveSchema" (
+                "EffectiveSchemaSingletonId" smallint, "ApiSchemaFormatVersion" varchar(64),
+                "EffectiveSchemaHash" varchar(64), "ResourceKeyCount" smallint, "ResourceKeySeedHash" {binary},
+                "AppliedAt" {(postgres ? "timestamptz" : "datetime2")} DEFAULT CURRENT_TIMESTAMP);
+            CREATE TABLE dms."SchemaComponent" (
+                "EffectiveSchemaHash" varchar(64), "ProjectEndpointName" varchar(128), "ProjectName" varchar(256),
+                "ProjectVersion" varchar(32), "IsExtensionProject" {boolean});
+            INSERT INTO dms."EffectiveSchema" ("EffectiveSchemaSingletonId", "ApiSchemaFormatVersion",
+                "EffectiveSchemaHash", "ResourceKeyCount", "ResourceKeySeedHash")
+            VALUES (1, '1.0.0', @Hash, 358, @Seed);
+            INSERT INTO dms."SchemaComponent" VALUES
+                (@Hash, 'ed-fi', 'Ed-Fi', '5.2.0', @Core), (@Hash, 'sample', 'Sample', '1.0.0', @Extension);
+            """,
+            new
+            {
+                Hash,
+                Seed = Convert.FromHexString(
+                    "b2bc1f88c9075a93585e3abfdc25c5c6018c09f18fae7221816b1826eb4190c4"
+                ),
+                Core = false,
+                Extension = true,
+            }
+        );
+        if (postgres)
+        {
+            Connection.Execute(
+                """
+                CREATE TABLE dms."DocumentCache" ("DocumentJson" jsonb NOT NULL,
+                    CONSTRAINT "CK_DocumentCache_JsonObject" CHECK (jsonb_typeof("DocumentJson") = 'object'));
+                """
+            );
+        }
+    }
+
+    public void Dispose()
+    {
+        Connection?.Dispose();
+        try
+        {
+            _admin?.Execute($"DROP DATABASE IF EXISTS {_name}");
+        }
+        finally
+        {
+            _admin?.Dispose();
+            _admin = null;
+        }
+    }
+}

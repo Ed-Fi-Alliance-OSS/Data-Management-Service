@@ -222,7 +222,15 @@ internal class Given_a_pending_cms_upgrade(DatabaseProvider provider)
             ? ["cms", "district", "deploy", "verify"]
             : ["cms", "district", "deploy"];
         events.Should().Equal(expected);
-        error.ToString().Should().Contain("cms [Stopped]").And.Contain(reason).And.NotContain(privateValue);
+        error
+            .ToString()
+            .Should()
+            .Contain("cms [Stopped]")
+            .And.Contain(reason)
+            .And.NotContain(privateValue)
+            .And.Contain($"Completed in this apply: none{Environment.NewLine}")
+            .And.Contain($"Still pending after the stopped database: district{Environment.NewLine}")
+            .And.Contain("Keep services offline and rerun dry-run over the whole selection.");
         output.ToString().Should().Contain("district [Pending]").And.NotContain(privateValue);
         providerOutput.ToString().Should().BeEmpty();
     }

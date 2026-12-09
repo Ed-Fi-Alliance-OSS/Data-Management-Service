@@ -7,114 +7,28 @@ using System.Data.Common;
 using System.Diagnostics;
 using Dapper;
 using FluentAssertions;
-using Microsoft.Data.SqlClient;
 using Npgsql;
 
 namespace EdFi.DmsConfigurationService.Upgrade811.Tests.Integration;
 
 internal abstract class DmsIdentityFixture(DatabaseProvider provider)
 {
+    private readonly DmsTestDatabase _database = new(provider);
     private readonly ConnectedDatabaseInspector _inspector = new(
         new DmsSchemaIdentity(DmsReleaseInventory.Load()).Inspect
     );
-    protected DatabaseSelection Primary { get; private set; } = null!;
-    protected DbConnection Connection { get; private set; } = null!;
-    private DbConnection? _admin;
-    private string _name = null!;
-    private const string SchemaSet = "ds-5.2-sample";
-    private const string Hash = "503320012a2bca91fc6c2aab1006ecb1ca004a108fd3d8fdefe5280fff9cf4ed";
+
+    protected DatabaseSelection Primary => _database.Primary;
+    protected DbConnection Connection => _database.Connection;
     protected virtual string DatabaseOptions => "";
 
     [SetUp]
-    public void CreatePrimary()
-    {
-        bool postgres = provider == DatabaseProvider.Postgresql;
-        var variable = postgres ? "ConnectionStrings__PostgresAdmin" : "ConnectionStrings__MssqlAdmin";
-        var settings = Environment.GetEnvironmentVariable(variable);
-        if (string.IsNullOrWhiteSpace(settings))
-        {
-            Assert.Ignore($"Set {variable} for disposable upgrade databases.");
-        }
-
-        DbConnection CreateConnection(string database) =>
-            postgres
-                ? new NpgsqlConnection(
-                    new NpgsqlConnectionStringBuilder(settings)
-                    {
-                        Database = database,
-                        Pooling = false,
-                    }.ConnectionString
-                )
-                : new SqlConnection(
-                    new SqlConnectionStringBuilder(settings)
-                    {
-                        InitialCatalog = database,
-                        Pooling = false,
-                    }.ConnectionString
-                );
-
-        _name = $"identity_{Guid.NewGuid():N}";
-        _admin = CreateConnection(postgres ? "postgres" : "master");
-        _admin.Open();
-        _admin.Execute($"CREATE DATABASE {_name} {DatabaseOptions}");
-        Connection = CreateConnection(_name);
-        Primary = new("district", provider, Connection.ConnectionString, SchemaSet);
-        Connection.Open();
-        Connection.Execute("CREATE SCHEMA dms");
-        string binary = postgres ? "bytea" : "binary(32)";
-        string boolean = postgres ? "boolean" : "bit";
-        Connection.Execute(
-            $"""
-            CREATE TABLE dms."EffectiveSchema" (
-                "EffectiveSchemaSingletonId" smallint, "ApiSchemaFormatVersion" varchar(64),
-                "EffectiveSchemaHash" varchar(64), "ResourceKeyCount" smallint, "ResourceKeySeedHash" {binary},
-                "AppliedAt" {(postgres ? "timestamptz" : "datetime2")} DEFAULT CURRENT_TIMESTAMP);
-            CREATE TABLE dms."SchemaComponent" (
-                "EffectiveSchemaHash" varchar(64), "ProjectEndpointName" varchar(128), "ProjectName" varchar(256),
-                "ProjectVersion" varchar(32), "IsExtensionProject" {boolean});
-            INSERT INTO dms."EffectiveSchema" ("EffectiveSchemaSingletonId", "ApiSchemaFormatVersion",
-                "EffectiveSchemaHash", "ResourceKeyCount", "ResourceKeySeedHash")
-            VALUES (1, '1.0.0', @Hash, 358, @Seed);
-            INSERT INTO dms."SchemaComponent" VALUES
-                (@Hash, 'ed-fi', 'Ed-Fi', '5.2.0', @Core), (@Hash, 'sample', 'Sample', '1.0.0', @Extension);
-            """,
-            new
-            {
-                Hash,
-                Seed = Convert.FromHexString(
-                    "b2bc1f88c9075a93585e3abfdc25c5c6018c09f18fae7221816b1826eb4190c4"
-                ),
-                Core = false,
-                Extension = true,
-            }
-        );
-        if (postgres)
-        {
-            Connection.Execute(
-                """
-                CREATE TABLE dms."DocumentCache" ("DocumentJson" jsonb NOT NULL,
-                    CONSTRAINT "CK_DocumentCache_JsonObject" CHECK (jsonb_typeof("DocumentJson") = 'object'));
-                """
-            );
-        }
-    }
+    public void CreatePrimary() => _database.Create("district", DatabaseOptions);
 
     protected DatabaseInspection Inspect(DatabaseSelection database) => _inspector.Inspect(database);
 
     [TearDown]
-    public void DropPrimary()
-    {
-        Connection?.Dispose();
-        try
-        {
-            _admin?.Execute($"DROP DATABASE IF EXISTS {_name}");
-        }
-        finally
-        {
-            _admin?.Dispose();
-            _admin = null;
-        }
-    }
+    public void DropPrimary() => _database.Dispose();
 }
 
 [TestFixture(DatabaseProvider.Postgresql)]

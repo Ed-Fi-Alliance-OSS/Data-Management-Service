@@ -23,34 +23,52 @@ internal static class SqlClientCommandTrace
     internal static (T Result, List<string> Commands) Capture<T>(DbConnection connection, Func<T> inspect)
     {
         var commands = new List<string>();
-        IDisposable? events = null;
-        using var listeners = DiagnosticListener.AllListeners.Subscribe(
+        var result = Observe(
+            command =>
+            {
+                if (command.Connection == connection)
+                {
+                    commands.Add(command.CommandText);
+                }
+            },
+            inspect
+        );
+        return (result, commands);
+    }
+
+    internal static T Observe<T>(Action<DbCommand> observe, Func<T> run)
+    {
+        var subscriptions = new List<IDisposable>();
+        var listeners = DiagnosticListener.AllListeners.Subscribe(
             new Observer<DiagnosticListener>(listener =>
             {
                 if (listener.Name == "SqlClientDiagnosticListener")
                 {
-                    events = listener.Subscribe(
-                        new Observer<KeyValuePair<string, object?>>(item =>
-                        {
-                            if (
-                                item.Value is SqlClientCommandBefore before
-                                && before.Command.Connection == connection
-                            )
+                    subscriptions.Add(
+                        listener.Subscribe(
+                            new Observer<KeyValuePair<string, object?>>(item =>
                             {
-                                commands.Add(before.Command.CommandText);
-                            }
-                        })
+                                if (item.Value is SqlClientCommandBefore before)
+                                {
+                                    observe(before.Command);
+                                }
+                            })
+                        )
                     );
                 }
             })
         );
         try
         {
-            return (inspect(), commands);
+            return run();
         }
         finally
         {
-            events?.Dispose();
+            listeners.Dispose();
+            foreach (var subscription in subscriptions)
+            {
+                subscription.Dispose();
+            }
         }
     }
 }
