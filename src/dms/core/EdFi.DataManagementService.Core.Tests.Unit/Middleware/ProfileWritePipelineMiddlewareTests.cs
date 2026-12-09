@@ -1154,7 +1154,7 @@ internal static class HiddenFilterMemberProfileRequest
                 Path: "/ed-fi/schools/00000000-0000-4000-8000-000000000000",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("123"),
                 RouteQualifiers: []
             ),

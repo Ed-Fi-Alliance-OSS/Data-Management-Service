@@ -212,7 +212,7 @@ public class Given_A_Profile_That_Hides_Required_Application_Fields_Of_Collectio
                 Path: "ed-fi/enrollments",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("trace"),
                 RouteQualifiers: []
             ),

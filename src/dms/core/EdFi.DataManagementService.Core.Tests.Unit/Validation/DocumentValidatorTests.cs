@@ -1319,7 +1319,7 @@ public class DocumentValidatorTests
                     Path: "ed-fi/gradeLevelDescriptors",
                     Form: null,
                     Headers: [],
-                    QueryParameters: [],
+                    QueryString: string.Empty,
                     TraceId: new TraceId("trace"),
                     RouteQualifiers: []
                 ),
@@ -1545,7 +1545,7 @@ public class DocumentValidatorTests
                     Path: "ed-fi/courses",
                     Form: null,
                     Headers: [],
-                    QueryParameters: [],
+                    QueryString: string.Empty,
                     TraceId: new TraceId("trace"),
                     RouteQualifiers: []
                 ),
