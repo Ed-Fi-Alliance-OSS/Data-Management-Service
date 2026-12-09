@@ -86,6 +86,57 @@ internal static class PostgresqlCmsObjects
         ) ORDER BY ref.name LIMIT 1
         """;
 
+    private const string EligibleParentKey = """
+        WITH RECURSIVE parent_col AS (
+            SELECT t.oid AS table_oid, a.attnum, a.atttypid AS type_oid
+            FROM pg_catalog.pg_namespace n
+            JOIN pg_catalog.pg_class t ON t.relnamespace = n.oid AND t.relname = @Table
+            JOIN pg_catalog.pg_attribute a ON a.attrelid = t.oid AND a.attname = 'Id'
+            WHERE n.nspname = 'dmscs'
+              AND t.relkind IN ('r', 'p')
+              AND t.relpersistence = 'p'
+              AND a.attnum > 0 AND NOT a.attisdropped
+        ),
+        base_type AS (
+            SELECT table_oid, attnum, type_oid, typ.typtype, typ.typbasetype
+            FROM parent_col
+            JOIN pg_catalog.pg_type typ ON typ.oid = parent_col.type_oid
+            UNION ALL
+            SELECT b.table_oid, b.attnum, typ.oid, typ.typtype, typ.typbasetype
+            FROM base_type b
+            JOIN pg_catalog.pg_type typ ON typ.oid = b.typbasetype
+            WHERE b.typtype = 'd'
+        )
+        SELECT EXISTS (
+            SELECT FROM base_type b
+            JOIN pg_catalog.pg_index i ON i.indrelid = b.table_oid
+            JOIN pg_catalog.pg_class ix ON ix.oid = i.indexrelid
+            JOIN pg_catalog.pg_am am ON am.oid = ix.relam
+            JOIN pg_catalog.pg_opclass opc ON opc.oid = i.indclass[0]
+            WHERE b.typtype <> 'd'
+              AND am.amname = 'btree'
+              AND i.indisunique AND i.indisvalid AND i.indisready AND i.indislive
+              AND i.indimmediate AND NOT i.indisexclusion
+              AND i.indpred IS NULL AND i.indexprs IS NULL
+              AND i.indnkeyatts = 1 AND i.indkey[0] = b.attnum
+              AND EXISTS (
+                  SELECT FROM pg_catalog.pg_amop amop
+                  WHERE amop.amopfamily = opc.opcfamily
+                    AND amop.amopstrategy = 3
+                    AND (amop.amoplefttype = CAST(@ChildType AS pg_catalog.regtype)
+                         OR EXISTS (SELECT FROM pg_catalog.pg_cast c
+                                    WHERE c.castsource = CAST(@ChildType AS pg_catalog.regtype)
+                                      AND c.casttarget = amop.amoplefttype
+                                      AND c.castcontext = 'i'))
+                    AND (amop.amoprighttype = b.type_oid
+                         OR EXISTS (SELECT FROM pg_catalog.pg_cast c
+                                    WHERE c.castsource = b.type_oid
+                                      AND c.casttarget = amop.amoprighttype
+                                      AND c.castcontext = 'i'))
+              )
+        )
+        """;
+
     internal static string? Inspect(DbConnection connection, CmsJournal journal, JsonElement catalog)
     {
         var relations = connection
@@ -103,6 +154,28 @@ internal static class PostgresqlCmsObjects
         if (boundary is not null)
         {
             return boundary;
+        }
+
+        if (journal.IsPending(CmsJournal.Manage) || !relations.ContainsKey(Target))
+        {
+            foreach (
+                var (table, childType) in new[]
+                {
+                    ("Tenant", "pg_catalog.int8"),
+                    ("DataStore", "pg_catalog.int4"),
+                }
+            )
+            {
+                if (
+                    !connection.ExecuteScalar<bool>(
+                        EligibleParentKey,
+                        new { Table = table, ChildType = childType }
+                    )
+                )
+                {
+                    return $"Pending CMS foreign keys require dmscs.{table}(Id) to resolve to an FK-compatible column backed by an eligible single-column unique key.";
+                }
+            }
         }
 
         var referenceTables = catalog.GetProperty("targetTables");

@@ -14,7 +14,7 @@ internal static class PostgresqlCmsNameKey
     private const string SourceColumns = """
         SELECT count(*) = 2
         FROM pg_catalog.pg_attribute a
-        WHERE a.attrelid = 'dmscs."DataStore"'::pg_catalog.regclass
+        WHERE a.attrelid = pg_catalog.to_regclass('dmscs."DataStore"')
           AND NOT a.attisdropped AND a.attgenerated = '' AND a.attidentity = ''
           AND ((a.attname = 'Name' AND a.attnotnull
                 AND pg_catalog.format_type(a.atttypid, a.atttypmod) = 'character varying(256)'
@@ -28,7 +28,7 @@ internal static class PostgresqlCmsNameKey
                pg_catalog.pg_get_expr(d.adbin, d.adrelid) AS Expression
         FROM pg_catalog.pg_attribute a
         LEFT JOIN pg_catalog.pg_attrdef d ON d.adrelid = a.attrelid AND d.adnum = a.attnum
-        WHERE a.attrelid = 'dmscs."DataStore"'::pg_catalog.regclass
+        WHERE a.attrelid = pg_catalog.to_regclass('dmscs."DataStore"')
           AND a.attname = 'NameComparisonKey' AND NOT a.attisdropped
         """;
 
@@ -36,10 +36,34 @@ internal static class PostgresqlCmsNameKey
         SELECT pg_catalog.pg_get_constraintdef(c.oid) AS Definition, pg_catalog.pg_get_indexdef(i.indexrelid) AS Index
         FROM pg_catalog.pg_constraint c
         JOIN pg_catalog.pg_index i ON i.indexrelid = c.conindid
-        WHERE c.conrelid = 'dmscs."DataStore"'::pg_catalog.regclass
+        WHERE c.conrelid = pg_catalog.to_regclass('dmscs."DataStore"')
           AND c.conname = 'UX_DataStore_TenantId_Name' AND c.contype = 'u' AND c.convalidated AND NOT c.condeferrable
           AND i.indisunique AND i.indisvalid AND i.indisready AND i.indislive AND i.indnullsnotdistinct
           AND i.indnkeyatts = 2 AND i.indnatts = 2 AND i.indpred IS NULL AND i.indexprs IS NULL
+        """;
+
+    private const string IncomingUniquenessForeignKey = """
+        SELECT EXISTS (
+            SELECT FROM pg_catalog.pg_constraint uq
+            JOIN pg_catalog.pg_constraint fk
+              ON fk.contype = 'f'
+             AND fk.confrelid = uq.conrelid
+             AND (
+                 fk.conindid = uq.conindid
+                 OR EXISTS (
+                     SELECT FROM pg_catalog.pg_depend d
+                     WHERE d.classid = 'pg_catalog.pg_constraint'::pg_catalog.regclass
+                       AND d.objid = fk.oid
+                       AND (
+                           (d.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass AND d.refobjid = uq.conindid)
+                           OR (d.refclassid = 'pg_catalog.pg_constraint'::pg_catalog.regclass AND d.refobjid = uq.oid)
+                       )
+                 )
+             )
+            WHERE uq.conrelid = pg_catalog.to_regclass('dmscs."DataStore"')
+              AND uq.conname = 'UX_DataStore_TenantId_Name'
+              AND uq.contype = 'u'
+        )
         """;
 
     private sealed record Key(bool Valid, string? Expression);
@@ -107,6 +131,19 @@ internal static class PostgresqlCmsNameKey
         {
             return "DataStore UX_DataStore_TenantId_Name must enforce the approved ordered UNIQUE NULLS NOT DISTINCT key.";
         }
-        return journal.CheckNameKeyBoundary(key is not null, canonical);
+        var boundary = journal.CheckNameKeyBoundary(key is not null, canonical);
+        if (boundary is not null)
+        {
+            return boundary;
+        }
+        if (
+            journal.IsPending(CmsJournal.Uniqueness)
+            && !canonical
+            && connection.ExecuteScalar<bool>(IncomingUniquenessForeignKey)
+        )
+        {
+            return "DataStore UX_DataStore_TenantId_Name is referenced by a foreign key and cannot be replaced by 0040.";
+        }
+        return null;
     }
 }
