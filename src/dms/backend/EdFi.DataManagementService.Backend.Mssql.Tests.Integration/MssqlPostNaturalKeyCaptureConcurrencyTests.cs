@@ -5,6 +5,7 @@
 
 using System.Collections.Concurrent;
 using System.Data;
+using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json.Nodes;
 using EdFi.DataManagementService.Backend.External;
@@ -64,41 +65,64 @@ internal sealed class LockedTargetRecordingWriteFirstPhase(
     }
 }
 
-file static class PostNaturalKeyCaptureConcurrencyTestSupport
+internal static class MssqlReadCommittedSnapshotDatabase
 {
-    // Bounds every coordination wait, so a request that faults or blocks fails the test instead of hanging
-    // the shard.
-    public static readonly TimeSpan CoordinationTimeout = TimeSpan.FromSeconds(30);
-
     /// <summary>
     /// Provisions a dedicated database, never the shared baseline cache, and turns read committed snapshot
-    /// isolation on, which is how criterion 7 is defined. No other fixture sees the setting.
+    /// isolation on: criterion 7 is defined with it on, and the spike measured the capture with it on. No
+    /// other fixture sees the setting. If turning it on fails, the database is dropped before the failure
+    /// propagates, as the provisioner does when its own setup fails.
     /// </summary>
-    public static async Task<MssqlGeneratedDdlTestDatabase> CreateReadCommittedSnapshotDatabaseAsync(
+    public static async Task<MssqlGeneratedDdlTestDatabase> CreateProvisionedAsync(
         MssqlGeneratedDdlFixture fixture
     )
     {
         var database = await MssqlGeneratedDdlTestDatabase.CreateProvisionedAsync(fixture.GeneratedDdl);
 
-        SqlConnection.ClearAllPools();
-        await MssqlTestDatabaseHelper.ExecuteAdminNonQueryAsync(
-            $"""
-            ALTER DATABASE {MssqlTestDatabaseHelper.QuoteIdentifier(database.DatabaseName)}
-            SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE;
-            """
-        );
-        SqlConnection.ClearAllPools();
+        try
+        {
+            SqlConnection.ClearAllPools();
+            await MssqlTestDatabaseHelper.ExecuteAdminNonQueryAsync(
+                $"""
+                ALTER DATABASE {MssqlTestDatabaseHelper.QuoteIdentifier(database.DatabaseName)}
+                SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE;
+                """
+            );
+            SqlConnection.ClearAllPools();
 
-        (
-            await database.ExecuteScalarAsync<bool>(
-                "SELECT [is_read_committed_snapshot_on] FROM [sys].[databases] WHERE [database_id] = DB_ID();"
+            (
+                await database.ExecuteScalarAsync<bool>(
+                    "SELECT [is_read_committed_snapshot_on] FROM [sys].[databases] WHERE [database_id] = DB_ID();"
+                )
             )
-        )
-            .Should()
-            .BeTrue();
+                .Should()
+                .BeTrue();
 
-        return database;
+            return database;
+        }
+        catch (Exception primaryException)
+        {
+            List<Exception> cleanupExceptions = [];
+            try
+            {
+                await database.DisposeAsync();
+            }
+            catch (Exception cleanupException)
+            {
+                cleanupExceptions.Add(cleanupException);
+            }
+
+            MssqlLifecycleExceptionAggregator.Throw(primaryException, cleanupExceptions);
+            throw new UnreachableException();
+        }
     }
+}
+
+file static class PostNaturalKeyCaptureConcurrencyTestSupport
+{
+    // Bounds every coordination wait, so a request that faults or blocks fails the test instead of hanging
+    // the shard.
+    public static readonly TimeSpan CoordinationTimeout = TimeSpan.FromSeconds(30);
 
     /// <summary>
     /// The write path with the production first phase wrapped by the locked-target recorder, and the
@@ -319,10 +343,7 @@ public class Given_A_Mssql_Relational_Post_With_A_Reference_Natural_Key
 
         var fixture = MssqlGeneratedDdlFixtureLoader.LoadFromRepositoryRelativePath(FixtureRelativePath);
         _mappingSet = fixture.MappingSet;
-        _database =
-            await PostNaturalKeyCaptureConcurrencyTestSupport.CreateReadCommittedSnapshotDatabaseAsync(
-                fixture
-            );
+        _database = await MssqlReadCommittedSnapshotDatabase.CreateProvisionedAsync(fixture);
         _seedServiceProvider = PostNaturalKeyCaptureConcurrencyTestSupport.CreateServiceProvider(
             raceCoordinator: null
         );
@@ -883,10 +904,7 @@ public class Given_A_Mssql_Relational_Post_With_A_Descriptor_Natural_Key
 
         var fixture = MssqlGeneratedDdlFixtureLoader.LoadFromRepositoryRelativePath(FixtureRelativePath);
         _mappingSet = fixture.MappingSet;
-        _database =
-            await PostNaturalKeyCaptureConcurrencyTestSupport.CreateReadCommittedSnapshotDatabaseAsync(
-                fixture
-            );
+        _database = await MssqlReadCommittedSnapshotDatabase.CreateProvisionedAsync(fixture);
         _seedServiceProvider = PostNaturalKeyCaptureConcurrencyTestSupport.CreateServiceProvider(
             raceCoordinator: null
         );

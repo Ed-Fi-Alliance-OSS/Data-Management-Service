@@ -415,15 +415,14 @@ be replaced by a natural-key predicate over the aliased `dms.Document` row `d`:
 d."DocumentId" = (
     SELECT root."DocumentId"
     FROM edfi."Section" root
-    WHERE root."SectionIdentifier" = @p1
-      AND root."CourseOffering_DocumentId" = (
+    WHERE root."CourseOffering_DocumentId" = (
           SELECT t."DocumentId"
           FROM edfi."CourseOffering" t
-          WHERE t."CourseReference_CourseCode" = @p2
-            AND t."CourseReference_EducationOrganizationId" = @p3
-            AND t."SchoolReference_SchoolId" = @p4
-            AND t."SessionReference_SchoolYear" = @p5
-            AND t."SessionReference_SessionName" = @p6)
+          WHERE t."LocalCourseCode" = @p1
+            AND t."SchoolId_Unified" = @p2
+            AND t."Session_SchoolYear" = @p3
+            AND t."Session_SessionName" = @p4)
+      AND root."SectionIdentifier" = @p5
 )
 AND d."ResourceKeyId" = @rk -- the resource's own ResourceKeyId stays a bound parameter
 ```
@@ -499,15 +498,14 @@ The same Section capture, in that form:
 SELECT ... -- the capture's assignments, unchanged
 FROM (SELECT (SELECT t.[DocumentId]
               FROM [edfi].[CourseOffering] t
-              WHERE t.[CourseReference_CourseCode] = @p2
-                AND t.[CourseReference_EducationOrganizationId] = @p3
-                AND t.[SchoolReference_SchoolId] = @p4
-                AND t.[SessionReference_SchoolYear] = @p5
-                AND t.[SessionReference_SessionName] = @p6) AS [Id]) k1
+              WHERE t.[LocalCourseCode] = @p1
+                AND t.[SchoolId_Unified] = @p2
+                AND t.[Session_SchoolYear] = @p3
+                AND t.[Session_SessionName] = @p4) AS [Id]) k1
 CROSS APPLY (SELECT (SELECT root.[DocumentId]
                      FROM [edfi].[Section] root
-                     WHERE root.[SectionIdentifier] = @p1
-                       AND root.[CourseOffering_DocumentId] = k1.[Id]) AS [DocumentId]) nk
+                     WHERE root.[CourseOffering_DocumentId] = k1.[Id]
+                       AND root.[SectionIdentifier] = @p5) AS [DocumentId]) nk
 INNER JOIN [dms].[Document] d WITH (UPDLOCK, ROWLOCK)
     ON d.[DocumentId] = nk.[DocumentId] AND d.[ResourceKeyId] = @rk
 OPTION (FORCE ORDER);

@@ -82,25 +82,7 @@ public class Given_Mssql_Natural_Key_Lookup_Database : NaturalKeyLookupDatabaseT
             fixtureRelativePath,
             strict: true
         );
-        _database = await MssqlGeneratedDdlTestDatabase.CreateProvisionedAsync(fixture.GeneratedDdl);
-
-        // The spike measured the capture with read committed snapshot isolation on. The database is this
-        // fixture's own, so no other fixture sees the setting.
-        SqlConnection.ClearAllPools();
-        await MssqlTestDatabaseHelper.ExecuteAdminNonQueryAsync(
-            $"""
-            ALTER DATABASE {MssqlTestDatabaseHelper.QuoteIdentifier(_database.DatabaseName)}
-            SET READ_COMMITTED_SNAPSHOT ON WITH ROLLBACK IMMEDIATE;
-            """
-        );
-        SqlConnection.ClearAllPools();
-        (
-            await _database.ExecuteScalarAsync<bool>(
-                "SELECT [is_read_committed_snapshot_on] FROM [sys].[databases] WHERE [database_id] = DB_ID();"
-            )
-        )
-            .Should()
-            .BeTrue();
+        _database = await MssqlReadCommittedSnapshotDatabase.CreateProvisionedAsync(fixture);
 
         return (_database, fixture.MappingSet);
     }
