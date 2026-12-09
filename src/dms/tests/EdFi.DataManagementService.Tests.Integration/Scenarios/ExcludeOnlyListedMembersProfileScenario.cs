@@ -97,6 +97,8 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         "application/vnd.ed-fi.school.school-internationaladdresses-excludes-countrydescriptor.writable+json";
     private const string InternationalAddressHiddenCountryFilterWritable =
         "application/vnd.ed-fi.school.school-internationaladdresses-filter-hidden-countrydescriptor.writable+json";
+    private const string AddressLocaleFilterReadable =
+        "application/vnd.ed-fi.school.school-addresses-filter-localedescriptor.readable+json";
     private const string PropertyGradeLevelsReadable =
         "application/vnd.ed-fi.school.school-excludeonly-property-gradelevels.readable+json";
     private const string PropertyGradeLevelsWritable =
@@ -2564,6 +2566,35 @@ internal static class ExcludeOnlyListedMembersProfileScenario
                 "the item that passes the filter applies its visible change and keeps its country: {0}",
                 stored
             );
+    }
+
+    /// <summary>
+    /// As in the ODS/API, an IncludeOnly item filter on the optional localeDescriptor leaves out an
+    /// address without a locale, which matches no listed value, even though the catalog adds the
+    /// address key to a rule that lists only the locale. A GET returns only the address whose
+    /// locale passes the filter, with that key.
+    /// </summary>
+    public static async Task It_leaves_out_on_read_an_item_without_the_value_its_IncludeOnly_filter_tests(
+        ApiIntegrationHarness harness
+    )
+    {
+        await SeedDescriptorsAsync(harness);
+        await SeedDescriptorAsync(harness, "LocaleDescriptor", "City");
+        JsonObject school = SchoolWithCollections(593149);
+        JsonObject withLocale = school["addresses"]![0]!.AsObject();
+        withLocale["localeDescriptor"] = Descriptor("LocaleDescriptor", "City");
+        JsonObject withoutLocale = withLocale.DeepClone().AsObject();
+        withoutLocale.Remove("localeDescriptor");
+        withoutLocale["streetNumberName"] = "2 Side St";
+        school["addresses"]!.AsArray().Add(withoutLocale);
+        string location = await CreateAsync(harness, SchoolsEndpoint, school);
+
+        JsonObject read = await GetAsync(harness, location, AddressLocaleFilterReadable);
+
+        JsonNode
+            .DeepEquals(read["addresses"], new JsonArray(withLocale.DeepClone()))
+            .Should()
+            .BeTrue("only the address whose locale passes the filter is read, with its key: {0}", read);
     }
 
     private static async Task UpdateOmittingTheHiddenNameAsync(

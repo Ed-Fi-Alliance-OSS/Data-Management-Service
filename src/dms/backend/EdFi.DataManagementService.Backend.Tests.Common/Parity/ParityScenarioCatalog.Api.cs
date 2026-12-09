@@ -713,6 +713,11 @@ public static partial class ParityScenarioCatalog
             "It_updates_by_post_an_item_whose_filter_tests_a_member_the_rule_hides"
         ),
         ListedMembers(
+            "MissingFilterValueItemRead",
+            "A GET through a collection rule whose IncludeOnly filter tests an optional member leaves out an item without a value for it, even when the rule shows only the item key besides that member.",
+            "It_leaves_out_on_read_an_item_without_the_value_its_IncludeOnly_filter_tests"
+        ),
+        ListedMembers(
             "ExcludeOnlyPropertyCollection",
             "A GET leaves out the collection an ExcludeOnly Property element names, and a PUT and a POST that update keep its stored items whether they omit or replace it.",
             "It_leaves_out_and_keeps_the_collection_an_ExcludeOnly_property_names"

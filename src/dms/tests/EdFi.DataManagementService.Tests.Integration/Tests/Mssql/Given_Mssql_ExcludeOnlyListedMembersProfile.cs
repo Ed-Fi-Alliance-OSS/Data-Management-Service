@@ -273,6 +273,12 @@ public sealed class Given_Mssql_ExcludeOnlyListedMembersProfile : MssqlApiIntegr
         );
 
     [Test]
+    public Task It_leaves_out_on_read_an_item_without_the_value_its_IncludeOnly_filter_tests() =>
+        ExcludeOnlyListedMembersProfileScenario.It_leaves_out_on_read_an_item_without_the_value_its_IncludeOnly_filter_tests(
+            Harness
+        );
+
+    [Test]
     public Task It_leaves_out_and_keeps_the_collection_an_ExcludeOnly_property_names() =>
         ExcludeOnlyListedMembersProfileScenario.It_leaves_out_and_keeps_the_collection_an_ExcludeOnly_property_names(
             Harness

@@ -162,6 +162,7 @@ public class Given_The_Parity_Scenario_Catalog
         "Api/ExcludeOnlyListedMembersProfile/HiddenRequiredItemDescriptor",
         "Api/ExcludeOnlyListedMembersProfile/HiddenFilterMemberItemPut",
         "Api/ExcludeOnlyListedMembersProfile/HiddenFilterMemberItemPost",
+        "Api/ExcludeOnlyListedMembersProfile/MissingFilterValueItemRead",
         "Api/ExcludeOnlyListedMembersProfile/ExcludeOnlyPropertyCollection",
         "Api/ExcludeOnlyListedMembersProfile/ExcludeOnlyPropertyCollectionCreate",
         "Api/ExcludeOnlyListedMembersProfile/ExcludeOnlyPropertyObject",
