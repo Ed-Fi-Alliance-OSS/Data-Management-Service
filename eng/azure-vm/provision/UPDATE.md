@@ -486,8 +486,7 @@ The DS 6.1 template must exist for the running build; builds before 8.0.1-alpha.
    ```
 
    Expect every populated table to match (1959 students, 9 schools, 2958 enrollments, 999 candidates, 4012 descriptors).
-   The one allowed difference is `schoolyeartype`. For the historical package this step compares, the DMS template seeds school years 1991 to 2037 (47 rows) and the ODS template 1991 to 2050 (60 rows).
-   Templates rebuilt after the DMS-1633 default change seed 1991 to 2050 (60 rows) like the ODS template. Check the year set of a newly built or restored template, because packages and databases that already exist keep their original contents.
+   `--allow-diff schoolyeartype` covers DS 6.1 templates built before 8.1.1, which seed 1991–2037 (47 rows) where the ODS template seeds 1991–2050 (60 rows). Templates built for 8.1.1 or later seed 1991–2050 and match.
 
 ## Part D: Add the review-variant keys  [pwsh]
 
