@@ -125,8 +125,16 @@ internal sealed class MssqlPlanDialect : IPlanSqlDialect
         writer.Append(" ELSE ").AppendParameter(minimumPartitionSizeParameterName).Append(" END");
     }
 
-    /// <inheritdoc />
-    public void AppendCreateKeysetTempTable(
+    /// <summary>
+    /// Appends the DDL that drops any existing <c>#page</c> keyset temp table and creates it.
+    /// </summary>
+    /// <param name="writer">The SQL writer to append to.</param>
+    /// <param name="keyset">The keyset table contract specifying table and column names.</param>
+    /// <param name="includeAnchorColumn">
+    /// Adds the nullable continuation-anchor column to the table. Set only for a
+    /// <c>ContentVersion</c>-anchored query keyset, so every other batch emits the DDL it always has.
+    /// </param>
+    public static void AppendCreateKeysetTempTable(
         SqlWriter writer,
         KeysetTableContract keyset,
         bool includeAnchorColumn = false
@@ -166,7 +174,7 @@ internal sealed class MssqlPlanDialect : IPlanSqlDialect
     /// </summary>
     /// <param name="writer">The SQL writer to append to.</param>
     /// <param name="keyset">The keyset table contract specifying table and column names.</param>
-    public void AppendKeysetSelectedIdOutputClause(
+    public static void AppendKeysetSelectedIdOutputClause(
         SqlWriter writer,
         KeysetTableContract keyset,
         bool includeAnchorColumn = false
@@ -183,22 +191,6 @@ internal sealed class MssqlPlanDialect : IPlanSqlDialect
         }
 
         writer.AppendLine();
-    }
-
-    /// <summary>
-    /// Emits nothing: SQL Server has already returned the inserted keyset ids from the insert's
-    /// <c>OUTPUT</c> clause.
-    /// </summary>
-    /// <param name="writer">The SQL writer to append to.</param>
-    /// <param name="keyset">The keyset table contract specifying table and column names.</param>
-    public void AppendKeysetSelectedIdReturningClause(
-        SqlWriter writer,
-        KeysetTableContract keyset,
-        bool includeAnchorColumn = false
-    )
-    {
-        ArgumentNullException.ThrowIfNull(writer);
-        ArgumentNullException.ThrowIfNull(keyset);
     }
 
     /// <inheritdoc />

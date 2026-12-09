@@ -383,18 +383,12 @@ public static class HydrationBatchBuilder
         }
 
         // 1. Create keyset temp table
-        planDialect.AppendCreateKeysetTempTable(writer, plan.KeysetTable, CarriesSelectedAnchor(keyset));
+        MssqlPlanDialect.AppendCreateKeysetTempTable(writer, plan.KeysetTable, CarriesSelectedAnchor(keyset));
         writer.AppendLine();
 
         // 2. Materialize keyset. A query keyset also returns the keys it inserted as the batch's first
         //    result set, which is what carries the selected-keyset boundary out of hydration.
-        AppendKeysetMaterialization(
-            writer,
-            planDialect,
-            plan.KeysetTable,
-            keyset,
-            singleRowGuardPredicateSql
-        );
+        AppendKeysetMaterialization(writer, plan.KeysetTable, keyset, singleRowGuardPredicateSql);
         writer.AppendLine();
 
         // 3. Optional total count
@@ -1258,7 +1252,6 @@ public static class HydrationBatchBuilder
     /// </summary>
     private static void AppendKeysetMaterialization(
         SqlWriter writer,
-        IPlanSqlDialect planDialect,
         KeysetTableContract keyset,
         PageKeysetSpec spec,
         string? singleRowGuardPredicateSql = null
@@ -1299,7 +1292,7 @@ public static class HydrationBatchBuilder
             // A selected-page keyset supplies its own ids, so hydration reads no selected-id result set
             // for it and GetResultSetCount counts none.
             case PageKeysetSpec.SelectedPage { DocumentIds.Count: 0 }:
-                AppendEmptyKeysetMaterialization(writer, keyset, quotedDocIdCol, selectedIdDialect: null);
+                AppendEmptyKeysetMaterialization(writer, keyset, quotedDocIdCol, returnSelectedIds: false);
                 break;
 
             case PageKeysetSpec.SelectedPage:
@@ -1307,18 +1300,17 @@ public static class HydrationBatchBuilder
                 break;
 
             case PageKeysetSpec.Query query when HasZeroPageSelectionSize(query):
-                AppendEmptyKeysetMaterialization(writer, keyset, quotedDocIdCol, planDialect, carriesAnchor);
+                AppendEmptyKeysetMaterialization(
+                    writer,
+                    keyset,
+                    quotedDocIdCol,
+                    returnSelectedIds: true,
+                    carriesAnchor
+                );
                 break;
 
             case PageKeysetSpec.Query query:
-                AppendQueryKeysetMaterialization(
-                    writer,
-                    planDialect,
-                    keyset,
-                    query,
-                    quotedDocIdCol,
-                    carriesAnchor
-                );
+                AppendQueryKeysetMaterialization(writer, keyset, query, quotedDocIdCol, carriesAnchor);
                 break;
 
             default:
@@ -1342,7 +1334,6 @@ public static class HydrationBatchBuilder
     /// </remarks>
     private static void AppendQueryKeysetMaterialization(
         SqlWriter writer,
-        IPlanSqlDialect planDialect,
         KeysetTableContract keyset,
         PageKeysetSpec.Query query,
         string quotedDocIdCol,
@@ -1363,15 +1354,13 @@ public static class HydrationBatchBuilder
             .Append(" (")
             .Append(insertColumns)
             .AppendLine(")");
-        planDialect.AppendKeysetSelectedIdOutputClause(writer, keyset, carriesAnchor);
-        writer.Append("SELECT ").Append(insertColumns).Append(" FROM page_ids");
-        planDialect.AppendKeysetSelectedIdReturningClause(writer, keyset, carriesAnchor);
-        writer.AppendLine(";");
+        MssqlPlanDialect.AppendKeysetSelectedIdOutputClause(writer, keyset, carriesAnchor);
+        writer.Append("SELECT ").Append(insertColumns).AppendLine(" FROM page_ids;");
     }
 
     /// <summary>
     /// Materializes no keyset row. Returns the (empty) selected-id result set only when
-    /// <paramref name="selectedIdDialect"/> is supplied, so a zero-size query page occupies the same
+    /// <paramref name="returnSelectedIds"/> is set, so a zero-size query page occupies the same
     /// result-set positions as any other query keyset in the hydration batch, while a keyset whose
     /// reader has no position for that result set does not gain one it would never consume.
     /// </summary>
@@ -1379,7 +1368,7 @@ public static class HydrationBatchBuilder
         SqlWriter writer,
         KeysetTableContract keyset,
         string quotedDocIdCol,
-        IPlanSqlDialect? selectedIdDialect,
+        bool returnSelectedIds,
         bool carriesAnchor = false
     )
     {
@@ -1393,7 +1382,11 @@ public static class HydrationBatchBuilder
             .Append(" (")
             .Append(carriesAnchor ? $"{quotedDocIdCol}, {quotedAnchorCol}" : quotedDocIdCol)
             .AppendLine(")");
-        selectedIdDialect?.AppendKeysetSelectedIdOutputClause(writer, keyset, carriesAnchor);
+        if (returnSelectedIds)
+        {
+            MssqlPlanDialect.AppendKeysetSelectedIdOutputClause(writer, keyset, carriesAnchor);
+        }
+
         writer.Append("SELECT CAST(NULL AS bigint) AS ").Append(quotedDocIdCol);
 
         if (carriesAnchor)
@@ -1404,9 +1397,7 @@ public static class HydrationBatchBuilder
             writer.Append(", CAST(NULL AS bigint) AS ").Append(quotedAnchorCol);
         }
 
-        writer.Append(" WHERE 1 = 0");
-        selectedIdDialect?.AppendKeysetSelectedIdReturningClause(writer, keyset, carriesAnchor);
-        writer.AppendLine(";");
+        writer.AppendLine(" WHERE 1 = 0;");
     }
 
     private static void AppendMssqlSelectedPageKeysetMaterialization(

@@ -37,37 +37,6 @@ public class Given_PgsqlPlanDialect
     }
 
     [Test]
-    public void It_should_refuse_to_emit_keyset_temp_table_ddl()
-    {
-        var act = () => _dialect.AppendCreateKeysetTempTable(_writer, _keyset);
-
-        act.Should()
-            .Throw<NotSupportedException>()
-            .WithMessage(
-                "PostgreSQL hydration creates no keyset temp table; the page keyset is a relation over the "
-                    + "transaction-local carrier or a bound bigint[]."
-            );
-        _writer.ToString().Should().BeEmpty();
-    }
-
-    [TestCase(false)]
-    [TestCase(true)]
-    public void It_should_refuse_to_emit_selected_id_output_or_returning_clauses(bool includeAnchorColumn)
-    {
-        const string ExpectedMessage =
-            "PostgreSQL returns the selected page keys from the selecting statement, not from an insert's "
-            + "OUTPUT/RETURNING clause.";
-
-        var output = () => _dialect.AppendKeysetSelectedIdOutputClause(_writer, _keyset, includeAnchorColumn);
-        var returning = () =>
-            _dialect.AppendKeysetSelectedIdReturningClause(_writer, _keyset, includeAnchorColumn);
-
-        output.Should().Throw<NotSupportedException>().WithMessage(ExpectedMessage);
-        returning.Should().Throw<NotSupportedException>().WithMessage(ExpectedMessage);
-        _writer.ToString().Should().BeEmpty();
-    }
-
-    [Test]
     public void It_should_emit_canonical_document_metadata_select()
     {
         _dialect.AppendDocumentMetadataSelect(_writer, _keyset, RootTable);

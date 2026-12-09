@@ -16,14 +16,6 @@ internal sealed class PgsqlPlanDialect : IPlanSqlDialect
 {
     private static readonly DbTableName DocumentTable = new(new DbSchemaName("dms"), "Document");
 
-    private const string CreateKeysetTempTableNotSupportedMessage =
-        "PostgreSQL hydration creates no keyset temp table; the page keyset is a relation over the "
-        + "transaction-local carrier or a bound bigint[].";
-
-    private const string SelectedIdClauseNotSupportedMessage =
-        "PostgreSQL returns the selected page keys from the selecting statement, not from an insert's "
-        + "OUTPUT/RETURNING clause.";
-
     /// <inheritdoc />
     public SqlDialect Dialect => SqlDialect.Pgsql;
 
@@ -109,54 +101,6 @@ internal sealed class PgsqlPlanDialect : IPlanSqlDialect
             .Append(" AS numeric)) AS bigint), ")
             .AppendParameter(minimumPartitionSizeParameterName)
             .Append(")");
-    }
-
-    /// <summary>
-    /// Not supported: PostgreSQL hydration creates no keyset temp table.
-    /// </summary>
-    /// <param name="writer">The SQL writer to append to.</param>
-    /// <param name="keyset">The keyset contract.</param>
-    /// <param name="includeAnchorColumn">Whether the keyset carries the continuation anchor.</param>
-    /// <exception cref="NotSupportedException">Always.</exception>
-    public void AppendCreateKeysetTempTable(
-        SqlWriter writer,
-        KeysetTableContract keyset,
-        bool includeAnchorColumn = false
-    )
-    {
-        throw new NotSupportedException(CreateKeysetTempTableNotSupportedMessage);
-    }
-
-    /// <summary>
-    /// Not supported: PostgreSQL returns the selected page keys from the selecting statement.
-    /// </summary>
-    /// <param name="writer">The SQL writer to append to.</param>
-    /// <param name="keyset">The keyset contract.</param>
-    /// <param name="includeAnchorColumn">Whether the keyset carries the continuation anchor.</param>
-    /// <exception cref="NotSupportedException">Always.</exception>
-    public void AppendKeysetSelectedIdOutputClause(
-        SqlWriter writer,
-        KeysetTableContract keyset,
-        bool includeAnchorColumn = false
-    )
-    {
-        throw new NotSupportedException(SelectedIdClauseNotSupportedMessage);
-    }
-
-    /// <summary>
-    /// Not supported: PostgreSQL returns the selected page keys from the selecting statement.
-    /// </summary>
-    /// <param name="writer">The SQL writer to append to.</param>
-    /// <param name="keyset">The keyset contract.</param>
-    /// <param name="includeAnchorColumn">Whether the keyset carries the continuation anchor.</param>
-    /// <exception cref="NotSupportedException">Always.</exception>
-    public void AppendKeysetSelectedIdReturningClause(
-        SqlWriter writer,
-        KeysetTableContract keyset,
-        bool includeAnchorColumn = false
-    )
-    {
-        throw new NotSupportedException(SelectedIdClauseNotSupportedMessage);
     }
 
     /// <inheritdoc />

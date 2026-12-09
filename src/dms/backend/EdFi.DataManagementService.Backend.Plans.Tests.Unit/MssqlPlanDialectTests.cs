@@ -39,7 +39,7 @@ public class Given_MssqlPlanDialect
     [Test]
     public void It_should_emit_canonical_keyset_temp_table_ddl()
     {
-        _dialect.AppendCreateKeysetTempTable(_writer, _keyset);
+        MssqlPlanDialect.AppendCreateKeysetTempTable(_writer, _keyset);
 
         _writer
             .ToString()
