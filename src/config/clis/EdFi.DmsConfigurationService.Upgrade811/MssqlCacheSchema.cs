@@ -186,7 +186,7 @@ internal static class MssqlCacheSchema
 
         var dependency = connection.QuerySingle<string?>(AlterDependency);
         return dependency is null
-            ? new(UpgradeState.Pending, "The SQL Server v1 cache requires native DocumentJson conversion.")
+            ? MssqlCacheDocuments.Inspect(connection)
             : new(UpgradeState.Blocked, $"DocumentJson conversion is blocked by {dependency}.");
     }
 }
