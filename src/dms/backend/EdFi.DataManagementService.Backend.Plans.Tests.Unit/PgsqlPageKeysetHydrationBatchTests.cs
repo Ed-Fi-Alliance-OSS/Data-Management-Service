@@ -418,6 +418,26 @@ public class Given_Postgresql_Hydration_Batches_Without_A_Keyset_Temp_Table
         yield return new TestCaseData(
             @"AND E'\'' <> '' AND cardinality(@page_document_ids) > 0 AND E'\'' <> ''"
         ).SetArgDisplayNames("reference between escape strings holding an escaped quote");
+
+        // Each continued escape string is one literal, so the reference between them is executable. Read
+        // with the continuation as an ordinary literal, the reference falls inside a literal. The first
+        // string puts a line comment between its segments.
+        yield return new TestCaseData(
+            $"AND length({EscapeStringContinuedAfterLineComment}) > 0 AND cardinality(@page_document_ids) > 0 "
+                + $"AND length({EscapeStringContinuedOnNextLine}) > 0"
+        ).SetArgDisplayNames("reference between escape strings continued on the next line");
+
+        // The same, with a vertical tab before the joining newline, which PostgreSQL counts as whitespace.
+        yield return new TestCaseData(
+            $"AND length({EscapeStringContinuedAfterVerticalTab}) > 0 AND cardinality(@page_document_ids) > 0 "
+                + $"AND length({EscapeStringContinuedOnNextLine}) > 0"
+        ).SetArgDisplayNames("reference between escape strings continued after a vertical tab");
+
+        // A vertical tab alone is no newline, so 'b\' is a separate ordinary literal and the reference after
+        // it is executable. Read as a continuation, the reference would fall inside the escape string.
+        yield return new TestCaseData(
+            "AND E'a'\v'b\\' <> '' AND cardinality(@page_document_ids) > 0"
+        ).SetArgDisplayNames("reference after an escape string and a vertical tab without a newline");
     }
 
     private const string QuotedKeysetParameterLiteral = "'@page_document_ids'";
@@ -427,6 +447,23 @@ public class Given_Postgresql_Hydration_Batches_Without_A_Keyset_Temp_Table
     // An escape string whose backslash-escaped quotes surround the parameter name. Read with only
     // doubled-quote escapes, it closes at the first "\'" and leaves the name outside the literal.
     private const string EscapeStringKeysetParameterLiteral = @"E'foo\'x@page_document_ids\'bar'";
+
+    // A valid escape string with one backslash-escaped quote. Read with only doubled-quote escapes, it
+    // closes at "\'" and its last quote opens a literal that runs into the next keyset reader's guard,
+    // hiding that reader's "@DocumentId". Two escaped quotes, as above, rebalance and hide nothing.
+    private const string EscapeStringWithOneEscapedQuote = @"E'a\'b'";
+
+    // A valid escape string whose second segment, continued after a newline without another "E", holds
+    // one backslash-escaped quote. PostgreSQL reads the continuation as part of the escape string. Read as
+    // an ordinary literal, the segment closes at "\'" and its last quote opens a literal that runs into
+    // the next keyset reader's guard, hiding that reader's "@DocumentId".
+    private const string EscapeStringContinuedOnNextLine = "E'a'\n       'b\\'c'";
+
+    // The same continuation with a line comment between the segments, which PostgreSQL also allows.
+    private const string EscapeStringContinuedAfterLineComment = "E'a' -- note\n'b\\'c'";
+
+    // The same continuation with a vertical tab before the newline, which PostgreSQL also allows.
+    private const string EscapeStringContinuedAfterVerticalTab = "E'a'\v\n'b\\'c'";
 
     // "@@" is the text-search match operator; its right operand is the subquery's column, not a bind
     // marker. Every column reference resolves inside the EXISTS subquery.
@@ -455,6 +492,15 @@ public class Given_Postgresql_Hydration_Batches_Without_A_Keyset_Temp_Table
         yield return new TestCaseData(
             $"{guard} AND length({EscapeStringKeysetParameterLiteral}) > 0"
         ).SetArgDisplayNames("guard naming the keyset parameter inside an escape string");
+        yield return new TestCaseData(
+            $"{guard} AND length({EscapeStringWithOneEscapedQuote}) > 0"
+        ).SetArgDisplayNames("guard holding an escape string with one escaped quote");
+        yield return new TestCaseData(
+            $"{guard} AND length({EscapeStringContinuedOnNextLine}) > 0"
+        ).SetArgDisplayNames("guard holding an escape string continued on the next line");
+        yield return new TestCaseData(
+            $"{guard} AND length({EscapeStringContinuedAfterVerticalTab}) > 0"
+        ).SetArgDisplayNames("guard holding an escape string continued after a vertical tab");
         yield return new TestCaseData($"{guard} AND {TextSearchMatchOnKeysetNamedColumn}").SetArgDisplayNames(
             "guard matching a column named like the keyset parameter with @@"
         );

@@ -137,6 +137,7 @@ internal static class RelationalWriteRowStatementsDeclarationTestData
         string? sql = null
     ) =>
         RelationalWriteRowStatements.BuildRowCommand(
+            SqlDialect.Mssql,
             Plan,
             sql ?? Plan.InsertSql,
             row,
@@ -147,6 +148,7 @@ internal static class RelationalWriteRowStatementsDeclarationTestData
 
     public static RelationalCommand BuildBatchCommand(params RelationalWriteMergedTableRow[] rows) =>
         RelationalWriteRowStatements.BuildBatchCommand(
+            SqlDialect.Mssql,
             BatchInsertSql,
             Plan,
             rows,

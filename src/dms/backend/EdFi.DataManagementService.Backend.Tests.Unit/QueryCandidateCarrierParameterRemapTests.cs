@@ -65,7 +65,7 @@ public class Given_A_Sql_Server_Candidate_Command_With_A_Query_Field_Named_Like_
 
         // Every executed token is either a bound parameter or the carrier, which is declared exactly once.
         RelationalParameterTokenRewriter
-            .CollectParameterNames(command.CommandText)
+            .CollectParameterNames(command.CommandText, SqlDialect.Mssql)
             .Should()
             .BeEquivalentTo([Carrier, .. names.Select(RelationalParameterTokenRewriter.BareName)]);
         CountOf(command.CommandText, "DECLARE @page_keyset nvarchar(max);").Should().Be(1);

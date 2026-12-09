@@ -373,7 +373,7 @@ public class Given_The_Natural_Key_Capture_Predicate_Builder
 
         var rewritten = RelationalCompositeStatementRewriter.Rewrite(
             command,
-            new RelationalCompositeParameterAllocator(),
+            new RelationalCompositeParameterAllocator(dialect),
             statementOrdinal: 0
         );
 

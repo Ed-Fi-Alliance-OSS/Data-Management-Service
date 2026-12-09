@@ -728,6 +728,11 @@ public class Given_HydrationExecutor_Single_Document_Fast_Path_With_DescriptorPr
     /// reader, including descriptor projections and the document-reference lookup over both tables, so it
     /// must return exactly the target's rows when the carrier is set and nothing when it is not.
     /// </summary>
+    /// <remarks>
+    /// The batch runs in a read-only transaction. A guarded batch that still created, filled, or dropped a
+    /// keyset temp table returns the same rows on a writable transaction, so only a read-only one tells the
+    /// two apart: there it fails with <c>25006</c>.
+    /// </remarks>
     [TestCase(true)]
     [TestCase(false)]
     public async Task It_hydrates_only_the_captured_target_through_the_guarded_batch(bool carrierSet)
@@ -753,8 +758,20 @@ public class Given_HydrationExecutor_Single_Document_Fast_Path_With_DescriptorPr
         );
         rewritten.Parameters.Should().BeEmpty();
 
-        await using var connection = await _dataSource.OpenConnectionAsync();
+        // A dedicated connection, so the session's read-only default never returns to the pool.
+        var dedicated = new NpgsqlConnectionStringBuilder(Configuration.DatabaseConnectionString)
+        {
+            Pooling = false,
+        }.ConnectionString;
+        await using var connection = new NpgsqlConnection(dedicated);
+        await connection.OpenAsync();
+        await ExecuteSql(connection, "SET SESSION default_transaction_read_only = on;");
         await using var transaction = await connection.BeginTransactionAsync();
+
+        await using (var show = new NpgsqlCommand("SHOW transaction_read_only;", connection, transaction))
+        {
+            ((string?)await show.ExecuteScalarAsync()).Should().Be("on");
+        }
 
         if (carrierSet)
         {

@@ -60,7 +60,7 @@ internal sealed class RelationalCompositeCommandBuilder
             reserved.AddRange(reservedParameterNames);
         }
 
-        Allocator = new RelationalCompositeParameterAllocator(reserved);
+        Allocator = new RelationalCompositeParameterAllocator(_dialect.Dialect, reserved);
     }
 
     /// <summary>The single allocator every statement must use to name its parameters.</summary>

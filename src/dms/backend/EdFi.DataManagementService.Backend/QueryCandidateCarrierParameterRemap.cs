@@ -73,13 +73,19 @@ internal static class QueryCandidateCarrierParameterRemap
         {
             Plan = plan with
             {
+                // Only the SQL Server candidate batch declares this carrier, so its SQL is SQL Server's.
                 PageDocumentIdSql = RelationalParameterTokenRewriter.Rewrite(
                     plan.PageDocumentIdSql,
+                    SqlDialect.Mssql,
                     tokenReplacements
                 ),
                 TotalCountSql = plan.TotalCountSql is null
                     ? null
-                    : RelationalParameterTokenRewriter.Rewrite(plan.TotalCountSql, tokenReplacements),
+                    : RelationalParameterTokenRewriter.Rewrite(
+                        plan.TotalCountSql,
+                        SqlDialect.Mssql,
+                        tokenReplacements
+                    ),
                 PageParametersInOrder = [.. plan.PageParametersInOrder.Select(Move)],
                 TotalCountParametersInOrder = plan.TotalCountParametersInOrder is { } totalCountParameters
                     ? [.. totalCountParameters.Select(Move)]

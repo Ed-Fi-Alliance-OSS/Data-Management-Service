@@ -4,6 +4,7 @@
 // See the LICENSE and NOTICES files in the project root for more information.
 
 using System.Globalization;
+using EdFi.DataManagementService.Backend.External;
 
 namespace EdFi.DataManagementService.Backend.Composite;
 
@@ -29,8 +30,13 @@ internal sealed class RelationalCompositeParameterAllocator
     private readonly HashSet<string> _issuedNames = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _reservedNames = new(StringComparer.OrdinalIgnoreCase);
 
-    public RelationalCompositeParameterAllocator(IEnumerable<string>? reservedNames = null)
+    public RelationalCompositeParameterAllocator(
+        SqlDialect dialect,
+        IEnumerable<string>? reservedNames = null
+    )
     {
+        Dialect = dialect;
+
         if (reservedNames is null)
         {
             return;
@@ -42,6 +48,12 @@ internal sealed class RelationalCompositeParameterAllocator
             _reservedNames.Add(Normalize(reservedName));
         }
     }
+
+    /// <summary>
+    /// The dialect of the composite command these names are issued for. Statements renamed through this
+    /// allocator are lexed by its rules, so a PostgreSQL escape string hides no bind marker.
+    /// </summary>
+    public SqlDialect Dialect { get; }
 
     /// <summary>Names that may never be issued, without the leading sigil.</summary>
     public IReadOnlyCollection<string> ReservedNames => _reservedNames;

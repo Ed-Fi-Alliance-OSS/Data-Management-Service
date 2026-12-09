@@ -670,8 +670,9 @@ public static class HydrationBatchBuilder
     /// The guard predicate is caller-supplied SQL, so the parameter's name can appear there as inert text.
     /// As the composite statement rewriter does, this skips string literals, quoted identifiers, line and
     /// block comments, and dollar-quoted strings, and reports only an executable bind marker. It also
-    /// honors backslash escapes in escape strings (<c>E'…'</c>), and, as the rewriter does, does not read
-    /// an <c>@</c> that follows another <c>@</c> (as in the <c>@@</c> operator) as a bind marker.
+    /// honors backslash escapes in escape strings (<c>E'…'</c>), including segments that continue one on a
+    /// later line without another <c>E</c>, and, as the rewriter does, does not read an <c>@</c> that
+    /// follows another <c>@</c> (as in the <c>@@</c> operator) as a bind marker.
     /// </remarks>
     private static bool ReadsPgsqlKeysetArray(string sql, SqlRelationRef.PgsqlPageKeyset pageKeyset)
     {
@@ -749,6 +750,7 @@ public static class HydrationBatchBuilder
         static bool IsEscapeStringPrefix(string sql, int quote) =>
             quote > 0 && sql[quote - 1] is 'E' or 'e' && (quote == 1 || !IsSqlNamePart(sql[quote - 2]));
 
+        // An escape string runs through every segment that continues it on a later line.
         static int SkipEscapeString(string sql, int start)
         {
             var index = start + 1;
@@ -767,6 +769,10 @@ public static class HydrationBatchBuilder
                 {
                     index += 2;
                 }
+                else if (TryFindStringContinuation(sql, index + 1, out var continuation))
+                {
+                    index = continuation + 1;
+                }
                 else
                 {
                     return index + 1;
@@ -774,6 +780,50 @@ public static class HydrationBatchBuilder
             }
 
             return sql.Length;
+        }
+
+        // PostgreSQL continues a string constant when only whitespace that holds at least one CR or LF, and
+        // line comments, separate its closing quote from another quote. Space, tab, form feed and vertical
+        // tab count as whitespace on either side of the newline, but none of them is a newline. This follows
+        // "quotecontinue" in PostgreSQL's scan.l.
+        static bool TryFindStringContinuation(string sql, int start, out int quote)
+        {
+            var sawNewline = false;
+            var index = start;
+
+            while (index < sql.Length)
+            {
+                var current = sql[index];
+
+                if (current is '\n' or '\r')
+                {
+                    sawNewline = true;
+                    index++;
+                }
+                else if (current is ' ' or '\t' or '\f' or '\v')
+                {
+                    index++;
+                }
+                else if (current == '-' && index + 1 < sql.Length && sql[index + 1] == '-')
+                {
+                    var lineEnd = sql.IndexOfAny(['\r', '\n'], index);
+
+                    if (lineEnd < 0)
+                    {
+                        break;
+                    }
+
+                    index = lineEnd;
+                }
+                else
+                {
+                    quote = index;
+                    return sawNewline && current == '\'';
+                }
+            }
+
+            quote = -1;
+            return false;
         }
 
         static int SkipBlockComment(string sql, int start)
