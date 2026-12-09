@@ -19,7 +19,7 @@ internal class Given_a_pending_cms_and_ordered_primaries
     private readonly DmsTestDatabase _west = new(DatabaseProvider.Mssql);
     private readonly DmsTestDatabase _east = new(DatabaseProvider.Mssql);
     private readonly DmsTestDatabase _north = new(DatabaseProvider.Mssql);
-    private readonly DmsSchemaIdentity _schema = new(DmsReleaseInventory.Load());
+    private readonly DmsSchemaIdentity _schema = new(DmsTestDatabase.CacheInventory());
     private const string Document = """{ "rows" : [{ "n": 3.00 }] }""";
 
     private DmsTestDatabase[] Primaries => [_west, _east, _north];

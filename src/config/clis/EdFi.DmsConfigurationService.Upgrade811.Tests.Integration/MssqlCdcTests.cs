@@ -178,7 +178,7 @@ internal class Given_sql_server_cdc_discovery : MssqlCacheFixture
 
     private void VerifyBothModes(UpgradeState expected, bool hold, params string[] details)
     {
-        var release = DmsReleaseInventory.Load();
+        var release = DmsTestDatabase.CacheInventory();
         var cms = new DatabaseSelection("CMS", DatabaseProvider.Postgresql, "");
         foreach (var mode in new[] { UpgradeMode.DryRun, UpgradeMode.Apply })
         {

@@ -66,7 +66,10 @@ internal class Given_upgrade_command_settings
                 .Should()
                 .Equal(DatabaseProvider.Postgresql, DatabaseProvider.Mssql);
             selection.Primaries.Select(p => p.ConnectionString).Should().Equal(PgDms, SqlDms);
-            selection.Primaries.Select(p => p.SchemaSet).Should().Equal("ds-5.2", "ds-6.1");
+            selection
+                .Primaries.Select(p => p.SchemaSet)
+                .Should()
+                .Equal("ds-5.2-tpdm-sample-homograph", "ds-6.1-sample-homograph");
             return 23;
         });
 

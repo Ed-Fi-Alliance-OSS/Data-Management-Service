@@ -41,7 +41,7 @@ internal class Given_a_migrated_database_and_a_fresh_release_target(DatabaseProv
     [Test]
     public void It_qualifies_the_migrated_shipped_catalog_and_identifies_physical_drift()
     {
-        const string schemaSet = "ds-5.2-sample";
+        const string schemaSet = "ds-5.2-tpdm-sample-homograph";
         using var fresh = new DmsTestDatabase(provider);
         using var migrated = new DmsTestDatabase(provider);
         fresh.CreateEmpty("fresh target", schemaSet);
@@ -52,12 +52,9 @@ internal class Given_a_migrated_database_and_a_fresh_release_target(DatabaseProv
         var identity = new DmsSchemaIdentity(DmsReleaseInventory.Load());
         var source = identity.InspectPrimary(migrated.Connection, migrated.Primary).Result;
         bool postgres = provider == DatabaseProvider.Postgresql;
-        source.State.Should().Be(postgres ? UpgradeState.Target : UpgradeState.Pending, "{0}", source.Detail);
-        if (!postgres)
-        {
-            var result = new DmsPrimaryUpgrade(identity).Apply(migrated.Primary);
-            result.State.Should().Be(UpgradeState.Target, "{0}", result.Detail);
-        }
+        source.State.Should().Be(UpgradeState.Pending, "{0}", source.Detail);
+        var result = new DmsPrimaryUpgrade(identity).Apply(migrated.Primary);
+        result.State.Should().Be(UpgradeState.Target, "{0}", result.Detail);
         DmsTargetComparison.Compare(fresh.Primary, migrated.Primary).Should().BeEmpty();
 
         migrated.Connection.Execute(

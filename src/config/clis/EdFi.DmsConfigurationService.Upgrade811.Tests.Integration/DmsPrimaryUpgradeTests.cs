@@ -34,7 +34,7 @@ internal class Given_a_pilot_primary_upgrade
         source.CreateEmpty("first", schemaSet);
         source.Provision("source");
         fresh.CreateEmpty("last", schemaSet);
-        fresh.Provision("pilot");
+        fresh.Provision("target");
         var selection = new UpgradeSelection(cms.Selection, [source.Primary, fresh.Primary]);
         var inventory = DmsReleaseInventory.Load();
         var changes = inventory.SchemaSets[schemaSet].LoadIndexChanges(provider)!;

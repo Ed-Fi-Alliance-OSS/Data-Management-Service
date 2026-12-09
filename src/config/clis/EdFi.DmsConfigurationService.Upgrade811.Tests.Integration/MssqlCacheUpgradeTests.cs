@@ -13,7 +13,7 @@ namespace EdFi.DmsConfigurationService.Upgrade811.Tests.Integration;
 [TestFixture]
 internal class Given_a_transactional_cache_conversion : MssqlCacheFixture
 {
-    private readonly DmsSchemaIdentity _schema = new(DmsReleaseInventory.Load());
+    private readonly DmsSchemaIdentity _schema = new(DmsTestDatabase.CacheInventory());
 
     [SetUp]
     public void CreateV1()

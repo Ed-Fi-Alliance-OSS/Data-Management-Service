@@ -30,7 +30,7 @@ upgrade utility and the target CMS and Ed-Fi API builds you intend to deploy.
    interruptions. For the alpha.0.52 pilot, also exercise an interruption during
    index creation on each engine. Verify the affected primary retains its source
    indexes and original cache after rollback, then follow the whole-selection
-   recovery procedure below. [Source fixture](../src/config/clis/EdFi.DmsConfigurationService.Upgrade811.Tests.Integration/Fixtures/populated/README.md) · [Rehearsal and recovery checks](../src/config/clis/EdFi.DmsConfigurationService.Upgrade811.Tests.Integration/Fixtures/populated/REHEARSAL.md)
+   recovery procedure below.
 
 ### Optional outage and space measurements
 
@@ -80,20 +80,26 @@ FROM sys.dm_db_file_space_usage;
 
 ## Match the release and prepare the selection
 
-Match the utility, CMS, Ed-Fi API, SchemaTools build, engine versions and
-schema packages to the qualified release inventory for your deployment. The
-preliminary DMS `8.1.1-alpha.0.47` and CMS `8.1.1-alpha.0.43` rehearsal used
-the native SQL Server inventory. The selected DMS and SchemaTools
-`8.1.1-alpha.0.52` add DMS-1722 indexes on both engines for
-`ds-5.2-tpdm-sample-homograph` and `ds-6.1-sample-homograph`. Use the
-qualified release artifacts and pilot schema sets for production. [DMS builds and schema sets](../src/config/clis/EdFi.DmsConfigurationService.Upgrade811/ReleaseData/Dms/README.md) · [CMS provider inventory](../src/config/clis/EdFi.DmsConfigurationService.Upgrade811/ReleaseData/Cms/README.md)
+Match your deployment to the two pilot schema sets in the packaged `ReleaseData/Dms/inventory.json`.
+The source is 8.1.0. Deploy EdFi.Api and EdFi.Api.SchemaTools `8.1.1-alpha.0.52`
+and EdFi.Api.ConfigurationService `8.1.1-alpha.0.43`. The API uses the standard
+ApiSchema packages at `1.0.335`.
+
+| Settings schemaSet | Core | Extensions |
+| --- | --- | --- |
+| `ds-5.2-tpdm-sample-homograph` | 5.2.0 | TPDM 1.1.0, Sample 1.0.0, Homograph 1.0.0 |
+| `ds-6.1-sample-homograph` | 6.1.0 | Sample 1.0.0, Homograph 1.0.0 |
+
+Match your package to the digests in the pilot handoff. The published directory contains
+`package-inventory.json` for the utility and CMS providers, `ReleaseData/Cms/inventory.json`
+for the CMS release and `ReleaseData/Dms/references.json` for the API, SchemaTools,
+database engines and schema packages.
 
 | Selected database | Expected work |
 | --- | --- |
 | CMS, either provider | Apply the pending journaled scripts on the existing CMS database and verify its target journal and catalog. Registrations, assignments and connection settings are preserved. |
 | PostgreSQL DMS | On PostgreSQL 18+ with UTF-8, verify the schema and the existing `jsonb` cache. Migrate pending pilot indexes in place. The cache retains its data and physical shape. |
-| SQL Server DMS, inventory includes DMS-1328 (`v2`) | On SQL Server 2025 or later, inspect each original `nvarchar(max)` cache row for a valid object, unique property names and a value-preserving native JSON round trip. Apply converts a pending cache in place and verifies IDs, JSON values, ETag bytes, the trusted object check and physical marker. The same transaction applies pending index changes. An already-native cache needs only catalog inspection, including when indexes are pending. |
-| SQL Server DMS, inventory excludes DMS-1328 (`v1`) | Verify the approved legacy `nvarchar(max)` cache. The release requires neither a conversion nor native-cache CDC discovery. |
+| SQL Server DMS, native JSON (`v2`) | On SQL Server 2025 or later, inspect each original `nvarchar(max)` cache row for a valid object, unique property names and a value-preserving native JSON round trip. Apply converts a pending cache in place and verifies IDs, JSON values, ETag bytes, the trusted object check and physical marker. The same transaction applies pending index changes. An already-native cache needs only catalog inspection, including when indexes are pending. |
 
 Both engines keep the original physical datastore and its Change Query
 history. The utility checks the cache and indexes independently of the logical
@@ -105,7 +111,7 @@ indexes and existing school-year rows carry forward.
 
 Install the .NET 10 and ASP.NET Core 10 runtimes on the utility host. In a
 private shell, set `PILOT_OUTPUT` to the published directory and copy its secret-free
-settings example. [Settings example](../src/config/clis/EdFi.DmsConfigurationService.Upgrade811/settings.example.json)
+`settings.example.json` file.
 
 ```sh
 UPGRADE_DLL="$PILOT_OUTPUT/EdFi.DmsConfigurationService.Upgrade811.dll"
@@ -116,8 +122,8 @@ cp "$PILOT_OUTPUT/settings.example.json" "$SETTINGS"
 Edit `cms` and the ordered `primaries` list. Give each database a distinct
 operator-readable label and a provider of `postgresql` or `mssql`. Set each
 primary's `schemaSet` to its exact core and extension combination in the
-inventory. For the alpha.0.52 pilot, set each example primary to the matching
-pilot schema set listed above. Supply the named environment
+inventory. The example shows the 5.2 set on PostgreSQL and the 6.1 set on SQL Server.
+Either provider supports both sets. Supply the named environment
 variables through your secret store or private shell. Each value is a direct
 provider connection string specifying the server and existing writable
 database. Include every primary served by the deployment you will restart.
@@ -189,7 +195,7 @@ selection. A blocked preflight prevents writes to the CMS and every primary.
 
 For a native SQL Server release, both verbs report confirmed absence,
 established capture or uncertain capture status per primary, along with the
-pinned worker image and capability. The rehearsal pin reports
+pinned worker image and capability. The pilot worker reports
 `mssqlNativeDocumentCache=false`. Established capture or incomplete visibility
 requires a publication hold. A database can reach `[Target]` while that hold
 remains in force. A separate `[Blocked]` result means the database upgrade
@@ -203,7 +209,7 @@ Verify both snapshot and
 live events carry the expected `STRING` payload for `DocumentJson`. Resolve
 uncertain capture status before releasing the hold. Operators manage
 connectors and capture. Redirecting an established feed to a restored
-replacement is a separate CDC operation. [Native worker qualification](CDC-QUALIFICATION.md#preparing-the-native-sql-server-worker-cutover) · [Established feed validation](../reference/cdc-documentation/operations-runbook.md#established-validation)
+replacement is a separate CDC operation. [Native worker qualification](https://github.com/Ed-Fi-Alliance-OSS/Data-Management-Service/blob/583a09b9c93ef353fff0f342e9323c2845bbe5b8/docs/CDC-QUALIFICATION.md#preparing-the-native-sql-server-worker-cutover) · [Established feed validation](https://github.com/Ed-Fi-Alliance-OSS/Data-Management-Service/blob/583a09b9c93ef353fff0f342e9323c2845bbe5b8/reference/cdc-documentation/operations-runbook.md#established-validation)
 
 ### Interrupted apply or unknown commit outcome
 

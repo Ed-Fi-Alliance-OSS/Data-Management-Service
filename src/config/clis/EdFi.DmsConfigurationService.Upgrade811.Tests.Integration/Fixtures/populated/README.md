@@ -1,11 +1,11 @@
 # Populated 8.1.0 qualification fixture
 
-Prepare one disposable, route-unqualified 8.1.0 CMS and primary pair for each provider and schema set. The preliminary matrix has twelve pairs. Both PostgreSQL 18 and SQL Server 2025 run each of the six sets below. Use the confirmed package combinations for the final pilot. [DMS schema sets and build digests](../../../EdFi.DmsConfigurationService.Upgrade811/ReleaseData/Dms/README.md) · [CMS baseline](../../../EdFi.DmsConfigurationService.Upgrade811/ReleaseData/Cms/README.md)
+Prepare one disposable, route-unqualified 8.1.0 CMS and primary pair for each provider and schema set. The pilot has four pairs. Run both sets below on PostgreSQL 18 and SQL Server 2025. The earlier twelve-pair rehearsal used the preliminary alpha.0.47 build. [DMS schema sets and build digests](../../../EdFi.DmsConfigurationService.Upgrade811/ReleaseData/Dms/README.md) · [CMS baseline](../../../EdFi.DmsConfigurationService.Upgrade811/ReleaseData/Cms/README.md)
 
 | Data Standard | `schemaSet` values |
 | --- | --- |
-| 5.2 | `ds-5.2`, `ds-5.2-tpdm`, `ds-5.2-sample`, `ds-5.2-tpdm-sample-homograph` |
-| 6.1 | `ds-6.1`, `ds-6.1-sample-homograph` |
+| 5.2 | `ds-5.2-tpdm-sample-homograph` |
+| 6.1 | `ds-6.1-sample-homograph` |
 
 ## Prepare a source pair
 
@@ -40,7 +40,7 @@ Create a private configuration file shaped like this example. The `api` value is
 
 ```json
 {
-  "schemaSet": "ds-5.2-sample",
+  "schemaSet": "ds-5.2-tpdm-sample-homograph",
   "provider": "postgresql",
   "api": "http://127.0.0.1:8080",
   "storeId": 1,

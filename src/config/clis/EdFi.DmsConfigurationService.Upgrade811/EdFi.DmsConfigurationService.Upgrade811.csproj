@@ -9,6 +9,7 @@
         <ProjectReference Include="../../backend/EdFi.DmsConfigurationService.Backend.Mssql/EdFi.DmsConfigurationService.Backend.Mssql.csproj" />
         <ProjectReference Include="../../backend/EdFi.DmsConfigurationService.Backend.Postgresql/EdFi.DmsConfigurationService.Backend.Postgresql.csproj" />
         <InternalsVisibleTo Include="EdFi.DmsConfigurationService.Upgrade811.Tests.Integration" />
+        <None Include="../../../../docs/UPGRADE-8.1.1.md" Link="UPGRADE-8.1.1.md" CopyToPublishDirectory="PreserveNewest" />
         <None Update="settings.example.json" CopyToOutputDirectory="PreserveNewest" />
         <EmbeddedResource Include="../../../shared/MssqlDocumentCacheCatalog.sql" LogicalName="MssqlDocumentCacheCatalog.sql" />
         <EmbeddedResource Include="ReleaseData/Dms/inventory.json" LogicalName="Upgrade811.DmsReleaseInventory.json" />
