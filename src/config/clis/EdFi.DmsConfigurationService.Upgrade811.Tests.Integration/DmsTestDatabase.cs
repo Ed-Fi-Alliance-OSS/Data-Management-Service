@@ -19,7 +19,7 @@ internal sealed class DmsTestDatabase(DatabaseProvider provider) : IDisposable
     private const string SchemaSet = "ds-5.2-sample";
     private const string Hash = "503320012a2bca91fc6c2aab1006ecb1ca004a108fd3d8fdefe5280fff9cf4ed";
 
-    internal void Create(string label, string databaseOptions = "")
+    internal void CreateEmpty(string label, string schemaSet, string databaseOptions = "")
     {
         bool postgres = provider == DatabaseProvider.Postgresql;
         var variable = postgres ? "ConnectionStrings__PostgresAdmin" : "ConnectionStrings__MssqlAdmin";
@@ -51,8 +51,14 @@ internal sealed class DmsTestDatabase(DatabaseProvider provider) : IDisposable
         _admin.Open();
         _admin.Execute($"CREATE DATABASE {_name} {databaseOptions}");
         Connection = CreateConnection(_name);
-        Primary = new(label, provider, Connection.ConnectionString, SchemaSet);
+        Primary = new(label, provider, Connection.ConnectionString, schemaSet);
         Connection.Open();
+    }
+
+    internal void Create(string label, string databaseOptions = "")
+    {
+        CreateEmpty(label, SchemaSet, databaseOptions);
+        bool postgres = provider == DatabaseProvider.Postgresql;
         Connection.Execute("CREATE SCHEMA dms");
         string binary = postgres ? "bytea" : "binary(32)";
         string boolean = postgres ? "boolean" : "bit";
