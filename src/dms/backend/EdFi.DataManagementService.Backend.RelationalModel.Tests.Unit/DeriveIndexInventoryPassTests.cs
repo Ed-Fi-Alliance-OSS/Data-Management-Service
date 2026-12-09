@@ -631,7 +631,7 @@ public class Given_Stable_Key_Collection_Indexes
             && index.Kind == DbIndexKind.ForeignKeySupport
             && index
                 .KeyColumns.Select(column => column.Value)
-                .SequenceEqual(["ParentCollectionItemId", "BusRoute_DocumentId"])
+                .SequenceEqual(["BusRoute_DocumentId", "ParentCollectionItemId"])
         );
 
         compositeParentRootSupportIndex.IsUnique.Should().BeFalse();
@@ -691,7 +691,7 @@ public class Given_Collection_Aligned_Extension_Scope_Indexes
             && index.Kind == DbIndexKind.ForeignKeySupport
             && index
                 .KeyColumns.Select(column => column.Value)
-                .SequenceEqual(["BaseCollectionItemId", "School_DocumentId"])
+                .SequenceEqual(["School_DocumentId", "BaseCollectionItemId"])
         );
 
         compositeParentRootSupportIndex.IsUnique.Should().BeFalse();

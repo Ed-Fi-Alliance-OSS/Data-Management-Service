@@ -934,13 +934,13 @@ actual: {requestInfo.FrontendResponse.Body}
         )
         {
             var frontendRequest = new FrontendRequest(
-                Body: originalBody ?? parsedBody.ToJsonString(),
+                BodyStream: TestHelper.JsonBodyStream(originalBody),
                 Form: null,
                 Headers: [],
                 Path: method == RequestMethod.PUT
                     ? $"/ed-fi/students/{documentUuid.Value}"
                     : "/ed-fi/students",
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("relational-write-seam"),
                 RouteQualifiers: []
             );

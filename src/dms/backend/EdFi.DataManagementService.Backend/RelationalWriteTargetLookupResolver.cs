@@ -6,6 +6,7 @@
 using System.Globalization;
 using EdFi.DataManagementService.Backend.External;
 using EdFi.DataManagementService.Backend.External.Plans;
+using EdFi.DataManagementService.Backend.Plans;
 using EdFi.DataManagementService.Core.External.Model;
 
 namespace EdFi.DataManagementService.Backend;
@@ -386,7 +387,15 @@ internal static class RelationalWriteTargetLookupSupport
             WHERE {uriPredicate}
                 AND {Column("descriptor", probe.ResourceKeyIdColumn)} = CAST({resourceKeyId} AS smallint)
             """,
-            [new RelationalParameter(DescriptorUriParameterName, descriptorUri)]
+            [
+                new RelationalParameter(
+                    DescriptorUriParameterName,
+                    descriptorUri,
+                    // Unbounded: the database decides every descriptor identity, including a SQL Server collation
+                    // alias longer than any column, so no URI is refused. One declaration keeps one plan.
+                    MssqlParameterDeclarations.ForString(null)
+                ),
+            ]
         );
     }
 

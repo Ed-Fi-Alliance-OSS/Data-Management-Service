@@ -583,6 +583,8 @@ For each operation `op` at `index`:
      - `Body`/`BodyStream` is a serialized view of `payload` for create/update; null for delete.
    - `ApiSchemaDocuments`, `ProjectSchema`, and `ResourceSchema` are set from the resolved schema.
 
+   > **DMS-1732 update.** The `FrontendRequest.Body` option above is obsolete. For create and update, pass the UTF-8 `payload` in a caller-owned `BodyStream` and keep the stream open until the operation completes. See [Passing request bodies to Core](../../../src/dms/core/EdFi.DataManagementService.Core.External/README.md#passing-request-bodies-to-core).
+
 3. **Natural Key Resolution (for `update`/`delete` with `naturalKey`)**:
    - Use `resourceSchema.IdentityJsonPaths` and `naturalKey` to create a `DocumentIdentity`.
    - Compute `ReferentialId` with `ReferentialIdCalculator.ReferentialIdFrom`.

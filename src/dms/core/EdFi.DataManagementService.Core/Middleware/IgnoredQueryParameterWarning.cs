@@ -45,11 +45,8 @@ internal static class IgnoredQueryParameterWarning
     /// The query parameters an operation does not consume, in request order: every name that is not one
     /// the operation owns or, where it filters, a query field.
     /// </summary>
-    /// <param name="ordinalOwnedNames">
-    /// The owned names matched case-sensitively, the way the operation parses them. A name the
-    /// operation rejects by name belongs here, because a rejected name is not reported as ignored.
-    /// </param>
-    /// <param name="ignoreCaseOwnedNames">The owned names matched case-insensitively.</param>
+    /// <param name="queryNames">The first decoded spelling of each name, in order of first appearance.</param>
+    /// <param name="ownedNames">Names the operation handles, including any it rejects by name.</param>
     /// <param name="queryFields">
     /// The resource's query fields, or <c>null</c> when the operation does not filter. A name is a
     /// consumed filter only where it would be matched as one, so an owned name is never one. Read only
@@ -57,21 +54,19 @@ internal static class IgnoredQueryParameterWarning
     /// the resource's query field mapping before validation answers.
     /// </param>
     internal static string[] IgnoredNames(
-        IReadOnlyDictionary<string, string> queryParameters,
-        IReadOnlyList<string> ordinalOwnedNames,
-        IReadOnlyList<string> ignoreCaseOwnedNames,
+        IEnumerable<string> queryNames,
+        IReadOnlyList<string> ownedNames,
         Lazy<QueryField[]>? queryFields
     )
     {
         bool IsConsumed(string name) =>
-            ordinalOwnedNames.Contains(name, StringComparer.Ordinal)
-            || ignoreCaseOwnedNames.Contains(name, StringComparer.OrdinalIgnoreCase)
+            ownedNames.Contains(name, StringComparer.OrdinalIgnoreCase)
             || (
                 queryFields is not null
                 && ResourceQueryFilterValidator.MatchesQueryField(name, queryFields.Value)
             );
 
-        return [.. queryParameters.Keys.Where(name => !IsConsumed(name))];
+        return [.. queryNames.Where(name => !IsConsumed(name))];
     }
 
     /// <summary>

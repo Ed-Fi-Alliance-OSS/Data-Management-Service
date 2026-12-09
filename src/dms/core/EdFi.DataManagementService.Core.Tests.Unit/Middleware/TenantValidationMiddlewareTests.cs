@@ -30,11 +30,10 @@ public class TenantValidationMiddlewareTests
     {
         return new RequestInfo(
             new FrontendRequest(
-                Body: null,
                 Form: null,
                 Headers: [],
                 Path: "/ed-fi/schools",
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("test-trace-id"),
                 RouteQualifiers: [],
                 Tenant: tenant

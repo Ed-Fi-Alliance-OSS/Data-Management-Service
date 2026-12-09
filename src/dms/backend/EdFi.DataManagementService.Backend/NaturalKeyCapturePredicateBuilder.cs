@@ -3,9 +3,12 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
+using System.Data.Common;
+using System.Data.SqlTypes;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using EdFi.DataManagementService.Backend.External;
+using EdFi.DataManagementService.Backend.Plans;
 using EdFi.DataManagementService.Core.External.Model;
 
 namespace EdFi.DataManagementService.Backend;
@@ -175,14 +178,7 @@ internal sealed class NaturalKeyCapturePredicateBuilder
     ) =>
         keyColumn.Binding switch
         {
-            NaturalKeyProbeKeyBinding.Scalar scalar => NaturalKeyValueConverter.ConvertScalar(
-                _dialect,
-                rawValue,
-                scalar.ScalarType
-            )
-                is { } value
-                ? AddParameter(value)
-                : null,
+            NaturalKeyProbeKeyBinding.Scalar scalar => TryBuildScalarOperand(scalar.ScalarType, rawValue),
             NaturalKeyProbeKeyBinding.Descriptor descriptor => TryBuildDescriptorSubselect(
                 descriptor.DescriptorResource,
                 rawValue
@@ -192,6 +188,47 @@ internal sealed class NaturalKeyCapturePredicateBuilder
                     + $"binding '{keyColumn.Binding.GetType().Name}' on '{keyColumn.IdentityJsonPath.Canonical}'."
             ),
         };
+
+    /// <summary>
+    /// Binds a scalar key value declared as its key column on SQL Server, or returns <see langword="null"/>
+    /// when no stored row can equal it.
+    /// </summary>
+    /// <remarks>
+    /// A SQL Server decimal parameter is rounded to its column's scale, the way an assignment to the column
+    /// rounds. This predicate compares rather than stores, so rounding <c>1.239</c> to <c>1.24</c> would turn
+    /// today's miss against a stored <c>1.24</c> into a match, and a create into an update of another
+    /// document. A value the column cannot hold exactly cannot equal any stored value, so it is a definite
+    /// miss instead.
+    /// </remarks>
+    private string? TryBuildScalarOperand(RelationalScalarType scalarType, string rawValue)
+    {
+        var value = NaturalKeyValueConverter.ConvertScalar(_dialect, rawValue, scalarType);
+
+        if (value is null)
+        {
+            return null;
+        }
+
+        if (
+            _dialect is SqlDialect.Mssql
+            && value is decimal decimalValue
+            && scalarType.Decimal is { Precision: var precision, Scale: var scale }
+            && !IsExactAt(decimalValue, precision, scale)
+        )
+        {
+            return null;
+        }
+
+        return AddParameter(value, MssqlParameterDeclarations.For(scalarType));
+    }
+
+    /// <summary>
+    /// Whether <paramref name="value"/> fits <c>decimal(precision, scale)</c> without rounding, by the
+    /// conversion the SQL Server binding applies.
+    /// </summary>
+    private static bool IsExactAt(decimal value, int precision, int scale) =>
+        MssqlParameterDeclarations.TryConvertDecimal(value, precision, scale, out var converted)
+        && (converted == new SqlDecimal(value)).IsTrue;
 
     /// <summary>
     /// Resolves a descriptor URI to its <c>int DescriptorId</c> with the same fold the descriptor's unique
@@ -213,7 +250,10 @@ internal sealed class NaturalKeyCapturePredicateBuilder
             _dialect,
             descriptorProbe,
             alias,
-            AddParameter(uri)
+            AddParameter(
+                uri,
+                MssqlParameterDeclarations.ForString(NaturalKeyLookupLimits.MaxMssqlDescriptorUriProbeLength)
+            )
         );
         var resourceKeyId = RelationalWriteSupport.GetResourceKeyIdOrThrow(_mappingSet, descriptorResource);
 
@@ -229,10 +269,14 @@ internal sealed class NaturalKeyCapturePredicateBuilder
         );
     }
 
-    private string AddParameter(object value)
+    /// <summary>
+    /// Adds the next <c>@nkN</c> parameter. The configurator declares it on SQL Server and does nothing on
+    /// PostgreSQL.
+    /// </summary>
+    private string AddParameter(object value, Action<DbParameter> configureParameter)
     {
         var name = ParameterPrefix + (_parameters.Count + 1).ToString(CultureInfo.InvariantCulture);
-        _parameters.Add(new RelationalParameter(name, value));
+        _parameters.Add(new RelationalParameter(name, value, configureParameter));
         return name;
     }
 

@@ -18,6 +18,8 @@ namespace EdFi.DataManagementService.Backend.Plans;
 /// </summary>
 public static class DocumentReconstituter
 {
+    private const string ExtensionPropertyName = "_ext";
+
     /// <summary>
     /// Reorders an existing JSON document into the deterministic member order defined by the
     /// compiled read plan.
@@ -763,7 +765,7 @@ public static class DocumentReconstituter
     )
     {
         var childTableModel = childTablePlan.TableModel;
-        var (extPropertyName, projectName) = ParseExtensionScope(
+        var (objectSegments, projectName) = ParseExtensionScope(
             childTableModel.JsonScope,
             parentRow.TablePlan.TableModel.JsonScope,
             childTableModel.IdentityMetadata.TableKind
@@ -795,10 +797,23 @@ public static class DocumentReconstituter
             return;
         }
 
-        if (parentObject[extPropertyName] is not JsonObject extObject)
+        var extendedObject = parentObject;
+        foreach (var objectSegment in objectSegments)
+        {
+            var objectPropertyName = ((JsonPathSegment.Property)objectSegment).Name;
+            if (extendedObject[objectPropertyName] is not JsonObject childObject)
+            {
+                childObject = new JsonObject();
+                extendedObject[objectPropertyName] = childObject;
+            }
+
+            extendedObject = childObject;
+        }
+
+        if (extendedObject[ExtensionPropertyName] is not JsonObject extObject)
         {
             extObject = new JsonObject();
-            parentObject[extPropertyName] = extObject;
+            extendedObject[ExtensionPropertyName] = extObject;
         }
 
         extObject[projectName] = projectObject;
@@ -854,10 +869,12 @@ public static class DocumentReconstituter
     }
 
     /// <summary>
-    /// Parses an extension scope to extract the _ext property name and project name.
-    /// e.g., parent "$", child "$._ext.sample" => ("_ext", "sample")
+    /// Parses an extension scope to extract the inlined object properties that hold the
+    /// <c>_ext</c> wrapper, and the project name.
+    /// e.g., parent "$", child "$._ext.sample" => ([], "sample")
+    /// e.g., parent "$", child "$.box._ext.sample" => ([box], "sample")
     /// </summary>
-    private static (string ExtPropertyName, string ProjectName) ParseExtensionScope(
+    private static (JsonPathSegment[] ObjectSegments, string ProjectName) ParseExtensionScope(
         JsonPathExpression childScope,
         JsonPathExpression parentScope,
         DbTableKind childKind
@@ -870,18 +887,22 @@ public static class DocumentReconstituter
         );
 
         if (
-            relativeSegments.Length != 2
-            || relativeSegments[0] is not JsonPathSegment.Property { Name: "_ext" }
-            || relativeSegments[1] is not JsonPathSegment.Property { Name.Length: > 0 } project
+            relativeSegments
+                is [
+                    .. var objectSegments,
+                    JsonPathSegment.Property { Name: ExtensionPropertyName },
+                    JsonPathSegment.Property { Name.Length: > 0 } project,
+                ]
+            && Array.TrueForAll(objectSegments, segment => segment is JsonPathSegment.Property)
         )
         {
-            throw new InvalidOperationException(
-                $"Cannot parse extension scope from '{childScope.Canonical}' "
-                    + $"relative to parent scope '{parentScope.Canonical}'."
-            );
+            return (objectSegments, project.Name);
         }
 
-        return ("_ext", project.Name);
+        throw new InvalidOperationException(
+            $"Cannot parse extension scope from '{childScope.Canonical}' "
+                + $"relative to parent scope '{parentScope.Canonical}'."
+        );
     }
 
     /// <summary>

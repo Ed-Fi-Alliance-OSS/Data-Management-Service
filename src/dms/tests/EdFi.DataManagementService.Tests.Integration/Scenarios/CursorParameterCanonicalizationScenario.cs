@@ -12,15 +12,11 @@ using FluentAssertions;
 namespace EdFi.DataManagementService.Tests.Integration.Scenarios;
 
 /// <summary>
-/// Cross-boundary proof that the query-parameter value the HTTP boundary selects is the value cursor
-/// validation actually reasons about.
+/// Checks which value Core uses for cursor validation when an HTTP request repeats a parameter.
 ///
 /// <para>
-/// Frontend capture tests can only show which spelling and which value reach Core's request
-/// dictionary. They cannot show that the surviving value drives validation, because they replace the
-/// API service with a fake. Query validation sits behind database fingerprint, resource-key seed, and
-/// mapping-set resolution, so no database-free host reaches it; this is the lightest host that
-/// exercises the real frontend and the real validator together.
+/// The frontend forwards the raw query. Core validates it after resolving the database fingerprint,
+/// resource-key seed and mapping set.
 /// </para>
 ///
 /// <para>

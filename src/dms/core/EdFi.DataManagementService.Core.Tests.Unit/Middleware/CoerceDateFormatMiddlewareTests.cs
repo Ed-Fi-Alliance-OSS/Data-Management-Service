@@ -99,10 +99,9 @@ namespace EdFi.DataManagementService.Core.Tests.Unit.Middleware
 
                 var frontEndRequest = new FrontendRequest(
                     "ed-fi/academicWeeks",
-                    Body: requestBody,
                     Form: null,
                     Headers: [],
-                    QueryParameters: [],
+                    QueryString: string.Empty,
                     TraceId: new TraceId("traceId"),
                     RouteQualifiers: []
                 );
@@ -199,10 +198,9 @@ namespace EdFi.DataManagementService.Core.Tests.Unit.Middleware
 
                 var frontEndRequest = new FrontendRequest(
                     "ed-fi/academicWeeks",
-                    Body: requestBody,
                     Form: null,
                     Headers: [],
-                    QueryParameters: [],
+                    QueryString: string.Empty,
                     TraceId: new TraceId("traceId"),
                     RouteQualifiers: []
                 );
@@ -278,10 +276,9 @@ namespace EdFi.DataManagementService.Core.Tests.Unit.Middleware
 
                 var frontEndRequest = new FrontendRequest(
                     "ed-fi/academicWeeks",
-                    Body: requestBody,
                     Form: null,
                     Headers: [],
-                    QueryParameters: [],
+                    QueryString: string.Empty,
                     TraceId: new TraceId("traceId"),
                     RouteQualifiers: []
                 );
@@ -357,10 +354,9 @@ namespace EdFi.DataManagementService.Core.Tests.Unit.Middleware
 
                 var frontEndRequest = new FrontendRequest(
                     "ed-fi/academicWeeks",
-                    Body: requestBody,
                     Form: null,
                     Headers: [],
-                    QueryParameters: [],
+                    QueryString: string.Empty,
                     TraceId: new TraceId("traceId"),
                     RouteQualifiers: []
                 );
@@ -437,10 +433,9 @@ namespace EdFi.DataManagementService.Core.Tests.Unit.Middleware
 
                 var frontEndRequest = new FrontendRequest(
                     "ed-fi/academicWeeks",
-                    Body: requestBody,
                     Form: null,
                     Headers: [],
-                    QueryParameters: [],
+                    QueryString: string.Empty,
                     TraceId: new TraceId("traceId"),
                     RouteQualifiers: []
                 );
@@ -525,10 +520,9 @@ namespace EdFi.DataManagementService.Core.Tests.Unit.Middleware
 
                 var frontEndRequest = new FrontendRequest(
                     "ed-fi/academicWeeks",
-                    Body: requestBody,
                     Form: null,
                     Headers: [],
-                    QueryParameters: [],
+                    QueryString: string.Empty,
                     TraceId: new TraceId("traceId"),
                     RouteQualifiers: []
                 );

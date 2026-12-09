@@ -51,8 +51,7 @@ public class IdentityOperationCapabilityMiddlewareTests
         IIdentityService provider,
         string operationName,
         ActivationCounter? activationCounter = null,
-        string? bodyParseErrorMessage = null,
-        string? duplicatePropertyPath = null
+        string? json = null
     )
     {
         IServiceProvider services = new ServiceCollection()
@@ -68,8 +67,7 @@ public class IdentityOperationCapabilityMiddlewareTests
         var requestInfo = No.RequestInfo("trace-id", services);
         requestInfo.FrontendRequest = requestInfo.FrontendRequest with
         {
-            BodyParseErrorMessage = bodyParseErrorMessage,
-            DuplicatePropertyPath = duplicatePropertyPath,
+            BodyStream = TestHelper.JsonBodyStream(json),
         };
         requestInfo.IdentityOperation = ParseOperation(operationName);
         return requestInfo;
@@ -155,7 +153,7 @@ public class IdentityOperationCapabilityMiddlewareTests
 
     [TestFixture]
     [Parallelizable]
-    public class Given_The_Host_Default_NoIdentityService_With_A_Malformed_Parsed_Body
+    public class Given_The_Host_Default_NoIdentityService_With_A_Malformed_Body
         : IdentityOperationCapabilityMiddlewareTests
     {
         private RequestInfo _requestInfo = null!;
@@ -163,11 +161,7 @@ public class IdentityOperationCapabilityMiddlewareTests
         [SetUp]
         public async Task Setup()
         {
-            _requestInfo = CreateRequestInfo(
-                new NoIdentityService(),
-                "Create",
-                bodyParseErrorMessage: "'{' is an invalid start of a value."
-            );
+            _requestInfo = CreateRequestInfo(new NoIdentityService(), "Create", json: "{");
             var middleware = CreateMiddleware();
 
             await middleware.Execute(_requestInfo, TestHelper.NullNext);
@@ -191,7 +185,7 @@ public class IdentityOperationCapabilityMiddlewareTests
 
     [TestFixture]
     [Parallelizable]
-    public class Given_The_Host_Default_NoIdentityService_With_A_Duplicate_Property_Path
+    public class Given_The_Host_Default_NoIdentityService_With_A_Duplicate_Property
         : IdentityOperationCapabilityMiddlewareTests
     {
         private RequestInfo _requestInfo = null!;
@@ -202,7 +196,7 @@ public class IdentityOperationCapabilityMiddlewareTests
             _requestInfo = CreateRequestInfo(
                 new NoIdentityService(),
                 "Create",
-                duplicatePropertyPath: "$.firstName"
+                json: """{"firstName":"A","firstName":"B"}"""
             );
             var middleware = CreateMiddleware();
 

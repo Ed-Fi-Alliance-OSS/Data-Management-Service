@@ -30,6 +30,19 @@
   "abstract_union_views": [],
   "indexes": [
     {
+      "name": "IX_ParentResourceExtensionParent_ParentResource_Docu_9df3710f99",
+      "table": {
+        "schema": "aligned",
+        "name": "ParentResourceExtensionParent"
+      },
+      "kind": "ForeignKeySupport",
+      "is_unique": false,
+      "key_columns": [
+        "ParentResource_DocumentId",
+        "BaseCollectionItemId"
+      ]
+    },
+    {
       "name": "PK_ParentResourceExtensionParent",
       "table": {
         "schema": "aligned",
@@ -55,7 +68,7 @@
       ]
     },
     {
-      "name": "IX_ParentResourceExtensionParentChildren_BaseCollect_984953c4a5",
+      "name": "IX_ParentResourceExtensionParentChildren_ParentResou_9c1cdfed60",
       "table": {
         "schema": "aligned",
         "name": "ParentResourceExtensionParentChildren"
@@ -63,8 +76,8 @@
       "kind": "ForeignKeySupport",
       "is_unique": false,
       "key_columns": [
-        "BaseCollectionItemId",
-        "ParentResource_DocumentId"
+        "ParentResource_DocumentId",
+        "BaseCollectionItemId"
       ]
     },
     {
@@ -119,7 +132,7 @@
       ]
     },
     {
-      "name": "IX_ParentResourceExtensionParentChildrenExtensionChi_372c0cacd4",
+      "name": "IX_ParentResourceExtensionParentChildrenExtensionChi_ff719cc4dd",
       "table": {
         "schema": "aligned",
         "name": "ParentResourceExtensionParentChildrenExtensionChildren"
@@ -127,8 +140,8 @@
       "kind": "ForeignKeySupport",
       "is_unique": false,
       "key_columns": [
-        "ParentCollectionItemId",
-        "ParentResource_DocumentId"
+        "ParentResource_DocumentId",
+        "ParentCollectionItemId"
       ]
     },
     {

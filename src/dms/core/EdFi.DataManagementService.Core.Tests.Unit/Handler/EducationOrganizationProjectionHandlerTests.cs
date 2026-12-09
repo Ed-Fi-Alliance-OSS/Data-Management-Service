@@ -127,10 +127,9 @@ public abstract class EducationOrganizationProjectionHandlerTests
     {
         FrontendRequest frontendRequest = new(
             Path: "/Tenant_255901/255901/2025/management/education-organizations",
-            Body: null,
             Form: null,
             Headers: [],
-            QueryParameters: [],
+            QueryString: string.Empty,
             TraceId: new TraceId("projection-handler"),
             RouteQualifiers: ProjectionCursorFixtures.WorkedQualifiers(),
             Tenant: "Tenant_255901"

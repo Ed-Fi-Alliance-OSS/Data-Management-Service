@@ -2063,6 +2063,15 @@ namespace that differs only by a trailing space is retained, because the space i
 suppressed on SQL Server, retained on PostgreSQL. Responses still reconstruct the whole
 original-case URI from old components.
 
+Both descriptor identity probes, descriptor `/deletes` and the descriptor-valued identity parts of resource `/deletes`, compare exactly the key of `UX_Descriptor_UriLowered_ResourceKeyId`, so no dedicated descriptor identity index is emitted.
+On SQL Server, when a descriptor type's tombstones outnumber its live descriptors, the page statement seeks that index on both `UriLowered` and `ResourceKeyId` with no residual predicate, at compatibility level 170 and at 160.
+With few tombstones against many live descriptors, the optimizer estimates that nearly all of them were recreated and merge-joins a wide-window page over one scan of the same index instead; either way `dms.Descriptor` is read only through that index.
+The descriptor `/deletes` anti-join tests the live row's `DescriptorId`, the clustered key every nonclustered index carries, rather than its `DocumentId`, which the index does not carry; testing `DocumentId` cost a key lookup per recreated descriptor at level 160.
+Over a wide window the `totalCount` statement joins each probe over one scan of the same index, by hash or merge, the right plan when the window holds tens of thousands of tombstones; a narrow window seeks it.
+A type-leading `(ResourceKeyId, UriLowered)` index was measured and not adopted: it cut the count's logical reads, but regressed the full-window Grade count at level 170 roughly fourfold, above the `1.20` regression ceiling.
+`MssqlTrackedChangeDeletesDescriptorProbePlanTests` seeds more tombstones than live descriptors and enforces two of these shapes at both levels: the page statement's two-key seek with no residual predicate and no key lookup, and a `totalCount` statement that reads `dms.Descriptor` only through that index.
+The count's join strategies, and the lookup-free scan a page takes when tombstones are sparse, are observed plans the test does not pin.
+
 The shared `tracked_changes_edfi.Descriptor.ResourceKeyId` routes retained history to the requested
 endpoint using the fully qualified mapping-set resource. Neither live nor historical descriptors
 store Discriminator. The old namespace/code, owning `DocumentId`, and UUID remain available after
@@ -2083,7 +2092,7 @@ FROM
     AND src.UriLowered = LOWER((c.OldNamespace + N'#' + c.OldCodeValue) COLLATE SQL_Latin1_General_CP1_CI_AS)
 WHERE 
   c.ResourceKeyId = @CrisisTypeDescriptorResourceKeyId -- Route this qualified type's history
-  AND src.DocumentId IS NULL             -- Exclude entries that were recreated
+  AND src.DescriptorId IS NULL           -- Exclude entries that were recreated
   AND c.NewCodeValue IS NULL            -- Exclude key changes, use any New* identity column
   AND (
     -- Namespace-based auth check

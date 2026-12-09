@@ -3,6 +3,8 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
+using EdFi.DataManagementService.Core.External.Model;
+
 namespace EdFi.DataManagementService.Core.ApiSchema;
 
 /// <summary>
@@ -16,6 +18,11 @@ internal interface IEffectiveApiSchemaProvider
     /// This is built once at startup and remains stable for the lifetime of the process.
     /// </summary>
     ApiSchemaDocuments Documents { get; }
+
+    /// <summary>
+    /// Gets the shared write property names for the resource resolved by endpoint validation.
+    /// </summary>
+    SchemaNameLookup GetSchemaNameLookup(ProjectName projectName, ResourceName resourceName);
 
     /// <summary>
     /// Gets whether the effective schema has been initialized.

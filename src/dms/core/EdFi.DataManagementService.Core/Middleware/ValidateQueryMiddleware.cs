@@ -66,48 +66,34 @@ internal class ValidateQueryMiddleware(
         _useLegacyDocumentIdOrderingForChangeQueries
     );
 
-    /// <summary>
-    /// The paging names this operation parses and excludes from filter matching. Spelled from the
-    /// constants the cursor validator reads, because <see cref="Paging.PartitionRequestValidator" />
-    /// reserves the same five names from the same constants: matching filters over a different set of
-    /// names than /partitions reserves would let one operation filter on a resource property the other
-    /// treats as paging.
-    /// </summary>
-    private static readonly string[] _paginationQueryParameters =
+    // Cursor controls are owned even on Change Query endpoints, which reject them by name.
+    private static readonly string[] _ownedParameters =
     [
         CursorRequestValidator.LimitParameter,
         CursorRequestValidator.OffsetParameter,
         CursorRequestValidator.TotalCountParameter,
-    ];
-
-    /// <summary>
-    /// The names this operation owns, matched case-sensitively: the paging names, matched the way they
-    /// are parsed, and the cursor names. The cursor names are never ignored: an operation that does not
-    /// page by cursor rejects them by name, and a rejected name is not reported as ignored.
-    /// </summary>
-    private static readonly string[] _ordinalOwnedParameters =
-    [
-        .. _paginationQueryParameters,
         .. CursorRequestValidator.CursorParameters,
+        .. ChangeVersionParameterValidator.ReservedParameterNames,
     ];
 
     /// <summary>
     /// Finds and sets PaginationParameters on the requestInfo by parsing the client request.
     /// Returns any errors found for those parameters.
     /// </summary>
-    private static List<string> SetPaginationParametersOn(RequestInfo requestInfo, int maxPageSize)
+    private static List<string> SetPaginationParametersOn(
+        RequestInfo requestInfo,
+        IReadOnlyDictionary<string, string> queryParameters,
+        int maxPageSize
+    )
     {
         int? offset = null;
         int? limit = null;
         bool totalCount = false;
         List<string> errors = [];
 
-        if (requestInfo.FrontendRequest.QueryParameters.ContainsKey("offset"))
+        if (queryParameters.TryGetValue(CursorRequestValidator.OffsetParameter, out string? offsetValue))
         {
-            if (
-                !int.TryParse(requestInfo.FrontendRequest.QueryParameters["offset"], out int offsetVal)
-                || offsetVal < 0
-            )
+            if (!int.TryParse(offsetValue, out int offsetVal) || offsetVal < 0)
             {
                 errors.Add("Offset must be a numeric value greater than or equal to 0.");
             }
@@ -117,13 +103,9 @@ internal class ValidateQueryMiddleware(
             }
         }
 
-        if (requestInfo.FrontendRequest.QueryParameters.ContainsKey("limit"))
+        if (queryParameters.TryGetValue(CursorRequestValidator.LimitParameter, out string? limitValue))
         {
-            if (
-                !int.TryParse(requestInfo.FrontendRequest.QueryParameters["limit"], out int limitVal)
-                || limitVal < 0
-                || limitVal > maxPageSize
-            )
+            if (!int.TryParse(limitValue, out int limitVal) || limitVal < 0 || limitVal > maxPageSize)
             {
                 errors.Add($"Limit must be omitted or set to a numeric value between 0 and {maxPageSize}.");
             }
@@ -137,8 +119,10 @@ internal class ValidateQueryMiddleware(
         // straight to totalCount, and a failed parse writes false, which is also the value used when
         // the parameter is omitted. The error recorded below stops the parameters being applied at all.
         if (
-            requestInfo.FrontendRequest.QueryParameters.ContainsKey("totalCount")
-            && !bool.TryParse(requestInfo.FrontendRequest.QueryParameters["totalCount"], out totalCount)
+            queryParameters.TryGetValue(
+                CursorRequestValidator.TotalCountParameter,
+                out string? totalCountValue
+            ) && !bool.TryParse(totalCountValue, out totalCount)
         )
         {
             errors.Add("TotalCount must be a boolean value.");
@@ -167,24 +151,22 @@ internal class ValidateQueryMiddleware(
         // fields on every enumeration.
         Lazy<QueryField[]> queryFields = new(() => requestInfo.ResourceSchema.QueryFields.ToArray());
 
-        // Decided before any validation can answer, so a rejection below carries the warning too. The
-        // change-version names are matched case-insensitively, consistent with how the validator looks
-        // them up.
+        ParsedQuery query = ParsedQuery.Parse(requestInfo.FrontendRequest.QueryString);
         await IgnoredQueryParameterWarning.ReportAround(
             requestInfo,
             IgnoredQueryParameterWarning.IgnoredNames(
-                requestInfo.FrontendRequest.QueryParameters,
-                _ordinalOwnedParameters,
-                ChangeVersionParameterValidator.ReservedParameterNames,
+                query.Groups.Select(group => group.Key),
+                _ownedParameters,
                 _resourceFiltersRecognized ? queryFields : null
             ),
             _logger,
-            () => ValidateAndContinue(requestInfo, queryFields, next)
+            () => ValidateAndContinue(requestInfo, query.FinalValues, queryFields, next)
         );
     }
 
     private async Task ValidateAndContinue(
         RequestInfo requestInfo,
+        IReadOnlyDictionary<string, string> queryParameters,
         Lazy<QueryField[]> queryFields,
         Func<Task> next
     )
@@ -196,7 +178,7 @@ internal class ValidateQueryMiddleware(
         // default.
         FrontendResponse ParameterValidationFailed(string[] errors)
         {
-            RecordValidationRejected(requestInfo);
+            RecordValidationRejected(requestInfo, queryParameters);
 
             return new(
                 StatusCode: 400,
@@ -212,7 +194,7 @@ internal class ValidateQueryMiddleware(
         // position they were reported from before - after cursor and traditional pagination faults -
         // so the messages a client sees, and their precedence, are unchanged.
         ChangeVersionValidationResult changeVersionResult = ChangeVersionParameterValidator.Validate(
-            requestInfo.FrontendRequest.QueryParameters
+            queryParameters
         );
 
         // Resolved from the parsed window rather than from parameter presence: '?maxChangeVersion='
@@ -250,11 +232,7 @@ internal class ValidateQueryMiddleware(
         // including pageSize beside limit without pageToken, where pageSize is ignored. Both paths answer
         // a pagination fault with the parameter-validation shell, matching ODS/API.
         CursorValidationResult cursorResult = _cursorParametersRecognized
-            ? CursorRequestValidator.Validate(
-                requestInfo.FrontendRequest.QueryParameters,
-                _maximumPageSize,
-                resolvedPageOrderingMode
-            )
+            ? CursorRequestValidator.Validate(queryParameters, _maximumPageSize, resolvedPageOrderingMode)
             : CursorValidationResult.NotCursorRequest.Instance;
 
         if (cursorResult is CursorValidationResult.Invalid invalidCursorRequest)
@@ -282,7 +260,7 @@ internal class ValidateQueryMiddleware(
         }
         else
         {
-            List<string> errors = SetPaginationParametersOn(requestInfo, _maximumPageSize);
+            List<string> errors = SetPaginationParametersOn(requestInfo, queryParameters, _maximumPageSize);
 
             if (errors.Count > 0)
             {
@@ -320,7 +298,7 @@ internal class ValidateQueryMiddleware(
             string[] cursorParameterErrors =
             [
                 .. CursorRequestValidator
-                    .CursorParameters.Where(requestInfo.FrontendRequest.QueryParameters.ContainsKey)
+                    .CursorParameters.Where(queryParameters.ContainsKey)
                     .Select(name => $"The query field '{name}' is not valid for this Change Query endpoint."),
             ];
 
@@ -360,15 +338,10 @@ internal class ValidateQueryMiddleware(
             return;
         }
 
-        // Pagination parameters are matched case-sensitively, consistent with how they are
-        // parsed above; change-version parameters are matched case-insensitively, consistent
-        // with how the validator looks them up. The cursor parameters are excluded too, because the
-        // cursor validation above has already consumed them.
         ResourceQueryFilterResult filterResult = ResourceQueryFilterValidator.Validate(
-            requestInfo.FrontendRequest.QueryParameters,
+            queryParameters,
             queryFields.Value,
-            ordinalExcludedNames: _ordinalOwnedParameters,
-            ignoreCaseExcludedNames: ChangeVersionParameterValidator.ReservedParameterNames
+            _ownedParameters
         );
 
         switch (filterResult)
@@ -379,7 +352,7 @@ internal class ValidateQueryMiddleware(
                     requestInfo.FrontendRequest.TraceId.Value
                 );
 
-                RecordValidationRejected(requestInfo);
+                RecordValidationRejected(requestInfo, queryParameters);
 
                 requestInfo.FrontendResponse = new FrontendResponse(
                     StatusCode: 400,
@@ -418,13 +391,16 @@ internal class ValidateQueryMiddleware(
     /// instrument invokes whatever measurement callbacks the host has subscribed, which is third-party
     /// code on this thread.
     /// </remarks>
-    private void RecordValidationRejected(RequestInfo requestInfo)
+    private void RecordValidationRejected(
+        RequestInfo requestInfo,
+        IReadOnlyDictionary<string, string> queryParameters
+    )
     {
         try
         {
             _collectionPagingTelemetry.RecordValidationRejected(
                 CollectionPagingTelemetryContext.ForPagingMode(
-                    RejectedPagingMode(requestInfo),
+                    RejectedPagingMode(queryParameters),
                     CollectionPagingTelemetryLabel.NoCommandCategory,
                     requestInfo.MappingSet?.Key.Dialect,
                     CollectionPagingTelemetryLabel.ValidationRejectedOutcome
@@ -451,8 +427,8 @@ internal class ValidateQueryMiddleware(
     /// The same predicate the cursor validator selects its path with is used here, so the two cannot
     /// disagree about what makes a request a cursor request.
     /// </remarks>
-    private static string RejectedPagingMode(RequestInfo requestInfo) =>
-        CursorRequestValidator.SelectsCursorPaging(requestInfo.FrontendRequest.QueryParameters)
+    private static string RejectedPagingMode(IReadOnlyDictionary<string, string> queryParameters) =>
+        CursorRequestValidator.SelectsCursorPaging(queryParameters)
             ? CollectionPagingTelemetryLabel.CursorPagingMode
             : CollectionPagingTelemetryLabel.TraditionalPagingMode;
 }

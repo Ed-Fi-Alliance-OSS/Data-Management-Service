@@ -129,13 +129,13 @@ public class ApiServiceWriteCancellationTests
     private static FrontendRequest BuildFrontendRequest() =>
         new(
             Path: "/ed-fi/students",
-            Body: "{}",
+            BodyStream: TestHelper.JsonBodyStream("{}"),
             Form: null,
             Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             {
                 ["Authorization"] = $"Bearer {BearerToken}",
             },
-            QueryParameters: [],
+            QueryString: string.Empty,
             TraceId: new TraceId("api-service-write-cancellation"),
             RouteQualifiers: []
         );

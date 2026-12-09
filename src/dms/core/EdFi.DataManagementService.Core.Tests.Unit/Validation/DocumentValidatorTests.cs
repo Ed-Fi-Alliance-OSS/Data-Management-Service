@@ -53,10 +53,9 @@ public class DocumentValidatorTests
 
         var frontendRequest = new FrontendRequest(
             Path: "ed-fi/schools",
-            Body: null,
             Form: null,
             Headers: [],
-            QueryParameters: [],
+            QueryString: string.Empty,
             TraceId: new TraceId("trace"),
             RouteQualifiers: []
         );
@@ -179,10 +178,9 @@ public class DocumentValidatorTests
         var requestInfo = new RequestInfo(
             new FrontendRequest(
                 Path: "ed-fi/schools",
-                Body: null,
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("trace"),
                 RouteQualifiers: []
             ),

@@ -118,7 +118,7 @@
       ]
     },
     {
-      "name": "IX_ParentResourceParentChildren_ParentCollectionItemId_ParentResource_DocumentId",
+      "name": "IX_ParentResourceParentChildren_ParentResource_DocumentId_ParentCollectionItemId",
       "table": {
         "schema": "edfi",
         "name": "ParentResourceParentChildren"
@@ -126,8 +126,8 @@
       "kind": "ForeignKeySupport",
       "is_unique": false,
       "key_columns": [
-        "ParentCollectionItemId",
-        "ParentResource_DocumentId"
+        "ParentResource_DocumentId",
+        "ParentCollectionItemId"
       ]
     },
     {

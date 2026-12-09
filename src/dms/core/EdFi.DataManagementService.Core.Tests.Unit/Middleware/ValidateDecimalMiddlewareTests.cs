@@ -134,10 +134,9 @@ namespace EdFi.DataManagementService.Core.Tests.Unit.Middleware
                 var requestInfo = Context(
                     new FrontendRequest(
                         "ed-fi/staffs",
-                        Body: body,
                         Form: null,
                         Headers: [],
-                        QueryParameters: [],
+                        QueryString: string.Empty,
                         TraceId: new("boundary-test"),
                         RouteQualifiers: []
                     ),
@@ -171,10 +170,9 @@ namespace EdFi.DataManagementService.Core.Tests.Unit.Middleware
                     """;
                 var frontEndRequest = new FrontendRequest(
                     "ed-fi/staffs",
-                    Body: jsonData,
                     Form: null,
                     Headers: [],
-                    QueryParameters: [],
+                    QueryString: string.Empty,
                     TraceId: new TraceId("traceId"),
                     RouteQualifiers: []
                 );
@@ -211,10 +209,9 @@ namespace EdFi.DataManagementService.Core.Tests.Unit.Middleware
                     """;
                 var frontEndRequest = new FrontendRequest(
                     "ed-fi/staffs",
-                    Body: jsonData,
                     Form: null,
                     Headers: [],
-                    QueryParameters: [],
+                    QueryString: string.Empty,
                     TraceId: new TraceId("traceId"),
                     RouteQualifiers: []
                 );
@@ -258,10 +255,9 @@ namespace EdFi.DataManagementService.Core.Tests.Unit.Middleware
                     """;
                 var frontEndRequest = new FrontendRequest(
                     "ed-fi/staffs",
-                    Body: jsonData,
                     Form: null,
                     Headers: [],
-                    QueryParameters: [],
+                    QueryString: string.Empty,
                     TraceId: new TraceId("traceId"),
                     RouteQualifiers: []
                 );
@@ -304,10 +300,9 @@ namespace EdFi.DataManagementService.Core.Tests.Unit.Middleware
                     """;
                 var frontEndRequest = new FrontendRequest(
                     "ed-fi/staffs",
-                    Body: jsonData,
                     Form: null,
                     Headers: [],
-                    QueryParameters: [],
+                    QueryString: string.Empty,
                     TraceId: new TraceId("traceId"),
                     RouteQualifiers: []
                 );

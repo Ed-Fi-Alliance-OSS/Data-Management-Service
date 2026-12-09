@@ -1161,9 +1161,9 @@ IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     JOIN sys.tables t ON i.object_id = t.object_id
     JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'edfi' AND t.name = N'ProfileRootOnlyMergeItemItemNested' AND i.name = N'IX_ProfileRootOnlyMergeItemItemNested_ParentCollectionItemId_ProfileRootOnlyMergeItem_DocumentId'
+    WHERE s.name = N'edfi' AND t.name = N'ProfileRootOnlyMergeItemItemNested' AND i.name = N'IX_ProfileRootOnlyMergeItemItemNested_ProfileRootOnlyMergeItem_DocumentId_ParentCollectionItemId'
 )
-CREATE INDEX [IX_ProfileRootOnlyMergeItemItemNested_ParentCollectionItemId_ProfileRootOnlyMergeItem_DocumentId] ON [edfi].[ProfileRootOnlyMergeItemItemNested] ([ParentCollectionItemId], [ProfileRootOnlyMergeItem_DocumentId]);
+CREATE INDEX [IX_ProfileRootOnlyMergeItemItemNested_ProfileRootOnlyMergeItem_DocumentId_ParentCollectionItemId] ON [edfi].[ProfileRootOnlyMergeItemItemNested] ([ProfileRootOnlyMergeItem_DocumentId], [ParentCollectionItemId]);
 
 IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i

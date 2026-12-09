@@ -7,6 +7,7 @@ using System.Data.Common;
 using System.Diagnostics;
 using EdFi.DataManagementService.Backend.Etag;
 using EdFi.DataManagementService.Backend.External;
+using EdFi.DataManagementService.Backend.Plans;
 using EdFi.DataManagementService.Backend.Profile;
 using EdFi.DataManagementService.Core.Configuration;
 using EdFi.DataManagementService.Core.DocumentCache;
@@ -513,6 +514,14 @@ internal sealed class DefaultRelationalWriteExecutor(
                 [ex.FailureMessage],
                 ex.Diagnostics
             );
+        }
+        catch (MssqlParameterRefusedException ex)
+        {
+            // A value too wide for its SQL Server column is refused while its command is built, so no
+            // statement runs. It is answered as the unknown failure SQL Server's own rejection of the value
+            // produced; the message names the parameter and sizes, never the value.
+            await writeSession.RollbackAsync(cancellationToken).ConfigureAwait(false);
+            return RelationalWriteExecutorResults.BuildUnknownFailureResult(input.OperationKind, ex.Message);
         }
         catch (DbException ex)
         {

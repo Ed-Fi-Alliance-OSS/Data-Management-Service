@@ -100,10 +100,9 @@ public class ResourceActionAuthorizationMiddlewareTests
     {
         FrontendRequest frontEndRequest = new(
             Path: path,
-            Body: """{ "schoolId":"12345", "nameOfInstitution":"School Test"}""",
             Form: null,
             Headers: [],
-            QueryParameters: [],
+            QueryString: string.Empty,
             TraceId: new TraceId("traceId"),
             RouteQualifiers: []
         );
@@ -235,10 +234,9 @@ public class ResourceActionAuthorizationMiddlewareTests
         {
             FrontendRequest frontEndRequest = new(
                 Path: "ed-fi/schools",
-                Body: """{ "schoolId":"12345", "nameOfInstitution":"School Test"}""",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
@@ -281,10 +279,9 @@ public class ResourceActionAuthorizationMiddlewareTests
         {
             FrontendRequest frontEndRequest = new(
                 Path: "ed-fi/schools",
-                Body: """{ "schoolId":"12345", "nameOfInstitution":"School Test"}""",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
@@ -333,10 +330,9 @@ public class ResourceActionAuthorizationMiddlewareTests
         {
             FrontendRequest frontEndRequest = new(
                 Path: "ed-fi/schools",
-                Body: """{ "schoolId":"12345", "nameOfInstitution":"School Test"}""",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
@@ -419,10 +415,9 @@ public class ResourceActionAuthorizationMiddlewareTests
 
             FrontendRequest frontEndRequest = new(
                 Path: "ed-fi/schools",
-                Body: """{ "schoolId":"12345", "nameOfInstitution":"School Test"}""",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
@@ -483,10 +478,9 @@ public class ResourceActionAuthorizationMiddlewareTests
         {
             FrontendRequest frontEndRequest = new(
                 Path: "ed-fi/stateDescriptor",
-                Body: """{ "schoolId":"12345", "nameOfInstitution":"School Test"}""",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
@@ -534,10 +528,9 @@ public class ResourceActionAuthorizationMiddlewareTests
         {
             FrontendRequest frontEndRequest = new(
                 Path: "ed-fi/schools",
-                Body: """{ "schoolId":"12345", "nameOfInstitution":"School Test"}""",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
@@ -579,10 +572,9 @@ public class ResourceActionAuthorizationMiddlewareTests
         {
             FrontendRequest frontEndRequest = new(
                 Path: "ed-fi/schools",
-                Body: """{ "schoolId":"12345", "nameOfInstitution":"School Test"}""",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
@@ -654,10 +646,9 @@ public class ResourceActionAuthorizationMiddlewareTests
 
             FrontendRequest frontEndRequest = new(
                 Path: "ed-fi/schools",
-                Body: """{ "schoolId":"12345", "nameOfInstitution":"School Test"}""",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
@@ -706,10 +697,9 @@ public class ResourceActionAuthorizationMiddlewareTests
         {
             FrontendRequest frontEndRequest = new(
                 Path: "ed-fi/schools",
-                Body: """{ "schoolId":"12345", "nameOfInstitution":"School Test"}""",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
@@ -752,10 +742,9 @@ public class ResourceActionAuthorizationMiddlewareTests
         {
             FrontendRequest frontEndRequest = new(
                 Path: "ed-fi/schools",
-                Body: """{ "schoolId":"12345", "nameOfInstitution":"School Test"}""",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
@@ -830,10 +819,9 @@ public class ResourceActionAuthorizationMiddlewareTests
 
             FrontendRequest frontEndRequest = new(
                 Path: "ed-fi/schools",
-                Body: """{ "schoolId":"12345", "nameOfInstitution":"School Test"}""",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
@@ -899,10 +887,9 @@ public class ResourceActionAuthorizationMiddlewareTests
 
             FrontendRequest frontEndRequest = new(
                 Path: "ed-fi/schools",
-                Body: """{ "schoolId":"12345", "nameOfInstitution":"School Test"}""",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );

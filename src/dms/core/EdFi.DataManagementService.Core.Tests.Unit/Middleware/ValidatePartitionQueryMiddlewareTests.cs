@@ -34,40 +34,19 @@ public class ValidatePartitionQueryMiddlewareTests
     private const int DefaultPartitionCount = 12;
     private const string TraceId = "partition-trace-id";
 
-    /// <summary>
-    /// A resource with two query fields, one of them typed, so ignoring an unknown name and rejecting
-    /// a bad value both run for real rather than over an empty field set.
-    /// </summary>
-    private static ApiSchemaDocuments NewApiSchemaDocuments() =>
-        new ApiSchemaBuilder()
-            .WithStartProject()
-            .WithStartResource("AcademicWeek")
-            .WithStartQueryFieldMapping()
-            .WithQueryField("schoolId", [new("$.schoolId", "number")])
-            .WithQueryField("weekIdentifier", [new("$.weekIdentifier", "string")])
-            .WithEndQueryFieldMapping()
-            .WithEndResource()
-            .WithEndProject()
-            .ToApiSchemaDocuments();
-
     private static RequestInfo RequestInfoFor(params (string Key, string Value)[] queryParameters) =>
-        RequestInfoFor(EffectiveTargetKind.Primary, queryParameters);
+        RequestInfoFor(BuildQueryString(queryParameters));
 
     private static RequestInfo RequestInfoFor(
-        EffectiveTargetKind targetKind,
-        params (string Key, string Value)[] queryParameters
+        string queryString,
+        EffectiveTargetKind targetKind = EffectiveTargetKind.Primary
     )
     {
         FrontendRequest frontendRequest = new(
             Path: "/ed-fi/academicWeeks/partitions",
-            Body: null,
             Form: null,
             Headers: [],
-            QueryParameters: queryParameters.ToDictionary(
-                static parameter => parameter.Key,
-                static parameter => parameter.Value,
-                StringComparer.Ordinal
-            ),
+            QueryString: queryString,
             TraceId: new TraceId(TraceId),
             RouteQualifiers: []
         );
@@ -78,7 +57,7 @@ public class ValidatePartitionQueryMiddlewareTests
             ServiceProviderWithEffectiveTarget(targetKind)
         )
         {
-            ApiSchemaDocuments = NewApiSchemaDocuments(),
+            ApiSchemaDocuments = BuildAcademicWeekQuerySchema(),
             PathComponents = new(
                 ProjectEndpointName: new("ed-fi"),
                 EndpointName: new("academicWeeks"),
@@ -98,14 +77,14 @@ public class ValidatePartitionQueryMiddlewareTests
     }
 
     private static Task<RequestInfo> Execute(params (string Key, string Value)[] queryParameters) =>
-        Execute(collectionPagingTelemetry: null, queryParameters);
+        Execute(BuildQueryString(queryParameters));
 
     private static async Task<RequestInfo> Execute(
-        ICollectionPagingTelemetry? collectionPagingTelemetry,
-        params (string Key, string Value)[] queryParameters
+        string queryString,
+        ICollectionPagingTelemetry? collectionPagingTelemetry = null
     )
     {
-        RequestInfo requestInfo = RequestInfoFor(queryParameters);
+        RequestInfo requestInfo = RequestInfoFor(queryString);
 
         IPipelineStep middleware = new ValidatePartitionQueryMiddleware(
             NullLogger.Instance,
@@ -225,9 +204,11 @@ public class ValidatePartitionQueryMiddlewareTests
         public async Task It_reports_every_reserved_parameter_in_canonical_order()
         {
             AssertParameterValidationShell(
-                await Execute(("totalCount", "true"), ("limit", "5"), ("pageToken", "abc")),
+                await Execute("?TOTALCOUNT=true&Offset=0&LiMiT=5&PageSize=2&PAGETOKEN=abc"),
                 PartitionRequestValidator.UnsupportedParameter("pageToken"),
+                PartitionRequestValidator.UnsupportedParameter("pageSize"),
                 PartitionRequestValidator.UnsupportedParameter("limit"),
+                PartitionRequestValidator.UnsupportedParameter("offset"),
                 PartitionRequestValidator.UnsupportedParameter("totalCount")
             );
         }
@@ -318,26 +299,21 @@ public class ValidatePartitionQueryMiddlewareTests
             WarningOf(requestInfo).Should().Be("Ignored query parameters: notAField");
         }
 
-        [TestCase("before")]
-        [TestCase("after")]
-        public async Task It_answers_a_malformed_filter_value_with_the_warning(string unknownPosition)
+        [TestCase("?schoolId=1&SCHOOLID=bad&Foo=1&FOO=2")]
+        [TestCase("?Foo=1&FOO=2&schoolId=1&SCHOOLID=bad")]
+        public async Task It_answers_a_malformed_filter_value_with_the_warning(string queryString)
         {
-            (string, string)[] queryParameters =
-                unknownPosition == "before"
-                    ? [("notAField", "1"), ("schoolId", "x")]
-                    : [("schoolId", "x"), ("notAField", "1")];
+            RequestInfo requestInfo = await Execute(queryString);
 
-            RequestInfo requestInfo = await Execute(queryParameters);
-
-            requestInfo.FrontendResponse.Body!["type"]!
-                .GetValue<string>()
+            requestInfo.FrontendResponse.StatusCode.Should().Be(400);
+            JsonNode body = requestInfo.FrontendResponse.Body!;
+            body["type"]!.GetValue<string>().Should().Be("urn:ed-fi:api:bad-request:data-validation-failed");
+            body["validationErrors"]!["$.schoolId"]!
+                .AsArray()
+                .Select(error => error!.GetValue<string>())
                 .Should()
-                .Be("urn:ed-fi:api:bad-request:data-validation-failed");
-            requestInfo.FrontendResponse.Body!["validationErrors"]!
-                .AsObject()
-                .Should()
-                .ContainKey("$.schoolId");
-            WarningOf(requestInfo).Should().Be("Ignored query parameters: notAField");
+                .Equal("The value 'bad' is not valid for SCHOOLID.");
+            WarningOf(requestInfo).Should().Be("Ignored query parameters: Foo");
         }
 
         [Test]
@@ -437,7 +413,7 @@ public class ValidatePartitionQueryMiddlewareTests
             params (string Key, string Value)[] queryParameters
         )
         {
-            RequestInfo requestInfo = RequestInfoFor(targetKind, queryParameters);
+            RequestInfo requestInfo = RequestInfoFor(BuildQueryString(queryParameters), targetKind);
 
             await new ValidatePartitionQueryMiddleware(
                 NullLogger.Instance,
@@ -449,12 +425,15 @@ public class ValidatePartitionQueryMiddlewareTests
             return requestInfo;
         }
 
-        [Test]
-        public async Task It_applies_the_client_count_when_one_was_supplied()
+        [TestCase("?number=37", 37)]
+        [TestCase("?number=1&NUMBER=2", 2)]
+        public async Task It_applies_the_final_client_count(string queryString, int expectedCount)
         {
-            RequestInfo requestInfo = await Execute(("number", "37"));
+            RequestInfo requestInfo = await Execute(queryString);
 
-            requestInfo.RequestedPartitionCount.Should().Be(37);
+            requestInfo.RequestedPartitionCount.Should().Be(expectedCount);
+            requestInfo.QueryElements.Should().BeEmpty();
+            WarningOf(requestInfo).Should().BeNull();
         }
 
         [Test]
@@ -469,16 +448,14 @@ public class ValidatePartitionQueryMiddlewareTests
         public async Task It_applies_the_filters_and_the_change_version_window()
         {
             RequestInfo requestInfo = await Execute(
-                ("schoolId", "255901"),
-                ("minChangeVersion", "10"),
-                ("maxChangeVersion", "20"),
-                ("number", "4")
+                "?schoolId=bad&School%49d=255901&minChangeVersion=bad&MINCHANGEVERSION=10"
+                    + "&maxChangeVersion=bad&MAXCHANGEVERSION=20&number=4"
             );
 
             requestInfo
-                .QueryElements.Select(queryElement => queryElement.QueryFieldName)
+                .QueryElements.Select(filter => (filter.QueryFieldName, filter.Value))
                 .Should()
-                .Equal("schoolId");
+                .Equal(("SchoolId", "255901"));
             requestInfo.ChangeVersionRange.MinChangeVersion.Should().Be(10);
             requestInfo.ChangeVersionRange.MaxChangeVersion.Should().Be(20);
             requestInfo.RequestedPartitionCount.Should().Be(4);
@@ -726,7 +703,7 @@ public class ValidatePartitionQueryMiddlewareTests
         {
             RecordingCollectionPagingTelemetry telemetry = new();
 
-            await Execute(telemetry, ("notAField", "1"));
+            await Execute("?notAField=1", telemetry);
 
             telemetry.Measurements.Should().BeEmpty();
         }
@@ -736,7 +713,7 @@ public class ValidatePartitionQueryMiddlewareTests
         {
             RecordingCollectionPagingTelemetry telemetry = new();
 
-            RequestInfo requestInfo = await Execute(telemetry, ("number", "4"));
+            RequestInfo requestInfo = await Execute("?number=4", telemetry);
 
             requestInfo.FrontendResponse.Should().Be(No.FrontendResponse);
             telemetry.Measurements.Should().BeEmpty();
@@ -747,7 +724,7 @@ public class ValidatePartitionQueryMiddlewareTests
         [Test]
         public async Task It_still_answers_the_rejection_when_recording_throws()
         {
-            RequestInfo requestInfo = await Execute(new ThrowingCollectionPagingTelemetry(), ("number", "0"));
+            RequestInfo requestInfo = await Execute("?number=0", new ThrowingCollectionPagingTelemetry());
 
             requestInfo.FrontendResponse.StatusCode.Should().Be(400);
             requestInfo

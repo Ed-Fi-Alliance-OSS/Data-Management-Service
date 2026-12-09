@@ -80,10 +80,9 @@ public abstract class EducationOrganizationProjectionUpstreamRedactionTests
     {
         FrontendRequest frontendRequest = new(
             Path: "/management/education-organizations",
-            Body: null,
             Form: null,
             Headers: [],
-            QueryParameters: [],
+            QueryString: string.Empty,
             TraceId: new TraceId("projection-redaction"),
             RouteQualifiers: [],
             Tenant: Tenant

@@ -77,7 +77,7 @@ internal static class PartitionRequestValidator
     /// Validates the partition parameters of a request.
     /// </summary>
     /// <param name="queryParameters">
-    /// The request's query parameters, already canonicalized at the HTTP boundary.
+    /// Core's ordinal-ignore-case lookup of the final value supplied for each query name.
     /// </param>
     internal static PartitionValidationResult Validate(IReadOnlyDictionary<string, string> queryParameters)
     {

@@ -52,13 +52,12 @@ public class JwtRoleAuthenticationMiddlewareTests
         RequestInfo requestInfo = new(
             new FrontendRequest(
                 Path: "/test",
-                Body: "{}",
                 Form: null,
                 Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 {
                     ["Authorization"] = "Bearer valid-token",
                 },
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("trace123"),
                 RouteQualifiers: []
             ),
@@ -104,10 +103,9 @@ public class JwtRoleAuthenticationMiddlewareTests
         {
             var frontendRequest = new FrontendRequest(
                 Path: "/test",
-                Body: "{}",
                 Form: null,
                 Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("trace123"),
                 RouteQualifiers: []
             );
@@ -173,13 +171,12 @@ public class JwtRoleAuthenticationMiddlewareTests
         {
             var frontendRequest = new FrontendRequest(
                 Path: "/test",
-                Body: "{}",
                 Form: null,
                 Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 {
                     ["Authorization"] = "Invalid token",
                 },
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("trace123"),
                 RouteQualifiers: []
             );
@@ -228,13 +225,12 @@ public class JwtRoleAuthenticationMiddlewareTests
         {
             var frontendRequest = new FrontendRequest(
                 Path: "/test",
-                Body: "{}",
                 Form: null,
                 Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 {
                     ["Authorization"] = "Bearer invalid-token",
                 },
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("trace123"),
                 RouteQualifiers: []
             );
@@ -288,13 +284,12 @@ public class JwtRoleAuthenticationMiddlewareTests
         {
             var frontendRequest = new FrontendRequest(
                 Path: "/test",
-                Body: "{}",
                 Form: null,
                 Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 {
                     ["Authorization"] = "Bearer valid-token",
                 },
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("trace123"),
                 RouteQualifiers: []
             );
@@ -369,13 +364,12 @@ public class JwtRoleAuthenticationMiddlewareTests
         {
             var frontendRequest = new FrontendRequest(
                 Path: "/test",
-                Body: "{}",
                 Form: null,
                 Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 {
                     ["Authorization"] = "Bearer valid-token",
                 },
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("trace123"),
                 RouteQualifiers: []
             );
@@ -439,13 +433,12 @@ public class JwtRoleAuthenticationMiddlewareTests
         {
             var frontendRequest = new FrontendRequest(
                 Path: "/test",
-                Body: "{}",
                 Form: null,
                 Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 {
                     ["Authorization"] = "Bearer valid-token",
                 },
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("trace123"),
                 RouteQualifiers: []
             );
@@ -815,13 +808,12 @@ public class JwtRoleAuthenticationMiddlewareTests
         {
             var frontendRequest = new FrontendRequest(
                 Path: "/test",
-                Body: "{}",
                 Form: null,
                 Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 {
                     ["Authorization"] = "Bearer valid-token",
                 },
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("trace123"),
                 RouteQualifiers: []
             );
@@ -887,13 +879,12 @@ public class JwtRoleAuthenticationMiddlewareTests
         {
             var frontendRequest = new FrontendRequest(
                 Path: "/test",
-                Body: "{}",
                 Form: null,
                 Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 {
                     ["Authorization"] = _authHeader,
                 },
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("trace123"),
                 RouteQualifiers: []
             );
@@ -940,13 +931,12 @@ public class JwtRoleAuthenticationMiddlewareTests
         {
             var frontendRequest = new FrontendRequest(
                 Path: "/test",
-                Body: "{}",
                 Form: null,
                 Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 {
                     ["authorization"] = "Bearer valid-token", // lowercase
                 },
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("trace123"),
                 RouteQualifiers: []
             );

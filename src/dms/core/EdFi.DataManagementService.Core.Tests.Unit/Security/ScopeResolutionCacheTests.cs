@@ -159,10 +159,9 @@ public class ScopeResolutionCacheTests
             RequestInfo requestInfo = new(
                 new FrontendRequest(
                     Path: "/identity/v2/identities",
-                    Body: null,
                     Form: null,
                     Headers: new Dictionary<string, string> { ["Authorization"] = $"Bearer {token}" },
-                    QueryParameters: [],
+                    QueryString: string.Empty,
                     TraceId: new TraceId($"trace-{tenant}"),
                     RouteQualifiers: [],
                     Tenant: tenant

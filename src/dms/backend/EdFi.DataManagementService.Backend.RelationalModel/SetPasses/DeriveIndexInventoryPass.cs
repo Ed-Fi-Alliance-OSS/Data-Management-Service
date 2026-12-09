@@ -131,8 +131,8 @@ public sealed class DeriveIndexInventoryPass : IRelationalModelSetPass
             );
         }
 
-        // FK-support indexes: one per FK, non-unique, suppressed when FK columns are
-        // a leftmost prefix of any existing PK/UK/earlier-index key columns.
+        // FK-support indexes: one per FK, non-unique, suppressed when the derived support-index
+        // key is a leftmost prefix of any existing PK/UK/earlier-index key columns.
         // ValidateForeignKeyStorageInvariantPass runs earlier in the default pass order and
         // guarantees FK endpoints map to direct stored columns before index derivation.
         // Process longer FKs first so that shorter prefixes are suppressed by the longer
@@ -144,7 +144,9 @@ public sealed class DeriveIndexInventoryPass : IRelationalModelSetPass
 
         foreach (var foreignKey in orderedFks)
         {
-            var columns = foreignKey.Columns;
+            // Lead with the root-scope locator so single-document (root-bound) reads can seek the helper.
+            // The FK constraint itself keeps its original column order; only the support key changes.
+            var columns = GetForeignKeySupportIndexColumns(table, foreignKey.Columns);
 
             if (
                 IsLeftmostPrefixCovered(columns, tableIndexes)
@@ -192,6 +194,30 @@ public sealed class DeriveIndexInventoryPass : IRelationalModelSetPass
     }
 
     /// <summary>
+    /// Returns the support-index key for a foreign key: the table's root-scope locator columns in metadata order
+    /// followed by the remaining FK columns in their original relative order. The original order is retained when
+    /// the locator is empty, is not fully contained in the FK, or already leads the FK.
+    /// </summary>
+    private static IReadOnlyList<DbColumnName> GetForeignKeySupportIndexColumns(
+        DbTableModel table,
+        IReadOnlyList<DbColumnName> foreignKeyColumns
+    )
+    {
+        var locator = table.IdentityMetadata.RootScopeLocatorColumns;
+
+        if (
+            locator.Count == 0
+            || locator.Any(column => !foreignKeyColumns.Contains(column))
+            || foreignKeyColumns.Take(locator.Count).SequenceEqual(locator)
+        )
+        {
+            return foreignKeyColumns;
+        }
+
+        return [.. locator, .. foreignKeyColumns.Where(column => !locator.Contains(column))];
+    }
+
+    /// <summary>
     /// Returns true for the <c>(DocumentId, ResourceKeyId)</c> foreign key to <c>dms.Document</c> on a table whose
     /// primary key is exactly <c>(DocumentId)</c>. The PK already makes <c>DocumentId</c> unique, so a helper index
     /// would only duplicate it. Deliberately narrow: other FKs that merely start with the PK still get one.
@@ -207,7 +233,7 @@ public sealed class DeriveIndexInventoryPass : IRelationalModelSetPass
     }
 
     /// <summary>
-    /// Returns true when the FK columns form a leftmost prefix of any already-derived index's
+    /// Returns true when the derived support-index columns form a leftmost prefix of any already-derived index's
     /// key columns on the same table.
     /// </summary>
     private static bool IsLeftmostPrefixCovered(

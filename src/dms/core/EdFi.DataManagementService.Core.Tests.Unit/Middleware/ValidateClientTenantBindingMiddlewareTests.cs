@@ -63,10 +63,9 @@ public class ValidateClientTenantBindingMiddlewareTests
 
         var frontendRequest = new FrontendRequest(
             Path: "/identity/v2/identities",
-            Body: null,
             Form: null,
             Headers: [],
-            QueryParameters: [],
+            QueryString: string.Empty,
             TraceId: new TraceId("client-tenant-binding"),
             RouteQualifiers: [],
             Tenant: tenant

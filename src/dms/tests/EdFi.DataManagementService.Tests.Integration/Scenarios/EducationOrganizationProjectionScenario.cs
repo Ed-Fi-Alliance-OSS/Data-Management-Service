@@ -240,7 +240,11 @@ internal static class EducationOrganizationProjectionScenario
         await seeder.StateAgencyAsync(1, "Projection State");
 
         string valid = ProjectionPath(TenantA, RouteA, Query(PrimaryStoreId));
-        string invalidParameters = ProjectionPath(TenantA, RouteA, "dataStoreId=abc&limit=0&cursor=%21%21");
+        string invalidParameters = ProjectionPath(
+            TenantA,
+            RouteA,
+            "dataStoreId=abc&limit=0&cursor=%21%21&LIMIT=1"
+        );
 
         (
             string Name,
@@ -360,12 +364,18 @@ internal static class EducationOrganizationProjectionScenario
             limit: null
         );
         walk.Items.Should().Equal(new Item(1, "Projection State", null, StateAgency, null));
+        ProjectionResponse invalid = await GetAsync(harness, Credentials.Projection, invalidParameters);
         ShouldBeProblem(
-            await GetAsync(harness, Credentials.Projection, invalidParameters),
+            invalid,
             400,
             ParameterValidationType,
             "the same invalid parameters reach the parse step once the caller is authorized"
         );
+        invalid.Json["errors"]!
+            .AsArray()
+            .Select(error => error!.GetValue<string>())
+            .Should()
+            .Equal("Limit must not be supplied more than once.");
 
         // ...and is denied by the resource API, reading or writing.
         string schools = DataPath(TenantA, RouteA, "schools");

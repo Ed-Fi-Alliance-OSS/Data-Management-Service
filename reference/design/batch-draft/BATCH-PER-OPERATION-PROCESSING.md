@@ -376,6 +376,8 @@ This keeps things elegant, maximizes reuse, and avoids restructuring individual 
 
   Inside BatchHandler.Execute(RequestInfo batchInfo, Func<Task> next):
 
+> **DMS-1732 update.** The `FrontendRequest.Body` references below, including `Body: bodyJson` in the per-operation example, are obsolete. For each create or update, the batch handler passes the UTF-8 JSON in a caller-owned `BodyStream` and keeps it open until the operation completes. See [Passing request bodies to Core](../../../src/dms/core/EdFi.DataManagementService.Core.External/README.md#passing-request-bodies-to-core).
+
   1. Parse the batch body into an operation list
       - Read batchInfo.FrontendRequest.BodyStream / .Body and parse to JsonArray.
       - Enforce BulkMaxOperations.

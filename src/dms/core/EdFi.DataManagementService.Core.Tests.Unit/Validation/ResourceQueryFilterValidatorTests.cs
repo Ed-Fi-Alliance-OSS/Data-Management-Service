@@ -55,8 +55,7 @@ public class ResourceQueryFilterValidatorTests
                 var result = ResourceQueryFilterValidator.Validate(
                     new Dictionary<string, string> { ["createDate"] = "2026-11-16T12:34:56" },
                     Fields(),
-                    [],
-                    []
+                    excludedNames: []
                 );
 
                 result
@@ -87,8 +86,7 @@ public class ResourceQueryFilterValidatorTests
             _result = ResourceQueryFilterValidator.Validate(
                 new Dictionary<string, string> { ["schoolId"] = "255901", ["isActive"] = "TRUE" },
                 Fields(),
-                ordinalExcludedNames: [],
-                ignoreCaseExcludedNames: []
+                excludedNames: []
             );
         }
 
@@ -140,8 +138,7 @@ public class ResourceQueryFilterValidatorTests
                     ResourceQueryFilterValidator.Validate(
                         new Dictionary<string, string> { ["isActive"] = supplied },
                         Fields(),
-                        ordinalExcludedNames: [],
-                        ignoreCaseExcludedNames: []
+                        excludedNames: []
                     )
             )
                 .QueryElements[0]
@@ -184,8 +181,7 @@ public class ResourceQueryFilterValidatorTests
             _result = ResourceQueryFilterValidator.Validate(
                 new Dictionary<string, string> { ["isActive"] = " TrUthY " },
                 Fields(),
-                ordinalExcludedNames: [],
-                ignoreCaseExcludedNames: []
+                excludedNames: []
             );
         }
 
@@ -217,8 +213,7 @@ public class ResourceQueryFilterValidatorTests
             _result = ResourceQueryFilterValidator.Validate(
                 new Dictionary<string, string> { ["SCHOOLID"] = "255901" },
                 Fields(),
-                ordinalExcludedNames: [],
-                ignoreCaseExcludedNames: []
+                excludedNames: []
             );
         }
 
@@ -248,8 +243,7 @@ public class ResourceQueryFilterValidatorTests
             var result = ResourceQueryFilterValidator.Validate(
                 new Dictionary<string, string> { ["createDate"] = "2024-03-04T05:06:07.888Z" },
                 Fields(),
-                ordinalExcludedNames: [],
-                ignoreCaseExcludedNames: []
+                excludedNames: []
             );
 
             ((ResourceQueryFilterResult.Valid)result)
@@ -269,8 +263,7 @@ public class ResourceQueryFilterValidatorTests
             var result = ResourceQueryFilterValidator.Validate(
                 new Dictionary<string, string> { ["beginDate"] = "2024-03-04T05:06:07" },
                 Fields(),
-                ordinalExcludedNames: [],
-                ignoreCaseExcludedNames: []
+                excludedNames: []
             );
 
             ((ResourceQueryFilterResult.Valid)result).QueryElements[0].Value.Should().Be("2024-03-04");
@@ -292,8 +285,7 @@ public class ResourceQueryFilterValidatorTests
                     ["alsoNotAField"] = "y",
                 },
                 Fields(),
-                ordinalExcludedNames: [],
-                ignoreCaseExcludedNames: []
+                excludedNames: []
             );
 
             ((ResourceQueryFilterResult.Valid)result)
@@ -308,8 +300,7 @@ public class ResourceQueryFilterValidatorTests
             var result = ResourceQueryFilterValidator.Validate(
                 new Dictionary<string, string> { ["notAField"] = "x", ["schoolId"] = "abc" },
                 Fields(),
-                ordinalExcludedNames: [],
-                ignoreCaseExcludedNames: []
+                excludedNames: []
             );
 
             ((ResourceQueryFilterResult.InvalidValues)result)
@@ -353,8 +344,7 @@ public class ResourceQueryFilterValidatorTests
                     ["classPeriodStart"] = "noon",
                 },
                 Fields(),
-                ordinalExcludedNames: [],
-                ignoreCaseExcludedNames: []
+                excludedNames: []
             );
         }
 
@@ -392,8 +382,7 @@ public class ResourceQueryFilterValidatorTests
             var result = ResourceQueryFilterValidator.Validate(
                 new Dictionary<string, string> { ["firstAlias"] = "a", ["secondAlias"] = "b" },
                 fields,
-                ordinalExcludedNames: [],
-                ignoreCaseExcludedNames: []
+                excludedNames: []
             );
 
             ((ResourceQueryFilterResult.InvalidValues)result)
@@ -411,13 +400,12 @@ public class ResourceQueryFilterValidatorTests
     public class Given_Excluded_Parameter_Names : ResourceQueryFilterValidatorTests
     {
         [Test]
-        public void It_ignores_an_ordinal_excluded_name_rather_than_reporting_it_as_a_field()
+        public void It_skips_an_excluded_name_when_matching_filters()
         {
             var result = ResourceQueryFilterValidator.Validate(
                 new Dictionary<string, string> { ["limit"] = "10", ["schoolId"] = "1" },
-                Fields(),
-                ordinalExcludedNames: ["limit"],
-                ignoreCaseExcludedNames: []
+                [Field("limit", "number"), Field("schoolId", "number")],
+                excludedNames: ["limit"]
             );
 
             ((ResourceQueryFilterResult.Valid)result)
@@ -427,29 +415,24 @@ public class ResourceQueryFilterValidatorTests
         }
 
         [Test]
-        public void It_does_not_exclude_a_case_variant_of_an_ordinal_excluded_name()
+        public void It_excludes_an_owned_resource_field_in_any_case()
         {
             var result = ResourceQueryFilterValidator.Validate(
                 new Dictionary<string, string> { ["SCHOOLID"] = "1" },
                 Fields(),
-                ordinalExcludedNames: ["schoolId"],
-                ignoreCaseExcludedNames: []
+                excludedNames: ["schoolId"]
             );
 
-            ((ResourceQueryFilterResult.Valid)result)
-                .QueryElements.Select(element => element.QueryFieldName)
-                .Should()
-                .Equal("SCHOOLID");
+            ((ResourceQueryFilterResult.Valid)result).QueryElements.Should().BeEmpty();
         }
 
         [Test]
-        public void It_excludes_a_case_variant_of_an_ignore_case_excluded_name()
+        public void It_excludes_a_case_variant_of_a_change_version_parameter()
         {
             var result = ResourceQueryFilterValidator.Validate(
                 new Dictionary<string, string> { ["MINCHANGEVERSION"] = "5", ["schoolId"] = "1" },
-                Fields(),
-                ordinalExcludedNames: [],
-                ignoreCaseExcludedNames: ["minChangeVersion"]
+                [Field("minChangeVersion", "number"), Field("schoolId", "number")],
+                excludedNames: ["minChangeVersion"]
             );
 
             ((ResourceQueryFilterResult.Valid)result)
@@ -469,8 +452,7 @@ public class ResourceQueryFilterValidatorTests
             var result = ResourceQueryFilterValidator.Validate(
                 new Dictionary<string, string>(),
                 Fields(),
-                ordinalExcludedNames: [],
-                ignoreCaseExcludedNames: []
+                excludedNames: []
             );
 
             ((ResourceQueryFilterResult.Valid)result).QueryElements.Should().BeEmpty();
@@ -490,8 +472,7 @@ public class ResourceQueryFilterValidatorTests
                 ResourceQueryFilterValidator.Validate(
                     new Dictionary<string, string> { ["oddball"] = "P1D" },
                     fields,
-                    ordinalExcludedNames: [],
-                    ignoreCaseExcludedNames: []
+                    excludedNames: []
                 );
 
             validate.Should().Throw<InvalidOperationException>().WithMessage("*duration*");
@@ -505,8 +486,7 @@ public class ResourceQueryFilterValidatorTests
         ResourceQueryFilterValidator.Validate(
             new Dictionary<string, string> { [field.QueryFieldName] = value },
             [field],
-            ordinalExcludedNames: [],
-            ignoreCaseExcludedNames: []
+            excludedNames: []
         );
 
     /// <summary>
@@ -647,8 +627,7 @@ public class ResourceQueryFilterValidatorTests
             _result = ResourceQueryFilterValidator.Validate(
                 new Dictionary<string, string> { ["studentUniqueId"] = "abcdef", ["schoolId"] = "abc" },
                 [BoundedField("studentUniqueId", 5), Field("schoolId", "number")],
-                ordinalExcludedNames: [],
-                ignoreCaseExcludedNames: []
+                excludedNames: []
             );
         }
 

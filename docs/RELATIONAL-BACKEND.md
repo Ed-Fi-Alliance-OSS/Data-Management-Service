@@ -67,11 +67,22 @@ engine. It is the only descriptor URI index, and it introduces no component-wise
   and indexes `(UriLowered, ResourceKeyId)`.
 
 Descriptor writes, descriptor references and descriptor-valued query filters whose values contain
-the NUL character are rejected with HTTP 400 keyed by the offending field path. An
-unpaired-surrogate escape in any request-body string is rejected at body parse with the
-malformed-body 400, whose message names the path. Reference resolution and descriptor-valued query
-filters use the lowered-URI natural-key probes, which return both IDs in one lookup and fold case
-in SQL; original-case responses reconstruct the whole string. Resource POST target detection
+the NUL character are rejected with HTTP 400 keyed by the offending field path.
+
+For resource and descriptor POST and PUT requests, malformed JSON syntax or invalid UTF-8 bytes
+take precedence over a duplicate property. For syntactically valid JSON encoded as valid UTF-8,
+DMS scans sibling property names before decoding string values. At the first exact or case-only
+repeat, DMS returns HTTP 400 with the path of the second occurrence, using its submitted spelling
+(for example, `$.SchoolId` when `SchoolId` follows `schoolId`). This applies even if a string
+value or a later property name contains an unpaired-surrogate escape such as `\uD800`.
+
+If the scan encounters such an escape in a property name before finding a duplicate, the
+malformed-body 400 message names the containing object's path. If the scan finishes without a
+duplicate and decoding a string value encounters the escape, the message names the value's path.
+
+Reference resolution and descriptor-valued query filters use the lowered-URI natural-key probes,
+which return both IDs in one lookup and fold case in SQL; original-case responses reconstruct
+the whole string. Resource POST target detection
 uses the natural-key columns of the resource, and descriptor POST detects its target with the
 same lowered-URI probe; descriptor PUT addresses its target by document UUID and uses the probe
 only for its identity verdict. Core computes no UUIDv5 referential ids, and DMS DDL creates no
@@ -381,6 +392,135 @@ WHERE table_schema = 'dms' AND table_name = 'DocumentCache' AND column_name = 'C
 SELECT 1 FROM sys.columns
 WHERE object_id = OBJECT_ID(N'dms.DocumentCache') AND name = N'ContentCreatedAt';
 ```
+
+### Root-leading FK support indexes (8.1.1)
+
+Release 8.1.1 changes the generated foreign-key support index of nested collection tables and
+collection-aligned extension scope tables so it leads with the owning document's root locator
+column (see [FK index policy](../reference/design/backend-redesign/design-docs/ddl-generation.md#fk-index-policy-v1)).
+Single-document reads filter those tables by the root locator alone. Leading with that locator
+enables one direct lookup without repeated searches across parent keys. PostgreSQL 18 can use
+a skip scan with the previous parent-first order when there are few distinct parent keys
+(see [multicolumn indexes](https://www.postgresql.org/docs/18/indexes-multicolumn.html)).
+The index keeps the same column set; foreign keys, primary keys and unique keys do not change.
+
+| Dialect | Previous index (8.1.0) | Current index (8.1.1) |
+| --- | --- | --- |
+| PostgreSQL | `"IX_SchoolAddressPeriod_ParentCollectionItemId_School_DocumentId"` on `("ParentCollectionItemId", "School_DocumentId")` | `"IX_SchoolAddressPeriod_School_DocumentId_ParentCollectionItemId"` on `("School_DocumentId", "ParentCollectionItemId")` |
+| SQL Server | `[IX_SchoolAddressPeriod_ParentCollectionItemId_School_DocumentId]` | `[IX_SchoolAddressPeriod_School_DocumentId_ParentCollectionItemId]` |
+
+Authoritative schemas change by 35 reordered indexes (DS 5.2), 38 (DS 5.2 plus TPDM) and 41
+reordered plus 3 added (sample extension: `ContactExtensionAddress`,
+`StudentEducationOrganizationAssociationExtensionAddress` and
+`StudentEducationOrganizationAssociationExtensionStudentCharacteristic`) per dialect. The
+three added indexes have no previous index to drop, because a parent-first unique key stood in
+for them; they add index storage and maintenance work to writes on those tables. Long PostgreSQL
+names are shortened with a hash suffix, so take exact old and new
+names from generated output rather than composing them by hand.
+
+**This index-only change does not change `EffectiveSchemaHash` or `RelationalMappingVersion` (`v3`).**
+DMS starts normally against an otherwise compatible 8.1.0 database and cannot tell these index
+orders apart. This is not a compatibility guarantee for every earlier 8.1 build: different mapping
+hashes cause fingerprint validation to return HTTP 503 for requests routed to the affected
+instance while service startup continues, and older `v3` physical layouts can require
+[reprovisioning](#reprovisioning-and-legacy-data-carry-forward) even when the hash matches.
+The emitted DDL creates each index by name, so rerunning provisioning against a compatible existing
+database creates the new index next to the old one and drops nothing. Choose one path:
+
+1. **Fresh database or rebuilt template (preferred).** Provision a new database from the 8.1.1
+   DDL, or restore a Minimal or Populated template built for 8.1.1. Do not reuse an 8.1.0
+   template, and do not infer index freshness from a matching hash.
+2. **In-place replacement of an existing database.**
+   1. Run `ddl emit` for the database's exact core and extension schema set with the 8.1.1 tool
+      and with the build that provisioned it, and compare the `CREATE INDEX` statements. Each
+      reordered index appears as a removed statement and an added one over the same table and the
+      same column set; the three additions appear only as added statements.
+   2. Create the new indexes (the emitted `CREATE INDEX IF NOT EXISTS` on PostgreSQL or the
+      guarded `CREATE INDEX` on SQL Server). On a live PostgreSQL database use
+      `CREATE INDEX CONCURRENTLY IF NOT EXISTS` with the same name and columns to avoid blocking
+      writes; on SQL Server add `WITH (ONLINE = ON)` where the edition supports it. Building an
+      index scans the table, takes locks as described by your engine for the chosen option, and
+      needs temporary space, so schedule it for a low-traffic period. PostgreSQL concurrent index
+      creation and dropping must run outside a transaction block; `ddl provision` runs in a
+      transaction and cannot execute these concurrent statements.
+   3. Verify the new index exists with the expected key order (catalog queries below). On
+      PostgreSQL, also require `indisvalid` to be true. A failed concurrent build can leave an
+      invalid index that `IF NOT EXISTS` skips; drop that invalid index and recreate it before
+      proceeding. On SQL Server, require `sys.indexes.is_disabled = 0`. A disabled index retains
+      its catalog definition, so the name guard skips creation and its key order can still match;
+      rebuild the disabled replacement and verify it is enabled before proceeding.
+   4. Drop each superseded index only after its replacement is verified. PostgreSQL:
+      `DROP INDEX CONCURRENTLY IF EXISTS "edfi"."IX_SchoolAddressPeriod_ParentCollectionItemId_School_DocumentId";`
+      SQL Server:
+      `DROP INDEX [IX_SchoolAddressPeriod_ParentCollectionItemId_School_DocumentId] ON [edfi].[SchoolAddressPeriod];`
+      Never drop a primary key or unique constraint, and do not drop anything for the three
+      added indexes.
+
+   Validate this sequence on a copy first; the statements are standard engine syntax and are not
+   run by DMS.
+
+Verify key order in the catalog. PostgreSQL:
+
+```sql
+SELECT i.relname AS index_name,
+       ix.indisvalid,
+       string_agg(a.attname, ', ' ORDER BY k.ord) AS key_columns
+FROM pg_index ix
+JOIN pg_class i ON i.oid = ix.indexrelid
+JOIN pg_class t ON t.oid = ix.indrelid
+JOIN pg_namespace n ON n.oid = t.relnamespace
+CROSS JOIN LATERAL unnest(ix.indkey) WITH ORDINALITY AS k(attnum, ord)
+JOIN pg_attribute a ON a.attrelid = t.oid AND a.attnum = k.attnum
+WHERE n.nspname = 'edfi' AND t.relname = 'SchoolAddressPeriod'
+GROUP BY i.relname, ix.indisvalid;
+```
+
+SQL Server:
+
+```sql
+SELECT i.name AS index_name,
+       i.is_disabled,
+       STRING_AGG(c.name, ', ') WITHIN GROUP (ORDER BY ic.key_ordinal) AS key_columns
+FROM sys.indexes i
+JOIN sys.tables t ON t.object_id = i.object_id
+JOIN sys.schemas s ON s.schema_id = t.schema_id
+JOIN sys.index_columns ic
+  ON ic.object_id = i.object_id AND ic.index_id = i.index_id AND ic.is_included_column = 0
+JOIN sys.columns c ON c.object_id = ic.object_id AND c.column_id = ic.column_id
+WHERE s.name = 'edfi' AND t.name = 'SchoolAddressPeriod'
+GROUP BY i.name, i.is_disabled;
+```
+
+The root-leading index must list the root locator (`School_DocumentId`) first and be valid
+(`indisvalid = true` on PostgreSQL) or enabled (`is_disabled = 0` on SQL Server) before step 4.
+The superseded parent-first index should be absent once step 4 is complete.
+
+#### Template release handoff
+
+The [DMS-1722](https://edfi.atlassian.net/browse/DMS-1722) assignee owns completion of the
+template rebuild and consumer-pin update before story/release closure. A successful PR template
+build does not complete this step: those builds do not publish packages. If
+[DMS-1723](https://edfi.atlassian.net/browse/DMS-1723) ships in the same release, the stories
+allow a shared rebuild, but that allocation must be recorded explicitly in both delivery
+handoffs. Until then, this remains a DMS-1722 release dependency.
+
+Complete the following against the final release revision:
+
+1. Build, restore-verify and publish Minimal and Populated packages for PostgreSQL and SQL
+   Server for every supported Data Standard. For a shared rebuild, the revision must include
+   both stories' DDL changes. Record the revision, package IDs, published versions and SHA-256
+   values from the actual packages.
+2. In both PostgreSQL provisioning jobs in
+   [on-config-pullrequest.yml](../.github/workflows/on-config-pullrequest.yml), update
+   `POSTGRESQL_TEMPLATE_PACKAGE_VERSION` together with the shared download step's checksum map
+   for `EdFi.Api.Minimal.Template.PostgreSql.5.2.0` and
+   `EdFi.Api.Populated.Template.PostgreSql.5.2.0`. These consumers currently select 8.1.0;
+   retain those valid pins until the replacement packages are published. Update other release
+   consumers to the corresponding rebuilt packages as well.
+3. Restore the selected packages and verify the root-leading key order and index validity
+   with the catalog checks above, using each package's generated schema. Require the affected
+   PostgreSQL-only and cross-engine provisioning CI lanes to pass with the new version/checksum
+   selections. A matching schema hash alone does not verify this physical layout.
 
 ### Descriptor catalog checks and template handoff
 
@@ -878,6 +1018,37 @@ never from its value:
   [Data strictness](DATA-STRICTNESS.md#query-filter-values-longer-than-the-fields-maxlength)).
 - PostgreSQL parameters, structured table-valued parameters and the selected-page JSON parameter
   are configured exactly as before.
+
+### SQL Server write parameters (DMS-1721)
+
+POST, PUT and DELETE commands follow the same rule, implemented once in `MssqlParameterDeclarations`
+and shared with the filter binder above. Every write parameter is declared from the column or
+contract it is bound to, so a short value, a long value and a null declare the same type and each
+write batch keeps one cached plan:
+
+- Row inserts and updates declare each parameter from its column's scalar type. The POST
+  target-capture `@nk` operands use the key column's type, the `dms.Descriptor` fields use
+  `DescriptorStringColumnLengths` and `date`, and proposed relationship subjects use the root
+  column they are read from.
+- A decimal is declared `decimal(p,s)` and bound as a `SqlDecimal` rounded to the column's scale,
+  half away from zero, which is how SQL Server's own assignment rounds. A value with more integer
+  digits than the column holds is refused before execution.
+- A date-time is declared `datetime2(7)`, the column's type, not the legacy `datetime` SqlClient
+  infers, so values before 1753 store.
+- The capture predicate compares rather than stores, so a decimal key value that is not exact at
+  its column's scale is a definite miss instead of rounding into a match.
+- The descriptor identity probe declares its URI `nvarchar(max)` and refuses no URI, so SQL Server
+  still decides a collation alias wider than 4,000 UTF-16 code units. Capture and reference
+  resolution keep their 4,000-unit limit and miss beyond it.
+- Namespace prefix patterns and `@proposedNamespace` are declared `nvarchar(max)` only when
+  `NamespaceAuthorizationExecutionRequest.IsWrite` is set; every write and delete caller sets it,
+  and GET-by-ID keeps its inferred declarations.
+- A refused value stops its command before any statement runs, and the write answers the
+  `urn:ed-fi:api:system` 500 that SQL Server's own rejection of the value produced. Lookups that
+  run before the request's verdict therefore treat such a value as a miss and never bind it, and
+  a DML command that carries proposed authorization runs those checks as commands of their own
+  first when one of its values would be refused, so the caller still sees the denial.
+- PostgreSQL command text, parameter types and binding are unchanged.
 
 ## 5. Mapping packs (optional)
 

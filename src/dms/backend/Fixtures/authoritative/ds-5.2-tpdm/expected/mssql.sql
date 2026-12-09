@@ -31014,9 +31014,9 @@ IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     JOIN sys.tables t ON i.object_id = t.object_id
     JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'edfi' AND t.name = N'CommunityOrganizationAddressPeriod' AND i.name = N'IX_CommunityOrganizationAddressPeriod_ParentCollectionItemId_CommunityOrganization_DocumentId'
+    WHERE s.name = N'edfi' AND t.name = N'CommunityOrganizationAddressPeriod' AND i.name = N'IX_CommunityOrganizationAddressPeriod_CommunityOrganization_DocumentId_ParentCollectionItemId'
 )
-CREATE INDEX [IX_CommunityOrganizationAddressPeriod_ParentCollectionItemId_CommunityOrganization_DocumentId] ON [edfi].[CommunityOrganizationAddressPeriod] ([ParentCollectionItemId], [CommunityOrganization_DocumentId]);
+CREATE INDEX [IX_CommunityOrganizationAddressPeriod_CommunityOrganization_DocumentId_ParentCollectionItemId] ON [edfi].[CommunityOrganizationAddressPeriod] ([CommunityOrganization_DocumentId], [ParentCollectionItemId]);
 
 IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
@@ -31062,9 +31062,9 @@ IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     JOIN sys.tables t ON i.object_id = t.object_id
     JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'edfi' AND t.name = N'CommunityOrganizationIndicatorPeriod' AND i.name = N'IX_CommunityOrganizationIndicatorPeriod_ParentCollectionItemId_CommunityOrganization_DocumentId'
+    WHERE s.name = N'edfi' AND t.name = N'CommunityOrganizationIndicatorPeriod' AND i.name = N'IX_CommunityOrganizationIndicatorPeriod_CommunityOrganization_DocumentId_ParentCollectionItemId'
 )
-CREATE INDEX [IX_CommunityOrganizationIndicatorPeriod_ParentCollectionItemId_CommunityOrganization_DocumentId] ON [edfi].[CommunityOrganizationIndicatorPeriod] ([ParentCollectionItemId], [CommunityOrganization_DocumentId]);
+CREATE INDEX [IX_CommunityOrganizationIndicatorPeriod_CommunityOrganization_DocumentId_ParentCollectionItemId] ON [edfi].[CommunityOrganizationIndicatorPeriod] ([CommunityOrganization_DocumentId], [ParentCollectionItemId]);
 
 IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
@@ -31166,9 +31166,9 @@ IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     JOIN sys.tables t ON i.object_id = t.object_id
     JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'edfi' AND t.name = N'CommunityProviderAddressPeriod' AND i.name = N'IX_CommunityProviderAddressPeriod_ParentCollectionItemId_CommunityProvider_DocumentId'
+    WHERE s.name = N'edfi' AND t.name = N'CommunityProviderAddressPeriod' AND i.name = N'IX_CommunityProviderAddressPeriod_CommunityProvider_DocumentId_ParentCollectionItemId'
 )
-CREATE INDEX [IX_CommunityProviderAddressPeriod_ParentCollectionItemId_CommunityProvider_DocumentId] ON [edfi].[CommunityProviderAddressPeriod] ([ParentCollectionItemId], [CommunityProvider_DocumentId]);
+CREATE INDEX [IX_CommunityProviderAddressPeriod_CommunityProvider_DocumentId_ParentCollectionItemId] ON [edfi].[CommunityProviderAddressPeriod] ([CommunityProvider_DocumentId], [ParentCollectionItemId]);
 
 IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
@@ -31214,9 +31214,9 @@ IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     JOIN sys.tables t ON i.object_id = t.object_id
     JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'edfi' AND t.name = N'CommunityProviderIndicatorPeriod' AND i.name = N'IX_CommunityProviderIndicatorPeriod_ParentCollectionItemId_CommunityProvider_DocumentId'
+    WHERE s.name = N'edfi' AND t.name = N'CommunityProviderIndicatorPeriod' AND i.name = N'IX_CommunityProviderIndicatorPeriod_CommunityProvider_DocumentId_ParentCollectionItemId'
 )
-CREATE INDEX [IX_CommunityProviderIndicatorPeriod_ParentCollectionItemId_CommunityProvider_DocumentId] ON [edfi].[CommunityProviderIndicatorPeriod] ([ParentCollectionItemId], [CommunityProvider_DocumentId]);
+CREATE INDEX [IX_CommunityProviderIndicatorPeriod_CommunityProvider_DocumentId_ParentCollectionItemId] ON [edfi].[CommunityProviderIndicatorPeriod] ([CommunityProvider_DocumentId], [ParentCollectionItemId]);
 
 IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
@@ -31374,9 +31374,9 @@ IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     JOIN sys.tables t ON i.object_id = t.object_id
     JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'edfi' AND t.name = N'ContactAddressPeriod' AND i.name = N'IX_ContactAddressPeriod_ParentCollectionItemId_Contact_DocumentId'
+    WHERE s.name = N'edfi' AND t.name = N'ContactAddressPeriod' AND i.name = N'IX_ContactAddressPeriod_Contact_DocumentId_ParentCollectionItemId'
 )
-CREATE INDEX [IX_ContactAddressPeriod_ParentCollectionItemId_Contact_DocumentId] ON [edfi].[ContactAddressPeriod] ([ParentCollectionItemId], [Contact_DocumentId]);
+CREATE INDEX [IX_ContactAddressPeriod_Contact_DocumentId_ParentCollectionItemId] ON [edfi].[ContactAddressPeriod] ([Contact_DocumentId], [ParentCollectionItemId]);
 
 IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
@@ -31414,17 +31414,17 @@ IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     JOIN sys.tables t ON i.object_id = t.object_id
     JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'edfi' AND t.name = N'ContactLanguageUs' AND i.name = N'IX_ContactLanguageUs_LanguageUseDescriptor_DescriptorId'
+    WHERE s.name = N'edfi' AND t.name = N'ContactLanguageUs' AND i.name = N'IX_ContactLanguageUs_Contact_DocumentId_ParentCollectionItemId'
 )
-CREATE INDEX [IX_ContactLanguageUs_LanguageUseDescriptor_DescriptorId] ON [edfi].[ContactLanguageUs] ([LanguageUseDescriptor_DescriptorId]);
+CREATE INDEX [IX_ContactLanguageUs_Contact_DocumentId_ParentCollectionItemId] ON [edfi].[ContactLanguageUs] ([Contact_DocumentId], [ParentCollectionItemId]);
 
 IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     JOIN sys.tables t ON i.object_id = t.object_id
     JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'edfi' AND t.name = N'ContactLanguageUs' AND i.name = N'IX_ContactLanguageUs_ParentCollectionItemId_Contact_DocumentId'
+    WHERE s.name = N'edfi' AND t.name = N'ContactLanguageUs' AND i.name = N'IX_ContactLanguageUs_LanguageUseDescriptor_DescriptorId'
 )
-CREATE INDEX [IX_ContactLanguageUs_ParentCollectionItemId_Contact_DocumentId] ON [edfi].[ContactLanguageUs] ([ParentCollectionItemId], [Contact_DocumentId]);
+CREATE INDEX [IX_ContactLanguageUs_LanguageUseDescriptor_DescriptorId] ON [edfi].[ContactLanguageUs] ([LanguageUseDescriptor_DescriptorId]);
 
 IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
@@ -32230,9 +32230,9 @@ IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     JOIN sys.tables t ON i.object_id = t.object_id
     JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'edfi' AND t.name = N'EducationOrganizationNetworkAddressPeriod' AND i.name = N'IX_EducationOrganizationNetworkAddressPeriod_ParentCollectionItemId_EducationOrganizationNetwork_DocumentId'
+    WHERE s.name = N'edfi' AND t.name = N'EducationOrganizationNetworkAddressPeriod' AND i.name = N'IX_EducationOrganizationNetworkAddressPeriod_EducationOrganizationNetwork_DocumentId_ParentCollectionItemId'
 )
-CREATE INDEX [IX_EducationOrganizationNetworkAddressPeriod_ParentCollectionItemId_EducationOrganizationNetwork_DocumentId] ON [edfi].[EducationOrganizationNetworkAddressPeriod] ([ParentCollectionItemId], [EducationOrganizationNetwork_DocumentId]);
+CREATE INDEX [IX_EducationOrganizationNetworkAddressPeriod_EducationOrganizationNetwork_DocumentId_ParentCollectionItemId] ON [edfi].[EducationOrganizationNetworkAddressPeriod] ([EducationOrganizationNetwork_DocumentId], [ParentCollectionItemId]);
 
 IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
@@ -32310,9 +32310,9 @@ IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     JOIN sys.tables t ON i.object_id = t.object_id
     JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'edfi' AND t.name = N'EducationOrganizationNetworkIndicatorPeriod' AND i.name = N'IX_EducationOrganizationNetworkIndicatorPeriod_ParentCollectionItemId_EducationOrganizationNetwork_DocumentId'
+    WHERE s.name = N'edfi' AND t.name = N'EducationOrganizationNetworkIndicatorPeriod' AND i.name = N'IX_EducationOrganizationNetworkIndicatorPeriod_EducationOrganizationNetwork_DocumentId_ParentCollectionItemId'
 )
-CREATE INDEX [IX_EducationOrganizationNetworkIndicatorPeriod_ParentCollectionItemId_EducationOrganizationNetwork_DocumentId] ON [edfi].[EducationOrganizationNetworkIndicatorPeriod] ([ParentCollectionItemId], [EducationOrganizationNetwork_DocumentId]);
+CREATE INDEX [IX_EducationOrganizationNetworkIndicatorPeriod_EducationOrganizationNetwork_DocumentId_ParentCollectionItemId] ON [edfi].[EducationOrganizationNetworkIndicatorPeriod] ([EducationOrganizationNetwork_DocumentId], [ParentCollectionItemId]);
 
 IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
@@ -32422,9 +32422,9 @@ IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     JOIN sys.tables t ON i.object_id = t.object_id
     JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'edfi' AND t.name = N'EducationServiceCenterAddressPeriod' AND i.name = N'IX_EducationServiceCenterAddressPeriod_ParentCollectionItemId_EducationServiceCenter_DocumentId'
+    WHERE s.name = N'edfi' AND t.name = N'EducationServiceCenterAddressPeriod' AND i.name = N'IX_EducationServiceCenterAddressPeriod_EducationServiceCenter_DocumentId_ParentCollectionItemId'
 )
-CREATE INDEX [IX_EducationServiceCenterAddressPeriod_ParentCollectionItemId_EducationServiceCenter_DocumentId] ON [edfi].[EducationServiceCenterAddressPeriod] ([ParentCollectionItemId], [EducationServiceCenter_DocumentId]);
+CREATE INDEX [IX_EducationServiceCenterAddressPeriod_EducationServiceCenter_DocumentId_ParentCollectionItemId] ON [edfi].[EducationServiceCenterAddressPeriod] ([EducationServiceCenter_DocumentId], [ParentCollectionItemId]);
 
 IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
@@ -32470,9 +32470,9 @@ IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     JOIN sys.tables t ON i.object_id = t.object_id
     JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'edfi' AND t.name = N'EducationServiceCenterIndicatorPeriod' AND i.name = N'IX_EducationServiceCenterIndicatorPeriod_ParentCollectionItemId_EducationServiceCenter_DocumentId'
+    WHERE s.name = N'edfi' AND t.name = N'EducationServiceCenterIndicatorPeriod' AND i.name = N'IX_EducationServiceCenterIndicatorPeriod_EducationServiceCenter_DocumentId_ParentCollectionItemId'
 )
-CREATE INDEX [IX_EducationServiceCenterIndicatorPeriod_ParentCollectionItemId_EducationServiceCenter_DocumentId] ON [edfi].[EducationServiceCenterIndicatorPeriod] ([ParentCollectionItemId], [EducationServiceCenter_DocumentId]);
+CREATE INDEX [IX_EducationServiceCenterIndicatorPeriod_EducationServiceCenter_DocumentId_ParentCollectionItemId] ON [edfi].[EducationServiceCenterIndicatorPeriod] ([EducationServiceCenter_DocumentId], [ParentCollectionItemId]);
 
 IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
@@ -32830,9 +32830,9 @@ IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     JOIN sys.tables t ON i.object_id = t.object_id
     JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'edfi' AND t.name = N'GraduationPlanCreditsByCoursCours' AND i.name = N'IX_GraduationPlanCreditsByCoursCours_ParentCollectionItemId_GraduationPlan_DocumentId'
+    WHERE s.name = N'edfi' AND t.name = N'GraduationPlanCreditsByCoursCours' AND i.name = N'IX_GraduationPlanCreditsByCoursCours_GraduationPlan_DocumentId_ParentCollectionItemId'
 )
-CREATE INDEX [IX_GraduationPlanCreditsByCoursCours_ParentCollectionItemId_GraduationPlan_DocumentId] ON [edfi].[GraduationPlanCreditsByCoursCours] ([ParentCollectionItemId], [GraduationPlan_DocumentId]);
+CREATE INDEX [IX_GraduationPlanCreditsByCoursCours_GraduationPlan_DocumentId_ParentCollectionItemId] ON [edfi].[GraduationPlanCreditsByCoursCours] ([GraduationPlan_DocumentId], [ParentCollectionItemId]);
 
 IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
@@ -32910,9 +32910,9 @@ IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     JOIN sys.tables t ON i.object_id = t.object_id
     JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'edfi' AND t.name = N'GraduationPlanRequiredAssessmentScore' AND i.name = N'IX_GraduationPlanRequiredAssessmentScore_ParentCollectionItemId_GraduationPlan_DocumentId'
+    WHERE s.name = N'edfi' AND t.name = N'GraduationPlanRequiredAssessmentScore' AND i.name = N'IX_GraduationPlanRequiredAssessmentScore_GraduationPlan_DocumentId_ParentCollectionItemId'
 )
-CREATE INDEX [IX_GraduationPlanRequiredAssessmentScore_ParentCollectionItemId_GraduationPlan_DocumentId] ON [edfi].[GraduationPlanRequiredAssessmentScore] ([ParentCollectionItemId], [GraduationPlan_DocumentId]);
+CREATE INDEX [IX_GraduationPlanRequiredAssessmentScore_GraduationPlan_DocumentId_ParentCollectionItemId] ON [edfi].[GraduationPlanRequiredAssessmentScore] ([GraduationPlan_DocumentId], [ParentCollectionItemId]);
 
 IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
@@ -33566,9 +33566,9 @@ IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     JOIN sys.tables t ON i.object_id = t.object_id
     JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'edfi' AND t.name = N'LocalEducationAgencyAddressPeriod' AND i.name = N'IX_LocalEducationAgencyAddressPeriod_ParentCollectionItemId_LocalEducationAgency_DocumentId'
+    WHERE s.name = N'edfi' AND t.name = N'LocalEducationAgencyAddressPeriod' AND i.name = N'IX_LocalEducationAgencyAddressPeriod_LocalEducationAgency_DocumentId_ParentCollectionItemId'
 )
-CREATE INDEX [IX_LocalEducationAgencyAddressPeriod_ParentCollectionItemId_LocalEducationAgency_DocumentId] ON [edfi].[LocalEducationAgencyAddressPeriod] ([ParentCollectionItemId], [LocalEducationAgency_DocumentId]);
+CREATE INDEX [IX_LocalEducationAgencyAddressPeriod_LocalEducationAgency_DocumentId_ParentCollectionItemId] ON [edfi].[LocalEducationAgencyAddressPeriod] ([LocalEducationAgency_DocumentId], [ParentCollectionItemId]);
 
 IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
@@ -33614,9 +33614,9 @@ IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     JOIN sys.tables t ON i.object_id = t.object_id
     JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'edfi' AND t.name = N'LocalEducationAgencyIndicatorPeriod' AND i.name = N'IX_LocalEducationAgencyIndicatorPeriod_ParentCollectionItemId_LocalEducationAgency_DocumentId'
+    WHERE s.name = N'edfi' AND t.name = N'LocalEducationAgencyIndicatorPeriod' AND i.name = N'IX_LocalEducationAgencyIndicatorPeriod_LocalEducationAgency_DocumentId_ParentCollectionItemId'
 )
-CREATE INDEX [IX_LocalEducationAgencyIndicatorPeriod_ParentCollectionItemId_LocalEducationAgency_DocumentId] ON [edfi].[LocalEducationAgencyIndicatorPeriod] ([ParentCollectionItemId], [LocalEducationAgency_DocumentId]);
+CREATE INDEX [IX_LocalEducationAgencyIndicatorPeriod_LocalEducationAgency_DocumentId_ParentCollectionItemId] ON [edfi].[LocalEducationAgencyIndicatorPeriod] ([LocalEducationAgency_DocumentId], [ParentCollectionItemId]);
 
 IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
@@ -34014,9 +34014,9 @@ IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     JOIN sys.tables t ON i.object_id = t.object_id
     JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'edfi' AND t.name = N'OrganizationDepartmentAddressPeriod' AND i.name = N'IX_OrganizationDepartmentAddressPeriod_ParentCollectionItemId_OrganizationDepartment_DocumentId'
+    WHERE s.name = N'edfi' AND t.name = N'OrganizationDepartmentAddressPeriod' AND i.name = N'IX_OrganizationDepartmentAddressPeriod_OrganizationDepartment_DocumentId_ParentCollectionItemId'
 )
-CREATE INDEX [IX_OrganizationDepartmentAddressPeriod_ParentCollectionItemId_OrganizationDepartment_DocumentId] ON [edfi].[OrganizationDepartmentAddressPeriod] ([ParentCollectionItemId], [OrganizationDepartment_DocumentId]);
+CREATE INDEX [IX_OrganizationDepartmentAddressPeriod_OrganizationDepartment_DocumentId_ParentCollectionItemId] ON [edfi].[OrganizationDepartmentAddressPeriod] ([OrganizationDepartment_DocumentId], [ParentCollectionItemId]);
 
 IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
@@ -34062,9 +34062,9 @@ IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     JOIN sys.tables t ON i.object_id = t.object_id
     JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'edfi' AND t.name = N'OrganizationDepartmentIndicatorPeriod' AND i.name = N'IX_OrganizationDepartmentIndicatorPeriod_ParentCollectionItemId_OrganizationDepartment_DocumentId'
+    WHERE s.name = N'edfi' AND t.name = N'OrganizationDepartmentIndicatorPeriod' AND i.name = N'IX_OrganizationDepartmentIndicatorPeriod_OrganizationDepartment_DocumentId_ParentCollectionItemId'
 )
-CREATE INDEX [IX_OrganizationDepartmentIndicatorPeriod_ParentCollectionItemId_OrganizationDepartment_DocumentId] ON [edfi].[OrganizationDepartmentIndicatorPeriod] ([ParentCollectionItemId], [OrganizationDepartment_DocumentId]);
+CREATE INDEX [IX_OrganizationDepartmentIndicatorPeriod_OrganizationDepartment_DocumentId_ParentCollectionItemId] ON [edfi].[OrganizationDepartmentIndicatorPeriod] ([OrganizationDepartment_DocumentId], [ParentCollectionItemId]);
 
 IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
@@ -34206,9 +34206,9 @@ IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     JOIN sys.tables t ON i.object_id = t.object_id
     JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'edfi' AND t.name = N'PostSecondaryInstitutionAddressPeriod' AND i.name = N'IX_PostSecondaryInstitutionAddressPeriod_ParentCollectionItemId_PostSecondaryInstitution_DocumentId'
+    WHERE s.name = N'edfi' AND t.name = N'PostSecondaryInstitutionAddressPeriod' AND i.name = N'IX_PostSecondaryInstitutionAddressPeriod_PostSecondaryInstitution_DocumentId_ParentCollectionItemId'
 )
-CREATE INDEX [IX_PostSecondaryInstitutionAddressPeriod_ParentCollectionItemId_PostSecondaryInstitution_DocumentId] ON [edfi].[PostSecondaryInstitutionAddressPeriod] ([ParentCollectionItemId], [PostSecondaryInstitution_DocumentId]);
+CREATE INDEX [IX_PostSecondaryInstitutionAddressPeriod_PostSecondaryInstitution_DocumentId_ParentCollectionItemId] ON [edfi].[PostSecondaryInstitutionAddressPeriod] ([PostSecondaryInstitution_DocumentId], [ParentCollectionItemId]);
 
 IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
@@ -34254,9 +34254,9 @@ IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     JOIN sys.tables t ON i.object_id = t.object_id
     JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'edfi' AND t.name = N'PostSecondaryInstitutionIndicatorPeriod' AND i.name = N'IX_PostSecondaryInstitutionIndicatorPeriod_ParentCollectionItemId_PostSecondaryInstitution_DocumentId'
+    WHERE s.name = N'edfi' AND t.name = N'PostSecondaryInstitutionIndicatorPeriod' AND i.name = N'IX_PostSecondaryInstitutionIndicatorPeriod_PostSecondaryInstitution_DocumentId_ParentCollectionItemId'
 )
-CREATE INDEX [IX_PostSecondaryInstitutionIndicatorPeriod_ParentCollectionItemId_PostSecondaryInstitution_DocumentId] ON [edfi].[PostSecondaryInstitutionIndicatorPeriod] ([ParentCollectionItemId], [PostSecondaryInstitution_DocumentId]);
+CREATE INDEX [IX_PostSecondaryInstitutionIndicatorPeriod_PostSecondaryInstitution_DocumentId_ParentCollectionItemId] ON [edfi].[PostSecondaryInstitutionIndicatorPeriod] ([PostSecondaryInstitution_DocumentId], [ParentCollectionItemId]);
 
 IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
@@ -34798,9 +34798,9 @@ IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     JOIN sys.tables t ON i.object_id = t.object_id
     JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'edfi' AND t.name = N'SchoolAddressPeriod' AND i.name = N'IX_SchoolAddressPeriod_ParentCollectionItemId_School_DocumentId'
+    WHERE s.name = N'edfi' AND t.name = N'SchoolAddressPeriod' AND i.name = N'IX_SchoolAddressPeriod_School_DocumentId_ParentCollectionItemId'
 )
-CREATE INDEX [IX_SchoolAddressPeriod_ParentCollectionItemId_School_DocumentId] ON [edfi].[SchoolAddressPeriod] ([ParentCollectionItemId], [School_DocumentId]);
+CREATE INDEX [IX_SchoolAddressPeriod_School_DocumentId_ParentCollectionItemId] ON [edfi].[SchoolAddressPeriod] ([School_DocumentId], [ParentCollectionItemId]);
 
 IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
@@ -34862,9 +34862,9 @@ IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     JOIN sys.tables t ON i.object_id = t.object_id
     JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'edfi' AND t.name = N'SchoolIndicatorPeriod' AND i.name = N'IX_SchoolIndicatorPeriod_ParentCollectionItemId_School_DocumentId'
+    WHERE s.name = N'edfi' AND t.name = N'SchoolIndicatorPeriod' AND i.name = N'IX_SchoolIndicatorPeriod_School_DocumentId_ParentCollectionItemId'
 )
-CREATE INDEX [IX_SchoolIndicatorPeriod_ParentCollectionItemId_School_DocumentId] ON [edfi].[SchoolIndicatorPeriod] ([ParentCollectionItemId], [School_DocumentId]);
+CREATE INDEX [IX_SchoolIndicatorPeriod_School_DocumentId_ParentCollectionItemId] ON [edfi].[SchoolIndicatorPeriod] ([School_DocumentId], [ParentCollectionItemId]);
 
 IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
@@ -35238,9 +35238,9 @@ IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     JOIN sys.tables t ON i.object_id = t.object_id
     JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'edfi' AND t.name = N'StaffAddressPeriod' AND i.name = N'IX_StaffAddressPeriod_ParentCollectionItemId_Staff_DocumentId'
+    WHERE s.name = N'edfi' AND t.name = N'StaffAddressPeriod' AND i.name = N'IX_StaffAddressPeriod_Staff_DocumentId_ParentCollectionItemId'
 )
-CREATE INDEX [IX_StaffAddressPeriod_ParentCollectionItemId_Staff_DocumentId] ON [edfi].[StaffAddressPeriod] ([ParentCollectionItemId], [Staff_DocumentId]);
+CREATE INDEX [IX_StaffAddressPeriod_Staff_DocumentId_ParentCollectionItemId] ON [edfi].[StaffAddressPeriod] ([Staff_DocumentId], [ParentCollectionItemId]);
 
 IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
@@ -35670,9 +35670,9 @@ IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     JOIN sys.tables t ON i.object_id = t.object_id
     JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'edfi' AND t.name = N'StaffLanguageUs' AND i.name = N'IX_StaffLanguageUs_ParentCollectionItemId_Staff_DocumentId'
+    WHERE s.name = N'edfi' AND t.name = N'StaffLanguageUs' AND i.name = N'IX_StaffLanguageUs_Staff_DocumentId_ParentCollectionItemId'
 )
-CREATE INDEX [IX_StaffLanguageUs_ParentCollectionItemId_Staff_DocumentId] ON [edfi].[StaffLanguageUs] ([ParentCollectionItemId], [Staff_DocumentId]);
+CREATE INDEX [IX_StaffLanguageUs_Staff_DocumentId_ParentCollectionItemId] ON [edfi].[StaffLanguageUs] ([Staff_DocumentId], [ParentCollectionItemId]);
 
 IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
@@ -35998,9 +35998,9 @@ IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     JOIN sys.tables t ON i.object_id = t.object_id
     JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'edfi' AND t.name = N'StateEducationAgencyAddressPeriod' AND i.name = N'IX_StateEducationAgencyAddressPeriod_ParentCollectionItemId_StateEducationAgency_DocumentId'
+    WHERE s.name = N'edfi' AND t.name = N'StateEducationAgencyAddressPeriod' AND i.name = N'IX_StateEducationAgencyAddressPeriod_StateEducationAgency_DocumentId_ParentCollectionItemId'
 )
-CREATE INDEX [IX_StateEducationAgencyAddressPeriod_ParentCollectionItemId_StateEducationAgency_DocumentId] ON [edfi].[StateEducationAgencyAddressPeriod] ([ParentCollectionItemId], [StateEducationAgency_DocumentId]);
+CREATE INDEX [IX_StateEducationAgencyAddressPeriod_StateEducationAgency_DocumentId_ParentCollectionItemId] ON [edfi].[StateEducationAgencyAddressPeriod] ([StateEducationAgency_DocumentId], [ParentCollectionItemId]);
 
 IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
@@ -36046,9 +36046,9 @@ IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     JOIN sys.tables t ON i.object_id = t.object_id
     JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'edfi' AND t.name = N'StateEducationAgencyIndicatorPeriod' AND i.name = N'IX_StateEducationAgencyIndicatorPeriod_ParentCollectionItemId_StateEducationAgency_DocumentId'
+    WHERE s.name = N'edfi' AND t.name = N'StateEducationAgencyIndicatorPeriod' AND i.name = N'IX_StateEducationAgencyIndicatorPeriod_StateEducationAgency_DocumentId_ParentCollectionItemId'
 )
-CREATE INDEX [IX_StateEducationAgencyIndicatorPeriod_ParentCollectionItemId_StateEducationAgency_DocumentId] ON [edfi].[StateEducationAgencyIndicatorPeriod] ([ParentCollectionItemId], [StateEducationAgency_DocumentId]);
+CREATE INDEX [IX_StateEducationAgencyIndicatorPeriod_StateEducationAgency_DocumentId_ParentCollectionItemId] ON [edfi].[StateEducationAgencyIndicatorPeriod] ([StateEducationAgency_DocumentId], [ParentCollectionItemId]);
 
 IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
@@ -36718,17 +36718,17 @@ IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     JOIN sys.tables t ON i.object_id = t.object_id
     JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'edfi' AND t.name = N'StudentAssessmentStudentObjectiveAssessmentPerformanceLevel' AND i.name = N'IX_StudentAssessmentStudentObjectiveAssessmentPerformanceLevel_ParentCollectionItemId_StudentAssessment_DocumentId'
+    WHERE s.name = N'edfi' AND t.name = N'StudentAssessmentStudentObjectiveAssessmentPerformanceLevel' AND i.name = N'IX_StudentAssessmentStudentObjectiveAssessmentPerformanceLevel_PerformanceLevelDescriptor_DescriptorId'
 )
-CREATE INDEX [IX_StudentAssessmentStudentObjectiveAssessmentPerformanceLevel_ParentCollectionItemId_StudentAssessment_DocumentId] ON [edfi].[StudentAssessmentStudentObjectiveAssessmentPerformanceLevel] ([ParentCollectionItemId], [StudentAssessment_DocumentId]);
+CREATE INDEX [IX_StudentAssessmentStudentObjectiveAssessmentPerformanceLevel_PerformanceLevelDescriptor_DescriptorId] ON [edfi].[StudentAssessmentStudentObjectiveAssessmentPerformanceLevel] ([PerformanceLevelDescriptor_DescriptorId]);
 
 IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     JOIN sys.tables t ON i.object_id = t.object_id
     JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'edfi' AND t.name = N'StudentAssessmentStudentObjectiveAssessmentPerformanceLevel' AND i.name = N'IX_StudentAssessmentStudentObjectiveAssessmentPerformanceLevel_PerformanceLevelDescriptor_DescriptorId'
+    WHERE s.name = N'edfi' AND t.name = N'StudentAssessmentStudentObjectiveAssessmentPerformanceLevel' AND i.name = N'IX_StudentAssessmentStudentObjectiveAssessmentPerformanceLevel_StudentAssessment_DocumentId_ParentCollectionItemId'
 )
-CREATE INDEX [IX_StudentAssessmentStudentObjectiveAssessmentPerformanceLevel_PerformanceLevelDescriptor_DescriptorId] ON [edfi].[StudentAssessmentStudentObjectiveAssessmentPerformanceLevel] ([PerformanceLevelDescriptor_DescriptorId]);
+CREATE INDEX [IX_StudentAssessmentStudentObjectiveAssessmentPerformanceLevel_StudentAssessment_DocumentId_ParentCollectionItemId] ON [edfi].[StudentAssessmentStudentObjectiveAssessmentPerformanceLevel] ([StudentAssessment_DocumentId], [ParentCollectionItemId]);
 
 IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
@@ -36742,17 +36742,17 @@ IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     JOIN sys.tables t ON i.object_id = t.object_id
     JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'edfi' AND t.name = N'StudentAssessmentStudentObjectiveAssessmentScoreResult' AND i.name = N'IX_StudentAssessmentStudentObjectiveAssessmentScoreResult_ParentCollectionItemId_StudentAssessment_DocumentId'
+    WHERE s.name = N'edfi' AND t.name = N'StudentAssessmentStudentObjectiveAssessmentScoreResult' AND i.name = N'IX_StudentAssessmentStudentObjectiveAssessmentScoreResult_ResultDatatypeTypeDescriptor_DescriptorId'
 )
-CREATE INDEX [IX_StudentAssessmentStudentObjectiveAssessmentScoreResult_ParentCollectionItemId_StudentAssessment_DocumentId] ON [edfi].[StudentAssessmentStudentObjectiveAssessmentScoreResult] ([ParentCollectionItemId], [StudentAssessment_DocumentId]);
+CREATE INDEX [IX_StudentAssessmentStudentObjectiveAssessmentScoreResult_ResultDatatypeTypeDescriptor_DescriptorId] ON [edfi].[StudentAssessmentStudentObjectiveAssessmentScoreResult] ([ResultDatatypeTypeDescriptor_DescriptorId]);
 
 IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     JOIN sys.tables t ON i.object_id = t.object_id
     JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'edfi' AND t.name = N'StudentAssessmentStudentObjectiveAssessmentScoreResult' AND i.name = N'IX_StudentAssessmentStudentObjectiveAssessmentScoreResult_ResultDatatypeTypeDescriptor_DescriptorId'
+    WHERE s.name = N'edfi' AND t.name = N'StudentAssessmentStudentObjectiveAssessmentScoreResult' AND i.name = N'IX_StudentAssessmentStudentObjectiveAssessmentScoreResult_StudentAssessment_DocumentId_ParentCollectionItemId'
 )
-CREATE INDEX [IX_StudentAssessmentStudentObjectiveAssessmentScoreResult_ResultDatatypeTypeDescriptor_DescriptorId] ON [edfi].[StudentAssessmentStudentObjectiveAssessmentScoreResult] ([ResultDatatypeTypeDescriptor_DescriptorId]);
+CREATE INDEX [IX_StudentAssessmentStudentObjectiveAssessmentScoreResult_StudentAssessment_DocumentId_ParentCollectionItemId] ON [edfi].[StudentAssessmentStudentObjectiveAssessmentScoreResult] ([StudentAssessment_DocumentId], [ParentCollectionItemId]);
 
 IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
@@ -37294,9 +37294,9 @@ IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     JOIN sys.tables t ON i.object_id = t.object_id
     JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'edfi' AND t.name = N'StudentEducationOrganizationAssociationAddressPeriod' AND i.name = N'IX_StudentEducationOrganizationAssociationAddressPeriod_ParentCollectionItemId_StudentEducationOrganizationAssociatio_7f7de14569'
+    WHERE s.name = N'edfi' AND t.name = N'StudentEducationOrganizationAssociationAddressPeriod' AND i.name = N'IX_StudentEducationOrganizationAssociationAddressPeriod_StudentEducationOrganizationAssociation_DocumentId_ParentColl_10acfdceb4'
 )
-CREATE INDEX [IX_StudentEducationOrganizationAssociationAddressPeriod_ParentCollectionItemId_StudentEducationOrganizationAssociatio_7f7de14569] ON [edfi].[StudentEducationOrganizationAssociationAddressPeriod] ([ParentCollectionItemId], [StudentEducationOrganizationAssociation_DocumentId]);
+CREATE INDEX [IX_StudentEducationOrganizationAssociationAddressPeriod_StudentEducationOrganizationAssociation_DocumentId_ParentColl_10acfdceb4] ON [edfi].[StudentEducationOrganizationAssociationAddressPeriod] ([StudentEducationOrganizationAssociation_DocumentId], [ParentCollectionItemId]);
 
 IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
@@ -37358,9 +37358,9 @@ IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     JOIN sys.tables t ON i.object_id = t.object_id
     JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'edfi' AND t.name = N'StudentEducationOrganizationAssociationDisabilityDesignation' AND i.name = N'IX_StudentEducationOrganizationAssociationDisabilityDesignation_ParentCollectionItemId_StudentEducationOrganizationAs_070f6c39eb'
+    WHERE s.name = N'edfi' AND t.name = N'StudentEducationOrganizationAssociationDisabilityDesignation' AND i.name = N'IX_StudentEducationOrganizationAssociationDisabilityDesignation_StudentEducationOrganizationAssociation_DocumentId_Pa_9bdd7d0c34'
 )
-CREATE INDEX [IX_StudentEducationOrganizationAssociationDisabilityDesignation_ParentCollectionItemId_StudentEducationOrganizationAs_070f6c39eb] ON [edfi].[StudentEducationOrganizationAssociationDisabilityDesignation] ([ParentCollectionItemId], [StudentEducationOrganizationAssociation_DocumentId]);
+CREATE INDEX [IX_StudentEducationOrganizationAssociationDisabilityDesignation_StudentEducationOrganizationAssociation_DocumentId_Pa_9bdd7d0c34] ON [edfi].[StudentEducationOrganizationAssociationDisabilityDesignation] ([StudentEducationOrganizationAssociation_DocumentId], [ParentCollectionItemId]);
 
 IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
@@ -37422,9 +37422,9 @@ IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     JOIN sys.tables t ON i.object_id = t.object_id
     JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'edfi' AND t.name = N'StudentEducationOrganizationAssociationLanguageUs' AND i.name = N'IX_StudentEducationOrganizationAssociationLanguageUs_ParentCollectionItemId_StudentEducationOrganizationAssociation_DocumentId'
+    WHERE s.name = N'edfi' AND t.name = N'StudentEducationOrganizationAssociationLanguageUs' AND i.name = N'IX_StudentEducationOrganizationAssociationLanguageUs_StudentEducationOrganizationAssociation_DocumentId_ParentCollectionItemId'
 )
-CREATE INDEX [IX_StudentEducationOrganizationAssociationLanguageUs_ParentCollectionItemId_StudentEducationOrganizationAssociation_DocumentId] ON [edfi].[StudentEducationOrganizationAssociationLanguageUs] ([ParentCollectionItemId], [StudentEducationOrganizationAssociation_DocumentId]);
+CREATE INDEX [IX_StudentEducationOrganizationAssociationLanguageUs_StudentEducationOrganizationAssociation_DocumentId_ParentCollectionItemId] ON [edfi].[StudentEducationOrganizationAssociationLanguageUs] ([StudentEducationOrganizationAssociation_DocumentId], [ParentCollectionItemId]);
 
 IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
@@ -37446,9 +37446,9 @@ IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     JOIN sys.tables t ON i.object_id = t.object_id
     JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'edfi' AND t.name = N'StudentEducationOrganizationAssociationStudentCharacteristicPeriod' AND i.name = N'IX_StudentEducationOrganizationAssociationStudentCharacteristicPeriod_ParentCollectionItemId_StudentEducationOrganiza_9da524c027'
+    WHERE s.name = N'edfi' AND t.name = N'StudentEducationOrganizationAssociationStudentCharacteristicPeriod' AND i.name = N'IX_StudentEducationOrganizationAssociationStudentCharacteristicPeriod_StudentEducationOrganizationAssociation_Documen_f813062079'
 )
-CREATE INDEX [IX_StudentEducationOrganizationAssociationStudentCharacteristicPeriod_ParentCollectionItemId_StudentEducationOrganiza_9da524c027] ON [edfi].[StudentEducationOrganizationAssociationStudentCharacteristicPeriod] ([ParentCollectionItemId], [StudentEducationOrganizationAssociation_DocumentId]);
+CREATE INDEX [IX_StudentEducationOrganizationAssociationStudentCharacteristicPeriod_StudentEducationOrganizationAssociation_Documen_f813062079] ON [edfi].[StudentEducationOrganizationAssociationStudentCharacteristicPeriod] ([StudentEducationOrganizationAssociation_DocumentId], [ParentCollectionItemId]);
 
 IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
@@ -37462,9 +37462,9 @@ IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     JOIN sys.tables t ON i.object_id = t.object_id
     JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'edfi' AND t.name = N'StudentEducationOrganizationAssociationStudentIndicatorPeriod' AND i.name = N'IX_StudentEducationOrganizationAssociationStudentIndicatorPeriod_ParentCollectionItemId_StudentEducationOrganizationA_60ef3eeb54'
+    WHERE s.name = N'edfi' AND t.name = N'StudentEducationOrganizationAssociationStudentIndicatorPeriod' AND i.name = N'IX_StudentEducationOrganizationAssociationStudentIndicatorPeriod_StudentEducationOrganizationAssociation_DocumentId_P_10cf35b33d'
 )
-CREATE INDEX [IX_StudentEducationOrganizationAssociationStudentIndicatorPeriod_ParentCollectionItemId_StudentEducationOrganizationA_60ef3eeb54] ON [edfi].[StudentEducationOrganizationAssociationStudentIndicatorPeriod] ([ParentCollectionItemId], [StudentEducationOrganizationAssociation_DocumentId]);
+CREATE INDEX [IX_StudentEducationOrganizationAssociationStudentIndicatorPeriod_StudentEducationOrganizationAssociation_DocumentId_P_10cf35b33d] ON [edfi].[StudentEducationOrganizationAssociationStudentIndicatorPeriod] ([StudentEducationOrganizationAssociation_DocumentId], [ParentCollectionItemId]);
 
 IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
@@ -37646,9 +37646,9 @@ IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     JOIN sys.tables t ON i.object_id = t.object_id
     JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'edfi' AND t.name = N'StudentHealthAdditionalImmunizationDate' AND i.name = N'IX_StudentHealthAdditionalImmunizationDate_ParentCollectionItemId_StudentHealth_DocumentId'
+    WHERE s.name = N'edfi' AND t.name = N'StudentHealthAdditionalImmunizationDate' AND i.name = N'IX_StudentHealthAdditionalImmunizationDate_StudentHealth_DocumentId_ParentCollectionItemId'
 )
-CREATE INDEX [IX_StudentHealthAdditionalImmunizationDate_ParentCollectionItemId_StudentHealth_DocumentId] ON [edfi].[StudentHealthAdditionalImmunizationDate] ([ParentCollectionItemId], [StudentHealth_DocumentId]);
+CREATE INDEX [IX_StudentHealthAdditionalImmunizationDate_StudentHealth_DocumentId_ParentCollectionItemId] ON [edfi].[StudentHealthAdditionalImmunizationDate] ([StudentHealth_DocumentId], [ParentCollectionItemId]);
 
 IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
@@ -37662,9 +37662,9 @@ IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     JOIN sys.tables t ON i.object_id = t.object_id
     JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'edfi' AND t.name = N'StudentHealthRequiredImmunizationDate' AND i.name = N'IX_StudentHealthRequiredImmunizationDate_ParentCollectionItemId_StudentHealth_DocumentId'
+    WHERE s.name = N'edfi' AND t.name = N'StudentHealthRequiredImmunizationDate' AND i.name = N'IX_StudentHealthRequiredImmunizationDate_StudentHealth_DocumentId_ParentCollectionItemId'
 )
-CREATE INDEX [IX_StudentHealthRequiredImmunizationDate_ParentCollectionItemId_StudentHealth_DocumentId] ON [edfi].[StudentHealthRequiredImmunizationDate] ([ParentCollectionItemId], [StudentHealth_DocumentId]);
+CREATE INDEX [IX_StudentHealthRequiredImmunizationDate_StudentHealth_DocumentId_ParentCollectionItemId] ON [edfi].[StudentHealthRequiredImmunizationDate] ([StudentHealth_DocumentId], [ParentCollectionItemId]);
 
 IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
@@ -39198,9 +39198,9 @@ IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     JOIN sys.tables t ON i.object_id = t.object_id
     JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'edfi' AND t.name = N'StudentSpecialEducationProgramAssociationDisabilityDesignation' AND i.name = N'IX_StudentSpecialEducationProgramAssociationDisabilityDesignation_ParentCollectionItemId_StudentSpecialEducationProgr_eb07dbe4ec'
+    WHERE s.name = N'edfi' AND t.name = N'StudentSpecialEducationProgramAssociationDisabilityDesignation' AND i.name = N'IX_StudentSpecialEducationProgramAssociationDisabilityDesignation_StudentSpecialEducationProgramAssociation_DocumentI_09145e2e3f'
 )
-CREATE INDEX [IX_StudentSpecialEducationProgramAssociationDisabilityDesignation_ParentCollectionItemId_StudentSpecialEducationProgr_eb07dbe4ec] ON [edfi].[StudentSpecialEducationProgramAssociationDisabilityDesignation] ([ParentCollectionItemId], [StudentSpecialEducationProgramAssociation_DocumentId]);
+CREATE INDEX [IX_StudentSpecialEducationProgramAssociationDisabilityDesignation_StudentSpecialEducationProgramAssociation_DocumentI_09145e2e3f] ON [edfi].[StudentSpecialEducationProgramAssociationDisabilityDesignation] ([StudentSpecialEducationProgramAssociation_DocumentId], [ParentCollectionItemId]);
 
 IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
@@ -39230,17 +39230,17 @@ IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     JOIN sys.tables t ON i.object_id = t.object_id
     JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'edfi' AND t.name = N'StudentSpecialEducationProgramAssociationSpecialEducationProgramServiceProvider' AND i.name = N'IX_StudentSpecialEducationProgramAssociationSpecialEducationProgramServiceProvider_ParentCollectionItemId_StudentSpec_2d80214f4c'
+    WHERE s.name = N'edfi' AND t.name = N'StudentSpecialEducationProgramAssociationSpecialEducationProgramServiceProvider' AND i.name = N'IX_StudentSpecialEducationProgramAssociationSpecialEducationProgramServiceProvider_SpecialEducationProgramServiceServ_fc61a77aa5'
 )
-CREATE INDEX [IX_StudentSpecialEducationProgramAssociationSpecialEducationProgramServiceProvider_ParentCollectionItemId_StudentSpec_2d80214f4c] ON [edfi].[StudentSpecialEducationProgramAssociationSpecialEducationProgramServiceProvider] ([ParentCollectionItemId], [StudentSpecialEducationProgramAssociation_DocumentId]);
+CREATE INDEX [IX_StudentSpecialEducationProgramAssociationSpecialEducationProgramServiceProvider_SpecialEducationProgramServiceServ_fc61a77aa5] ON [edfi].[StudentSpecialEducationProgramAssociationSpecialEducationProgramServiceProvider] ([SpecialEducationProgramServiceServiceProviderStaff_StaffUniqueId], [SpecialEducationProgramServiceServiceProviderStaff_DocumentId]);
 
 IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     JOIN sys.tables t ON i.object_id = t.object_id
     JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'edfi' AND t.name = N'StudentSpecialEducationProgramAssociationSpecialEducationProgramServiceProvider' AND i.name = N'IX_StudentSpecialEducationProgramAssociationSpecialEducationProgramServiceProvider_SpecialEducationProgramServiceServ_fc61a77aa5'
+    WHERE s.name = N'edfi' AND t.name = N'StudentSpecialEducationProgramAssociationSpecialEducationProgramServiceProvider' AND i.name = N'IX_StudentSpecialEducationProgramAssociationSpecialEducationProgramServiceProvider_StudentSpecialEducationProgramAsso_9fe3ef2901'
 )
-CREATE INDEX [IX_StudentSpecialEducationProgramAssociationSpecialEducationProgramServiceProvider_SpecialEducationProgramServiceServ_fc61a77aa5] ON [edfi].[StudentSpecialEducationProgramAssociationSpecialEducationProgramServiceProvider] ([SpecialEducationProgramServiceServiceProviderStaff_StaffUniqueId], [SpecialEducationProgramServiceServiceProviderStaff_DocumentId]);
+CREATE INDEX [IX_StudentSpecialEducationProgramAssociationSpecialEducationProgramServiceProvider_StudentSpecialEducationProgramAsso_9fe3ef2901] ON [edfi].[StudentSpecialEducationProgramAssociationSpecialEducationProgramServiceProvider] ([StudentSpecialEducationProgramAssociation_DocumentId], [ParentCollectionItemId]);
 
 IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
@@ -40094,9 +40094,9 @@ IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     JOIN sys.tables t ON i.object_id = t.object_id
     JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'tpdm' AND t.name = N'CandidateAddressPeriod' AND i.name = N'IX_CandidateAddressPeriod_ParentCollectionItemId_Candidate_DocumentId'
+    WHERE s.name = N'tpdm' AND t.name = N'CandidateAddressPeriod' AND i.name = N'IX_CandidateAddressPeriod_Candidate_DocumentId_ParentCollectionItemId'
 )
-CREATE INDEX [IX_CandidateAddressPeriod_ParentCollectionItemId_Candidate_DocumentId] ON [tpdm].[CandidateAddressPeriod] ([ParentCollectionItemId], [Candidate_DocumentId]);
+CREATE INDEX [IX_CandidateAddressPeriod_Candidate_DocumentId_ParentCollectionItemId] ON [tpdm].[CandidateAddressPeriod] ([Candidate_DocumentId], [ParentCollectionItemId]);
 
 IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
@@ -40118,17 +40118,17 @@ IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     JOIN sys.tables t ON i.object_id = t.object_id
     JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'tpdm' AND t.name = N'CandidateDisabilityDesignation' AND i.name = N'IX_CandidateDisabilityDesignation_DisabilityDesignationDescriptor_DescriptorId'
+    WHERE s.name = N'tpdm' AND t.name = N'CandidateDisabilityDesignation' AND i.name = N'IX_CandidateDisabilityDesignation_Candidate_DocumentId_ParentCollectionItemId'
 )
-CREATE INDEX [IX_CandidateDisabilityDesignation_DisabilityDesignationDescriptor_DescriptorId] ON [tpdm].[CandidateDisabilityDesignation] ([DisabilityDesignationDescriptor_DescriptorId]);
+CREATE INDEX [IX_CandidateDisabilityDesignation_Candidate_DocumentId_ParentCollectionItemId] ON [tpdm].[CandidateDisabilityDesignation] ([Candidate_DocumentId], [ParentCollectionItemId]);
 
 IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     JOIN sys.tables t ON i.object_id = t.object_id
     JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'tpdm' AND t.name = N'CandidateDisabilityDesignation' AND i.name = N'IX_CandidateDisabilityDesignation_ParentCollectionItemId_Candidate_DocumentId'
+    WHERE s.name = N'tpdm' AND t.name = N'CandidateDisabilityDesignation' AND i.name = N'IX_CandidateDisabilityDesignation_DisabilityDesignationDescriptor_DescriptorId'
 )
-CREATE INDEX [IX_CandidateDisabilityDesignation_ParentCollectionItemId_Candidate_DocumentId] ON [tpdm].[CandidateDisabilityDesignation] ([ParentCollectionItemId], [Candidate_DocumentId]);
+CREATE INDEX [IX_CandidateDisabilityDesignation_DisabilityDesignationDescriptor_DescriptorId] ON [tpdm].[CandidateDisabilityDesignation] ([DisabilityDesignationDescriptor_DescriptorId]);
 
 IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
@@ -40230,17 +40230,17 @@ IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     JOIN sys.tables t ON i.object_id = t.object_id
     JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'tpdm' AND t.name = N'CandidateLanguageUs' AND i.name = N'IX_CandidateLanguageUs_LanguageUseDescriptor_DescriptorId'
+    WHERE s.name = N'tpdm' AND t.name = N'CandidateLanguageUs' AND i.name = N'IX_CandidateLanguageUs_Candidate_DocumentId_ParentCollectionItemId'
 )
-CREATE INDEX [IX_CandidateLanguageUs_LanguageUseDescriptor_DescriptorId] ON [tpdm].[CandidateLanguageUs] ([LanguageUseDescriptor_DescriptorId]);
+CREATE INDEX [IX_CandidateLanguageUs_Candidate_DocumentId_ParentCollectionItemId] ON [tpdm].[CandidateLanguageUs] ([Candidate_DocumentId], [ParentCollectionItemId]);
 
 IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     JOIN sys.tables t ON i.object_id = t.object_id
     JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'tpdm' AND t.name = N'CandidateLanguageUs' AND i.name = N'IX_CandidateLanguageUs_ParentCollectionItemId_Candidate_DocumentId'
+    WHERE s.name = N'tpdm' AND t.name = N'CandidateLanguageUs' AND i.name = N'IX_CandidateLanguageUs_LanguageUseDescriptor_DescriptorId'
 )
-CREATE INDEX [IX_CandidateLanguageUs_ParentCollectionItemId_Candidate_DocumentId] ON [tpdm].[CandidateLanguageUs] ([ParentCollectionItemId], [Candidate_DocumentId]);
+CREATE INDEX [IX_CandidateLanguageUs_LanguageUseDescriptor_DescriptorId] ON [tpdm].[CandidateLanguageUs] ([LanguageUseDescriptor_DescriptorId]);
 
 IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i

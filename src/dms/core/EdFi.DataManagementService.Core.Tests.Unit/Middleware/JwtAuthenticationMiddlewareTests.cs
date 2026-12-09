@@ -40,13 +40,12 @@ public class JwtAuthenticationMiddlewareTests
         using var cancellationSource = new CancellationTokenSource();
         var frontendRequest = new FrontendRequest(
             Path: "/ed-fi/students",
-            Body: null,
             Form: null,
             Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             {
                 ["Authorization"] = "Bearer valid-token",
             },
-            QueryParameters: [],
+            QueryString: string.Empty,
             TraceId: new TraceId("123"),
             RouteQualifiers: []
         );
@@ -100,13 +99,12 @@ public class JwtAuthenticationMiddlewareTests
         {
             var frontendRequest = new FrontendRequest(
                 Path: "/ed-fi/students",
-                Body: null,
                 Form: null,
                 Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 {
                     ["Authorization"] = "Bearer valid-token",
                 },
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("123"),
                 RouteQualifiers: []
             );
@@ -174,13 +172,12 @@ public class JwtAuthenticationMiddlewareTests
         {
             var frontendRequest = new FrontendRequest(
                 Path: "/ed-fi/students",
-                Body: null,
                 Form: null,
                 Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 {
                     ["Authorization"] = "Bearer invalid-token",
                 },
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("123"),
                 RouteQualifiers: []
             );
@@ -257,10 +254,9 @@ public class JwtAuthenticationMiddlewareTests
         {
             var frontendRequest = new FrontendRequest(
                 Path: "/ed-fi/students",
-                Body: null,
                 Form: null,
                 Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("123"),
                 RouteQualifiers: []
             );
@@ -309,13 +305,12 @@ public class JwtAuthenticationMiddlewareTests
         {
             var frontendRequest = new FrontendRequest(
                 Path: "/ed-fi/students",
-                Body: null,
                 Form: null,
                 Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 {
                     ["Authorization"] = "Basic dXNlcjpwYXNz",
                 },
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("123"),
                 RouteQualifiers: []
             );
@@ -371,13 +366,12 @@ public class JwtAuthenticationMiddlewareTests
         {
             var frontendRequest = new FrontendRequest(
                 Path: "/ed-fi/students",
-                Body: null,
                 Form: null,
                 Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 {
                     ["Authorization"] = _authHeader,
                 },
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("123"),
                 RouteQualifiers: []
             );
@@ -424,13 +418,12 @@ public class JwtAuthenticationMiddlewareTests
         {
             var frontendRequest = new FrontendRequest(
                 Path: "/ed-fi/students",
-                Body: null,
                 Form: null,
                 Headers: new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 {
                     ["authorization"] = "Bearer valid-token",
                 }, // lowercase
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("123"),
                 RouteQualifiers: []
             );

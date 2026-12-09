@@ -58,6 +58,11 @@ public sealed record RelationalParameter
 
     public object? Value { get; }
 
+    /// <summary>
+    /// Provider-specific configuration. A binding site invokes it after it assigns the parameter's name and
+    /// <see cref="DbParameter.Value"/>: the SQL Server declarations read the value to refuse one wider than its
+    /// column and to round a decimal to the column's scale, so configuring first would skip both.
+    /// </summary>
     public Action<DbParameter>? ConfigureParameter { get; }
 }
 
@@ -74,10 +79,20 @@ internal static class SessionRelationalCommandFactory
         ArgumentNullException.ThrowIfNull(command);
 
         var dbCommand = connection.CreateCommand();
-        dbCommand.Transaction = transaction;
-        dbCommand.CommandText = command.CommandText;
 
-        AddParameters(dbCommand, command.Parameters);
+        try
+        {
+            dbCommand.Transaction = transaction;
+            dbCommand.CommandText = command.CommandText;
+
+            // A parameter configurator can refuse its value, for example a string wider than its column.
+            AddParameters(dbCommand, command.Parameters);
+        }
+        catch
+        {
+            dbCommand.Dispose();
+            throw;
+        }
 
         return dbCommand;
     }

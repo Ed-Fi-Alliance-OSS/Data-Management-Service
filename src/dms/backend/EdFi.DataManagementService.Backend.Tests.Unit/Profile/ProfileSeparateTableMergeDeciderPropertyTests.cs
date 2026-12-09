@@ -25,7 +25,8 @@ public class Given_Generated_Profile_Separate_Table_Merges
     }
 
     // Independent decision table: unlisted combinations are caller-contract failures.
-    // Insert is further restricted by the generated request's creatability.
+    // A present request that the stored side does not show as present creates the scope, so the
+    // generated request's creatability further restricts it, whether it inserts a row or reuses one.
     private static readonly IReadOnlyDictionary<
         (Presence Request, Presence Stored, bool Row),
         ProfileSeparateTableMergeOutcome
@@ -36,7 +37,7 @@ public class Given_Generated_Profile_Separate_Table_Merges
         [(Presence.Present, Presence.Absent, false)] = ProfileSeparateTableMergeOutcome.Insert,
         [(Presence.Present, Presence.Hidden, false)] = ProfileSeparateTableMergeOutcome.Insert,
         [(Presence.Present, Presence.Missing, true)] = ProfileSeparateTableMergeOutcome.Insert,
-        [(Presence.Present, Presence.Absent, true)] = ProfileSeparateTableMergeOutcome.Insert,
+        [(Presence.Present, Presence.Absent, true)] = ProfileSeparateTableMergeOutcome.Update,
         [(Presence.Present, Presence.Present, true)] = ProfileSeparateTableMergeOutcome.Update,
         [(Presence.Absent, Presence.Present, true)] = ProfileSeparateTableMergeOutcome.Delete,
         [(Presence.Missing, Presence.Hidden, true)] = ProfileSeparateTableMergeOutcome.Preserve,
@@ -82,7 +83,11 @@ public class Given_Generated_Profile_Separate_Table_Merges
                         );
                     if (_outcomes.TryGetValue((request, stored, row), out var expected))
                     {
-                        if (expected == ProfileSeparateTableMergeOutcome.Insert && !creatable)
+                        if (
+                            request == Presence.Present
+                            && (stored, row) != (Presence.Present, true)
+                            && !creatable
+                        )
                         {
                             expected = ProfileSeparateTableMergeOutcome.RejectCreateDenied;
                         }

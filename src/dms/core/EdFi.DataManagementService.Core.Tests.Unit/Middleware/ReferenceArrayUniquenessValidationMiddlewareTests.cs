@@ -78,10 +78,9 @@ public class ReferenceArrayUniquenessValidationMiddlewareTests
     {
         FrontendRequest frontEndRequest = new(
             Path: $"ed-fi/{endpointName}",
-            Body: jsonBody,
             Form: null,
             Headers: [],
-            QueryParameters: [],
+            QueryString: string.Empty,
             TraceId: new TraceId(""),
             RouteQualifiers: []
         );
@@ -123,10 +122,9 @@ public class ReferenceArrayUniquenessValidationMiddlewareTests
     {
         FrontendRequest frontEndRequest = new(
             Path: $"ed-fi/{endpointName}",
-            Body: jsonBody,
             Form: null,
             Headers: [],
-            QueryParameters: [],
+            QueryString: string.Empty,
             TraceId: new TraceId(""),
             RouteQualifiers: []
         );
@@ -203,10 +201,9 @@ public class ReferenceArrayUniquenessValidationMiddlewareTests
     {
         FrontendRequest frontEndRequest = new(
             Path: $"ed-fi/{endpointName}",
-            Body: rawJsonBody,
             Form: null,
             Headers: [],
-            QueryParameters: [],
+            QueryString: string.Empty,
             TraceId: new TraceId(""),
             RouteQualifiers: []
         );

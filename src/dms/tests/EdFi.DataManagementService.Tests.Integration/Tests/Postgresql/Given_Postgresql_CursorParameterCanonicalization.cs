@@ -10,10 +10,8 @@ using EdFi.DataManagementService.Tests.Integration.Scenarios;
 namespace EdFi.DataManagementService.Tests.Integration.Tests.Postgresql;
 
 /// <summary>
-/// PostgreSQL cross-boundary proof that the query-parameter value selected at the HTTP boundary is
-/// the value cursor validation reasons about. Parameter canonicalization and cursor validation are
-/// provider-neutral, so there is no SQL Server twin; the leased database is required only because
-/// query validation sits behind fingerprint resolution.
+/// Exercises Core's handling of repeated cursor parameters through HTTP. Query validation follows
+/// database fingerprint resolution, so this provider-neutral behavior is tested with a PostgreSQL lease.
 /// </summary>
 public sealed class Given_Postgresql_CursorParameterCanonicalization : PostgresqlApiIntegrationTestBase
 {

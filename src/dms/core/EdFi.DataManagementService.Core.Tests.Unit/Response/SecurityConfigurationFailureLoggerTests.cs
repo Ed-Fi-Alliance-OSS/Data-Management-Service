@@ -31,11 +31,10 @@ public class SecurityConfigurationFailureLoggerTests
     )
     {
         FrontendRequest frontendRequest = new(
-            Body: null,
             Form: null,
             Headers: [],
             Path: "ed-fi/schools",
-            QueryParameters: [],
+            QueryString: string.Empty,
             TraceId: new TraceId("traceId"),
             RouteQualifiers: []
         );

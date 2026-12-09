@@ -61,21 +61,13 @@ public class ValidateQueryMiddlewareCursorTests
             .WithEndProject()
             .ToApiSchemaDocuments();
 
-    private static RequestInfo RequestInfoFor(
-        EffectiveTargetKind targetKind,
-        params (string Key, string Value)[] queryParameters
-    )
+    private static RequestInfo RequestInfoFor(EffectiveTargetKind targetKind, string queryString)
     {
         FrontendRequest frontendRequest = new(
             Path: "/ed-fi/academicWeeks",
-            Body: null,
             Form: null,
             Headers: [],
-            QueryParameters: queryParameters.ToDictionary(
-                static parameter => parameter.Key,
-                static parameter => parameter.Value,
-                StringComparer.Ordinal
-            ),
+            QueryString: queryString,
             TraceId: new TraceId(TraceId),
             RouteQualifiers: []
         );
@@ -135,7 +127,7 @@ public class ValidateQueryMiddlewareCursorTests
         params (string Key, string Value)[] queryParameters
     )
     {
-        RequestInfo requestInfo = RequestInfoFor(targetKind, queryParameters);
+        RequestInfo requestInfo = RequestInfoFor(targetKind, BuildQueryString(queryParameters));
 
         await middleware.Execute(requestInfo, NullNext);
 
@@ -401,6 +393,23 @@ public class ValidateQueryMiddlewareCursorTests
     [Parallelizable]
     public class Given_A_Valid_Cursor_Request : ValidateQueryMiddlewareCursorTests
     {
+        // ZCw3LDQy encodes a DocumentId cursor from 7 through 42.
+        [TestCase("?pageToken=bad&pageToken=ZCw3LDQy&pageSize=bad&pageSize=25")]
+        [TestCase("?pageToken=bad&PAGETOKEN=ZCw3LDQy&pageSize=bad&PAGESIZE=25")]
+        public async Task It_applies_the_final_token_and_page_size(string queryString)
+        {
+            RequestInfo requestInfo = RequestInfoFor(EffectiveTargetKind.Primary, queryString);
+
+            await ValidateQueryMiddlewareTests
+                .Middleware()
+                .Execute(requestInfo, ValidateQueryMiddlewareTests.NextAnsweringOk(requestInfo));
+
+            requestInfo.FrontendResponse.StatusCode.Should().Be(200);
+            requestInfo
+                .CollectionPaging.Should()
+                .Be(new CollectionPaging.Cursor(new CursorRange(7, 42), new PageSize(25)));
+        }
+
         [Test]
         public async Task It_applies_the_decoded_range_and_page_size()
         {
@@ -889,13 +898,11 @@ public class ValidateQueryMiddlewareCursorTests
         /// request because ResolveMappingSetMiddleware runs ahead of this step in that pipeline, so the
         /// provider a rejection reports is a real one.
         /// </summary>
-        private static async Task<RecordingCollectionPagingTelemetry> ExecuteRecording(
-            params (string Key, string Value)[] queryParameters
-        )
+        private static async Task<RecordingCollectionPagingTelemetry> ExecuteRecording(string queryString)
         {
             RecordingCollectionPagingTelemetry telemetry = new();
 
-            RequestInfo requestInfo = RequestInfoFor(EffectiveTargetKind.Primary, queryParameters);
+            RequestInfo requestInfo = RequestInfoFor(EffectiveTargetKind.Primary, queryString);
             requestInfo.MappingSet = RelationalWriteSeamFixture
                 .Create()
                 .CreateSupportedMappingSet(SqlDialect.Pgsql);
@@ -910,11 +917,11 @@ public class ValidateQueryMiddlewareCursorTests
         // A rejected cursor request must report cursor. RequestInfo.CollectionPaging is assigned only at
         // the accepting exit, so reading paging mode from request state would report every rejected
         // cursor request as traditional traffic.
-        [TestCase("!!!", TestName = "{m}(undecodable token)")]
-        [TestCase("", TestName = "{m}(empty token)")]
-        public async Task It_reports_a_rejected_cursor_request_as_cursor(string pageToken)
+        [TestCase("?PAGETOKEN=!!!", TestName = "{m}(undecodable mixed-case token)")]
+        [TestCase("?pageToken=", TestName = "{m}(empty token)")]
+        public async Task It_reports_a_rejected_cursor_request_as_cursor(string queryString)
         {
-            RecordingCollectionPagingTelemetry telemetry = await ExecuteRecording(("pageToken", pageToken));
+            RecordingCollectionPagingTelemetry telemetry = await ExecuteRecording(queryString);
 
             CollectionPagingMeasurement measurement = telemetry.Single;
 
@@ -930,7 +937,7 @@ public class ValidateQueryMiddlewareCursorTests
         [Test]
         public async Task It_reports_a_page_size_without_a_token_as_cursor()
         {
-            RecordingCollectionPagingTelemetry telemetry = await ExecuteRecording(("pageSize", "5"));
+            RecordingCollectionPagingTelemetry telemetry = await ExecuteRecording("?pageSize=5");
 
             telemetry.Single.PagingMode.Should().Be("cursor");
         }
@@ -952,7 +959,9 @@ public class ValidateQueryMiddlewareCursorTests
             (string Key, string Value)[] queryParameters
         )
         {
-            RecordingCollectionPagingTelemetry telemetry = await ExecuteRecording(queryParameters);
+            RecordingCollectionPagingTelemetry telemetry = await ExecuteRecording(
+                BuildQueryString(queryParameters)
+            );
 
             CollectionPagingMeasurement measurement = telemetry.Single;
 
@@ -967,7 +976,7 @@ public class ValidateQueryMiddlewareCursorTests
         [Test]
         public async Task It_records_no_duration_for_a_rejection()
         {
-            RecordingCollectionPagingTelemetry telemetry = await ExecuteRecording(("limit", "-1"));
+            RecordingCollectionPagingTelemetry telemetry = await ExecuteRecording("?limit=-1");
 
             telemetry.Single.Duration.Should().BeNull();
             telemetry.Single.Requested.Should().BeNull();
@@ -978,11 +987,7 @@ public class ValidateQueryMiddlewareCursorTests
         public async Task It_counts_nothing_for_a_request_it_accepts()
         {
             RecordingCollectionPagingTelemetry telemetry = new();
-            RequestInfo requestInfo = RequestInfoFor(
-                EffectiveTargetKind.Primary,
-                ("schoolId", "1"),
-                ("limit", "25")
-            );
+            RequestInfo requestInfo = RequestInfoFor(EffectiveTargetKind.Primary, "?schoolId=1&limit=25");
 
             await ValidateQueryMiddlewareTests.Middleware(telemetry).Execute(requestInfo, NullNext);
 
@@ -995,7 +1000,7 @@ public class ValidateQueryMiddlewareCursorTests
         [Test]
         public async Task It_still_answers_the_rejection_when_recording_throws()
         {
-            RequestInfo requestInfo = RequestInfoFor(EffectiveTargetKind.Primary, ("limit", "-1"));
+            RequestInfo requestInfo = RequestInfoFor(EffectiveTargetKind.Primary, "?limit=-1");
 
             await ValidateQueryMiddlewareTests
                 .Middleware(new ThrowingCollectionPagingTelemetry())

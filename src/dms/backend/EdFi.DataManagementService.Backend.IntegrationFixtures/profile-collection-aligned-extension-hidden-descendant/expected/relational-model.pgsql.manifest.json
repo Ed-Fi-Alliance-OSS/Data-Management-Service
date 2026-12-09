@@ -30,7 +30,7 @@
   "abstract_union_views": [],
   "indexes": [
     {
-      "name": "IX_ParentResourceExtensionParent_BaseCollectionItemI_cb97dc7774",
+      "name": "IX_ParentResourceExtensionParent_ParentResource_Docu_9df3710f99",
       "table": {
         "schema": "aligned",
         "name": "ParentResourceExtensionParent"
@@ -38,8 +38,8 @@
       "kind": "ForeignKeySupport",
       "is_unique": false,
       "key_columns": [
-        "BaseCollectionItemId",
-        "ParentResource_DocumentId"
+        "ParentResource_DocumentId",
+        "BaseCollectionItemId"
       ]
     },
     {

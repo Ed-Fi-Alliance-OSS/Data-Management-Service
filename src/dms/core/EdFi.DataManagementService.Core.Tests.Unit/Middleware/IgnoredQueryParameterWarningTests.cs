@@ -184,10 +184,9 @@ public class IgnoredQueryParameterWarningTests
             new(
                 new FrontendRequest(
                     Path: "/ed-fi/academicWeeks",
-                    Body: null,
                     Form: null,
                     Headers: [],
-                    QueryParameters: [],
+                    QueryString: string.Empty,
                     TraceId: new TraceId("warning-trace-id"),
                     RouteQualifiers: []
                 ),
@@ -303,10 +302,9 @@ public class IgnoredQueryParameterWarningTests
             RequestInfo requestInfo = new(
                 new FrontendRequest(
                     Path: "/ed-fi/academicWeeks",
-                    Body: null,
                     Form: null,
                     Headers: [],
-                    QueryParameters: [],
+                    QueryString: string.Empty,
                     TraceId: new TraceId("t"),
                     RouteQualifiers: []
                 ),
