@@ -177,6 +177,21 @@ variables through your secret store or private shell. Each value is a direct
 provider connection string specifying the server and existing writable
 database. Include every primary served by the deployment you will restart.
 
+For a **PostgreSQL CMS and each PostgreSQL primary**, include
+`Options=-c quote_all_identifiers=off` in the upgrade utility's Npgsql
+connection string. With `quote_all_identifiers=on`, PostgreSQL adds quotes
+when it renders catalog definitions, so the utility can report a catalog
+mismatch on a valid database. The following example omits credentials.
+
+| Upgrade connection variable | Example value |
+| --- | --- |
+| `UPGRADE811_CMS_CONNECTION` | `Host=db.example.org;Database=cms;Options=-c quote_all_identifiers=off` |
+| `UPGRADE811_DISTRICT_PG_CONNECTION` | `Host=db.example.org;Database=district;Options=-c quote_all_identifiers=off` |
+
+Use these connection strings for both `dry-run` and `apply`. The option
+takes effect each time the utility opens a connection, including the new
+connections it opens during apply. It applies only to those upgrade sessions.
+
 For **each SQL Server primary pending native conversion**, both `dry-run`
 and `apply` must connect as effective database principal **`dbo`**. Verify on
 that connection with `SELECT DB_NAME(), USER_NAME();`. The pinned guard uses
