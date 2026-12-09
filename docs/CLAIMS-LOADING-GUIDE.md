@@ -746,6 +746,67 @@ lacks, so the export shows whether the grant took effect. The claim set and cred
 Configuration Service needs are described under
 [Provisioning the Configuration Service credential](./EDUCATION-ORGANIZATION-PROJECTION.md#provisioning-the-configuration-service-credential).
 
+### Upgrading an Existing Deployment: API Publisher Reader Survey Access
+
+The embedded DS 6.1 claims grant the shipped `EdFiAPIPublisherReader` claim set `Read` and
+`ReadChanges` on `http://ed-fi.org/identity/claims/domains/surveyDomain`, with no strategy
+overrides. The domain's `NamespaceBased` defaults therefore apply to all nine survey resources, so
+the Reader can read them and their changes only inside its namespaces, and still cannot create,
+update or delete. DS 5.2 is unchanged: its survey domain is nested under `relationshipBasedData`,
+from which the Reader already inherits `Read` and `ReadChanges`.
+
+Because claims are loaded only into an empty database, the database upgrade
+(`0043_Add_APIPublisherReader_Survey_Reads`, one script for PostgreSQL and one for SQL Server)
+patches an existing catalog's stored hierarchy in place. It classifies the stored policy first and
+writes nothing unless the result is safe:
+
+| Stored state | Outcome |
+| --- | --- |
+| Both `ClaimSet` and `ClaimsHierarchy` empty | Not changed; the first claims load uses the configured source |
+| DS 6.1 root survey domain without a Reader assignment | `Read` and `ReadChanges` are added |
+| Compatible partial Reader assignment (only one action, or none) | The missing action(s) are appended; existing action objects, order and spelling are kept |
+| Reader already correct, in any letter case | Not changed: no hierarchy write, no token or audit change |
+| DS 5.2 survey domain nested under `relationshipBasedData` with the inherited actions | Not changed |
+| Anything else (see below) | The deployment stops with an error naming `0043_Add_APIPublisherReader_Survey_Reads`, a stable reason and the JSON location; nothing is written and the script is not journaled |
+
+Conflicts, each reported by its reason: `hierarchy-missing`, `multiple-hierarchies`,
+`hierarchy-not-array`, `claim-not-object`, `claims-not-array`, `malformed-policy`,
+`survey-domain-missing`, `survey-domain-duplicate`, `survey-domain-placement`,
+`reader-catalog-missing`, `reader-catalog-duplicate`, `reader-assignment-duplicate`,
+`reader-action-duplicate`, `reader-action-unsupported` (including any write action),
+`reader-override`, `domain-default-incompatible`, `reader-effective-policy` and
+`reader-leaf-not-granted`. The upgrade never strips a Reader write grant, rewrites an override or
+creates the Reader claim set for you. Review the named location, correct that policy, and deploy
+again; the same script is retried because it was not journaled.
+
+Other claim sets and unrelated customizations are left exactly as they are. Claim-set names match
+case-insensitively but exactly otherwise (a trailing space or non-ASCII look-alike is a different
+name), and the stored spelling is kept. When the hierarchy changes, its last-modified value
+advances, so a writer still holding the pre-upgrade hierarchy gets a conflict instead of removing
+the grant. The script locks the hierarchy while it runs and classifies the latest committed
+state; if that state is a conflict it is rolled back.
+
+**Run the database deployment.** With `DeployDatabaseOnStartup` enabled, starting the new
+Configuration Service version runs it. With it disabled, run the installer yourself, supplying the
+connection string from your own secret store (do not paste credentials into scripts or tickets):
+
+```
+EdFi.DmsConfigurationService.Backend.Installer --engine postgresql|mssql --connectionString <value>
+```
+
+**Keep the claims source current.** `POST /management/reload-claims` and
+`POST /management/upload-claims` replace the whole stored hierarchy with their source, and this
+one-time upgrade does not run again (its journal entry exists). A Filesystem or uploaded source
+that predates this change removes the Reader's survey grant when applied. Update it to carry the
+two-action assignment (and, for DS 6.1, the namespace defaults) before replacing; Hybrid mode
+starts from the corrected embedded base. No forced normalization is added to the loader.
+
+**Activation.** The Configuration Service reads the stored policy on every request, but the Data
+Management Service caches it per process and tenant. A changed Reader policy takes effect when that
+cache expires (600 seconds by default), when the process restarts, or after the role-protected
+`POST /management/reload-claimsets` on each relevant process and tenant. Do not enable unrestricted
+claims loading in production for this upgrade.
+
 ### Upgrading an Existing Deployment: Fragment Grant Names
 
 Earlier releases converted every non-parent fragment entry's name to its singular form before matching it, so an entry naming a claim that ends in `s`, such as `domains/educationOrganizations` or `ed-fi/candidateDemographics`, matched nothing and was skipped without a warning.
