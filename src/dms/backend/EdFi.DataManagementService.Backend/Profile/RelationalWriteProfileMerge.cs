@@ -193,12 +193,14 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
             ),
         };
 
-        // Honor Core's deferred C4 creatability for flattened root-table-owned
-        // embedded-object non-collection scopes. Per-scope creatability is otherwise enforced
-        // only for the root resource via RootResourceCreatable, for separate-table scopes via
-        // the separate-table decider, and for collection items via the collection planner. A
-        // flattened scope such as the Assessment contentStandard has no separate table, so its
-        // non-creatable result would be dropped and a non-creatable create silently allowed.
+        // Honor Core's deferred C4 creatability for flattened embedded-object non-collection
+        // scopes, owned by the root table or by a collection item's table. Per-scope
+        // creatability is otherwise enforced only for the root resource via
+        // RootResourceCreatable, for separate-table scopes via the separate-table decider, and
+        // for collection items via the collection planner. A flattened scope such as the
+        // Assessment contentStandard, or the performanceLevel of a GraduationPlan
+        // requiredAssessments item, has no separate table, so its non-creatable result would be
+        // dropped and a non-creatable create silently allowed, even inside a matched item.
         var flattenedScopeTableScopes = new HashSet<string>(
             request.WritePlan.TablePlansInDependencyOrder.Select(plan => plan.TableModel.JsonScope.Canonical),
             StringComparer.Ordinal
@@ -434,11 +436,13 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
     }
 
     /// <summary>
-    /// Detects a flattened (root-table-owned) embedded-object non-collection scope that Core's
-    /// C4 marked non-creatable and that is being newly created (request VisiblePresent, no
-    /// matching visible stored scope). Mirrors the separate-table decider's RejectCreateDenied
-    /// for the flattened case the separate-table / collection paths do not reach. Returns null
-    /// when no such scope is found.
+    /// Detects a flattened embedded-object non-collection scope, owned by the root table or by a
+    /// collection item's table, that Core's C4 marked non-creatable and that is being newly
+    /// created (request VisiblePresent, no visible stored scope at the same address, which
+    /// includes the ancestor collection items). Mirrors the separate-table decider's
+    /// RejectCreateDenied for the flattened case the separate-table decider and the collection
+    /// planner do not reach, including an object a request adds to a matched collection item.
+    /// Returns null when no such scope is found.
     /// </summary>
     internal static ProfileCreatabilityRejection? DetectFlattenedScopeCreatabilityRejection(
         IReadOnlyList<RequestScopeState> requestScopeStates,
@@ -466,14 +470,12 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
     {
         string scope = requestScope.Address.JsonScope;
 
-        // Root creatability is enforced via RootResourceCreatable; scopes with their own table
-        // via the separate-table decider; scopes nested in collections per-item by the walker.
-        // Only flattened (root-table-owned) non-collection scopes reach this enforcement.
-        if (
-            scope == "$"
-            || !requestScope.Address.AncestorCollectionInstances.IsEmpty
-            || tableScopes.Contains(scope)
-        )
+        // Root creatability is enforced via RootResourceCreatable and scopes with their own table
+        // via the separate-table decider. A flattened non-collection scope, owned by the root
+        // table or by a collection item's table, reaches this enforcement: the collection
+        // planner decides only whether an item may be created, so an object a request adds to
+        // a stored item is checked here, against the stored scope of the same item.
+        if (scope == "$" || tableScopes.Contains(scope))
         {
             return false;
         }

@@ -97,6 +97,8 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         "application/vnd.ed-fi.school.school-internationaladdresses-excludes-countrydescriptor.writable+json";
     private const string InternationalAddressHiddenCountryFilterWritable =
         "application/vnd.ed-fi.school.school-internationaladdresses-filter-hidden-countrydescriptor.writable+json";
+    private const string PerformanceLevelReportingMethodExcludedWritable =
+        "application/vnd.ed-fi.graduationplan.requiredassessment-performancelevel-excludes-reportingmethod.writable+json";
     private const string AddressLocaleFilterReadable =
         "application/vnd.ed-fi.school.school-addresses-filter-localedescriptor.readable+json";
     private const string PropertyGradeLevelsReadable =
@@ -2595,6 +2597,109 @@ internal static class ExcludeOnlyListedMembersProfileScenario
             .DeepEquals(read["addresses"], new JsonArray(withLocale.DeepClone()))
             .Should()
             .BeTrue("only the address whose locale passes the filter is read, with its key: {0}", read);
+    }
+
+    /// <summary>
+    /// A PUT through a profile that hides the assessmentReportingMethodDescriptor a performanceLevel
+    /// object requires is refused when it adds a performanceLevel to a stored requiredAssessments
+    /// item that has none, whether it leaves the descriptor out or sends one the profile discards.
+    /// The object lives in the item's table, so without the check the plan would store it without
+    /// the required descriptor. The stored item stays as it was.
+    /// </summary>
+    public static async Task It_refuses_an_object_a_put_adds_to_a_stored_item_when_the_profile_hides_its_required_member(
+        ApiIntegrationHarness harness
+    )
+    {
+        await SeedAssessmentKeyedPlanPrerequisitesAsync(harness, 593150);
+        string location = await CreateAsync(
+            harness,
+            GraduationPlansEndpoint,
+            AssessmentKeyedPlan(593150, 24, "LISTED-MEMBERS-B")
+        );
+
+        foreach (bool sendsHiddenDescriptor in new[] { false, true })
+        {
+            JsonObject put = AssessmentKeyedPlan(593150, 24, "LISTED-MEMBERS-B");
+            put["id"] = location.Split('/')[^1];
+            var performanceLevel = new JsonObject
+            {
+                ["performanceLevelDescriptor"] = Descriptor("PerformanceLevelDescriptor", "Proficient"),
+            };
+            if (sendsHiddenDescriptor)
+            {
+                performanceLevel["assessmentReportingMethodDescriptor"] = Descriptor(
+                    "AssessmentReportingMethodDescriptor",
+                    "Scale score"
+                );
+            }
+            put["requiredAssessments"]![0]!["performanceLevel"] = performanceLevel;
+
+            using HttpResponseMessage response = await SendAsync(
+                harness,
+                HttpMethod.Put,
+                location,
+                put,
+                PerformanceLevelReportingMethodExcludedWritable
+            );
+            string body = await response.Content.ReadAsStringAsync();
+            response.StatusCode.Should().Be(HttpStatusCode.BadRequest, $"{sendsHiddenDescriptor}: {body}");
+            JsonNode.Parse(body)!["type"]!.GetValue<string>().Should().Be(DataPolicyEnforcedType, body);
+        }
+
+        JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
+        stored["requiredAssessments"]![0]!
+            .AsObject()
+            .ContainsKey("performanceLevel")
+            .Should()
+            .BeFalse($"the refused requests add nothing: {stored}");
+    }
+
+    /// <summary>
+    /// A PUT through the same profile may leave the hidden assessmentReportingMethodDescriptor out of
+    /// the performanceLevel a stored requiredAssessments item has: it applies the visible change and
+    /// keeps the stored descriptor.
+    /// </summary>
+    public static async Task It_updates_the_object_a_stored_item_has_omitting_the_required_member_the_profile_hides(
+        ApiIntegrationHarness harness
+    )
+    {
+        await SeedAssessmentKeyedPlanPrerequisitesAsync(harness, 593151);
+        string location = await CreateAsync(
+            harness,
+            GraduationPlansEndpoint,
+            ScoredPlan(593151, 24, ScoredItem("LISTED-MEMBERS-B", "10", "20"))
+        );
+
+        JsonObject put = AssessmentKeyedPlan(593151, 24, "LISTED-MEMBERS-B");
+        put["id"] = location.Split('/')[^1];
+        put["requiredAssessments"]![0]!["performanceLevel"] = new JsonObject
+        {
+            ["performanceLevelDescriptor"] = Descriptor("PerformanceLevelDescriptor", "Proficient"),
+            ["minimumScore"] = "15",
+        };
+
+        using (
+            HttpResponseMessage response = await SendAsync(
+                harness,
+                HttpMethod.Put,
+                location,
+                put,
+                PerformanceLevelReportingMethodExcludedWritable
+            )
+        )
+        {
+            response
+                .StatusCode.Should()
+                .Be(HttpStatusCode.NoContent, await response.Content.ReadAsStringAsync());
+        }
+
+        JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
+        JsonNode storedLevel = stored["requiredAssessments"]![0]!["performanceLevel"]!;
+        storedLevel["minimumScore"]!.GetValue<string>().Should().Be("15", stored.ToString());
+        storedLevel["assessmentReportingMethodDescriptor"]!
+            .GetValue<string>()
+            .Should()
+            .Be(Descriptor("AssessmentReportingMethodDescriptor", "Scale score"), stored.ToString());
     }
 
     private static async Task UpdateOmittingTheHiddenNameAsync(

@@ -279,6 +279,18 @@ public sealed class Given_Mssql_ExcludeOnlyListedMembersProfile : MssqlApiIntegr
         );
 
     [Test]
+    public Task It_refuses_an_object_a_put_adds_to_a_stored_item_when_the_profile_hides_its_required_member() =>
+        ExcludeOnlyListedMembersProfileScenario.It_refuses_an_object_a_put_adds_to_a_stored_item_when_the_profile_hides_its_required_member(
+            Harness
+        );
+
+    [Test]
+    public Task It_updates_the_object_a_stored_item_has_omitting_the_required_member_the_profile_hides() =>
+        ExcludeOnlyListedMembersProfileScenario.It_updates_the_object_a_stored_item_has_omitting_the_required_member_the_profile_hides(
+            Harness
+        );
+
+    [Test]
     public Task It_leaves_out_and_keeps_the_collection_an_ExcludeOnly_property_names() =>
         ExcludeOnlyListedMembersProfileScenario.It_leaves_out_and_keeps_the_collection_an_ExcludeOnly_property_names(
             Harness
