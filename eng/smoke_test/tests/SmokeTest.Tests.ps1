@@ -463,3 +463,69 @@ Describe "Invoke-SmokeTestUtility" {
         $realArgs | Should -Not -Match '\*\*\*' -Because "the argument list handed to dotnet must never be the redacted display copy"
     }
 }
+
+Describe "Get-ApiSdkDll" {
+    BeforeAll {
+        Import-Module "$PSScriptRoot/../../Package-Management.psm1" -Force
+    }
+
+    BeforeEach {
+        # Get-ApiSdkDll resolves both the sdk folder and the extracted package against the current
+        # location, so each test runs from its own empty folder holding a fake extracted package.
+        $script:workRoot = Join-Path $TestDrive ([guid]::NewGuid().ToString("N"))
+        $fakeLibDir = Join-Path $script:workRoot ".packages/fake/lib/net10.0"
+        New-Item -ItemType Directory -Path $fakeLibDir -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path $fakeLibDir "EdFi.OdsApi.Sdk.dll") -Value "downloaded"
+        Push-Location -LiteralPath $script:workRoot
+
+        Mock -CommandName Get-NugetPackage -ModuleName Package-Management -MockWith { ".packages/fake" }
+    }
+
+    AfterEach {
+        Pop-Location
+    }
+
+    It "requests the pinned ODS test SDK from the release feed when no version is supplied" {
+        # Tripwire: the pin is the version the smoke test documentation tells users to run, so a
+        # bump is a deliberate change that must be confirmed by the scheduled smoke test workflow.
+        $sdkDllPath = Get-ApiSdkDll
+
+        Should -Invoke Get-NugetPackage -ModuleName Package-Management -Times 1 -Exactly -ParameterFilter {
+            $PackageName -eq "EdFi.Suite3.OdsApi.TestSdk.Standard.5.2.0" -and
+            $PackageVersion -eq "7.3.20160" -and
+            -not $PreRelease
+        }
+        $sdkDllPath | Should -Be (Join-Path -Path "sdk" -ChildPath "EdFi.Suite3.OdsApi.TestSdk.Standard.5.2.0.7.3.20160" -AdditionalChildPath "EdFi.OdsApi.Sdk.dll")
+        Get-Content -LiteralPath $sdkDllPath -Raw | Should -Match "^downloaded"
+    }
+
+    It "honors an explicit version and the pre-release feed switch" {
+        $sdkDllPath = Get-ApiSdkDll -PackageVersion "9.9.9" -PreRelease
+
+        Should -Invoke Get-NugetPackage -ModuleName Package-Management -Times 1 -Exactly -ParameterFilter {
+            $PackageVersion -eq "9.9.9" -and $PreRelease
+        }
+        $sdkDllPath | Should -Be (Join-Path -Path "sdk" -ChildPath "EdFi.Suite3.OdsApi.TestSdk.Standard.5.2.0.9.9.9" -AdditionalChildPath "EdFi.OdsApi.Sdk.dll")
+    }
+
+    It "does not reuse a DLL that was downloaded for another version" {
+        # The unversioned file is where a checkout that ran an earlier pin left its DLL.
+        $otherVersionDir = Join-Path "sdk" "EdFi.Suite3.OdsApi.TestSdk.Standard.5.2.0.1.2.3"
+        New-Item -ItemType Directory -Path $otherVersionDir -Force | Out-Null
+        Set-Content -LiteralPath (Join-Path "sdk" "EdFi.OdsApi.Sdk.dll") -Value "stale"
+        Set-Content -LiteralPath (Join-Path $otherVersionDir "EdFi.OdsApi.Sdk.dll") -Value "stale"
+
+        $sdkDllPath = Get-ApiSdkDll
+
+        Should -Invoke Get-NugetPackage -ModuleName Package-Management -Times 1 -Exactly
+        Get-Content -LiteralPath $sdkDllPath -Raw | Should -Match "^downloaded"
+    }
+
+    It "reuses the DLL already downloaded for the same version" {
+        $firstPath = Get-ApiSdkDll
+        $secondPath = Get-ApiSdkDll
+
+        $secondPath | Should -Be $firstPath
+        Should -Invoke Get-NugetPackage -ModuleName Package-Management -Times 1 -Exactly
+    }
+}

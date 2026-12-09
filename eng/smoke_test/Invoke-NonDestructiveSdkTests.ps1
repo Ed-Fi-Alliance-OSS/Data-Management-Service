@@ -44,6 +44,7 @@ if ($SdkPath) {
 } else {
   Write-Host "No SDK path provided, downloading SDK..."
   $sdkDllPath = Get-ApiSdkDll
+  Write-Host "Using downloaded SDK: $sdkDllPath"
 }
 
 # SmokeTest.Console reflects over the generated SDK to find each resource's verb
@@ -51,10 +52,11 @@ if ($SdkPath) {
 # carries the two behaviors the four-package smoke surface needs: it maps one
 # resource per POST method, so Homograph's homonym resources (Contact, School,
 # Staff, Student, StudentSchoolAssociation) that share a core OpenAPI tag and land
-# on the same generated Api class no longer collide; and it falls back to the
-# pre-host-builder SDK configuration for stock openapi-generator SDKs (the in-run
-# DMS TestSdk and EdFi.OdsApi.Sdk 7.3.10132), which lack the newer
-# {SdkNamespace}.Client.HostConfiguration type.
+# on the same generated Api class no longer collide; and it handles both SDK
+# shapes the smoke run loads. The published EdFi.OdsApi.Sdk 7.3.20160 is a
+# host-builder SDK configured through {SdkNamespace}.Client.HostConfiguration.
+# The in-run DMS TestSdk is a stock openapi-generator RestSharp SDK without that
+# type, so the console falls back to the pre-host-builder SDK configuration for it.
 $path = Get-SmokeTestTool -PackageVersion '7.3.20185'
 
 $parameters = @{

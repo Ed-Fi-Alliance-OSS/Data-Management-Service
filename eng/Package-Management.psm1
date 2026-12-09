@@ -305,34 +305,45 @@ function Get-SmokeTestTool {
 
 <#
 .SYNOPSIS
-    Download the Ed-Fi API SDK dll from NuGet feed.
+    Download the published Ed-Fi ODS/API test SDK dll from the Ed-Fi NuGet feed.
 
 .DESCRIPTION
     Downloads the EdFi.Suite3.OdsApi.TestSdk.Standard.5.2.0 package from the
-    Ed-Fi NuGet feed and extracts the EdFi.OdsApi.Sdk.dll file to the sdk directory.
+    Ed-Fi release feed (EdFi@Release) and copies the EdFi.OdsApi.Sdk.dll file to a
+    package- and version-specific folder under the sdk directory, so a DLL
+    downloaded for one version is never reused for another.
 
 .PARAMETER PackageVersion
-    The version of the package to download. Defaults to "7.3.10132".
+    The version of the package to download. Defaults to "7.3.20160".
+
+.PARAMETER PreRelease
+    Download from the pre-release feed (EdFi) instead of the release feed.
 
 .OUTPUTS
     String containing the sdk dll path, e.g.
-    `sdk/EdFi.OdsApi.Sdk.dll`.
+    `sdk/EdFi.Suite3.OdsApi.TestSdk.Standard.5.2.0.7.3.20160/EdFi.OdsApi.Sdk.dll`.
 
 .EXAMPLE
     Get-ApiSdkDll
 
 .EXAMPLE
-    Get-ApiSdkDll -PackageVersion "7.3.1200"
+    Get-ApiSdkDll -PackageVersion "7.3.10621"
 #>
 function Get-ApiSdkDll {
     param(
-        # Package version to download, defaults to latest available
+        # Package version to download. Defaults to the pinned ODS test SDK version.
         [string]
-        $PackageVersion = "7.3.10132"
+        $PackageVersion = "7.3.20160",
+
+        # Enable usage of prereleases
+        [Switch]
+        $PreRelease
     )
 
     $packageName = "EdFi.Suite3.OdsApi.TestSdk.Standard.5.2.0"
-    $directory = "sdk"
+    # Keyed by package and version: an unversioned sdk/EdFi.OdsApi.Sdk.dll left by an
+    # earlier pin would otherwise be returned as if it were the requested version.
+    $directory = Join-Path -Path "sdk" -ChildPath "$packageName.$PackageVersion"
     $file = "EdFi.OdsApi.Sdk.dll"
 
     if (!(Test-Path $directory -PathType Container)) {
@@ -347,7 +358,7 @@ function Get-ApiSdkDll {
 
     try {
         # Download the NuGet package
-        $packageDir = Get-NugetPackage -PackageName $packageName -PackageVersion $PackageVersion -PreRelease
+        $packageDir = Get-NugetPackage -PackageName $packageName -PackageVersion $PackageVersion -PreRelease:$PreRelease
 
         # Find the SDK DLL in the package
         $dllPath = Get-ChildItem -Path $packageDir -Filter "EdFi.OdsApi.Sdk.dll" -Recurse | Select-Object -First 1
