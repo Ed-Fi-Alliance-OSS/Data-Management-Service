@@ -918,7 +918,11 @@ public class Given_Property_Rules_That_Name_Collections_Or_Objects
         return [resource.ReadContentType!, resource.WriteContentType!];
     }
 
-    private ProfileValidationResult Validate(string memberSelection, string rules) =>
+    private ProfileValidationResult Validate(
+        string memberSelection,
+        string rules,
+        params (string ResourceName, string KeyPath)[] collectionItemKeys
+    ) =>
         new ProfileDataValidator(A.Fake<ILogger<ProfileDataValidator>>()).Validate(
             ProfileMemberKindCanonicalizer.Canonicalize(
                 Parse(memberSelection, rules),
@@ -926,7 +930,7 @@ public class Given_Property_Rules_That_Name_Collections_Or_Objects
                 keepDisplacedRules: true
             ),
             _effectiveApiSchemaProvider,
-            TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider)
+            TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider, collectionItemKeys)
         );
 
     private static void ShouldBeWholeMemberRule(MemberSelection memberSelection, params object?[] children)
@@ -1164,6 +1168,19 @@ public class Given_Property_Rules_That_Name_Collections_Or_Objects
         "an object",
         "IncludeAll"
     )]
+    // The IncludeOnly element comes first, so it applies, and the element after it is displaced.
+    [TestCase(
+        """<Collection name="contentStandard" memberSelection="IncludeOnly"><Property name="authors"/></Collection><Object name="contentStandard" memberSelection="IncludeAll"/>""",
+        "contentStandard.authors",
+        "a collection",
+        "IncludeAll"
+    )]
+    [TestCase(
+        """<Collection name="addresses" memberSelection="IncludeAll"><Collection name="addressDetail" memberSelection="IncludeOnly"><Property name="lines"/></Collection><Object name="addressDetail" memberSelection="IncludeAll"/></Collection>""",
+        "addresses[].addressDetail.lines",
+        "a collection",
+        "IncludeAll"
+    )]
     public void It_rejects_an_IncludeOnly_property_naming_a_collection_or_an_object(
         string rules,
         string memberName,
@@ -1204,6 +1221,61 @@ public class Given_Property_Rules_That_Name_Collections_Or_Objects
     )
     {
         Validate("ExcludeOnly", rules).Failures.Should().BeEmpty();
+    }
+
+    // As in the ODS/API, which applies only the first element that names a member, a rule inside
+    // an element that an earlier element for the same member displaces does not make the profile
+    // invalid, at any depth under it. The same rules in the element that applies are rejected above.
+    [TestCase(
+        """<Object name="contentStandard" memberSelection="IncludeAll"/><Collection name="contentStandard" memberSelection="IncludeOnly"><Property name="authors"/></Collection>"""
+    )]
+    [TestCase(
+        """<Collection name="contentStandard" memberSelection="IncludeAll"/><Object name="contentStandard" memberSelection="IncludeOnly"><Property name="authors"/></Object>"""
+    )]
+    [TestCase(
+        """<Collection name="addresses" memberSelection="IncludeAll"><Object name="addressDetail" memberSelection="IncludeAll"/><Collection name="addressDetail" memberSelection="IncludeOnly"><Property name="lines"/></Collection></Collection>"""
+    )]
+    [TestCase(
+        """<Collection name="addresses" memberSelection="IncludeAll"/><Object name="addresses" memberSelection="IncludeAll"><Object name="addressDetail" memberSelection="IncludeOnly"><Property name="lines"/></Object></Object>"""
+    )]
+    public void It_accepts_an_IncludeOnly_property_naming_a_collection_or_an_object_inside_a_displaced_rule(
+        string rules
+    )
+    {
+        Validate("IncludeAll", rules).Failures.Should().BeEmpty();
+    }
+
+    // A displaced rule is still checked for unknown members and for excluded identity members.
+    [TestCase(
+        """<Object name="contentStandard" memberSelection="IncludeAll"/><Collection name="contentStandard" memberSelection="IncludeOnly"><Property name="noSuchMember"/></Collection>""",
+        "contentStandard.noSuchMember",
+        "does not exist"
+    )]
+    [TestCase(
+        """<Object name="gradeLevels" memberSelection="IncludeAll"/><Collection name="gradeLevels" memberSelection="ExcludeOnly"><Property name="gradeLevelDescriptor"/></Collection>""",
+        "gradeLevels[].gradeLevelDescriptor",
+        "is an identity member and cannot be excluded"
+    )]
+    public void It_still_rejects_an_unknown_or_an_excluded_identity_member_in_a_displaced_rule(
+        string rules,
+        string memberName,
+        string message
+    )
+    {
+        ProfileValidationResult result = Validate(
+            "IncludeAll",
+            rules,
+            ("School", "$.gradeLevels[].gradeLevelDescriptor")
+        );
+
+        result
+            .Failures.Should()
+            .HaveCount(2, "the read and the write content types both hold the displaced rule")
+            .And.OnlyContain(f =>
+                f.Severity == ValidationSeverity.Error
+                && f.MemberName == memberName
+                && f.Message.Contains(message, StringComparison.Ordinal)
+            );
     }
 
     [TestCase("""<Property name="sessionReference"/><Property name="webSite"/>""")]

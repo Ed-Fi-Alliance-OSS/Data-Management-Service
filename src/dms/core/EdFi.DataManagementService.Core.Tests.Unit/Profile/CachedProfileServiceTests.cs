@@ -4451,6 +4451,65 @@ public class CachedProfileServiceTests
             logger.Messages.Should().NotContain(logged => logged.Level >= LogLevel.Warning);
         }
 
+        [Test]
+        public async Task It_loads_an_IncludeOnly_property_naming_a_collection_inside_a_displaced_rule_and_applies_the_first_rule()
+        {
+            // The Object element comes first, so, as in the ODS/API, it is the rule for
+            // contentStandard, and the Collection element after it never applies.
+            (CachedProfileService service, CapturingLogger logger) = CreateCatalog(
+                Resource(
+                    "LearningStandard",
+                    "IncludeAll",
+                    """
+                    <Object name="contentStandard" memberSelection="IncludeAll"/>
+                    <Collection name="contentStandard" memberSelection="IncludeOnly">
+                        <Property name="authors"/>
+                    </Collection>
+                    """
+                )
+            );
+
+            (await service.GetProfileDefinitionAsync(ProfileName, null))
+                .Should()
+                .NotBeNull(string.Join(Environment.NewLine, logger.Messages));
+            logger.Messages.Should().NotContain(logged => logged.Level >= LogLevel.Warning);
+
+            foreach (
+                (ProfileUsageType usageType, RequestMethod method) in new[]
+                {
+                    (ProfileUsageType.Readable, RequestMethod.GET),
+                    (ProfileUsageType.Writable, RequestMethod.PUT),
+                }
+            )
+            {
+                ProfileResolutionResult result = await service.ResolveProfileAsync(
+                    new ParsedProfileHeader("LearningStandard", ProfileName, usageType),
+                    method,
+                    "Ed-Fi",
+                    "LearningStandard",
+                    applicationId: 1,
+                    tenantId: null
+                );
+
+                result.IsSuccess.Should().BeTrue(result.Error?.Detail);
+                ResourceProfile resourceProfile = result.ProfileContext!.ResourceProfile;
+                ContentTypeDefinition contentType =
+                    method == RequestMethod.GET
+                        ? resourceProfile.ReadContentType!
+                        : resourceProfile.WriteContentType!;
+                contentType.CollectionRulesByName.Should().BeEmpty();
+                ObjectRule contentStandard = contentType
+                    .ObjectRulesByName.Should()
+                    .ContainSingle()
+                    .Which.Value;
+                contentStandard.Name.Should().Be("contentStandard");
+                contentStandard
+                    .MemberSelection.Should()
+                    .Be(MemberSelection.IncludeAll, "the Object element comes before the Collection element");
+                contentStandard.Properties.Should().BeNullOrEmpty();
+            }
+        }
+
         [TestCase(
             "School",
             """<Property name="nameOfInstitution"/><Property name="gradeLevels"/>""",

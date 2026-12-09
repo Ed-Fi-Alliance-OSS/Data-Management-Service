@@ -40,7 +40,10 @@ namespace EdFi.DataManagementService.Core.Profile;
 ///   whose element comes first in the XML wins, whichever kind it is, as the ODS/API takes the first
 ///   element that names a member. The other is dropped. To validate the profile,
 ///   <c>keepDisplacedRules</c> instead keeps a displaced object or collection rule after the rule
-///   that wins, so validation checks it against the member it names as if it applied.</item>
+///   that wins, so validation checks it against the member it names: an unknown member or an
+///   excluded identity member in it still rejects the profile. Validation does not check that a
+///   <c>Property</c> rule in it names no collection or embedded object, because it never
+///   applies.</item>
 ///   <item>Inside a moved rule, at any depth, the first of several object or collection rules that
 ///   name one member wins the same way. Before the move those rules applied to nothing, and every
 ///   consumer keys rules by name, so keeping two would fail the first request that reaches the
@@ -56,7 +59,8 @@ namespace EdFi.DataManagementService.Core.Profile;
 ///   the ODS/API. Reference objects are found by their full JSON path, from the resource's document
 ///   references (see <see cref="ProfileStructuralMembers"/>). Validation checks the
 ///   <c>Property</c> rule as written, and rejects one that names a collection or an embedded object
-///   under an IncludeOnly rule, unless the rule is inside a member an ExcludeOnly rule lists.</item>
+///   under an IncludeOnly rule, unless the rule is inside a member an ExcludeOnly rule lists or
+///   inside a displaced rule.</item>
 /// </list>
 /// <para>
 /// Other <c>Property</c> rules and extension rule names are not changed here; extension names are

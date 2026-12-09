@@ -59,13 +59,18 @@ IncludeOnly profiles specify exactly which data elements are allowed. All refere
   of the resource's document references. Use a `Collection` or `Object` rule to include a
   collection or an embedded object. A rule inside an object, a collection or an extension that an
   ExcludeOnly rule lists is not checked: the ExcludeOnly rule excludes that member whole, and the
-  ODS/API leaves it out before it reads the rules under it
+  ODS/API leaves it out before it reads the rules under it. Nor is a rule inside an `Object` or
+  `Collection` rule that an earlier element for the same member displaces (see Member Kind),
+  because only the first element for a member applies
 - **Severity**: Error
 - **Example**: `<Property name="gradeLevels"/>` in a School IncludeOnly rule, or
   `<Property name="contentStandard"/>` in a LearningStandard IncludeOnly rule, rejects the profile;
   `<Property name="localEducationAgencyReference"/>` is valid. Under a LearningStandard
   ExcludeOnly rule, `<Object name="contentStandard" memberSelection="IncludeOnly">` with
-  `<Property name="authors"/>` is valid, because `contentStandard` is excluded
+  `<Property name="authors"/>` is valid, because `contentStandard` is excluded. Under a
+  LearningStandard IncludeAll rule, `<Object name="contentStandard" memberSelection="IncludeAll"/>`
+  followed by `<Collection name="contentStandard" memberSelection="IncludeOnly">` with
+  `<Property name="authors"/>` is valid, because the `Object` element applies
 
 #### Collection Item Keys
 
@@ -106,7 +111,8 @@ Extension Validation.
   property for a scalar), keeping its member selection and child rules, so the rules above apply
   to the member it names. When an `Object` and a `Collection` element name the same member, the
   element that comes first in the XML applies, whichever kind it is, as in the ODS/API; the other
-  is still validated against the member as if it applied. The child rules of a rule that names a
+  is still validated against the member, for unknown members and excluded identity members,
+  but not for Property Kind. The child rules of a rule that names a
   scalar select nothing, but a server-generated name among them is still an error. One exception
   keeps earlier write behavior. Under a write IncludeOnly rule, the loaded profile drops an
   `Object` rule that names an array of scalar items, such as descriptor URIs, so the write leaves

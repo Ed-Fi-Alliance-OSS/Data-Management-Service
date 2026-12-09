@@ -38,10 +38,19 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
         ResourceKeys? Keys,
         IReadOnlyList<CollectionItemKeyPath>? ItemKeyPaths = null,
         MemberSelection Selection = MemberSelection.IncludeAll,
-        bool InsideExcludedMember = false
+        bool InsideExcludedMember = false,
+        bool InsideDisplacedRule = false
     )
     {
         public ValidationContext WithPathPrefix(string newPrefix) => this with { PathPrefix = newPrefix };
+
+        /// <summary>
+        /// Moves inside a rule that an earlier rule for the same member displaces, when
+        /// <paramref name="displaced"/> is true. The ODS/API applies only the first element that
+        /// names a member, so neither it nor DMS reads the rules at that level or under it.
+        /// </summary>
+        public ValidationContext ForDisplacedRule(bool displaced) =>
+            displaced ? this with { InsideDisplacedRule = true } : this;
 
         /// <summary>
         /// Moves to the rule for a member that the rule at this level lists: sets that rule's
@@ -81,15 +90,19 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
         /// include under an IncludeOnly rule at this level: a collection, or an object that is not a
         /// reference object. As in the ODS/API, a Property rule cannot include either, so the
         /// profile is invalid. <see cref="ProfileStructuralKind.None"/> under any other member
-        /// selection, for a scalar, a descriptor or a reference object, and inside a member an
-        /// ExcludeOnly rule lists: the ODS/API excludes that member before it reads the rules
-        /// under it.
+        /// selection, for a scalar, a descriptor or a reference object, inside a member an
+        /// ExcludeOnly rule lists, and inside a rule an earlier rule for the same member displaces:
+        /// the ODS/API reads the rules in neither place, because it excludes the member before it
+        /// reads them, or applies only the first rule for the member.
         /// </summary>
         public ProfileStructuralKind StructureIncludedByProperty(
             JsonObject schemaProperties,
             string memberName
         ) =>
-            Selection == MemberSelection.IncludeOnly && Keys is not null && !InsideExcludedMember
+            Selection == MemberSelection.IncludeOnly
+            && Keys is not null
+            && !InsideExcludedMember
+            && !InsideDisplacedRule
                 ? ProfileStructuralMembers.KindOf(
                     schemaProperties,
                     memberName,
@@ -158,7 +171,9 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
     ///   item from <paramref name="collectionItemKeys"/>
     /// - IncludeOnly mode, at any level: a Property rule must not name a collection or an object
     ///   that is not a reference object (errors if it does), as in the ODS/API. A rule inside a
-    ///   member that an ExcludeOnly rule lists is exempt, because that member is excluded whole.
+    ///   member that an ExcludeOnly rule lists is exempt, because that member is excluded whole,
+    ///   as is a rule inside a rule that an earlier rule for the same member displaces, because
+    ///   only the first rule for a member applies. Other checks still cover both.
     /// - A Collection or Object rule must name a member of that kind (errors if not). Profiles are
     ///   loaded through <see cref="ProfileMemberKindCanonicalizer" /> first, which moves each such
     ///   rule to the kind of the member it names, so this guards only definitions not canonicalized.
@@ -663,7 +678,8 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
     /// <paramref name="memberName"/> in a Property rule and the member is a collection or an object
     /// that is not a reference object, otherwise null. As in the ODS/API, such a profile is invalid:
     /// a Collection or Object rule includes the member. Null inside a member an ExcludeOnly rule
-    /// lists, which the ODS/API excludes without reading the rules under it.
+    /// lists, which the ODS/API excludes without reading the rules under it, and inside a rule an
+    /// earlier rule for the same member displaces, which the ODS/API never applies.
     /// </summary>
     private static ValidationFailure? CheckStructureIncludedByProperty(
         string memberName,
@@ -690,6 +706,26 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
                 $"{context.PathPrefix}{memberName}",
                 $"Property '{memberName}' in {location} IncludeOnly names {description}."
             );
+    }
+
+    /// <summary>
+    /// Pairs each of <paramref name="rules"/> with whether an earlier one names the same member. As
+    /// in the ODS/API, only the first rule for a member applies, and the validated profile keeps
+    /// each rule that <see cref="ProfileMemberKindCanonicalizer"/> displaces after the rule that
+    /// wins. Several rules of one kind that the canonicalizer leaves for a member are marked after
+    /// the first as well, although the profile runtime keys rules by name and fails a request that
+    /// reaches them.
+    /// </summary>
+    private static IEnumerable<(T Rule, bool Displaced)> WithDisplacement<T>(
+        IEnumerable<T> rules,
+        Func<T, string> nameOf
+    )
+    {
+        HashSet<string> names = new(StringComparer.Ordinal);
+        foreach (T rule in rules)
+        {
+            yield return (rule, !names.Add(nameOf(rule)));
+        }
     }
 
     /// <summary>
@@ -834,7 +870,7 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
         );
 
         // Validate objects
-        foreach (var obj in contentType.Objects)
+        foreach (var (obj, displaced) in WithDisplacement(contentType.Objects, rule => rule.Name))
         {
             if (ServerGeneratedFieldNames.Contains(obj.Name))
             {
@@ -869,14 +905,17 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
                     ValidateObjectRuleMembers(
                         obj,
                         nestedProperties,
-                        context.WithPathPrefix($"{obj.Name}.").ForMemberSelection(obj.MemberSelection)
+                        context
+                            .WithPathPrefix($"{obj.Name}.")
+                            .ForMemberSelection(obj.MemberSelection)
+                            .ForDisplacedRule(displaced)
                     )
                 );
             }
         }
 
         // Validate collections
-        foreach (var collection in contentType.Collections)
+        foreach (var (collection, displaced) in WithDisplacement(contentType.Collections, rule => rule.Name))
         {
             if (ServerGeneratedFieldNames.Contains(collection.Name))
             {
@@ -914,6 +953,7 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
                         context
                             .WithPathPrefix($"{collection.Name}[].")
                             .ForMemberSelection(collection.MemberSelection)
+                            .ForDisplacedRule(displaced)
                     )
                 );
             }
@@ -1326,7 +1366,7 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
     {
         var failures = new List<ValidationFailure>();
 
-        foreach (var nestedObj in nestedObjects)
+        foreach (var (nestedObj, displaced) in WithDisplacement(nestedObjects, rule => rule.Name))
         {
             if (ServerGeneratedFieldNames.Contains(nestedObj.Name))
             {
@@ -1365,6 +1405,7 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
                     context
                         .WithPathPrefix($"{context.PathPrefix}{nestedObj.Name}.")
                         .ForMemberSelection(nestedObj.MemberSelection)
+                        .ForDisplacedRule(displaced)
                 )
             );
         }
@@ -1381,7 +1422,7 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
     {
         var failures = new List<ValidationFailure>();
 
-        foreach (var collection in collections)
+        foreach (var (collection, displaced) in WithDisplacement(collections, rule => rule.Name))
         {
             if (ServerGeneratedFieldNames.Contains(collection.Name))
             {
@@ -1420,6 +1461,7 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
                     context
                         .WithPathPrefix($"{context.PathPrefix}{collection.Name}[].")
                         .ForMemberSelection(collection.MemberSelection)
+                        .ForDisplacedRule(displaced)
                 )
             );
         }

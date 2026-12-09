@@ -601,7 +601,9 @@ under `ExcludeOnly` excludes the `gradeLevels` collection as a `<Collection>`
 element would. Under `IncludeOnly`, such a `<Property>` element makes the
 profile invalid, and a request that names the profile answers 406 (see
 Profile-Validation-Rules.md), unless it is inside a member that an
-`ExcludeOnly` rule lists, which is excluded whole (see 7.1). DMS tells a reference object from an embedded
+`ExcludeOnly` rule lists, which is excluded whole (see 7.1), or inside an
+element that an earlier element for the same member displaces, as described
+below. DMS tells a reference object from an embedded
 object by its full JSON path, at the root or inside an object, a collection item
 or an extension, among the reference paths of the resource's document
 references. One exception keeps the write behavior DMS had before rules
@@ -613,8 +615,14 @@ other write rules move it as usual. A collection item filter on an element that
 names an object or scalar is dropped. When an `<Object>` and a `<Collection>`
 element name the same member, the element that comes first in the XML applies,
 whichever kind it is, as the ODS/API takes the first element that names a
-member. The other is still validated against the member as if it applied, so an
-unknown member or an excluded identity member in it rejects the profile. Inside
+member. The other is still validated against the member, so an unknown member
+or an excluded identity member in it rejects the profile. Because it never
+applies, a `<Property>` element at any depth inside it may name a collection, or
+an object that is not a reference, even under `IncludeOnly`. For example, a
+LearningStandard `IncludeAll` rule may hold `<Object name="contentStandard"
+memberSelection="IncludeAll"/>` followed by an `IncludeOnly`
+`<Collection name="contentStandard">` element that lists
+`<Property name="authors"/>`: the `Object` element applies. Inside
 a moved element, at any depth, the same holds for several `<Object>` or
 `<Collection>` elements that name one member. The child elements of an element
 that names a scalar select nothing, but a server-generated name among them still
@@ -884,7 +892,9 @@ ODS/API (see 6.2.1). Use a `<Collection>` or `<Object>` element to include one.
 Under an `IncludeOnly` rule inside a member that an `ExcludeOnly` rule lists,
 such as an `IncludeOnly` `contentStandard` object in a LearningStandard
 `ExcludeOnly` rule, the element is valid: the member is excluded whole, and the
-ODS/API leaves it out before it reads the rules under it.
+ODS/API leaves it out before it reads the rules under it. The element is also
+valid inside an element that an earlier element for the same member displaces,
+which never applies (see 6.2.1).
 
 ### 7.2 Collection-Level Rules
 
