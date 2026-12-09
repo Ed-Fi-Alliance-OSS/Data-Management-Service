@@ -5,8 +5,8 @@
     {
       "dialect": "mssql",
       "mssql_physical_schema_version": "v2",
-      "normalized_sql_sha256": "c4bc8de01ecabbf11677d6d2aea6e3b4d7027d570475f1db4c58d94ab0430d08",
-      "statement_count": 9
+      "normalized_sql_sha256": "a7545eddd4d9b8075142da554a895de4814a496372c564228c329076ea3f556f",
+      "statement_count": 137
     },
     {
       "dialect": "pgsql",
