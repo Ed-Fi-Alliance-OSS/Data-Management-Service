@@ -181,9 +181,10 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
         );
 
         // Request-side ancestor chains are rewritten to the stored spelling of a parent the request
-        // names in another spelling the database equates (SQL Server only), so every lookup the walker
-        // and the aligned and inlined scope synthesis key by the stored parent finds the request-side
-        // entries.
+        // names in another spelling the database equates, such as a descriptor URI in another letter
+        // case, on either engine, or a string the SQL Server identity collation equates, so every lookup
+        // the walker, the aligned and inlined scope synthesis and the object-creatability check below
+        // key by the stored parent finds the request-side entries.
         request = request with
         {
             ProfileRequest = AlignRequestAncestorsToStoredIdentities(
@@ -3120,10 +3121,13 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
     /// more than letter case. A natural key that resolves on neither side compares as the reference
     /// identity column it is stored in, and one that resolves on only one side matches no stored
     /// row.</para>
-    /// <para>Only tables with a member that compares as a column flagged for the SQL Server identity
-    /// collation are aligned, including a table keyed only by a reference, whose members bind the
-    /// unflagged document id column but compare as the flagged identity columns. This leaves every
-    /// PostgreSQL request untouched. A request item's own identity is not rewritten: the planner
+    /// <para>A table is aligned when a member compares as a column flagged for the SQL Server identity
+    /// collation, including a table keyed only by a reference, whose members bind the unflagged
+    /// document id column but compare as the flagged identity columns, or when a member is a
+    /// descriptor, whose URI both engines resolve without regard to letter case. A table keyed only by
+    /// descriptors, on either engine, and any table with a descriptor member on PostgreSQL, where no
+    /// column is flagged, are aligned through their descriptor members alone; their other members
+    /// compare exactly. A request item's own identity is not rewritten: the planner
     /// matches it and the overlay keeps the stored values. The visible stored rows of a scope are
     /// indexed on its first lookup, so an ancestor is found without comparing it with every stored
     /// row.</para>
@@ -3155,7 +3159,7 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
 
             var alignment = AncestorAlignmentScope.For(tablePlan, writePlan);
 
-            if (alignment.Equality.HasCaseInsensitiveMembers)
+            if (alignment.Equality.HasCaseInsensitiveMembers || alignment.DescriptorMembers.Count > 0)
             {
                 alignmentByJsonScope[tablePlan.TableModel.JsonScope.Canonical] = alignment;
             }

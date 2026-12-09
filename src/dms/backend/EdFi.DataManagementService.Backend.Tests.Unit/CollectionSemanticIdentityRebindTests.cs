@@ -323,7 +323,7 @@ internal static class RequestAncestorAlignmentTestSupport
         ];
 
     // The request resolves requestUri to StateAbbreviationDescriptorId and the stored projection holds
-    // storedUri for that id, as a SQL Server database that equates the two spellings would.
+    // storedUri for that id, as either engine would for two spellings that differ only in letter case.
     public static FlatteningResolvedReferenceLookupSet DescriptorLookups(
         ResourceWritePlan writePlan,
         string requestUri,
@@ -761,6 +761,63 @@ public class Given_request_ancestor_alignment_for_a_parent_whose_descriptor_reso
             .AncestorValues(_aligned.VisibleRequestCollectionItems[1].Address.ParentAddress)
             .Should()
             .Equal(RequestStateUri, "HOME");
+}
+
+/// <summary>
+/// PostgreSQL flags no column, and both engines resolve a descriptor URI without regard to letter
+/// case, so a parent whose key holds a descriptor aligns through the descriptor alone. Its other
+/// members still compare exactly.
+/// </summary>
+[TestFixture]
+[Parallelizable]
+public class Given_request_ancestor_alignment_for_a_parent_recased_in_a_descriptor_beside_an_unflagged_column
+{
+    private const string RequestStateUri = "uri://ed-fi.org/StateAbbreviationDescriptor#tx";
+    private const string StoredStateUri = "uri://ed-fi.org/StateAbbreviationDescriptor#TX";
+
+    [Test]
+    public void It_aligns_the_parent_address_of_a_nested_request_item() =>
+        RequestAncestorAlignmentTestSupport
+            .AncestorValues(Align("Home").VisibleRequestCollectionItems[1].Address.ParentAddress)
+            .Should()
+            .Equal(StoredStateUri, "Home");
+
+    [Test]
+    public void It_aligns_the_ancestors_of_a_request_scope_state() =>
+        RequestAncestorAlignmentTestSupport
+            .AncestorValues(Align("Home").RequestScopeStates[1].Address)
+            .Should()
+            .Equal(StoredStateUri, "Home");
+
+    [Test]
+    public void It_keeps_the_request_ancestor_when_the_unflagged_member_differs_in_case() =>
+        RequestAncestorAlignmentTestSupport
+            .AncestorValues(Align("HOME").VisibleRequestCollectionItems[1].Address.ParentAddress)
+            .Should()
+            .Equal(RequestStateUri, "HOME");
+
+    private static ProfileAppliedWriteRequest Align(string requestAddressType)
+    {
+        var request = RequestAncestorAlignmentTestSupport.Request(
+            RequestAncestorAlignmentTestSupport.MixedIdentity(RequestStateUri, requestAddressType)
+        );
+        var writePlan = RequestAncestorAlignmentTestSupport.WritePlan(
+            addressTypeUsesSqlServerIdentityCollation: false,
+            withDescriptorMember: true
+        );
+
+        return RelationalWriteProfileMergeSynthesizer.AlignRequestAncestorsToStoredIdentities(
+            request,
+            RequestAncestorAlignmentTestSupport.StoredContext(
+                request,
+                RequestAncestorAlignmentTestSupport.MixedIdentity(StoredStateUri, "Home"),
+                RequestAncestorAlignmentTestSupport.MixedIdentity(StoredStateUri, "Work")
+            ),
+            writePlan,
+            RequestAncestorAlignmentTestSupport.DescriptorLookups(writePlan, RequestStateUri, StoredStateUri),
+            currentState: null
+        );
+    }
 }
 
 [TestFixture]
