@@ -1,6 +1,6 @@
 # Populated release rehearsal
 
-Run this qualification on one disposable CMS and primary pair for each provider and approved schema set. Start with the stopped 8.1.0 services, populated databases and private evidence from the fixture. Keep the original application credentials, encryption keys, URLs and selected datastore registration for the target hosts. [Prepare the source pair](README.md)
+Run this qualification on one disposable CMS and primary pair for each provider and approved schema set. Start with the stopped 8.1.0 services, populated databases and private evidence from the fixture. Keep the original application credentials, encryption keys, URLs and selected datastore registration for the target hosts. [Prepare the source pair](README.md) · [Final pilot results and package](../../../../../../docs/UPGRADE-8.1.1-PILOT.md)
 
 ## Preliminary results, 8 December 2026
 
@@ -21,22 +21,22 @@ All twelve CMS databases gained the five pinned scripts, ending at 45 journal en
 
 All 72 source cache rows retained their DocumentIds, UUIDs, versions, JSON values and exact ETag bytes in the offline comparison. The source observations also matched for resource references and timestamps, CMS registrations, applications, clients, datastore assignments, connection settings and school years, including the gap and custom current year. On every restarted pair the original client retrieved the same delete and key change in the saved window. It then created and read one new class period in a later window. Both test hosts were stopped after all checks on their pair.
 
-On the PostgreSQL core 5.2 pair the first 0039 was durably journaled at entry 41. With the lock released, dry-run recognized the four remaining CMS scripts. On the SQL Server core 5.2 pair the CMS completed before the conversion session was interrupted. Dry-run identified the target CMS and pending v1 primary. Both interrupted pairs passed the source data comparison before retry and the same target checks as the other ten pairs. Repeat the matrix against the confirmed pilot artifacts for final qualification.
+On the PostgreSQL core 5.2 pair the first 0039 was durably journaled at entry 41. With the lock released, dry-run recognized the four remaining CMS scripts. On the SQL Server core 5.2 pair the CMS completed before the conversion session was interrupted. Dry-run identified the target CMS and pending v1 primary. Both interrupted pairs passed the source data comparison before retry and the same target checks as the other ten pairs.
 
 ## Run the published upgrade offline
 
-From the repository root, use the SDK for the selected build. Set `PILOT_OUTPUT` to a new directory, `CONFIG` to the private fixture JSON and `EVIDENCE` to the source observations. Create `SETTINGS` in the utility's format with the CMS and this one primary. Export their named connection variables in the private test shell. Keep CMS, DMS, projector and other writers stopped through the catalog and data comparisons. [Utility settings example](../../../EdFi.DmsConfigurationService.Upgrade811/settings.example.json)
+From the repository root, set `PILOT_OUTPUT` to the directory extracted from the verified pilot archive, `CONFIG` to the private fixture JSON and `EVIDENCE` to the source observations. Create `SETTINGS` in the utility's format with the CMS and this one primary. Export their named connection variables in the private test shell. Keep CMS, DMS, projector and other writers stopped through the catalog and data comparisons. [Utility settings example](../../../EdFi.DmsConfigurationService.Upgrade811/settings.example.json)
 
 ```sh
 test_project=src/config/clis/EdFi.DmsConfigurationService.Upgrade811.Tests.Integration
 fixture="$test_project/Fixtures/populated/fixture.py"
-dotnet publish src/config/clis/EdFi.DmsConfigurationService.Upgrade811 -c Release -o "$PILOT_OUTPUT"
 UPGRADE_DLL="$PILOT_OUTPUT/EdFi.DmsConfigurationService.Upgrade811.dll"
 
 python "$fixture" verify-source "$CONFIG" "$EVIDENCE"
 dotnet "$UPGRADE_DLL" dry-run --settings "$SETTINGS"
 python "$fixture" verify-source "$CONFIG" "$EVIDENCE"
 dotnet "$UPGRADE_DLL" apply --settings "$SETTINGS"
+dotnet "$UPGRADE_DLL" dry-run --settings "$SETTINGS"
 dotnet "$UPGRADE_DLL" apply --settings "$SETTINGS"
 python "$fixture" compare-db "$CONFIG" "$EVIDENCE"
 ```
@@ -62,6 +62,8 @@ The check verifies the journal and affected CMS objects against the pinned refer
 
 Start the pinned target CMS and Ed-Fi API on the same upgraded pair. Use each target package's defaults with the original database identities, public URLs, CMS authority, encryption keys, claims, schema workspace and cache target. The preliminary fixture used CMS self-contained identity and Hybrid claims. It ran the target CMS with `AppSettings:DeployDatabaseOnStartup=false`, `AppSettings:EnableDataStoreManagement=false` and `JobSettings:WorkerEnabled=false` because these test hosts use neither managed provisioning nor the job worker. The Ed-Fi API hosted the projector.
 
+Using the original client, check `/health/document-cache` for the selected target. At startup the API can serve resources while the projector is still resolving the target. Wait for a resolved `physicalSourceFingerprint` and compare it with the saved `caught-up.json` before invoking the write check. Stop on a different fingerprint.
+
 ```sh
 python "$fixture" verify-target-api "$CONFIG" "$EVIDENCE"
 ```
@@ -72,7 +74,8 @@ This phase obtains a new token for the original application, replays the saved b
 
 Use these checks on populated disposable pairs after the initial dry-run. Keep the services stopped until recovery, comparison and target-only apply have finished.
 
-- **PostgreSQL, CMS script boundary.** In a separate transaction on the fixture CMS, run `LOCK TABLE dmscs."ResourceClaim" IN SHARE MODE`. Keep that transaction open while the published apply runs. The lock allows preflight reads and the first 0039 script, then blocks the projection-claim insert. Allow the deployer command to time out. Require a nonzero exit and the CMS stop diagnostic, then roll back the lock holder. Query `public."dmscs_SchemaVersions"` and verify that exactly the name-key 0039 has joined the source journal. The next whole-selection dry-run must list the four remaining CMS scripts and classify the PostgreSQL primary at target.
+- **PostgreSQL, CMS script boundary.** In a separate transaction on the fixture CMS, run `LOCK TABLE dmscs."ResourceClaim" IN SHARE MODE`. Keep that transaction open while the published apply runs. The lock allows preflight reads and the first 0039 script, then blocks the projection-claim insert. Allow the deployer command to time out. Require a nonzero exit and the CMS stop diagnostic, then roll back the lock holder. Query `public."dmscs_SchemaVersions"` and verify that exactly the name-key 0039 has joined the source journal. The next whole-selection dry-run must list the four remaining CMS scripts. For the alpha.0.52 pilot it must also report the primary's pending index migration.
 - **SQL Server, primary conversion.** On the fixture primary, open a transaction and run `SELECT COUNT_BIG(*) FROM dms.DocumentCache WITH (TABLOCK, HOLDLOCK)`. Keep this session open and record its `@@SPID`. Run the published apply. In the fixture's `sys.dm_exec_requests`, identify the conversion request in that database blocked by the recorded session ID, checking its SQL text for the `#OriginalCache` copy. From a separate admin session, end that single conversion session with `KILL <verified_session_id>`. Require a nonzero exit, completed CMS and a primary stop before commit. Roll back the lock holder. The next whole-selection dry-run must classify the CMS at target and the v1 primary pending.
+- **Both engines, primary index migration.** On a populated 6.1 fixture, use the database DDL trigger from the transactional migration test to reject creation of the penultimate index in the packaged `targetOnly` list. Run the published apply and require the stop diagnostic to name that index. Remove the test trigger. Verify the source indexes and original cache rows, including the legacy SQL Server column type. Dry-run over both databases must find a target CMS and all the original primary work pending. [DDL interruption test](../../DmsPrimaryUpgradeTests.cs)
 
 Run `compare-db` after the interruption, then run the published apply, target-only apply, offline data and catalog comparisons, and same-client API check as above. Record the observed boundary, retry and resulting data for the build being qualified.
