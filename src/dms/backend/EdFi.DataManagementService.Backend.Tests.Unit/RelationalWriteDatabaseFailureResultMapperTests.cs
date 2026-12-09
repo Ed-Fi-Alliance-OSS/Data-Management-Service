@@ -327,6 +327,32 @@ public class Given_RelationalWriteDatabaseFailureResultMapper
         _writeConstraintResolver.ResolveCallCount.Should().Be(0);
     }
 
+    [TestCase(RelationalWriteOperationKind.Post, WriteConflictCause.Deadlock)]
+    [TestCase(RelationalWriteOperationKind.Put, WriteConflictCause.LockTimeout)]
+    public void It_preserves_the_transient_failure_cause_on_the_retryable_write_conflict(
+        RelationalWriteOperationKind operationKind,
+        WriteConflictCause cause
+    )
+    {
+        _writeExceptionClassifier.IsTransientFailureToReturn = true;
+        _writeExceptionClassifier.TransientFailureCauseToReturn = cause;
+
+        _sut.TryBuild(CreateRequest(operationKind), new StubDbException("transient"), out var result);
+
+        result
+            .Should()
+            .BeEquivalentTo(
+                operationKind == RelationalWriteOperationKind.Post
+                    ? (RelationalWriteExecutorResult)
+                        new RelationalWriteExecutorResult.Upsert(
+                            new UpsertResult.UpsertFailureWriteConflict(cause)
+                        )
+                    : new RelationalWriteExecutorResult.Update(
+                        new UpdateResult.UpdateFailureWriteConflict(cause)
+                    )
+            );
+    }
+
     [Test]
     public void It_maps_transient_put_database_failures_to_retryable_write_conflicts()
     {
@@ -1045,6 +1071,8 @@ public class Given_RelationalWriteDatabaseFailureResultMapper
 
         public bool IsTransientFailureToReturn { get; set; }
 
+        public WriteConflictCause TransientFailureCauseToReturn { get; set; }
+
         public bool IsUniqueConstraintViolationToReturn { get; set; }
 
         public bool TryClassify(
@@ -1066,6 +1094,9 @@ public class Given_RelationalWriteDatabaseFailureResultMapper
             CapturedTransientException = exception;
             return IsTransientFailureToReturn;
         }
+
+        public WriteConflictCause GetTransientFailureCause(DbException exception) =>
+            TransientFailureCauseToReturn;
     }
 
     private sealed class RecordingRelationalWriteConstraintResolver : IRelationalWriteConstraintResolver

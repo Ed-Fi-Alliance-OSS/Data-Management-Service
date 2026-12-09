@@ -1804,6 +1804,7 @@ public sealed class RelationalModelDdlEmitter(ISqlDialect dialect)
             writer.AppendLine("[ContentVersion] bigint NOT NULL");
         }
         writer.AppendLine(");");
+        MssqlCanonicalWriteObservationEmitter.EmitDeclarations(writer);
 
         if (isRootDocumentStampingTrigger)
         {
@@ -1910,6 +1911,7 @@ public sealed class RelationalModelDdlEmitter(ISqlDialect dialect)
             {
                 writer.AppendLine(";");
             }
+            MssqlCanonicalWriteObservationEmitter.EmitStampCapture(writer);
         }
 
         if (isRootDocumentStampingTrigger)
@@ -2016,6 +2018,11 @@ public sealed class RelationalModelDdlEmitter(ISqlDialect dialect)
         {
             EmitMssqlIdentityKeyChange(writer, trigger, tableModel, keyColumn, trackedChangePlan);
         }
+
+        MssqlCanonicalWriteObservationEmitter.EmitMessage(
+            writer,
+            "EXISTS (SELECT 1 FROM inserted) OR EXISTS (SELECT 1 FROM deleted)"
+        );
     }
 
     /// <summary>

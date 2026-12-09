@@ -40,6 +40,7 @@ public static class MssqlReferenceResolverServiceCollectionExtensions
                 MssqlDocumentCacheProviderCommandTimeoutClassifier
             >()
         );
+        services.TryAddSingleton<MssqlCanonicalWriteCapabilityCache>();
         services.TryAdd(
             ServiceDescriptor.Scoped<IRelationalParameterConfigurator, MssqlRelationalParameterConfigurator>()
         );

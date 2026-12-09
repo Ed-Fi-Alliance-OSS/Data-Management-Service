@@ -161,6 +161,7 @@ public class Given_Default_Relational_Write_Executor
                     RelationalWriteExecutorAttemptOutcome.AppliedWrite.Instance
                 )
             );
+        _writeSessionFactory.Session.CanonicalWriteKind.Should().Be(CanonicalWriteKind.Applied);
         result.AttemptOutcome.Should().Be(RelationalWriteExecutorAttemptOutcome.AppliedWrite.Instance);
         _writeSessionFactory.CreateAsyncCallCount.Should().Be(1);
         _referenceResolver.CallCount.Should().Be(1);
@@ -207,6 +208,18 @@ public class Given_Default_Relational_Write_Executor
         _writeSessionFactory.Session.CommitCallCount.Should().Be(1);
         _writeSessionFactory.Session.RollbackCallCount.Should().Be(0);
         _writeSessionFactory.Session.DisposeCallCount.Should().Be(1);
+        _writeSessionFactory
+            .ObservedContexts.Should()
+            .ContainSingle()
+            .Which.Should()
+            .BeEquivalentTo(
+                new CanonicalWriteContext(
+                    request.WritePlan.Model.Resource,
+                    CanonicalWriteOperation.Post,
+                    request.MappingSet,
+                    null
+                )
+            );
     }
 
     [Test]
@@ -2488,6 +2501,7 @@ public class Given_Default_Relational_Write_Executor
         _writeSessionFactory.Session.CommitCallCount.Should().Be(1);
         _writeSessionFactory.Session.RollbackCallCount.Should().Be(0);
         _writeSessionFactory.Session.DisposeCallCount.Should().Be(1);
+        _writeSessionFactory.Session.CanonicalWriteKind.Should().Be(CanonicalWriteKind.NoOp);
     }
 
     [Test]
@@ -10285,6 +10299,7 @@ public class Given_Default_Relational_Write_Executor
         public RecordingRelationalWriteSession Session { get; } = new();
 
         public int CreateAsyncCallCount { get; private set; }
+        public List<CanonicalWriteContext> ObservedContexts { get; } = [];
 
         /// <summary>
         /// Raised instead of returning a session, standing in for a provider failure while opening
@@ -10303,6 +10318,15 @@ public class Given_Default_Relational_Write_Executor
             }
 
             return Task.FromResult<IRelationalWriteSession>(Session);
+        }
+
+        public Task<IRelationalWriteSession> CreateAsync(
+            CanonicalWriteContext context,
+            CancellationToken cancellationToken = default
+        )
+        {
+            ObservedContexts.Add(context);
+            return CreateAsync(cancellationToken);
         }
     }
 
@@ -10346,6 +10370,8 @@ public class Given_Default_Relational_Write_Executor
         public int RollbackCallCount { get; private set; }
 
         public int DisposeCallCount { get; private set; }
+
+        public CanonicalWriteKind CanonicalWriteKind { get; private set; }
 
         public Exception? CommitExceptionToThrow { get; set; }
 
@@ -10402,6 +10428,8 @@ public class Given_Default_Relational_Write_Executor
             DisposeCallCount++;
             return ValueTask.CompletedTask;
         }
+
+        public void SetCanonicalWriteKind(CanonicalWriteKind kind) => CanonicalWriteKind = kind;
     }
 
     private sealed class RecordingRelationalParameterConfigurator : IRelationalParameterConfigurator

@@ -45,7 +45,10 @@ internal sealed class RelationalWriteDatabaseFailureResultMapper(
     {
         if (_writeExceptionClassifier.IsTransientFailure(exception))
         {
-            result = BuildTransientWriteConflictResult(operationKind);
+            result = BuildTransientWriteConflictResult(
+                operationKind,
+                _writeExceptionClassifier.GetTransientFailureCause(exception)
+            );
             return true;
         }
 
@@ -69,7 +72,10 @@ internal sealed class RelationalWriteDatabaseFailureResultMapper(
 
         if (_writeExceptionClassifier.IsTransientFailure(exception))
         {
-            result = BuildTransientWriteConflictResult(request.OperationKind);
+            result = BuildTransientWriteConflictResult(
+                request.OperationKind,
+                _writeExceptionClassifier.GetTransientFailureCause(exception)
+            );
             return true;
         }
 
@@ -133,15 +139,16 @@ internal sealed class RelationalWriteDatabaseFailureResultMapper(
     }
 
     private static RelationalWriteExecutorResult BuildTransientWriteConflictResult(
-        RelationalWriteOperationKind operationKind
+        RelationalWriteOperationKind operationKind,
+        WriteConflictCause cause
     ) =>
         operationKind switch
         {
             RelationalWriteOperationKind.Post => new RelationalWriteExecutorResult.Upsert(
-                new UpsertResult.UpsertFailureWriteConflict()
+                new UpsertResult.UpsertFailureWriteConflict(cause)
             ),
             RelationalWriteOperationKind.Put => new RelationalWriteExecutorResult.Update(
-                new UpdateResult.UpdateFailureWriteConflict()
+                new UpdateResult.UpdateFailureWriteConflict(cause)
             ),
             _ => throw new ArgumentOutOfRangeException(nameof(operationKind), operationKind, null),
         };

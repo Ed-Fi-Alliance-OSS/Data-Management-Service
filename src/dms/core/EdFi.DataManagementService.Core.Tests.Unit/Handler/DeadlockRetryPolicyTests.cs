@@ -367,6 +367,8 @@ public class DeadlockRetryPolicyTests
     {
         public List<(LogLevel Level, string Message)> Entries { get; } = [];
 
+        public List<(LogLevel Level, Dictionary<string, object?> Fields)> StructuredEntries { get; } = [];
+
         public IDisposable? BeginScope<TState>(TState state)
             where TState : notnull => null;
 
@@ -381,6 +383,14 @@ public class DeadlockRetryPolicyTests
         )
         {
             Entries.Add((logLevel, formatter(state, exception)));
+            StructuredEntries.Add(
+                (
+                    logLevel,
+                    state is IEnumerable<KeyValuePair<string, object?>> fields
+                        ? fields.ToDictionary(field => field.Key, field => field.Value)
+                        : []
+                )
+            );
         }
     }
 
@@ -644,6 +654,88 @@ public class DeadlockRetryPolicyTests
         public void It_includes_operation_name()
         {
             _retryLogger.Entries.Should().Contain(e => e.Message.Contains("unknown"));
+        }
+    }
+
+    [TestFixture]
+    [Parallelizable]
+    public class Given_Retryable_Write_Conflict_With_A_Lock_Timeout_Cause : DeadlockRetryPolicyTests
+    {
+        private CapturingLogger _retryLogger = null!;
+        private CapturingLogger _exhaustionLogger = null!;
+
+        [SetUp]
+        public async Task Setup()
+        {
+            _retryLogger = new CapturingLogger();
+            var onRetryHandler = Utility.CreateOnRetryHandler(_retryLogger, 3);
+            var context = ResilienceContextPool.Shared.Get();
+            try
+            {
+                await onRetryHandler(
+                    new OnRetryArguments<object>(
+                        context,
+                        Outcome.FromResult<object>(
+                            new UpdateResult.UpdateFailureWriteConflict(WriteConflictCause.LockTimeout)
+                        ),
+                        attemptNumber: 1,
+                        retryDelay: TimeSpan.FromMilliseconds(1),
+                        duration: TimeSpan.Zero
+                    )
+                );
+            }
+            finally
+            {
+                ResilienceContextPool.Shared.Return(context);
+            }
+
+            _exhaustionLogger = new CapturingLogger();
+            await Utility.ExecuteWithRetryLogging<object>(
+                BuildHandlerPipeline(2),
+                _exhaustionLogger,
+                "upsert",
+                new TraceId("test-trace-id"),
+                Utility.IsRetryableResult,
+                _ => false,
+                _ =>
+                    ValueTask.FromResult<object>(
+                        new UpsertResult.UpsertFailureWriteConflict(WriteConflictCause.LockTimeout)
+                    ),
+                RequestInfoWithRelationalMappingSet("test-trace-id")
+            );
+        }
+
+        [Test]
+        public void It_reports_the_cause_on_each_retry_log()
+        {
+            _retryLogger
+                .StructuredEntries.Should()
+                .ContainSingle(e =>
+                    e.Level == LogLevel.Warning
+                    && e.Fields.GetValueOrDefault("ConflictCause") as WriteConflictCause?
+                        == WriteConflictCause.LockTimeout
+                );
+        }
+
+        [Test]
+        public void It_reports_the_cause_when_retries_are_exhausted()
+        {
+            _exhaustionLogger
+                .StructuredEntries.Should()
+                .ContainSingle(e =>
+                    e.Level == LogLevel.Error
+                    && e.Fields.GetValueOrDefault("ConflictCause") as WriteConflictCause?
+                        == WriteConflictCause.LockTimeout
+                );
+        }
+
+        [Test]
+        public void It_defaults_to_an_unspecified_cause_for_conflicts_without_a_database_failure()
+        {
+            Utility
+                .GetWriteConflictCause(new DeleteResult.DeleteFailureWriteConflict())
+                .Should()
+                .Be(WriteConflictCause.Unspecified);
         }
     }
 

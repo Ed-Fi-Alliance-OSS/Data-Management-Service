@@ -16,6 +16,7 @@ using EdFi.DataManagementService.Core.External.Model;
 using EdFi.DataManagementService.Core.External.Security;
 using FakeItEasy;
 using FluentAssertions;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using NUnit.Framework;
 
@@ -2215,6 +2216,61 @@ public partial class Given_Descriptor_Write_Handler_Namespace_Authorization
         sessionFactory.CreateAsyncCallCount.Should().Be(1);
     }
 
+    [TestCase(SqlDialect.Pgsql)]
+    [TestCase(SqlDialect.Mssql)]
+    public async Task It_omits_duplicate_key_values_and_provider_exceptions_from_descriptor_post_logs(
+        SqlDialect dialect
+    )
+    {
+        const string privateNamespace = "uri://private.example/SchoolTypeDescriptor";
+        const string privateCode = "PrivateDescriptorValue";
+        var sessionFactory = new RecordingNamespaceWriteSessionFactory(dialect);
+        sessionFactory.Session.Executor.CommandFailure = command =>
+            IsDocumentInsert(command)
+                ? new StubDbException($"Cannot insert duplicate key ({privateNamespace}#{privateCode}).")
+                : null;
+        var logger = new RecordingLogger<DescriptorWriteHandler>();
+        var sut = CreateSut(
+            sessionFactory,
+            CreateNewTargetLookup(),
+            writeExceptionClassifier: new UniqueViolationWriteExceptionClassifier(),
+            logger: logger
+        );
+
+        var result = await sut.HandlePostAsync(
+            CreatePostRequest(
+                namespacePrefixes: [],
+                authorizationStrategies: [],
+                @namespace: privateNamespace,
+                codeValue: privateCode,
+                dialect: dialect
+            ),
+            CreateOnly()
+        );
+
+        result.Should().BeOfType<UpsertResult.UpsertFailureWriteConflict>();
+        sessionFactory.Session.RollbackCallCount.Should().Be(1);
+        sessionFactory.Session.CommitCallCount.Should().Be(0);
+        LogRecord entry = logger
+            .Records.Should()
+            .ContainSingle(record =>
+                record.Message.StartsWith(
+                    "Unique constraint violation on descriptor POST",
+                    StringComparison.Ordinal
+                )
+            )
+            .Which;
+        entry.Level.Should().Be(LogLevel.Debug);
+        entry.Exception.Should().BeNull();
+        entry.Message.Should().Contain("Ed-Fi.SchoolTypeDescriptor").And.Contain("descriptor-post-namespace");
+        logger
+            .Records.Should()
+            .NotContain(record =>
+                record.Message.Contains(privateNamespace, StringComparison.Ordinal)
+                || record.Message.Contains(privateCode, StringComparison.Ordinal)
+            );
+    }
+
     [Test]
     public async Task It_reselects_the_update_policy_after_a_create_loses_to_a_concurrent_create()
     {
@@ -2463,7 +2519,8 @@ public partial class Given_Descriptor_Write_Handler_Namespace_Authorization
         );
 
     private static bool IsDocumentInsert(RelationalCommand command) =>
-        command.CommandText.Contains("INSERT INTO dms.\"Document\"", StringComparison.Ordinal);
+        command.CommandText.Contains("INSERT INTO dms.\"Document\"", StringComparison.Ordinal)
+        || command.CommandText.Contains("INSERT INTO [dms].[Document]", StringComparison.Ordinal);
 
     private static bool IsDescriptorUpdate(RelationalCommand command) =>
         command.CommandText.Contains("UPDATE dms.\"Descriptor\"", StringComparison.Ordinal);
@@ -2581,14 +2638,15 @@ public partial class Given_Descriptor_Write_Handler_Namespace_Authorization
         IRelationalWriteTargetLookupService? targetLookupService = null,
         IRelationshipAuthorizationProviderFailureExtractor? providerFailureExtractor = null,
         IRelationalCommandExecutor? customViewValidationCommandExecutor = null,
-        IRelationalWriteExceptionClassifier? writeExceptionClassifier = null
+        IRelationalWriteExceptionClassifier? writeExceptionClassifier = null,
+        ILogger<DescriptorWriteHandler>? logger = null
     ) =>
         new(
             targetLookupService ?? A.Fake<IRelationalWriteTargetLookupService>(),
             writeExceptionClassifier ?? new NoOpRelationalWriteExceptionClassifier(),
             A.Fake<IRelationalDeleteConstraintResolver>(),
             sessionFactory,
-            NullLogger<DescriptorWriteHandler>.Instance,
+            logger ?? NullLogger<DescriptorWriteHandler>.Instance,
             new ServedEtagComposer(),
             providerFailureExtractor,
             customViewValidationCommandExecutor: customViewValidationCommandExecutor

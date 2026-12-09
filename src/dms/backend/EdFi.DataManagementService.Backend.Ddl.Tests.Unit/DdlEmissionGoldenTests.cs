@@ -300,6 +300,34 @@ public class Given_DdlEmitter_With_NestedCollections_For_Mssql : DdlEmissionGold
     {
         AssertGoldenMatch(_paths);
     }
+
+    [Test]
+    public void It_should_capture_stamp_updates_before_owner_mirror_work_and_emit_opt_in_observations()
+    {
+        string sql = File.ReadAllText(_paths.ActualPath);
+        string[] triggerBodies = sql.Split("CREATE OR ALTER TRIGGER", StringSplitOptions.None)
+            .Skip(1)
+            .ToArray();
+        triggerBodies.Should().NotBeEmpty();
+
+        foreach (string trigger in triggerBodies)
+        {
+            int stampUpdate = trigger.IndexOf(
+                "OUTPUT inserted.[DocumentId], inserted.[ContentVersion] INTO @stamped",
+                StringComparison.Ordinal
+            );
+            int stampCapture = trigger.IndexOf(
+                "SET @dmsCanonicalStampRows += ROWCOUNT_BIG();",
+                StringComparison.Ordinal
+            );
+            stampUpdate.Should().BeGreaterOrEqualTo(0);
+            stampCapture.Should().BeGreaterThan(stampUpdate);
+            int mirrorUpdate = trigger.IndexOf("WITH (FORCESEEK)", stampCapture, StringComparison.Ordinal);
+            mirrorUpdate.Should().BeGreaterThan(stampCapture);
+            trigger.Should().Contain("SESSION_CONTEXT(N'edfi.dms.canonical_write')");
+            trigger.Should().Contain("RAISERROR(N'DMS1017|1|%s|%I64d|%I64d', 10, 1,");
+        }
+    }
 }
 
 // ═══════════════════════════════════════════════════════════════════

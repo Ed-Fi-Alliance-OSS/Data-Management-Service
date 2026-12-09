@@ -20,6 +20,12 @@ namespace EdFi.DataManagementService.Backend.Mssql;
 public interface ISqlServerPoolClearing
 {
     void ClearPool(string effectiveConnectionString);
+
+    /// <summary>
+    /// Clears the pool associated with a live connection, retaining credentials and other pool-key
+    /// state that the opened connection's public connection string may omit.
+    /// </summary>
+    void ClearPool(SqlConnection connection) => SqlConnection.ClearPool(connection);
 }
 
 /// <inheritdoc />

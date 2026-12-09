@@ -115,6 +115,11 @@ public interface IDocumentWriteRequest : IWriteRequest
 public interface IDeleteRequest : IRequestWithMappingSet
 {
     /// <summary>
+    /// Normalized tenant key for target-scoped telemetry; empty for the default data store.
+    /// </summary>
+    string TenantKey { get; }
+
+    /// <summary>
     /// The document UUID to delete.
     /// </summary>
     DocumentUuid DocumentUuid { get; }
