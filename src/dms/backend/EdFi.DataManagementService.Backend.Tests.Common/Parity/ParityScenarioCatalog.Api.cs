@@ -588,6 +588,11 @@ public static partial class ParityScenarioCatalog
             "It_keeps_on_post_a_collection_inside_an_object_an_IncludeOnly_rule_does_not_name"
         ),
         ListedMembers(
+            "IncludeOnlyHiddenObjectRequiredScalarCreate",
+            "A POST that creates without the required scalar of an object an IncludeOnly rule does not name is refused by the data policy and stores nothing.",
+            "It_refuses_a_create_omitting_the_title_of_an_object_an_IncludeOnly_rule_does_not_name"
+        ),
+        ListedMembers(
             "IncludeOnlyObjectRuleInlinedObjectUpdateByPut",
             "A PUT through an IncludeOnly rule that names an object stored in its parent's table with an Object rule updates the object and keeps the members the rule leaves out as stored.",
             "It_updates_by_put_through_an_IncludeOnly_rule_that_names_an_inlined_object"
@@ -681,6 +686,16 @@ public static partial class ParityScenarioCatalog
             "IncludeOnlyHiddenRequiredScalarCreate",
             "A POST that creates without the required scalar an IncludeOnly rule leaves out is refused by the data policy.",
             "It_refuses_a_create_omitting_the_required_scalar_an_IncludeOnly_rule_leaves_out"
+        ),
+        ListedMembers(
+            "IncludeOnlyHiddenItemScalarUpdate",
+            "A PUT and a POST that update may send an item of a collection an IncludeOnly rule leaves out with its key and without its required scalar, and keep the stored item, while an item without its key is refused.",
+            "It_updates_a_course_omitting_the_hidden_scalar_of_an_item_an_IncludeOnly_rule_leaves_out"
+        ),
+        ListedMembers(
+            "IncludeOnlyHiddenItemScalarCreate",
+            "A POST that creates with an item of a collection an IncludeOnly rule leaves out, omitting the item's required scalar, is refused by the data policy and stores nothing.",
+            "It_refuses_a_create_omitting_the_hidden_scalar_of_an_item_an_IncludeOnly_rule_leaves_out"
         ),
         ListedMembers(
             "HiddenRequiredItemDescriptor",
