@@ -52,7 +52,11 @@ internal sealed class DmsSchemaIdentity(DmsReleaseInventory inventory)
         }
     }
 
-    private DatabaseInspection InspectSchema(DbConnection connection, DatabaseSelection database)
+    internal DatabaseInspection InspectSchema(
+        DbConnection connection,
+        DatabaseSelection database,
+        DbTransaction? transaction = null
+    )
     {
         if (database.SchemaSet is null || !inventory.SchemaSets.TryGetValue(database.SchemaSet, out var set))
         {
@@ -65,7 +69,10 @@ internal sealed class DmsSchemaIdentity(DmsReleaseInventory inventory)
         bool postgres = database.Provider == DatabaseProvider.Postgresql;
         if (postgres)
         {
-            var (version, encoding) = connection.QuerySingle<(int, string)>(PostgresqlPlatform);
+            var (version, encoding) = connection.QuerySingle<(int, string)>(
+                PostgresqlPlatform,
+                transaction: transaction
+            );
             if (version < 180000)
             {
                 return new(UpgradeState.Blocked, "A DMS primary requires PostgreSQL 18 or later.");
@@ -82,7 +89,8 @@ internal sealed class DmsSchemaIdentity(DmsReleaseInventory inventory)
                 SELECT "EffectiveSchemaSingletonId", "ApiSchemaFormatVersion", "EffectiveSchemaHash",
                        "ResourceKeyCount", "ResourceKeySeedHash"
                 FROM dms."EffectiveSchema"
-                """
+                """,
+                transaction: transaction
             )
             .AsList();
         if (stamps is not [var stamp] || stamp.Id != 1)
@@ -112,7 +120,8 @@ internal sealed class DmsSchemaIdentity(DmsReleaseInventory inventory)
                 """
                 SELECT "EffectiveSchemaHash", "ProjectEndpointName", "ProjectName", "ProjectVersion", "IsExtensionProject"
                 FROM dms."SchemaComponent"
-                """
+                """,
+                transaction: transaction
             )
             .AsList();
         if (
@@ -136,9 +145,9 @@ internal sealed class DmsSchemaIdentity(DmsReleaseInventory inventory)
         }
         if (!postgres)
         {
-            return MssqlCacheSchema.Inspect(connection, inventory.MssqlCacheTarget);
+            return MssqlCacheSchema.Inspect(connection, inventory.MssqlCacheTarget, transaction);
         }
-        if (!connection.ExecuteScalar<bool>(PostgresqlCacheMatches))
+        if (!connection.ExecuteScalar<bool>(PostgresqlCacheMatches, transaction: transaction))
         {
             return new(
                 UpgradeState.Blocked,

@@ -8,6 +8,7 @@ namespace EdFi.DmsConfigurationService.Upgrade811;
 internal enum UpgradeState
 {
     Blocked,
+    CommitOutcomeUnknown,
     Pending,
     Target,
 }
@@ -34,13 +35,13 @@ internal sealed class SelectionPreflight(
                 output.WriteLine($"{database.Label} {result.CdcGuidance}");
             }
 
-            if (result.State == UpgradeState.Blocked)
-            {
-                blocked = true;
-            }
-            else if (result.State == UpgradeState.Pending)
+            if (result.State == UpgradeState.Pending)
             {
                 pending.Add(database);
+            }
+            else if (result.State != UpgradeState.Target)
+            {
+                blocked = true;
             }
         }
 

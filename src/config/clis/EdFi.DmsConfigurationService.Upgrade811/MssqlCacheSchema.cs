@@ -104,14 +104,19 @@ internal static class MssqlCacheSchema
         bool CanProveAbsence
     );
 
-    internal static DatabaseInspection Inspect(DbConnection connection, MssqlCacheTarget target)
+    internal static DatabaseInspection Inspect(
+        DbConnection connection,
+        MssqlCacheTarget target,
+        DbTransaction? transaction = null
+    )
     {
         if (target == MssqlCacheTarget.NativeJson)
         {
             // Keep this command separate. An earlier engine must never compile the native catalog batch.
             if (
                 connection.ExecuteScalar<int>(
-                    "SELECT TRY_CONVERT(int, SERVERPROPERTY('ProductMajorVersion'))"
+                    "SELECT TRY_CONVERT(int, SERVERPROPERTY('ProductMajorVersion'))",
+                    transaction: transaction
                 ) < 17
             )
             {
@@ -121,7 +126,7 @@ internal static class MssqlCacheSchema
                 );
             }
 
-            var cache = connection.QuerySingle<NativeCache>(_nativeVersion);
+            var cache = connection.QuerySingle<NativeCache>(_nativeVersion, transaction: transaction);
             if (cache is { Version: "v2", IsComputed: 0 })
             {
                 return new(
@@ -154,7 +159,8 @@ internal static class MssqlCacheSchema
                 """
                 SELECT CASE WHEN OBJECT_ID(N'dms.MssqlPhysicalSchema') IS NULL THEN 0 ELSE 1 END,
                        CASE WHEN USER_ID() = DATABASE_PRINCIPAL_ID(N'dbo') THEN 1 ELSE 0 END
-                """
+                """,
+                transaction: transaction
             );
             if (markerExists == 1)
             {
@@ -169,7 +175,7 @@ internal static class MssqlCacheSchema
             }
         }
 
-        if (!connection.ExecuteScalar<bool>(LegacyColumnAndCheck, new { LegacyCheck }))
+        if (!connection.ExecuteScalar<bool>(LegacyColumnAndCheck, new { LegacyCheck }, transaction))
         {
             return new(
                 UpgradeState.Blocked,
@@ -184,9 +190,9 @@ internal static class MssqlCacheSchema
             );
         }
 
-        var dependency = connection.QuerySingle<string?>(AlterDependency);
+        var dependency = connection.QuerySingle<string?>(AlterDependency, transaction: transaction);
         return dependency is null
-            ? MssqlCacheDocuments.Inspect(connection)
+            ? MssqlCacheDocuments.Inspect(connection, transaction)
             : new(UpgradeState.Blocked, $"DocumentJson conversion is blocked by {dependency}.");
     }
 }
