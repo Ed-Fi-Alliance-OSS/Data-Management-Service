@@ -458,7 +458,14 @@ public class Given_Postgresql_Hydration_Batches_Without_A_Keyset_Temp_Table
         yield return new TestCaseData($"{guard} AND {TextSearchMatchOnKeysetNamedColumn}").SetArgDisplayNames(
             "guard matching a column named like the keyset parameter with @@"
         );
+        yield return new TestCaseData($"{guard} AND {IdentifierEndingInDollarQuoteTag}").SetArgDisplayNames(
+            "guard naming an identifier that ends in a dollar-quote tag"
+        );
     }
+
+    // PostgreSQL reads "a$t$" as one identifier. Every keyset reader repeats the guard, so a lexer that
+    // opened a dollar quote at "$t$" would close it in the next reader and skip the "@DocumentId" between.
+    private const string IdentifierEndingInDollarQuoteTag = "EXISTS (SELECT 1 AS a$t$)";
 
     [Test]
     public void It_fails_loudly_when_a_compiled_reader_lost_a_keyset_relation()

@@ -73,7 +73,13 @@ internal static class RelationalParameterTokenRewriter
                 continue;
             }
 
-            if (current == '$' && TryGetDollarQuoteDelimiter(sql, index, out var delimiter))
+            // A "$" that continues an unquoted identifier, as in "a$t$", is part of that identifier and
+            // opens no dollar-quoted string.
+            if (
+                current == '$'
+                && (index == 0 || !IsUnquotedIdentifierPart(sql[index - 1]))
+                && TryGetDollarQuoteDelimiter(sql, index, out var delimiter)
+            )
             {
                 index = AppendDollarQuotedString(sql, index, delimiter, rewritten);
                 continue;
@@ -322,4 +328,6 @@ internal static class RelationalParameterTokenRewriter
     private static bool IsParameterNameStart(char value) => char.IsLetter(value) || value == '_';
 
     private static bool IsParameterNamePart(char value) => char.IsLetterOrDigit(value) || value == '_';
+
+    private static bool IsUnquotedIdentifierPart(char value) => IsParameterNamePart(value) || value == '$';
 }
