@@ -32,8 +32,24 @@ internal sealed record DmsSchemaSet(
     string ApiSchemaFormatVersion,
     int ResourceKeyCount,
     string ResourceKeySeedHash,
-    IReadOnlyList<DmsSchemaComponent> SchemaComponents
-);
+    IReadOnlyList<DmsSchemaComponent> SchemaComponents,
+    string? IndexInventory = null
+)
+{
+    internal DmsIndexChanges? LoadIndexChanges(DatabaseProvider provider)
+    {
+        if (IndexInventory is null)
+        {
+            return null;
+        }
+        string dialect = provider == DatabaseProvider.Postgresql ? "pgsql" : "mssql";
+        using var stream = typeof(DmsReleaseInventory).Assembly.GetManifestResourceStream(
+            $"Upgrade811.Indexes.{IndexInventory}.{dialect}.json"
+        ) ?? throw new InvalidDataException("The selected index inventory is missing.");
+        return JsonSerializer.Deserialize<DmsIndexChanges>(stream, DmsReleaseInventory.JsonOptions)
+            ?? throw new InvalidDataException("The selected index inventory is empty.");
+    }
+}
 
 internal sealed record DmsReleaseInventory(
     string RelationalMappingVersion,
@@ -42,11 +58,12 @@ internal sealed record DmsReleaseInventory(
     IReadOnlyDictionary<string, DmsSchemaSet> SchemaSets
 )
 {
-    private static readonly JsonSerializerOptions _json = new(JsonSerializerDefaults.Strict)
-    {
-        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
-        Converters = { new JsonStringEnumConverter<MssqlCacheTarget>(allowIntegerValues: false) },
-    };
+    internal static JsonSerializerOptions JsonOptions { get; } =
+        new(JsonSerializerDefaults.Strict)
+        {
+            PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+            Converters = { new JsonStringEnumConverter<MssqlCacheTarget>(allowIntegerValues: false) },
+        };
 
     internal static DmsReleaseInventory Load()
     {
@@ -57,6 +74,6 @@ internal sealed record DmsReleaseInventory(
     }
 
     internal static DmsReleaseInventory Read(Stream stream) =>
-        JsonSerializer.Deserialize<DmsReleaseInventory>(stream, _json)
+        JsonSerializer.Deserialize<DmsReleaseInventory>(stream, JsonOptions)
         ?? throw new InvalidDataException("The DMS release inventory is empty.");
 }

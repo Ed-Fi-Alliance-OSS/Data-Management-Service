@@ -4,7 +4,11 @@
 // See the LICENSE and NOTICES files in the project root for more information.
 
 using System.Data.Common;
+using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text.Json;
 using Dapper;
+using FluentAssertions;
 using Microsoft.Data.SqlClient;
 using Npgsql;
 
@@ -96,6 +100,62 @@ internal sealed class DmsTestDatabase(DatabaseProvider provider) : IDisposable
                 """
             );
         }
+    }
+
+    internal void Provision(string build)
+    {
+        using var references = JsonDocument.Parse(
+            File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "ReleaseData", "Dms", "references.json"))
+        );
+        var root = references.RootElement;
+        var fixtures = Path.Combine(AppContext.BaseDirectory, "Fixtures");
+        var release = root.GetProperty("builds").GetProperty(build);
+        var tool = Path.Combine(fixtures, build, "api-schema-tools.dll");
+        VerifyDigest(tool, release.GetProperty("schemaToolsDllSha256"));
+        var start = new ProcessStartInfo("dotnet")
+        {
+            UseShellExecute = false,
+            ArgumentList =
+            {
+                tool,
+                "ddl",
+                "provision",
+                "-d",
+                provider == DatabaseProvider.Postgresql ? "pgsql" : "mssql",
+                "-c",
+                Primary.ConnectionString,
+                "--timeout",
+                "900",
+            },
+        };
+        foreach (
+            var package in root.GetProperty("schemaSets")
+                .GetProperty(Primary.SchemaSet!)
+                .GetProperty("packages")
+                .EnumerateArray()
+        )
+        {
+            var name = package.GetString()!;
+            var schema = Path.Combine(fixtures, name + ".json");
+            VerifyDigest(
+                schema,
+                root.GetProperty("apiSchemaPackages").GetProperty(name).GetProperty("apiSchemaSha256")
+            );
+            start.ArgumentList.Add("-s");
+            start.ArgumentList.Add(schema);
+        }
+        using var process = Process.Start(start)!;
+        process.WaitForExit();
+        process.ExitCode.Should().Be(0, "the pinned {0} tool must provision {1}", build, Primary.Label);
+    }
+
+    private static void VerifyDigest(string path, JsonElement expected)
+    {
+        using var file = File.OpenRead(path);
+        Convert
+            .ToHexStringLower(SHA256.HashData(file))
+            .Should()
+            .Be(expected.GetString(), "the release inventory pins {0}", Path.GetFileName(path));
     }
 
     public void Dispose()

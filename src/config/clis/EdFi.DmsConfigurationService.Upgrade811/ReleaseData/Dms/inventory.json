@@ -64,6 +64,7 @@
       ]
     },
     "ds-5.2-tpdm-sample-homograph": {
+      "indexInventory": "ds-5.2-tpdm-sample-homograph",
       "sourceEffectiveSchemaHash": "fd0c20a48db4f695dcb40d9fa67bdfc6fb87a2ec8ac6cbaf3ded20fa038751f1",
       "targetEffectiveSchemaHash": "fd0c20a48db4f695dcb40d9fa67bdfc6fb87a2ec8ac6cbaf3ded20fa038751f1",
       "apiSchemaFormatVersion": "1.0.0",
@@ -112,6 +113,7 @@
       ]
     },
     "ds-6.1-sample-homograph": {
+      "indexInventory": "ds-6.1-sample-homograph",
       "sourceEffectiveSchemaHash": "bb9270317c2ea6eb30e1399dcae310d07c1934969792a380547276a1d8161112",
       "targetEffectiveSchemaHash": "bb9270317c2ea6eb30e1399dcae310d07c1934969792a380547276a1d8161112",
       "apiSchemaFormatVersion": "1.0.0",

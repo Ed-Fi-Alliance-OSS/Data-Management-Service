@@ -7,9 +7,11 @@
         <IsTestProject>true</IsTestProject>
         <SourceSchemaToolsVersion>8.1.0</SourceSchemaToolsVersion>
         <TargetSchemaToolsVersion>8.1.1-alpha.0.47</TargetSchemaToolsVersion>
+        <PilotSchemaToolsVersion>8.1.1-alpha.0.52</PilotSchemaToolsVersion>
         <ApiSchemaPackageVersion>1.0.335</ApiSchemaPackageVersion>
         <SourceSchemaToolsDir>$(NuGetPackageRoot)edfi.api.schematools/$(SourceSchemaToolsVersion)/tools/net10.0/any</SourceSchemaToolsDir>
         <TargetSchemaToolsDir>$(NuGetPackageRoot)edfi.api.schematools/$(TargetSchemaToolsVersion)/tools/net10.0/any</TargetSchemaToolsDir>
+        <PilotSchemaToolsDir>$(NuGetPackageRoot)edfi.api.schematools/$(PilotSchemaToolsVersion)/tools/net10.0/any</PilotSchemaToolsDir>
     </PropertyGroup>
     <ItemGroup>
         <PackageReference Include="FluentAssertions" />
@@ -24,13 +26,17 @@
     </ItemGroup>
     <ItemGroup>
         <!-- Provision independent release databases and introspect both with the target tool. -->
-        <PackageDownload Include="EdFi.Api.SchemaTools" Version="[$(SourceSchemaToolsVersion)];[$(TargetSchemaToolsVersion)]" />
-        <PackageDownload Include="EdFi.DataStandard52.ApiSchema;EdFi.DataStandard52.Sample.ApiSchema" Version="[$(ApiSchemaPackageVersion)]" />
+        <PackageDownload Include="EdFi.Api.SchemaTools" Version="[$(SourceSchemaToolsVersion)];[$(TargetSchemaToolsVersion)];[$(PilotSchemaToolsVersion)]" />
+        <PilotSchemaPackage Include="EdFi.DataStandard52.ApiSchema;EdFi.DataStandard52.TPDM.ApiSchema;EdFi.DataStandard52.Sample.ApiSchema;EdFi.DataStandard52.Homograph.ApiSchema;EdFi.DataStandard61.ApiSchema;EdFi.DataStandard61.Sample.ApiSchema;EdFi.DataStandard61.Homograph.ApiSchema">
+            <Payload>$(NuGetPackageRoot)$([System.String]::Copy('%(Identity)').ToLowerInvariant())/$(ApiSchemaPackageVersion)/contentFiles/any/any/ApiSchema/ApiSchema.json</Payload>
+            <Link>Fixtures/%(Identity).json</Link>
+        </PilotSchemaPackage>
+        <PackageDownload Include="@(PilotSchemaPackage)" Version="[$(ApiSchemaPackageVersion)]" />
         <Reference Include="$(TargetSchemaToolsDir)/api-schema-tools.dll;$(TargetSchemaToolsDir)/EdFi.DataManagementService.Backend.External.dll" ExternallyResolved="true" />
         <None Include="$(SourceSchemaToolsDir)/**/*" Link="Fixtures/source/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
         <None Include="$(TargetSchemaToolsDir)/**/*" Link="Fixtures/target/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
-        <None Include="$(NuGetPackageRoot)edfi.datastandard52.apischema/$(ApiSchemaPackageVersion)/contentFiles/any/any/ApiSchema/ApiSchema.json" Link="Fixtures/EdFi.DataStandard52.ApiSchema.json" CopyToOutputDirectory="PreserveNewest" />
-        <None Include="$(NuGetPackageRoot)edfi.datastandard52.sample.apischema/$(ApiSchemaPackageVersion)/contentFiles/any/any/ApiSchema/ApiSchema.json" Link="Fixtures/EdFi.DataStandard52.Sample.ApiSchema.json" CopyToOutputDirectory="PreserveNewest" />
+        <None Include="$(PilotSchemaToolsDir)/**/*" Link="Fixtures/pilot/%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+        <None Include="@(PilotSchemaPackage->'%(Payload)')" CopyToOutputDirectory="PreserveNewest" />
         <None Update="Fixtures/dms-legacy-inventory.json" CopyToOutputDirectory="PreserveNewest" />
         <ProjectReference Include="../EdFi.DmsConfigurationService.Upgrade811/EdFi.DmsConfigurationService.Upgrade811.csproj" />
     </ItemGroup>
