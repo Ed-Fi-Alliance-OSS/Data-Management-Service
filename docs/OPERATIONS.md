@@ -22,6 +22,13 @@ Although the application testing process will focus on the container-based
 integration, these applications should be able to run on "bare metal" (or
 virtual machine) without a container.
 
+### Offline upgrade from 8.1.0 to 8.1.1
+
+Rehearse the upgrade on a test deployment, then use the release utility on the
+existing CMS database and DMS primaries during a single outage. Follow the
+[8.1.1 offline upgrade runbook](UPGRADE-8.1.1.md) for backup, preflight, recovery
+and restart.
+
 ### Database versions
 
 On PostgreSQL, the Configuration Service requires PostgreSQL 15 or later. Its

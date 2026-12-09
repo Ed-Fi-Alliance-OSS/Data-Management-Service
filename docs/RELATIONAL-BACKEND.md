@@ -646,9 +646,12 @@ The SQL Server `v2` baseline provisions `dms.DocumentCache.DocumentJson` as buil
 `json NOT NULL` with an object-only check. The marker row `(1, 'v2')` in
 `dms.MssqlPhysicalSchema` and the catalog type together identify the baseline. The
 same `EffectiveSchemaHash` can identify a legacy `v1` database with `nvarchar(max)`.
-Moving a legacy target to `v2` requires fresh provisioning on SQL Server 2025 or
-later. For an in-use datastore, plan the data carry-forward and the cache/CDC
-cutover before replacing it.
+For the **8.1.0 to 8.1.1** upgrade, the release inventory selects the cache
+target. If it includes native JSON, the offline utility validates and converts
+each approved `v1` primary in place on SQL Server 2025 or later. If it specifies
+`v1`, the utility verifies the legacy cache. Both paths retain the physical
+source. Follow the [8.1.1 offline upgrade runbook](UPGRADE-8.1.1.md), including
+its publication hold for established or uncertain CDC.
 
 Cache rollout requires a qualified native-v2 runtime. CDC rollout also requires a
 compatible, qualified worker. Managed CDC enablement rejects native SQL Server targets
@@ -736,12 +739,11 @@ ephemeral attestations establish package compatibility, not release-producer tru
 Coordinate the restore-job package and
 allowlist updates with deployment of the matching DMS, SchemaTools and CMS consumers.
 Review scheduled and deployment jobs for legacy-pinned template packages or restore-tool
-images that only support format 1. Existing SQL Server databases require
-fresh provisioning on SQL Server 2025 or later and a deliberate, separately planned data
-carry-forward; do not convert `nvarchar(max)` in place or infer physical compatibility from the
-unchanged effective schema hash. Existing CDC bindings have no automatic migration or cutover:
-plan their handling against the CDC deployment and state-continuity guidance before replacing an
-in-use database.
+images that only support format 1. Outside the qualified 8.1.0 to 8.1.1 upgrade
+above, moving a legacy SQL Server database to `v2` requires fresh provisioning
+on SQL Server 2025 or later. Plan the data carry-forward and verify the physical
+catalog. Moving an established CDC feed to that replacement requires a separate
+cutover under the CDC state-continuity procedure.
 
 ### Cache-backed read acceleration
 
