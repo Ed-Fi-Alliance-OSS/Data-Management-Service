@@ -2514,8 +2514,8 @@ internal static class ExcludeOnlyListedMembersProfileScenario
     ) => UpdateAnItemWhoseFilterTestsAHiddenMemberAsync(harness, HttpMethod.Post, 593148);
 
     /// <summary>
-    /// As in the ODS/API, an update through an internationalAddresses rule that filters items on the
-    /// countryDescriptor it hides, and that sends an item whose country passes the filter, applies the
+    /// An update through an internationalAddresses rule that filters items on the countryDescriptor
+    /// it hides, and that sends an item whose country passes the filter, applies the
     /// visible addressLine1 change and keeps the stored country, even when it sends another country
     /// that passes the filter. The write hides the country, so the backend's stored-state projection
     /// must filter the request the profile accepted, not the writable body without the country.
