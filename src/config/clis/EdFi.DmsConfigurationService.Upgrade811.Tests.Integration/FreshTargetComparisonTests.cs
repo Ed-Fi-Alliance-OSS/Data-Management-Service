@@ -50,12 +50,12 @@ internal class Given_a_migrated_database_and_a_fresh_release_target(DatabaseProv
         migrated.Provision("source");
 
         var identity = new DmsSchemaIdentity(DmsReleaseInventory.Load());
-        var source = identity.InspectSchema(migrated.Connection, migrated.Primary);
+        var source = identity.InspectPrimary(migrated.Connection, migrated.Primary).Result;
         bool postgres = provider == DatabaseProvider.Postgresql;
         source.State.Should().Be(postgres ? UpgradeState.Target : UpgradeState.Pending, "{0}", source.Detail);
         if (!postgres)
         {
-            var result = new MssqlCacheUpgrade(identity).Apply(migrated.Primary);
+            var result = new DmsPrimaryUpgrade(identity).Apply(migrated.Primary);
             result.State.Should().Be(UpgradeState.Target, "{0}", result.Detail);
         }
         DmsTargetComparison.Compare(fresh.Primary, migrated.Primary).Should().BeEmpty();

@@ -26,8 +26,11 @@ upgrade utility and the target CMS and Ed-Fi API builds you intend to deploy.
    test write and confirm it appears when querying from the saved newest
    version plus one.
 4. Practice recovery on a disposable run before scheduling production. The
-   populated rehearsal includes procedures for a CMS script interruption and
-   a SQL Server cache conversion interruption. [Source fixture](../src/config/clis/EdFi.DmsConfigurationService.Upgrade811.Tests.Integration/Fixtures/populated/README.md) · [Rehearsal and recovery checks](../src/config/clis/EdFi.DmsConfigurationService.Upgrade811.Tests.Integration/Fixtures/populated/REHEARSAL.md)
+   earlier alpha.0.47 rehearsal covers CMS script and SQL Server cache conversion
+   interruptions. For the alpha.0.52 pilot, also exercise an interruption during
+   index creation on each engine. Verify the affected primary retains its source
+   indexes and original cache after rollback, then follow the whole-selection
+   recovery procedure below. [Source fixture](../src/config/clis/EdFi.DmsConfigurationService.Upgrade811.Tests.Integration/Fixtures/populated/README.md) · [Rehearsal and recovery checks](../src/config/clis/EdFi.DmsConfigurationService.Upgrade811.Tests.Integration/Fixtures/populated/REHEARSAL.md)
 
 ### Optional outage and space measurements
 
@@ -43,16 +46,20 @@ time dotnet "$UPGRADE_DLL" apply --settings "$SETTINGS"
 
 To estimate peak space, record a baseline before apply, sample throughout
 apply from a second session, and retain the highest used space and lowest
-free space on each volume. Sample during the conversion because its temporary
-copy is released before commit.
+free space on each volume. Include index creation and transaction commit in
+the sampling interval. On SQL Server, also sample during cache conversion
+while its temporary copy exists.
 
 - **PostgreSQL.** Locate the data directory with `SHOW data_directory`, resolve
   its `pg_wal` path and include any separate tablespace volumes. On the database
   host, sample `df -k` against each resolved path, or use the storage service's
-  equivalent data and WAL volume metrics.
+  equivalent data and WAL volume metrics. Allow for new index files, index
+  build workspace and WAL generated while replaced indexes await commit.
 - **SQL Server.** Run these read-only queries in each affected database and in
   `tempdb` as indicated. Record the data files' allocated and used space, log
-  use, and backing-volume free space. On an isolated test instance the increase
+  use, and backing-volume free space during index builds and any cache
+  conversion. The data files and transaction log must accommodate both kinds
+  of work in the same transaction. On an isolated test instance the increase
   in `tempdb` user-object pages includes the conversion session's temporary
   copy of the original cache. Other sessions can contribute to that total.
 
@@ -76,20 +83,25 @@ FROM sys.dm_db_file_space_usage;
 Match the utility, CMS, Ed-Fi API, SchemaTools build, engine versions and
 schema packages to the qualified release inventory for your deployment. The
 preliminary DMS `8.1.1-alpha.0.47` and CMS `8.1.1-alpha.0.43` rehearsal used
-the native SQL Server inventory. Use the confirmed release artifacts and
-pilot schema sets for production. [DMS builds and schema sets](../src/config/clis/EdFi.DmsConfigurationService.Upgrade811/ReleaseData/Dms/README.md) · [CMS provider inventory](../src/config/clis/EdFi.DmsConfigurationService.Upgrade811/ReleaseData/Cms/README.md)
+the native SQL Server inventory. The selected DMS and SchemaTools
+`8.1.1-alpha.0.52` add DMS-1722 indexes on both engines for
+`ds-5.2-tpdm-sample-homograph` and `ds-6.1-sample-homograph`. Use the
+qualified release artifacts and pilot schema sets for production. [DMS builds and schema sets](../src/config/clis/EdFi.DmsConfigurationService.Upgrade811/ReleaseData/Dms/README.md) · [CMS provider inventory](../src/config/clis/EdFi.DmsConfigurationService.Upgrade811/ReleaseData/Cms/README.md)
 
 | Selected database | Expected work |
 | --- | --- |
 | CMS, either provider | Apply the pending journaled scripts on the existing CMS database and verify its target journal and catalog. Registrations, assignments and connection settings are preserved. |
-| PostgreSQL DMS | Verify the approved schema and `jsonb` cache on PostgreSQL 18+ with UTF-8. The qualified sets require zero DMS writes. |
-| SQL Server DMS, inventory includes DMS-1328 (`v2`) | On SQL Server 2025 or later, inspect each original `nvarchar(max)` cache row for a valid object, unique property names and a value-preserving native JSON round trip. Apply converts the column in place and verifies IDs, JSON values, ETag bytes, the trusted object check and physical marker before commit. Target reruns verify the physical catalog without scanning cache rows. |
+| PostgreSQL DMS | On PostgreSQL 18+ with UTF-8, verify the schema and the existing `jsonb` cache. Migrate pending pilot indexes in place. The cache retains its data and physical shape. |
+| SQL Server DMS, inventory includes DMS-1328 (`v2`) | On SQL Server 2025 or later, inspect each original `nvarchar(max)` cache row for a valid object, unique property names and a value-preserving native JSON round trip. Apply converts a pending cache in place and verifies IDs, JSON values, ETag bytes, the trusted object check and physical marker. The same transaction applies pending index changes. An already-native cache needs only catalog inspection, including when indexes are pending. |
 | SQL Server DMS, inventory excludes DMS-1328 (`v1`) | Verify the approved legacy `nvarchar(max)` cache. The release requires neither a conversion nor native-cache CDC discovery. |
 
 Both engines keep the original physical datastore and its Change Query
-history. The inventory selects the required physical shape. A matching
-effective schema hash alone cannot distinguish the two SQL Server cache
-versions. Existing school-year rows carry forward as found.
+history. The utility checks the cache and indexes independently of the logical
+schema hash. On either engine a complete 8.1.0 index set is pending. Apply
+drops the 44 obsolete indexes and creates 47 target indexes for the 5.2 pilot
+set, or drops 63 and creates 66 for 6.1. It verifies every target definition
+and the absence of the obsolete indexes before commit. Unrelated operator
+indexes and existing school-year rows carry forward.
 
 Install the .NET 10 and ASP.NET Core 10 runtimes on the utility host. In a
 private shell, set `PILOT_OUTPUT` to the published directory and copy its secret-free
@@ -104,8 +116,8 @@ cp "$PILOT_OUTPUT/settings.example.json" "$SETTINGS"
 Edit `cms` and the ordered `primaries` list. Give each database a distinct
 operator-readable label and a provider of `postgresql` or `mssql`. Set each
 primary's `schemaSet` to its exact core and extension combination in the
-inventory. The example selects a PostgreSQL CMS, a PostgreSQL `ds-5.2`
-primary and a SQL Server `ds-6.1` primary. Supply the named environment
+inventory. For the alpha.0.52 pilot, set each example primary to the matching
+pilot schema set listed above. Supply the named environment
 variables through your secret store or private shell. Each value is a direct
 provider connection string specifying the server and existing writable
 database. Include every primary served by the deployment you will restart.
@@ -147,9 +159,11 @@ selection. A blocked preflight prevents writes to the CMS and every primary.
    resolve a per-tenant datastore-name collision using the reported CMS IDs,
    investigate a conflicting claim using its `dmscs.ResourceClaim.Id`, or
    address an incompatible cache row using the primary label and `DocumentId`.
-   If the last primary fails, even a pending CMS and earlier primaries have
-   received zero upgrade writes. Resolve the cause and repeat this step with
-   the same complete selection.
+   For a partial release index set, conflicting name or dependency on an obsolete
+   index, inspect the reported object against the shipped definitions. Resolve the
+   conflict with the database owner while the deployment remains offline.
+   A blocker on the last primary prevents writes to the CMS and earlier
+   primaries. Resolve the cause and repeat this step with the same selection.
 4. With the deployment still offline, run apply.
 
    ```sh
@@ -157,8 +171,9 @@ selection. A blocked preflight prevents writes to the CMS and every primary.
    ```
 
    Apply repeats preflight on every database. Once all pass, it runs pending
-   CMS work first, then converts pending primaries in settings order, one
-   local transaction per conversion. Each completed database reports
+   CMS work first, then upgrades pending primaries in settings order. It
+   rechecks each primary inside its own transaction and applies its pending
+   index and cache work together. Each completed database reports
    `[Target]`. On a nonzero exit, follow the recovery procedure below.
 5. Run a final dry-run. Require exit zero and **`[Target]` for every database**.
 
@@ -200,9 +215,10 @@ committing, the stopped database's commit outcome can be unknown.
 1. Run `dry-run` with the **same complete settings file**. For example, if
    SQL Server committed the first primary but the client lost its acknowledgement,
    the new dry-run shows the CMS and that primary at `[Target]` and the
-   untouched next primary at `[Pending]`. A conversion interrupted before
-   commit rolls back and appears as `[Pending]`. A CMS interrupted at a
-   supported journal boundary reports its remaining scripts.
+   untouched next primary at `[Pending]`. An interruption before commit
+   rolls back all index changes on that primary, together with any cache
+   conversion. It appears as `[Pending]` on the next dry-run. A CMS interrupted
+   at a supported journal boundary reports its remaining scripts.
 2. If every database passes, retry `apply` over the whole selection, then
    repeat the target-only dry-run before restart. Resolve any blockers while
    the deployment remains offline.

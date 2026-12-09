@@ -55,7 +55,7 @@ internal class Given_a_pending_cms_and_ordered_primaries
 
     private (int Exit, string Output, string Error) Run(
         UpgradeMode mode,
-        MssqlCacheUpgrade? writer = null,
+        DmsPrimaryUpgrade? writer = null,
         DatabaseSelection? extraPrimary = null
     )
     {
@@ -258,7 +258,7 @@ internal class Given_a_pending_cms_and_ordered_primaries
     {
         var interrupted = fault switch
         {
-            "before commit" or "after first commit" => new MssqlCacheUpgrade(_schema, beforeCommit: tx =>
+            "before commit" or "after first commit" => new DmsPrimaryUpgrade(_schema, beforeCommit: tx =>
             {
                 var stopAt = fault == "before commit" ? _west : _east;
                 if (tx.Connection!.Database == stopAt.Connection.Database)
@@ -266,12 +266,12 @@ internal class Given_a_pending_cms_and_ordered_primaries
                     throw new IOException();
                 }
             }),
-            "lost acknowledgement" => new MssqlCacheUpgrade(_schema, commit: tx =>
+            "lost acknowledgement" => new DmsPrimaryUpgrade(_schema, commit: tx =>
             {
                 tx.Commit();
                 throw new IOException();
             }),
-            _ => new MssqlCacheUpgrade(_schema, beforeComparison: tx =>
+            _ => new DmsPrimaryUpgrade(_schema, beforeComparison: tx =>
             {
                 if (tx.Connection!.Database == _east.Connection.Database)
                 {
