@@ -600,7 +600,8 @@ member too, in which case that element applies. So `<Property name="gradeLevels"
 under `ExcludeOnly` excludes the `gradeLevels` collection as a `<Collection>`
 element would. Under `IncludeOnly`, such a `<Property>` element makes the
 profile invalid, and a request that names the profile answers 406 (see
-Profile-Validation-Rules.md). DMS tells a reference object from an embedded
+Profile-Validation-Rules.md), unless it is inside a member that an
+`ExcludeOnly` rule lists, which is excluded whole (see 7.1). DMS tells a reference object from an embedded
 object by its full JSON path, at the root or inside an object, a collection item
 or an extension, among the reference paths of the resource's document
 references. One exception keeps the write behavior DMS had before rules
