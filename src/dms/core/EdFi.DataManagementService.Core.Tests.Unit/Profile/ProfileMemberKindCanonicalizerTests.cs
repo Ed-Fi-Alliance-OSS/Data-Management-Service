@@ -382,19 +382,86 @@ public class Given_Profile_Rules_That_Name_Members_By_Kind
     }
 
     [Test]
-    public void It_leaves_duplicate_child_elements_inside_an_element_of_the_member_kind()
+    public void It_applies_only_the_first_of_duplicate_child_elements_inside_an_element_of_the_member_kind()
     {
-        var result = CanonicalizeXml(
-            "IncludeOnly",
-            """
+        const string Rules = """
             <Collection name="addresses" memberSelection="IncludeOnly">
-                <Collection name="periods" memberSelection="IncludeOnly"/>
                 <Collection name="periods" memberSelection="ExcludeOnly"/>
+                <Collection name="periods" memberSelection="IncludeOnly"/>
             </Collection>
-            """
-        );
+            """;
 
-        result.Collections.Should().ContainSingle().Which.NestedCollections.Should().HaveCount(2);
+        var result = CanonicalizeXml("IncludeOnly", Rules);
+
+        result
+            .CollectionRulesByName["addresses"]
+            .NestedCollectionRulesByName.Should()
+            .ContainSingle()
+            .Which.Value.MemberSelection.Should()
+            .Be(MemberSelection.ExcludeOnly, "the first Collection element comes first in the XML");
+
+        CanonicalizeXml("IncludeOnly", Rules, keepDisplacedRules: true)
+            .Collections.Should()
+            .ContainSingle()
+            .Which.NestedCollections!.Select(rule => rule.MemberSelection)
+            .Should()
+            .Equal(MemberSelection.ExcludeOnly, MemberSelection.IncludeOnly);
+    }
+
+    // As in the ODS/API, which takes the first element that names a member, the first of two
+    // elements of one kind applies at the root, whichever member selection comes first.
+    [TestCase(MemberSelection.IncludeAll, MemberSelection.IncludeOnly)]
+    [TestCase(MemberSelection.IncludeOnly, MemberSelection.IncludeAll)]
+    public void It_applies_only_the_first_of_two_object_elements_of_a_member(
+        MemberSelection first,
+        MemberSelection second
+    )
+    {
+        string rules = $"""
+            <Object name="contentStandard" memberSelection="{first}"/>
+            <Object name="contentStandard" memberSelection="{second}"/>
+            """;
+
+        var result = CanonicalizeXml("IncludeAll", rules);
+
+        result.Collections.Should().BeEmpty();
+        result
+            .ObjectRulesByName.Should()
+            .ContainSingle()
+            .Which.Value.MemberSelection.Should()
+            .Be(first, "the first Object element comes first in the XML");
+
+        CanonicalizeXml("IncludeAll", rules, keepDisplacedRules: true)
+            .Objects.Select(rule => rule.MemberSelection)
+            .Should()
+            .Equal(first, second);
+    }
+
+    [TestCase(MemberSelection.IncludeAll, MemberSelection.ExcludeOnly)]
+    [TestCase(MemberSelection.ExcludeOnly, MemberSelection.IncludeAll)]
+    public void It_applies_only_the_first_of_two_collection_elements_of_a_member(
+        MemberSelection first,
+        MemberSelection second
+    )
+    {
+        string rules = $"""
+            <Collection name="addresses" memberSelection="{first}"/>
+            <Collection name="addresses" memberSelection="{second}"/>
+            """;
+
+        var result = CanonicalizeXml("IncludeAll", rules);
+
+        result.Objects.Should().BeEmpty();
+        result
+            .CollectionRulesByName.Should()
+            .ContainSingle()
+            .Which.Value.MemberSelection.Should()
+            .Be(first, "the first Collection element comes first in the XML");
+
+        CanonicalizeXml("IncludeAll", rules, keepDisplacedRules: true)
+            .Collections.Select(rule => rule.MemberSelection)
+            .Should()
+            .Equal(first, second);
     }
 
     [Test]
@@ -719,14 +786,32 @@ public class Given_Profile_Rules_That_Name_Members_By_Kind
     [Test]
     public void It_keeps_rules_naming_absent_members_in_a_write_IncludeAll_rule()
     {
-        var result = Canonicalize(WithAbsentRules(MemberSelection.IncludeAll));
+        ContentTypeDefinition forValidation = ProfileMemberKindCanonicalizer
+            .Canonicalize(
+                Profile(WithAbsentRules(MemberSelection.IncludeAll)),
+                _effectiveApiSchemaProvider,
+                keepDisplacedRules: true
+            )
+            .Resources[0]
+            .WriteContentType!;
 
-        result.Objects.Select(o => o.Name).Should().Equal("NoSuchObject", "NoSuchObject", "contentStandard");
-        result
+        forValidation
+            .Objects.Select(o => o.Name)
+            .Should()
+            .Equal("NoSuchObject", "contentStandard", "NoSuchObject");
+        forValidation
             .Collections.Select(c => c.Name)
             .Should()
-            .Equal("NoSuchCollection", "NoSuchCollection", "addresses");
-        result.Collections[2].NestedObjects!.Should().HaveCount(2);
+            .Equal("NoSuchCollection", "addresses", "NoSuchCollection");
+        forValidation.Collections[1].NestedObjects!.Should().HaveCount(2);
+
+        // As for any member, only the first rule for an absent member is loaded.
+        var result = Canonicalize(WithAbsentRules(MemberSelection.IncludeAll));
+
+        result.Objects.Select(o => o.Name).Should().Equal("NoSuchObject", "contentStandard");
+        result.Objects[0].MemberSelection.Should().Be(MemberSelection.ExcludeOnly);
+        result.Collections.Select(c => c.Name).Should().Equal("NoSuchCollection", "addresses");
+        result.Collections[1].NestedObjects!.Should().ContainSingle();
     }
 
     [TestCase(MemberSelection.ExcludeOnly)]
@@ -1181,6 +1266,18 @@ public class Given_Property_Rules_That_Name_Collections_Or_Objects
         "a collection",
         "IncludeAll"
     )]
+    [TestCase(
+        """<Object name="contentStandard" memberSelection="IncludeOnly"><Property name="authors"/></Object><Object name="contentStandard" memberSelection="IncludeAll"/>""",
+        "contentStandard.authors",
+        "a collection",
+        "IncludeAll"
+    )]
+    [TestCase(
+        """<Collection name="addresses" memberSelection="IncludeAll"><Object name="addressDetail" memberSelection="IncludeOnly"><Property name="lines"/></Object><Object name="addressDetail" memberSelection="IncludeAll"/></Collection>""",
+        "addresses[].addressDetail.lines",
+        "a collection",
+        "IncludeAll"
+    )]
     public void It_rejects_an_IncludeOnly_property_naming_a_collection_or_an_object(
         string rules,
         string memberName,
@@ -1237,6 +1334,12 @@ public class Given_Property_Rules_That_Name_Collections_Or_Objects
     )]
     [TestCase(
         """<Collection name="addresses" memberSelection="IncludeAll"/><Object name="addresses" memberSelection="IncludeAll"><Object name="addressDetail" memberSelection="IncludeOnly"><Property name="lines"/></Object></Object>"""
+    )]
+    [TestCase(
+        """<Object name="contentStandard" memberSelection="IncludeAll"/><Object name="contentStandard" memberSelection="IncludeOnly"><Property name="authors"/></Object>"""
+    )]
+    [TestCase(
+        """<Collection name="addresses" memberSelection="IncludeAll"><Object name="addressDetail" memberSelection="IncludeAll"/><Object name="addressDetail" memberSelection="IncludeOnly"><Property name="lines"/></Object></Collection>"""
     )]
     public void It_accepts_an_IncludeOnly_property_naming_a_collection_or_an_object_inside_a_displaced_rule(
         string rules

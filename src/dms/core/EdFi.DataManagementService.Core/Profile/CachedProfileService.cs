@@ -974,9 +974,9 @@ internal class CachedProfileService(
                     }
 
                     // Match object and collection rules to their members by name, whatever
-                    // element names them, as the ODS/API does, before validating them. When an
-                    // Object and a Collection element name the same member, the first in the XML
-                    // wins; the validated form keeps the other after it, so a rule the cached
+                    // element names them, as the ODS/API does, before validating them. When several
+                    // Object or Collection elements name the same member, the first in the XML
+                    // wins; the validated form keeps the others after it, so a rule the cached
                     // profile drops is still checked against the member it names.
                     ProfileValidationResult validationResult = profileDataValidator.Validate(
                         ProfileMemberKindCanonicalizer.Canonicalize(

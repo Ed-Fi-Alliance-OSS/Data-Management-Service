@@ -4451,20 +4451,24 @@ public class CachedProfileServiceTests
             logger.Messages.Should().NotContain(logged => logged.Level >= LogLevel.Warning);
         }
 
-        [Test]
-        public async Task It_loads_an_IncludeOnly_property_naming_a_collection_inside_a_displaced_rule_and_applies_the_first_rule()
+        // The Object element comes first, so, as in the ODS/API, it is the rule for contentStandard,
+        // and the element after it never applies, whether it is a Collection element or another
+        // Object element.
+        [TestCase("Collection")]
+        [TestCase("Object")]
+        public async Task It_loads_an_IncludeOnly_property_naming_a_collection_inside_a_displaced_rule_and_applies_the_first_rule(
+            string displacedElement
+        )
         {
-            // The Object element comes first, so, as in the ODS/API, it is the rule for
-            // contentStandard, and the Collection element after it never applies.
             (CachedProfileService service, CapturingLogger logger) = CreateCatalog(
                 Resource(
                     "LearningStandard",
                     "IncludeAll",
-                    """
+                    $"""
                     <Object name="contentStandard" memberSelection="IncludeAll"/>
-                    <Collection name="contentStandard" memberSelection="IncludeOnly">
+                    <{displacedElement} name="contentStandard" memberSelection="IncludeOnly">
                         <Property name="authors"/>
-                    </Collection>
+                    </{displacedElement}>
                     """
                 )
             );
@@ -4505,9 +4509,51 @@ public class CachedProfileServiceTests
                 contentStandard.Name.Should().Be("contentStandard");
                 contentStandard
                     .MemberSelection.Should()
-                    .Be(MemberSelection.IncludeAll, "the Object element comes before the Collection element");
+                    .Be(MemberSelection.IncludeAll, "the IncludeAll Object element comes first");
                 contentStandard.Properties.Should().BeNullOrEmpty();
             }
+        }
+
+        // The same elements in the other order: the IncludeOnly element comes first and applies, so
+        // its Property element naming the authors collection makes the profile invalid.
+        [TestCase("Collection")]
+        [TestCase("Object")]
+        public async Task It_rejects_an_IncludeOnly_property_naming_a_collection_in_the_first_of_two_rules_for_a_member(
+            string firstElement
+        )
+        {
+            (CachedProfileService service, CapturingLogger logger) = CreateCatalog(
+                Resource(
+                    "LearningStandard",
+                    "IncludeAll",
+                    $"""
+                    <{firstElement} name="contentStandard" memberSelection="IncludeOnly">
+                        <Property name="authors"/>
+                    </{firstElement}>
+                    <Object name="contentStandard" memberSelection="IncludeAll"/>
+                    """
+                )
+            );
+
+            (await service.GetProfileDefinitionAsync(ProfileName, null)).Should().BeNull();
+            logger
+                .Messages.Should()
+                .ContainSingle(logged => logged.Message.StartsWith("Profile validation failed with errors."))
+                .Which.Message.Should()
+                .Contain("authors")
+                .And.Contain("names a collection");
+
+            ProfileResolutionResult result = await service.ResolveProfileAsync(
+                new ParsedProfileHeader("LearningStandard", ProfileName, ProfileUsageType.Writable),
+                RequestMethod.PUT,
+                "Ed-Fi",
+                "LearningStandard",
+                applicationId: 1,
+                tenantId: null
+            );
+
+            result.IsSuccess.Should().BeFalse();
+            result.Error!.StatusCode.Should().Be(406);
         }
 
         [TestCase(

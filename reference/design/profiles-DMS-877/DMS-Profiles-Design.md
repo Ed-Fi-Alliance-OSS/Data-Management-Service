@@ -612,21 +612,21 @@ names an array of scalar items, such as descriptor URIs, is dropped, so the
 write leaves the array out. The relational backend stores only object items.
 Validation still checks the element as a collection rule, and reads and the
 other write rules move it as usual. A collection item filter on an element that
-names an object or scalar is dropped. When an `<Object>` and a `<Collection>`
-element name the same member, the element that comes first in the XML applies,
-whichever kind it is, as the ODS/API takes the first element that names a
-member. The other is still validated against the member, so an unknown member
-or an excluded identity member in it rejects the profile. Because it never
-applies, a `<Property>` element at any depth inside it may name a collection, or
-an object that is not a reference, even under `IncludeOnly`. For example, a
-LearningStandard `IncludeAll` rule may hold `<Object name="contentStandard"
-memberSelection="IncludeAll"/>` followed by an `IncludeOnly`
+names an object or scalar is dropped. When several `<Object>` or `<Collection>`
+elements at one level name the same member, at any depth, the element that comes
+first in the XML applies, whichever kind each is, as the ODS/API takes the first
+element that names a member. The others are still validated against the member,
+so an unknown member or an excluded identity member in one rejects the profile.
+Because they never apply, a `<Property>` element at any depth inside one may name
+a collection, or an object that is not a reference, even under `IncludeOnly`. For
+example, a LearningStandard `IncludeAll` rule may hold `<Object
+name="contentStandard" memberSelection="IncludeAll"/>` followed by an
+`IncludeOnly` `<Object name="contentStandard">` or
 `<Collection name="contentStandard">` element that lists
-`<Property name="authors"/>`: the `Object` element applies. Inside
-a moved element, at any depth, the same holds for several `<Object>` or
-`<Collection>` elements that name one member. The child elements of an element
-that names a scalar select nothing, but a server-generated name among them still
-rejects the profile.
+`<Property name="authors"/>`: the first element applies. In the other order, the
+`IncludeOnly` element applies and rejects the profile. The child elements of an
+element that names a scalar select nothing, but a server-generated name among
+them still rejects the profile.
 
 Request validation neither requires nor validates a collection, object or
 extension that an `ExcludeOnly` rule lists. A request may omit such a member

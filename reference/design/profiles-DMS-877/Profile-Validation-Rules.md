@@ -109,10 +109,10 @@ Extension Validation.
   matches the member it names whatever the member's kind. Before validation, DMS moves each
   `Object` and `Collection` rule to the kind the schema declares (a collection, an object, or a
   property for a scalar), keeping its member selection and child rules, so the rules above apply
-  to the member it names. When an `Object` and a `Collection` element name the same member, the
-  element that comes first in the XML applies, whichever kind it is, as in the ODS/API; the other
-  is still validated against the member, for unknown members and excluded identity members,
-  but not for Property Kind. The child rules of a rule that names a
+  to the member it names. When several `Object` or `Collection` elements at one level name the
+  same member, the element that comes first in the XML applies, whichever kind each is, as in the
+  ODS/API; the others are still validated against the member, for unknown members and excluded
+  identity members, but not for Property Kind. The child rules of a rule that names a
   scalar select nothing, but a server-generated name among them is still an error. One exception
   keeps earlier write behavior. Under a write IncludeOnly rule, the loaded profile drops an
   `Object` rule that names an array of scalar items, such as descriptor URIs, so the write leaves

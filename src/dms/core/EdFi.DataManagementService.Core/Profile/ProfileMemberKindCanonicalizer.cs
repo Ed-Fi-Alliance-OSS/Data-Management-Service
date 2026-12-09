@@ -12,7 +12,8 @@ namespace EdFi.DataManagementService.Core.Profile;
 /// <summary>
 /// Moves each <c>Object</c> and <c>Collection</c> rule of a profile to the kind of the member it
 /// names, so a profile matches members by name whatever element names them, as the ODS/API does,
-/// and drops such rules that name no member under a read IncludeAll rule.
+/// keeps only the first such rule for each member, and drops such rules that name no member under
+/// a read IncludeAll rule.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -36,18 +37,15 @@ namespace EdFi.DataManagementService.Core.Profile;
 ///   every member, so a child rule naming no member applies to nothing, and every such rule is
 ///   dropped, even when several name the same member. A write keeps it, because DMS builds a scope for every written
 ///   Object and Collection rule and validation rejects one that does not resolve.</item>
-///   <item>When an <c>Object</c> and a <c>Collection</c> element name the same member, the rule
-///   whose element comes first in the XML wins, whichever kind it is, as the ODS/API takes the first
-///   element that names a member. The other is dropped. To validate the profile,
-///   <c>keepDisplacedRules</c> instead keeps a displaced object or collection rule after the rule
-///   that wins, so validation checks it against the member it names: an unknown member or an
-///   excluded identity member in it still rejects the profile. Validation does not check that a
+///   <item>When several <c>Object</c> or <c>Collection</c> elements of one node name the same
+///   member, at any depth, the rule whose element comes first in the XML wins, whichever kind each
+///   is, as the ODS/API takes the first element that names a member. The others are dropped, so
+///   every consumer, which keys rules by name, finds one rule for the member. To validate the
+///   profile, <c>keepDisplacedRules</c> instead keeps a displaced object or collection rule after
+///   the rule that wins, so validation checks it against the member it names: an unknown member or
+///   an excluded identity member in it still rejects the profile. Validation does not check that a
 ///   <c>Property</c> rule in it names no collection or embedded object, because it never
 ///   applies.</item>
-///   <item>Inside a moved rule, at any depth, the first of several object or collection rules that
-///   name one member wins the same way. Before the move those rules applied to nothing, and every
-///   consumer keys rules by name, so keeping two would fail the first request that reaches the
-///   member. <c>keepDisplacedRules</c> keeps the others for validation as above.</item>
 ///   <item>A moved rule that names a scalar already listed by a <c>Property</c> rule is dropped.</item>
 ///   <item>Under a write IncludeOnly rule, an <c>Object</c> rule that names an array of scalar
 ///   items, such as descriptor URIs, is dropped rather than moved, so the write leaves the array out
@@ -71,7 +69,8 @@ internal static class ProfileMemberKindCanonicalizer
 {
     /// <summary>
     /// Returns a copy of <paramref name="definition"/> whose object and collection rules match the
-    /// kind of the members they name, or the original instance when every rule already does.
+    /// kind of the members they name, one rule for each member, or the original instance when every
+    /// rule already does.
     /// </summary>
     /// <param name="definition">The profile as parsed.</param>
     /// <param name="effectiveApiSchemaProvider">Provides the schema of each resource.</param>
@@ -138,15 +137,10 @@ internal static class ProfileMemberKindCanonicalizer
     /// The JSON paths of the resource's reference objects, from
     /// <see cref="ProfileStructuralMembers.ReferenceObjectPaths"/>.
     /// </param>
-    /// <param name="ResolvesDuplicates">
-    /// Whether the rules are inside a rule moved to another kind, where every member that several
-    /// object or collection rules name keeps only the first, as a member a moved rule names does.
-    /// </param>
     private sealed record Options(
         bool KeepDisplacedRules,
         bool Readable,
-        IReadOnlySet<string> ReferenceObjectPaths,
-        bool ResolvesDuplicates = false
+        IReadOnlySet<string> ReferenceObjectPaths
     )
     {
         /// <summary>
@@ -282,10 +276,7 @@ internal static class ProfileMemberKindCanonicalizer
                             },
                             schemaProperties,
                             scope,
-                            options with
-                            {
-                                ResolvesDuplicates = true,
-                            }
+                            options
                         )
                     );
                     break;
@@ -326,10 +317,7 @@ internal static class ProfileMemberKindCanonicalizer
                             },
                             schemaProperties,
                             scope,
-                            options with
-                            {
-                                ResolvesDuplicates = true,
-                            }
+                            options
                         )
                     );
                     break;
@@ -360,14 +348,11 @@ internal static class ProfileMemberKindCanonicalizer
             }
         }
 
-        // Inside a moved rule, a member several rules of one kind name was never reached before the
-        // move, so it keeps only the first rule, as the runtime keys rules by name.
+        // A member that several rules of one kind name keeps only the first, as the runtime keys
+        // rules by name.
         changed |=
-            options.ResolvesDuplicates
-            && (
-                HasDuplicateNames(objects, rule => rule.Name)
-                || HasDuplicateNames(collections, rule => rule.Name)
-            );
+            HasDuplicateNames(objects, rule => rule.Name)
+            || HasDuplicateNames(collections, rule => rule.Name);
 
         if (!changed)
         {
@@ -407,9 +392,8 @@ internal static class ProfileMemberKindCanonicalizer
 
     /// <summary>
     /// Merges the rules a node lists for one kind with the rules moved to that kind, in XML order.
-    /// For a member that a moved rule names, or any member inside a moved rule
-    /// (<see cref="Options.ResolvesDuplicates"/>), the rule whose element comes first wins and every
-    /// other rule of that member is displaced: dropped, or kept after the winners when
+    /// For each member, the rule whose element comes first wins and every other rule of that member
+    /// is displaced: dropped, or kept after the winners when
     /// <see cref="Options.KeepDisplacedRules"/> is true. Rules parsed from XML have distinct
     /// positions; rules without one keep the listed rules ahead of the moved ones.
     /// </summary>
@@ -421,9 +405,6 @@ internal static class ProfileMemberKindCanonicalizer
         Options options
     )
     {
-        // Elsewhere, listed rules of a member no rule moves to are all kept, as they are when no
-        // rule moves.
-        HashSet<string> movedNames = moved.Select(nameOf).ToHashSet(StringComparer.Ordinal);
         HashSet<string> wonNames = new(StringComparer.Ordinal);
         List<T> winners = [];
         List<T> displaced = [];
@@ -431,7 +412,7 @@ internal static class ProfileMemberKindCanonicalizer
         foreach (T rule in listed.Concat(moved).OrderBy(sourceOrderOf))
         {
             string name = nameOf(rule);
-            if ((options.ResolvesDuplicates || movedNames.Contains(name)) && !wonNames.Add(name))
+            if (!wonNames.Add(name))
             {
                 displaced.Add(rule);
                 continue;

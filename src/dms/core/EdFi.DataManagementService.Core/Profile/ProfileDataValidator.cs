@@ -712,9 +712,7 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
     /// Pairs each of <paramref name="rules"/> with whether an earlier one names the same member. As
     /// in the ODS/API, only the first rule for a member applies, and the validated profile keeps
     /// each rule that <see cref="ProfileMemberKindCanonicalizer"/> displaces after the rule that
-    /// wins. Several rules of one kind that the canonicalizer leaves for a member are marked after
-    /// the first as well, although the profile runtime keys rules by name and fails a request that
-    /// reaches them.
+    /// wins.
     /// </summary>
     private static IEnumerable<(T Rule, bool Displaced)> WithDisplacement<T>(
         IEnumerable<T> rules,
