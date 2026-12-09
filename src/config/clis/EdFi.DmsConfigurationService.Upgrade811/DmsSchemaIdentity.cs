@@ -37,6 +37,23 @@ internal sealed class DmsSchemaIdentity(DmsReleaseInventory inventory)
 
     internal DatabaseInspection Inspect(DbConnection connection, DatabaseSelection database)
     {
+        var guidance =
+            database.Provider == DatabaseProvider.Mssql
+            && inventory.MssqlCacheTarget == MssqlCacheTarget.NativeJson
+                ? MssqlCdc.Describe(connection, inventory.CdcWorker)
+                : null;
+        try
+        {
+            return InspectSchema(connection, database) with { CdcGuidance = guidance };
+        }
+        catch (DbException) when (guidance is not null)
+        {
+            return new(UpgradeState.Blocked, "Unable to read the required DMS schema information.", guidance);
+        }
+    }
+
+    private DatabaseInspection InspectSchema(DbConnection connection, DatabaseSelection database)
+    {
         if (database.SchemaSet is null || !inventory.SchemaSets.TryGetValue(database.SchemaSet, out var set))
         {
             return new(

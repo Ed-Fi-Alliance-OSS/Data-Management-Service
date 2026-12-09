@@ -8,17 +8,13 @@ using FluentAssertions;
 
 namespace EdFi.DmsConfigurationService.Upgrade811.Tests.Integration;
 
-[TestFixture]
-internal class Given_a_sql_server_document_cache : DmsIdentityFixture
+internal abstract class MssqlCacheFixture() : DmsIdentityFixture(DatabaseProvider.Mssql)
 {
-    public Given_a_sql_server_document_cache()
-        : base(DatabaseProvider.Mssql) { }
-
-    private const string Check = "CK_DocumentCache_IsJsonObject";
+    protected const string Check = "CK_DocumentCache_IsJsonObject";
     private const string LegacyPredicate =
         "ISJSON([DocumentJson]) = 1 AND LEFT(LTRIM([DocumentJson]), 1) = '{'";
-    private const string NativeCheck = "ISJSON([DocumentJson], OBJECT) = 1";
-    private const string Marker = """
+    protected const string NativeCheck = "ISJSON([DocumentJson], OBJECT) = 1";
+    protected const string Marker = """
         CREATE TABLE dms.MssqlPhysicalSchema (
             SingletonId smallint NOT NULL,
             MssqlPhysicalSchemaVersion varchar(2) NOT NULL,
@@ -28,7 +24,7 @@ internal class Given_a_sql_server_document_cache : DmsIdentityFixture
         INSERT INTO dms.MssqlPhysicalSchema VALUES (1, 'v2')
         """;
 
-    private void CreateCache(string carrier = "nvarchar(max) NOT NULL", string predicate = LegacyPredicate)
+    protected void CreateCache(string carrier = "nvarchar(max) NOT NULL", string predicate = LegacyPredicate)
     {
         Connection.Execute(
             $"""
@@ -39,6 +35,17 @@ internal class Given_a_sql_server_document_cache : DmsIdentityFixture
         );
     }
 
+    protected DatabaseInspection InspectConnected(DmsReleaseInventory inventory) =>
+        new ConnectedDatabaseInspector(new DmsSchemaIdentity(inventory).Inspect).InspectConnected(
+            Connection,
+            Connection.Database,
+            Primary
+        );
+}
+
+[TestFixture]
+internal class Given_a_sql_server_document_cache : MssqlCacheFixture
+{
     private static DmsReleaseInventory LegacyInventory()
     {
         using var stream = File.OpenRead(
@@ -46,13 +53,6 @@ internal class Given_a_sql_server_document_cache : DmsIdentityFixture
         );
         return DmsReleaseInventory.Read(stream);
     }
-
-    private DatabaseInspection InspectConnected(DmsReleaseInventory inventory) =>
-        new ConnectedDatabaseInspector(new DmsSchemaIdentity(inventory).Inspect).InspectConnected(
-            Connection,
-            Connection.Database,
-            Primary
-        );
 
     private (DatabaseInspection Result, List<string> Commands) Trace(DmsReleaseInventory inventory) =>
         SqlClientCommandTrace.Capture(Connection, () => InspectConnected(inventory));
@@ -93,6 +93,7 @@ internal class Given_a_sql_server_document_cache : DmsIdentityFixture
         );
         var (result, commands) = Trace(LegacyInventory());
         result.State.Should().Be(UpgradeState.Target, result.Detail);
+        result.CdcGuidance.Should().BeNull();
         commands.Should().Contain(sql => sql.Contains("sys.check_constraints"));
         string trace = string.Join("\n", commands).ToLowerInvariant();
         trace
