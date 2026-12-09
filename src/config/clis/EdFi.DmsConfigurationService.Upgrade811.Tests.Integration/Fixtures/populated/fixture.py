@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # Licensed to the Ed-Fi Alliance under one or more agreements.
 
-"""Preparation and read-only comparisons for a disposable Upgrade811 fixture."""
+"""Seed, compare and rehearse one disposable Upgrade811 fixture."""
 
 import argparse
 import base64
@@ -14,7 +14,7 @@ from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import quote_plus, urlencode
 from urllib.request import Request, urlopen
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from observations import (
     FixtureMismatch,
@@ -210,6 +210,31 @@ def read_api(api, ids):
     return results
 
 
+def verify_target_write(api, config, evidence):
+    hosted = target(api.call("/health/document-cache")[0], config)
+    source = load(evidence / "caught-up.json")
+    require(
+        hosted["physicalSourceFingerprint"] == source["physicalSourceFingerprint"],
+        "target API resolved a different physical datastore",
+    )
+    minimum = api.call(VERSIONS)[0]["newestChangeVersion"] + 1
+    name = "Rehearsal " + uuid4().hex
+    body = {"classPeriodName": name, "schoolReference": {"schoolId": SCHOOL}}
+    created = api.create("classPeriods", body)
+    record = api.call(DATA + "classPeriods/" + created)[0]
+    require(
+        record["id"] == created
+        and record["classPeriodName"] == name
+        and record["schoolReference"]["schoolId"] == SCHOOL,
+        "target write read-back differed",
+    )
+    maximum = api.call(VERSIONS)[0]["newestChangeVersion"]
+    changes = api.call(
+        DATA + "classPeriods?" + urlencode({"minChangeVersion": minimum, "maxChangeVersion": maximum})
+    )[0]
+    require([change["id"] for change in changes] == [created], "target write missing from new change window")
+
+
 def check_cache(config, ids, documents):
     projected = cache(config)
     require(set(projected) == {str(r[0]) for r in documents}, "cache IDs differ from canonical IDs")
@@ -229,7 +254,10 @@ def check_cache(config, ids, documents):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("phase", choices=("seed", "capture", "verify-source", "compare-db", "compare-api"))
+    parser.add_argument(
+        "phase",
+        choices=("seed", "capture", "verify-source", "compare-db", "compare-api", "verify-target-api"),
+    )
     parser.add_argument("config", type=Path)
     parser.add_argument("evidence", type=Path)
     args = parser.parse_args()
@@ -276,9 +304,12 @@ def main():
         save(evidence / "caught-up.json", state)
     else:
         ids = load(evidence / "window.json")
-        if args.phase == "compare-api":
+        if args.phase in ("compare-api", "verify-target-api"):
             require(config["key"] == ids["clientKey"], "API replay requires the original authorized client")
-            require(read_api(Api(config), ids) == load(evidence / "api.json"), "API response changed")
+            api = Api(config)
+            require(read_api(api, ids) == load(evidence / "api.json"), "API response changed")
+            if args.phase == "verify-target-api":
+                verify_target_write(api, config, evidence)
             return
         current = relational(config)
         baseline = load(evidence / "relational.json")
