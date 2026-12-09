@@ -147,14 +147,14 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
         );
 
         // The resource of each path, read from its GET response before Step 1 removes the GET
-        // operations a profile does not allow. A write-only rule keeps a resource's POST and PUT but
-        // not its GET, and Step 4 must still rewrite them.
+        // operations a profile does not allow. Step 1 reads it too. A write-only rule keeps a
+        // resource's POST and PUT but not its GET, and Step 4 must still rewrite them.
         Dictionary<string, string> resourceNamesByBasePath = specification["paths"] is JsonObject allPaths
             ? BuildResourceNamesByBasePath(allPaths, logger)
             : new(StringComparer.OrdinalIgnoreCase);
 
         // Step 1: Filter paths to only include resources covered by the profile and remove disallowed operations
-        FilterPaths(specification, resourceProfilesByName);
+        FilterPaths(specification, resourceProfilesByName, resourceNamesByBasePath);
 
         HashSet<string> retainedChangeQueryPathKeys = GetRetainedChangeQueryPathKeys(specification, logger);
 
@@ -688,14 +688,19 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
     /// Filters paths to only include resources covered by the profile.
     /// Updates Accept/Content-Type headers for profile-specific content types.
     /// </summary>
-    private void FilterPaths(JsonNode specification, ILookup<string, ResourceProfile> resourceProfilesByName)
+    /// <param name="resourceNamesByBasePath">The resource of each base path, read from the paths
+    /// before any is filtered.</param>
+    private void FilterPaths(
+        JsonNode specification,
+        ILookup<string, ResourceProfile> resourceProfilesByName,
+        IReadOnlyDictionary<string, string> resourceNamesByBasePath
+    )
     {
         if (specification["paths"] is not JsonObject paths)
         {
             return;
         }
 
-        Dictionary<string, string> resourceNamesByBasePath = BuildResourceNamesByBasePath(paths, logger);
         var pathsToRemove = new List<string>();
 
         foreach ((string pathKey, JsonNode? pathValue) in paths)
