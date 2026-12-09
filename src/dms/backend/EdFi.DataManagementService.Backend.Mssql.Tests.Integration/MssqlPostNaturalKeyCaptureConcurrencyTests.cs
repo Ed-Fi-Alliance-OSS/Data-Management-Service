@@ -548,8 +548,18 @@ public class Given_A_Mssql_Relational_Post_With_A_Reference_Natural_Key
             },
             afterRelease: async postTask =>
             {
-                var session2Spid = await ReadSessionIdAsync(session2, transaction);
-                await WaitUntilBlockedInsideTheCaptureAsync(session2Spid, postTask);
+                try
+                {
+                    var session2Spid = await ReadSessionIdAsync(session2, transaction);
+                    await WaitUntilBlockedInsideTheCaptureAsync(session2Spid, postTask);
+                }
+                catch
+                {
+                    // Release the POST this session blocks, so the helper's drain does not wait on our own lock.
+                    await transaction.RollbackAsync();
+                    throw;
+                }
+
                 await transaction.CommitAsync();
             }
         );
