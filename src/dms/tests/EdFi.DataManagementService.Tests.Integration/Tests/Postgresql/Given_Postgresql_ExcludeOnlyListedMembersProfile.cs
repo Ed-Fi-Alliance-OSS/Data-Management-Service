@@ -279,8 +279,8 @@ public sealed class Given_Postgresql_ExcludeOnlyListedMembersProfile : Postgresq
         );
 
     [Test]
-    public Task It_refuses_an_object_a_put_adds_to_a_stored_item_when_the_profile_hides_its_required_member() =>
-        ExcludeOnlyListedMembersProfileScenario.It_refuses_an_object_a_put_adds_to_a_stored_item_when_the_profile_hides_its_required_member(
+    public Task It_refuses_an_object_a_write_adds_to_a_stored_item_when_the_profile_hides_its_required_member() =>
+        ExcludeOnlyListedMembersProfileScenario.It_refuses_an_object_a_write_adds_to_a_stored_item_when_the_profile_hides_its_required_member(
             Harness
         );
 

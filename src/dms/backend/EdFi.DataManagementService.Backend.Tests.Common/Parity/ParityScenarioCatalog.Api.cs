@@ -719,12 +719,12 @@ public static partial class ParityScenarioCatalog
         ),
         ListedMembers(
             "HiddenRequiredObjectMemberItemAdd",
-            "A PUT that adds an object to a stored collection item is refused when the profile hides a member the object requires, whether the request sends the member or not.",
-            "It_refuses_an_object_a_put_adds_to_a_stored_item_when_the_profile_hides_its_required_member"
+            "A PUT, or a POST that updates, that adds an object to a stored collection item is refused when the profile hides a member the object requires, whether the request sends the member or not.",
+            "It_refuses_an_object_a_write_adds_to_a_stored_item_when_the_profile_hides_its_required_member"
         ),
         ListedMembers(
             "HiddenRequiredObjectMemberItemUpdate",
-            "A PUT may omit a required member the profile hides from an object a stored collection item has, and keeps the stored member.",
+            "A PUT, or a POST that updates, may omit a required member the profile hides from an object a stored collection item has, and keeps the stored member.",
             "It_updates_the_object_a_stored_item_has_omitting_the_required_member_the_profile_hides"
         ),
         ListedMembers(
