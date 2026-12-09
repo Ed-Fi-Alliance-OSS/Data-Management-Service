@@ -763,6 +763,7 @@ writes nothing unless the result is safe:
 | Stored state | Outcome |
 | --- | --- |
 | Both `ClaimSet` and `ClaimsHierarchy` empty | Not changed; the first claims load uses the configured source |
+| Stored hierarchy without a survey domain, or catalog without the shipped Reader identity | Not applicable: not changed, with a `survey-domain-missing` or `reader-catalog-missing` diagnostic; the script is journaled |
 | DS 6.1 root survey domain without a Reader assignment | `Read` and `ReadChanges` are added |
 | Compatible partial Reader assignment (only one action, or none) | The missing action(s) are appended; existing action objects, order and spelling are kept |
 | Reader already correct, in any letter case | Not changed: no hierarchy write, no token or audit change |
@@ -770,9 +771,9 @@ writes nothing unless the result is safe:
 | Anything else (see below) | The deployment stops with an error naming `0043_Add_APIPublisherReader_Survey_Reads`, a stable reason and the JSON location; nothing is written and the script is not journaled |
 
 Conflicts, each reported by its reason: `hierarchy-missing`, `multiple-hierarchies`,
-`hierarchy-not-array`, `claim-not-object`, `claims-not-array`, `malformed-policy`,
-`survey-domain-missing`, `survey-domain-duplicate`, `survey-domain-placement`,
-`reader-catalog-missing`, `reader-catalog-duplicate`, `reader-assignment-duplicate`,
+`hierarchy-not-array`, `hierarchy-empty`, `claim-not-object`, `claims-not-array`, `malformed-policy`,
+`survey-domain-duplicate`, `survey-domain-placement`,
+`reader-catalog-duplicate`, `reader-assignment-duplicate`,
 `reader-action-duplicate`, `reader-action-unsupported` (including any write action),
 `reader-override`, `domain-default-incompatible`, `reader-effective-policy` and
 `reader-leaf-not-granted`. The upgrade never strips a Reader write grant, rewrites an override or
@@ -781,7 +782,9 @@ again; the same script is retried because it was not journaled.
 
 Other claim sets and unrelated customizations are left exactly as they are. Claim-set names match
 case-insensitively but exactly otherwise (a trailing space or non-ASCII look-alike is a different
-name), and the stored spelling is kept. When the hierarchy changes, its last-modified value
+name), and the stored spelling is kept. Action, strategy and JSON property names are exact and
+case-sensitive; padded action or strategy names do not satisfy the required policy. When the
+hierarchy changes, its last-modified value
 advances, so a writer still holding the pre-upgrade hierarchy gets a conflict instead of removing
 the grant. The script locks the hierarchy while it runs and classifies the latest committed
 state; if that state is a conflict it is rolled back.

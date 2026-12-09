@@ -105,14 +105,14 @@ internal sealed class SurveyCatalog
             new TenantContextProvider()
         );
 
-    public ClaimsProvider Provider(string standard) =>
+    public ClaimsProvider Provider(string standard, string? claimsDirectory = null) =>
         new(
             NullLogger<ClaimsProvider>.Instance,
             Options.Create(
                 new ClaimsOptions
                 {
-                    ClaimsSource = ClaimsSource.Embedded,
-                    ClaimsDirectory = "",
+                    ClaimsSource = claimsDirectory is null ? ClaimsSource.Embedded : ClaimsSource.Filesystem,
+                    ClaimsDirectory = claimsDirectory ?? "",
                     DataStandardVersion = standard,
                 }
             ),
@@ -120,9 +120,12 @@ internal sealed class SurveyCatalog
             new ClaimsFragmentComposer(NullLogger<ClaimsFragmentComposer>.Instance)
         );
 
-    public Backend.ClaimsDataLoader.ClaimsDataLoader Loader(string standard) =>
+    public Backend.ClaimsDataLoader.ClaimsDataLoader Loader(
+        string standard,
+        string? claimsDirectory = null
+    ) =>
         new(
-            Provider(standard),
+            Provider(standard, claimsDirectory),
             ClaimSetRepository(),
             HierarchyRepository(),
             new ClaimsTableValidator(DatabaseOptions, NullLogger<ClaimsTableValidator>.Instance),
@@ -653,6 +656,46 @@ public class Given_PublisherReaderSurvey_custom_policy
     private const string CustomSet = "DMS-1677 Custom Set";
     private const string CustomClaim = "http://example.org/identity/claims/custom/thing";
 
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task It_keeps_padded_defaults_distinct_from_exact_actions(bool hasExactLeafDefault)
+    {
+        SurveyCatalog catalog = new();
+        try
+        {
+            await catalog.PrepareAsync("6.1", oldCatalog: true);
+            await catalog.MutateAsync(roots =>
+            {
+                JsonObject defaults = SurveyCatalog.DefaultFor("Read ", "NoFurtherAuthorizationRequired");
+                if (hasExactLeafDefault)
+                {
+                    defaults["actions"]!
+                        .AsArray()
+                        .Add(SurveyCatalog.DefaultFor("Read", "NamespaceBased")["actions"]![0]!.DeepClone());
+                }
+
+                SurveyCatalog.Claim(roots, SurveyCatalog.Leaves("6.1")[0])["defaultAuthorization"] = defaults;
+            });
+            JsonArray before = await catalog.RootsAsync();
+
+            catalog.DeployOk();
+
+            JsonNode
+                .DeepEquals(SurveyCatalog.WithoutReader(await catalog.RootsAsync()), before)
+                .Should()
+                .BeTrue();
+            (await catalog.EffectiveAsync(SurveyCatalog.Reader))
+                .Where(kv => SurveyCatalog.Leaves("6.1").Contains(kv.Key))
+                .Should()
+                .OnlyContain(kv => kv.Value == "Read=NamespaceBased;ReadChanges=NamespaceBased")
+                .And.HaveCount(9);
+        }
+        finally
+        {
+            await catalog.Database.DropAsync();
+        }
+    }
+
     [Test]
     public async Task It_preserves_unrelated_custom_policy()
     {
@@ -702,6 +745,72 @@ public class Given_PublisherReaderSurvey_custom_policy
         finally
         {
             await catalog.Database.DropAsync();
+        }
+    }
+}
+
+[TestFixture]
+public class Given_PublisherReaderSurvey_a_nonapplicable_catalog
+{
+    [TestCase(false, null)]
+    [TestCase(true, null)]
+    [TestCase(false, SurveyCatalog.Reader)]
+    [TestCase(true, SurveyCatalog.Reader + " ")]
+    public async Task It_preserves_a_custom_source_and_journals_once(bool hasSurveyDomain, string? readerName)
+    {
+        const string CustomSet = "Custom Reader";
+        const string CustomResource = "http://example.org/identity/claims/custom/thing";
+        SurveyCatalog catalog = new();
+        string directory = Path.Combine(Path.GetTempPath(), $"dms1677_claims_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(directory);
+        try
+        {
+            JsonArray claimSets = new(
+                new JsonObject { ["claimSetName"] = CustomSet, ["isSystemReserved"] = false }
+            );
+            if (readerName is not null)
+            {
+                claimSets.Add(new JsonObject { ["claimSetName"] = readerName, ["isSystemReserved"] = false });
+            }
+
+            JsonArray hierarchy = new(
+                new JsonObject
+                {
+                    ["name"] = hasSurveyDomain ? SurveyCatalog.SurveyDomain : CustomResource,
+                    ["defaultAuthorization"] = SurveyCatalog.DefaultFor(
+                        "Read",
+                        "NoFurtherAuthorizationRequired"
+                    ),
+                    ["claimSets"] = new JsonArray(SurveyCatalog.Assignment(CustomSet, "Read")),
+                }
+            );
+            JsonObject source = new() { ["claimSets"] = claimSets, ["claimsHierarchy"] = hierarchy };
+            await File.WriteAllTextAsync(Path.Combine(directory, "Claims.json"), source.ToJsonString());
+
+            catalog.Database.DeployThrough(SurveyCatalog.Script - 1);
+            (await catalog.Loader("6.1", directory).LoadInitialClaimsAsync())
+                .Should()
+                .BeOfType<ClaimsDataLoadResult.Success>();
+            SurveyCatalog.State before = await catalog.SnapshotAsync();
+            SortedDictionary<string, string> policyBefore = await catalog.EffectiveAsync(CustomSet);
+
+            catalog.DeployOk();
+
+            SurveyCatalog.State after = await catalog.SnapshotAsync();
+            after.Hierarchy.Should().Equal(before.Hierarchy, "token and audits included");
+            after.ClaimSets.Should().Equal(before.ClaimSets);
+            after.ResourceClaims.Should().Equal(before.ResourceClaims);
+            after.Journal.Should().Equal(before.Journal.Append(SurveyCatalog.ScriptName));
+            (await catalog.EffectiveAsync(CustomSet)).Should().Equal(policyBefore);
+
+            await catalog.RunScriptDirectlyAsync();
+            catalog.DeployOk();
+            (await catalog.SnapshotAsync()).Should().BeEquivalentTo(after);
+        }
+        finally
+        {
+            await catalog.Database.DropAsync();
+            Directory.Delete(directory, recursive: true);
         }
     }
 }
@@ -777,6 +886,110 @@ public class Given_PublisherReaderSurvey_conflicting_policy
                 "reader-action-duplicate"
             ),
             Case(
+                "root_padded_read",
+                roots =>
+                    SurveyCatalog
+                        .ClaimSetsOf(SurveyCatalog.Domain(roots))
+                        .Add(SurveyCatalog.Assignment(SurveyCatalog.Reader, "Read ", "ReadChanges")),
+                "reader-action-unsupported"
+            ),
+            Case(
+                "root_padded_read_changes",
+                roots =>
+                    SurveyCatalog
+                        .ClaimSetsOf(SurveyCatalog.Domain(roots))
+                        .Add(SurveyCatalog.Assignment(SurveyCatalog.Reader, "Read", "ReadChanges ")),
+                "reader-action-unsupported"
+            ),
+            Case(
+                "descendant_padded_action",
+                roots =>
+                    SurveyCatalog
+                        .ClaimSetsOf(SurveyCatalog.Claim(roots, Leaf("survey")))
+                        .Add(SurveyCatalog.Assignment(SurveyCatalog.Reader, "Read ")),
+                "reader-effective-policy"
+            ),
+            Case(
+                "descendant_distinct_padded_action",
+                roots =>
+                    SurveyCatalog
+                        .ClaimSetsOf(SurveyCatalog.Claim(roots, Leaf("survey")))
+                        .Add(SurveyCatalog.Assignment(SurveyCatalog.Reader, "Read", "Read ")),
+                "reader-effective-policy"
+            ),
+            Case(
+                "domain_padded_default_read",
+                roots =>
+                    SurveyCatalog.Domain(roots)["defaultAuthorization"]!["actions"]!
+                        .AsArray()
+                        .Single(a => SurveyCatalog.NameOf(a) == "Read")!["name"] = "Read ",
+                "domain-default-incompatible"
+            ),
+            Case(
+                "domain_padded_default_read_changes",
+                roots =>
+                    SurveyCatalog.Domain(roots)["defaultAuthorization"]!["actions"]!
+                        .AsArray()
+                        .Single(a => SurveyCatalog.NameOf(a) == "ReadChanges")!["name"] = "ReadChanges ",
+                "domain-default-incompatible"
+            ),
+            Case(
+                "domain_padded_default_strategy",
+                roots =>
+                    SurveyCatalog.Domain(roots)["defaultAuthorization"]!["actions"]!
+                        .AsArray()
+                        .Single(a => SurveyCatalog.NameOf(a) == "Read")!["authorizationStrategies"]![0]![
+                        "name"
+                    ] = "NamespaceBased ",
+                "domain-default-incompatible"
+            ),
+            Case(
+                "descendant_padded_default_strategy",
+                roots =>
+                    SurveyCatalog.Claim(roots, Leaf("survey"))["defaultAuthorization"] =
+                        SurveyCatalog.DefaultFor("Read", "NamespaceBased "),
+                "reader-effective-policy"
+            ),
+            Case(
+                "descendant_padded_override_strategy",
+                roots =>
+                {
+                    JsonObject assignment = SurveyCatalog.Assignment(SurveyCatalog.Reader, "Read");
+                    assignment["actions"]![0]!["authorizationStrategyOverrides"] = new JsonArray(
+                        new JsonObject { ["name"] = "NamespaceBased " }
+                    );
+                    SurveyCatalog.ClaimSetsOf(SurveyCatalog.Claim(roots, Leaf("survey"))).Add(assignment);
+                },
+                "reader-effective-policy"
+            ),
+            Case(
+                "padded_actions_key_cannot_hide_a_write",
+                roots =>
+                {
+                    JsonObject assignment = SurveyCatalog.Assignment(SurveyCatalog.Reader, "Read", "Create");
+                    assignment["actions "] = new JsonArray(new JsonObject { ["name"] = "ReadChanges" });
+                    SurveyCatalog.ClaimSetsOf(SurveyCatalog.Domain(roots)).Add(assignment);
+                },
+                "reader-action-unsupported"
+            ),
+            Case(
+                "padded_override_key_does_not_supply_a_strategy",
+                roots =>
+                {
+                    JsonObject assignment = SurveyCatalog.Assignment(SurveyCatalog.Reader, "Read");
+                    assignment["actions"]![0]!["authorizationStrategyOverrides "] = new JsonArray(
+                        new JsonObject { ["name"] = "NamespaceBased" }
+                    );
+                    JsonObject leaf = SurveyCatalog.Claim(roots, Leaf("survey"));
+                    leaf["defaultAuthorization"] = SurveyCatalog.DefaultFor(
+                        "Read",
+                        "NoFurtherAuthorizationRequired"
+                    );
+                    SurveyCatalog.ClaimSetsOf(leaf).Add(assignment);
+                },
+                "reader-effective-policy"
+            ),
+            Case(
                 "duplicate_reader_assignment",
                 roots =>
                 {
@@ -811,12 +1024,6 @@ public class Given_PublisherReaderSurvey_conflicting_policy
                 "domain-default-incompatible"
             ),
             Case(
-                "domain_missing",
-                roots =>
-                    roots.Remove(roots.Single(r => SurveyCatalog.NameOf(r) == SurveyCatalog.SurveyDomain)),
-                "survey-domain-missing"
-            ),
-            Case(
                 "domain_duplicated",
                 roots => roots.Add(JsonNode.Parse(SurveyCatalog.Domain(roots).ToJsonString())),
                 "survey-domain-duplicate"
@@ -833,16 +1040,6 @@ public class Given_PublisherReaderSurvey_conflicting_policy
                 "survey-domain-placement"
             ),
             new SurveyConflictCase(
-                "reader_catalog_missing",
-                "6.1",
-                true,
-                async catalog =>
-                    await catalog.ExecuteAsync(
-                        """DELETE FROM dmscs.ClaimSet WHERE ClaimSetName = N'EdFiAPIPublisherReader';"""
-                    ),
-                "reader-catalog-missing"
-            ),
-            new SurveyConflictCase(
                 "reader_catalog_duplicated_by_case",
                 "6.1",
                 true,
@@ -854,19 +1051,6 @@ public class Given_PublisherReaderSurvey_conflicting_policy
                         """
                     ),
                 "reader-catalog-duplicate"
-            ),
-            new SurveyConflictCase(
-                "reader_catalog_only_a_trailing_space_lookalike",
-                "6.1",
-                true,
-                async catalog =>
-                    await catalog.ExecuteAsync(
-                        """
-                        DELETE FROM dmscs.ClaimSet WHERE ClaimSetName = N'EdFiAPIPublisherReader';
-                        INSERT INTO dmscs.ClaimSet (ClaimSetName, IsSystemReserved) VALUES (N'EdFiAPIPublisherReader ', 0);
-                        """
-                    ),
-                "reader-catalog-missing"
             ),
             Case(
                 "ds52_inheritance_customised",
@@ -919,7 +1103,7 @@ public class Given_PublisherReaderSurvey_conflicting_policy
                 true,
                 async catalog =>
                     await catalog.ExecuteAsync("""UPDATE dmscs.ClaimsHierarchy SET Hierarchy = N'[]';"""),
-                "survey-domain-missing"
+                "hierarchy-empty"
             ),
             new SurveyConflictCase(
                 "hierarchy_is_not_json",

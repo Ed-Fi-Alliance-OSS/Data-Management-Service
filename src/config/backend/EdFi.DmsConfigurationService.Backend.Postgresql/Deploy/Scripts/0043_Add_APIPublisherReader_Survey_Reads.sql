@@ -10,7 +10,8 @@
 -- catalog keeps its stored hierarchy; this script patches that one stored hierarchy in place.
 --
 --   * Both claims tables empty: nothing to do. The first load uses the configured source.
---   * A populated catalog must hold exactly one stored hierarchy array with exactly one survey
+--   * A populated catalog without the survey domain or Reader catalog identity is not applicable
+--     and is left unchanged with a diagnostic. An applicable catalog must hold exactly one survey
 --     domain, either at the root (DS 6.1) or directly under relationshipBasedData (DS 5.2), and
 --     exactly one catalog claim set equivalent to the Reader.
 --   * Root domain: only the missing Read / ReadChanges action objects are appended, in that order,
@@ -108,6 +109,9 @@ BEGIN
     IF jsonb_typeof(doc) IS DISTINCT FROM 'array' THEN
         RAISE EXCEPTION '%: hierarchy-not-array (hierarchy %, location root)', c_script, hierarchy_id;
     END IF;
+    IF jsonb_array_length(doc) = 0 THEN
+        RAISE EXCEPTION '%: hierarchy-empty (hierarchy %, location root)', c_script, hierarchy_id;
+    END IF;
 
     DROP TABLE IF EXISTS pg_temp."dms1677_nodes";
     CREATE TEMP TABLE "dms1677_nodes" (
@@ -147,8 +151,23 @@ BEGIN
     WHERE ((n.node ->> 'name') COLLATE "C") ~ '^[ -~]*$'
       AND upper((n.node ->> 'name') COLLATE "C") = upper(c_domain COLLATE "C");
     IF domain_rows = 0 THEN
-        RAISE EXCEPTION '%: survey-domain-missing (hierarchy %)', c_script, hierarchy_id;
+        RAISE NOTICE '%: survey-domain-missing; not applicable, catalog unchanged.', c_script;
+        RETURN;
     END IF;
+
+    -- Exactly one catalog identity for the Reader; its spelling is the one a new assignment uses.
+    SELECT count(*), min("ClaimSetName") INTO reader_rows, reader_name
+    FROM "dmscs"."ClaimSet"
+    WHERE ("ClaimSetName" COLLATE "C") ~ '^[ -~]*$'
+      AND upper("ClaimSetName" COLLATE "C") = upper(c_reader COLLATE "C");
+    IF reader_rows = 0 THEN
+        RAISE NOTICE '%: reader-catalog-missing; not applicable, catalog unchanged.', c_script;
+        RETURN;
+    END IF;
+    IF reader_rows > 1 THEN
+        RAISE EXCEPTION '%: reader-catalog-duplicate (% equivalent claim sets)', c_script, reader_rows;
+    END IF;
+
     IF domain_rows > 1 THEN
         RAISE EXCEPTION '%: survey-domain-duplicate (hierarchy %, % matches)', c_script, hierarchy_id, domain_rows;
     END IF;
@@ -171,18 +190,6 @@ BEGIN
         placement := 'nested';
     ELSE
         RAISE EXCEPTION '%: survey-domain-placement (hierarchy %, location %)', c_script, hierarchy_id, loc;
-    END IF;
-
-    -- Exactly one catalog identity for the Reader; its spelling is the one a new assignment uses.
-    SELECT count(*), min("ClaimSetName") INTO reader_rows, reader_name
-    FROM "dmscs"."ClaimSet"
-    WHERE ("ClaimSetName" COLLATE "C") ~ '^[ -~]*$'
-      AND upper("ClaimSetName" COLLATE "C") = upper(c_reader COLLATE "C");
-    IF reader_rows = 0 THEN
-        RAISE EXCEPTION '%: reader-catalog-missing (claim set %)', c_script, c_reader;
-    END IF;
-    IF reader_rows > 1 THEN
-        RAISE EXCEPTION '%: reader-catalog-duplicate (% equivalent claim sets)', c_script, reader_rows;
     END IF;
 
     -- Shape and ambiguity of every node that takes part in the Reader's effective policy: the

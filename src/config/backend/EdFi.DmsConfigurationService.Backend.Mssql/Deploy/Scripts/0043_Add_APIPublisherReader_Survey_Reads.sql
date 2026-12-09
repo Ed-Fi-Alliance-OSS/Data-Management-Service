@@ -9,7 +9,8 @@
 -- observable behavior; see that script for the classification table.
 --
 --   * Both claims tables empty: nothing to do. The first load uses the configured source.
---   * A populated catalog must hold exactly one stored hierarchy array with exactly one survey
+--   * A populated catalog without the survey domain or Reader catalog identity is not applicable
+--     and is left unchanged with a diagnostic. An applicable catalog must hold exactly one survey
 --     domain, at the root (DS 6.1) or directly under relationshipBasedData (DS 5.2), and exactly
 --     one catalog claim set equivalent to the Reader.
 --   * Root domain: only the missing Read / ReadChanges action objects are appended, in that order;
@@ -23,7 +24,8 @@
 -- ASCII-only name of the same length that is equal after ASCII upper-casing. Comparisons use a
 -- binary collation so they do not depend on the database collation; the ASCII check keeps UPPER()
 -- from folding a non-ASCII letter onto an ASCII one, and the DATALENGTH check stops = from
--- ignoring trailing spaces. JSON keys, action names and strategy names are compared binary too.
+-- ignoring trailing spaces. JSON keys, action names and strategy names use binary comparisons
+-- plus DATALENGTH equality, including action grouping, so trailing spaces remain significant.
 --
 -- The hierarchy is locked exclusively and the catalog shared before anything is read, inside one
 -- script-owned transaction, so a concurrent writer is serialized and its committed change is what
@@ -88,6 +90,12 @@ BEGIN TRY
         THROW 50000, @msg, 1;
     END;
 
+    IF NOT EXISTS (SELECT 1 FROM OPENJSON(@doc))
+    BEGIN
+        SET @msg = CONCAT(@script, N': hierarchy-empty (hierarchy ', @hierarchyId, N', location root)');
+        THROW 50000, @msg, 1;
+    END;
+
     DROP TABLE IF EXISTS #Nodes;
     DROP TABLE IF EXISTS #Grants;
     DROP TABLE IF EXISTS #Actions;
@@ -132,11 +140,21 @@ BEGIN TRY
         FROM #Nodes n
         CROSS APPLY (
             SELECT
-                MAX(CASE WHEN o.[key] COLLATE Latin1_General_100_BIN2 = N'claims' THEN o.[type] END) AS ClaimsType,
-                MAX(CASE WHEN o.[key] COLLATE Latin1_General_100_BIN2 = N'name' THEN o.[type] END) AS NameType,
-                MAX(CASE WHEN o.[key] COLLATE Latin1_General_100_BIN2 = N'name' THEN o.[value] END) AS NameValue,
-                MAX(CASE WHEN o.[key] COLLATE Latin1_General_100_BIN2 = N'claimSets' THEN o.[type] END) AS ClaimSetsType,
-                MAX(CASE WHEN o.[key] COLLATE Latin1_General_100_BIN2 = N'defaultAuthorization' THEN o.[type] END) AS DefaultType
+                MAX(CASE WHEN o.[key] COLLATE Latin1_General_100_BIN2 = N'claims'
+                          AND DATALENGTH(o.[key]) = DATALENGTH(N'claims')
+                    THEN o.[type] END) AS ClaimsType,
+                MAX(CASE WHEN o.[key] COLLATE Latin1_General_100_BIN2 = N'name'
+                          AND DATALENGTH(o.[key]) = DATALENGTH(N'name')
+                    THEN o.[type] END) AS NameType,
+                MAX(CASE WHEN o.[key] COLLATE Latin1_General_100_BIN2 = N'name'
+                          AND DATALENGTH(o.[key]) = DATALENGTH(N'name')
+                    THEN o.[value] END) AS NameValue,
+                MAX(CASE WHEN o.[key] COLLATE Latin1_General_100_BIN2 = N'claimSets'
+                          AND DATALENGTH(o.[key]) = DATALENGTH(N'claimSets')
+                    THEN o.[type] END) AS ClaimSetsType,
+                MAX(CASE WHEN o.[key] COLLATE Latin1_General_100_BIN2 = N'defaultAuthorization'
+                          AND DATALENGTH(o.[key]) = DATALENGTH(N'defaultAuthorization')
+                    THEN o.[type] END) AS DefaultType
             FROM OPENJSON(n.Node) o
         ) a
         WHERE n.Depth = @depth AND n.NodeType = 5;
@@ -189,7 +207,30 @@ BEGIN TRY
 
     IF @domainRows = 0
     BEGIN
-        SET @msg = CONCAT(@script, N': survey-domain-missing (hierarchy ', @hierarchyId, N')');
+        PRINT CONCAT(@script, N': survey-domain-missing; not applicable, catalog unchanged.');
+        COMMIT TRANSACTION;
+        RETURN;
+    END;
+
+    -- Exactly one catalog identity for the Reader; its spelling is the one a new assignment uses.
+    DECLARE @readerRows INT;
+    DECLARE @readerName NVARCHAR(256);
+    SELECT @readerRows = COUNT(*), @readerName = MIN(ClaimSetName COLLATE Latin1_General_100_BIN2)
+    FROM dmscs.ClaimSet
+    WHERE ClaimSetName COLLATE Latin1_General_100_BIN2 NOT LIKE N'%[^ -~]%'
+      AND DATALENGTH(ClaimSetName) = DATALENGTH(@reader)
+      AND UPPER(ClaimSetName COLLATE Latin1_General_100_BIN2) = UPPER(@reader COLLATE Latin1_General_100_BIN2);
+
+    IF @readerRows = 0
+    BEGIN
+        PRINT CONCAT(@script, N': reader-catalog-missing; not applicable, catalog unchanged.');
+        COMMIT TRANSACTION;
+        RETURN;
+    END;
+
+    IF @readerRows > 1
+    BEGIN
+        SET @msg = CONCAT(@script, N': reader-catalog-duplicate (', @readerRows, N' equivalent claim sets)');
         THROW 50000, @msg, 1;
     END;
 
@@ -221,27 +262,6 @@ BEGIN TRY
         THROW 50000, @msg, 1;
     END;
 
-    -- Exactly one catalog identity for the Reader; its spelling is the one a new assignment uses.
-    DECLARE @readerRows INT;
-    DECLARE @readerName NVARCHAR(256);
-    SELECT @readerRows = COUNT(*), @readerName = MIN(ClaimSetName COLLATE Latin1_General_100_BIN2)
-    FROM dmscs.ClaimSet
-    WHERE ClaimSetName COLLATE Latin1_General_100_BIN2 NOT LIKE N'%[^ -~]%'
-      AND DATALENGTH(ClaimSetName) = DATALENGTH(@reader)
-      AND UPPER(ClaimSetName COLLATE Latin1_General_100_BIN2) = UPPER(@reader COLLATE Latin1_General_100_BIN2);
-
-    IF @readerRows = 0
-    BEGIN
-        SET @msg = CONCAT(@script, N': reader-catalog-missing (claim set ', @reader, N')');
-        THROW 50000, @msg, 1;
-    END;
-
-    IF @readerRows > 1
-    BEGIN
-        SET @msg = CONCAT(@script, N': reader-catalog-duplicate (', @readerRows, N' equivalent claim sets)');
-        THROW 50000, @msg, 1;
-    END;
-
     -- The claims that take part in the Reader's effective policy: the domain, its descendants and
     -- its ancestors.
     UPDATE #Nodes
@@ -254,7 +274,9 @@ BEGIN TRY
     SET DefaultActionsType = a.ActionsType
     FROM #Nodes n
     CROSS APPLY (
-        SELECT MAX(CASE WHEN o.[key] COLLATE Latin1_General_100_BIN2 = N'actions' THEN o.[type] END) AS ActionsType
+        SELECT MAX(CASE WHEN o.[key] COLLATE Latin1_General_100_BIN2 = N'actions'
+                          AND DATALENGTH(o.[key]) = DATALENGTH(N'actions')
+                        THEN o.[type] END) AS ActionsType
         FROM OPENJSON(n.Node, N'$.defaultAuthorization') o
     ) a
     WHERE n.Rel = 1 AND n.DefaultType = 5;
@@ -306,8 +328,12 @@ BEGIN TRY
     FROM #DefActs d
     CROSS APPLY (
         SELECT
-            MAX(CASE WHEN o.[key] COLLATE Latin1_General_100_BIN2 = N'authorizationStrategies' THEN o.[type] END) AS StratType,
-            MAX(CASE WHEN o.[key] COLLATE Latin1_General_100_BIN2 = N'authorizationStrategies' THEN o.[value] END) AS StratJson
+            MAX(CASE WHEN o.[key] COLLATE Latin1_General_100_BIN2 = N'authorizationStrategies'
+                      AND DATALENGTH(o.[key]) = DATALENGTH(N'authorizationStrategies')
+                THEN o.[type] END) AS StratType,
+            MAX(CASE WHEN o.[key] COLLATE Latin1_General_100_BIN2 = N'authorizationStrategies'
+                      AND DATALENGTH(o.[key]) = DATALENGTH(N'authorizationStrategies')
+                THEN o.[value] END) AS StratJson
         FROM OPENJSON(d.ActValue) o
     ) x
     WHERE d.ActType = 5;
@@ -365,8 +391,12 @@ BEGIN TRY
     FROM #Grants g
     CROSS APPLY (
         SELECT
-            MAX(CASE WHEN o.[key] COLLATE Latin1_General_100_BIN2 = N'actions' THEN o.[type] END) AS ActionsType,
-            MAX(CASE WHEN o.[key] COLLATE Latin1_General_100_BIN2 = N'actions' THEN o.[value] END) AS ActionsJson
+            MAX(CASE WHEN o.[key] COLLATE Latin1_General_100_BIN2 = N'actions'
+                      AND DATALENGTH(o.[key]) = DATALENGTH(N'actions')
+                THEN o.[type] END) AS ActionsType,
+            MAX(CASE WHEN o.[key] COLLATE Latin1_General_100_BIN2 = N'actions'
+                      AND DATALENGTH(o.[key]) = DATALENGTH(N'actions')
+                THEN o.[value] END) AS ActionsJson
         FROM OPENJSON(g.GrantValue) o
     ) x
     WHERE g.GrantType = 5;
@@ -413,8 +443,12 @@ BEGIN TRY
     FROM #Actions a
     CROSS APPLY (
         SELECT
-            MAX(CASE WHEN o.[key] COLLATE Latin1_General_100_BIN2 = N'authorizationStrategyOverrides' THEN o.[type] END) AS OverridesType,
-            MAX(CASE WHEN o.[key] COLLATE Latin1_General_100_BIN2 = N'authorizationStrategyOverrides' THEN o.[value] END) AS OverridesJson
+            MAX(CASE WHEN o.[key] COLLATE Latin1_General_100_BIN2 = N'authorizationStrategyOverrides'
+                      AND DATALENGTH(o.[key]) = DATALENGTH(N'authorizationStrategyOverrides')
+                THEN o.[type] END) AS OverridesType,
+            MAX(CASE WHEN o.[key] COLLATE Latin1_General_100_BIN2 = N'authorizationStrategyOverrides'
+                      AND DATALENGTH(o.[key]) = DATALENGTH(N'authorizationStrategyOverrides')
+                THEN o.[value] END) AS OverridesJson
         FROM OPENJSON(a.ActValue) o
     ) x
     WHERE a.ActType = 5;
@@ -460,7 +494,7 @@ BEGIN TRY
     SELECT TOP (1) @loc = a.NodePath
     FROM #Actions a
     JOIN #Grants g ON g.NodePath = a.NodePath AND g.GrantIdx = a.GrantIdx AND g.IsReader = 1
-    GROUP BY a.NodePath, a.GrantIdx, a.ActName
+    GROUP BY a.NodePath, a.GrantIdx, a.ActName, DATALENGTH(a.ActName)
     HAVING COUNT(*) > 1
     ORDER BY a.NodePath;
     IF @loc IS NOT NULL
@@ -480,11 +514,15 @@ BEGIN TRY
         FETCH NEXT FROM required_actions INTO @requiredAction;
         WHILE @@FETCH_STATUS = 0
         BEGIN
-            IF (SELECT COUNT(*) FROM #DefActs d WHERE d.NodePath = @dp AND d.ActName = @requiredAction) <> 1
+            IF (SELECT COUNT(*) FROM #DefActs d
+                WHERE d.NodePath = @dp AND d.ActName = @requiredAction
+                  AND DATALENGTH(d.ActName) = DATALENGTH(@requiredAction)) <> 1
                OR NOT EXISTS (
                     SELECT 1 FROM #DefActs d
                     WHERE d.NodePath = @dp AND d.ActName = @requiredAction
+                      AND DATALENGTH(d.ActName) = DATALENGTH(@requiredAction)
                       AND d.StratCount = 1 AND d.FirstStrat = N'NamespaceBased'
+                      AND DATALENGTH(d.FirstStrat) = DATALENGTH(N'NamespaceBased')
                )
             BEGIN
                 SET @msg = CONCAT(@script, N': domain-default-incompatible (hierarchy ', @hierarchyId, N', location ', @dp, N', action ', @requiredAction, N')');
@@ -512,7 +550,10 @@ BEGIN TRY
             SELECT TOP (1) @detail = a.ActName
             FROM #Actions a
             WHERE a.NodePath = @dp AND a.GrantIdx = @readerIndex
-              AND a.ActName NOT IN (N'Read', N'ReadChanges')
+              AND NOT (
+                    (a.ActName = N'Read' AND DATALENGTH(a.ActName) = DATALENGTH(N'Read'))
+                    OR (a.ActName = N'ReadChanges' AND DATALENGTH(a.ActName) = DATALENGTH(N'ReadChanges'))
+                )
             ORDER BY a.ActIdx;
             IF @detail IS NOT NULL
             BEGIN
@@ -530,9 +571,17 @@ BEGIN TRY
                 THROW 50000, @msg, 1;
             END;
 
-            IF EXISTS (SELECT 1 FROM #Actions WHERE NodePath = @dp AND GrantIdx = @readerIndex AND ActName = N'Read')
+            IF EXISTS (
+                SELECT 1 FROM #Actions
+                WHERE NodePath = @dp AND GrantIdx = @readerIndex
+                  AND ActName = N'Read' AND DATALENGTH(ActName) = DATALENGTH(N'Read')
+            )
                 SET @hasRead = 1;
-            IF EXISTS (SELECT 1 FROM #Actions WHERE NodePath = @dp AND GrantIdx = @readerIndex AND ActName = N'ReadChanges')
+            IF EXISTS (
+                SELECT 1 FROM #Actions
+                WHERE NodePath = @dp AND GrantIdx = @readerIndex
+                  AND ActName = N'ReadChanges' AND DATALENGTH(ActName) = DATALENGTH(N'ReadChanges')
+            )
                 SET @hasReadChanges = 1;
 
             SET @readerPath = CONCAT(@dp, N'.claimSets[', @readerIndex, N']');
@@ -622,7 +671,7 @@ BEGIN TRY
     INTO #LeafGranted
     FROM (
         SELECT li.LeafPath, a.ActName, a.OverridesCount, a.FirstOverride,
-               ROW_NUMBER() OVER (PARTITION BY li.LeafPath, a.ActName ORDER BY li.Rnk, a.ActIdx) AS rn
+               ROW_NUMBER() OVER (PARTITION BY li.LeafPath, a.ActName, DATALENGTH(a.ActName) ORDER BY li.Rnk, a.ActIdx) AS rn
         FROM #Lineage li
         JOIN #Grants g ON g.NodePath = li.NodePath AND g.IsReader = 1
         JOIN #Actions a ON a.NodePath = g.NodePath AND a.GrantIdx = g.GrantIdx
@@ -633,7 +682,7 @@ BEGIN TRY
     INTO #LeafDefaults
     FROM (
         SELECT li.LeafPath, a.ActName, a.StratCount, a.FirstStrat,
-               ROW_NUMBER() OVER (PARTITION BY li.LeafPath, a.ActName ORDER BY li.Rnk, a.ActIdx) AS rn
+               ROW_NUMBER() OVER (PARTITION BY li.LeafPath, a.ActName, DATALENGTH(a.ActName) ORDER BY li.Rnk, a.ActIdx) AS rn
         FROM #Lineage li
         JOIN #DefActs a ON a.NodePath = li.NodePath
     ) d
@@ -642,13 +691,19 @@ BEGIN TRY
     -- Exactly Read and ReadChanges are granted.
     SELECT TOP (1) @loc = x.LeafPath, @detail = x.ActName
     FROM (
-        SELECT lg.LeafPath, lg.ActName FROM #LeafGranted lg WHERE lg.ActName NOT IN (N'Read', N'ReadChanges')
+        SELECT lg.LeafPath, lg.ActName FROM #LeafGranted lg
+        WHERE NOT (
+            (lg.ActName = N'Read' AND DATALENGTH(lg.ActName) = DATALENGTH(N'Read'))
+            OR (lg.ActName = N'ReadChanges' AND DATALENGTH(lg.ActName) = DATALENGTH(N'ReadChanges'))
+        )
         UNION ALL
         SELECT lf.LeafPath, r.ActName
         FROM (SELECT DISTINCT LeafPath FROM #Lineage) lf
         CROSS JOIN (VALUES (N'Read'), (N'ReadChanges')) r(ActName)
         WHERE NOT EXISTS (
-            SELECT 1 FROM #LeafGranted lg WHERE lg.LeafPath = lf.LeafPath AND lg.ActName = r.ActName
+            SELECT 1 FROM #LeafGranted lg
+            WHERE lg.LeafPath = lf.LeafPath AND lg.ActName = r.ActName
+              AND DATALENGTH(lg.ActName) = DATALENGTH(r.ActName)
         )
     ) x
     ORDER BY x.LeafPath, x.ActName;
@@ -663,10 +718,15 @@ BEGIN TRY
     SELECT TOP (1) @loc = lg.LeafPath, @detail = lg.ActName
     FROM #LeafGranted lg
     LEFT JOIN #LeafDefaults ld ON ld.LeafPath = lg.LeafPath AND ld.ActName = lg.ActName
+                              AND DATALENGTH(ld.ActName) = DATALENGTH(lg.ActName)
     WHERE NOT (
         CASE
-            WHEN lg.OverridesCount > 0 THEN CASE WHEN lg.OverridesCount = 1 AND lg.FirstOverride = N'NamespaceBased' THEN 1 ELSE 0 END
-            WHEN ld.StratCount = 1 AND ld.FirstStrat = N'NamespaceBased' THEN 1
+            WHEN lg.OverridesCount > 0 THEN
+                CASE WHEN lg.OverridesCount = 1 AND lg.FirstOverride = N'NamespaceBased'
+                          AND DATALENGTH(lg.FirstOverride) = DATALENGTH(N'NamespaceBased')
+                     THEN 1 ELSE 0 END
+            WHEN ld.StratCount = 1 AND ld.FirstStrat = N'NamespaceBased'
+                 AND DATALENGTH(ld.FirstStrat) = DATALENGTH(N'NamespaceBased') THEN 1
             ELSE 0
         END = 1
     )
