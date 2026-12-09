@@ -197,12 +197,12 @@ internal static class RequestAncestorAlignmentTestSupport
 
     public const string ClassPeriodNameMember = "classPeriodReference.classPeriodName";
 
-    // WritePlan(addressTypeUsesSqlServerIdentityCollation: true) plus a classPeriodReference member at
+    // WritePlan(addressTypeUsesSqlServerIdentityCollation) plus a classPeriodReference member at
     // binding 4 that precedes addressType. The member binds ClassPeriod_DocumentId, an unflagged
     // DocumentFk, and stores its natural key in the flagged ClassPeriod_ClassPeriodName copy column.
-    public static ResourceWritePlan ReferenceWritePlan()
+    public static ResourceWritePlan ReferenceWritePlan(bool addressTypeUsesSqlServerIdentityCollation = true)
     {
-        var writePlan = WritePlan(addressTypeUsesSqlServerIdentityCollation: true);
+        var writePlan = WritePlan(addressTypeUsesSqlServerIdentityCollation);
         var collectionPlan = writePlan.TablePlansInDependencyOrder[1];
         var tableModel = collectionPlan.TableModel;
         var mergePlan = collectionPlan.CollectionMergePlan!;
@@ -692,6 +692,55 @@ public class Given_request_ancestor_alignment_for_a_parent_recased_on_a_collated
             RequestAncestorAlignmentTestSupport.ReferenceIdentity("PERIOD 1", "HOME")
         );
         var writePlan = RequestAncestorAlignmentTestSupport.ReferenceWritePlan();
+
+        _aligned = RelationalWriteProfileMergeSynthesizer.AlignRequestAncestorsToStoredIdentities(
+            request,
+            RequestAncestorAlignmentTestSupport.StoredContext(
+                request,
+                RequestAncestorAlignmentTestSupport.ReferenceIdentity("Period 1", "Home"),
+                RequestAncestorAlignmentTestSupport.ReferenceIdentity("Period 1", "Work")
+            ),
+            writePlan,
+            RequestAncestorAlignmentTestSupport.NoLookups(writePlan)
+        );
+    }
+
+    [Test]
+    public void It_aligns_the_parent_address_of_a_nested_request_item() =>
+        RequestAncestorAlignmentTestSupport
+            .AncestorValues(_aligned.VisibleRequestCollectionItems[1].Address.ParentAddress)
+            .Should()
+            .Equal("Period 1", "Home");
+
+    [Test]
+    public void It_aligns_the_ancestors_of_a_request_scope_state() =>
+        RequestAncestorAlignmentTestSupport
+            .AncestorValues(_aligned.RequestScopeStates[1].Address)
+            .Should()
+            .Equal("Period 1", "Home");
+}
+
+/// <summary>
+/// A collection whose only member compared under the SQL Server identity collation is a reference
+/// natural key, such as a GraduationPlan requiredAssessments item keyed by its assessment reference,
+/// binds every reference member to the unflagged document id column. It is still aligned, because
+/// the natural key compares as its flagged identity copy column.
+/// </summary>
+[TestFixture]
+[Parallelizable]
+public class Given_request_ancestor_alignment_for_a_parent_recased_only_in_a_reference
+{
+    private ProfileAppliedWriteRequest _aligned = null!;
+
+    [SetUp]
+    public void Setup()
+    {
+        var request = RequestAncestorAlignmentTestSupport.Request(
+            RequestAncestorAlignmentTestSupport.ReferenceIdentity("PERIOD 1", "Home")
+        );
+        var writePlan = RequestAncestorAlignmentTestSupport.ReferenceWritePlan(
+            addressTypeUsesSqlServerIdentityCollation: false
+        );
 
         _aligned = RelationalWriteProfileMergeSynthesizer.AlignRequestAncestorsToStoredIdentities(
             request,

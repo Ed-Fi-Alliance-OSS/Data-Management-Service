@@ -7,6 +7,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
 using FluentAssertions;
+using Npgsql;
 
 namespace EdFi.DataManagementService.Tests.Integration.Scenarios;
 
@@ -76,6 +77,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
     private const string ExtensionObjectWritable =
         "application/vnd.ed-fi.school.excludeonly-extension-object.writable+json";
     private const string DataValidationFailedType = "urn:ed-fi:api:bad-request:data-validation-failed";
+    private const string UnresolvedReferenceType = "urn:ed-fi:api:data-conflict:unresolved-reference";
     private const string ContentStandardExcludesAuthorsWritable =
         "application/vnd.ed-fi.assessment.assessment-contentstandard-excludes-authors.writable+json";
     private const string SurveysEndpoint = "/data/ed-fi/surveys";
@@ -2727,6 +2729,193 @@ internal static class ExcludeOnlyListedMembersProfileScenario
                 .Be(Descriptor("AssessmentReportingMethodDescriptor", "Scale score"), stored.ToString());
         }
     }
+
+    /// <summary>
+    /// A PUT, or a POST that updates, through the same profile may name a stored requiredAssessments
+    /// item by an assessment reference in another letter case. SQL Server resolves the reference to
+    /// the stored assessment and matches the stored item, so the request may leave the hidden
+    /// assessmentReportingMethodDescriptor out of the performanceLevel that item has, and the item
+    /// keeps the stored descriptor, while a performanceLevel added to a stored item that has none is
+    /// still refused. Through a profile that shows the item's scores, such a request updates the score
+    /// the item has. PostgreSQL compares the identifier ordinally, so it resolves no assessment and
+    /// refuses every such request as an unresolved reference.
+    /// </summary>
+    public static async Task It_matches_a_stored_item_whose_reference_a_write_names_in_another_letter_case(
+        ApiIntegrationHarness harness
+    )
+    {
+        await SeedAssessmentKeyedPlanPrerequisitesAsync(harness, 593152);
+        JsonObject plan = AssessmentKeyedPlan(593152, 24, "LISTED-MEMBERS-B", "LISTED-MEMBERS-C");
+        plan["requiredAssessments"]![0] = ScoredItem("LISTED-MEMBERS-B", "10", "20");
+        string location = await CreateAsync(harness, GraduationPlansEndpoint, plan);
+        bool isPostgresql = harness.DbConnection is NpgsqlConnection;
+
+        foreach (
+            (HttpMethod method, string minimumScore) in new[]
+            {
+                (HttpMethod.Put, "15"),
+                (HttpMethod.Post, "16"),
+            }
+        )
+        {
+            JsonObject update = AssessmentKeyedPlan(593152, 24, "listed-members-b", "LISTED-MEMBERS-C");
+            update["requiredAssessments"]![0]!["performanceLevel"] = new JsonObject
+            {
+                ["performanceLevelDescriptor"] = Descriptor("PerformanceLevelDescriptor", "Proficient"),
+                ["minimumScore"] = minimumScore,
+            };
+
+            await SendExpectingAsync(
+                isPostgresql,
+                method,
+                update,
+                method == HttpMethod.Put ? HttpStatusCode.NoContent : HttpStatusCode.OK,
+                expectedSqlServerType: null
+            );
+
+            if (!isPostgresql)
+            {
+                JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
+                JsonNode storedLevel = StoredItem(stored, "LISTED-MEMBERS-B")["performanceLevel"]!;
+                storedLevel["minimumScore"]!.GetValue<string>().Should().Be(minimumScore, stored.ToString());
+                storedLevel["assessmentReportingMethodDescriptor"]!
+                    .GetValue<string>()
+                    .Should()
+                    .Be(Descriptor("AssessmentReportingMethodDescriptor", "Scale score"), stored.ToString());
+            }
+        }
+
+        foreach (HttpMethod method in new[] { HttpMethod.Put, HttpMethod.Post })
+        {
+            JsonObject add = AssessmentKeyedPlan(593152, 24, "LISTED-MEMBERS-B", "listed-members-c");
+            foreach (JsonNode? item in add["requiredAssessments"]!.AsArray())
+            {
+                item!["performanceLevel"] = new JsonObject
+                {
+                    ["performanceLevelDescriptor"] = Descriptor("PerformanceLevelDescriptor", "Proficient"),
+                };
+            }
+
+            await SendExpectingAsync(
+                isPostgresql,
+                method,
+                add,
+                HttpStatusCode.BadRequest,
+                expectedSqlServerType: DataPolicyEnforcedType
+            );
+        }
+
+        JsonObject afterRefusals = await GetAsync(harness, location, StandardJsonContentType);
+        StoredItem(afterRefusals, "LISTED-MEMBERS-C")
+            .AsObject()
+            .ContainsKey("performanceLevel")
+            .Should()
+            .BeFalse($"the refused requests add nothing: {afterRefusals}");
+
+        foreach (
+            (HttpMethod method, string scoreMinimum) in new[]
+            {
+                (HttpMethod.Put, "25"),
+                (HttpMethod.Post, "26"),
+            }
+        )
+        {
+            // The stored item keeps the spelling the last matched request sent, so name it in the other case.
+            string storedIdentifier = isPostgresql
+                ? "LISTED-MEMBERS-B"
+                : StoredItem(await GetAsync(harness, location, StandardJsonContentType), "LISTED-MEMBERS-B")[
+                    "assessmentReference"
+                ]!["assessmentIdentifier"]!.GetValue<string>();
+            string recasedIdentifier =
+                storedIdentifier == storedIdentifier.ToUpperInvariant()
+                    ? storedIdentifier.ToLowerInvariant()
+                    : storedIdentifier.ToUpperInvariant();
+            JsonObject scoreUpdate = AssessmentKeyedPlan(593152, 24, recasedIdentifier, "LISTED-MEMBERS-C");
+            scoreUpdate["requiredAssessments"]![0]!["scores"] = new JsonArray(
+                new JsonObject
+                {
+                    ["assessmentReportingMethodDescriptor"] = Descriptor(
+                        "AssessmentReportingMethodDescriptor",
+                        "Scale score"
+                    ),
+                    ["minimumScore"] = scoreMinimum,
+                }
+            );
+
+            await SendExpectingAsync(
+                isPostgresql,
+                method,
+                scoreUpdate,
+                method == HttpMethod.Put ? HttpStatusCode.NoContent : HttpStatusCode.OK,
+                expectedSqlServerType: null,
+                IncludeOnlyScoresWritable
+            );
+
+            if (!isPostgresql)
+            {
+                JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
+                JsonNode storedItem = StoredItem(stored, "LISTED-MEMBERS-B");
+                storedItem["scores"]!
+                    .AsArray()
+                    .Select(score => score!["minimumScore"]!.GetValue<string>())
+                    .Should()
+                    .Equal([scoreMinimum], stored.ToString());
+                storedItem["performanceLevel"]!["minimumScore"]!
+                    .GetValue<string>()
+                    .Should()
+                    .Be("16", $"the profile hides the performanceLevel: {stored}");
+            }
+        }
+
+        async Task SendExpectingAsync(
+            bool postgresql,
+            HttpMethod method,
+            JsonObject payload,
+            HttpStatusCode expectedSqlServerStatus,
+            string? expectedSqlServerType,
+            string contentType = PerformanceLevelReportingMethodExcludedWritable
+        )
+        {
+            bool isPut = method == HttpMethod.Put;
+            if (isPut)
+            {
+                payload["id"] = location.Split('/')[^1];
+            }
+
+            using HttpResponseMessage response = await SendAsync(
+                harness,
+                method,
+                isPut ? location : GraduationPlansEndpoint,
+                payload,
+                contentType
+            );
+            string body = await response.Content.ReadAsStringAsync();
+            response
+                .StatusCode.Should()
+                .Be(postgresql ? HttpStatusCode.Conflict : expectedSqlServerStatus, $"{method}: {body}");
+
+            string? expectedType = postgresql ? UnresolvedReferenceType : expectedSqlServerType;
+            if (expectedType is not null)
+            {
+                JsonNode.Parse(body)!["type"]!.GetValue<string>().Should().Be(expectedType, body);
+            }
+        }
+    }
+
+    /// <summary>
+    /// The requiredAssessments item of <paramref name="plan"/> whose assessment identifier equals
+    /// <paramref name="assessmentIdentifier"/> in any letter case.
+    /// </summary>
+    private static JsonNode StoredItem(JsonObject plan, string assessmentIdentifier) =>
+        plan["requiredAssessments"]!
+            .AsArray()
+            .Single(item =>
+                string.Equals(
+                    item!["assessmentReference"]!["assessmentIdentifier"]!.GetValue<string>(),
+                    assessmentIdentifier,
+                    StringComparison.OrdinalIgnoreCase
+                )
+            )!;
 
     private static async Task UpdateOmittingTheHiddenNameAsync(
         ApiIntegrationHarness harness,

@@ -728,6 +728,15 @@ public static partial class ParityScenarioCatalog
             "It_updates_the_object_a_stored_item_has_omitting_the_required_member_the_profile_hides"
         ),
         ListedMembers(
+            "HiddenRequiredObjectMemberItemRecasedKey",
+            "A PUT or a POST that updates may name a stored collection item by a reference in another letter case: it may omit the hidden required member of the object the item has and update the item's visible nested items, but may not add the object to an item that has none.",
+            "It_matches_a_stored_item_whose_reference_a_write_names_in_another_letter_case",
+            diff: new DialectDifference(
+                "SQL Server matches the stored item, answers 204 or 200 to each update and 400 data-policy-enforced to the add; PostgreSQL answers 409 unresolved-reference to every request.",
+                "SQL Server identity text columns use the case-insensitive SQL_Latin1_General_CP1_CI_AS collation, so the recased reference resolves to the stored assessment; PostgreSQL identity text compares ordinally, so the recased reference resolves to no assessment."
+            )
+        ),
+        ListedMembers(
             "ExcludeOnlyPropertyCollection",
             "A GET leaves out the collection an ExcludeOnly Property element names, and a PUT and a POST that update keep its stored items whether they omit or replace it.",
             "It_leaves_out_and_keeps_the_collection_an_ExcludeOnly_property_names"
@@ -819,13 +828,19 @@ public static partial class ParityScenarioCatalog
     /// A row for members that an ExcludeOnly rule lists, covered by mirrored fixtures declared in the
     /// <c>Given_{Engine}_ExcludeOnlyListedMembersProfile.cs</c> wrapper files.
     /// </summary>
-    private static ParityScenario ListedMembers(string name, string contract, string method) =>
+    private static ParityScenario ListedMembers(
+        string name,
+        string contract,
+        string method,
+        DialectDifference? diff = null
+    ) =>
         Api(
             $"Api/ExcludeOnlyListedMembersProfile/{name}",
             contract,
             $"ExcludeOnlyListedMembersProfileScenario.{method}",
             method,
-            fixtureSuffix: "ExcludeOnlyListedMembersProfile"
+            fixtureSuffix: "ExcludeOnlyListedMembersProfile",
+            diff: diff
         );
 
     /// <summary>

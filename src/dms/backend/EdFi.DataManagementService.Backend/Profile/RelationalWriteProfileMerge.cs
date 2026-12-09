@@ -3074,9 +3074,11 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
     /// the comparison mirrors what the planner sees after canonicalization: a descriptor URI compares
     /// by the descriptor id <paramref name="resolvedReferenceLookups"/> resolves it to (falling back to
     /// its text), and a reference natural-key member compares as the reference identity column it is
-    /// stored in. Only tables with a member flagged for the SQL Server identity collation are aligned,
-    /// which leaves every PostgreSQL request untouched. A request item's own identity is not
-    /// rewritten: the planner matches it and the overlay keeps the stored values.
+    /// stored in. Only tables with a member that compares as a column flagged for the SQL Server
+    /// identity collation are aligned, including a table keyed only by a reference, whose members bind
+    /// the unflagged document id column but compare as the flagged identity columns. This leaves every
+    /// PostgreSQL request untouched. A request item's own identity is not rewritten: the planner
+    /// matches it and the overlay keeps the stored values.
     /// </remarks>
     internal static ProfileAppliedWriteRequest AlignRequestAncestorsToStoredIdentities(
         ProfileAppliedWriteRequest profileRequest,
@@ -3097,18 +3099,17 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
 
         foreach (var tablePlan in writePlan.TablePlansInDependencyOrder)
         {
-            if (
-                tablePlan.CollectionMergePlan is null
-                || !CollectionSemanticIdentityEquality.For(tablePlan).HasCaseInsensitiveMembers
-            )
+            if (tablePlan.CollectionMergePlan is null)
             {
                 continue;
             }
 
-            alignmentByJsonScope[tablePlan.TableModel.JsonScope.Canonical] = AncestorAlignmentScope.For(
-                tablePlan,
-                writePlan
-            );
+            var alignment = AncestorAlignmentScope.For(tablePlan, writePlan);
+
+            if (alignment.Equality.HasCaseInsensitiveMembers)
+            {
+                alignmentByJsonScope[tablePlan.TableModel.JsonScope.Canonical] = alignment;
+            }
         }
 
         if (alignmentByJsonScope.Count == 0)

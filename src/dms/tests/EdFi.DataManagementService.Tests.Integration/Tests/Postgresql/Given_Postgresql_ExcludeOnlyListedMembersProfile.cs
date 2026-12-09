@@ -291,6 +291,12 @@ public sealed class Given_Postgresql_ExcludeOnlyListedMembersProfile : Postgresq
         );
 
     [Test]
+    public Task It_matches_a_stored_item_whose_reference_a_write_names_in_another_letter_case() =>
+        ExcludeOnlyListedMembersProfileScenario.It_matches_a_stored_item_whose_reference_a_write_names_in_another_letter_case(
+            Harness
+        );
+
+    [Test]
     public Task It_leaves_out_and_keeps_the_collection_an_ExcludeOnly_property_names() =>
         ExcludeOnlyListedMembersProfileScenario.It_leaves_out_and_keeps_the_collection_an_ExcludeOnly_property_names(
             Harness
