@@ -16,10 +16,7 @@ Describe "Invoke-SchoolYearLoader default and explicit ranges" {
 
         function script:Assert-FullDefaultYearSet {
             param($Bodies, [int]$Expected)
-            $Bodies.Count | Should -Be 60
             ($Bodies.schoolYear -join ',') | Should -Be ((1991..2050) -join ',')
-            @($Bodies.schoolYear | Select-Object -Unique).Count | Should -Be 60
-            ($Bodies[46..47].schoolYear -join ',') | Should -Be '2037,2038'
             foreach ($body in $Bodies) {
                 $body.schoolYearDescription | Should -Be "$($body.schoolYear - 1)-$($body.schoolYear)"
             }

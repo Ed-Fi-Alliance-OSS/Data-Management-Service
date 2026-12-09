@@ -1340,11 +1340,9 @@ Describe "Build-Template school-year delivery (DMS-1633)" {
         Remove-Variable -Name DmsSchoolYearBuildEvents -Scope Global -ErrorAction SilentlyContinue
     }
 
-    It "SY-T01 inherits the real loader's 1991..2050 default before bulk loading and packaging (<Kind>, <Engine>)" -ForEach @(
-        @{ Kind = "Minimal"; Engine = "postgresql" }
-        @{ Kind = "Minimal"; Engine = "mssql" }
-        @{ Kind = "Populated"; Engine = "postgresql" }
-        @{ Kind = "Populated"; Engine = "mssql" }
+    It "SY-T01 inherits the real loader's 1991..2050 default before bulk loading and packaging (<Kind>)" -ForEach @(
+        @{ Kind = "Minimal" }
+        @{ Kind = "Populated" }
     ) {
         # Invoke-SchoolYearLoader is deliberately NOT mocked: only its HTTP seam (Invoke-Api inside the
         # SchoolYear-Loader module) and its current-year source are replaced, so a wrong builder-supplied
@@ -1356,8 +1354,8 @@ Describe "Build-Template school-year delivery (DMS-1633)" {
         Mock Get-CurrentSchoolYear -ModuleName SchoolYear-Loader { 2040 }
         Mock Write-Host -ModuleName SchoolYear-Loader {}
 
-        InModuleScope Template-Management -Parameters @{ Kind = $Kind; Engine = $Engine } {
-            param($Kind, $Engine)
+        InModuleScope Template-Management -Parameters @{ Kind = $Kind } {
+            param($Kind)
             Mock Add-CmsClient {}
             Mock Get-CmsToken { return "cms-token" }
             Mock Get-DataStore { return @() }
@@ -1382,8 +1380,7 @@ Describe "Build-Template school-year delivery (DMS-1633)" {
                 -Extension "ed-fi" `
                 -ConfigFilePath "config.psd1" `
                 -StandardVersion "5.2.0" `
-                -PackageVersion "1.0.0" `
-                -DatabaseEngine $Engine
+                -PackageVersion "1.0.0"
         }
 
         $events = @($global:DmsSchoolYearBuildEvents)

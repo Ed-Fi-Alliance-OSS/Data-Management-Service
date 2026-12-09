@@ -2425,6 +2425,7 @@ EdFi.BulkLoadClient.Console fake
             # Runs the production gate + dispatch with fixture variables. Only Invoke-SeedTierLoad and the
             # external HTTP cmdlets are replaced; the real SchoolYearType helper and route/OAuth resolvers run.
             function script:Invoke-SeedDispatchFixture {
+                [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSUseDeclaredVarsMoreThanAssignments', '', Justification = 'Read by the dot-sourced production gate and dispatch statements.')]
                 param(
                     [Parameter(Mandatory)] [string]$SourceKind,
                     [Parameter(Mandatory)] [string[]]$TierNames,
@@ -2463,10 +2464,7 @@ EdFi.BulkLoadClient.Console fake
             function script:Assert-FullDefaultYearSet {
                 param($Posts, [int]$Expected = 2040)
                 $bodies = @($Posts | ForEach-Object { $_.Body | ConvertFrom-Json })
-                $bodies.Count | Should -Be 60
                 ($bodies.schoolYear -join ',') | Should -Be ((1991..2050) -join ',')
-                @($bodies.schoolYear | Select-Object -Unique).Count | Should -Be 60
-                ($bodies[46..47].schoolYear -join ',') | Should -Be '2037,2038'
                 foreach ($post in $Posts) {
                     # integer on the wire (unquoted), not a string
                     $post.Body | Should -Match '"schoolYear":\d{4}[,}]'
@@ -2507,7 +2505,6 @@ EdFi.BulkLoadClient.Console fake
                 $post.Uri | Should -Be "$scopedBase/data/ed-fi/schoolYearTypes"
                 $post.Method | Should -Be "Post"
                 $post.Headers.Authorization | Should -Be "Bearer fake-token"
-                $post.Body | Should -Match '"schoolYear":\d{4}[,}]'
             }
             Assert-FullDefaultYearSet -Posts $posts -Expected 2040
         }
@@ -2547,9 +2544,9 @@ EdFi.BulkLoadClient.Console fake
                 }
             }
 
-            It "gives each school-year target all 60 years before its <Tier> tier(s)" -ForEach @(
-                @{ Tier = "Minimal"; Tiers = @("descriptors") }
-                @{ Tier = "Populated"; Tiers = @("descriptors", "resources") }
+            It "gives each school-year target all 60 years before its <TierCount> bulk tier(s)" -ForEach @(
+                @{ TierCount = 1; Tiers = @("descriptors") }
+                @{ TierCount = 2; Tiers = @("descriptors", "resources") }
             ) {
                 Invoke-SeedDispatchFixture -SourceKind "BuiltIn" -TierNames $Tiers -SchoolYear @(2024, 2025) | Out-Null
 
