@@ -159,6 +159,93 @@ internal sealed class DmsTestDatabase(DatabaseProvider provider) : IDisposable
         process.ExitCode.Should().Be(0, "the pinned {0} tool must provision {1}", build, Primary.Label);
     }
 
+    internal long SeedEdFiSchoolYear(int year, string? description = null, bool currentSchoolYear = false)
+    {
+        bool postgres = provider == DatabaseProvider.Postgresql;
+        var resourceKeyId = Connection.QuerySingle<short>(
+            """
+            SELECT "ResourceKeyId" FROM dms."ResourceKey"
+            WHERE "ProjectName" = 'Ed-Fi' AND "ResourceName" = 'SchoolYearType'
+            """
+        );
+        string insertDocumentSql = postgres
+            ? """
+                INSERT INTO dms."Document" ("DocumentUuid", "ResourceKeyId")
+                VALUES (@DocumentUuid, @ResourceKeyId)
+                RETURNING "DocumentId"
+                """
+            : """
+                DECLARE @Inserted TABLE ("DocumentId" bigint NOT NULL);
+                INSERT INTO dms."Document" ("DocumentUuid", "ResourceKeyId")
+                OUTPUT inserted."DocumentId" INTO @Inserted ("DocumentId")
+                VALUES (@DocumentUuid, @ResourceKeyId);
+                SELECT "DocumentId" FROM @Inserted;
+                """;
+        long documentId = Connection.QuerySingle<long>(
+            insertDocumentSql,
+            new { DocumentUuid = Guid.NewGuid(), ResourceKeyId = resourceKeyId }
+        );
+        Connection.Execute(
+            """
+            INSERT INTO edfi."SchoolYearType" ("DocumentId", "CurrentSchoolYear", "SchoolYear", "SchoolYearDescription")
+            VALUES (@DocumentId, @CurrentSchoolYear, @SchoolYear, @SchoolYearDescription)
+            """,
+            new
+            {
+                DocumentId = documentId,
+                CurrentSchoolYear = currentSchoolYear,
+                SchoolYear = year,
+                SchoolYearDescription = description ?? DmsSchoolYears.FormatDescription(year),
+            }
+        );
+        return documentId;
+    }
+
+    internal long SeedHomographSchoolYear(string schoolYear)
+    {
+        bool postgres = provider == DatabaseProvider.Postgresql;
+        var resourceKeyId = Connection.QuerySingle<short>(
+            """
+            SELECT "ResourceKeyId" FROM dms."ResourceKey"
+            WHERE "ProjectName" = 'Homograph' AND "ResourceName" = 'SchoolYearType'
+            """
+        );
+        string insertDocumentSql = postgres
+            ? """
+                INSERT INTO dms."Document" ("DocumentUuid", "ResourceKeyId")
+                VALUES (@DocumentUuid, @ResourceKeyId)
+                RETURNING "DocumentId"
+                """
+            : """
+                DECLARE @Inserted TABLE ("DocumentId" bigint NOT NULL);
+                INSERT INTO dms."Document" ("DocumentUuid", "ResourceKeyId")
+                OUTPUT inserted."DocumentId" INTO @Inserted ("DocumentId")
+                VALUES (@DocumentUuid, @ResourceKeyId);
+                SELECT "DocumentId" FROM @Inserted;
+                """;
+        long documentId = Connection.QuerySingle<long>(
+            insertDocumentSql,
+            new { DocumentUuid = Guid.NewGuid(), ResourceKeyId = resourceKeyId }
+        );
+        Connection.Execute(
+            """
+            INSERT INTO homograph."SchoolYearType" ("DocumentId", "SchoolYear")
+            VALUES (@DocumentId, @SchoolYear)
+            """,
+            new { DocumentId = documentId, SchoolYear = schoolYear }
+        );
+        return documentId;
+    }
+
+    internal void SeedRequiredSchoolYears()
+    {
+        var range = DmsReleaseInventory.Load().SchoolYears!;
+        for (int year = range.Start; year <= range.End; year++)
+        {
+            SeedEdFiSchoolYear(year);
+        }
+    }
+
     private static void VerifyDigest(string path, JsonElement expected)
     {
         using var file = File.OpenRead(path);

@@ -649,9 +649,10 @@ same `EffectiveSchemaHash` can identify a legacy `v1` database with `nvarchar(ma
 For the **8.1.0 to 8.1.1** upgrade, the release inventory selects the cache
 target. If it includes native JSON, the offline utility validates and converts
 each approved `v1` primary in place on SQL Server 2025 or later. If it specifies
-`v1`, the utility verifies the legacy cache. The 8.1.1-alpha.0.52 pilot also
-changes the shipped DMS-1722 indexes on both engines. PostgreSQL retains
-its `jsonb` cache. SQL Server applies any pending index and cache changes
+`v1`, the utility verifies the legacy cache. The offline utility also applies
+the shipped DMS-1722 index changes and inserts missing Ed-Fi `SchoolYearType`
+resources for `2038`–`2050` on both engines. PostgreSQL retains its `jsonb`
+cache. SQL Server applies any pending index, school-year and cache changes
 in the same transaction. Both engines retain the physical source. Follow the
 [8.1.1 offline upgrade runbook](UPGRADE-8.1.1.md), including its publication
 hold for established or uncertain CDC.

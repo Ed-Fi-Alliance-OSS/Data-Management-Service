@@ -5,6 +5,10 @@
     "image": "edfialliance/ed-fi-kafka-connect@sha256:bfabcabfd28868d32ab0271b42b7d147b9566c89bfe1747716368208e8291921",
     "mssqlNativeDocumentCache": false
   },
+  "schoolYears": {
+    "start": 2038,
+    "end": 2050
+  },
   "schemaSets": {
     "ds-5.2-tpdm-sample-homograph": {
       "indexInventory": "ds-5.2-tpdm-sample-homograph",

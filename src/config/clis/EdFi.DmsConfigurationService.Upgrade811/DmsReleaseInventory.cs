@@ -19,6 +19,8 @@ internal enum MssqlCacheTarget
 
 internal sealed record DmsCdcWorker(string Image, bool MssqlNativeDocumentCache);
 
+internal sealed record DmsSchoolYearRange(int Start, int End);
+
 internal sealed record DmsSchemaComponent(
     string ProjectEndpointName,
     string ProjectName,
@@ -55,7 +57,8 @@ internal sealed record DmsReleaseInventory(
     string RelationalMappingVersion,
     MssqlCacheTarget MssqlCacheTarget,
     DmsCdcWorker CdcWorker,
-    IReadOnlyDictionary<string, DmsSchemaSet> SchemaSets
+    IReadOnlyDictionary<string, DmsSchemaSet> SchemaSets,
+    DmsSchoolYearRange? SchoolYears = null
 )
 {
     internal static JsonSerializerOptions JsonOptions { get; } =

@@ -50,11 +50,26 @@ internal class Given_a_migrated_database_and_a_fresh_release_target(DatabaseProv
         migrated.Provision("source");
 
         var identity = new DmsSchemaIdentity(DmsReleaseInventory.Load());
+        var catalogOnlyFresh = identity.InspectPrimary(fresh.Connection, fresh.Primary);
+        catalogOnlyFresh
+            .Result.State.Should()
+            .Be(UpgradeState.Pending, "{0}", catalogOnlyFresh.Result.Detail);
+        catalogOnlyFresh.MissingSchoolYears.Should().Equal(Enumerable.Range(2038, 13));
         var source = identity.InspectPrimary(migrated.Connection, migrated.Primary).Result;
         bool postgres = provider == DatabaseProvider.Postgresql;
         source.State.Should().Be(UpgradeState.Pending, "{0}", source.Detail);
         var result = new DmsPrimaryUpgrade(identity).Apply(migrated.Primary);
         result.State.Should().Be(UpgradeState.Target, "{0}", result.Detail);
+        DmsTargetComparison
+            .Compare(fresh.Primary, migrated.Primary)
+            .Should()
+            .Contain(reason => reason.Contains("fresh target") && reason.Contains("2038"));
+
+        fresh.SeedRequiredSchoolYears();
+        identity
+            .InspectPrimary(fresh.Connection, fresh.Primary)
+            .Result.State.Should()
+            .Be(UpgradeState.Target);
         DmsTargetComparison.Compare(fresh.Primary, migrated.Primary).Should().BeEmpty();
 
         migrated.Connection.Execute(

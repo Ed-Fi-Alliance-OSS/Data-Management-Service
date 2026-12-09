@@ -16,21 +16,26 @@ upgrade utility and the target CMS and Ed-Fi API builds you intend to deploy.
    if the cache is active.
 2. Follow the production procedure below on the test copies. After stopping
    writers and before apply, capture the CMS registrations, client assignments and
-   connection settings, school-year rows (including gaps and current flags),
-   and cache IDs, JSON and exact `StreamEtag` bytes. Compare these observations
-   after apply and before restart, using value equality for JSON. Keep this
-   evidence private.
+   connection settings, school-year rows (including gaps through 2037 and any
+   customized rows or current flags), and cache IDs, JSON and exact `StreamEtag`
+   bytes. Compare these observations after apply and before restart, using value
+   equality for JSON. Confirm existing school-year rows retained their original
+   IDs, UUIDs, values, versions and timestamps, and that only missing Ed-Fi
+   years in `2038`–`2050` were added as non-current with year-pair descriptions.
+   Keep this evidence private.
 3. Restart the target services on those upgraded copies. With the same
    application, read the surviving resource by UUID and replay both saved
-   queries over the original bounds. Compare their IDs and values. Make a
-   test write and confirm it appears when querying from the saved newest
+   queries over the original bounds. Compare their IDs and values. Read a newly
+   added school year (for example `2050`), verify it can be referenced, and make
+   a test write confirming it appears when querying from the saved newest
    version plus one.
 4. Practice recovery on a disposable run before scheduling production. The
    earlier alpha.0.47 rehearsal covers CMS script and SQL Server cache conversion
-   interruptions. For the alpha.0.52 pilot, also exercise an interruption during
-   index creation on each engine. Verify the affected primary retains its source
-   indexes and original cache after rollback, then follow the whole-selection
-   recovery procedure below.
+   interruptions. Also exercise an interruption on each engine after school-year
+   inserts and index work have started inside the primary transaction. Verify
+   the affected primary retains its source indexes, original school-year rows
+   (with no orphan documents or projection work) and original cache after
+   rollback, then follow the whole-selection recovery procedure below.
 
 ### Optional outage and space measurements
 
@@ -98,16 +103,60 @@ database engines and schema packages.
 | Selected database | Expected work |
 | --- | --- |
 | CMS, either provider | Apply the pending journaled scripts on the existing CMS database and verify its target journal and catalog. Registrations, assignments and connection settings are preserved. |
-| PostgreSQL DMS | On PostgreSQL 18+ with UTF-8, verify the schema and the existing `jsonb` cache. Migrate pending pilot indexes in place. The cache retains its data and physical shape. |
-| SQL Server DMS, native JSON (`v2`) | On SQL Server 2025 or later, inspect each original `nvarchar(max)` cache row for a valid object, unique property names and a value-preserving native JSON round trip. Apply converts a pending cache in place and verifies IDs, JSON values, ETag bytes, the trusted object check and physical marker. The same transaction applies pending index changes. An already-native cache needs only catalog inspection, including when indexes are pending. |
+| PostgreSQL DMS | On PostgreSQL 18+ with UTF-8, verify the schema and the existing `jsonb` cache. Migrate pending pilot indexes and insert only missing Ed-Fi `SchoolYearType` resources for `2038`–`2050` in the same local transaction. The cache retains its data and physical shape. |
+| SQL Server DMS, native JSON (`v2`) | On SQL Server 2025 or later, inspect each original `nvarchar(max)` cache row for a valid object, unique property names and a value-preserving native JSON round trip. Apply converts a pending cache in place and verifies IDs, JSON values, ETag bytes, the trusted object check and physical marker. The same transaction applies pending index changes and inserts only missing Ed-Fi `SchoolYearType` resources for `2038`–`2050`. An already-native cache needs only catalog inspection, including when indexes or school years are pending. |
 
 Both engines keep the original physical datastore and its Change Query
-history. The utility checks the cache and indexes independently of the logical
-schema hash. On either engine a complete 8.1.0 index set is pending. Apply
-drops the 44 obsolete indexes and creates 47 target indexes for the 5.2 pilot
-set, or drops 63 and creates 66 for 6.1. It verifies every target definition
-and the absence of the obsolete indexes before commit. Unrelated operator
-indexes and existing school-year rows carry forward.
+history. The utility checks the cache, indexes and required school years
+independently of the logical schema hash. On either engine a complete 8.1.0
+index set is pending. Apply drops the 44 obsolete indexes and creates 47 target
+indexes for the 5.2 pilot set, or drops 63 and creates 66 for 6.1. It verifies
+every target definition and the absence of the obsolete indexes before commit.
+Unrelated operator indexes carry forward.
+
+### Ed-Fi school years (2038–2050)
+
+The utility applies an **insert-only** rule for Ed-Fi `SchoolYearType` across
+the inclusive range **`2038` through `2050`** on both PostgreSQL and SQL Server:
+
+- **Preserved data.** Every existing `edfi.SchoolYearType` row retains its
+  original `DocumentId`, `DocumentUuid`, description, `CurrentSchoolYear` flag,
+  change version and timestamps (for example, a customized or current `2041`
+  row). Gaps through `2037`, years outside `2038`–`2050`, and any separate
+  extension `SchoolYearType` resources (such as `homograph.SchoolYearType`) are
+  left untouched.
+- **Expected defaults for newly created years.** For each missing year in
+  `2038`–`2050`, apply inserts a normal `dms.Document` (fresh resource UUID,
+  the live `Ed-Fi` `SchoolYearType` `ResourceKeyId`, and
+  `CreatedByOwnershipTokenId = NULL`) and its `edfi.SchoolYearType` row with
+  `SchoolYearDescription = "<year-1>-<year>"` (for example `2037-2038` through
+  `2049-2050`) and `CurrentSchoolYear = false`. The database allocates change
+  versions, stamps `ContentVersion`, `ContentCreatedAt` and
+  `ContentLastModifiedAt`, and enqueues `dms.DocumentProjectionWork` according
+  to `dms.DocumentCacheState`.
+- **Prerequisites.** When any year in `2038`–`2050` is missing, both `dry-run`
+  and `apply` verify `dms.ResourceKey`, the required tables and sequence, the
+  enabled stamp and projection-enqueue triggers, and the `dms.DocumentCacheState`
+  singleton (`StateId = 1` with lifecycle `Disabled`, `Resetting`, `Rebuilding`
+  or `Tracking`). A primary that already contains all 13 years reports no seed
+  work.
+
+If a primary already has target indexes and cache (for example, a fresh target
+primary or one whose catalog was migrated earlier) and only needs school years,
+`dry-run` reports that primary as `[Pending]` with the exact missing years:
+
+```text
+CMS [Target] All 45 target CMS scripts are journaled and affected PostgreSQL objects match the target.
+District PostgreSQL [Pending] The DMS schema identity and PostgreSQL jsonb cache match the target. All target indexes are present and obsolete indexes are absent. Missing Ed-Fi school years (2038-2050): 2038, 2039, 2040, 2042, 2043, 2044, 2045, 2046, 2047, 2048, 2049, 2050.
+```
+
+Running `apply` inserts only those missing years without repeating index DDL or
+scanning the document cache. Verify the result by running a final `dry-run` and
+confirming `[Target]` with `Missing Ed-Fi school years (2038-2050): none.` for
+every primary, and optionally inspecting `edfi.SchoolYearType`, `dms.Document`
+and (when the cache lifecycle is active) `dms.DocumentProjectionWork` before
+restarting services. A second `apply` is a no-op that leaves all `DocumentId`s,
+`ContentVersion`s and projection work intact.
 
 Install the .NET 10 and ASP.NET Core 10 runtimes on the utility host. In a
 private shell, set `PILOT_OUTPUT` to the published directory and copy its secret-free
@@ -179,7 +228,7 @@ selection. A blocked preflight prevents writes to the CMS and every primary.
    Apply repeats preflight on every database. Once all pass, it runs pending
    CMS work first, then upgrades pending primaries in settings order. It
    rechecks each primary inside its own transaction and applies its pending
-   index and cache work together. Each completed database reports
+   index, cache and school-year work together. Each completed database reports
    `[Target]`. On a nonzero exit, follow the recovery procedure below.
 5. Run a final dry-run. Require exit zero and **`[Target]` for every database**.
 
@@ -223,8 +272,10 @@ committing, the stopped database's commit outcome can be unknown.
    the new dry-run shows the CMS and that primary at `[Target]` and the
    untouched next primary at `[Pending]`. An interruption before commit
    rolls back all index changes on that primary, together with any cache
-   conversion. It appears as `[Pending]` on the next dry-run. A CMS interrupted
-   at a supported journal boundary reports its remaining scripts.
+   conversion and newly inserted school-year documents, rows and projection
+   work. It appears as `[Pending]` on the next dry-run with its original missing
+   years. A CMS interrupted at a supported journal boundary reports its
+   remaining scripts.
 2. If every database passes, retry `apply` over the whole selection, then
    repeat the target-only dry-run before restart. Resolve any blockers while
    the deployment remains offline.

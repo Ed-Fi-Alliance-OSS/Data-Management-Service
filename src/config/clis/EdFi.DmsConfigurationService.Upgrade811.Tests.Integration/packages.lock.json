@@ -636,7 +636,8 @@
         "type": "Project",
         "dependencies": {
           "EdFi.DmsConfigurationService.Backend.Mssql": "[1.0.0, )",
-          "EdFi.DmsConfigurationService.Backend.Postgresql": "[1.0.0, )"
+          "EdFi.DmsConfigurationService.Backend.Postgresql": "[1.0.0, )",
+          "FastGuid": "[1.4.1, )"
         }
       },
       "Dapper": {
@@ -671,6 +672,12 @@
           "Microsoft.Data.SqlClient": "5.1.4",
           "dbup-core": "5.0.37"
         }
+      },
+      "FastGuid": {
+        "type": "CentralTransitive",
+        "requested": "[1.4.1, )",
+        "resolved": "1.4.1",
+        "contentHash": "aYodIyihe8YqrPVmqW8chz/BukxSlSnDIMqIrYfbsmyg4HH4Eg5mhxyQUcu9IW5bXVX6OwRHLGGlLKESxh+acA=="
       },
       "FluentValidation": {
         "type": "CentralTransitive",
