@@ -305,6 +305,33 @@ public class Given_Profile_Rules_That_Name_Members_By_Kind
     }
 
     [Test]
+    public void It_applies_only_the_first_of_two_collection_elements_of_a_member_inside_an_extension_rule()
+    {
+        const string Rules = """
+            <Extension name="Sample" memberSelection="IncludeAll">
+                <Collection name="pets" memberSelection="ExcludeOnly"/>
+                <Collection name="pets" memberSelection="IncludeOnly"/>
+            </Extension>
+            """;
+
+        var result = CanonicalizeXml("IncludeAll", Rules);
+
+        ExtensionRule sample = result.Extensions.Should().ContainSingle().Subject;
+        sample
+            .Collections.Should()
+            .ContainSingle()
+            .Which.MemberSelection.Should()
+            .Be(MemberSelection.ExcludeOnly, "the first Collection element comes first in the XML");
+
+        CanonicalizeXml("IncludeAll", Rules, keepDisplacedRules: true)
+            .Extensions.Should()
+            .ContainSingle()
+            .Which.Collections!.Select(rule => rule.MemberSelection)
+            .Should()
+            .Equal(MemberSelection.ExcludeOnly, MemberSelection.IncludeOnly);
+    }
+
+    [Test]
     public void It_applies_only_the_first_element_when_two_object_elements_precede_a_collection_element()
     {
         const string Rules = """
