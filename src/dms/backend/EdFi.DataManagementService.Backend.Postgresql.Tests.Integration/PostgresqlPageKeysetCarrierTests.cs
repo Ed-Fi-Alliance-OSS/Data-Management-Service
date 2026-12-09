@@ -3,6 +3,7 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
+using System.Globalization;
 using EdFi.DataManagementService.Backend.External;
 using EdFi.DataManagementService.Backend.External.Plans;
 using EdFi.DataManagementService.Backend.Plans;
@@ -133,17 +134,34 @@ public class Given_Postgresql_Page_Keysets_On_The_Transaction_Local_Carrier
         await using var connection = await _dataSource.OpenConnectionAsync();
         await using var transaction = await connection.BeginTransactionAsync();
 
+        // After each query the page's highest selected key is reported and the carrier holds exactly that
+        // page's ids, or '' for an empty page; a keyset temp table would leave the carrier unset (NULL).
         var page25 = await HydrateAsync(connection, transaction, Page(limit: 25, offset: 0));
+        var afterPage25 = await CarrierAsync(connection, transaction);
         var zeroSize = await HydrateAsync(connection, transaction, Page(limit: 0, offset: 0));
+        var afterZeroSize = await CarrierAsync(connection, transaction);
         var page1 = await HydrateAsync(connection, transaction, Page(limit: 1, offset: 7));
+        var afterPage1 = await CarrierAsync(connection, transaction);
         var pastTheEnd = await HydrateAsync(connection, transaction, Page(limit: 25, offset: 1000));
+        var afterPastTheEnd = await CarrierAsync(connection, transaction);
 
         await transaction.CommitAsync();
 
         AssertPage(page25, _documentIds[..25]);
+        page25.HighestSelectedAnchor.Should().Be(_documentIds[24]);
+        afterPage25.Should().Be(string.Join(',', _documentIds[..25]));
+
         AssertPage(zeroSize, []);
+        zeroSize.HighestSelectedAnchor.Should().BeNull();
+        afterZeroSize.Should().Be(string.Empty);
+
         AssertPage(page1, [_documentIds[7]]);
+        page1.HighestSelectedAnchor.Should().Be(_documentIds[7]);
+        afterPage1.Should().Be(_documentIds[7].ToString(CultureInfo.InvariantCulture));
+
         AssertPage(pastTheEnd, []);
+        pastTheEnd.HighestSelectedAnchor.Should().BeNull();
+        afterPastTheEnd.Should().Be(string.Empty);
     }
 
     [Test]
@@ -153,17 +171,25 @@ public class Given_Postgresql_Page_Keysets_On_The_Transaction_Local_Carrier
         await using var transaction = await connection.BeginTransactionAsync();
 
         var queryPage = await HydrateAsync(connection, transaction, Page(limit: 25, offset: 0));
+        var afterQueryPage = await CarrierAsync(connection, transaction);
         var emptySelectedPage = await HydrateAsync(
             connection,
             transaction,
             new PageKeysetSpec.SelectedPage([])
         );
+        var afterEmptySelectedPage = await CarrierAsync(connection, transaction);
 
         await transaction.CommitAsync();
 
         AssertPage(queryPage, _documentIds[..25]);
+        afterQueryPage.Should().Be(string.Join(',', _documentIds[..25]));
+
+        // The empty selected page reads its own empty array, not the query page's carrier, and leaves
+        // that carrier as the query set it.
         emptySelectedPage.DocumentMetadata.Should().BeEmpty();
+        emptySelectedPage.TableRowsInDependencyOrder.Should().NotBeEmpty();
         emptySelectedPage.TableRowsInDependencyOrder.Should().OnlyContain(rows => rows.Rows.Count == 0);
+        afterEmptySelectedPage.Should().Be(afterQueryPage);
     }
 
     [Test]
@@ -380,6 +406,21 @@ public class Given_Postgresql_Page_Keysets_On_The_Transaction_Local_Carrier
         }
 
         return [.. documentIds.Order()];
+    }
+
+    private static async Task<string?> CarrierAsync(
+        NpgsqlConnection connection,
+        NpgsqlTransaction transaction
+    )
+    {
+        await using var command = new NpgsqlCommand(
+            "SELECT current_setting('dms.page_keyset', true);",
+            connection,
+            transaction
+        );
+
+        // An unset carrier reads as NULL.
+        return await command.ExecuteScalarAsync() is string carrier ? carrier : null;
     }
 
     private static async Task<long> CatalogInsertsAsync(
