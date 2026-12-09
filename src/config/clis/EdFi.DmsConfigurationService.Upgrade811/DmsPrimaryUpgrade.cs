@@ -46,6 +46,22 @@ internal sealed class DmsPrimaryUpgrade(
             {
                 MssqlCacheUpgrade.Convert(connection, transaction);
             }
+            IReadOnlyList<InsertedSchoolYear> insertedYears = [];
+            if (source.MissingSchoolYears.Count > 0)
+            {
+                var (inserted, yearInsertFailure) = DmsSchoolYears.Insert(
+                    connection,
+                    database.Provider,
+                    transaction,
+                    source.SchoolYearResourceKeyId!.Value,
+                    source.MissingSchoolYears
+                );
+                if (yearInsertFailure is not null)
+                {
+                    return yearInsertFailure;
+                }
+                insertedYears = inserted;
+            }
             if (source.PendingIndexes?.Apply(connection, database.Provider, transaction) is { } indexFailure)
             {
                 return indexFailure;
@@ -60,6 +76,21 @@ internal sealed class DmsPrimaryUpgrade(
                         $"Cache conversion verification failed. {cacheFailure.Detail}"
                     );
                 }
+            }
+            if (
+                insertedYears.Count > 0
+                && DmsSchoolYears.Verify(
+                    connection,
+                    database.Provider,
+                    transaction,
+                    source.SchoolYearResourceKeyId!.Value,
+                    source.CacheLifecycleState!,
+                    insertedYears
+                )
+                    is { } yearVerifyFailure
+            )
+            {
+                return yearVerifyFailure;
             }
             var target = schema.InspectPrimary(connection, database, transaction).Result;
             if (target.State != UpgradeState.Target)

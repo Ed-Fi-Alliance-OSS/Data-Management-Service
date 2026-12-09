@@ -16,6 +16,7 @@ internal class Given_the_pilot_dms_release_inventory
         var inventory = DmsReleaseInventory.Load();
 
         inventory.MssqlCacheTarget.Should().Be(MssqlCacheTarget.NativeJson);
+        inventory.SchoolYears.Should().Be(new DmsSchoolYearRange(2038, 2050));
         inventory.CdcWorker.MssqlNativeDocumentCache.Should().BeFalse();
         inventory
             .CdcWorker.Image.Should()
@@ -33,6 +34,7 @@ internal class Given_the_pilot_dms_release_inventory
         var legacy = DmsReleaseInventory.Read(stream);
 
         legacy.MssqlCacheTarget.Should().Be(MssqlCacheTarget.Legacy);
+        legacy.SchoolYears.Should().BeNull();
         legacy.SchemaSets.Should().ContainKey("ds-5.2-sample");
     }
 

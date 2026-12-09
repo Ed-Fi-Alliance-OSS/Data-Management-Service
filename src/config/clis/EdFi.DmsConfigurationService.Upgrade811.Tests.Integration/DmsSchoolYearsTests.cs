@@ -1,0 +1,583 @@
+// SPDX-License-Identifier: Apache-2.0
+// Licensed to the Ed-Fi Alliance under one or more agreements.
+// The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
+// See the LICENSE and NOTICES files in the project root for more information.
+
+using System.Data.Common;
+using Dapper;
+using FluentAssertions;
+
+namespace EdFi.DmsConfigurationService.Upgrade811.Tests.Integration;
+
+[TestFixture(DatabaseProvider.Postgresql)]
+[TestFixture(DatabaseProvider.Mssql)]
+[Category("DmsSchoolYears")]
+[NonParallelizable]
+internal class Given_an_offline_school_year_migration(DatabaseProvider provider)
+{
+    private const string SchemaSet52 = "ds-5.2-tpdm-sample-homograph";
+    private const string SchemaSet61 = "ds-6.1-sample-homograph";
+    private bool Postgres => provider == DatabaseProvider.Postgresql;
+
+    private readonly DmsTestDatabase _targetPrimary = new(provider);
+    private readonly DmsTestDatabase _secondTargetPrimary = new(provider);
+
+    [OneTimeSetUp]
+    public void ProvisionTargets()
+    {
+        _targetPrimary.CreateEmpty("district", SchemaSet52);
+        _targetPrimary.Provision("target");
+        _secondTargetPrimary.CreateEmpty("last", SchemaSet52);
+        _secondTargetPrimary.Provision("target");
+    }
+
+    [OneTimeTearDown]
+    public void DropTargets()
+    {
+        _secondTargetPrimary.Dispose();
+        _targetPrimary.Dispose();
+    }
+
+    private void ResetTargetPrimary(DmsTestDatabase db)
+    {
+        db.Connection.Execute(
+            """
+            DELETE FROM dms."DocumentProjectionWork";
+            DELETE FROM edfi."SchoolYearType";
+            DELETE FROM homograph."SchoolYearType";
+            DELETE FROM dms."Document";
+            DELETE FROM dms."DocumentCacheState";
+            INSERT INTO dms."DocumentCacheState" ("StateId", "ProjectionLifecycleState", "CacheAheadRecoveryRequired")
+            VALUES (1, 'Disabled', @False);
+            """,
+            new { False = false }
+        );
+    }
+
+    private sealed record SchoolYearSnapshot(
+        long DocumentId,
+        Guid DocumentUuid,
+        short ResourceKeyId,
+        short? CreatedByOwnershipTokenId,
+        long DocumentContentVersion,
+        int SchoolYear,
+        string SchoolYearDescription,
+        bool CurrentSchoolYear,
+        long RowContentVersion,
+        DateTime ContentCreatedAt,
+        DateTime ContentLastModifiedAt
+    );
+
+    private sealed record HomographSchoolYearSnapshot(
+        long DocumentId,
+        Guid DocumentUuid,
+        short ResourceKeyId,
+        long DocumentContentVersion,
+        string SchoolYear,
+        long RowContentVersion,
+        DateTime ContentCreatedAt,
+        DateTime ContentLastModifiedAt
+    );
+
+    private sealed record ProjectionWorkSnapshot(
+        long DocumentId,
+        long RequiredContentVersion,
+        DateTime FirstEnqueuedAt,
+        DateTime LastEnqueuedAt
+    );
+
+    [TestCase("Tracking")]
+    [TestCase("Disabled")]
+    public void It_migrates_only_missing_edfi_school_years_and_preserves_existing_rows_gaps_and_homograph(
+        string lifecycleState
+    )
+    {
+        using var cms = new CmsTestDatabase(provider);
+        cms.Create();
+        CmsUpgrade.Deploy(cms.Selection);
+        ResetTargetPrimary(_targetPrimary);
+        _targetPrimary.Connection.Execute(
+            """UPDATE dms."DocumentCacheState" SET "ProjectionLifecycleState" = @lifecycleState WHERE "StateId" = 1""",
+            new { lifecycleState }
+        );
+
+        _targetPrimary.SeedEdFiSchoolYear(2022, "Legacy 2022", currentSchoolYear: false);
+        _targetPrimary.SeedEdFiSchoolYear(2041, "Custom Current 2041", currentSchoolYear: true);
+        _targetPrimary.SeedEdFiSchoolYear(2051, "Future 2051", currentSchoolYear: false);
+        _targetPrimary.SeedHomographSchoolYear("2044");
+        _targetPrimary.Connection.Execute("""DELETE FROM dms."DocumentProjectionWork" """);
+
+        var originalEdFi = ReadEdFiSchoolYears(_targetPrimary.Connection);
+        var originalHomograph = ReadHomographSchoolYears(_targetPrimary.Connection);
+        ReadProjectionWork(_targetPrimary.Connection).Should().BeEmpty();
+
+        var inventory = DmsReleaseInventory.Load();
+        var identity = new DmsSchemaIdentity(inventory);
+        var selection = new UpgradeSelection(cms.Selection, [_targetPrimary.Primary]);
+
+        var inspected = identity.InspectPrimary(_targetPrimary.Connection, _targetPrimary.Primary);
+        inspected.Result.State.Should().Be(UpgradeState.Pending, inspected.Result.Detail);
+        inspected.ConvertCache.Should().BeFalse();
+        inspected.PendingIndexes.Should().BeNull();
+        int[] expectedMissing = [2038, 2039, 2040, 2042, 2043, 2044, 2045, 2046, 2047, 2048, 2049, 2050];
+        inspected.MissingSchoolYears.Should().Equal(expectedMissing);
+
+        var dryRun = RunCommand(UpgradeMode.DryRun, selection, identity, _targetPrimary.Connection.Database);
+        dryRun.Exit.Should().Be(0, dryRun.Output + dryRun.Error);
+        dryRun
+            .Output.Should()
+            .Contain("cms [Target]")
+            .And.Contain("district [Pending]")
+            .And.Contain("2038, 2039, 2040, 2042, 2043, 2044, 2045, 2046, 2047, 2048, 2049, 2050");
+        ReadEdFiSchoolYears(_targetPrimary.Connection).Should().Equal(originalEdFi);
+        ReadHomographSchoolYears(_targetPrimary.Connection).Should().Equal(originalHomograph);
+        ReadProjectionWork(_targetPrimary.Connection).Should().BeEmpty();
+        if (!Postgres)
+        {
+            dryRun
+                .Sql.Exists(s => s.Contains("FROM dms.DocumentCache", StringComparison.OrdinalIgnoreCase))
+                .Should()
+                .BeFalse();
+        }
+
+        var apply = RunCommand(UpgradeMode.Apply, selection, identity, _targetPrimary.Connection.Database);
+        apply.Exit.Should().Be(0, apply.Output + apply.Error);
+        apply
+            .Output.Should()
+            .Contain("district [Target]")
+            .And.Contain("Missing Ed-Fi school years (2038-2050): none.");
+        if (!Postgres)
+        {
+            apply.Sql.Exists(s => s.StartsWith("DROP INDEX", StringComparison.Ordinal)).Should().BeFalse();
+            apply.Sql.Exists(s => s.Contains("ALTER TABLE dms.DocumentCache")).Should().BeFalse();
+            apply
+                .Sql.Exists(s => s.Contains("FROM dms.DocumentCache", StringComparison.OrdinalIgnoreCase))
+                .Should()
+                .BeFalse();
+        }
+
+        var afterEdFi = ReadEdFiSchoolYears(_targetPrimary.Connection);
+        afterEdFi.Select(r => r.SchoolYear).Should().Equal([2022, .. Enumerable.Range(2038, 13), 2051]);
+        foreach (var existing in originalEdFi)
+        {
+            afterEdFi.Single(r => r.SchoolYear == existing.SchoolYear).Should().Be(existing);
+        }
+        ReadHomographSchoolYears(_targetPrimary.Connection).Should().Equal(originalHomograph);
+
+        var edFiKeyId = _targetPrimary.Connection.QuerySingle<short>(
+            """
+            SELECT "ResourceKeyId" FROM dms."ResourceKey"
+            WHERE "ProjectName" = 'Ed-Fi' AND "ResourceName" = 'SchoolYearType'
+            """
+        );
+        var homographKeyId = _targetPrimary.Connection.QuerySingle<short>(
+            """
+            SELECT "ResourceKeyId" FROM dms."ResourceKey"
+            WHERE "ProjectName" = 'Homograph' AND "ResourceName" = 'SchoolYearType'
+            """
+        );
+        edFiKeyId.Should().NotBe(homographKeyId);
+
+        var added = afterEdFi.Where(r => expectedMissing.Contains(r.SchoolYear)).ToArray();
+        added.Should().HaveCount(12);
+        added.Select(r => r.DocumentUuid).Should().OnlyHaveUniqueItems();
+        foreach (var row in added)
+        {
+            row.DocumentUuid.Should().NotBe(Guid.Empty);
+            row.ResourceKeyId.Should().Be(edFiKeyId);
+            row.CreatedByOwnershipTokenId.Should().BeNull();
+            row.SchoolYearDescription.Should().Be($"{row.SchoolYear - 1}-{row.SchoolYear}");
+            row.CurrentSchoolYear.Should().BeFalse();
+            row.DocumentContentVersion.Should().BeGreaterThan(0);
+            row.RowContentVersion.Should().Be(row.DocumentContentVersion);
+            row.ContentCreatedAt.Should().Be(row.ContentLastModifiedAt);
+        }
+
+        var afterWork = ReadProjectionWork(_targetPrimary.Connection);
+        if (lifecycleState == "Tracking")
+        {
+            afterWork
+                .Select(w => (w.DocumentId, w.RequiredContentVersion))
+                .Should()
+                .BeEquivalentTo(added.Select(a => (a.DocumentId, a.DocumentContentVersion)));
+        }
+        else
+        {
+            afterWork.Should().BeEmpty();
+        }
+
+        // Second dry-run and apply are target-only no-ops that preserve IDs, versions and projection work.
+        foreach (var mode in new[] { UpgradeMode.DryRun, UpgradeMode.Apply })
+        {
+            var rerun = RunCommand(mode, selection, identity, _targetPrimary.Connection.Database);
+            rerun.Exit.Should().Be(0, rerun.Output + rerun.Error);
+            rerun
+                .Output.Should()
+                .Contain("district [Target]")
+                .And.Contain("Missing Ed-Fi school years (2038-2050): none.")
+                .And.NotContain("[Pending]");
+            ReadEdFiSchoolYears(_targetPrimary.Connection).Should().Equal(afterEdFi);
+            ReadHomographSchoolYears(_targetPrimary.Connection).Should().Equal(originalHomograph);
+            ReadProjectionWork(_targetPrimary.Connection).Should().Equal(afterWork);
+        }
+    }
+
+    [Test]
+    public void It_reports_no_seed_work_when_the_required_range_is_already_complete()
+    {
+        ResetTargetPrimary(_targetPrimary);
+
+        var identity = new DmsSchemaIdentity(DmsReleaseInventory.Load());
+        var before = identity.InspectPrimary(_targetPrimary.Connection, _targetPrimary.Primary);
+        before.Result.State.Should().Be(UpgradeState.Pending, before.Result.Detail);
+        before.MissingSchoolYears.Should().Equal(Enumerable.Range(2038, 13));
+
+        _targetPrimary.SeedRequiredSchoolYears();
+        // A complete range requires no inserts and therefore does not depend on DocumentCacheState.
+        _targetPrimary.Connection.Execute("""DELETE FROM dms."DocumentCacheState" """);
+
+        var after = identity.InspectPrimary(_targetPrimary.Connection, _targetPrimary.Primary);
+        after.Result.State.Should().Be(UpgradeState.Target, after.Result.Detail);
+        after.MissingSchoolYears.Should().BeEmpty();
+        after.Result.Detail.Should().Contain("Missing Ed-Fi school years (2038-2050): none.");
+    }
+
+    [TestCase("missing-cache-state", "DocumentCacheState")]
+    [TestCase("unsupported-lifecycle", "ProjectionLifecycleState")]
+    [TestCase("disabled-stamp-trigger", "TR_SchoolYearType_Stamp")]
+    [TestCase("disabled-enqueue-trigger", "TR_Document_EnqueueProjection")]
+    public void It_blocks_every_database_when_a_school_year_prerequisite_fails_on_the_last_primary(
+        string fault,
+        string expectedReason
+    )
+    {
+        using var cms = new CmsTestDatabase(provider);
+        cms.Create();
+        cms.DeployThrough(CmsTestDatabase.BaselineEnd);
+        ResetTargetPrimary(_targetPrimary);
+        ResetTargetPrimary(_secondTargetPrimary);
+
+        string[] Journal() =>
+            cms
+                .Connection.Query<string>($"SELECT ScriptName FROM {cms.JournalTable} ORDER BY ScriptName")
+                .ToArray();
+        var baselineJournal = Journal();
+
+        Action restore = () => { };
+        try
+        {
+            switch (fault)
+            {
+                case "missing-cache-state":
+                    _secondTargetPrimary.Connection.Execute("""DELETE FROM dms."DocumentCacheState" """);
+                    break;
+                case "unsupported-lifecycle":
+                    _secondTargetPrimary.Connection.Execute(
+                        """
+                        ALTER TABLE dms."DocumentCacheState" DROP CONSTRAINT "CK_DocumentCacheState_Lifecycle";
+                        UPDATE dms."DocumentCacheState" SET "ProjectionLifecycleState" = 'tracking' WHERE "StateId" = 1;
+                        """
+                    );
+                    restore = () =>
+                        _secondTargetPrimary.Connection.Execute(
+                            Postgres
+                                ? """
+                                UPDATE dms."DocumentCacheState" SET "ProjectionLifecycleState" = 'Disabled' WHERE "StateId" = 1;
+                                ALTER TABLE dms."DocumentCacheState" ADD CONSTRAINT "CK_DocumentCacheState_Lifecycle"
+                                    CHECK ("ProjectionLifecycleState" IN ('Disabled', 'Resetting', 'Rebuilding', 'Tracking'));
+                                """
+                                : """
+                                UPDATE dms.DocumentCacheState SET ProjectionLifecycleState = 'Disabled' WHERE StateId = 1;
+                                ALTER TABLE dms.DocumentCacheState ADD CONSTRAINT CK_DocumentCacheState_Lifecycle
+                                    CHECK (([ProjectionLifecycleState] = 'Disabled' AND DATALENGTH([ProjectionLifecycleState]) = 8)
+                                        OR ([ProjectionLifecycleState] = 'Resetting' AND DATALENGTH([ProjectionLifecycleState]) = 9)
+                                        OR ([ProjectionLifecycleState] = 'Rebuilding' AND DATALENGTH([ProjectionLifecycleState]) = 10)
+                                        OR ([ProjectionLifecycleState] = 'Tracking' AND DATALENGTH([ProjectionLifecycleState]) = 8));
+                                """
+                        );
+                    break;
+                case "disabled-stamp-trigger":
+                    _secondTargetPrimary.Connection.Execute(
+                        Postgres
+                            ? """ALTER TABLE edfi."SchoolYearType" DISABLE TRIGGER "TR_SchoolYearType_Stamp" """
+                            : "DISABLE TRIGGER edfi.TR_SchoolYearType_Stamp ON edfi.SchoolYearType"
+                    );
+                    restore = () =>
+                        _secondTargetPrimary.Connection.Execute(
+                            Postgres
+                                ? """ALTER TABLE edfi."SchoolYearType" ENABLE TRIGGER "TR_SchoolYearType_Stamp" """
+                                : "ENABLE TRIGGER edfi.TR_SchoolYearType_Stamp ON edfi.SchoolYearType"
+                        );
+                    break;
+                case "disabled-enqueue-trigger":
+                    _secondTargetPrimary.Connection.Execute(
+                        Postgres
+                            ? """ALTER TABLE dms."Document" DISABLE TRIGGER "TR_Document_EnqueueProjectionInsert" """
+                            : "DISABLE TRIGGER dms.TR_Document_EnqueueProjectionWork ON dms.Document"
+                    );
+                    restore = () =>
+                        _secondTargetPrimary.Connection.Execute(
+                            Postgres
+                                ? """ALTER TABLE dms."Document" ENABLE TRIGGER "TR_Document_EnqueueProjectionInsert" """
+                                : "ENABLE TRIGGER dms.TR_Document_EnqueueProjectionWork ON dms.Document"
+                        );
+                    break;
+            }
+
+            var identity = new DmsSchemaIdentity(DmsReleaseInventory.Load());
+            var selection = new UpgradeSelection(
+                cms.Selection,
+                [_targetPrimary.Primary, _secondTargetPrimary.Primary]
+            );
+            foreach (var mode in new[] { UpgradeMode.DryRun, UpgradeMode.Apply })
+            {
+                var run = RunCommand(mode, selection, identity);
+                run.Exit.Should().Be(1, run.Output + run.Error);
+                run.Output.Should()
+                    .Contain("cms [Pending]")
+                    .And.Contain("district [Pending]")
+                    .And.Contain("last [Blocked]")
+                    .And.Contain("2038, 2039")
+                    .And.Contain(expectedReason);
+                Journal().Should().Equal(baselineJournal);
+                _targetPrimary
+                    .Connection.ExecuteScalar<int>("""SELECT COUNT(*) FROM edfi."SchoolYearType" """)
+                    .Should()
+                    .Be(0);
+                _targetPrimary
+                    .Connection.ExecuteScalar<int>("""SELECT COUNT(*) FROM dms."Document" """)
+                    .Should()
+                    .Be(0);
+                _secondTargetPrimary
+                    .Connection.ExecuteScalar<int>("""SELECT COUNT(*) FROM edfi."SchoolYearType" """)
+                    .Should()
+                    .Be(0);
+            }
+
+            // Also confirm the transaction rechecks prerequisites after an earlier successful preflight.
+            _targetPrimary.Connection.Execute("""DELETE FROM dms."DocumentCacheState" """);
+            var recheck = new DmsPrimaryUpgrade(identity).Apply(_targetPrimary.Primary);
+            recheck.State.Should().Be(UpgradeState.Blocked);
+            recheck.Detail.Should().Contain("DocumentCacheState");
+            _targetPrimary
+                .Connection.ExecuteScalar<int>("""SELECT COUNT(*) FROM edfi."SchoolYearType" """)
+                .Should()
+                .Be(0);
+            _targetPrimary
+                .Connection.ExecuteScalar<int>("""SELECT COUNT(*) FROM dms."Document" """)
+                .Should()
+                .Be(0);
+        }
+        finally
+        {
+            restore();
+            ResetTargetPrimary(_targetPrimary);
+            ResetTargetPrimary(_secondTargetPrimary);
+        }
+    }
+
+    [Test]
+    public void It_rolls_back_and_recovers_combined_index_cache_and_school_year_changes_atomically()
+    {
+        using var cms = new CmsTestDatabase(provider);
+        using var primary = new DmsTestDatabase(provider);
+        cms.Create();
+        CmsUpgrade.Deploy(cms.Selection);
+        primary.CreateEmpty("combined", SchemaSet61);
+        primary.Provision("source");
+        primary.Connection.Execute(
+            """UPDATE dms."DocumentCacheState" SET "ProjectionLifecycleState" = 'Tracking' WHERE "StateId" = 1"""
+        );
+
+        SeedCacheRow(primary.Connection);
+        primary.SeedEdFiSchoolYear(2041, "Custom 2041", currentSchoolYear: true);
+        primary.Connection.Execute("""DELETE FROM dms."DocumentProjectionWork" """);
+
+        var originalYears = ReadEdFiSchoolYears(primary.Connection);
+        var originalDocCount = primary.Connection.ExecuteScalar<int>(
+            """SELECT COUNT(*) FROM dms."Document" """
+        );
+        originalDocCount.Should().Be(2);
+
+        var inventory = DmsReleaseInventory.Load();
+        var identity = new DmsSchemaIdentity(inventory);
+        var changes = inventory.SchemaSets[SchemaSet61].LoadIndexChanges(provider)!;
+        var selection = new UpgradeSelection(cms.Selection, [primary.Primary]);
+
+        bool sawUncommittedChanges = false;
+        var failingWriter = new DmsPrimaryUpgrade(identity, beforeCommit: tx =>
+        {
+            var conn = tx.Connection!;
+            conn.Query<int>(
+                    """SELECT "SchoolYear" FROM edfi."SchoolYearType" ORDER BY "SchoolYear" """,
+                    transaction: tx
+                )
+                .Should()
+                .Equal(Enumerable.Range(2038, 13));
+            conn.ExecuteScalar<int>("""SELECT COUNT(*) FROM dms."Document" """, transaction: tx)
+                .Should()
+                .Be(originalDocCount + 12);
+            conn.ExecuteScalar<int>("""SELECT COUNT(*) FROM dms."DocumentProjectionWork" """, transaction: tx)
+                .Should()
+                .Be(12);
+            changes.Inspect(conn, provider, tx).State.Should().Be(UpgradeState.Target);
+            if (!Postgres)
+            {
+                MssqlCacheSchema
+                    .Inspect(conn, MssqlCacheTarget.NativeJson, tx)
+                    .State.Should()
+                    .Be(UpgradeState.Target);
+            }
+            sawUncommittedChanges = true;
+            throw new IOException("injected post-seed pre-commit failure");
+        });
+
+        var failed = RunCommand(UpgradeMode.Apply, selection, identity, writer: failingWriter);
+        sawUncommittedChanges.Should().BeTrue();
+        failed.Exit.Should().Be(1);
+        failed.Error.Should().Contain("combined [Stopped]").And.Contain("before commit");
+
+        // Inspect from a separate connection after rollback: no orphan documents, years or projection work.
+        ReadEdFiSchoolYears(primary.Connection).Should().Equal(originalYears);
+        primary
+            .Connection.ExecuteScalar<int>("""SELECT COUNT(*) FROM dms."Document" """)
+            .Should()
+            .Be(originalDocCount);
+        ReadProjectionWork(primary.Connection).Should().BeEmpty();
+        changes.Inspect(primary.Connection, provider).State.Should().Be(UpgradeState.Pending);
+        if (!Postgres)
+        {
+            MssqlCacheSchema
+                .Inspect(primary.Connection, MssqlCacheTarget.NativeJson)
+                .State.Should()
+                .Be(UpgradeState.Pending);
+        }
+
+        var dryRun = RunCommand(UpgradeMode.DryRun, selection, identity);
+        dryRun.Exit.Should().Be(0, dryRun.Output + dryRun.Error);
+        dryRun
+            .Output.Should()
+            .Contain("combined [Pending]")
+            .And.Contain("2038, 2039, 2040, 2042, 2043, 2044, 2045, 2046, 2047, 2048, 2049, 2050");
+
+        var retry = RunCommand(UpgradeMode.Apply, selection, identity);
+        retry.Exit.Should().Be(0, retry.Output + retry.Error);
+        retry
+            .Output.Should()
+            .Contain("combined [Target]")
+            .And.Contain("Missing Ed-Fi school years (2038-2050): none.");
+
+        var migratedYears = ReadEdFiSchoolYears(primary.Connection);
+        migratedYears.Select(r => r.SchoolYear).Should().Equal(Enumerable.Range(2038, 13));
+        migratedYears.Single(r => r.SchoolYear == 2041).Should().Be(originalYears.Single());
+        var added = migratedYears.Where(r => r.SchoolYear != 2041).ToArray();
+        added.Should().HaveCount(12);
+        var work = ReadProjectionWork(primary.Connection);
+        work.Select(w => (w.DocumentId, w.RequiredContentVersion))
+            .Should()
+            .BeEquivalentTo(added.Select(a => (a.DocumentId, a.DocumentContentVersion)));
+        changes.Inspect(primary.Connection, provider).State.Should().Be(UpgradeState.Target);
+        if (!Postgres)
+        {
+            MssqlCacheSchema
+                .Inspect(primary.Connection, MssqlCacheTarget.NativeJson)
+                .State.Should()
+                .Be(UpgradeState.Target);
+        }
+
+        // Target-only rerun preserves all IDs, versions and projection work.
+        var final = RunCommand(UpgradeMode.Apply, selection, identity);
+        final.Exit.Should().Be(0, final.Output + final.Error);
+        final.Output.Should().Contain("combined [Target]").And.NotContain("[Pending]");
+        ReadEdFiSchoolYears(primary.Connection).Should().Equal(migratedYears);
+        ReadProjectionWork(primary.Connection).Should().Equal(work);
+    }
+
+    private void SeedCacheRow(DbConnection connection)
+    {
+        string json = Postgres ? "'{\"amount\":1.00}'::jsonb" : "N'{ \"amount\" : 1.00 }'";
+        connection.Execute(
+            $"""
+            INSERT INTO dms."Document" ("DocumentUuid", "ResourceKeyId")
+            SELECT @Uuid, "ResourceKeyId" FROM dms."ResourceKey"
+            WHERE "ProjectName" = 'Ed-Fi' AND "ResourceName" = 'AcademicHonorCategoryDescriptor';
+            INSERT INTO dms."DocumentCache" ("DocumentId", "DocumentUuid", "ProjectName", "ResourceName", "ResourceVersion",
+                "ContentVersion", "StreamEtag", "LastModifiedAt", "ContentCreatedAt", "DocumentJson")
+            SELECT d."DocumentId", d."DocumentUuid", k."ProjectName", k."ResourceName", k."ResourceVersion",
+                d."ContentVersion", 'EtAg ', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP, {json}
+            FROM dms."Document" d JOIN dms."ResourceKey" k ON k."ResourceKeyId" = d."ResourceKeyId"
+            """,
+            new { Uuid = Guid.NewGuid() }
+        );
+    }
+
+    private static List<SchoolYearSnapshot> ReadEdFiSchoolYears(DbConnection connection) =>
+        connection
+            .Query<SchoolYearSnapshot>(
+                """
+                SELECT d."DocumentId", d."DocumentUuid", d."ResourceKeyId", d."CreatedByOwnershipTokenId",
+                       d."ContentVersion" AS "DocumentContentVersion",
+                       s."SchoolYear", s."SchoolYearDescription", s."CurrentSchoolYear",
+                       s."ContentVersion" AS "RowContentVersion",
+                       s."ContentCreatedAt", s."ContentLastModifiedAt"
+                FROM edfi."SchoolYearType" s
+                JOIN dms."Document" d ON d."DocumentId" = s."DocumentId"
+                ORDER BY s."SchoolYear"
+                """
+            )
+            .AsList();
+
+    private static List<HomographSchoolYearSnapshot> ReadHomographSchoolYears(DbConnection connection) =>
+        connection
+            .Query<HomographSchoolYearSnapshot>(
+                """
+                SELECT d."DocumentId", d."DocumentUuid", d."ResourceKeyId",
+                       d."ContentVersion" AS "DocumentContentVersion",
+                       s."SchoolYear", s."ContentVersion" AS "RowContentVersion",
+                       s."ContentCreatedAt", s."ContentLastModifiedAt"
+                FROM homograph."SchoolYearType" s
+                JOIN dms."Document" d ON d."DocumentId" = s."DocumentId"
+                ORDER BY s."SchoolYear"
+                """
+            )
+            .AsList();
+
+    private static List<ProjectionWorkSnapshot> ReadProjectionWork(DbConnection connection) =>
+        connection
+            .Query<ProjectionWorkSnapshot>(
+                """
+                SELECT "DocumentId", "RequiredContentVersion", "FirstEnqueuedAt", "LastEnqueuedAt"
+                FROM dms."DocumentProjectionWork"
+                ORDER BY "DocumentId"
+                """
+            )
+            .AsList();
+
+    private (int Exit, string Output, string Error, List<string> Sql) RunCommand(
+        UpgradeMode mode,
+        UpgradeSelection selection,
+        DmsSchemaIdentity identity,
+        string? traceDatabase = null,
+        DmsPrimaryUpgrade? writer = null
+    )
+    {
+        using var output = new StringWriter();
+        using var error = new StringWriter();
+        var command = UpgradeCommand.CreatePreflight(output, error, identity, writer ?? new(identity));
+        var sql = new List<string>();
+        int exit =
+            !Postgres && traceDatabase is not null
+                ? SqlClientCommandTrace.Observe(
+                    cmd =>
+                    {
+                        if (cmd.Connection!.Database == traceDatabase)
+                        {
+                            sql.Add(cmd.CommandText);
+                        }
+                    },
+                    () => command.Run(mode, selection)
+                )
+                : command.Run(mode, selection);
+        return (exit, output.ToString(), error.ToString(), sql);
+    }
+}

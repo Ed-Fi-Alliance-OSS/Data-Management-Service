@@ -37,6 +37,13 @@ internal class Given_a_pilot_primary_upgrade
         fresh.Provision("target");
         var selection = new UpgradeSelection(cms.Selection, [source.Primary, fresh.Primary]);
         var inventory = DmsReleaseInventory.Load();
+        var identity = new DmsSchemaIdentity(inventory);
+        var catalogOnlyTarget = identity.InspectPrimary(fresh.Connection, fresh.Primary);
+        catalogOnlyTarget.Result.State.Should().Be(UpgradeState.Pending, catalogOnlyTarget.Result.Detail);
+        catalogOnlyTarget.ConvertCache.Should().BeFalse();
+        catalogOnlyTarget.PendingIndexes.Should().BeNull();
+        catalogOnlyTarget.MissingSchoolYears.Should().Equal(Enumerable.Range(2038, 13));
+        fresh.SeedRequiredSchoolYears();
         var changes = inventory.SchemaSets[schemaSet].LoadIndexChanges(provider)!;
         bool postgres = provider == DatabaseProvider.Postgresql;
         var index = changes.SourceOnly[0];
@@ -119,6 +126,15 @@ internal class Given_a_pilot_primary_upgrade
             .And.Contain("Completed in this apply: cms")
             .And.Contain("rerun dry-run over the whole selection");
         changes.Inspect(source.Connection, provider).State.Should().Be(UpgradeState.Pending);
+        source
+            .Connection.ExecuteScalar<int>("""SELECT COUNT(*) FROM edfi."SchoolYearType" """)
+            .Should()
+            .Be(0);
+        source.Connection.ExecuteScalar<int>("""SELECT COUNT(*) FROM dms."Document" """).Should().Be(1);
+        source
+            .Connection.ExecuteScalar<int>("""SELECT COUNT(*) FROM dms."DocumentProjectionWork" """)
+            .Should()
+            .Be(0);
         if (!postgres)
         {
             MssqlCacheSchema
@@ -138,7 +154,6 @@ internal class Given_a_pilot_primary_upgrade
         dry.Log.Should().Contain("cms [Target]").And.Contain("first [Pending]").And.Contain("last [Target]");
         if (rejectDdl)
         {
-            var identity = new DmsSchemaIdentity(inventory);
             using var output = new StringWriter();
             using var errors = new StringWriter();
             var lostAck = new DmsPrimaryUpgrade(identity, commit: tx =>
@@ -207,6 +222,7 @@ internal class Given_a_pilot_primary_upgrade
         CmsUpgrade.Deploy(cms.Selection);
         source.CreateEmpty("mixed", schemaSet);
         source.Provision("source");
+        source.SeedRequiredSchoolYears();
         SeedCache(source.Connection, false);
         var inventory = DmsReleaseInventory.Load();
         var changes = inventory.SchemaSets[schemaSet].LoadIndexChanges(provider)!;
@@ -262,6 +278,9 @@ internal class Given_a_pilot_primary_upgrade
             sql.Exists(s => s.Contains("FROM dms.DocumentCache", StringComparison.OrdinalIgnoreCase))
                 .Should()
                 .Be(pending && !nativeCache);
+            sql.Exists(s => s.Contains("INSERT INTO edfi.\"SchoolYearType\"", StringComparison.Ordinal))
+                .Should()
+                .BeFalse();
         }
         changes.Inspect(source.Connection, provider).State.Should().Be(UpgradeState.Target);
         MssqlCacheSchema

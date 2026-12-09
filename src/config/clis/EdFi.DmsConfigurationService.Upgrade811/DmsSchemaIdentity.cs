@@ -12,7 +12,12 @@ internal sealed record DmsPrimaryInspection(
     DatabaseInspection Result,
     bool ConvertCache = false,
     DmsIndexChanges? PendingIndexes = null
-);
+)
+{
+    internal IReadOnlyList<int> MissingSchoolYears { get; init; } = [];
+    internal short? SchoolYearResourceKeyId { get; init; }
+    internal string? CacheLifecycleState { get; init; }
+}
 
 internal sealed class DmsSchemaIdentity(DmsReleaseInventory inventory)
 {
@@ -74,35 +79,80 @@ internal sealed class DmsSchemaIdentity(DmsReleaseInventory inventory)
             );
         }
 
-        var cache = InspectSchemaAndCache(connection, database.Provider, set, transaction);
-        if (cache.State == UpgradeState.Blocked)
+        if (InspectSchemaIdentity(connection, database.Provider, set, transaction) is { } identityFailure)
         {
-            return new(cache);
+            return new(identityFailure);
         }
+
+        var cache = InspectCache(connection, database.Provider, transaction);
         bool convertCache = cache.State == UpgradeState.Pending;
         var changes = set.LoadIndexChanges(database.Provider);
-        if (changes is null)
+        DatabaseInspection? indexes = null;
+        if (changes is not null && cache.State != UpgradeState.Blocked)
         {
-            return new(cache, convertCache);
+            indexes = changes.Inspect(connection, database.Provider, transaction);
         }
 
-        var indexes = changes.Inspect(connection, database.Provider, transaction);
-        if (indexes.State == UpgradeState.Blocked)
+        DmsSchoolYearInspection? schoolYears = null;
+        if (inventory.SchoolYears is { } schoolYearRange)
         {
-            return new(indexes);
+            try
+            {
+                schoolYears = DmsSchoolYears.Inspect(
+                    connection,
+                    database.Provider,
+                    schoolYearRange,
+                    transaction
+                );
+            }
+            catch (DbException)
+                when (cache.State == UpgradeState.Blocked || indexes?.State == UpgradeState.Blocked)
+            {
+                // Preserve the already-observed cache or index blocker when school-year metadata is unreadable.
+            }
         }
-        bool migrateIndexes = indexes.State == UpgradeState.Pending;
+
+        UpgradeState state = UpgradeState.Target;
+        if (
+            cache.State == UpgradeState.Blocked
+            || indexes?.State == UpgradeState.Blocked
+            || schoolYears?.Result.State == UpgradeState.Blocked
+        )
+        {
+            state = UpgradeState.Blocked;
+        }
+        else if (
+            convertCache
+            || indexes?.State == UpgradeState.Pending
+            || schoolYears?.Result.State == UpgradeState.Pending
+        )
+        {
+            state = UpgradeState.Pending;
+        }
+
+        var details = new List<string>(3) { cache.Detail };
+        if (indexes is not null)
+        {
+            details.Add(indexes.Detail);
+        }
+        if (schoolYears is not null)
+        {
+            details.Add(schoolYears.Result.Detail);
+        }
+
         return new(
-            new(
-                convertCache || migrateIndexes ? UpgradeState.Pending : UpgradeState.Target,
-                $"{cache.Detail} {indexes.Detail}"
-            ),
+            new(state, string.Join(' ', details)),
             convertCache,
-            migrateIndexes ? changes : null
-        );
+            indexes?.State == UpgradeState.Pending ? changes : null
+        )
+        {
+            MissingSchoolYears = schoolYears?.MissingYears ?? [],
+            SchoolYearResourceKeyId = schoolYears?.ResourceKeyId,
+            CacheLifecycleState = schoolYears?.CacheLifecycleState,
+        };
     }
 
-    private DatabaseInspection InspectSchemaAndCache(
+    private static DatabaseInspection? InspectSchemaIdentity(
         DbConnection connection,
         DatabaseProvider provider,
         DmsSchemaSet set,
@@ -186,7 +236,16 @@ internal sealed class DmsSchemaIdentity(DmsReleaseInventory inventory)
         {
             return new(UpgradeState.Blocked, "No migration is qualified for this source schema hash.");
         }
-        if (!postgres)
+        return null;
+    }
+
+    private DatabaseInspection InspectCache(
+        DbConnection connection,
+        DatabaseProvider provider,
+        DbTransaction? transaction
+    )
+    {
+        if (provider != DatabaseProvider.Postgresql)
         {
             return MssqlCacheSchema.Inspect(connection, inventory.MssqlCacheTarget, transaction);
         }
