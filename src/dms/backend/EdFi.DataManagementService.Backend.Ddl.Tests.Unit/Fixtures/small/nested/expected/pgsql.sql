@@ -1090,7 +1090,7 @@ CREATE INDEX IF NOT EXISTS "IX_Descriptor_ResourceKeyId_ContentVersion_DocumentI
 
 CREATE INDEX IF NOT EXISTS "IX_School_ContentVersion" ON "edfi"."School" ("ContentVersion");
 
-CREATE INDEX IF NOT EXISTS "IX_SchoolAddressPhoneNumber_ParentCollectionItemId_S_9002c7691c" ON "edfi"."SchoolAddressPhoneNumber" ("ParentCollectionItemId", "School_DocumentId");
+CREATE INDEX IF NOT EXISTS "IX_SchoolAddressPhoneNumber_School_DocumentId_Parent_5f4025549c" ON "edfi"."SchoolAddressPhoneNumber" ("School_DocumentId", "ParentCollectionItemId");
 
 CREATE INDEX IF NOT EXISTS "IX_Descriptor_ResourceKeyId_ChangeVersion" ON "tracked_changes_edfi"."Descriptor" ("ResourceKeyId", "ChangeVersion");
 

@@ -927,9 +927,9 @@ IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     JOIN sys.tables t ON i.object_id = t.object_id
     JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'sample' AND t.name = N'SchoolExtensionAddress' AND i.name = N'IX_SchoolExtensionAddress_BaseCollectionItemId_School_DocumentId'
+    WHERE s.name = N'sample' AND t.name = N'SchoolExtensionAddress' AND i.name = N'IX_SchoolExtensionAddress_School_DocumentId_BaseCollectionItemId'
 )
-CREATE INDEX [IX_SchoolExtensionAddress_BaseCollectionItemId_School_DocumentId] ON [sample].[SchoolExtensionAddress] ([BaseCollectionItemId], [School_DocumentId]);
+CREATE INDEX [IX_SchoolExtensionAddress_School_DocumentId_BaseCollectionItemId] ON [sample].[SchoolExtensionAddress] ([School_DocumentId], [BaseCollectionItemId]);
 
 GO
 CREATE OR ALTER TRIGGER [edfi].[TR_School_Stamp]

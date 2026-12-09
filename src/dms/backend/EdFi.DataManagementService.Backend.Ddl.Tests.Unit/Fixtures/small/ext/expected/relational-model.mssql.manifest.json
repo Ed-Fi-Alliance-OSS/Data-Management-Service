@@ -117,7 +117,7 @@
       ]
     },
     {
-      "name": "IX_SchoolExtensionAddress_BaseCollectionItemId_School_DocumentId",
+      "name": "IX_SchoolExtensionAddress_School_DocumentId_BaseCollectionItemId",
       "table": {
         "schema": "sample",
         "name": "SchoolExtensionAddress"
@@ -125,8 +125,8 @@
       "kind": "ForeignKeySupport",
       "is_unique": false,
       "key_columns": [
-        "BaseCollectionItemId",
-        "School_DocumentId"
+        "School_DocumentId",
+        "BaseCollectionItemId"
       ]
     },
     {

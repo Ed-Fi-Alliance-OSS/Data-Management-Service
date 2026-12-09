@@ -1058,7 +1058,7 @@ BEGIN
     END IF;
 END $$;
 
-CREATE INDEX IF NOT EXISTS "IX_ParentResourceExtensionParent_BaseCollectionItemI_cb97dc7774" ON "aligned"."ParentResourceExtensionParent" ("BaseCollectionItemId", "ParentResource_DocumentId");
+CREATE INDEX IF NOT EXISTS "IX_ParentResourceExtensionParent_ParentResource_Docu_9df3710f99" ON "aligned"."ParentResourceExtensionParent" ("ParentResource_DocumentId", "BaseCollectionItemId");
 
 CREATE INDEX IF NOT EXISTS "IX_ParentResource_ContentVersion" ON "edfi"."ParentResource" ("ContentVersion");
 

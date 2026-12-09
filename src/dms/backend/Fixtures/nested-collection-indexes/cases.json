@@ -1,0 +1,4019 @@
+{
+  "description": "Affected nested/collection-aligned FK support-index tables per fixture and dialect, derived from the pre-change authoritative manifests (DMS-1722 baseline). Names are dialect-resolved.",
+  "legs": [
+    {
+      "fixture": "ds-5.2",
+      "dialect": "pgsql",
+      "cases": [
+        {
+          "project": "Ed-Fi",
+          "resource": "CommunityOrganization",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "CommunityOrganizationAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "CommunityOrganization_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "CommunityOrganization_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "CommunityOrganizationAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "CommunityOrganization",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "CommunityOrganizationIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "CommunityOrganization_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "CommunityOrganization_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "CommunityOrganizationIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "CommunityProvider",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "CommunityProviderAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "CommunityProvider_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "CommunityProvider_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "CommunityProviderAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "CommunityProvider",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "CommunityProviderIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "CommunityProvider_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "CommunityProvider_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "CommunityProviderIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "Contact",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "ContactAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "Contact_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "Contact_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "ContactAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "Contact",
+          "scope": "$.languages[*].uses[*]",
+          "table": "ContactLanguageUs",
+          "schema": "edfi",
+          "rootLocators": [
+            "Contact_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "Contact_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "ContactLanguage",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "EducationOrganizationNetwork",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "EducationOrganizationNetworkAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "EducationOrganizationNetwork_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "EducationOrganizationNetwork_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "EducationOrganizationNetworkAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "EducationOrganizationNetwork",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "EducationOrganizationNetworkIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "EducationOrganizationNetwork_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "EducationOrganizationNetwork_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "EducationOrganizationNetworkIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "EducationServiceCenter",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "EducationServiceCenterAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "EducationServiceCenter_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "EducationServiceCenter_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "EducationServiceCenterAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "EducationServiceCenter",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "EducationServiceCenterIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "EducationServiceCenter_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "EducationServiceCenter_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "EducationServiceCenterIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "GraduationPlan",
+          "scope": "$.creditsByCourses[*].courses[*]",
+          "table": "GraduationPlanCreditsByCoursCours",
+          "schema": "edfi",
+          "rootLocators": [
+            "GraduationPlan_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "GraduationPlan_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "GraduationPlanCreditsByCours",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "GraduationPlan",
+          "scope": "$.requiredAssessments[*].scores[*]",
+          "table": "GraduationPlanRequiredAssessmentScore",
+          "schema": "edfi",
+          "rootLocators": [
+            "GraduationPlan_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "GraduationPlan_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "GraduationPlanRequiredAssessment",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "LocalEducationAgency",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "LocalEducationAgencyAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "LocalEducationAgency_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "LocalEducationAgency_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "LocalEducationAgencyAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "LocalEducationAgency",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "LocalEducationAgencyIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "LocalEducationAgency_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "LocalEducationAgency_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "LocalEducationAgencyIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "OrganizationDepartment",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "OrganizationDepartmentAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "OrganizationDepartment_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "OrganizationDepartment_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "OrganizationDepartmentAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "OrganizationDepartment",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "OrganizationDepartmentIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "OrganizationDepartment_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "OrganizationDepartment_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "OrganizationDepartmentIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "PostSecondaryInstitution",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "PostSecondaryInstitutionAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "PostSecondaryInstitution_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "PostSecondaryInstitution_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "PostSecondaryInstitutionAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "PostSecondaryInstitution",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "PostSecondaryInstitutionIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "PostSecondaryInstitution_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "PostSecondaryInstitution_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "PostSecondaryInstitutionIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "School",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "SchoolAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "School_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "School_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "SchoolAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "School",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "SchoolIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "School_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "School_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "SchoolIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "Staff",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "StaffAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "Staff_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "Staff_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StaffAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "Staff",
+          "scope": "$.languages[*].uses[*]",
+          "table": "StaffLanguageUs",
+          "schema": "edfi",
+          "rootLocators": [
+            "Staff_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "Staff_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StaffLanguage",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StateEducationAgency",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "StateEducationAgencyAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "StateEducationAgency_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StateEducationAgency_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StateEducationAgencyAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StateEducationAgency",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "StateEducationAgencyIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "StateEducationAgency_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StateEducationAgency_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StateEducationAgencyIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentAssessment",
+          "scope": "$.studentObjectiveAssessments[*].performanceLevels[*]",
+          "table": "StudentAssessmentStudentObjectiveAssessmentPerformanceLevel",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentAssessment_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentAssessment_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentAssessmentStudentObjectiveAssessment",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentAssessment",
+          "scope": "$.studentObjectiveAssessments[*].scoreResults[*]",
+          "table": "StudentAssessmentStudentObjectiveAssessmentScoreResult",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentAssessment_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentAssessment_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentAssessmentStudentObjectiveAssessment",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentEducationOrganizationAssociation",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "StudentEducationOrganizationAssociationAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentEducationOrganizationAssociationAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentEducationOrganizationAssociation",
+          "scope": "$.disabilities[*].designations[*]",
+          "table": "StudentEducationOrganizationAssociationDisabilityDesignation",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentEducationOrganizationAssociationDisability",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentEducationOrganizationAssociation",
+          "scope": "$.languages[*].uses[*]",
+          "table": "StudentEducationOrganizationAssociationLanguageUs",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentEducationOrganizationAssociationLanguage",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentEducationOrganizationAssociation",
+          "scope": "$.studentCharacteristics[*].periods[*]",
+          "table": "StudentEducationOrganizationAssociationStudentCharac_a18fcf0ac3",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentEducationOrganizationAssociationStudentCharacteristic",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentEducationOrganizationAssociation",
+          "scope": "$.studentIndicators[*].periods[*]",
+          "table": "StudentEducationOrganizationAssociationStudentIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentEducationOrganizationAssociationStudentIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentHealth",
+          "scope": "$.additionalImmunizations[*].dates[*]",
+          "table": "StudentHealthAdditionalImmunizationDate",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentHealth_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentHealth_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentHealthAdditionalImmunization",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentHealth",
+          "scope": "$.requiredImmunizations[*].dates[*]",
+          "table": "StudentHealthRequiredImmunizationDate",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentHealth_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentHealth_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentHealthRequiredImmunization",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentSpecialEducationProgramAssociation",
+          "scope": "$.disabilities[*].designations[*]",
+          "table": "StudentSpecialEducationProgramAssociationDisabilityDesignation",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentSpecialEducationProgramAssociation_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentSpecialEducationProgramAssociation_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentSpecialEducationProgramAssociationDisability",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentSpecialEducationProgramAssociation",
+          "scope": "$.specialEducationProgramServices[*].providers[*]",
+          "table": "StudentSpecialEducationProgramAssociationSpecialEduc_8dcc58d3fd",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentSpecialEducationProgramAssociation_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentSpecialEducationProgramAssociation_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentSpecialEducationProgramAssociationSpecialEduc_a51ff9be2b",
+          "ukCoveredAddition": false
+        }
+      ]
+    },
+    {
+      "fixture": "ds-5.2",
+      "dialect": "mssql",
+      "cases": [
+        {
+          "project": "Ed-Fi",
+          "resource": "CommunityOrganization",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "CommunityOrganizationAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "CommunityOrganization_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "CommunityOrganization_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "CommunityOrganizationAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "CommunityOrganization",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "CommunityOrganizationIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "CommunityOrganization_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "CommunityOrganization_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "CommunityOrganizationIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "CommunityProvider",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "CommunityProviderAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "CommunityProvider_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "CommunityProvider_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "CommunityProviderAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "CommunityProvider",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "CommunityProviderIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "CommunityProvider_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "CommunityProvider_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "CommunityProviderIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "Contact",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "ContactAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "Contact_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "Contact_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "ContactAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "Contact",
+          "scope": "$.languages[*].uses[*]",
+          "table": "ContactLanguageUs",
+          "schema": "edfi",
+          "rootLocators": [
+            "Contact_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "Contact_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "ContactLanguage",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "EducationOrganizationNetwork",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "EducationOrganizationNetworkAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "EducationOrganizationNetwork_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "EducationOrganizationNetwork_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "EducationOrganizationNetworkAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "EducationOrganizationNetwork",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "EducationOrganizationNetworkIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "EducationOrganizationNetwork_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "EducationOrganizationNetwork_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "EducationOrganizationNetworkIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "EducationServiceCenter",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "EducationServiceCenterAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "EducationServiceCenter_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "EducationServiceCenter_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "EducationServiceCenterAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "EducationServiceCenter",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "EducationServiceCenterIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "EducationServiceCenter_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "EducationServiceCenter_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "EducationServiceCenterIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "GraduationPlan",
+          "scope": "$.creditsByCourses[*].courses[*]",
+          "table": "GraduationPlanCreditsByCoursCours",
+          "schema": "edfi",
+          "rootLocators": [
+            "GraduationPlan_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "GraduationPlan_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "GraduationPlanCreditsByCours",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "GraduationPlan",
+          "scope": "$.requiredAssessments[*].scores[*]",
+          "table": "GraduationPlanRequiredAssessmentScore",
+          "schema": "edfi",
+          "rootLocators": [
+            "GraduationPlan_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "GraduationPlan_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "GraduationPlanRequiredAssessment",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "LocalEducationAgency",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "LocalEducationAgencyAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "LocalEducationAgency_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "LocalEducationAgency_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "LocalEducationAgencyAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "LocalEducationAgency",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "LocalEducationAgencyIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "LocalEducationAgency_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "LocalEducationAgency_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "LocalEducationAgencyIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "OrganizationDepartment",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "OrganizationDepartmentAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "OrganizationDepartment_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "OrganizationDepartment_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "OrganizationDepartmentAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "OrganizationDepartment",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "OrganizationDepartmentIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "OrganizationDepartment_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "OrganizationDepartment_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "OrganizationDepartmentIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "PostSecondaryInstitution",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "PostSecondaryInstitutionAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "PostSecondaryInstitution_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "PostSecondaryInstitution_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "PostSecondaryInstitutionAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "PostSecondaryInstitution",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "PostSecondaryInstitutionIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "PostSecondaryInstitution_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "PostSecondaryInstitution_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "PostSecondaryInstitutionIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "School",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "SchoolAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "School_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "School_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "SchoolAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "School",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "SchoolIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "School_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "School_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "SchoolIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "Staff",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "StaffAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "Staff_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "Staff_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StaffAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "Staff",
+          "scope": "$.languages[*].uses[*]",
+          "table": "StaffLanguageUs",
+          "schema": "edfi",
+          "rootLocators": [
+            "Staff_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "Staff_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StaffLanguage",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StateEducationAgency",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "StateEducationAgencyAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "StateEducationAgency_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StateEducationAgency_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StateEducationAgencyAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StateEducationAgency",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "StateEducationAgencyIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "StateEducationAgency_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StateEducationAgency_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StateEducationAgencyIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentAssessment",
+          "scope": "$.studentObjectiveAssessments[*].performanceLevels[*]",
+          "table": "StudentAssessmentStudentObjectiveAssessmentPerformanceLevel",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentAssessment_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentAssessment_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentAssessmentStudentObjectiveAssessment",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentAssessment",
+          "scope": "$.studentObjectiveAssessments[*].scoreResults[*]",
+          "table": "StudentAssessmentStudentObjectiveAssessmentScoreResult",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentAssessment_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentAssessment_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentAssessmentStudentObjectiveAssessment",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentEducationOrganizationAssociation",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "StudentEducationOrganizationAssociationAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentEducationOrganizationAssociationAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentEducationOrganizationAssociation",
+          "scope": "$.disabilities[*].designations[*]",
+          "table": "StudentEducationOrganizationAssociationDisabilityDesignation",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentEducationOrganizationAssociationDisability",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentEducationOrganizationAssociation",
+          "scope": "$.languages[*].uses[*]",
+          "table": "StudentEducationOrganizationAssociationLanguageUs",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentEducationOrganizationAssociationLanguage",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentEducationOrganizationAssociation",
+          "scope": "$.studentCharacteristics[*].periods[*]",
+          "table": "StudentEducationOrganizationAssociationStudentCharacteristicPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentEducationOrganizationAssociationStudentCharacteristic",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentEducationOrganizationAssociation",
+          "scope": "$.studentIndicators[*].periods[*]",
+          "table": "StudentEducationOrganizationAssociationStudentIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentEducationOrganizationAssociationStudentIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentHealth",
+          "scope": "$.additionalImmunizations[*].dates[*]",
+          "table": "StudentHealthAdditionalImmunizationDate",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentHealth_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentHealth_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentHealthAdditionalImmunization",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentHealth",
+          "scope": "$.requiredImmunizations[*].dates[*]",
+          "table": "StudentHealthRequiredImmunizationDate",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentHealth_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentHealth_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentHealthRequiredImmunization",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentSpecialEducationProgramAssociation",
+          "scope": "$.disabilities[*].designations[*]",
+          "table": "StudentSpecialEducationProgramAssociationDisabilityDesignation",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentSpecialEducationProgramAssociation_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentSpecialEducationProgramAssociation_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentSpecialEducationProgramAssociationDisability",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentSpecialEducationProgramAssociation",
+          "scope": "$.specialEducationProgramServices[*].providers[*]",
+          "table": "StudentSpecialEducationProgramAssociationSpecialEducationProgramServiceProvider",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentSpecialEducationProgramAssociation_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentSpecialEducationProgramAssociation_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentSpecialEducationProgramAssociationSpecialEducationProgramService",
+          "ukCoveredAddition": false
+        }
+      ]
+    },
+    {
+      "fixture": "ds-5.2-tpdm",
+      "dialect": "pgsql",
+      "cases": [
+        {
+          "project": "Ed-Fi",
+          "resource": "CommunityOrganization",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "CommunityOrganizationAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "CommunityOrganization_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "CommunityOrganization_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "CommunityOrganizationAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "CommunityOrganization",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "CommunityOrganizationIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "CommunityOrganization_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "CommunityOrganization_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "CommunityOrganizationIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "CommunityProvider",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "CommunityProviderAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "CommunityProvider_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "CommunityProvider_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "CommunityProviderAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "CommunityProvider",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "CommunityProviderIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "CommunityProvider_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "CommunityProvider_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "CommunityProviderIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "Contact",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "ContactAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "Contact_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "Contact_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "ContactAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "Contact",
+          "scope": "$.languages[*].uses[*]",
+          "table": "ContactLanguageUs",
+          "schema": "edfi",
+          "rootLocators": [
+            "Contact_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "Contact_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "ContactLanguage",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "EducationOrganizationNetwork",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "EducationOrganizationNetworkAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "EducationOrganizationNetwork_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "EducationOrganizationNetwork_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "EducationOrganizationNetworkAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "EducationOrganizationNetwork",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "EducationOrganizationNetworkIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "EducationOrganizationNetwork_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "EducationOrganizationNetwork_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "EducationOrganizationNetworkIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "EducationServiceCenter",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "EducationServiceCenterAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "EducationServiceCenter_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "EducationServiceCenter_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "EducationServiceCenterAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "EducationServiceCenter",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "EducationServiceCenterIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "EducationServiceCenter_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "EducationServiceCenter_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "EducationServiceCenterIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "GraduationPlan",
+          "scope": "$.creditsByCourses[*].courses[*]",
+          "table": "GraduationPlanCreditsByCoursCours",
+          "schema": "edfi",
+          "rootLocators": [
+            "GraduationPlan_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "GraduationPlan_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "GraduationPlanCreditsByCours",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "GraduationPlan",
+          "scope": "$.requiredAssessments[*].scores[*]",
+          "table": "GraduationPlanRequiredAssessmentScore",
+          "schema": "edfi",
+          "rootLocators": [
+            "GraduationPlan_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "GraduationPlan_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "GraduationPlanRequiredAssessment",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "LocalEducationAgency",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "LocalEducationAgencyAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "LocalEducationAgency_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "LocalEducationAgency_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "LocalEducationAgencyAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "LocalEducationAgency",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "LocalEducationAgencyIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "LocalEducationAgency_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "LocalEducationAgency_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "LocalEducationAgencyIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "OrganizationDepartment",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "OrganizationDepartmentAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "OrganizationDepartment_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "OrganizationDepartment_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "OrganizationDepartmentAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "OrganizationDepartment",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "OrganizationDepartmentIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "OrganizationDepartment_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "OrganizationDepartment_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "OrganizationDepartmentIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "PostSecondaryInstitution",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "PostSecondaryInstitutionAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "PostSecondaryInstitution_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "PostSecondaryInstitution_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "PostSecondaryInstitutionAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "PostSecondaryInstitution",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "PostSecondaryInstitutionIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "PostSecondaryInstitution_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "PostSecondaryInstitution_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "PostSecondaryInstitutionIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "School",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "SchoolAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "School_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "School_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "SchoolAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "School",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "SchoolIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "School_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "School_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "SchoolIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "Staff",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "StaffAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "Staff_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "Staff_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StaffAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "Staff",
+          "scope": "$.languages[*].uses[*]",
+          "table": "StaffLanguageUs",
+          "schema": "edfi",
+          "rootLocators": [
+            "Staff_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "Staff_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StaffLanguage",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StateEducationAgency",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "StateEducationAgencyAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "StateEducationAgency_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StateEducationAgency_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StateEducationAgencyAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StateEducationAgency",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "StateEducationAgencyIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "StateEducationAgency_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StateEducationAgency_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StateEducationAgencyIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentAssessment",
+          "scope": "$.studentObjectiveAssessments[*].performanceLevels[*]",
+          "table": "StudentAssessmentStudentObjectiveAssessmentPerformanceLevel",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentAssessment_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentAssessment_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentAssessmentStudentObjectiveAssessment",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentAssessment",
+          "scope": "$.studentObjectiveAssessments[*].scoreResults[*]",
+          "table": "StudentAssessmentStudentObjectiveAssessmentScoreResult",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentAssessment_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentAssessment_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentAssessmentStudentObjectiveAssessment",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentEducationOrganizationAssociation",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "StudentEducationOrganizationAssociationAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentEducationOrganizationAssociationAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentEducationOrganizationAssociation",
+          "scope": "$.disabilities[*].designations[*]",
+          "table": "StudentEducationOrganizationAssociationDisabilityDesignation",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentEducationOrganizationAssociationDisability",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentEducationOrganizationAssociation",
+          "scope": "$.languages[*].uses[*]",
+          "table": "StudentEducationOrganizationAssociationLanguageUs",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentEducationOrganizationAssociationLanguage",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentEducationOrganizationAssociation",
+          "scope": "$.studentCharacteristics[*].periods[*]",
+          "table": "StudentEducationOrganizationAssociationStudentCharac_a18fcf0ac3",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentEducationOrganizationAssociationStudentCharacteristic",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentEducationOrganizationAssociation",
+          "scope": "$.studentIndicators[*].periods[*]",
+          "table": "StudentEducationOrganizationAssociationStudentIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentEducationOrganizationAssociationStudentIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentHealth",
+          "scope": "$.additionalImmunizations[*].dates[*]",
+          "table": "StudentHealthAdditionalImmunizationDate",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentHealth_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentHealth_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentHealthAdditionalImmunization",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentHealth",
+          "scope": "$.requiredImmunizations[*].dates[*]",
+          "table": "StudentHealthRequiredImmunizationDate",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentHealth_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentHealth_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentHealthRequiredImmunization",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentSpecialEducationProgramAssociation",
+          "scope": "$.disabilities[*].designations[*]",
+          "table": "StudentSpecialEducationProgramAssociationDisabilityDesignation",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentSpecialEducationProgramAssociation_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentSpecialEducationProgramAssociation_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentSpecialEducationProgramAssociationDisability",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentSpecialEducationProgramAssociation",
+          "scope": "$.specialEducationProgramServices[*].providers[*]",
+          "table": "StudentSpecialEducationProgramAssociationSpecialEduc_8dcc58d3fd",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentSpecialEducationProgramAssociation_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentSpecialEducationProgramAssociation_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentSpecialEducationProgramAssociationSpecialEduc_a51ff9be2b",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "TPDM",
+          "resource": "Candidate",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "CandidateAddressPeriod",
+          "schema": "tpdm",
+          "rootLocators": [
+            "Candidate_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "Candidate_DocumentId"
+          ],
+          "parentSchema": "tpdm",
+          "parentTable": "CandidateAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "TPDM",
+          "resource": "Candidate",
+          "scope": "$.disabilities[*].designations[*]",
+          "table": "CandidateDisabilityDesignation",
+          "schema": "tpdm",
+          "rootLocators": [
+            "Candidate_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "Candidate_DocumentId"
+          ],
+          "parentSchema": "tpdm",
+          "parentTable": "CandidateDisability",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "TPDM",
+          "resource": "Candidate",
+          "scope": "$.languages[*].uses[*]",
+          "table": "CandidateLanguageUs",
+          "schema": "tpdm",
+          "rootLocators": [
+            "Candidate_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "Candidate_DocumentId"
+          ],
+          "parentSchema": "tpdm",
+          "parentTable": "CandidateLanguage",
+          "ukCoveredAddition": false
+        }
+      ]
+    },
+    {
+      "fixture": "ds-5.2-tpdm",
+      "dialect": "mssql",
+      "cases": [
+        {
+          "project": "Ed-Fi",
+          "resource": "CommunityOrganization",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "CommunityOrganizationAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "CommunityOrganization_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "CommunityOrganization_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "CommunityOrganizationAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "CommunityOrganization",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "CommunityOrganizationIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "CommunityOrganization_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "CommunityOrganization_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "CommunityOrganizationIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "CommunityProvider",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "CommunityProviderAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "CommunityProvider_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "CommunityProvider_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "CommunityProviderAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "CommunityProvider",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "CommunityProviderIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "CommunityProvider_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "CommunityProvider_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "CommunityProviderIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "Contact",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "ContactAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "Contact_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "Contact_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "ContactAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "Contact",
+          "scope": "$.languages[*].uses[*]",
+          "table": "ContactLanguageUs",
+          "schema": "edfi",
+          "rootLocators": [
+            "Contact_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "Contact_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "ContactLanguage",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "EducationOrganizationNetwork",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "EducationOrganizationNetworkAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "EducationOrganizationNetwork_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "EducationOrganizationNetwork_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "EducationOrganizationNetworkAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "EducationOrganizationNetwork",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "EducationOrganizationNetworkIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "EducationOrganizationNetwork_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "EducationOrganizationNetwork_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "EducationOrganizationNetworkIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "EducationServiceCenter",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "EducationServiceCenterAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "EducationServiceCenter_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "EducationServiceCenter_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "EducationServiceCenterAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "EducationServiceCenter",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "EducationServiceCenterIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "EducationServiceCenter_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "EducationServiceCenter_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "EducationServiceCenterIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "GraduationPlan",
+          "scope": "$.creditsByCourses[*].courses[*]",
+          "table": "GraduationPlanCreditsByCoursCours",
+          "schema": "edfi",
+          "rootLocators": [
+            "GraduationPlan_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "GraduationPlan_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "GraduationPlanCreditsByCours",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "GraduationPlan",
+          "scope": "$.requiredAssessments[*].scores[*]",
+          "table": "GraduationPlanRequiredAssessmentScore",
+          "schema": "edfi",
+          "rootLocators": [
+            "GraduationPlan_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "GraduationPlan_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "GraduationPlanRequiredAssessment",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "LocalEducationAgency",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "LocalEducationAgencyAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "LocalEducationAgency_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "LocalEducationAgency_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "LocalEducationAgencyAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "LocalEducationAgency",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "LocalEducationAgencyIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "LocalEducationAgency_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "LocalEducationAgency_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "LocalEducationAgencyIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "OrganizationDepartment",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "OrganizationDepartmentAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "OrganizationDepartment_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "OrganizationDepartment_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "OrganizationDepartmentAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "OrganizationDepartment",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "OrganizationDepartmentIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "OrganizationDepartment_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "OrganizationDepartment_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "OrganizationDepartmentIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "PostSecondaryInstitution",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "PostSecondaryInstitutionAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "PostSecondaryInstitution_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "PostSecondaryInstitution_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "PostSecondaryInstitutionAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "PostSecondaryInstitution",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "PostSecondaryInstitutionIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "PostSecondaryInstitution_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "PostSecondaryInstitution_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "PostSecondaryInstitutionIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "School",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "SchoolAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "School_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "School_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "SchoolAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "School",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "SchoolIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "School_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "School_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "SchoolIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "Staff",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "StaffAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "Staff_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "Staff_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StaffAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "Staff",
+          "scope": "$.languages[*].uses[*]",
+          "table": "StaffLanguageUs",
+          "schema": "edfi",
+          "rootLocators": [
+            "Staff_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "Staff_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StaffLanguage",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StateEducationAgency",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "StateEducationAgencyAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "StateEducationAgency_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StateEducationAgency_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StateEducationAgencyAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StateEducationAgency",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "StateEducationAgencyIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "StateEducationAgency_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StateEducationAgency_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StateEducationAgencyIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentAssessment",
+          "scope": "$.studentObjectiveAssessments[*].performanceLevels[*]",
+          "table": "StudentAssessmentStudentObjectiveAssessmentPerformanceLevel",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentAssessment_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentAssessment_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentAssessmentStudentObjectiveAssessment",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentAssessment",
+          "scope": "$.studentObjectiveAssessments[*].scoreResults[*]",
+          "table": "StudentAssessmentStudentObjectiveAssessmentScoreResult",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentAssessment_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentAssessment_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentAssessmentStudentObjectiveAssessment",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentEducationOrganizationAssociation",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "StudentEducationOrganizationAssociationAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentEducationOrganizationAssociationAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentEducationOrganizationAssociation",
+          "scope": "$.disabilities[*].designations[*]",
+          "table": "StudentEducationOrganizationAssociationDisabilityDesignation",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentEducationOrganizationAssociationDisability",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentEducationOrganizationAssociation",
+          "scope": "$.languages[*].uses[*]",
+          "table": "StudentEducationOrganizationAssociationLanguageUs",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentEducationOrganizationAssociationLanguage",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentEducationOrganizationAssociation",
+          "scope": "$.studentCharacteristics[*].periods[*]",
+          "table": "StudentEducationOrganizationAssociationStudentCharacteristicPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentEducationOrganizationAssociationStudentCharacteristic",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentEducationOrganizationAssociation",
+          "scope": "$.studentIndicators[*].periods[*]",
+          "table": "StudentEducationOrganizationAssociationStudentIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentEducationOrganizationAssociationStudentIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentHealth",
+          "scope": "$.additionalImmunizations[*].dates[*]",
+          "table": "StudentHealthAdditionalImmunizationDate",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentHealth_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentHealth_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentHealthAdditionalImmunization",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentHealth",
+          "scope": "$.requiredImmunizations[*].dates[*]",
+          "table": "StudentHealthRequiredImmunizationDate",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentHealth_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentHealth_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentHealthRequiredImmunization",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentSpecialEducationProgramAssociation",
+          "scope": "$.disabilities[*].designations[*]",
+          "table": "StudentSpecialEducationProgramAssociationDisabilityDesignation",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentSpecialEducationProgramAssociation_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentSpecialEducationProgramAssociation_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentSpecialEducationProgramAssociationDisability",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentSpecialEducationProgramAssociation",
+          "scope": "$.specialEducationProgramServices[*].providers[*]",
+          "table": "StudentSpecialEducationProgramAssociationSpecialEducationProgramServiceProvider",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentSpecialEducationProgramAssociation_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentSpecialEducationProgramAssociation_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentSpecialEducationProgramAssociationSpecialEducationProgramService",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "TPDM",
+          "resource": "Candidate",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "CandidateAddressPeriod",
+          "schema": "tpdm",
+          "rootLocators": [
+            "Candidate_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "Candidate_DocumentId"
+          ],
+          "parentSchema": "tpdm",
+          "parentTable": "CandidateAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "TPDM",
+          "resource": "Candidate",
+          "scope": "$.disabilities[*].designations[*]",
+          "table": "CandidateDisabilityDesignation",
+          "schema": "tpdm",
+          "rootLocators": [
+            "Candidate_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "Candidate_DocumentId"
+          ],
+          "parentSchema": "tpdm",
+          "parentTable": "CandidateDisability",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "TPDM",
+          "resource": "Candidate",
+          "scope": "$.languages[*].uses[*]",
+          "table": "CandidateLanguageUs",
+          "schema": "tpdm",
+          "rootLocators": [
+            "Candidate_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "Candidate_DocumentId"
+          ],
+          "parentSchema": "tpdm",
+          "parentTable": "CandidateLanguage",
+          "ukCoveredAddition": false
+        }
+      ]
+    },
+    {
+      "fixture": "sample",
+      "dialect": "pgsql",
+      "cases": [
+        {
+          "project": "Ed-Fi",
+          "resource": "CommunityOrganization",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "CommunityOrganizationAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "CommunityOrganization_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "CommunityOrganization_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "CommunityOrganizationAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "CommunityOrganization",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "CommunityOrganizationIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "CommunityOrganization_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "CommunityOrganization_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "CommunityOrganizationIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "CommunityProvider",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "CommunityProviderAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "CommunityProvider_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "CommunityProvider_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "CommunityProviderAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "CommunityProvider",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "CommunityProviderIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "CommunityProvider_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "CommunityProvider_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "CommunityProviderIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "Contact",
+          "scope": "$.addresses[*]._ext.sample",
+          "table": "ContactExtensionAddress",
+          "schema": "sample",
+          "rootLocators": [
+            "Contact_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "BaseCollectionItemId",
+            "Contact_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "ContactAddress",
+          "ukCoveredAddition": true
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "Contact",
+          "scope": "$.addresses[*]._ext.sample.schoolDistricts[*]",
+          "table": "ContactExtensionAddressSchoolDistrict",
+          "schema": "sample",
+          "rootLocators": [
+            "Contact_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "BaseCollectionItemId",
+            "Contact_DocumentId"
+          ],
+          "parentSchema": "sample",
+          "parentTable": "ContactExtensionAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "Contact",
+          "scope": "$.addresses[*]._ext.sample.terms[*]",
+          "table": "ContactExtensionAddressTerm",
+          "schema": "sample",
+          "rootLocators": [
+            "Contact_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "BaseCollectionItemId",
+            "Contact_DocumentId"
+          ],
+          "parentSchema": "sample",
+          "parentTable": "ContactExtensionAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "Contact",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "ContactAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "Contact_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "Contact_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "ContactAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "Contact",
+          "scope": "$.languages[*].uses[*]",
+          "table": "ContactLanguageUs",
+          "schema": "edfi",
+          "rootLocators": [
+            "Contact_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "Contact_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "ContactLanguage",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "EducationOrganizationNetwork",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "EducationOrganizationNetworkAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "EducationOrganizationNetwork_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "EducationOrganizationNetwork_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "EducationOrganizationNetworkAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "EducationOrganizationNetwork",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "EducationOrganizationNetworkIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "EducationOrganizationNetwork_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "EducationOrganizationNetwork_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "EducationOrganizationNetworkIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "EducationServiceCenter",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "EducationServiceCenterAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "EducationServiceCenter_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "EducationServiceCenter_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "EducationServiceCenterAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "EducationServiceCenter",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "EducationServiceCenterIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "EducationServiceCenter_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "EducationServiceCenter_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "EducationServiceCenterIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "GraduationPlan",
+          "scope": "$.creditsByCourses[*].courses[*]",
+          "table": "GraduationPlanCreditsByCoursCours",
+          "schema": "edfi",
+          "rootLocators": [
+            "GraduationPlan_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "GraduationPlan_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "GraduationPlanCreditsByCours",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "GraduationPlan",
+          "scope": "$.requiredAssessments[*].scores[*]",
+          "table": "GraduationPlanRequiredAssessmentScore",
+          "schema": "edfi",
+          "rootLocators": [
+            "GraduationPlan_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "GraduationPlan_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "GraduationPlanRequiredAssessment",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "LocalEducationAgency",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "LocalEducationAgencyAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "LocalEducationAgency_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "LocalEducationAgency_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "LocalEducationAgencyAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "LocalEducationAgency",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "LocalEducationAgencyIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "LocalEducationAgency_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "LocalEducationAgency_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "LocalEducationAgencyIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "OrganizationDepartment",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "OrganizationDepartmentAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "OrganizationDepartment_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "OrganizationDepartment_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "OrganizationDepartmentAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "OrganizationDepartment",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "OrganizationDepartmentIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "OrganizationDepartment_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "OrganizationDepartment_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "OrganizationDepartmentIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "PostSecondaryInstitution",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "PostSecondaryInstitutionAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "PostSecondaryInstitution_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "PostSecondaryInstitution_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "PostSecondaryInstitutionAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "PostSecondaryInstitution",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "PostSecondaryInstitutionIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "PostSecondaryInstitution_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "PostSecondaryInstitution_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "PostSecondaryInstitutionIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "School",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "SchoolAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "School_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "School_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "SchoolAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "School",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "SchoolIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "School_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "School_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "SchoolIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "Staff",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "StaffAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "Staff_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "Staff_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StaffAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "Staff",
+          "scope": "$.languages[*].uses[*]",
+          "table": "StaffLanguageUs",
+          "schema": "edfi",
+          "rootLocators": [
+            "Staff_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "Staff_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StaffLanguage",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StateEducationAgency",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "StateEducationAgencyAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "StateEducationAgency_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StateEducationAgency_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StateEducationAgencyAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StateEducationAgency",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "StateEducationAgencyIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "StateEducationAgency_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StateEducationAgency_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StateEducationAgencyIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "Student",
+          "scope": "$._ext.sample.favoriteBooks[*].artMedia[*]",
+          "table": "StudentExtensionFavoriteBookArtMedia",
+          "schema": "sample",
+          "rootLocators": [
+            "Student_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "Student_DocumentId"
+          ],
+          "parentSchema": "sample",
+          "parentTable": "StudentExtensionFavoriteBook",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentAssessment",
+          "scope": "$.studentObjectiveAssessments[*].performanceLevels[*]",
+          "table": "StudentAssessmentStudentObjectiveAssessmentPerformanceLevel",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentAssessment_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentAssessment_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentAssessmentStudentObjectiveAssessment",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentAssessment",
+          "scope": "$.studentObjectiveAssessments[*].scoreResults[*]",
+          "table": "StudentAssessmentStudentObjectiveAssessmentScoreResult",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentAssessment_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentAssessment_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentAssessmentStudentObjectiveAssessment",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentEducationOrganizationAssociation",
+          "scope": "$.addresses[*]._ext.sample",
+          "table": "StudentEducationOrganizationAssociationExtensionAddress",
+          "schema": "sample",
+          "rootLocators": [
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "BaseCollectionItemId",
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentEducationOrganizationAssociationAddress",
+          "ukCoveredAddition": true
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentEducationOrganizationAssociation",
+          "scope": "$.studentCharacteristics[*]._ext.sample",
+          "table": "StudentEducationOrganizationAssociationExtensionStud_bc907717e8",
+          "schema": "sample",
+          "rootLocators": [
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "BaseCollectionItemId",
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentEducationOrganizationAssociationStudentCharacteristic",
+          "ukCoveredAddition": true
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentEducationOrganizationAssociation",
+          "scope": "$.addresses[*]._ext.sample.schoolDistricts[*]",
+          "table": "StudentEducationOrganizationAssociationExtensionAddr_5c87dfa8dc",
+          "schema": "sample",
+          "rootLocators": [
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "BaseCollectionItemId",
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "parentSchema": "sample",
+          "parentTable": "StudentEducationOrganizationAssociationExtensionAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentEducationOrganizationAssociation",
+          "scope": "$.addresses[*]._ext.sample.terms[*]",
+          "table": "StudentEducationOrganizationAssociationExtensionAddressTerm",
+          "schema": "sample",
+          "rootLocators": [
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "BaseCollectionItemId",
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "parentSchema": "sample",
+          "parentTable": "StudentEducationOrganizationAssociationExtensionAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentEducationOrganizationAssociation",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "StudentEducationOrganizationAssociationAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentEducationOrganizationAssociationAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentEducationOrganizationAssociation",
+          "scope": "$.disabilities[*].designations[*]",
+          "table": "StudentEducationOrganizationAssociationDisabilityDesignation",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentEducationOrganizationAssociationDisability",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentEducationOrganizationAssociation",
+          "scope": "$.languages[*].uses[*]",
+          "table": "StudentEducationOrganizationAssociationLanguageUs",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentEducationOrganizationAssociationLanguage",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentEducationOrganizationAssociation",
+          "scope": "$.studentCharacteristics[*]._ext.sample.studentNeeds[*]",
+          "table": "StudentEducationOrganizationAssociationExtensionStud_40660db350",
+          "schema": "sample",
+          "rootLocators": [
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "BaseCollectionItemId",
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "parentSchema": "sample",
+          "parentTable": "StudentEducationOrganizationAssociationExtensionStud_bc907717e8",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentEducationOrganizationAssociation",
+          "scope": "$.studentCharacteristics[*].periods[*]",
+          "table": "StudentEducationOrganizationAssociationStudentCharac_a18fcf0ac3",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentEducationOrganizationAssociationStudentCharacteristic",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentEducationOrganizationAssociation",
+          "scope": "$.studentIndicators[*].periods[*]",
+          "table": "StudentEducationOrganizationAssociationStudentIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentEducationOrganizationAssociationStudentIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentHealth",
+          "scope": "$.additionalImmunizations[*].dates[*]",
+          "table": "StudentHealthAdditionalImmunizationDate",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentHealth_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentHealth_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentHealthAdditionalImmunization",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentHealth",
+          "scope": "$.requiredImmunizations[*].dates[*]",
+          "table": "StudentHealthRequiredImmunizationDate",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentHealth_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentHealth_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentHealthRequiredImmunization",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentSpecialEducationProgramAssociation",
+          "scope": "$.disabilities[*].designations[*]",
+          "table": "StudentSpecialEducationProgramAssociationDisabilityDesignation",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentSpecialEducationProgramAssociation_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentSpecialEducationProgramAssociation_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentSpecialEducationProgramAssociationDisability",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentSpecialEducationProgramAssociation",
+          "scope": "$.specialEducationProgramServices[*].providers[*]",
+          "table": "StudentSpecialEducationProgramAssociationSpecialEduc_8dcc58d3fd",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentSpecialEducationProgramAssociation_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentSpecialEducationProgramAssociation_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentSpecialEducationProgramAssociationSpecialEduc_a51ff9be2b",
+          "ukCoveredAddition": false
+        }
+      ]
+    },
+    {
+      "fixture": "sample",
+      "dialect": "mssql",
+      "cases": [
+        {
+          "project": "Ed-Fi",
+          "resource": "CommunityOrganization",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "CommunityOrganizationAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "CommunityOrganization_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "CommunityOrganization_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "CommunityOrganizationAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "CommunityOrganization",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "CommunityOrganizationIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "CommunityOrganization_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "CommunityOrganization_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "CommunityOrganizationIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "CommunityProvider",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "CommunityProviderAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "CommunityProvider_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "CommunityProvider_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "CommunityProviderAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "CommunityProvider",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "CommunityProviderIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "CommunityProvider_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "CommunityProvider_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "CommunityProviderIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "Contact",
+          "scope": "$.addresses[*]._ext.sample",
+          "table": "ContactExtensionAddress",
+          "schema": "sample",
+          "rootLocators": [
+            "Contact_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "BaseCollectionItemId",
+            "Contact_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "ContactAddress",
+          "ukCoveredAddition": true
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "Contact",
+          "scope": "$.addresses[*]._ext.sample.schoolDistricts[*]",
+          "table": "ContactExtensionAddressSchoolDistrict",
+          "schema": "sample",
+          "rootLocators": [
+            "Contact_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "BaseCollectionItemId",
+            "Contact_DocumentId"
+          ],
+          "parentSchema": "sample",
+          "parentTable": "ContactExtensionAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "Contact",
+          "scope": "$.addresses[*]._ext.sample.terms[*]",
+          "table": "ContactExtensionAddressTerm",
+          "schema": "sample",
+          "rootLocators": [
+            "Contact_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "BaseCollectionItemId",
+            "Contact_DocumentId"
+          ],
+          "parentSchema": "sample",
+          "parentTable": "ContactExtensionAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "Contact",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "ContactAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "Contact_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "Contact_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "ContactAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "Contact",
+          "scope": "$.languages[*].uses[*]",
+          "table": "ContactLanguageUs",
+          "schema": "edfi",
+          "rootLocators": [
+            "Contact_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "Contact_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "ContactLanguage",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "EducationOrganizationNetwork",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "EducationOrganizationNetworkAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "EducationOrganizationNetwork_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "EducationOrganizationNetwork_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "EducationOrganizationNetworkAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "EducationOrganizationNetwork",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "EducationOrganizationNetworkIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "EducationOrganizationNetwork_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "EducationOrganizationNetwork_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "EducationOrganizationNetworkIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "EducationServiceCenter",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "EducationServiceCenterAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "EducationServiceCenter_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "EducationServiceCenter_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "EducationServiceCenterAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "EducationServiceCenter",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "EducationServiceCenterIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "EducationServiceCenter_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "EducationServiceCenter_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "EducationServiceCenterIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "GraduationPlan",
+          "scope": "$.creditsByCourses[*].courses[*]",
+          "table": "GraduationPlanCreditsByCoursCours",
+          "schema": "edfi",
+          "rootLocators": [
+            "GraduationPlan_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "GraduationPlan_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "GraduationPlanCreditsByCours",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "GraduationPlan",
+          "scope": "$.requiredAssessments[*].scores[*]",
+          "table": "GraduationPlanRequiredAssessmentScore",
+          "schema": "edfi",
+          "rootLocators": [
+            "GraduationPlan_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "GraduationPlan_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "GraduationPlanRequiredAssessment",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "LocalEducationAgency",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "LocalEducationAgencyAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "LocalEducationAgency_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "LocalEducationAgency_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "LocalEducationAgencyAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "LocalEducationAgency",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "LocalEducationAgencyIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "LocalEducationAgency_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "LocalEducationAgency_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "LocalEducationAgencyIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "OrganizationDepartment",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "OrganizationDepartmentAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "OrganizationDepartment_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "OrganizationDepartment_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "OrganizationDepartmentAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "OrganizationDepartment",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "OrganizationDepartmentIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "OrganizationDepartment_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "OrganizationDepartment_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "OrganizationDepartmentIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "PostSecondaryInstitution",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "PostSecondaryInstitutionAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "PostSecondaryInstitution_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "PostSecondaryInstitution_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "PostSecondaryInstitutionAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "PostSecondaryInstitution",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "PostSecondaryInstitutionIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "PostSecondaryInstitution_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "PostSecondaryInstitution_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "PostSecondaryInstitutionIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "School",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "SchoolAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "School_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "School_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "SchoolAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "School",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "SchoolIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "School_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "School_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "SchoolIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "Staff",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "StaffAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "Staff_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "Staff_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StaffAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "Staff",
+          "scope": "$.languages[*].uses[*]",
+          "table": "StaffLanguageUs",
+          "schema": "edfi",
+          "rootLocators": [
+            "Staff_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "Staff_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StaffLanguage",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StateEducationAgency",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "StateEducationAgencyAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "StateEducationAgency_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StateEducationAgency_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StateEducationAgencyAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StateEducationAgency",
+          "scope": "$.indicators[*].periods[*]",
+          "table": "StateEducationAgencyIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "StateEducationAgency_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StateEducationAgency_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StateEducationAgencyIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "Student",
+          "scope": "$._ext.sample.favoriteBooks[*].artMedia[*]",
+          "table": "StudentExtensionFavoriteBookArtMedia",
+          "schema": "sample",
+          "rootLocators": [
+            "Student_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "Student_DocumentId"
+          ],
+          "parentSchema": "sample",
+          "parentTable": "StudentExtensionFavoriteBook",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentAssessment",
+          "scope": "$.studentObjectiveAssessments[*].performanceLevels[*]",
+          "table": "StudentAssessmentStudentObjectiveAssessmentPerformanceLevel",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentAssessment_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentAssessment_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentAssessmentStudentObjectiveAssessment",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentAssessment",
+          "scope": "$.studentObjectiveAssessments[*].scoreResults[*]",
+          "table": "StudentAssessmentStudentObjectiveAssessmentScoreResult",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentAssessment_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentAssessment_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentAssessmentStudentObjectiveAssessment",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentEducationOrganizationAssociation",
+          "scope": "$.addresses[*]._ext.sample",
+          "table": "StudentEducationOrganizationAssociationExtensionAddress",
+          "schema": "sample",
+          "rootLocators": [
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "BaseCollectionItemId",
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentEducationOrganizationAssociationAddress",
+          "ukCoveredAddition": true
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentEducationOrganizationAssociation",
+          "scope": "$.studentCharacteristics[*]._ext.sample",
+          "table": "StudentEducationOrganizationAssociationExtensionStudentCharacteristic",
+          "schema": "sample",
+          "rootLocators": [
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "BaseCollectionItemId",
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentEducationOrganizationAssociationStudentCharacteristic",
+          "ukCoveredAddition": true
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentEducationOrganizationAssociation",
+          "scope": "$.addresses[*]._ext.sample.schoolDistricts[*]",
+          "table": "StudentEducationOrganizationAssociationExtensionAddressSchoolDistrict",
+          "schema": "sample",
+          "rootLocators": [
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "BaseCollectionItemId",
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "parentSchema": "sample",
+          "parentTable": "StudentEducationOrganizationAssociationExtensionAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentEducationOrganizationAssociation",
+          "scope": "$.addresses[*]._ext.sample.terms[*]",
+          "table": "StudentEducationOrganizationAssociationExtensionAddressTerm",
+          "schema": "sample",
+          "rootLocators": [
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "BaseCollectionItemId",
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "parentSchema": "sample",
+          "parentTable": "StudentEducationOrganizationAssociationExtensionAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentEducationOrganizationAssociation",
+          "scope": "$.addresses[*].periods[*]",
+          "table": "StudentEducationOrganizationAssociationAddressPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentEducationOrganizationAssociationAddress",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentEducationOrganizationAssociation",
+          "scope": "$.disabilities[*].designations[*]",
+          "table": "StudentEducationOrganizationAssociationDisabilityDesignation",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentEducationOrganizationAssociationDisability",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentEducationOrganizationAssociation",
+          "scope": "$.languages[*].uses[*]",
+          "table": "StudentEducationOrganizationAssociationLanguageUs",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentEducationOrganizationAssociationLanguage",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentEducationOrganizationAssociation",
+          "scope": "$.studentCharacteristics[*]._ext.sample.studentNeeds[*]",
+          "table": "StudentEducationOrganizationAssociationExtensionStudentCharacteristicStudentNeed",
+          "schema": "sample",
+          "rootLocators": [
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "BaseCollectionItemId",
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "parentSchema": "sample",
+          "parentTable": "StudentEducationOrganizationAssociationExtensionStudentCharacteristic",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentEducationOrganizationAssociation",
+          "scope": "$.studentCharacteristics[*].periods[*]",
+          "table": "StudentEducationOrganizationAssociationStudentCharacteristicPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentEducationOrganizationAssociationStudentCharacteristic",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentEducationOrganizationAssociation",
+          "scope": "$.studentIndicators[*].periods[*]",
+          "table": "StudentEducationOrganizationAssociationStudentIndicatorPeriod",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentEducationOrganizationAssociation_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentEducationOrganizationAssociationStudentIndicator",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentHealth",
+          "scope": "$.additionalImmunizations[*].dates[*]",
+          "table": "StudentHealthAdditionalImmunizationDate",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentHealth_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentHealth_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentHealthAdditionalImmunization",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentHealth",
+          "scope": "$.requiredImmunizations[*].dates[*]",
+          "table": "StudentHealthRequiredImmunizationDate",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentHealth_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentHealth_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentHealthRequiredImmunization",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentSpecialEducationProgramAssociation",
+          "scope": "$.disabilities[*].designations[*]",
+          "table": "StudentSpecialEducationProgramAssociationDisabilityDesignation",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentSpecialEducationProgramAssociation_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentSpecialEducationProgramAssociation_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentSpecialEducationProgramAssociationDisability",
+          "ukCoveredAddition": false
+        },
+        {
+          "project": "Ed-Fi",
+          "resource": "StudentSpecialEducationProgramAssociation",
+          "scope": "$.specialEducationProgramServices[*].providers[*]",
+          "table": "StudentSpecialEducationProgramAssociationSpecialEducationProgramServiceProvider",
+          "schema": "edfi",
+          "rootLocators": [
+            "StudentSpecialEducationProgramAssociation_DocumentId"
+          ],
+          "foreignKeyColumns": [
+            "ParentCollectionItemId",
+            "StudentSpecialEducationProgramAssociation_DocumentId"
+          ],
+          "parentSchema": "edfi",
+          "parentTable": "StudentSpecialEducationProgramAssociationSpecialEducationProgramService",
+          "ukCoveredAddition": false
+        }
+      ]
+    }
+  ]
+}
