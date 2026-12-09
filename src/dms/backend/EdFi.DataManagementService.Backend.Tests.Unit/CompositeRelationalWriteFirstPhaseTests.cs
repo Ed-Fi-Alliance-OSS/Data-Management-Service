@@ -1370,28 +1370,26 @@ public class Given_The_Composite_Relational_Write_First_Phase
     }
 
     /// <summary>
-    /// A deferred stored-ownership failure sends the same POST down the ordered-segments path, whose
-    /// capture-only first command carries the same forced-order statement and decodes one result set.
+    /// A deferred stored-ownership failure sends the same POST down the ordered-segments path. For an existing
+    /// target, its capture-only first command carries the forced-order statement, the target it decodes selects
+    /// Update, and the deferred failure is returned in the ownership slot with no other command sent. Only that
+    /// slot returns the deferred failure, so the result shows which path ran.
     /// </summary>
     [Test]
     public async Task It_captures_a_sql_server_reference_key_post_with_the_forced_order_statement_in_the_ordered_segments_first_command()
     {
-        var input = CreateProgramPostInput() with
-        {
-            DeferredStoredOwnershipFailureResult =
-                RelationalWriteExecutorResults.BuildSecurityConfigurationFailureResult(
-                    RelationalWriteOperationKind.Post,
-                    ["ownership token cap"]
-                ),
-        };
-        var session = new ScriptedWriteSession(CreateCaptureReader(target: null));
+        var deferred = RelationalWriteExecutorResults.BuildSecurityConfigurationFailureResult(
+            RelationalWriteOperationKind.Post,
+            ["ownership token cap"]
+        );
+        var target = new CapturedTarget(345L, 44L, ExistingDocumentUuid.Value);
+        var input = CreateProgramPostInput() with { DeferredStoredOwnershipFailureResult = deferred };
+        var session = new ScriptedWriteSession(CreateCaptureReader(target));
 
         var resolution = await CreateSut().ResolveAsync(input, session);
 
-        resolution.ImmediateResult.Should().BeNull();
-        resolution
-            .Outcome!.ExecutionRequest.TargetContext.Should()
-            .BeOfType<RelationalWriteTargetContext.CreateNew>();
+        resolution.ImmediateResult.Should().Be(AttributedTo(deferred, UpsertTargetAction.Update));
+        resolution.Outcome.Should().BeNull();
         ShouldCarryTheForcedOrderProgramCapture(
             session.Commands.Should().ContainSingle().Subject.CommandText
         );
