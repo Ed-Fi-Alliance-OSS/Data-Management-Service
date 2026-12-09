@@ -12,6 +12,8 @@
         <None Update="settings.example.json" CopyToOutputDirectory="PreserveNewest" />
         <EmbeddedResource Include="../../../shared/MssqlDocumentCacheCatalog.sql" LogicalName="MssqlDocumentCacheCatalog.sql" />
         <EmbeddedResource Include="ReleaseData/Dms/inventory.json" LogicalName="Upgrade811.DmsReleaseInventory.json" />
+        <EmbeddedResource Include="ReleaseData/Dms/Indexes/*.json" LogicalName="Upgrade811.Indexes.%(Filename)%(Extension)" />
+        <None Update="ReleaseData/Dms/Indexes/*.json" CopyToOutputDirectory="PreserveNewest" />
         <None Update="ReleaseData/Dms/*" CopyToOutputDirectory="PreserveNewest" />
         <None Update="ReleaseData/Cms/*" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>

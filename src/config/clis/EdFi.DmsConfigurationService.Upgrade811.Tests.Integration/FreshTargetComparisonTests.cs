@@ -3,9 +3,6 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
-using System.Diagnostics;
-using System.Security.Cryptography;
-using System.Text.Json;
 using Dapper;
 using EdFi.DmsConfigurationService.Backend.Deploy;
 using FluentAssertions;
@@ -49,8 +46,8 @@ internal class Given_a_migrated_database_and_a_fresh_release_target(DatabaseProv
         using var migrated = new DmsTestDatabase(provider);
         fresh.CreateEmpty("fresh target", schemaSet);
         migrated.CreateEmpty("upgraded source", schemaSet);
-        Provision(fresh.Primary, "target");
-        Provision(migrated.Primary, "source");
+        fresh.Provision("target");
+        migrated.Provision("source");
 
         var identity = new DmsSchemaIdentity(DmsReleaseInventory.Load());
         var source = identity.InspectSchema(migrated.Connection, migrated.Primary);
@@ -122,61 +119,5 @@ internal class Given_a_migrated_database_and_a_fresh_release_target(DatabaseProv
             .Compare(fresh.Primary, migrated.Primary)
             .Should()
             .Contain(reason => reason.Contains(missingCheck));
-    }
-
-    private static void Provision(DatabaseSelection database, string build)
-    {
-        using var references = JsonDocument.Parse(
-            File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "ReleaseData", "Dms", "references.json"))
-        );
-        var root = references.RootElement;
-        var fixtures = Path.Combine(AppContext.BaseDirectory, "Fixtures");
-        var release = root.GetProperty("builds").GetProperty(build);
-        var tool = Path.Combine(fixtures, build, "api-schema-tools.dll");
-        VerifyDigest(tool, release.GetProperty("schemaToolsDllSha256"));
-        var start = new ProcessStartInfo("dotnet")
-        {
-            UseShellExecute = false,
-            ArgumentList =
-            {
-                tool,
-                "ddl",
-                "provision",
-                "-d",
-                database.Provider == DatabaseProvider.Postgresql ? "pgsql" : "mssql",
-                "-c",
-                database.ConnectionString,
-                "--timeout",
-                "900",
-            },
-        };
-        foreach (
-            var package in root.GetProperty("schemaSets")
-                .GetProperty(database.SchemaSet!)
-                .GetProperty("packages")
-                .EnumerateArray()
-        )
-        {
-            var name = package.GetString()!;
-            var schema = Path.Combine(fixtures, name + ".json");
-            VerifyDigest(
-                schema,
-                root.GetProperty("apiSchemaPackages").GetProperty(name).GetProperty("apiSchemaSha256")
-            );
-            start.ArgumentList.Add("-s");
-            start.ArgumentList.Add(schema);
-        }
-        using var process = Process.Start(start)!;
-        process.WaitForExit();
-        process.ExitCode.Should().Be(0, "the pinned {0} tool must provision {1}", build, database.Label);
-    }
-
-    private static void VerifyDigest(string path, JsonElement expected)
-    {
-        using var file = File.OpenRead(path);
-        Convert
-            .ToHexStringLower(SHA256.HashData(file))
-            .Should()
-            .Be(expected.GetString(), "the release inventory pins {0}", Path.GetFileName(path));
     }
 }

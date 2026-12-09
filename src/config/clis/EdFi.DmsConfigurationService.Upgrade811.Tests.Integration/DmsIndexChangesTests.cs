@@ -1,0 +1,269 @@
+// SPDX-License-Identifier: Apache-2.0
+// Licensed to the Ed-Fi Alliance under one or more agreements.
+// The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
+// See the LICENSE and NOTICES files in the project root for more information.
+
+using System.Data.Common;
+using Dapper;
+using FluentAssertions;
+
+namespace EdFi.DmsConfigurationService.Upgrade811.Tests.Integration;
+
+[TestFixture(DatabaseProvider.Postgresql, "ds-5.2-tpdm-sample-homograph", 44)]
+[TestFixture(DatabaseProvider.Mssql, "ds-5.2-tpdm-sample-homograph", 44)]
+[TestFixture(DatabaseProvider.Postgresql, "ds-6.1-sample-homograph", 63)]
+[TestFixture(DatabaseProvider.Mssql, "ds-6.1-sample-homograph", 63)]
+[Category("DmsIndexChanges")]
+[NonParallelizable]
+internal class Given_the_pilot_index_changes(DatabaseProvider provider, string schemaSet, int sourceCount)
+{
+    private readonly DmsTestDatabase _source = new(provider);
+    private readonly DmsTestDatabase _target = new(provider);
+    private DmsIndexChanges _changes = null!;
+    private DmsReleaseIndex OldIndex =>
+        _changes.SourceOnly.Single(i => i.Table == "CommunityOrganizationAddressPeriod");
+    private DmsReleaseIndex NewIndex => _changes.TargetOnly.Single(i => i.Table == "ContactExtensionAddress");
+    private bool Postgres => provider == DatabaseProvider.Postgresql;
+
+    [OneTimeSetUp]
+    public void SetUp()
+    {
+        _changes = DmsReleaseInventory.Load().SchemaSets[schemaSet].LoadIndexChanges(provider)!;
+        _source.CreateEmpty("8.1.0", schemaSet);
+        _source.Provision("source");
+        _target.CreateEmpty("8.1.1-alpha.0.52", schemaSet);
+        _target.Provision("pilot");
+    }
+
+    [OneTimeTearDown]
+    public void TearDown()
+    {
+        _source.Dispose();
+        _target.Dispose();
+    }
+
+    [Test]
+    public void It_recognizes_the_independent_release_catalogs_without_writes()
+    {
+        _changes.SourceOnly.Should().HaveCount(sourceCount);
+        _changes.TargetOnly.Should().HaveCount(sourceCount + 3);
+        var replacement = _changes.TargetOnly.Single(i => i.Table == OldIndex.Table);
+        (replacement.FirstKey, replacement.SecondKey).Should().Be((OldIndex.SecondKey, OldIndex.FirstKey));
+        _changes
+            .SourceOnly.Should()
+            .NotContain(i => i.Schema == NewIndex.Schema && i.Table == NewIndex.Table);
+        foreach (var (db, state) in new[] { (_source, UpgradeState.Pending), (_target, UpgradeState.Target) })
+        {
+            using var tx = db.Connection.BeginTransaction();
+            if (Postgres)
+            {
+                db.Connection.Execute(
+                    "SET TRANSACTION READ ONLY; SET LOCAL quote_all_identifiers = on",
+                    transaction: tx
+                );
+            }
+            long LogRecords() =>
+                db.Connection.ExecuteScalar<long>(
+                    """
+                    SELECT COALESCE(SUM(database_transaction_log_record_count),0) FROM sys.dm_tran_database_transactions
+                    WHERE transaction_id = CURRENT_TRANSACTION_ID() AND database_id = DB_ID()
+                    """,
+                    transaction: tx
+                );
+            long before = Postgres ? 0 : LogRecords();
+            var inspection = _changes.Inspect(db.Connection, provider, tx);
+            inspection.State.Should().Be(state, "{0}", inspection.Detail);
+            if (!Postgres)
+            {
+                LogRecords().Should().Be(before);
+            }
+        }
+    }
+
+    [TestCase("reverse")]
+    [TestCase("include")]
+    [TestCase("unique")]
+    [TestCase("predicate")]
+    [TestCase("descending")]
+    public void It_blocks_a_different_source_definition(string change)
+    {
+        var i = OldIndex;
+        using var tx = _source.Connection.BeginTransaction();
+        Execute(Drop(i), tx);
+        string keys = change switch
+        {
+            "reverse" => $"\"{i.SecondKey}\", \"{i.FirstKey}\"",
+            "descending" => $"\"{i.FirstKey}\" DESC, \"{i.SecondKey}\"",
+            _ => $"\"{i.FirstKey}\", \"{i.SecondKey}\"",
+        };
+        string extra = change switch
+        {
+            "include" => " INCLUDE (\"Ordinal\")",
+            "predicate" => " WHERE \"Ordinal\" > 1",
+            _ => "",
+        };
+        string kind = change == "unique" ? "UNIQUE " : "";
+        Execute($"CREATE {kind}INDEX \"{i.Name}\" ON {Table(i)} ({keys}){extra}", tx);
+        AssertBlocked(tx, i);
+    }
+
+    [Test]
+    public void It_blocks_a_reserved_destination_name()
+    {
+        var i = NewIndex;
+        using var tx = _source.Connection.BeginTransaction();
+        Execute(
+            Postgres
+                ? $"CREATE TABLE \"{i.Schema}\".\"{i.Name}\" (id int)"
+                : $"CREATE STATISTICS \"{i.Name}\" ON {Table(i)} (\"{i.FirstKey}\")",
+            tx
+        );
+        AssertBlocked(tx, i);
+    }
+
+    [Test]
+    public void It_blocks_a_missing_destination_table()
+    {
+        var i = NewIndex;
+        using var tx = _source.Connection.BeginTransaction();
+        Execute(
+            Postgres
+                ? $"ALTER TABLE {Table(i)} RENAME TO \"DifferentName\""
+                : $"EXEC sp_rename '{i.Schema}.{i.Table}', 'DifferentName'",
+            tx
+        );
+        AssertBlocked(tx, i);
+    }
+
+    [Test]
+    public void It_blocks_a_missing_destination_key()
+    {
+        var i = NewIndex;
+        using var tx = _source.Connection.BeginTransaction();
+        Execute(
+            Postgres
+                ? $"ALTER TABLE {Table(i)} RENAME COLUMN \"{i.FirstKey}\" TO \"DifferentKey\""
+                : $"EXEC sp_rename '{i.Schema}.{i.Table}.{i.FirstKey}', 'DifferentKey', 'COLUMN'",
+            tx
+        );
+        AssertBlocked(tx, i);
+    }
+
+    [Test]
+    public void It_blocks_an_incomplete_source_even_when_other_source_definitions_match()
+    {
+        using var tx = _source.Connection.BeginTransaction();
+        Execute(Drop(OldIndex), tx);
+        AssertBlocked(tx, OldIndex);
+    }
+
+    [Test]
+    public void It_blocks_an_obsolete_definition_remaining_alongside_the_complete_target()
+    {
+        var i = OldIndex;
+        using var tx = _target.Connection.BeginTransaction();
+        Execute($"CREATE INDEX \"{i.Name}\" ON {Table(i)} (\"{i.FirstKey}\", \"{i.SecondKey}\")", tx);
+        AssertBlocked(tx, i);
+    }
+
+    [Test]
+    public void It_preserves_a_constraint_backed_source_name()
+    {
+        var i = OldIndex;
+        using var tx = _source.Connection.BeginTransaction();
+        Execute(Drop(i), tx);
+        Execute(
+            $"ALTER TABLE {Table(i)} ADD CONSTRAINT \"{i.Name}\" UNIQUE (\"{i.FirstKey}\", \"{i.SecondKey}\")",
+            tx
+        );
+        AssertBlocked(tx, i);
+    }
+
+    [Test]
+    public void It_blocks_a_source_index_that_is_in_use_or_disabled()
+    {
+        var i = OldIndex;
+        using var tx = _source.Connection.BeginTransaction();
+        Execute(
+            Postgres
+                ? $"ALTER TABLE {Table(i)} CLUSTER ON \"{i.Name}\""
+                : $"ALTER INDEX \"{i.Name}\" ON {Table(i)} DISABLE",
+            tx
+        );
+        AssertBlocked(tx, i);
+    }
+
+    [Test]
+    public void It_blocks_dropping_an_index_referenced_by_an_operator_view()
+    {
+        var i = OldIndex;
+        using var tx = _source.Connection.BeginTransaction();
+        Execute(
+            Postgres
+                ? $"CREATE VIEW edfi.operator_view AS SELECT '\"{i.Schema}\".\"{i.Name}\"'::regclass AS idx"
+                : $"CREATE VIEW edfi.operator_view AS SELECT \"{i.FirstKey}\" FROM {Table(i)} WITH (INDEX(\"{i.Name}\"))",
+            tx
+        );
+        AssertBlocked(tx, i);
+    }
+
+    [Test]
+    public void It_blocks_when_the_principal_cannot_verify_or_change_the_source_indexes()
+    {
+        using var tx = _source.Connection.BeginTransaction();
+        string role = $"idx_reader_{Guid.NewGuid():N}";
+        Execute(Postgres ? $"CREATE ROLE {role}" : $"CREATE USER {role} WITHOUT LOGIN", tx);
+        foreach (var schema in _changes.TargetOnly.Select(i => i.Schema).Distinct())
+        {
+            Execute(
+                Postgres
+                    ? $"GRANT USAGE ON SCHEMA {schema} TO {role}"
+                    : $"GRANT VIEW DEFINITION, ALTER ON SCHEMA::{schema} TO {role}",
+                tx
+            );
+        }
+        Execute(Postgres ? $"SET LOCAL ROLE {role}" : $"EXECUTE AS USER='{role}'", tx);
+        try
+        {
+            var result = _changes.Inspect(_source.Connection, provider, tx);
+            result.State.Should().Be(UpgradeState.Blocked, "{0}", result.Detail);
+            result
+                .Detail.Should()
+                .Contain(Postgres ? "Cannot change release indexes on" : "sys.sql_expression_dependencies");
+        }
+        finally
+        {
+            Execute(Postgres ? "RESET ROLE" : "REVERT", tx);
+        }
+    }
+
+    [Test]
+    public void It_accepts_an_unrelated_operator_index_on_the_affected_table()
+    {
+        using var tx = _source.Connection.BeginTransaction();
+        var i = OldIndex;
+        Execute($"CREATE INDEX operator_index ON {Table(i)} (\"{i.FirstKey}\")", tx);
+        var result = _changes.Inspect(_source.Connection, provider, tx);
+        result.State.Should().Be(UpgradeState.Pending, "{0}", result.Detail);
+        Execute(
+            Postgres
+                ? $"DROP INDEX \"{i.Schema}\".operator_index"
+                : $"DROP INDEX operator_index ON {Table(i)}",
+            tx
+        );
+    }
+
+    private static string Table(DmsReleaseIndex i) => $"\"{i.Schema}\".\"{i.Table}\"";
+
+    private string Drop(DmsReleaseIndex i) =>
+        Postgres ? $"DROP INDEX \"{i.Schema}\".\"{i.Name}\"" : $"DROP INDEX \"{i.Name}\" ON {Table(i)}";
+
+    private static void Execute(string sql, DbTransaction tx) => tx.Connection!.Execute(sql, transaction: tx);
+
+    private void AssertBlocked(DbTransaction tx, DmsReleaseIndex i)
+    {
+        var result = _changes.Inspect(tx.Connection!, provider, tx);
+        result.State.Should().Be(UpgradeState.Blocked, "{0}", result.Detail);
+        result.Detail.Should().Contain(i.QualifiedName);
+    }
+}

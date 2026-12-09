@@ -1,5 +1,11 @@
 {
   "builds": {
+    "pilot": {
+      "commit": "583a09b9c93ef353fff0f342e9323c2845bbe5b8",
+      "packageVersion": "8.1.1-alpha.0.52",
+      "schemaToolsPackageSha256": "bb7b2b052c689464ad070f9901048e3198bd03d202ec132995fbe0830ed1e793",
+      "schemaToolsDllSha256": "ff5c5bc38d9901f89ef098976f767e3b3fbea187c636a638b3878ac4ce37146d"
+    },
     "source": {
       "tag": "v8.1.0",
       "commit": "59937bba526a39526649b0071ceb3342ab359387",
