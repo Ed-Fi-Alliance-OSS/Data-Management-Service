@@ -35,7 +35,6 @@ internal class Given_a_pending_cms_and_ordered_primaries
         {
             db.Create(label);
             MssqlCacheFixture.CreateCache(db.Connection);
-            db.Connection.Execute("ALTER TABLE dms.DocumentCache ADD StreamEtag varchar(64) NOT NULL");
             db.Connection.Execute(
                 "INSERT INTO dms.DocumentCache (DocumentId, DocumentJson, StreamEtag) VALUES (41, @Document, 'EtAg ')",
                 new { Document }
@@ -207,6 +206,40 @@ internal class Given_a_pending_cms_and_ordered_primaries
             VerifyCache(_east, false);
             VerifyCache(_north, false, original);
         }
+    }
+
+    [Test]
+    public void It_blocks_both_modes_before_scanning_a_cache_with_an_enabled_row_filter()
+    {
+        var journal = Journal();
+        const string hiddenDocument = """{"private":1.23456789012345678901234567890123456789}""";
+        _north.Connection.Execute(
+            "INSERT INTO dms.DocumentCache VALUES (249, @hiddenDocument, 'hidden')",
+            new { hiddenDocument }
+        );
+        _north.Connection.Execute(MssqlCacheFixture.FilterCacheRows);
+        _north.Connection.ExecuteScalar<string>("SELECT USER_NAME()").Should().Be("dbo");
+
+        foreach (var mode in new[] { UpgradeMode.DryRun, UpgradeMode.Apply })
+        {
+            var run = Run(mode);
+            run.Exit.Should().Be(1, run.Output);
+            run.Output.Should().Contain("north [Blocked]").And.Contain("FILTER predicate");
+            _cacheReads.Should().BeEquivalentTo("west", "east");
+            _writes.Should().BeEmpty();
+            Journal().Should().Equal(journal);
+            foreach (var db in Primaries)
+            {
+                VerifyCache(db, false);
+            }
+        }
+        _north.Connection.Execute("ALTER SECURITY POLICY dbo.CachePolicy WITH (STATE = OFF)");
+        _north
+            .Connection.ExecuteScalar<string>(
+                "SELECT DocumentJson FROM dms.DocumentCache WHERE DocumentId = 249"
+            )
+            .Should()
+            .Be(hiddenDocument);
     }
 
     [Test]

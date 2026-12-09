@@ -217,13 +217,8 @@ internal class Given_a_pending_projection_claim_and_sql_server_primary(DatabaseP
     [Test]
     public void It_reports_the_missing_hierarchy_column_and_preserves_the_entire_selection_in_both_modes()
     {
-        Connection.Execute(
-            """
-            CREATE TABLE dms.DocumentCache (DocumentId bigint PRIMARY KEY, DocumentJson nvarchar(max) NOT NULL,
-                CONSTRAINT CK_DocumentCache_IsJsonObject CHECK (ISJSON(DocumentJson) = 1 AND LEFT(LTRIM(DocumentJson), 1) = '{'));
-            INSERT INTO dms.DocumentCache VALUES (41, N'{"grade":1}')
-            """
-        );
+        MssqlCacheFixture.CreateCache(Connection);
+        Connection.Execute("""INSERT INTO dms.DocumentCache VALUES (41, N'{"grade":1}', 'etag')""");
         using var cms = new CmsTestDatabase(cmsProvider);
         cms.Create();
         cms.DeployThrough(CmsTestDatabase.BaselineEnd);

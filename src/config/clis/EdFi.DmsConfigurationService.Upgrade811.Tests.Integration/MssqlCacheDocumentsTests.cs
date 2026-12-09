@@ -57,18 +57,12 @@ internal class Given_original_and_converted_cache_documents
 internal class Given_v1_cache_documents() : DmsIdentityFixture(DatabaseProvider.Mssql)
 {
     [SetUp]
-    public void CreateV1Cache() =>
-        Connection.Execute(
-            """
-            CREATE TABLE dms.DocumentCache (DocumentId bigint PRIMARY KEY, DocumentJson nvarchar(max) NOT NULL,
-                CONSTRAINT CK_DocumentCache_IsJsonObject CHECK (ISJSON(DocumentJson) = 1 AND LEFT(LTRIM(DocumentJson), 1) = '{'));
-            """
-        );
+    public void CreateV1Cache() => MssqlCacheFixture.CreateCache(Connection);
 
     private void Populate() =>
         Connection.Execute(
             """
-            INSERT INTO dms.DocumentCache SELECT value, N'{"rows":[{"id":1},{"id":2}]}'
+            INSERT INTO dms.DocumentCache SELECT value, N'{"rows":[{"id":1},{"id":2}]}', 'etag'
             FROM GENERATE_SERIES(1, 300)
             """
         );
@@ -81,7 +75,7 @@ internal class Given_v1_cache_documents() : DmsIdentityFixture(DatabaseProvider.
         string large = $$"""{ "n" : 1e0, "text" : "\u0061\"{{new string('x', 100_000)}}" }""";
         string deep = string.Concat(Enumerable.Repeat("{\"nested\":", 128)) + "1" + new string('}', 128);
         Connection.Execute(
-            "INSERT INTO dms.DocumentCache VALUES (@min, @large), (@max, @deep)",
+            "INSERT INTO dms.DocumentCache VALUES (@min, @large, 'large'), (@max, @deep, 'deep')",
             new
             {
                 min = long.MinValue,
