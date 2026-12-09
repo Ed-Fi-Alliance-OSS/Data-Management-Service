@@ -111,7 +111,9 @@ internal class Given_a_pending_cms_upgrade(DatabaseProvider provider)
         using var output = new StringWriter();
         using var error = new StringWriter();
         var preflight = new SelectionPreflight(output, _inspector.Inspect, pending =>
-            UpgradeCommand.ApplyPending(pending, output, error, writer.Apply)
+            UpgradeCommand.ApplyPending(pending, output, error, writer.Apply, _ =>
+                throw new AssertionException("Unexpected primary.")
+            )
         );
         var selection = new UpgradeSelection(_cms.Selection, []);
 

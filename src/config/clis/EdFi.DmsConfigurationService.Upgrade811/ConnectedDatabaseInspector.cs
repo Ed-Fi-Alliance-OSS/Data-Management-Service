@@ -72,6 +72,17 @@ internal sealed class ConnectedDatabaseInspector(
         DatabaseSelection database
     )
     {
+        return InspectDatabaseFacts(connection, expectedDatabase, database)
+            ?? inspectRelease(connection, database);
+    }
+
+    internal static DatabaseInspection? InspectDatabaseFacts(
+        DbConnection connection,
+        string expectedDatabase,
+        DatabaseSelection database,
+        DbTransaction? transaction = null
+    )
+    {
         var cms = database.SchemaSet is null;
         var postgres = database.Provider == DatabaseProvider.Postgresql;
         var journalSchema = postgres ? "public" : "dbo";
@@ -84,7 +95,8 @@ internal sealed class ConnectedDatabaseInspector(
                 FirstTable = cms ? "dmscs_SchemaVersions" : "EffectiveSchema",
                 SecondSchema = cms ? "dmscs" : "dms",
                 SecondTable = cms ? "DataStore" : "SchemaComponent",
-            }
+            },
+            transaction
         );
 
         if (!facts.MatchesDatabase)
@@ -117,6 +129,6 @@ internal sealed class ConnectedDatabaseInspector(
             );
         }
 
-        return inspectRelease(connection, database);
+        return null;
     }
 }

@@ -25,8 +25,9 @@ internal static class UpgradeCommand
                     : dms.Inspect(connection, database)
         );
         var cms = new CmsUpgrade(CmsUpgrade.Deploy, inspector.Inspect);
+        var primary = new MssqlCacheUpgrade(dms);
         var preflight = new SelectionPreflight(Console.Out, inspector.Inspect, pending =>
-            ApplyPending(pending, Console.Out, Console.Error, cms.Apply)
+            ApplyPending(pending, Console.Out, Console.Error, cms.Apply, primary.Apply)
         );
         return Run(args, Console.Error, preflight.Run);
     }
@@ -36,21 +37,12 @@ internal static class UpgradeCommand
         TextWriter output,
         TextWriter error,
         Func<DatabaseSelection, DatabaseInspection> applyCms,
-        Func<DatabaseSelection, DatabaseInspection>? applyPrimary = null
+        Func<DatabaseSelection, DatabaseInspection> applyPrimary
     )
     {
-        // Until the primary writer ships, reject an unsupported selection before changing its CMS.
-        if (applyPrimary is null && pending.FirstOrDefault(db => db.SchemaSet is not null) is { } primary)
-        {
-            error.WriteLine(
-                $"{primary.Label} [Blocked] The DMS primary writer is unavailable in this build."
-            );
-            return 1;
-        }
-
         foreach (var database in pending)
         {
-            var result = database.SchemaSet is null ? applyCms(database) : applyPrimary!(database);
+            var result = database.SchemaSet is null ? applyCms(database) : applyPrimary(database);
             if (result.State != UpgradeState.Target)
             {
                 error.WriteLine($"{database.Label} [Stopped] {result.Detail}");

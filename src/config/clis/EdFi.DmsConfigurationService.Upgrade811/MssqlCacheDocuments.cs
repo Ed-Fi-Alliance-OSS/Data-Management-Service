@@ -19,7 +19,7 @@ internal static class MssqlCacheDocuments
         MaxDepth = 128, // SQL Server's native json nesting limit.
     };
 
-    internal static DatabaseInspection Inspect(DbConnection connection)
+    internal static DatabaseInspection Inspect(DbConnection connection, DbTransaction? transaction = null)
     {
         long firstId = long.MinValue;
         while (true)
@@ -30,10 +30,11 @@ internal static class MssqlCacheDocuments
                     SELECT TOP (@BatchSize) DocumentId FROM dms.DocumentCache
                     WHERE DocumentId >= @firstId ORDER BY DocumentId
                     """,
-                    new { BatchSize, firstId }
+                    new { BatchSize, firstId },
+                    transaction
                 )
                 .AsList();
-            if (ids.Count > 0 && InspectBatch(connection, ids) is { } blocker)
+            if (ids.Count > 0 && InspectBatch(connection, ids, transaction) is { } blocker)
             {
                 return blocker;
             }
@@ -48,7 +49,11 @@ internal static class MssqlCacheDocuments
         }
     }
 
-    private static DatabaseInspection? InspectBatch(DbConnection connection, IReadOnlyList<long> ids)
+    private static DatabaseInspection? InspectBatch(
+        DbConnection connection,
+        IReadOnlyList<long> ids,
+        DbTransaction? transaction
+    )
     {
         try
         {
@@ -59,6 +64,7 @@ internal static class MssqlCacheDocuments
                 FROM dms.DocumentCache WHERE DocumentId IN @ids ORDER BY DocumentId
                 """,
                 new { ids },
+                transaction,
                 buffered: false
             );
             int index = 0;
@@ -87,7 +93,7 @@ internal static class MssqlCacheDocuments
             }
             foreach (long id in ids)
             {
-                if (InspectBatch(connection, [id]) is { } blocker)
+                if (InspectBatch(connection, [id], transaction) is { } blocker)
                 {
                     return blocker;
                 }
