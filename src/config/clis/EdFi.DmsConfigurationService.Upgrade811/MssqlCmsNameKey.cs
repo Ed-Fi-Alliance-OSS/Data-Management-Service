@@ -57,6 +57,31 @@ internal static class MssqlCmsNameKey
         ORDER BY ic.key_ordinal
         """;
 
+    // Incoming foreign keys can live in another schema; require database-wide visibility before 0040 drops the key.
+    private const string CanVerifyIncomingForeignKeys = """
+        SELECT CAST(CASE WHEN HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'VIEW DEFINITION') = 1
+            AND NOT EXISTS (
+                SELECT 1 FROM sys.database_permissions p JOIN sys.user_token u ON u.principal_id = p.grantee_principal_id
+                WHERE p.state = 'D' AND p.permission_name IN ('VIEW DEFINITION', 'CONTROL')
+                    AND ((p.class = 1 AND OBJECT_NAME(p.major_id) IS NULL)
+                         OR (p.class = 3 AND (SCHEMA_NAME(p.major_id) IS NULL
+                             OR ISNULL(HAS_PERMS_BY_NAME(SCHEMA_NAME(p.major_id), 'SCHEMA', 'VIEW DEFINITION'), 0) <> 1)))
+            ) THEN 1 ELSE 0 END AS bit)
+        """;
+
+    private const string IncomingUniquenessForeignKey = """
+        SELECT CAST(CASE WHEN EXISTS (
+            SELECT 1
+            FROM sys.key_constraints k
+            JOIN sys.foreign_keys fk
+              ON fk.referenced_object_id = k.parent_object_id
+             AND fk.key_index_id = k.unique_index_id
+            WHERE k.parent_object_id = OBJECT_ID(N'dmscs.DataStore', N'U')
+              AND k.type = 'UQ'
+              AND k.name = N'UX_DataStore_TenantId_Name'
+        ) THEN 1 ELSE 0 END AS bit)
+        """;
+
     private sealed record Key(bool Valid, string? Expression);
 
     internal static string? Inspect(DbConnection connection, CmsJournal journal, JsonElement catalog)
@@ -125,7 +150,23 @@ internal static class MssqlCmsNameKey
         {
             return "DataStore UX_DataStore_TenantId_Name must enforce the approved ordered, unfiltered unique key.";
         }
-        return journal.CheckNameKeyBoundary(key is not null, canonical);
+        var boundary = journal.CheckNameKeyBoundary(key is not null, canonical);
+        if (boundary is not null)
+        {
+            return boundary;
+        }
+        if (journal.IsPending(CmsJournal.Uniqueness) && !canonical)
+        {
+            if (!connection.ExecuteScalar<bool>(CanVerifyIncomingForeignKeys))
+            {
+                return "Cannot verify foreign-key dependencies on DataStore UX_DataStore_TenantId_Name without database-wide VIEW DEFINITION visibility.";
+            }
+            if (connection.ExecuteScalar<bool>(IncomingUniquenessForeignKey))
+            {
+                return "DataStore UX_DataStore_TenantId_Name is referenced by a foreign key and cannot be replaced by 0040.";
+            }
+        }
+        return null;
     }
 
     internal static string[] UniqueKeyColumns(DbConnection connection, string table, string constraint) =>

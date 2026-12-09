@@ -106,6 +106,27 @@ internal static class MssqlCmsObjects
             AND (i.has_filter = 0 OR i.filter_definition IS NOT NULL)
         """;
 
+    private const string EligibleParentKey = """
+        SELECT CAST(CASE WHEN EXISTS (
+            SELECT 1
+            FROM sys.tables t
+            JOIN sys.columns c ON c.object_id = t.object_id AND c.name = N'Id'
+            JOIN sys.indexes i ON i.object_id = t.object_id
+            JOIN sys.index_columns ic ON ic.object_id = i.object_id AND ic.index_id = i.index_id
+                AND ic.key_ordinal = 1 AND ic.is_included_column = 0 AND ic.column_id = c.column_id
+            WHERE t.object_id = OBJECT_ID(@Table, N'U')
+              AND t.temporal_type <> 1 AND t.is_memory_optimized = 0
+              AND t.is_external = 0 AND t.is_filetable = 0
+              AND c.system_type_id = TYPE_ID(@Type)
+              AND i.is_unique = 1 AND i.type IN (1, 2)
+              AND i.is_disabled = 0 AND i.is_hypothetical = 0 AND i.has_filter = 0
+              AND NOT EXISTS (
+                  SELECT 1 FROM sys.index_columns more
+                  WHERE more.object_id = i.object_id AND more.index_id = i.index_id AND more.key_ordinal > 1
+              )
+        ) THEN 1 ELSE 0 END AS bit)
+        """;
+
     internal static string? Inspect(DbConnection connection, CmsJournal journal, JsonElement catalog)
     {
         var objects = connection
@@ -131,12 +152,24 @@ internal static class MssqlCmsObjects
             return boundary;
         }
 
-        if (
-            (journal.IsPending(CmsJournal.Manage) || !objects.ContainsKey(Target))
-            && !connection.ExecuteScalar<bool>(CanVerifyAbsentNames)
-        )
+        if (journal.IsPending(CmsJournal.Manage) || !objects.ContainsKey(Target))
         {
-            return "Cannot verify the names required by the pending CMS scripts without visibility of dmscs object definitions.";
+            if (!connection.ExecuteScalar<bool>(CanVerifyAbsentNames))
+            {
+                return "Cannot verify the names required by the pending CMS scripts without visibility of dmscs object definitions.";
+            }
+            foreach (var (table, type) in new[] { ("Tenant", "bigint"), ("DataStore", "int") })
+            {
+                if (
+                    !connection.ExecuteScalar<bool>(
+                        EligibleParentKey,
+                        new { Table = $"dmscs.{table}", Type = type }
+                    )
+                )
+                {
+                    return $"Pending CMS foreign keys require dmscs.{table}(Id) to resolve to an FK-compatible column backed by an eligible single-column unique key.";
+                }
+            }
         }
 
         var defaultCollation = connection.QuerySingle<string>(
