@@ -15,6 +15,12 @@ internal abstract class MssqlCacheFixture() : DmsIdentityFixture(DatabaseProvide
     private const string LegacyPredicate =
         "ISJSON([DocumentJson]) = 1 AND LEFT(LTRIM([DocumentJson]), 1) = '{'";
     protected const string NativeCheck = "ISJSON([DocumentJson], OBJECT) = 1";
+    internal const string FilterCacheRows = """
+        EXEC(N'CREATE FUNCTION dbo.VisibleDocument(@id bigint) RETURNS TABLE WITH SCHEMABINDING
+               AS RETURN SELECT 1 AS visible WHERE @id <> 249');
+        EXEC(N'CREATE SECURITY POLICY dbo.CachePolicy
+               ADD FILTER PREDICATE dbo.VisibleDocument(DocumentId) ON dms.DocumentCache WITH (STATE = ON)')
+        """;
     protected const string Marker = """
         CREATE TABLE dms.MssqlPhysicalSchema (
             SingletonId smallint NOT NULL,
@@ -39,7 +45,8 @@ internal abstract class MssqlCacheFixture() : DmsIdentityFixture(DatabaseProvide
         connection.Execute(
             $"""
             CREATE TABLE dms.DocumentCache (
-                DocumentId bigint PRIMARY KEY, DocumentJson {carrier}, CONSTRAINT {Check} CHECK ({predicate})
+                DocumentId bigint PRIMARY KEY, DocumentJson {carrier}, StreamEtag varchar(64) NOT NULL,
+                CONSTRAINT {Check} CHECK ({predicate})
             )
             """
         );
@@ -114,7 +121,7 @@ internal class Given_a_sql_server_document_cache : MssqlCacheFixture
     {
         CreateCache();
         Inspect(Primary).State.Should().Be(UpgradeState.Pending);
-        Connection.Execute("INSERT INTO dms.DocumentCache VALUES (23, N'{\"school\":17}')");
+        Connection.Execute("INSERT INTO dms.DocumentCache VALUES (23, N'{\"school\":17}', '0123')");
         Connection.Execute($"ALTER TABLE dms.DocumentCache DROP CONSTRAINT {Check}");
         Connection.Execute("ALTER TABLE dms.DocumentCache ALTER COLUMN DocumentJson json NOT NULL");
         Connection.Execute($"ALTER TABLE dms.DocumentCache ADD CONSTRAINT {Check} CHECK ({NativeCheck})");
@@ -229,6 +236,50 @@ internal class Given_a_sql_server_document_cache : MssqlCacheFixture
         var result = Inspect(Primary);
         result.State.Should().Be(UpgradeState.Blocked);
         result.Detail.Should().Contain(reason);
+    }
+
+    [TestCase("ALTER TABLE dms.DocumentCache DROP COLUMN StreamEtag")]
+    [TestCase("ALTER TABLE dms.DocumentCache ALTER COLUMN StreamEtag varchar(65) NOT NULL")]
+    [TestCase("ALTER TABLE dms.DocumentCache ALTER COLUMN StreamEtag varchar(64) NULL")]
+    [TestCase(
+        "ALTER TABLE dms.DocumentCache DROP COLUMN StreamEtag; ALTER TABLE dms.DocumentCache ADD StreamEtag AS ISNULL(CONVERT(varchar(64), DocumentId), '') PERSISTED"
+    )]
+    [TestCase(
+        "CREATE TYPE dbo.cache_etag FROM varchar(64) NOT NULL; EXEC(N'ALTER TABLE dms.DocumentCache ALTER COLUMN StreamEtag dbo.cache_etag NOT NULL')"
+    )]
+    public void It_requires_the_released_stored_etag_only_for_conversion(string change)
+    {
+        CreateCache();
+        Connection.Execute(change);
+        var result = Inspect(Primary);
+        result.State.Should().Be(UpgradeState.Blocked);
+        result.Detail.Should().Contain("StreamEtag").And.Contain("varchar(64) NOT NULL");
+        InspectConnected(DmsTestDatabase.CacheInventory(MssqlCacheTarget.Legacy))
+            .State.Should()
+            .Be(UpgradeState.Target);
+    }
+
+    [TestCase("PK_MssqlPhysicalSchema")]
+    [TestCase("CK_MssqlPhysicalSchema_Singleton")]
+    public void It_requires_available_marker_constraint_names(string name)
+    {
+        CreateCache();
+        Connection.Execute($"CREATE TABLE dbo.OperatorData (Id int CONSTRAINT {name} PRIMARY KEY)");
+        Inspect(Primary).State.Should().Be(UpgradeState.Pending);
+        Connection.Execute("ALTER SCHEMA dms TRANSFER dbo.OperatorData");
+        var result = Inspect(Primary);
+        result.State.Should().Be(UpgradeState.Blocked);
+        result.Detail.Should().Contain($"dms.{name}");
+    }
+
+    [Test]
+    public void It_accepts_a_disabled_cache_filter()
+    {
+        CreateCache();
+        Connection.Execute(FilterCacheRows);
+        Connection.Execute("ALTER SECURITY POLICY dbo.CachePolicy WITH (STATE = OFF)");
+        var result = Inspect(Primary);
+        result.State.Should().Be(UpgradeState.Pending, result.Detail);
     }
 
     [Test]

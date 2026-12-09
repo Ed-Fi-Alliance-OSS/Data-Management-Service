@@ -32,11 +32,23 @@ internal static class MssqlCacheSchema
         """;
 
     // Run only for a pending conversion, with the owner visibility established by the version guard.
-    private const string AlterDependency = """
+    private const string ConversionBlocker = """
         DECLARE @cache int = OBJECT_ID(N'dms.DocumentCache', N'U');
         DECLARE @column int = COLUMNPROPERTY(@cache, N'DocumentJson', 'ColumnId');
         DECLARE @check int = OBJECT_ID(N'dms.CK_DocumentCache_IsJsonObject', N'C');
         SELECT CASE
+          WHEN EXISTS (
+              SELECT 1 FROM sys.security_predicates p
+              JOIN sys.security_policies policy ON policy.object_id = p.object_id
+              WHERE p.target_object_id = @cache AND p.predicate_type_desc = N'FILTER' AND policy.is_enabled = 1
+          ) THEN 'an enabled row-level security FILTER predicate on dms.DocumentCache'
+          WHEN NOT EXISTS (
+              SELECT 1 FROM sys.columns WHERE object_id = @cache
+                AND name COLLATE Latin1_General_100_BIN2 = N'StreamEtag'
+                AND user_type_id = TYPE_ID(N'varchar') AND max_length = 64 AND is_nullable = 0 AND is_computed = 0
+          ) THEN 'a missing or incompatible dms.DocumentCache.StreamEtag (requires a stored built-in varchar(64) NOT NULL)'
+          WHEN OBJECT_ID(N'dms.PK_MssqlPhysicalSchema') IS NOT NULL THEN 'the occupied name dms.PK_MssqlPhysicalSchema'
+          WHEN OBJECT_ID(N'dms.CK_MssqlPhysicalSchema_Singleton') IS NOT NULL THEN 'the occupied name dms.CK_MssqlPhysicalSchema_Singleton'
           WHEN EXISTS (
               SELECT 1 FROM sys.columns WHERE object_id = @cache AND column_id = @column
                 AND (default_object_id <> 0 OR rule_object_id <> 0 OR encryption_type IS NOT NULL
@@ -190,9 +202,9 @@ internal static class MssqlCacheSchema
             );
         }
 
-        var dependency = connection.QuerySingle<string?>(AlterDependency, transaction: transaction);
-        return dependency is null
+        var blocker = connection.QuerySingle<string?>(ConversionBlocker, transaction: transaction);
+        return blocker is null
             ? MssqlCacheDocuments.Inspect(connection, transaction)
-            : new(UpgradeState.Blocked, $"DocumentJson conversion is blocked by {dependency}.");
+            : new(UpgradeState.Blocked, $"DocumentJson conversion is blocked by {blocker}.");
     }
 }

@@ -16,11 +16,7 @@ internal class Given_a_transactional_cache_conversion : MssqlCacheFixture
     private readonly DmsSchemaIdentity _schema = new(DmsTestDatabase.CacheInventory());
 
     [SetUp]
-    public void CreateV1()
-    {
-        CreateCache();
-        Connection.Execute("ALTER TABLE dms.DocumentCache ADD StreamEtag varchar(64) NOT NULL");
-    }
+    public void CreateV1() => CreateCache();
 
     private void Populate() =>
         Connection.Execute(
@@ -164,6 +160,7 @@ internal class Given_a_transactional_cache_conversion : MssqlCacheFixture
     }
 
     [TestCase("UPDATE dms.SchemaComponent SET ProjectVersion = 'other'", "SchemaComponent")]
+    [TestCase(FilterCacheRows, "FILTER predicate")]
     [TestCase(
         "CREATE INDEX extra_document ON dms.DocumentCache (DocumentId) INCLUDE (DocumentJson)",
         "an index"
@@ -181,9 +178,20 @@ internal class Given_a_transactional_cache_conversion : MssqlCacheFixture
         Inspect(Primary).State.Should().Be(UpgradeState.Pending);
         Connection.Execute(change);
         var before = ReadCache();
-        var result = new DmsPrimaryUpgrade(_schema).Apply(Primary);
+        var commands = new List<string>();
+        var result = SqlClientCommandTrace.Observe(
+            command =>
+            {
+                if (command.Connection!.Database == Connection.Database)
+                {
+                    commands.Add(command.CommandText);
+                }
+            },
+            () => new DmsPrimaryUpgrade(_schema).Apply(Primary)
+        );
         result.State.Should().Be(UpgradeState.Blocked);
         result.Detail.Should().Contain(reason);
+        commands.Should().NotContain(sql => sql.Contains("ALTER TABLE dms.DocumentCache"));
         Connection
             .ExecuteScalar<string>(
                 """
