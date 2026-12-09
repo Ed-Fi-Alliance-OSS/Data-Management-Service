@@ -517,8 +517,10 @@ The capture contract is unchanged:
 - A miss at any level yields no target.
 - More than one match at any level fails the statement. Every link and the root stay scalar
   subqueries; a root joined to the links instead would silently assign one of two matching rows.
-- The capture is still statement 1, and still one SQL statement. It reads one snapshot under read
-  committed snapshot isolation and returns one result set, with no extra round trip.
+- The capture is still statement 1, and still one SQL statement: its lookups and the root read
+  one snapshot under read committed snapshot isolation, and `dms.Document` is read under the
+  capture's `UPDLOCK`, which waits for an uncommitted change and then reads the committed row, as
+  before. It returns one result set, with no extra round trip.
 - The ordered-segments path uses the same form.
 
 PostgreSQL, and keys of scalars only on either engine, keep the inline predicate. The form keeps
