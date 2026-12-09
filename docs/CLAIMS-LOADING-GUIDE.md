@@ -767,7 +767,7 @@ writes nothing unless the result is safe:
 | DS 6.1 root survey domain without a Reader assignment | `Read` and `ReadChanges` are added |
 | Compatible partial Reader assignment (only one action, or none) | The missing action(s) are appended; existing action objects, order and spelling are kept |
 | Reader already correct, in any letter case | Not changed: no hierarchy write, no token or audit change |
-| DS 5.2 survey domain nested under `relationshipBasedData` with the inherited actions | Not changed |
+| DS 5.2 survey domain nested under `relationshipBasedData` | Diagnostic no-op; existing policy is not audited or changed |
 | Anything else (see below) | The deployment stops with an error naming `0043_Add_APIPublisherReader_Survey_Reads`, a stable reason and the JSON location; nothing is written and the script is not journaled |
 
 Conflicts, each reported by its reason: `hierarchy-missing`, `multiple-hierarchies`,

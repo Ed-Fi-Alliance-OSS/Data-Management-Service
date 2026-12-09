@@ -15,13 +15,12 @@ namespace EdFi.DataManagementService.Tests.E2E.StepDefinitions;
 
 /// <summary>
 /// One survey-domain row the fixture writer created: the route it lives on, the identity DMS assigned to it,
-/// the payload that was stored, a valid payload for an identity that does not exist yet (the POST
-/// candidate) and a payload that is a valid update of the stored row.
+/// a valid payload for an identity that does not exist yet (the POST candidate) and a payload that
+/// is a valid update of the stored row.
 /// </summary>
 internal sealed record PublisherSurveyFixture(
     string Endpoint,
     string Id,
-    JsonObject StoredPayload,
     JsonObject CreateCandidatePayload,
     JsonObject UpdatePayload
 );
@@ -786,12 +785,7 @@ public partial class StepDefinitions
                 ["sourceSystemDescriptor"] = Descriptor("SourceSystemDescriptor"),
             };
 
-        async Task<PublisherSurveyFixture> AddAsync(
-            string route,
-            JsonObject stored,
-            JsonObject candidate,
-            JsonObject update
-        )
+        async Task AddAsync(string route, JsonObject stored, JsonObject candidate, JsonObject update)
         {
             string id = await PublisherCreateAsync(route, stored);
             id.Should().NotBeNullOrEmpty($"{route} returns the identity of the row it created");
@@ -799,9 +793,8 @@ public partial class StepDefinitions
             status
                 .Should()
                 .Be(HttpStatusCode.OK, $"the writer reads the fixture before the Reader is tried: {body}");
-            PublisherSurveyFixture fixture = new(route, id, stored, candidate, update);
+            PublisherSurveyFixture fixture = new(route, id, candidate, update);
             fixtures.Add(fixture);
-            return fixture;
         }
 
         async Task AuxiliaryAsync(string route, string logicalIdentity, JsonObject payload) =>

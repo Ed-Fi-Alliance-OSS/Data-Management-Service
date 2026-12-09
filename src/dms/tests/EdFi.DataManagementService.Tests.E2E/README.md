@@ -158,7 +158,7 @@ shipped `SeedLoader` and `EdFiSandbox` claim sets in one authorized namespace
 (`uri://ed-fi.org/DMS1677/Allowed`) and one excluded namespace (`uri://ns2.org/DMS1677/Denied`); the Reader
 is never imported or redefined. The feature is tagged `@reset-data-before-scenario`, so every scenario and
 outline row starts from an empty data store. It needs a DS 6.1 stack (`-DataStandardVersion 6.1`) whose CMS
-catalog carries the T1 Reader assignment: a catalog that was populated from an older source does not pick
+catalog carries the Reader `Read` and `ReadChanges` assignment on `surveyDomain`: a catalog that was populated from an older source does not pick
 it up by rebuilding, only through migration `0043`, so use a freshly provisioned catalog. Rebuild the
 images after changing containerized code; do not pass `-SkipDockerBuild` in that case.
 

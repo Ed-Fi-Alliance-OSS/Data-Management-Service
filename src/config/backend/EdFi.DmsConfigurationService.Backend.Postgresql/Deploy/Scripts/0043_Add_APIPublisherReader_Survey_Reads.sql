@@ -17,8 +17,8 @@
 --   * Root domain: only the missing Read / ReadChanges action objects are appended, in that order,
 --     to the Reader assignment, which is created only when absent. A compatible assignment keeps its
 --     spelling, action objects and order.
---   * Nested domain (DS 5.2): the Reader inherits the actions; nothing is added.
---   * Whatever the placement, the resulting effective Reader policy of every survey leaf must be
+--   * Nested domain (DS 5.2): diagnostic no-op; existing policy is not audited or changed.
+--   * For a root domain, the resulting effective Reader policy of every survey leaf must be
 --     exactly Read and ReadChanges, each NamespaceBased, using the resolver's leaf-to-root union and
 --     nearest-default rules. Any other state is a conflict: the script raises an exception naming a
 --     stable reason and the JSON location, writes nothing and is not journaled.
@@ -84,7 +84,6 @@ DECLARE
     included boolean;
     cur_path text[];
     loc text;
-    reason text;
     names text[];
     expected_name text;
 BEGIN
@@ -190,6 +189,11 @@ BEGIN
         placement := 'nested';
     ELSE
         RAISE EXCEPTION '%: survey-domain-placement (hierarchy %, location %)', c_script, hierarchy_id, loc;
+    END IF;
+
+    IF placement = 'nested' THEN
+        RAISE NOTICE '%: DS 5.2 survey domain; not applicable, catalog unchanged.', c_script;
+        RETURN;
     END IF;
 
     -- Shape and ambiguity of every node that takes part in the Reader's effective policy: the

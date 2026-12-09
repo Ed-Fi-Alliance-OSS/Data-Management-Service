@@ -14,8 +14,9 @@
 --     domain, at the root (DS 6.1) or directly under relationshipBasedData (DS 5.2), and exactly
 --     one catalog claim set equivalent to the Reader.
 --   * Root domain: only the missing Read / ReadChanges action objects are appended, in that order;
---     the assignment is created only when absent. Nested domain: nothing is added.
---   * The resulting effective Reader policy of every survey leaf must be exactly Read and
+--     the assignment is created only when absent.
+--   * Nested domain (DS 5.2): diagnostic no-op; existing policy is not audited or changed.
+--   * For a root domain, the resulting effective Reader policy of every survey leaf must be exactly Read and
 --     ReadChanges, each NamespaceBased, by the resolver's leaf-to-root union and nearest-default
 --     rules. Anything else raises an error naming a stable reason and JSON location, writes
 --     nothing and is not journaled.
@@ -260,6 +261,13 @@ BEGIN TRY
     BEGIN
         SET @msg = CONCAT(@script, N': survey-domain-placement (hierarchy ', @hierarchyId, N', location ', @dp, N')');
         THROW 50000, @msg, 1;
+    END;
+
+    IF @placement = N'nested'
+    BEGIN
+        PRINT CONCAT(@script, N': DS 5.2 survey domain; not applicable, catalog unchanged.');
+        COMMIT TRANSACTION;
+        RETURN;
     END;
 
     -- The claims that take part in the Reader's effective policy: the domain, its descendants and

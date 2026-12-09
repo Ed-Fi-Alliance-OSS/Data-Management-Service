@@ -539,7 +539,12 @@ public class Given_PublisherReaderSurvey_a_partial_root_assignment
                 .Should()
                 .OnlyContain(kv => kv.Value == "Read=NamespaceBased;ReadChanges=NamespaceBased")
                 .And.HaveCount(9);
-            _ = before;
+            JsonNode expectedReader = SurveyCatalog.ReaderOf(SurveyCatalog.Domain(before))!;
+            foreach (string action in new[] { "Read", "ReadChanges" }.Except(existing))
+            {
+                expectedReader["actions"]!.AsArray().Add(new JsonObject { ["name"] = action });
+            }
+            JsonNode.DeepEquals(after, before).Should().BeTrue("only missing Reader actions are appended");
         }
         finally
         {
@@ -619,13 +624,24 @@ public class Given_PublisherReaderSurvey_an_already_correct_catalog
 [TestFixture]
 public class Given_PublisherReaderSurvey_a_ds52_catalog
 {
-    [Test]
-    public async Task It_keeps_inherited_ds52_policy_unchanged()
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task It_keeps_inherited_ds52_policy_unchanged(bool readOnlyCustomization)
     {
         SurveyCatalog catalog = new();
         try
         {
             await catalog.PrepareAsync("5.2", oldCatalog: false);
+            if (readOnlyCustomization)
+            {
+                await catalog.MutateAsync(hierarchy =>
+                {
+                    JsonNode reader = SurveyCatalog.ReaderOf(
+                        SurveyCatalog.Claim(hierarchy, SurveyCatalog.RelationshipBasedData)
+                    )!;
+                    reader["actions"] = new JsonArray(new JsonObject { ["name"] = "Read" });
+                });
+            }
             JsonArray roots = await catalog.RootsAsync();
             SurveyCatalog.ReaderOf(SurveyCatalog.Domain(roots)).Should().BeNull("DS 5.2 Reader is inherited");
             SurveyCatalog.State before = await catalog.SnapshotAsync();
@@ -636,11 +652,21 @@ public class Given_PublisherReaderSurvey_a_ds52_catalog
             SurveyCatalog.State after = await catalog.SnapshotAsync();
             after.Hierarchy.Should().Equal(before.Hierarchy);
             after.ClaimSets.Should().Equal(before.ClaimSets);
+            after.ResourceClaims.Should().Equal(before.ResourceClaims);
             (await catalog.AuditAsync()).Should().Be(auditBefore);
+            before.Journal.Should().NotContain(SurveyCatalog.ScriptName);
+            after.Journal.Count(s => s == SurveyCatalog.ScriptName).Should().Be(1);
             SortedDictionary<string, string> reader = await catalog.EffectiveAsync(SurveyCatalog.Reader);
             foreach (string leaf in SurveyCatalog.Leaves("5.2"))
             {
-                reader[leaf].Should().Be("Read=NamespaceBased;ReadChanges=NamespaceBased", leaf);
+                reader[leaf]
+                    .Should()
+                    .Be(
+                        readOnlyCustomization
+                            ? "Read=NamespaceBased"
+                            : "Read=NamespaceBased;ReadChanges=NamespaceBased",
+                        leaf
+                    );
             }
         }
         finally
@@ -1051,18 +1077,6 @@ public class Given_PublisherReaderSurvey_conflicting_policy
                         """
                     ),
                 "reader-catalog-duplicate"
-            ),
-            Case(
-                "ds52_inheritance_customised",
-                roots =>
-                {
-                    JsonNode reader = SurveyCatalog.ReaderOf(
-                        SurveyCatalog.Claim(roots, SurveyCatalog.RelationshipBasedData)
-                    )!;
-                    reader["actions"]!.AsArray().RemoveAt(1);
-                },
-                "reader-effective-policy",
-                standard: "5.2"
             ),
             // Inconsistent or malformed stored catalogs (M07).
             Case(
