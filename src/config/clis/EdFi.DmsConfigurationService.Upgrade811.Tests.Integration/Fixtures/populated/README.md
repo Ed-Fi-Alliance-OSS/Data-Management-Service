@@ -78,4 +78,4 @@ python fixture.py verify-source "$CONFIG" "$EVIDENCE"
 
 `cache.json` records the full DocumentId set, UUID, version, original JSON text and hex-encoded StreamEtag bytes. PostgreSQL supplies its stored jsonb value as text. SQL Server supplies its original nvarchar value. `verify-source` compares the exact stored text and bytes from a new connection. Each mismatch returns a nonzero exit. If seeding is interrupted, recreate the disposable source pair and use a fresh evidence directory.
 
-During the later rehearsal, run `compare-db` while writers are still offline. It compares the same observations and ETag bytes and permits equivalent numeric and object representations in the converted JSON. After restarting the pinned target services on these databases, run `compare-api` with the original client before making new test writes. Retain the private source pair and evidence until that rehearsal is complete.
+Keep the quiesced pair and private evidence for the offline upgrade, fresh catalog comparison and target API replay. [Populated release rehearsal](REHEARSAL.md)
