@@ -38,8 +38,7 @@ internal sealed class CmsUpgrade(
 
     internal DatabaseInspection Apply(DatabaseSelection database)
     {
-        const string deploymentFailure =
-            "The CMS database deployer failed. Keep services offline and rerun dry-run.";
+        const string deploymentFailure = "The CMS database deployer failed.";
         try
         {
             if (deploy(database) is not DatabaseDeployResult.DatabaseDeploySuccess)

@@ -18,6 +18,17 @@ internal static class UpgradeCommand
     private static int Main(string[] args)
     {
         var dms = new DmsSchemaIdentity(DmsReleaseInventory.Load());
+        var preflight = CreatePreflight(Console.Out, Console.Error, dms, new MssqlCacheUpgrade(dms));
+        return Run(args, Console.Error, preflight.Run);
+    }
+
+    internal static SelectionPreflight CreatePreflight(
+        TextWriter output,
+        TextWriter error,
+        DmsSchemaIdentity dms,
+        MssqlCacheUpgrade primary
+    )
+    {
         var inspector = new ConnectedDatabaseInspector(
             (connection, database) =>
                 database.SchemaSet is null
@@ -25,11 +36,9 @@ internal static class UpgradeCommand
                     : dms.Inspect(connection, database)
         );
         var cms = new CmsUpgrade(CmsUpgrade.Deploy, inspector.Inspect);
-        var primary = new MssqlCacheUpgrade(dms);
-        var preflight = new SelectionPreflight(Console.Out, inspector.Inspect, pending =>
-            ApplyPending(pending, Console.Out, Console.Error, cms.Apply, primary.Apply)
+        return new SelectionPreflight(output, inspector.Inspect, pending =>
+            ApplyPending(pending, output, error, cms.Apply, primary.Apply)
         );
-        return Run(args, Console.Error, preflight.Run);
     }
 
     internal static int ApplyPending(
@@ -40,18 +49,28 @@ internal static class UpgradeCommand
         Func<DatabaseSelection, DatabaseInspection> applyPrimary
     )
     {
-        foreach (var database in pending)
+        for (int i = 0; i < pending.Count; i++)
         {
+            var database = pending[i];
             var result = database.SchemaSet is null ? applyCms(database) : applyPrimary(database);
             if (result.State != UpgradeState.Target)
             {
                 error.WriteLine($"{database.Label} [Stopped] {result.Detail}");
+                error.WriteLine($"Completed in this apply: {Labels(pending.Take(i))}");
+                error.WriteLine($"Still pending after the stopped database: {Labels(pending.Skip(i + 1))}");
+                error.WriteLine(
+                    "Keep services offline and rerun dry-run over the whole selection. "
+                        + "If every database passes, retry apply for the pending work."
+                );
                 return 1;
             }
             output.WriteLine($"{database.Label} [Target] {result.Detail}");
         }
         return 0;
     }
+
+    private static string Labels(IEnumerable<DatabaseSelection> databases) =>
+        string.Join(", ", databases.Select(database => database.Label).DefaultIfEmpty("none"));
 
     internal static int Run(string[] args, TextWriter error, Func<UpgradeMode, UpgradeSelection, int> execute)
     {
