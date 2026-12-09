@@ -149,6 +149,32 @@ pwsh ./build-dms.ps1 E2ETest -Configuration Release -SkipDockerBuild -IdentityPr
 pwsh ./build-dms.ps1 E2ETest -Configuration Release -SkipDockerBuild -DatabaseEngine mssql -IdentityProvider self-contained -EnvironmentFile './.env.e2e' -DataStandardVersion 6.1 -TestFilter '(Category=@StandardVersion-6_1)&(Category!=@PostgresqlOnly)'
 ```
 
+### DMS-1677 API Publisher Reader survey access (DS 6.1)
+
+`Features/Authorization/PublisherReaderSurveys61.feature` (`@DMS1677 @StandardVersion-6_1`) proves that
+the **shipped** `EdFiAPIPublisherReader` claim set reads the nine DS 6.1 survey-domain resources and their
+change queries by namespace, and cannot write them. The fixture graph is written through the API by the
+shipped `SeedLoader` and `EdFiSandbox` claim sets in one authorized namespace
+(`uri://ed-fi.org/DMS1677/Allowed`) and one excluded namespace (`uri://ns2.org/DMS1677/Denied`); the Reader
+is never imported or redefined. The feature is tagged `@reset-data-before-scenario`, so every scenario and
+outline row starts from an empty data store. It needs a DS 6.1 stack (`-DataStandardVersion 6.1`) whose CMS
+catalog carries the T1 Reader assignment: a catalog that was populated from an older source does not pick
+it up by rebuilding, only through migration `0043`, so use a freshly provisioned catalog. Rebuild the
+images after changing containerized code; do not pass `-SkipDockerBuild` in that case.
+
+```pwsh
+# PostgreSQL, DS 6.1:
+pwsh ./build-dms.ps1 E2ETest -Configuration Release -DatabaseEngine postgresql -IdentityProvider self-contained -EnvironmentFile './.env.e2e' -DataStandardVersion 6.1 -TestFilter '(Category=@DMS1677)&(Category=@StandardVersion-6_1)&(Category!=@MssqlOnly)'
+
+# SQL Server, DS 6.1:
+pwsh ./build-dms.ps1 E2ETest -Configuration Release -DatabaseEngine mssql -IdentityProvider self-contained -EnvironmentFile './.env.e2e' -DataStandardVersion 6.1 -TestFilter '(Category=@DMS1677)&(Category=@StandardVersion-6_1)&(Category!=@PostgresqlOnly)'
+```
+
+Each run must report a nonzero scenario count covering all nine routes for E01–E05 and E07. The
+migration tests in the Configuration Service backend integration projects establish delivery to an
+already-populated catalog; these scenarios establish that the real API consumes the result. Operational
+upgrade guidance lives in `docs/CLAIMS-LOADING-GUIDE.md`.
+
 The hosted DocumentCache fixture has an explicit environment overlay so ordinary E2E runs retain
 the production default of disabled read acceleration:
 
