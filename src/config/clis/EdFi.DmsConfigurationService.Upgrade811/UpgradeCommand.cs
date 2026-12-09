@@ -24,12 +24,41 @@ internal static class UpgradeCommand
                     ? CmsJournal.Inspect(connection, database.Provider)
                     : dms.Inspect(connection, database)
         );
-        var preflight = new SelectionPreflight(Console.Out, inspector.Inspect, _ =>
-        {
-            Console.Error.WriteLine("Upgrade writers are unavailable in this build.");
-            return 1;
-        });
+        var cms = new CmsUpgrade(CmsUpgrade.Deploy, inspector.Inspect);
+        var preflight = new SelectionPreflight(Console.Out, inspector.Inspect, pending =>
+            ApplyPending(pending, Console.Out, Console.Error, cms.Apply)
+        );
         return Run(args, Console.Error, preflight.Run);
+    }
+
+    internal static int ApplyPending(
+        IReadOnlyList<DatabaseSelection> pending,
+        TextWriter output,
+        TextWriter error,
+        Func<DatabaseSelection, DatabaseInspection> applyCms,
+        Func<DatabaseSelection, DatabaseInspection>? applyPrimary = null
+    )
+    {
+        // Until the primary writer ships, reject an unsupported selection before changing its CMS.
+        if (applyPrimary is null && pending.FirstOrDefault(db => db.SchemaSet is not null) is { } primary)
+        {
+            error.WriteLine(
+                $"{primary.Label} [Blocked] The DMS primary writer is unavailable in this build."
+            );
+            return 1;
+        }
+
+        foreach (var database in pending)
+        {
+            var result = database.SchemaSet is null ? applyCms(database) : applyPrimary!(database);
+            if (result.State != UpgradeState.Target)
+            {
+                error.WriteLine($"{database.Label} [Stopped] {result.Detail}");
+                return 1;
+            }
+            output.WriteLine($"{database.Label} [Target] {result.Detail}");
+        }
+        return 0;
     }
 
     internal static int Run(string[] args, TextWriter error, Func<UpgradeMode, UpgradeSelection, int> execute)
