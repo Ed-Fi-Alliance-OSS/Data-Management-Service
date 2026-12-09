@@ -1666,7 +1666,7 @@ SCHEMA_PACKAGES='[
         It "load-dms-seed-data.ps1 gates SchoolYearType REST precondition on BuiltIn templates" {
             # Custom -SeedDataPath / ApiSchemaPath tiers bring their own SchoolYear lifecycle, so
             # the bootstrap script must not mutate /ed-fi/schoolYearTypes for them. A regression here
-            # would silently POST 47 years' worth of rows against a developer's custom payload.
+            # would silently POST the full default range against a developer's custom payload.
             $script = Join-Path $script:sourceDockerComposeRoot "load-dms-seed-data.ps1"
             $content = Get-Content -LiteralPath $script -Raw
             $content | Should -Match '\$runSchoolYearTypePrecondition\s*=\s*\(\$seedSource\.Kind\s+-eq\s+"BuiltIn"\)' `
