@@ -423,6 +423,26 @@ Describe 'Prerelease cleanup' {
             @($gh.Tags | Where-Object { ($gh.DeletableReleases + $gh.DeletableOrphans) -contains $_ }) | Should -BeNullOrEmpty
         }
 
+        It 'never takes the tag of a release created during the plan for an orphan' {
+            $gh = script:New-FakeGitHub
+            $created = 'dms-pre-8.0.1-alpha.0.5001'
+            # A merge creates the pre-release and its tag in one call, here as the release listing ends.
+            $listThenMerge = {
+                param($Repository, $Page)
+                $items = @(& $gh.ListReleases $Repository $Page)
+                if ($items.Count -eq 0) {
+                    $gh.Releases.Add([pscustomobject]@{ tag_name = $created; prerelease = $true; url = 'https://api.github.com/repos/example/repo/releases/5001' })
+                    $gh.Tags.Add($created)
+                }
+                $items
+            }.GetNewClosure()
+
+            $plan = Get-PrereleaseCleanupPlan -Repository $script:repository -Remote origin -TaggedVersion $script:taggedVersion `
+                -ListReleases $listThenMerge -ListTags $gh.ListTags
+
+            $plan.OrphanTag | Should -Not -Contain $created
+        }
+
         It 'stops at a failure other than 404, names the item, and finishes on a rerun' {
             $gh = script:New-FakeGitHub
             $victim = $gh.DeletableReleases[5]

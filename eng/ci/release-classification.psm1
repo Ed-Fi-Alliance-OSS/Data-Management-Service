@@ -387,6 +387,10 @@ function Get-PrereleaseCleanupPlan {
         throw "No v tags were read, so no prerelease can be told apart from a tagged release build. Nothing is deleted."
     }
 
+    # Read the tags first: a merge creates a pre-release and its tag in one call, so a release made
+    # after this read is never taken for an orphan.
+    $tags = [string[]]@(& $ListTags $Remote)
+
     $releases = [System.Collections.Generic.List[object]]::new()
     $page = 1
     do {
@@ -394,8 +398,6 @@ function Get-PrereleaseCleanupPlan {
         $releases.AddRange($items)
         $page += 1
     } while ($items.Count -gt 0)
-
-    $tags = [string[]]@(& $ListTags $Remote)
 
     $releaseTags = [System.Collections.Generic.HashSet[string]]::new([string[]]@($releases | ForEach-Object { $_.tag_name }), [StringComparer]::Ordinal)
     $deletable = [System.Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)

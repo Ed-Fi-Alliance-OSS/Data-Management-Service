@@ -106,7 +106,7 @@ The UI equivalent is to edit the release and clear **Set as a pre-release**.
 GitHub sends the `released` event, which starts On Release for the tag.
 
 Flipping before readiness is green fails On Release.
-On Release does not wait for the builders, by design.
+On Release does not wait for the builders, because the readiness check in [Check readiness](#3-check-readiness) is what says they are done.
 A package that is not on the feed yet fails its promotion, and a pre-release image that does not exist yet fails its image job.
 The recovery is in [When a step fails](#6-when-a-step-fails): wait until the missing builds are done, then use **Re-run failed jobs**.
 
@@ -160,6 +160,17 @@ This reruns only the failed jobs, and the jobs that depend on them run after.
 A job that already succeeded is not run again.
 The rerun keeps the original commit and the same workflow files.
 Do not use **Re-run all jobs** for On Release unless you have checked the image digests, because the image job resolves its pre-release tag again.
+
+GitHub allows a rerun only up to 30 days after the run.
+After that, start On Release again on the tag:
+
+```shell
+gh workflow run on-release.yml --ref vX.Y.Z
+```
+
+This runs the workflow file in the tag, so a tag that predates this runbook runs that release's older On Release.
+Like **Re-run all jobs**, it runs every job again, so check the image digests first.
+[What a rerun of On Release does to what already succeeded](#what-a-rerun-of-on-release-does-to-what-already-succeeded) describes what each job does when it runs again.
 
 [When a publishing run fails](./docs/CI-PUBLISHING-CREDENTIALS.md#when-a-publishing-run-fails) covers approvals, and a tag whose commit predates the credential changes.
 
