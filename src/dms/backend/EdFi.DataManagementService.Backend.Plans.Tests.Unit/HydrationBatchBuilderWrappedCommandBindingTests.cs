@@ -201,6 +201,91 @@ public class Given_HydrationBatchBuilder_Keyset_Binding_On_A_Provider_Command(
     }
 }
 
+/// <summary>
+/// A SQL Server command factory whose commands create wrappers around <see cref="SqlParameter"/>, such as a
+/// profiling decorator. Both hydration executors already know their dialect, so a SQL Server query keyset
+/// binds its planned scalars and no PostgreSQL keyset array, whatever parameter type the command creates.
+/// </summary>
+[TestFixture]
+public class Given_Sql_Server_Query_Keyset_Hydration_Through_A_Factory_Of_Wrapped_Parameters
+{
+    public sealed class ReachedExecutionException : Exception;
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task It_binds_the_planned_scalars_and_reaches_execution(bool consistent)
+    {
+        var parameters = new RecordingDbParameterCollection();
+        var command = A.Fake<DbCommand>();
+        A.CallTo(command)
+            .Where(call => call.Method.Name == "get_DbParameterCollection")
+            .WithReturnType<DbParameterCollection>()
+            .Returns(parameters);
+        A.CallTo(command)
+            .Where(call => call.Method.Name == "CreateDbParameter")
+            .WithReturnType<DbParameter>()
+            .ReturnsLazily(() => A.Fake<DbParameter>(options => options.Wrapping(new SqlParameter())));
+        A.CallTo(command)
+            .Where(call => call.Method.Name == "ExecuteDbDataReaderAsync")
+            .WithReturnType<Task<DbDataReader>>()
+            .Throws(new ReachedExecutionException());
+
+        var plan = HydrationBatchBuilderTestHelper.BuildTestReadPlan(SqlDialect.Mssql);
+        var keyset = Given_HydrationBatchBuilder_Keyset_Binding_On_A_Provider_Command.CreateQueryKeyset();
+        var options = new HydrationExecutionOptions(
+            IncludeDescriptorProjection: false,
+            IncludeDocumentReferenceLookup: false
+        );
+
+        Func<Task<HydratedPage>> act = consistent
+            ? () =>
+                ConsistentHydrationExecutor.ExecuteAsync(
+                    _ => command,
+                    plan,
+                    keyset,
+                    SqlDialect.Mssql,
+                    options,
+                    CancellationToken.None
+                )
+            : () =>
+                HydrationExecutor.ExecuteAsync(
+                    _ => command,
+                    plan,
+                    keyset,
+                    SqlDialect.Mssql,
+                    options,
+                    CancellationToken.None
+                );
+
+        await act.Should().ThrowAsync<ReachedExecutionException>();
+        parameters
+            .Items.Select(
+                Given_HydrationBatchBuilder_Keyset_Binding_On_A_Provider_Command.BoundParameter.From
+            )
+            .Should()
+            .Equal(
+                new Given_HydrationBatchBuilder_Keyset_Binding_On_A_Provider_Command.BoundParameter(
+                    "@schoolYear",
+                    "Int64:2024",
+                    DbType.Int64,
+                    null
+                ),
+                new Given_HydrationBatchBuilder_Keyset_Binding_On_A_Provider_Command.BoundParameter(
+                    "@offset",
+                    "Int64:0",
+                    DbType.Int64,
+                    null
+                ),
+                new Given_HydrationBatchBuilder_Keyset_Binding_On_A_Provider_Command.BoundParameter(
+                    "@limit",
+                    "Int64:25",
+                    DbType.Int64,
+                    null
+                )
+            );
+    }
+}
+
 [TestFixture]
 public class Given_HydrationBatchBuilder_Keyset_Binding_On_A_Command_Of_Neither_Provider
 {

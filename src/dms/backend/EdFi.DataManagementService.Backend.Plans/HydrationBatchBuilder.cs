@@ -1171,7 +1171,28 @@ public static class HydrationBatchBuilder
     /// </remarks>
     /// <param name="command">The database command to add parameters to.</param>
     /// <param name="keyset">The page keyset specification.</param>
-    public static void AddParameters(DbCommand command, PageKeysetSpec keyset)
+    public static void AddParameters(DbCommand command, PageKeysetSpec keyset) =>
+        AddParameters(command, keyset, () => ResolveKeysetBindingDialect(command));
+
+    /// <summary>
+    /// Adds parameters to a <see cref="DbCommand"/> for a batch built for <paramref name="dialect"/>.
+    /// </summary>
+    /// <remarks>
+    /// The dialect the batch was built for selects the keyset bindings, so a command whose parameters wrap
+    /// a provider's parameters binds like that provider's command. A SQL Server query keyset binds only its
+    /// planned parameters; a PostgreSQL one also binds the typed keyset array its readers read.
+    /// </remarks>
+    /// <param name="command">The database command to add parameters to.</param>
+    /// <param name="keyset">The page keyset specification.</param>
+    /// <param name="dialect">The dialect the batch was built for.</param>
+    public static void AddParameters(DbCommand command, PageKeysetSpec keyset, SqlDialect dialect) =>
+        AddParameters(command, keyset, () => dialect);
+
+    private static void AddParameters(
+        DbCommand command,
+        PageKeysetSpec keyset,
+        Func<SqlDialect> resolveKeysetBindingDialect
+    )
     {
         ArgumentNullException.ThrowIfNull(command);
         ArgumentNullException.ThrowIfNull(keyset);
@@ -1187,13 +1208,13 @@ public static class HydrationBatchBuilder
                 break;
 
             case PageKeysetSpec.SelectedPage selectedPage:
-                AddSelectedPageParameters(command, selectedPage);
+                AddSelectedPageParameters(command, selectedPage, resolveKeysetBindingDialect());
                 break;
 
             case PageKeysetSpec.Query query:
                 AddQueryParameters(command, query);
 
-                if (ResolveKeysetBindingDialect(command) is SqlDialect.Pgsql)
+                if (resolveKeysetBindingDialect() is SqlDialect.Pgsql)
                 {
                     // The keyset readers read the carrier through a NULL array.
                     AddPgsqlKeysetParameter(command, query);
@@ -1471,9 +1492,13 @@ public static class HydrationBatchBuilder
         );
     }
 
-    private static void AddSelectedPageParameters(DbCommand command, PageKeysetSpec.SelectedPage selectedPage)
+    private static void AddSelectedPageParameters(
+        DbCommand command,
+        PageKeysetSpec.SelectedPage selectedPage,
+        SqlDialect dialect
+    )
     {
-        if (ResolveKeysetBindingDialect(command) is SqlDialect.Mssql)
+        if (dialect is SqlDialect.Mssql)
         {
             if (selectedPage.DocumentIds.Count > 0)
             {

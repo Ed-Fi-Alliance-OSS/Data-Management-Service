@@ -177,7 +177,7 @@ public static class HydrationExecutor
         var batchSql = HydrationBatchBuilder.Build(plan, keyset, dialect, executionOptions);
 
         await using var command = createCommand(batchSql);
-        HydrationBatchBuilder.AddParameters(command, keyset);
+        HydrationBatchBuilder.AddParameters(command, keyset, dialect);
 
         await using var reader = await command.ExecuteReaderAsync(ct);
 
