@@ -49,14 +49,9 @@ public class IdentificationCodeQueryValidationTests
     {
         FrontendRequest frontendRequest = new(
             Path: $"/ed-fi/{endpointName}",
-            Body: null,
             Form: null,
             Headers: [],
-            QueryParameters: queryParameters.ToDictionary(
-                static parameter => parameter.Key,
-                static parameter => parameter.Value,
-                StringComparer.Ordinal
-            ),
+            QueryString: BuildQueryString(queryParameters),
             TraceId: new TraceId(""),
             RouteQualifiers: []
         );

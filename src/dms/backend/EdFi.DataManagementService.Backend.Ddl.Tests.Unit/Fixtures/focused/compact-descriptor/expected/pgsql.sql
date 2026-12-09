@@ -1330,7 +1330,7 @@ CREATE INDEX IF NOT EXISTS "IX_ProfileRootOnlyMergeItem_StudentReference_Student
 
 CREATE INDEX IF NOT EXISTS "IX_ProfileRootOnlyMergeItemItem_SchoolTypeDescriptor_d3e7083bde" ON "edfi"."ProfileRootOnlyMergeItemItem" ("SchoolTypeDescriptor_DescriptorId");
 
-CREATE INDEX IF NOT EXISTS "IX_ProfileRootOnlyMergeItemItemNested_ParentCollecti_50d7b53dad" ON "edfi"."ProfileRootOnlyMergeItemItemNested" ("ParentCollectionItemId", "ProfileRootOnlyMergeItem_DocumentId");
+CREATE INDEX IF NOT EXISTS "IX_ProfileRootOnlyMergeItemItemNested_ProfileRootOnl_7672574a55" ON "edfi"."ProfileRootOnlyMergeItemItemNested" ("ProfileRootOnlyMergeItem_DocumentId", "ParentCollectionItemId");
 
 CREATE INDEX IF NOT EXISTS "IX_ProfileRootOnlyMergeItemItemNested_SchoolTypeDesc_7050297615" ON "edfi"."ProfileRootOnlyMergeItemItemNested" ("SchoolTypeDescriptor_DescriptorId");
 

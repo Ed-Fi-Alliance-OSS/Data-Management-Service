@@ -210,6 +210,36 @@ public class CoreEndpointModuleTests
         capturedCancellationToken.Should().Be(requestAbortedSource.Token);
     }
 
+    [Test]
+    [NonParallelizable]
+    public async Task It_forwards_the_raw_query_and_resource_path_on_a_qualified_tenant_route()
+    {
+        const string query = "?number=2&NUMBER=A%2BB+C%26D";
+        var apiService = A.Fake<IApiService>();
+        FrontendRequest? capturedRequest = null;
+        A.CallTo(() => apiService.Get(A<FrontendRequest>._, A<CancellationToken>._))
+            .Invokes((FrontendRequest request, CancellationToken _) => capturedRequest = request)
+            .Returns(Task.FromResult(FakeCoreOkResponse()));
+
+        await using var factory = CreateFactory(
+            apiService,
+            new Dictionary<string, string?>
+            {
+                ["AppSettings:MultiTenancy"] = "true",
+                ["AppSettings:RouteQualifierSegments"] = "districtId,schoolYear",
+            }
+        );
+        using var client = factory.CreateClient();
+        using var response = await client.GetAsync(
+            $"/tenant1/255902/2026/data/ed-fi/schools/partitions{query}"
+        );
+
+        response.StatusCode.Should().Be(HttpStatusCode.OK);
+        capturedRequest.Should().NotBeNull();
+        capturedRequest!.Path.Should().Be("/ed-fi/schools/partitions");
+        capturedRequest.QueryString.Should().Be(query);
+    }
+
     /// <summary>
     /// A fake whose every request entry point answers 200, so a test can assert which entry point
     /// the router selected without any of them failing for want of a configured response.

@@ -24,10 +24,9 @@ public class Given_AvailableChangeVersionsHandler
         return new RequestInfo(
             new FrontendRequest(
                 Path: "/changeQueries/v1/availableChangeVersions",
-                Body: null,
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("trace-id"),
                 RouteQualifiers: []
             ),

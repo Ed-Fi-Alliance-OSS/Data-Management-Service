@@ -9,6 +9,7 @@ using EdFi.DataManagementService.Core.External.Model;
 using EdFi.DataManagementService.Core.Middleware;
 using EdFi.DataManagementService.Core.Model;
 using EdFi.DataManagementService.Core.Pipeline;
+using EdFi.DataManagementService.Core.Tests.Unit.TestSupport;
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
 using NUnit.Framework;
@@ -33,6 +34,76 @@ public class RequestInfoBodyLoggingMiddlewareTests
     )
     {
         return new RequestInfoBodyLoggingMiddleware(logger, maskRequestBody);
+    }
+
+    [TestFixture]
+    public class Given_Parsed_Stream_Bodies
+    {
+        [TestCase("""{"key\r\n":"\uD800","key\r\n":"private"}""", "$.key\r\n", true)]
+        [TestCase("""{"key\r\n":"\uD800","Key\r\n":"private"}""", "$.Key\r\n", true)]
+        [TestCase("""{"key\r\n":"\uD800","key\r\n":"private"}""", "$.key\r\n", false)]
+        public async Task It_reaches_duplicate_reporting_with_a_safe_debug_log(
+            string json,
+            string expectedPath,
+            bool mask
+        )
+        {
+            using var stream = new MemoryStream(System.Text.Encoding.UTF8.GetBytes(json));
+            var request = No.RequestInfo();
+            request.FrontendRequest = request.FrontendRequest with { BodyStream = stream };
+            var logger = new RecordingLogger();
+            var logging = new RequestInfoBodyLoggingMiddleware(logger, mask);
+            var duplicates = new DuplicatePropertiesMiddleware(logger);
+
+            await ParseBodyMiddlewareTests
+                .Middleware()
+                .Execute(request, () =>
+                    logging.Execute(request, () => duplicates.Execute(request, NullNext))
+                );
+
+            request.FrontendResponse.StatusCode.Should().Be(400);
+            request.FrontendResponse.Body!["validationErrors"]!
+                .AsObject()
+                .Select(p => p.Key)
+                .Should()
+                .Equal(expectedPath);
+            logger
+                .Records.Single(r => r.Properties.ContainsKey("DuplicatePath"))
+                .Properties["DuplicatePath"]
+                .Should()
+                .Be(expectedPath.TrimEnd('\r', '\n'));
+            logger
+                .Records.Should()
+                .OnlyContain(r =>
+                    !r.Message.Contains("private") && !r.Message.Contains('\r') && !r.Message.Contains('\n')
+                );
+        }
+
+        [TestCase(true, """{"schoolId":"*"}""")]
+        [TestCase(false, """{"schoolId":"private"}""")]
+        public async Task It_logs_the_parsed_body_with_configured_masking_and_a_sanitized_route(
+            bool mask,
+            string expectedBody
+        )
+        {
+            using var stream = new MemoryStream("""{"schoolId":"private"}"""u8.ToArray());
+            var request = No.RequestInfo();
+            request.FrontendRequest = request.FrontendRequest with
+            {
+                BodyStream = stream,
+                Path = "/ed-fi/\r\nschools",
+            };
+            var logger = new RecordingLogger();
+            var logging = new RequestInfoBodyLoggingMiddleware(logger, mask);
+
+            await ParseBodyMiddlewareTests
+                .Middleware()
+                .Execute(request, () => logging.Execute(request, NullNext));
+
+            var record = logger.Records.Single(r => r.Properties.ContainsKey("Body"));
+            record.Properties["Body"].Should().Be(expectedBody);
+            record.Properties["Path"].Should().Be("/ed-fi/schools");
+        }
     }
 
     [TestFixture]
@@ -63,17 +134,16 @@ public class RequestInfoBodyLoggingMiddlewareTests
 
             FrontendRequest frontEndRequest = new(
                 Path: "ed-fi/schools",
-                Body: """{ "schoolId":"12345", "nameOfInstitution":"School Test"}""",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
 
             _requestInfo = new(frontEndRequest, RequestMethod.POST, No.ServiceProvider)
             {
-                ParsedBody = System.Text.Json.Nodes.JsonNode.Parse(frontEndRequest.Body!)!,
+                ParsedBody = JsonNode.Parse("""{ "schoolId":"12345", "nameOfInstitution":"School Test"}""")!,
             };
 
             await Middleware(_logger!, true).Execute(_requestInfo, NullNext);
@@ -127,17 +197,16 @@ public class RequestInfoBodyLoggingMiddlewareTests
 
             FrontendRequest frontEndRequest = new(
                 Path: "ed-fi/schools",
-                Body: """{"schoolId":"12345","nameOfInstitution":"School Test"}""",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
 
             _requestInfo = new(frontEndRequest, RequestMethod.POST, No.ServiceProvider)
             {
-                ParsedBody = System.Text.Json.Nodes.JsonNode.Parse(frontEndRequest.Body!)!,
+                ParsedBody = JsonNode.Parse("""{"schoolId":"12345","nameOfInstitution":"School Test"}""")!,
             };
 
             await Middleware(_logger!, false).Execute(_requestInfo, NullNext);
@@ -193,17 +262,16 @@ public class RequestInfoBodyLoggingMiddlewareTests
 
             FrontendRequest frontEndRequest = new(
                 Path: "ed-fi/schools",
-                Body: """{ "schoolId":"12345", "nameOfInstitution":"School Test"}""",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
 
             _requestInfo = new(frontEndRequest, RequestMethod.POST, No.ServiceProvider)
             {
-                ParsedBody = System.Text.Json.Nodes.JsonNode.Parse(frontEndRequest.Body!)!,
+                ParsedBody = JsonNode.Parse("""{ "schoolId":"12345", "nameOfInstitution":"School Test"}""")!,
             };
 
             await Middleware(_logger!, true).Execute(_requestInfo, NullNext);
@@ -257,17 +325,16 @@ public class RequestInfoBodyLoggingMiddlewareTests
 
             FrontendRequest frontEndRequest = new(
                 Path: "ed-fi/schools",
-                Body: """{ "schoolId":"12345", "nameOfInstitution":"School Test"}""",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
 
             _requestInfo = new(frontEndRequest, RequestMethod.POST, No.ServiceProvider)
             {
-                ParsedBody = JsonNode.Parse(frontEndRequest.Body!)!,
+                ParsedBody = JsonNode.Parse("""{ "schoolId":"12345", "nameOfInstitution":"School Test"}""")!,
             };
 
             await Middleware(_logger!, true).Execute(_requestInfo, NullNext);

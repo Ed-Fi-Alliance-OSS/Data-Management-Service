@@ -5,6 +5,7 @@
 
 using System.Security.Claims;
 using System.Text.Json;
+using EdFi.DataManagementService.Backend.External;
 using EdFi.DataManagementService.Core.ApiSchema;
 using EdFi.DataManagementService.Core.Configuration;
 using EdFi.DataManagementService.Core.External.Backend;
@@ -16,12 +17,12 @@ using EdFi.DataManagementService.Core.Pipeline;
 using EdFi.DataManagementService.Core.Profile;
 using EdFi.DataManagementService.Core.ResourceLoadOrder;
 using EdFi.DataManagementService.Core.Security;
+using EdFi.DataManagementService.Core.Startup;
 using EdFi.DataManagementService.Core.Validation;
 using FakeItEasy;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
-using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using NUnit.Framework;
@@ -48,11 +49,10 @@ public class ParsePathMiddlewareTests
     private static FrontendRequest CreateFrontendRequest(string path)
     {
         return new FrontendRequest(
-            Body: null,
             Form: null,
             Headers: AuthorizationHeaders,
             Path: path,
-            QueryParameters: [],
+            QueryString: string.Empty,
             TraceId: new TraceId("test-trace-id"),
             RouteQualifiers: []
         );
@@ -60,7 +60,7 @@ public class ParsePathMiddlewareTests
 
     private static ApiService CreateApiService(IDatabaseFingerprintReader fingerprintReader)
     {
-        var services = new ServiceCollection();
+        var services = new ServiceCollection().AddLogging();
 
         services.Configure<JwtAuthenticationOptions>(options => { });
 
@@ -111,9 +111,6 @@ public class ParsePathMiddlewareTests
 
         services.AddSingleton<IJwtValidationService>(jwtValidationService);
         services.AddTransient<JwtAuthenticationMiddleware>();
-        services.AddTransient<ILogger<JwtAuthenticationMiddleware>>(_ =>
-            NullLogger<JwtAuthenticationMiddleware>.Instance
-        );
 
         services.AddTransient<ResolveDataStoreMiddleware>();
 
@@ -132,10 +129,7 @@ public class ParsePathMiddlewareTests
             );
 
         services.AddSingleton<IDataStoreProvider>(dataStoreProvider);
-        services.AddScoped<IDataStoreSelection>(_ => A.Fake<IDataStoreSelection>());
-        services.AddTransient<ILogger<ResolveDataStoreMiddleware>>(_ =>
-            NullLogger<ResolveDataStoreMiddleware>.Instance
-        );
+        services.AddScoped<IDataStoreSelection, DataStoreSelection>();
 
         var appSettingsOptions = Options.Create(
             new AppSettings { AllowIdentityUpdateOverrides = "", MaskRequestBodyInLogs = false }
@@ -147,29 +141,71 @@ public class ParsePathMiddlewareTests
         services.TryAddSingleton(new CacheSettings());
         services.AddSingleton<DatabaseFingerprintProvider>();
         services.AddTransient<ValidateDatabaseFingerprintMiddleware>();
-        services.AddTransient<ILogger<ValidateDatabaseFingerprintMiddleware>>(_ =>
-            NullLogger<ValidateDatabaseFingerprintMiddleware>.Instance
-        );
 
-        TestHelper.AddResourceKeyValidationServices(services);
-        TestHelper.AddMappingSetResolutionServices(services);
+        services.AddSingleton<IResourceKeyRowReader, NullResourceKeyRowReader>();
+        services.AddSingleton<IResourceKeyValidator, ResourceKeyValidator>();
+        services.AddSingleton<ResourceKeyValidationCacheProvider>();
+        services.AddTransient<ValidateResourceKeySeedMiddleware>();
+        services.AddTransient<ResolveMappingSetMiddleware>();
         TestHelper.AddCollectionPagingTelemetry(services);
 
-        services.AddSingleton<IProfileService>(A.Fake<IProfileService>());
+        var apiSchemaProvider = A.Fake<IApiSchemaProvider>();
+        A.CallTo(() => apiSchemaProvider.IsSchemaValid).Returns(true);
+        var effectiveApiSchema = A.Fake<IEffectiveApiSchemaProvider>();
+        A.CallTo(() => effectiveApiSchema.Documents).Returns(BuildAcademicWeekQuerySchema());
+
+        var mappingSet = BuildMappingSetWith(
+            new ResourceKeyEntry(1, new("Ed-Fi", "AcademicWeek"), "5.0.0", false)
+        );
+        var schema = mappingSet.Model.EffectiveSchema;
+        var schemaSetProvider = new EffectiveSchemaSetProvider();
+        schemaSetProvider.Initialize(new EffectiveSchemaSet(schema, []));
+        services.AddSingleton<IEffectiveSchemaSetProvider>(schemaSetProvider);
+
+        A.CallTo(() => fingerprintReader.ReadFingerprintAsync(A<EffectiveDataStoreTarget>._))
+            .Returns(
+                new DatabaseFingerprint(
+                    schema.ApiSchemaFormatVersion,
+                    schema.EffectiveSchemaHash,
+                    schema.ResourceKeyCount,
+                    [.. schema.ResourceKeySeedHash]
+                )
+            );
+
+        var compiler = A.Fake<IRuntimeMappingSetCompiler>();
+        A.CallTo(() => compiler.Dialect).Returns(mappingSet.Key.Dialect);
+        services.AddSingleton(compiler);
+        var mappingSetProvider = A.Fake<IMappingSetProvider>();
+        A.CallTo(() => mappingSetProvider.GetOrCreateAsync(mappingSet.Key, A<CancellationToken>._))
+            .Returns(mappingSet);
+        services.AddSingleton(mappingSetProvider);
+
+        var applicationContextProvider = A.Fake<IApplicationContextProvider>();
+        A.CallTo(() =>
+                applicationContextProvider.GetApplicationByClientIdAsync(
+                    "test-client",
+                    null,
+                    A<CancellationToken>._
+                )
+            )
+            .Returns(
+                new ApplicationContextResult.Success(
+                    new ApplicationContext(1, 1, "test-client", Guid.Empty, [1], null, [])
+                )
+            );
+        services.AddSingleton(applicationContextProvider);
+        var profileService = A.Fake<IProfileService>();
+        A.CallTo(() => profileService.ResolveProfileAsync(null, RequestMethod.GET, "AcademicWeek", 1, null))
+            .Returns(ProfileResolutionResult.NoProfileApplies());
+        services.AddSingleton(profileService);
         services.AddTransient<ProfileResolutionMiddleware>();
         services.AddTransient<AssignedProfileGuardMiddleware>();
-        services.AddTransient<ILogger<AssignedProfileGuardMiddleware>>(_ =>
-            NullLogger<AssignedProfileGuardMiddleware>.Instance
-        );
-        services.AddTransient<ILogger<ProfileResolutionMiddleware>>(_ =>
-            NullLogger<ProfileResolutionMiddleware>.Instance
-        );
 
         var serviceProvider = services.BuildServiceProvider();
 
         return new ApiService(
-            A.Fake<IApiSchemaProvider>(),
-            A.Fake<IEffectiveApiSchemaProvider>(),
+            apiSchemaProvider,
+            effectiveApiSchema,
             A.Fake<IClaimSetProvider>(),
             A.Fake<IDocumentValidator>(),
             A.Fake<IEqualityConstraintValidator>(),
@@ -199,11 +235,10 @@ public class ParsePathMiddlewareTests
         public async Task Setup()
         {
             FrontendRequest frontendRequest = new(
-                Body: "{}",
                 Form: null,
                 Headers: [],
                 Path: "",
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
             );
@@ -234,11 +269,10 @@ public class ParsePathMiddlewareTests
         public async Task Setup()
         {
             FrontendRequest frontendRequest = new(
-                Body: "{}",
                 Form: null,
                 Headers: [],
                 Path: "badpath",
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
             );
@@ -269,11 +303,10 @@ public class ParsePathMiddlewareTests
         public async Task It_rejects_the_path_before_authorization_action_mapping(string path)
         {
             FrontendRequest frontendRequest = new(
-                Body: "{}",
                 Form: null,
                 Headers: [],
                 Path: path,
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
             );
@@ -297,11 +330,10 @@ public class ParsePathMiddlewareTests
         public async Task Setup()
         {
             FrontendRequest frontendRequest = new(
-                Body: "{}",
                 Form: null,
                 Headers: [],
                 Path: "/ed-fi/endpointName",
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
             );
@@ -337,11 +369,10 @@ public class ParsePathMiddlewareTests
         public async Task Setup()
         {
             FrontendRequest frontendRequest = new(
-                Body: "{}",
                 Form: null,
                 Headers: [],
                 Path: $"/ed-fi/endpointName/{documentUuid}",
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
             );
@@ -377,11 +408,10 @@ public class ParsePathMiddlewareTests
         public async Task Setup()
         {
             FrontendRequest frontendRequest = new(
-                Body: "{}",
                 Form: null,
                 Headers: [],
                 Path: "/ed-fi/endpointName/invalidId",
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
             );
@@ -422,11 +452,10 @@ public class ParsePathMiddlewareTests
         public async Task It_records_the_partitions_operation_and_continues(string segment)
         {
             FrontendRequest frontendRequest = new(
-                Body: "{}",
                 Form: null,
                 Headers: [],
                 Path: $"/ed-fi/endpointName/{segment}",
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
             );
@@ -467,11 +496,10 @@ public class ParsePathMiddlewareTests
         public async Task Setup()
         {
             FrontendRequest frontendRequest = new(
-                Body: "{}",
                 Form: null,
                 Headers: [],
                 Path: $"/ed-fi/endpointName/{Guid.NewGuid()}",
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
             );
@@ -502,11 +530,10 @@ public class ParsePathMiddlewareTests
         public async Task Setup()
         {
             FrontendRequest frontendRequest = new(
-                Body: "{}",
                 Form: null,
                 Headers: [],
                 Path: "/ed-fi/endpointName/",
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
             );
@@ -537,11 +564,10 @@ public class ParsePathMiddlewareTests
         public async Task Setup()
         {
             FrontendRequest frontendRequest = new(
-                Body: "{}",
                 Form: null,
                 Headers: [],
                 Path: "/ed-fi/endpointName/",
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId(""),
                 RouteQualifiers: []
             );
@@ -559,6 +585,34 @@ public class ParsePathMiddlewareTests
         public void It_marks_the_path_as_a_collection_route()
         {
             _requestInfo.PathComponents.Operation.Should().BeOfType<ResourcePathOperation.Collection>();
+        }
+    }
+
+    [TestFixture]
+    [Parallelizable]
+    public class Given_A_Partitions_Path_With_A_Bare_Final_Count : ParsePathMiddlewareTests
+    {
+        [Test]
+        public async Task It_rejects_the_final_empty_count_on_the_routed_partitions_request()
+        {
+            var apiService = CreateApiService(A.Fake<IDatabaseFingerprintReader>());
+            var request = CreateFrontendRequest("/ed-fi/academicWeeks/partitions") with
+            {
+                QueryString = "?number=2&NUMBER",
+            };
+
+            IFrontendResponse response = await apiService.Get(request);
+
+            response.StatusCode.Should().Be(400);
+            response.Body!["type"]!
+                .GetValue<string>()
+                .Should()
+                .Be("urn:ed-fi:api:bad-request:parameter-validation-failed");
+            response.Body!["errors"]!
+                .AsArray()
+                .Select(error => error!.GetValue<string>())
+                .Should()
+                .Equal("Number of partitions must be between 1 and 200.");
         }
     }
 

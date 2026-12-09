@@ -54,10 +54,9 @@ public class ValidationCacheMiddlewareOwnershipTests
 
         FrontendRequest frontendRequest = new(
             Path: "/ed-fi/students",
-            Body: null,
             Form: null,
             Headers: [],
-            QueryParameters: [],
+            QueryString: string.Empty,
             TraceId: new TraceId("trace"),
             RouteQualifiers: []
         );

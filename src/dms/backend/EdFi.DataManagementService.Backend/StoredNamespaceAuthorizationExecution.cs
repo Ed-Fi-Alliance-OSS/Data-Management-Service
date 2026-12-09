@@ -39,7 +39,9 @@ internal static class StoredNamespaceAuthorizationExecution
                     documentId,
                     ProposedNamespace: null,
                     namespaceAuthorization.Checks,
-                    namespaceAuthorization.NamespacePrefixParameterization
+                    namespaceAuthorization.NamespacePrefixParameterization,
+                    // Every caller is the write or delete first phase.
+                    IsWrite: true
                 ),
                 cancellationToken
             )

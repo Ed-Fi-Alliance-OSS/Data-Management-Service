@@ -80,10 +80,9 @@ public class ValidateResourceKeySeedMiddlewareTests
     {
         var frontendRequest = new FrontendRequest(
             Path: "/ed-fi/students",
-            Body: null,
             Form: null,
             Headers: [],
-            QueryParameters: [],
+            QueryString: string.Empty,
             TraceId: new TraceId("test-trace-id"),
             RouteQualifiers: []
         );

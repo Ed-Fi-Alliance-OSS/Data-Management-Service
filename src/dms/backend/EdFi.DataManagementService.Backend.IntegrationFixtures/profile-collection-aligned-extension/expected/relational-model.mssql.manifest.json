@@ -31,6 +31,19 @@
   "abstract_union_views": [],
   "indexes": [
     {
+      "name": "IX_ParentResourceExtensionParent_ParentResource_DocumentId_BaseCollectionItemId",
+      "table": {
+        "schema": "aligned",
+        "name": "ParentResourceExtensionParent"
+      },
+      "kind": "ForeignKeySupport",
+      "is_unique": false,
+      "key_columns": [
+        "ParentResource_DocumentId",
+        "BaseCollectionItemId"
+      ]
+    },
+    {
       "name": "PK_ParentResourceExtensionParent",
       "table": {
         "schema": "aligned",
@@ -56,7 +69,7 @@
       ]
     },
     {
-      "name": "IX_ParentResourceExtensionParentChildren_BaseCollectionItemId_ParentResource_DocumentId",
+      "name": "IX_ParentResourceExtensionParentChildren_ParentResource_DocumentId_BaseCollectionItemId",
       "table": {
         "schema": "aligned",
         "name": "ParentResourceExtensionParentChildren"
@@ -64,8 +77,8 @@
       "kind": "ForeignKeySupport",
       "is_unique": false,
       "key_columns": [
-        "BaseCollectionItemId",
-        "ParentResource_DocumentId"
+        "ParentResource_DocumentId",
+        "BaseCollectionItemId"
       ]
     },
     {
@@ -120,7 +133,7 @@
       ]
     },
     {
-      "name": "IX_ParentResourceExtensionParentChildrenExtensionChildren_ParentCollectionItemId_ParentResource_DocumentId",
+      "name": "IX_ParentResourceExtensionParentChildrenExtensionChildren_ParentResource_DocumentId_ParentCollectionItemId",
       "table": {
         "schema": "aligned",
         "name": "ParentResourceExtensionParentChildrenExtensionChildren"
@@ -128,8 +141,8 @@
       "kind": "ForeignKeySupport",
       "is_unique": false,
       "key_columns": [
-        "ParentCollectionItemId",
-        "ParentResource_DocumentId"
+        "ParentResource_DocumentId",
+        "ParentCollectionItemId"
       ]
     },
     {

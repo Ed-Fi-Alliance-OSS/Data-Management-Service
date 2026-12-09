@@ -11,7 +11,9 @@ using EdFi.DataManagementService.Core.External.Model;
 using EdFi.DataManagementService.Core.Middleware;
 using EdFi.DataManagementService.Core.Model;
 using EdFi.DataManagementService.Core.Pipeline;
+using EdFi.DataManagementService.Core.Utilities;
 using FluentAssertions;
+using Json.Schema;
 using Microsoft.Extensions.Logging.Abstractions;
 using NUnit.Framework;
 using static EdFi.DataManagementService.Core.Tests.Unit.TestHelper;
@@ -36,10 +38,9 @@ public class ExtractDocumentInfoMiddlewareTests
     {
         return new(
             new(
-                Body: body,
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 Path: path,
                 TraceId: new TraceId("123"),
                 RouteQualifiers: []
@@ -414,9 +415,10 @@ public class ExtractDocumentInfoMiddlewareTests
         }
     }
 
-    [TestFixture]
+    [TestFixture("schoolId")]
+    [TestFixture("SCHOOLID")]
     [Parallelizable]
-    public class Given_a_school_that_is_a_subclass_with_no_outbound_references
+    public class Given_a_school_that_is_a_subclass_with_no_outbound_references(string schoolId)
         : ExtractDocumentInfoMiddlewareTests
     {
         private RequestInfo requestInfo = No.RequestInfo();
@@ -427,6 +429,9 @@ public class ExtractDocumentInfoMiddlewareTests
             ApiSchemaDocuments apiSchemaDocuments = new ApiSchemaBuilder()
                 .WithStartProject()
                 .WithStartResource("School")
+                .WithJsonSchemaForInsert(
+                    JsonSchema.FromText("""{"properties":{"schoolId":{"type":"integer"}}}""")
+                )
                 .WithIdentityJsonPaths(["$.schoolId"])
                 .WithStartDocumentPathsMapping()
                 .WithDocumentPathScalar("SchoolId", "$.schoolId")
@@ -442,10 +447,16 @@ public class ExtractDocumentInfoMiddlewareTests
 
             ResourceSchema resourceSchema = BuildResourceSchema(apiSchemaDocuments, "schools");
 
-            string body = """{"schoolId": "123"}""";
+            string body = $$"""{"{{schoolId}}": "123"}""";
 
             requestInfo = CreateRequestInfo(resourceSchema, RequestMethod.POST, body, "/ed-fi/schools");
 
+            var lookup = SchemaNameLookup.Build(
+                requestInfo.ResourceInfo.ProjectName,
+                resourceSchema.ResourceName,
+                resourceSchema.JsonSchemaForInsert
+            );
+            WriteBodyNormalizer.Normalize(requestInfo.ParsedBody, lookup);
             await BuildMiddleware().Execute(requestInfo, NullNext);
         }
 

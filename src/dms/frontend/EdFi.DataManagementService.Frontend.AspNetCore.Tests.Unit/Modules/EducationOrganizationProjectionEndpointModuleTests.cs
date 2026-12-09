@@ -9,7 +9,6 @@ using System.Text.Json.Nodes;
 using EdFi.DataManagementService.Core.EducationOrganizationProjection;
 using EdFi.DataManagementService.Core.External.Frontend;
 using EdFi.DataManagementService.Core.External.Interface;
-using EdFi.DataManagementService.Core.Middleware;
 using FakeItEasy;
 using FluentAssertions;
 using Microsoft.AspNetCore.Hosting;
@@ -252,7 +251,7 @@ public class Given_The_Projection_Route_In_A_Route_Mode(ProjectionRouteMode mode
 
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         ShouldHaveDispatchedThisModesRequest(mode.ProjectionPath);
-        _enabled.Calls.Single().Request.QueryParameters.Should().Contain("dataStoreId", "3788");
+        _enabled.Calls.Single().Request.QueryString.Should().Be("?dataStoreId=3788");
     }
 
     [Test]
@@ -463,46 +462,6 @@ public class Given_A_Projection_Request_Through_The_Frontend
         _host.Calls.Clear();
         _host.Response = ProjectionFrontendHost.FakeResponse(200, "application/json");
     }
-
-    private static IEnumerable<TestCaseData> RepeatedParameterCases()
-    {
-        yield return new TestCaseData(
-            "?dataStoreId=1&limit=2&cursor=c&contractVersion=v&other=1",
-            Array.Empty<string>()
-        ).SetName("no parameter repeated");
-        yield return new TestCaseData(
-            "?dataStoreId=1&DataStoreId=2&LIMIT=5&cursor=a&CURSOR=b&contractversion=x&ContractVersion=y&other=1&other=2",
-            new[] { "dataStoreId", "cursor", "contractVersion" }
-        ).SetName(
-            "three parameters repeated in other letter cases, one single in another case, one unowned repeat"
-        );
-        yield return new TestCaseData("?limit=1&limit=2", new[] { "limit" }).SetName(
-            "limit repeated in the same letter case"
-        );
-        yield return new TestCaseData("?dataStoreId=1&dataStoreId=", new[] { "dataStoreId" }).SetName(
-            "a repeat whose second value is empty"
-        );
-    }
-
-    [TestCaseSource(nameof(RepeatedParameterCases))]
-    public async Task It_reports_each_repeated_projection_parameter_to_core(string query, string[] expected)
-    {
-        using HttpResponseMessage response = await _host.Get($"/management/education-organizations{query}");
-
-        response.StatusCode.Should().Be(HttpStatusCode.OK);
-        _host.Calls.Single().Request.RepeatedQueryParameterNames.Should().Equal(expected);
-    }
-
-    [Test]
-    public void It_watches_exactly_the_parameters_core_parses() =>
-        AspNetCoreFrontend
-            .EducationOrganizationProjectionParameterNames.Should()
-            .Equal(
-                ParseEducationOrganizationProjectionRequestMiddleware.DataStoreIdParameter,
-                ParseEducationOrganizationProjectionRequestMiddleware.LimitParameter,
-                ParseEducationOrganizationProjectionRequestMiddleware.CursorParameter,
-                ParseEducationOrganizationProjectionRequestMiddleware.ContractVersionParameter
-            );
 
     [TestCase(200, "application/json")]
     [TestCase(409, "application/problem+json")]

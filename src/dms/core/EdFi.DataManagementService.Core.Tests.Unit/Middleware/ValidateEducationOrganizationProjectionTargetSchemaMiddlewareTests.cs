@@ -106,10 +106,9 @@ public abstract class ValidateEducationOrganizationProjectionTargetSchemaMiddlew
     {
         FrontendRequest frontendRequest = new(
             Path: "/management/education-organizations",
-            Body: null,
             Form: null,
             Headers: [],
-            QueryParameters: [],
+            QueryString: string.Empty,
             TraceId: new TraceId("projection-schema"),
             RouteQualifiers: [],
             Tenant: "Tenant_255901"

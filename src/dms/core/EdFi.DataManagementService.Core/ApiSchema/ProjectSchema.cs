@@ -17,11 +17,11 @@ namespace EdFi.DataManagementService.Core.ApiSchema;
 internal class ProjectSchema(JsonNode _projectSchemaNode, ILogger _logger)
 {
     private readonly Lazy<ProjectName> _projectName = new(() =>
-    {
-        return new ProjectName(
-            _projectSchemaNode.SelectRequiredNodeFromPathAs<string>("$.projectName", _logger)
-        );
-    });
+        new ProjectName(
+            _projectSchemaNode["projectName"]?.AsValue().GetValue<string>()
+                ?? throw new InvalidOperationException("Node at path '$.projectName' not found")
+        )
+    );
 
     /// <summary>
     /// The ProjectName for this ProjectSchema, taken from the projectName

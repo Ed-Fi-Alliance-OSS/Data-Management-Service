@@ -3,7 +3,6 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
-using System.Text.Json;
 using System.Text.Json.Nodes;
 using EdFi.DataManagementService.Backend.External;
 using EdFi.DataManagementService.Core.ApiSchema;
@@ -13,21 +12,17 @@ using EdFi.DataManagementService.Core.Middleware;
 using EdFi.DataManagementService.Core.Model;
 using EdFi.DataManagementService.Core.Pipeline;
 using EdFi.DataManagementService.Core.Profile;
+using EdFi.DataManagementService.Core.Utilities;
 using EdFi.DataManagementService.Core.Validation;
 using FluentAssertions;
+using Json.Schema;
 using Microsoft.Extensions.Logging.Abstractions;
 using NUnit.Framework;
-using static EdFi.DataManagementService.Core.UtilityService;
 
 namespace EdFi.DataManagementService.Core.Tests.Unit.Middleware;
 
 public class ValidateEqualityConstraintMiddlewareTests
 {
-    public static Func<Task> Next()
-    {
-        return () => Task.CompletedTask;
-    }
-
     internal static ApiSchemaDocuments SchemaDocuments()
     {
         var equalityConstraints = new EqualityConstraint[]
@@ -41,6 +36,25 @@ public class ValidateEqualityConstraintMiddlewareTests
         return new ApiSchemaBuilder()
             .WithStartProject()
             .WithStartResource("BellSchedule")
+            .WithJsonSchemaForInsert(
+                JsonSchema.FromText(
+                    """
+                    {
+                        "properties": {
+                            "schoolReference": { "properties": { "schoolId": { "type": "integer" } } },
+                            "classPeriods": {
+                                "type": "array",
+                                "items": {
+                                    "properties": {
+                                        "classPeriodReference": { "properties": { "schoolId": { "type": "integer" } } }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    """
+                )
+            )
             .WithEqualityConstraints(equalityConstraints)
             .WithEndResource()
             .WithEndProject()
@@ -53,10 +67,11 @@ public class ValidateEqualityConstraintMiddlewareTests
         return new ValidateEqualityConstraintMiddleware(NullLogger.Instance, equalityConstraintValidator);
     }
 
-    internal RequestInfo Context(FrontendRequest frontendRequest, RequestMethod method)
+    internal RequestInfo Context(FrontendRequest frontendRequest, RequestMethod method, JsonNode parsedBody)
     {
         RequestInfo _requestInfo = new(frontendRequest, method, No.ServiceProvider)
         {
+            ParsedBody = parsedBody,
             ApiSchemaDocuments = SchemaDocuments(),
             PathComponents = new(
                 ProjectEndpointName: new("ed-fi"),
@@ -74,144 +89,64 @@ public class ValidateEqualityConstraintMiddlewareTests
         return _requestInfo;
     }
 
-    [TestFixture]
+    [TestFixture("schoolReference", "classPeriods", "classPeriodReference", "schoolId")]
+    [TestFixture("SchoolReference", "CLASSPERIODS", "ClassPeriodReference", "SCHOOLID")]
     [Parallelizable]
-    public class Given_A_Valid_Body : ValidateEqualityConstraintMiddlewareTests
+    public class Given_A_BellSchedule_With_School_References(
+        string schoolReference,
+        string classPeriods,
+        string classPeriodReference,
+        string schoolId
+    ) : ValidateEqualityConstraintMiddlewareTests
     {
-        private RequestInfo _requestInfo = No.RequestInfo();
-
-        [SetUp]
-        public async Task Setup()
+        private async Task<(RequestInfo Request, int NextCalls)> ValidateSchoolIds(int classPeriodSchoolId)
         {
-            var jsonData = """
-
+            var body = JsonNode.Parse(
+                $$"""
                 {
-                    "schoolReference": {
-                      "schoolId": 255901001
-                    },
-                    "bellScheduleName": "Test Schedule",
-                    "totalInstructionalTime": 325,
-                    "classPeriods": [
-                      {
-                        "classPeriodReference": {
-                          "classPeriodName": "01 - Traditional",
-                          "schoolId": 255901001
-                        }
-                      },
-                      {
-                        "classPeriodReference": {
-                          "classPeriodName": "02 - Traditional",
-                          "schoolId": 255901001
-                        }
-                      }
-                    ],
-                    "dates": [],
-                    "gradeLevels": []
-                  }
-
-                """;
-            var frontEndRequest = new FrontendRequest(
-                "ed-fi/bellschedules",
-                Body: jsonData,
-                Form: null,
-                Headers: [],
-                QueryParameters: [],
-                TraceId: new TraceId("traceId"),
-                RouteQualifiers: []
-            );
-            _requestInfo = Context(frontEndRequest, RequestMethod.POST);
-            await Middleware().Execute(_requestInfo, Next());
-        }
-
-        [Test]
-        public void It_provides_no_response()
-        {
-            _requestInfo?.FrontendResponse.Should().Be(No.FrontendResponse);
-        }
-    }
-
-    [TestFixture]
-    [Parallelizable]
-    public class Given_An_Invalid_Body_With_Not_Equal_School_Ids : ValidateEqualityConstraintMiddlewareTests
-    {
-        private RequestInfo _requestInfo = No.RequestInfo();
-        private int _nextCalls;
-
-        [SetUp]
-        public async Task Setup()
-        {
-            var jsonData = """
-
-                {
-                    "schoolReference": {
-                      "schoolId": 1
-                    },
-                    "bellScheduleName": "Test Schedule",
-                    "totalInstructionalTime": 325,
-                    "classPeriods": [
-                      {
-                        "classPeriodReference": {
-                          "classPeriodName": "01 - Traditional",
-                          "schoolId": 2
-                        }
-                      },
-                      {
-                        "classPeriodReference": {
-                          "classPeriodName": "02 - Traditional",
-                          "schoolId": 2
-                        }
-                      }
-                    ],
-                    "dates": [],
-                    "gradeLevels": []
-                  }
-
-                """;
-            var frontEndRequest = new FrontendRequest(
-                "ed-fi/bellschedules",
-                Body: jsonData,
-                Form: null,
-                Headers: [],
-                QueryParameters: [],
-                TraceId: new TraceId("traceId"),
-                RouteQualifiers: []
-            );
-            _requestInfo = Context(frontEndRequest, RequestMethod.POST);
-
-            if (_requestInfo.FrontendRequest.Body != null)
-            {
-                var body = JsonNode.Parse(_requestInfo.FrontendRequest.Body);
-                if (body != null)
-                {
-                    _requestInfo.ParsedBody = body;
+                    "{{schoolReference}}": { "{{schoolId}}": 1 },
+                    "{{classPeriods}}": [
+                        { "{{classPeriodReference}}": { "classPeriodName": "01 - Traditional", "{{schoolId}}": {{classPeriodSchoolId}} } },
+                        { "{{classPeriodReference}}": { "classPeriodName": "02 - Traditional", "{{schoolId}}": {{classPeriodSchoolId}} } }
+                    ]
                 }
-            }
-
-            _nextCalls = 0;
+                """
+            )!;
+            var request = Context(No.CreateFrontendRequest("traceId"), RequestMethod.POST, body);
+            var lookup = SchemaNameLookup.Build(
+                request.ProjectSchema.ProjectName,
+                request.ResourceSchema.ResourceName,
+                request.ResourceSchema.JsonSchemaForInsert
+            );
+            WriteBodyNormalizer.Normalize(request.ParsedBody, lookup);
+            int nextCalls = 0;
             await Middleware()
-                .Execute(_requestInfo, () =>
+                .Execute(request, () =>
                 {
-                    _nextCalls++;
+                    nextCalls++;
                     return Task.CompletedTask;
                 });
+            return (request, nextCalls);
         }
 
         [Test]
-        public void It_returns_status_400()
+        public async Task It_continues_when_the_school_ids_match()
         {
-            _requestInfo?.FrontendResponse.StatusCode.Should().Be(400);
+            var (request, nextCalls) = await ValidateSchoolIds(classPeriodSchoolId: 1);
+
+            request.FrontendResponse.Should().Be(No.FrontendResponse);
+            nextCalls.Should().Be(1);
         }
 
         [Test]
-        public void It_does_not_continue_the_pipeline()
+        public async Task It_reports_conflicting_school_ids_at_both_schema_paths()
         {
-            _nextCalls.Should().Be(0);
-        }
+            var (request, nextCalls) = await ValidateSchoolIds(classPeriodSchoolId: 2);
 
-        [Test]
-        public void It_preserves_the_failure_response_contract()
-        {
-            var body = _requestInfo.FrontendResponse.Body!;
+            nextCalls.Should().Be(0);
+            request.FrontendResponse.StatusCode.Should().Be(400);
+            request.FrontendResponse.Headers.Should().BeEmpty();
+            var body = request.FrontendResponse.Body!;
             body["detail"]!
                 .GetValue<string>()
                 .Should()
@@ -221,21 +156,25 @@ public class ValidateEqualityConstraintMiddlewareTests
             body["status"]!.GetValue<int>().Should().Be(400);
             body["correlationId"]!.GetValue<string>().Should().Be("traceId");
             body["errors"]!.AsArray().Should().BeEmpty();
-            _requestInfo.FrontendResponse.Headers.Should().BeEmpty();
-        }
 
-        [Test]
-        public void It_returns_message_body_with_failures()
-        {
-            _requestInfo.FrontendResponse.Body?.ToJsonString().Should().Contain("Data Validation Failed");
-
-            string response = JsonSerializer.Serialize(_requestInfo.FrontendResponse.Body, SerializerOptions);
-
-            response
+            var errors = body["validationErrors"]!.AsObject();
+            errors
+                .Select(entry => entry.Key)
                 .Should()
-                .Contain(
-                    "\"validationErrors\":{\"$.classPeriods[*].classPeriodReference.schoolId\":[\"All values supplied for 'schoolId' must match. Review all references (including those higher up in the resource's data) and align the following conflicting values: '2', '1'\"],\"$.schoolReference.schoolId\":[\"All values supplied for 'schoolId' must match. Review all references (including those higher up in the resource's data) and align the following conflicting values: '2', '1'\"]}"
+                .BeEquivalentTo(
+                    "$.classPeriods[*].classPeriodReference.schoolId",
+                    "$.schoolReference.schoolId"
                 );
+            foreach (var entry in errors)
+            {
+                entry
+                    .Value!.AsArray()
+                    .Select(message => message!.GetValue<string>())
+                    .Should()
+                    .Equal(
+                        "All values supplied for 'schoolId' must match. Review all references (including those higher up in the resource's data) and align the following conflicting values: '2', '1'"
+                    );
+            }
         }
     }
 
@@ -286,15 +225,13 @@ public class ValidateEqualityConstraintMiddlewareTests
 
             var frontEndRequest = new FrontendRequest(
                 "ed-fi/bellschedules",
-                Body: rawBody,
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
-            _requestInfo = Context(frontEndRequest, RequestMethod.POST);
-            _requestInfo.ParsedBody = JsonNode.Parse(rawBody)!;
+            _requestInfo = Context(frontEndRequest, RequestMethod.POST, JsonNode.Parse(rawBody)!);
             _requestInfo.BackendProfileWriteContext = new BackendProfileWriteContext(
                 Request: new ProfileAppliedWriteRequest(
                     WritableRequestBody: JsonNode.Parse(shapedBody)!,

@@ -169,9 +169,8 @@ public class IdentityHandlerRequestValidationTests
 
         requestInfo.FrontendRequest = requestInfo.FrontendRequest with
         {
-            Body = body,
+            BodyStream = TestHelper.JsonBodyStream(body),
             Headers = headers,
-            ParsedBody = null,
         };
         return requestInfo;
     }
@@ -188,7 +187,8 @@ public class IdentityHandlerRequestValidationTests
         );
         var parseBody = new ParseBodyMiddleware(
             NullLogger<ParseBodyMiddleware>.Instance,
-            _errorContentType: "application/problem+json"
+            StringComparer.Ordinal,
+            errorContentType: "application/problem+json"
         );
         var duplicateProperties = new DuplicatePropertiesMiddleware(
             NullLogger<DuplicatePropertiesMiddleware>.Instance,

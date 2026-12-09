@@ -35001,7 +35001,7 @@ CREATE INDEX IF NOT EXISTS "IX_CommunityOrganizationAddress_LocaleDescriptor_Des
 
 CREATE INDEX IF NOT EXISTS "IX_CommunityOrganizationAddress_StateAbbreviationDes_a7582c4913" ON "edfi"."CommunityOrganizationAddress" ("StateAbbreviationDescriptor_DescriptorId");
 
-CREATE INDEX IF NOT EXISTS "IX_CommunityOrganizationAddressPeriod_ParentCollecti_6aa8425e21" ON "edfi"."CommunityOrganizationAddressPeriod" ("ParentCollectionItemId", "CommunityOrganization_DocumentId");
+CREATE INDEX IF NOT EXISTS "IX_CommunityOrganizationAddressPeriod_CommunityOrgan_9827cb1dc0" ON "edfi"."CommunityOrganizationAddressPeriod" ("CommunityOrganization_DocumentId", "ParentCollectionItemId");
 
 CREATE INDEX IF NOT EXISTS "IX_CommunityOrganizationCategory_EducationOrganizati_9db6c60219" ON "edfi"."CommunityOrganizationCategory" ("EducationOrganizationCategoryDescriptor_DescriptorId");
 
@@ -35013,7 +35013,7 @@ CREATE INDEX IF NOT EXISTS "IX_CommunityOrganizationIndicator_IndicatorGroupDesc
 
 CREATE INDEX IF NOT EXISTS "IX_CommunityOrganizationIndicator_IndicatorLevelDesc_6b9d6cc94c" ON "edfi"."CommunityOrganizationIndicator" ("IndicatorLevelDescriptor_DescriptorId");
 
-CREATE INDEX IF NOT EXISTS "IX_CommunityOrganizationIndicatorPeriod_ParentCollec_9e62b652f1" ON "edfi"."CommunityOrganizationIndicatorPeriod" ("ParentCollectionItemId", "CommunityOrganization_DocumentId");
+CREATE INDEX IF NOT EXISTS "IX_CommunityOrganizationIndicatorPeriod_CommunityOrg_dd9f384a17" ON "edfi"."CommunityOrganizationIndicatorPeriod" ("CommunityOrganization_DocumentId", "ParentCollectionItemId");
 
 CREATE INDEX IF NOT EXISTS "IX_CommunityOrganizationInstitutionTelephone_Institu_d95bc0e80f" ON "edfi"."CommunityOrganizationInstitutionTelephone" ("InstitutionTelephoneNumberTypeDescriptor_DescriptorId");
 
@@ -35039,7 +35039,7 @@ CREATE INDEX IF NOT EXISTS "IX_CommunityProviderAddress_LocaleDescriptor_Descrip
 
 CREATE INDEX IF NOT EXISTS "IX_CommunityProviderAddress_StateAbbreviationDescrip_2b35938e53" ON "edfi"."CommunityProviderAddress" ("StateAbbreviationDescriptor_DescriptorId");
 
-CREATE INDEX IF NOT EXISTS "IX_CommunityProviderAddressPeriod_ParentCollectionIt_480a9a5eaa" ON "edfi"."CommunityProviderAddressPeriod" ("ParentCollectionItemId", "CommunityProvider_DocumentId");
+CREATE INDEX IF NOT EXISTS "IX_CommunityProviderAddressPeriod_CommunityProvider__97eb03512e" ON "edfi"."CommunityProviderAddressPeriod" ("CommunityProvider_DocumentId", "ParentCollectionItemId");
 
 CREATE INDEX IF NOT EXISTS "IX_CommunityProviderCategory_EducationOrganizationCa_0e8d7c6d91" ON "edfi"."CommunityProviderCategory" ("EducationOrganizationCategoryDescriptor_DescriptorId");
 
@@ -35051,7 +35051,7 @@ CREATE INDEX IF NOT EXISTS "IX_CommunityProviderIndicator_IndicatorGroupDescript
 
 CREATE INDEX IF NOT EXISTS "IX_CommunityProviderIndicator_IndicatorLevelDescript_7c7e18ecec" ON "edfi"."CommunityProviderIndicator" ("IndicatorLevelDescriptor_DescriptorId");
 
-CREATE INDEX IF NOT EXISTS "IX_CommunityProviderIndicatorPeriod_ParentCollection_a22d09009d" ON "edfi"."CommunityProviderIndicatorPeriod" ("ParentCollectionItemId", "CommunityProvider_DocumentId");
+CREATE INDEX IF NOT EXISTS "IX_CommunityProviderIndicatorPeriod_CommunityProvide_6af5a20b7b" ON "edfi"."CommunityProviderIndicatorPeriod" ("CommunityProvider_DocumentId", "ParentCollectionItemId");
 
 CREATE INDEX IF NOT EXISTS "IX_CommunityProviderInstitutionTelephone_Institution_45a18fc25b" ON "edfi"."CommunityProviderInstitutionTelephone" ("InstitutionTelephoneNumberTypeDescriptor_DescriptorId");
 
@@ -35091,7 +35091,7 @@ CREATE INDEX IF NOT EXISTS "IX_ContactAddress_LocaleDescriptor_DescriptorId" ON 
 
 CREATE INDEX IF NOT EXISTS "IX_ContactAddress_StateAbbreviationDescriptor_DescriptorId" ON "edfi"."ContactAddress" ("StateAbbreviationDescriptor_DescriptorId");
 
-CREATE INDEX IF NOT EXISTS "IX_ContactAddressPeriod_ParentCollectionItemId_Conta_4010624d8b" ON "edfi"."ContactAddressPeriod" ("ParentCollectionItemId", "Contact_DocumentId");
+CREATE INDEX IF NOT EXISTS "IX_ContactAddressPeriod_Contact_DocumentId_ParentCol_b3573f6afc" ON "edfi"."ContactAddressPeriod" ("Contact_DocumentId", "ParentCollectionItemId");
 
 CREATE INDEX IF NOT EXISTS "IX_ContactElectronicMail_ElectronicMailTypeDescripto_542280c0e8" ON "edfi"."ContactElectronicMail" ("ElectronicMailTypeDescriptor_DescriptorId");
 
@@ -35101,9 +35101,9 @@ CREATE INDEX IF NOT EXISTS "IX_ContactInternationalAddress_CountryDescriptor_Des
 
 CREATE INDEX IF NOT EXISTS "IX_ContactLanguage_LanguageDescriptor_DescriptorId" ON "edfi"."ContactLanguage" ("LanguageDescriptor_DescriptorId");
 
-CREATE INDEX IF NOT EXISTS "IX_ContactLanguageUs_LanguageUseDescriptor_DescriptorId" ON "edfi"."ContactLanguageUs" ("LanguageUseDescriptor_DescriptorId");
+CREATE INDEX IF NOT EXISTS "IX_ContactLanguageUs_Contact_DocumentId_ParentCollectionItemId" ON "edfi"."ContactLanguageUs" ("Contact_DocumentId", "ParentCollectionItemId");
 
-CREATE INDEX IF NOT EXISTS "IX_ContactLanguageUs_ParentCollectionItemId_Contact_DocumentId" ON "edfi"."ContactLanguageUs" ("ParentCollectionItemId", "Contact_DocumentId");
+CREATE INDEX IF NOT EXISTS "IX_ContactLanguageUs_LanguageUseDescriptor_DescriptorId" ON "edfi"."ContactLanguageUs" ("LanguageUseDescriptor_DescriptorId");
 
 CREATE INDEX IF NOT EXISTS "IX_ContactOtherName_OtherNameTypeDescriptor_DescriptorId" ON "edfi"."ContactOtherName" ("OtherNameTypeDescriptor_DescriptorId");
 
@@ -35305,7 +35305,7 @@ CREATE INDEX IF NOT EXISTS "IX_EducationOrganizationNetworkAddress_LocaleDescrip
 
 CREATE INDEX IF NOT EXISTS "IX_EducationOrganizationNetworkAddress_StateAbbrevia_d47eeda2a0" ON "edfi"."EducationOrganizationNetworkAddress" ("StateAbbreviationDescriptor_DescriptorId");
 
-CREATE INDEX IF NOT EXISTS "IX_EducationOrganizationNetworkAddressPeriod_ParentC_114960f234" ON "edfi"."EducationOrganizationNetworkAddressPeriod" ("ParentCollectionItemId", "EducationOrganizationNetwork_DocumentId");
+CREATE INDEX IF NOT EXISTS "IX_EducationOrganizationNetworkAddressPeriod_Educati_64f3b4f96f" ON "edfi"."EducationOrganizationNetworkAddressPeriod" ("EducationOrganizationNetwork_DocumentId", "ParentCollectionItemId");
 
 CREATE INDEX IF NOT EXISTS "IX_EducationOrganizationNetworkAssociation_ContentVersion" ON "edfi"."EducationOrganizationNetworkAssociation" ("ContentVersion");
 
@@ -35325,7 +35325,7 @@ CREATE INDEX IF NOT EXISTS "IX_EducationOrganizationNetworkIndicator_IndicatorGr
 
 CREATE INDEX IF NOT EXISTS "IX_EducationOrganizationNetworkIndicator_IndicatorLe_09b7eed2f6" ON "edfi"."EducationOrganizationNetworkIndicator" ("IndicatorLevelDescriptor_DescriptorId");
 
-CREATE INDEX IF NOT EXISTS "IX_EducationOrganizationNetworkIndicatorPeriod_Paren_ee23069fb8" ON "edfi"."EducationOrganizationNetworkIndicatorPeriod" ("ParentCollectionItemId", "EducationOrganizationNetwork_DocumentId");
+CREATE INDEX IF NOT EXISTS "IX_EducationOrganizationNetworkIndicatorPeriod_Educa_cd82f23172" ON "edfi"."EducationOrganizationNetworkIndicatorPeriod" ("EducationOrganizationNetwork_DocumentId", "ParentCollectionItemId");
 
 CREATE INDEX IF NOT EXISTS "IX_EducationOrganizationNetworkInstitutionTelephone__c7de807761" ON "edfi"."EducationOrganizationNetworkInstitutionTelephone" ("InstitutionTelephoneNumberTypeDescriptor_DescriptorId");
 
@@ -35353,7 +35353,7 @@ CREATE INDEX IF NOT EXISTS "IX_EducationServiceCenterAddress_LocaleDescriptor_De
 
 CREATE INDEX IF NOT EXISTS "IX_EducationServiceCenterAddress_StateAbbreviationDe_48536b3c24" ON "edfi"."EducationServiceCenterAddress" ("StateAbbreviationDescriptor_DescriptorId");
 
-CREATE INDEX IF NOT EXISTS "IX_EducationServiceCenterAddressPeriod_ParentCollect_d3aed3c8a5" ON "edfi"."EducationServiceCenterAddressPeriod" ("ParentCollectionItemId", "EducationServiceCenter_DocumentId");
+CREATE INDEX IF NOT EXISTS "IX_EducationServiceCenterAddressPeriod_EducationServ_d1b26bdf25" ON "edfi"."EducationServiceCenterAddressPeriod" ("EducationServiceCenter_DocumentId", "ParentCollectionItemId");
 
 CREATE INDEX IF NOT EXISTS "IX_EducationServiceCenterCategory_EducationOrganizat_d56e08dd6a" ON "edfi"."EducationServiceCenterCategory" ("EducationOrganizationCategoryDescriptor_DescriptorId");
 
@@ -35365,7 +35365,7 @@ CREATE INDEX IF NOT EXISTS "IX_EducationServiceCenterIndicator_IndicatorGroupDes
 
 CREATE INDEX IF NOT EXISTS "IX_EducationServiceCenterIndicator_IndicatorLevelDes_000581382c" ON "edfi"."EducationServiceCenterIndicator" ("IndicatorLevelDescriptor_DescriptorId");
 
-CREATE INDEX IF NOT EXISTS "IX_EducationServiceCenterIndicatorPeriod_ParentColle_fc5991af5b" ON "edfi"."EducationServiceCenterIndicatorPeriod" ("ParentCollectionItemId", "EducationServiceCenter_DocumentId");
+CREATE INDEX IF NOT EXISTS "IX_EducationServiceCenterIndicatorPeriod_EducationSe_2ab2f29a16" ON "edfi"."EducationServiceCenterIndicatorPeriod" ("EducationServiceCenter_DocumentId", "ParentCollectionItemId");
 
 CREATE INDEX IF NOT EXISTS "IX_EducationServiceCenterInstitutionTelephone_Instit_9a980e8778" ON "edfi"."EducationServiceCenterInstitutionTelephone" ("InstitutionTelephoneNumberTypeDescriptor_DescriptorId");
 
@@ -35455,7 +35455,7 @@ CREATE INDEX IF NOT EXISTS "IX_GraduationPlanCreditsByCours_WhenTakenGradeLevelD
 
 CREATE INDEX IF NOT EXISTS "IX_GraduationPlanCreditsByCoursCours_CourseCourse_Co_9a66dfd43c" ON "edfi"."GraduationPlanCreditsByCoursCours" ("CourseCourse_CourseCode", "CourseCourse_EducationOrganizationId", "CourseCourse_DocumentId");
 
-CREATE INDEX IF NOT EXISTS "IX_GraduationPlanCreditsByCoursCours_ParentCollectio_3ca0b1bd77" ON "edfi"."GraduationPlanCreditsByCoursCours" ("ParentCollectionItemId", "GraduationPlan_DocumentId");
+CREATE INDEX IF NOT EXISTS "IX_GraduationPlanCreditsByCoursCours_GraduationPlan__3f5f13c5a4" ON "edfi"."GraduationPlanCreditsByCoursCours" ("GraduationPlan_DocumentId", "ParentCollectionItemId");
 
 CREATE INDEX IF NOT EXISTS "IX_GraduationPlanCreditsByCreditCategory_CreditCateg_e8c54e1810" ON "edfi"."GraduationPlanCreditsByCreditCategory" ("CreditCategoryDescriptor_DescriptorId");
 
@@ -35475,7 +35475,7 @@ CREATE INDEX IF NOT EXISTS "IX_GraduationPlanRequiredAssessment_RequiredAssessme
 
 CREATE INDEX IF NOT EXISTS "IX_GraduationPlanRequiredAssessmentScore_AssessmentR_a87b789155" ON "edfi"."GraduationPlanRequiredAssessmentScore" ("AssessmentReportingMethodDescriptor_DescriptorId");
 
-CREATE INDEX IF NOT EXISTS "IX_GraduationPlanRequiredAssessmentScore_ParentColle_6344b15e70" ON "edfi"."GraduationPlanRequiredAssessmentScore" ("ParentCollectionItemId", "GraduationPlan_DocumentId");
+CREATE INDEX IF NOT EXISTS "IX_GraduationPlanRequiredAssessmentScore_GraduationP_d781f55e84" ON "edfi"."GraduationPlanRequiredAssessmentScore" ("GraduationPlan_DocumentId", "ParentCollectionItemId");
 
 CREATE INDEX IF NOT EXISTS "IX_GraduationPlanRequiredAssessmentScore_ResultDatat_34d8007272" ON "edfi"."GraduationPlanRequiredAssessmentScore" ("ResultDatatypeTypeDescriptor_DescriptorId");
 
@@ -35639,7 +35639,7 @@ CREATE INDEX IF NOT EXISTS "IX_LocalEducationAgencyAddress_LocaleDescriptor_Desc
 
 CREATE INDEX IF NOT EXISTS "IX_LocalEducationAgencyAddress_StateAbbreviationDesc_9261cd238d" ON "edfi"."LocalEducationAgencyAddress" ("StateAbbreviationDescriptor_DescriptorId");
 
-CREATE INDEX IF NOT EXISTS "IX_LocalEducationAgencyAddressPeriod_ParentCollectio_9cf4585ef5" ON "edfi"."LocalEducationAgencyAddressPeriod" ("ParentCollectionItemId", "LocalEducationAgency_DocumentId");
+CREATE INDEX IF NOT EXISTS "IX_LocalEducationAgencyAddressPeriod_LocalEducationA_2d382bc008" ON "edfi"."LocalEducationAgencyAddressPeriod" ("LocalEducationAgency_DocumentId", "ParentCollectionItemId");
 
 CREATE INDEX IF NOT EXISTS "IX_LocalEducationAgencyCategory_EducationOrganizatio_84b5d6f9db" ON "edfi"."LocalEducationAgencyCategory" ("EducationOrganizationCategoryDescriptor_DescriptorId");
 
@@ -35651,7 +35651,7 @@ CREATE INDEX IF NOT EXISTS "IX_LocalEducationAgencyIndicator_IndicatorGroupDescr
 
 CREATE INDEX IF NOT EXISTS "IX_LocalEducationAgencyIndicator_IndicatorLevelDescr_fc40c2908d" ON "edfi"."LocalEducationAgencyIndicator" ("IndicatorLevelDescriptor_DescriptorId");
 
-CREATE INDEX IF NOT EXISTS "IX_LocalEducationAgencyIndicatorPeriod_ParentCollect_fdb78f11d5" ON "edfi"."LocalEducationAgencyIndicatorPeriod" ("ParentCollectionItemId", "LocalEducationAgency_DocumentId");
+CREATE INDEX IF NOT EXISTS "IX_LocalEducationAgencyIndicatorPeriod_LocalEducatio_7c04c95174" ON "edfi"."LocalEducationAgencyIndicatorPeriod" ("LocalEducationAgency_DocumentId", "ParentCollectionItemId");
 
 CREATE INDEX IF NOT EXISTS "IX_LocalEducationAgencyInstitutionTelephone_Institut_3217df39e6" ON "edfi"."LocalEducationAgencyInstitutionTelephone" ("InstitutionTelephoneNumberTypeDescriptor_DescriptorId");
 
@@ -35751,7 +35751,7 @@ CREATE INDEX IF NOT EXISTS "IX_OrganizationDepartmentAddress_LocaleDescriptor_De
 
 CREATE INDEX IF NOT EXISTS "IX_OrganizationDepartmentAddress_StateAbbreviationDe_93f66f6c78" ON "edfi"."OrganizationDepartmentAddress" ("StateAbbreviationDescriptor_DescriptorId");
 
-CREATE INDEX IF NOT EXISTS "IX_OrganizationDepartmentAddressPeriod_ParentCollect_b350b6d2ef" ON "edfi"."OrganizationDepartmentAddressPeriod" ("ParentCollectionItemId", "OrganizationDepartment_DocumentId");
+CREATE INDEX IF NOT EXISTS "IX_OrganizationDepartmentAddressPeriod_OrganizationD_0256abf53c" ON "edfi"."OrganizationDepartmentAddressPeriod" ("OrganizationDepartment_DocumentId", "ParentCollectionItemId");
 
 CREATE INDEX IF NOT EXISTS "IX_OrganizationDepartmentCategory_EducationOrganizat_835e0e4465" ON "edfi"."OrganizationDepartmentCategory" ("EducationOrganizationCategoryDescriptor_DescriptorId");
 
@@ -35763,7 +35763,7 @@ CREATE INDEX IF NOT EXISTS "IX_OrganizationDepartmentIndicator_IndicatorGroupDes
 
 CREATE INDEX IF NOT EXISTS "IX_OrganizationDepartmentIndicator_IndicatorLevelDes_b77b1184f8" ON "edfi"."OrganizationDepartmentIndicator" ("IndicatorLevelDescriptor_DescriptorId");
 
-CREATE INDEX IF NOT EXISTS "IX_OrganizationDepartmentIndicatorPeriod_ParentColle_6550b2ce6a" ON "edfi"."OrganizationDepartmentIndicatorPeriod" ("ParentCollectionItemId", "OrganizationDepartment_DocumentId");
+CREATE INDEX IF NOT EXISTS "IX_OrganizationDepartmentIndicatorPeriod_Organizatio_4558d5147f" ON "edfi"."OrganizationDepartmentIndicatorPeriod" ("OrganizationDepartment_DocumentId", "ParentCollectionItemId");
 
 CREATE INDEX IF NOT EXISTS "IX_OrganizationDepartmentInstitutionTelephone_Instit_423a33fd12" ON "edfi"."OrganizationDepartmentInstitutionTelephone" ("InstitutionTelephoneNumberTypeDescriptor_DescriptorId");
 
@@ -35799,7 +35799,7 @@ CREATE INDEX IF NOT EXISTS "IX_PostSecondaryInstitutionAddress_LocaleDescriptor_
 
 CREATE INDEX IF NOT EXISTS "IX_PostSecondaryInstitutionAddress_StateAbbreviation_3b19bb40f0" ON "edfi"."PostSecondaryInstitutionAddress" ("StateAbbreviationDescriptor_DescriptorId");
 
-CREATE INDEX IF NOT EXISTS "IX_PostSecondaryInstitutionAddressPeriod_ParentColle_f104119516" ON "edfi"."PostSecondaryInstitutionAddressPeriod" ("ParentCollectionItemId", "PostSecondaryInstitution_DocumentId");
+CREATE INDEX IF NOT EXISTS "IX_PostSecondaryInstitutionAddressPeriod_PostSeconda_faff1832e4" ON "edfi"."PostSecondaryInstitutionAddressPeriod" ("PostSecondaryInstitution_DocumentId", "ParentCollectionItemId");
 
 CREATE INDEX IF NOT EXISTS "IX_PostSecondaryInstitutionCategory_EducationOrganiz_b08286e750" ON "edfi"."PostSecondaryInstitutionCategory" ("EducationOrganizationCategoryDescriptor_DescriptorId");
 
@@ -35811,7 +35811,7 @@ CREATE INDEX IF NOT EXISTS "IX_PostSecondaryInstitutionIndicator_IndicatorGroupD
 
 CREATE INDEX IF NOT EXISTS "IX_PostSecondaryInstitutionIndicator_IndicatorLevelD_43f3858c65" ON "edfi"."PostSecondaryInstitutionIndicator" ("IndicatorLevelDescriptor_DescriptorId");
 
-CREATE INDEX IF NOT EXISTS "IX_PostSecondaryInstitutionIndicatorPeriod_ParentCol_2f6540959c" ON "edfi"."PostSecondaryInstitutionIndicatorPeriod" ("ParentCollectionItemId", "PostSecondaryInstitution_DocumentId");
+CREATE INDEX IF NOT EXISTS "IX_PostSecondaryInstitutionIndicatorPeriod_PostSecon_a418e8fb39" ON "edfi"."PostSecondaryInstitutionIndicatorPeriod" ("PostSecondaryInstitution_DocumentId", "ParentCollectionItemId");
 
 CREATE INDEX IF NOT EXISTS "IX_PostSecondaryInstitutionInstitutionTelephone_Inst_09ea72b4c6" ON "edfi"."PostSecondaryInstitutionInstitutionTelephone" ("InstitutionTelephoneNumberTypeDescriptor_DescriptorId");
 
@@ -35947,7 +35947,7 @@ CREATE INDEX IF NOT EXISTS "IX_SchoolAddress_LocaleDescriptor_DescriptorId" ON "
 
 CREATE INDEX IF NOT EXISTS "IX_SchoolAddress_StateAbbreviationDescriptor_DescriptorId" ON "edfi"."SchoolAddress" ("StateAbbreviationDescriptor_DescriptorId");
 
-CREATE INDEX IF NOT EXISTS "IX_SchoolAddressPeriod_ParentCollectionItemId_School_DocumentId" ON "edfi"."SchoolAddressPeriod" ("ParentCollectionItemId", "School_DocumentId");
+CREATE INDEX IF NOT EXISTS "IX_SchoolAddressPeriod_School_DocumentId_ParentCollectionItemId" ON "edfi"."SchoolAddressPeriod" ("School_DocumentId", "ParentCollectionItemId");
 
 CREATE INDEX IF NOT EXISTS "IX_SchoolCategory_SchoolCategoryDescriptor_DescriptorId" ON "edfi"."SchoolCategory" ("SchoolCategoryDescriptor_DescriptorId");
 
@@ -35963,7 +35963,7 @@ CREATE INDEX IF NOT EXISTS "IX_SchoolIndicator_IndicatorGroupDescriptor_Descript
 
 CREATE INDEX IF NOT EXISTS "IX_SchoolIndicator_IndicatorLevelDescriptor_DescriptorId" ON "edfi"."SchoolIndicator" ("IndicatorLevelDescriptor_DescriptorId");
 
-CREATE INDEX IF NOT EXISTS "IX_SchoolIndicatorPeriod_ParentCollectionItemId_Scho_c989d4508b" ON "edfi"."SchoolIndicatorPeriod" ("ParentCollectionItemId", "School_DocumentId");
+CREATE INDEX IF NOT EXISTS "IX_SchoolIndicatorPeriod_School_DocumentId_ParentCol_271b24992c" ON "edfi"."SchoolIndicatorPeriod" ("School_DocumentId", "ParentCollectionItemId");
 
 CREATE INDEX IF NOT EXISTS "IX_SchoolInstitutionTelephone_InstitutionTelephoneNu_7ec8b6e46d" ON "edfi"."SchoolInstitutionTelephone" ("InstitutionTelephoneNumberTypeDescriptor_DescriptorId");
 
@@ -36057,7 +36057,7 @@ CREATE INDEX IF NOT EXISTS "IX_StaffAddress_LocaleDescriptor_DescriptorId" ON "e
 
 CREATE INDEX IF NOT EXISTS "IX_StaffAddress_StateAbbreviationDescriptor_DescriptorId" ON "edfi"."StaffAddress" ("StateAbbreviationDescriptor_DescriptorId");
 
-CREATE INDEX IF NOT EXISTS "IX_StaffAddressPeriod_ParentCollectionItemId_Staff_DocumentId" ON "edfi"."StaffAddressPeriod" ("ParentCollectionItemId", "Staff_DocumentId");
+CREATE INDEX IF NOT EXISTS "IX_StaffAddressPeriod_Staff_DocumentId_ParentCollectionItemId" ON "edfi"."StaffAddressPeriod" ("Staff_DocumentId", "ParentCollectionItemId");
 
 CREATE INDEX IF NOT EXISTS "IX_StaffAncestryEthnicOrigin_AncestryEthnicOriginDes_feaf40f85c" ON "edfi"."StaffAncestryEthnicOrigin" ("AncestryEthnicOriginDescriptor_DescriptorId");
 
@@ -36165,7 +36165,7 @@ CREATE INDEX IF NOT EXISTS "IX_StaffLanguage_LanguageDescriptor_DescriptorId" ON
 
 CREATE INDEX IF NOT EXISTS "IX_StaffLanguageUs_LanguageUseDescriptor_DescriptorId" ON "edfi"."StaffLanguageUs" ("LanguageUseDescriptor_DescriptorId");
 
-CREATE INDEX IF NOT EXISTS "IX_StaffLanguageUs_ParentCollectionItemId_Staff_DocumentId" ON "edfi"."StaffLanguageUs" ("ParentCollectionItemId", "Staff_DocumentId");
+CREATE INDEX IF NOT EXISTS "IX_StaffLanguageUs_Staff_DocumentId_ParentCollectionItemId" ON "edfi"."StaffLanguageUs" ("Staff_DocumentId", "ParentCollectionItemId");
 
 CREATE INDEX IF NOT EXISTS "IX_StaffLeave_ContentVersion" ON "edfi"."StaffLeave" ("ContentVersion");
 
@@ -36247,7 +36247,7 @@ CREATE INDEX IF NOT EXISTS "IX_StateEducationAgencyAddress_LocaleDescriptor_Desc
 
 CREATE INDEX IF NOT EXISTS "IX_StateEducationAgencyAddress_StateAbbreviationDesc_bfead78592" ON "edfi"."StateEducationAgencyAddress" ("StateAbbreviationDescriptor_DescriptorId");
 
-CREATE INDEX IF NOT EXISTS "IX_StateEducationAgencyAddressPeriod_ParentCollectio_03eb7349ce" ON "edfi"."StateEducationAgencyAddressPeriod" ("ParentCollectionItemId", "StateEducationAgency_DocumentId");
+CREATE INDEX IF NOT EXISTS "IX_StateEducationAgencyAddressPeriod_StateEducationA_b66888de9f" ON "edfi"."StateEducationAgencyAddressPeriod" ("StateEducationAgency_DocumentId", "ParentCollectionItemId");
 
 CREATE INDEX IF NOT EXISTS "IX_StateEducationAgencyCategory_EducationOrganizatio_303fee0ca3" ON "edfi"."StateEducationAgencyCategory" ("EducationOrganizationCategoryDescriptor_DescriptorId");
 
@@ -36259,7 +36259,7 @@ CREATE INDEX IF NOT EXISTS "IX_StateEducationAgencyIndicator_IndicatorGroupDescr
 
 CREATE INDEX IF NOT EXISTS "IX_StateEducationAgencyIndicator_IndicatorLevelDescr_aa6995f2e9" ON "edfi"."StateEducationAgencyIndicator" ("IndicatorLevelDescriptor_DescriptorId");
 
-CREATE INDEX IF NOT EXISTS "IX_StateEducationAgencyIndicatorPeriod_ParentCollect_60a11db9c8" ON "edfi"."StateEducationAgencyIndicatorPeriod" ("ParentCollectionItemId", "StateEducationAgency_DocumentId");
+CREATE INDEX IF NOT EXISTS "IX_StateEducationAgencyIndicatorPeriod_StateEducatio_06fec476a3" ON "edfi"."StateEducationAgencyIndicatorPeriod" ("StateEducationAgency_DocumentId", "ParentCollectionItemId");
 
 CREATE INDEX IF NOT EXISTS "IX_StateEducationAgencyInstitutionTelephone_Institut_ba57c82349" ON "edfi"."StateEducationAgencyInstitutionTelephone" ("InstitutionTelephoneNumberTypeDescriptor_DescriptorId");
 
@@ -36427,15 +36427,15 @@ CREATE INDEX IF NOT EXISTS "IX_StudentAssessmentStudentObjectiveAssessment_Stude
 
 CREATE INDEX IF NOT EXISTS "IX_StudentAssessmentStudentObjectiveAssessmentPerfor_016d796321" ON "edfi"."StudentAssessmentStudentObjectiveAssessmentPerformanceLevel" ("AssessmentReportingMethodDescriptor_DescriptorId");
 
-CREATE INDEX IF NOT EXISTS "IX_StudentAssessmentStudentObjectiveAssessmentPerfor_50f2141293" ON "edfi"."StudentAssessmentStudentObjectiveAssessmentPerformanceLevel" ("PerformanceLevelDescriptor_DescriptorId");
+CREATE INDEX IF NOT EXISTS "IX_StudentAssessmentStudentObjectiveAssessmentPerfor_24fd896313" ON "edfi"."StudentAssessmentStudentObjectiveAssessmentPerformanceLevel" ("StudentAssessment_DocumentId", "ParentCollectionItemId");
 
-CREATE INDEX IF NOT EXISTS "IX_StudentAssessmentStudentObjectiveAssessmentPerfor_60228f2e1e" ON "edfi"."StudentAssessmentStudentObjectiveAssessmentPerformanceLevel" ("ParentCollectionItemId", "StudentAssessment_DocumentId");
+CREATE INDEX IF NOT EXISTS "IX_StudentAssessmentStudentObjectiveAssessmentPerfor_50f2141293" ON "edfi"."StudentAssessmentStudentObjectiveAssessmentPerformanceLevel" ("PerformanceLevelDescriptor_DescriptorId");
 
 CREATE INDEX IF NOT EXISTS "IX_StudentAssessmentStudentObjectiveAssessmentScoreR_6f77b39bed" ON "edfi"."StudentAssessmentStudentObjectiveAssessmentScoreResult" ("ResultDatatypeTypeDescriptor_DescriptorId");
 
 CREATE INDEX IF NOT EXISTS "IX_StudentAssessmentStudentObjectiveAssessmentScoreR_acce2b2224" ON "edfi"."StudentAssessmentStudentObjectiveAssessmentScoreResult" ("AssessmentReportingMethodDescriptor_DescriptorId");
 
-CREATE INDEX IF NOT EXISTS "IX_StudentAssessmentStudentObjectiveAssessmentScoreR_cef8b8adde" ON "edfi"."StudentAssessmentStudentObjectiveAssessmentScoreResult" ("ParentCollectionItemId", "StudentAssessment_DocumentId");
+CREATE INDEX IF NOT EXISTS "IX_StudentAssessmentStudentObjectiveAssessmentScoreR_e6ab1bb0b4" ON "edfi"."StudentAssessmentStudentObjectiveAssessmentScoreResult" ("StudentAssessment_DocumentId", "ParentCollectionItemId");
 
 CREATE INDEX IF NOT EXISTS "IX_StudentCTEProgramAssociation_ContentVersion" ON "edfi"."StudentCTEProgramAssociation" ("ContentVersion");
 
@@ -36571,7 +36571,7 @@ CREATE INDEX IF NOT EXISTS "IX_StudentEducationOrganizationAssociationAddress_Lo
 
 CREATE INDEX IF NOT EXISTS "IX_StudentEducationOrganizationAssociationAddress_St_352002e299" ON "edfi"."StudentEducationOrganizationAssociationAddress" ("StateAbbreviationDescriptor_DescriptorId");
 
-CREATE INDEX IF NOT EXISTS "IX_StudentEducationOrganizationAssociationAddressPer_7f7de14569" ON "edfi"."StudentEducationOrganizationAssociationAddressPeriod" ("ParentCollectionItemId", "StudentEducationOrganizationAssociation_DocumentId");
+CREATE INDEX IF NOT EXISTS "IX_StudentEducationOrganizationAssociationAddressPer_10acfdceb4" ON "edfi"."StudentEducationOrganizationAssociationAddressPeriod" ("StudentEducationOrganizationAssociation_DocumentId", "ParentCollectionItemId");
 
 CREATE INDEX IF NOT EXISTS "IX_StudentEducationOrganizationAssociationAncestryEt_9fea37dad3" ON "edfi"."StudentEducationOrganizationAssociationAncestryEthnicOrigin" ("AncestryEthnicOriginDescriptor_DescriptorId");
 
@@ -36587,7 +36587,7 @@ CREATE INDEX IF NOT EXISTS "IX_StudentEducationOrganizationAssociationDisability
 
 CREATE INDEX IF NOT EXISTS "IX_StudentEducationOrganizationAssociationDisability_01b2afca0a" ON "edfi"."StudentEducationOrganizationAssociationDisabilityDesignation" ("DisabilityDesignationDescriptor_DescriptorId");
 
-CREATE INDEX IF NOT EXISTS "IX_StudentEducationOrganizationAssociationDisability_070f6c39eb" ON "edfi"."StudentEducationOrganizationAssociationDisabilityDesignation" ("ParentCollectionItemId", "StudentEducationOrganizationAssociation_DocumentId");
+CREATE INDEX IF NOT EXISTS "IX_StudentEducationOrganizationAssociationDisability_9bdd7d0c34" ON "edfi"."StudentEducationOrganizationAssociationDisabilityDesignation" ("StudentEducationOrganizationAssociation_DocumentId", "ParentCollectionItemId");
 
 CREATE INDEX IF NOT EXISTS "IX_StudentEducationOrganizationAssociationDisplacedS_0b0523a172" ON "edfi"."StudentEducationOrganizationAssociationDisplacedStudent" ("DisplacedStudentStatusDescriptor_DescriptorId");
 
@@ -36601,19 +36601,19 @@ CREATE INDEX IF NOT EXISTS "IX_StudentEducationOrganizationAssociationInternatio
 
 CREATE INDEX IF NOT EXISTS "IX_StudentEducationOrganizationAssociationLanguage_L_7fc82767d9" ON "edfi"."StudentEducationOrganizationAssociationLanguage" ("LanguageDescriptor_DescriptorId");
 
-CREATE INDEX IF NOT EXISTS "IX_StudentEducationOrganizationAssociationLanguageUs_451b6546b9" ON "edfi"."StudentEducationOrganizationAssociationLanguageUs" ("ParentCollectionItemId", "StudentEducationOrganizationAssociation_DocumentId");
-
 CREATE INDEX IF NOT EXISTS "IX_StudentEducationOrganizationAssociationLanguageUs_92b28c1bcd" ON "edfi"."StudentEducationOrganizationAssociationLanguageUs" ("LanguageUseDescriptor_DescriptorId");
+
+CREATE INDEX IF NOT EXISTS "IX_StudentEducationOrganizationAssociationLanguageUs_f4067d8340" ON "edfi"."StudentEducationOrganizationAssociationLanguageUs" ("StudentEducationOrganizationAssociation_DocumentId", "ParentCollectionItemId");
 
 CREATE INDEX IF NOT EXISTS "IX_StudentEducationOrganizationAssociationRace_RaceD_5d0c1a3cfa" ON "edfi"."StudentEducationOrganizationAssociationRace" ("RaceDescriptor_DescriptorId");
 
-CREATE INDEX IF NOT EXISTS "IX_StudentEducationOrganizationAssociationStudentCha_9da524c027" ON "edfi"."StudentEducationOrganizationAssociationStudentCharac_a18fcf0ac3" ("ParentCollectionItemId", "StudentEducationOrganizationAssociation_DocumentId");
+CREATE INDEX IF NOT EXISTS "IX_StudentEducationOrganizationAssociationStudentCha_f813062079" ON "edfi"."StudentEducationOrganizationAssociationStudentCharac_a18fcf0ac3" ("StudentEducationOrganizationAssociation_DocumentId", "ParentCollectionItemId");
 
 CREATE INDEX IF NOT EXISTS "IX_StudentEducationOrganizationAssociationStudentCha_7d804cc85d" ON "edfi"."StudentEducationOrganizationAssociationStudentCharacteristic" ("StudentCharacteristicDescriptor_DescriptorId");
 
 CREATE INDEX IF NOT EXISTS "IX_StudentEducationOrganizationAssociationStudentIde_d0afa56b75" ON "edfi"."StudentEducationOrganizationAssociationStudentIdenti_c15030660d" ("StudentIdentificationSystemDescriptor_DescriptorId");
 
-CREATE INDEX IF NOT EXISTS "IX_StudentEducationOrganizationAssociationStudentInd_60ef3eeb54" ON "edfi"."StudentEducationOrganizationAssociationStudentIndicatorPeriod" ("ParentCollectionItemId", "StudentEducationOrganizationAssociation_DocumentId");
+CREATE INDEX IF NOT EXISTS "IX_StudentEducationOrganizationAssociationStudentInd_10cf35b33d" ON "edfi"."StudentEducationOrganizationAssociationStudentIndicatorPeriod" ("StudentEducationOrganizationAssociation_DocumentId", "ParentCollectionItemId");
 
 CREATE INDEX IF NOT EXISTS "IX_StudentEducationOrganizationAssociationTelephone__f8bb45e322" ON "edfi"."StudentEducationOrganizationAssociationTelephone" ("TelephoneNumberTypeDescriptor_DescriptorId");
 
@@ -36659,11 +36659,11 @@ CREATE INDEX IF NOT EXISTS "IX_StudentHealth_Student_DocumentId_Auth" ON "edfi".
 
 CREATE INDEX IF NOT EXISTS "IX_StudentHealth_Student_StudentUniqueId_Student_DocumentId" ON "edfi"."StudentHealth" ("Student_StudentUniqueId", "Student_DocumentId");
 
-CREATE INDEX IF NOT EXISTS "IX_StudentHealthAdditionalImmunizationDate_ParentCol_55c7491026" ON "edfi"."StudentHealthAdditionalImmunizationDate" ("ParentCollectionItemId", "StudentHealth_DocumentId");
+CREATE INDEX IF NOT EXISTS "IX_StudentHealthAdditionalImmunizationDate_StudentHe_d460b73257" ON "edfi"."StudentHealthAdditionalImmunizationDate" ("StudentHealth_DocumentId", "ParentCollectionItemId");
 
 CREATE INDEX IF NOT EXISTS "IX_StudentHealthRequiredImmunization_ImmunizationTyp_47ef97afc9" ON "edfi"."StudentHealthRequiredImmunization" ("ImmunizationTypeDescriptor_DescriptorId");
 
-CREATE INDEX IF NOT EXISTS "IX_StudentHealthRequiredImmunizationDate_ParentColle_ba182f2b4a" ON "edfi"."StudentHealthRequiredImmunizationDate" ("ParentCollectionItemId", "StudentHealth_DocumentId");
+CREATE INDEX IF NOT EXISTS "IX_StudentHealthRequiredImmunizationDate_StudentHeal_87ea79e4ca" ON "edfi"."StudentHealthRequiredImmunizationDate" ("StudentHealth_DocumentId", "ParentCollectionItemId");
 
 CREATE INDEX IF NOT EXISTS "IX_StudentHomelessProgramAssociation_ContentVersion" ON "edfi"."StudentHomelessProgramAssociation" ("ContentVersion");
 
@@ -37045,15 +37045,15 @@ CREATE INDEX IF NOT EXISTS "IX_StudentSpecialEducationProgramAssociationDisabili
 
 CREATE INDEX IF NOT EXISTS "IX_StudentSpecialEducationProgramAssociationDisabili_fdaaf01821" ON "edfi"."StudentSpecialEducationProgramAssociationDisability" ("DisabilityDescriptor_DescriptorId");
 
-CREATE INDEX IF NOT EXISTS "IX_StudentSpecialEducationProgramAssociationDisabili_5c034a375d" ON "edfi"."StudentSpecialEducationProgramAssociationDisabilityDesignation" ("DisabilityDesignationDescriptor_DescriptorId");
+CREATE INDEX IF NOT EXISTS "IX_StudentSpecialEducationProgramAssociationDisabili_09145e2e3f" ON "edfi"."StudentSpecialEducationProgramAssociationDisabilityDesignation" ("StudentSpecialEducationProgramAssociation_DocumentId", "ParentCollectionItemId");
 
-CREATE INDEX IF NOT EXISTS "IX_StudentSpecialEducationProgramAssociationDisabili_eb07dbe4ec" ON "edfi"."StudentSpecialEducationProgramAssociationDisabilityDesignation" ("ParentCollectionItemId", "StudentSpecialEducationProgramAssociation_DocumentId");
+CREATE INDEX IF NOT EXISTS "IX_StudentSpecialEducationProgramAssociationDisabili_5c034a375d" ON "edfi"."StudentSpecialEducationProgramAssociationDisabilityDesignation" ("DisabilityDesignationDescriptor_DescriptorId");
 
 CREATE INDEX IF NOT EXISTS "IX_StudentSpecialEducationProgramAssociationProgramP_ce9710977a" ON "edfi"."StudentSpecialEducationProgramAssociationProgramPart_63017127ef" ("ParticipationStatusDescriptor_DescriptorId");
 
 CREATE INDEX IF NOT EXISTS "IX_StudentSpecialEducationProgramAssociationServiceP_993d117b9d" ON "edfi"."StudentSpecialEducationProgramAssociationServiceProvider" ("ServiceProviderStaff_StaffUniqueId", "ServiceProviderStaff_DocumentId");
 
-CREATE INDEX IF NOT EXISTS "IX_StudentSpecialEducationProgramAssociationSpecialE_2d80214f4c" ON "edfi"."StudentSpecialEducationProgramAssociationSpecialEduc_8dcc58d3fd" ("ParentCollectionItemId", "StudentSpecialEducationProgramAssociation_DocumentId");
+CREATE INDEX IF NOT EXISTS "IX_StudentSpecialEducationProgramAssociationSpecialE_9fe3ef2901" ON "edfi"."StudentSpecialEducationProgramAssociationSpecialEduc_8dcc58d3fd" ("StudentSpecialEducationProgramAssociation_DocumentId", "ParentCollectionItemId");
 
 CREATE INDEX IF NOT EXISTS "IX_StudentSpecialEducationProgramAssociationSpecialE_fc61a77aa5" ON "edfi"."StudentSpecialEducationProgramAssociationSpecialEduc_8dcc58d3fd" ("SpecialEducationProgramServiceServiceProviderStaff_S_464a707dc3", "SpecialEducationProgramServiceServiceProviderStaff_DocumentId");
 

@@ -52,10 +52,9 @@ public class CustomResourceValidationMiddlewareTests
     {
         FrontendRequest frontendRequest = new(
             Path: "ed-fi/schools",
-            Body: "{}",
             Form: null,
             Headers: [],
-            QueryParameters: [],
+            QueryString: string.Empty,
             TraceId: new TraceId(traceId),
             RouteQualifiers: routeQualifiers ?? [],
             Tenant: tenant

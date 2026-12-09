@@ -17,10 +17,11 @@ public class Given_A_Focused_Stable_Key_Positive_Fixture_For_Extension_Child_Col
     private static readonly QualifiedResourceName _schoolResource = new("Ed-Fi", "School");
     private static readonly string[] _expectedStableKeyFkSupportIndexSignatures =
     [
-        "edfi.SchoolAddressPeriod|ParentCollectionItemId|School_DocumentId",
-        "sample.SchoolExtensionAddressSponsorReference|BaseCollectionItemId|School_DocumentId",
+        "edfi.SchoolAddressPeriod|School_DocumentId|ParentCollectionItemId",
+        "sample.SchoolExtensionAddress|School_DocumentId|BaseCollectionItemId",
         "sample.SchoolExtensionAddressSponsorReference|Program_ProgramName|Program_DocumentId",
-        "sample.SchoolExtensionInterventionVisit|ParentCollectionItemId|School_DocumentId",
+        "sample.SchoolExtensionAddressSponsorReference|School_DocumentId|BaseCollectionItemId",
+        "sample.SchoolExtensionInterventionVisit|School_DocumentId|ParentCollectionItemId",
     ];
 
     private IReadOnlyDictionary<string, DbTableModel> _tablesByScope = null!;

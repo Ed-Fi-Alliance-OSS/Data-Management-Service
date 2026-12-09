@@ -60,10 +60,12 @@ internal static class ContentTypeScopeDiscovery
     /// rule, such as <c>$.contentStandard</c> for <c>$.contentStandard.authors[*]</c>, when the
     /// profile leaves it visible. The collection's immediate parent is then that object, the
     /// scope the backend keys the collection's rows by, and the profile walkers reach the
-    /// collection through it. An object the profile hides is left out, as are the objects below
-    /// it, and so is an object below an ExcludeOnly rule that excludes a property named after the
-    /// object or one of its ancestors: the walkers treat an unregistered object as a member of
-    /// its parent.
+    /// collection through it. The same applies to an object above a registered scope on the
+    /// collection's path, such as <c>$.box</c> above the extension <c>$.box._ext.sample</c> of
+    /// <c>$.box._ext.sample.detail.rows[*]</c>: the walkers reach the extension only through it.
+    /// An object the profile hides is left out, as are the objects below it, and so is an
+    /// object below an ExcludeOnly rule that excludes a property named after the object or one
+    /// of its ancestors: the walkers treat an unregistered object as a member of its parent.
     /// </summary>
     private static void DiscoverVisibleObjectsHoldingCollections(
         ContentTypeDefinition contentType,
@@ -96,31 +98,40 @@ internal static class ContentTypeScopeDiscovery
     }
 
     /// <summary>
-    /// Returns the unregistered objects between <paramref name="collectionScope"/> and its
-    /// closest registered ancestor, outermost first. Returns none when that path crosses an
+    /// Returns the unregistered objects above <paramref name="collectionScope"/>, outermost
+    /// first. The walk crosses registered scopes up to the root, stepping over a registered
+    /// extension together with its <c>_ext</c> wrapper, so it also returns <c>$.box</c> above
+    /// the registered extension of <c>$.box._ext.sample.detail.rows[*]</c>. The walk stops at an
     /// unregistered segment that is not an object property: a collection, the <c>_ext</c>
-    /// wrapper or an extension name.
+    /// wrapper or an extension name. It then returns only the objects below the last registered
+    /// scope it crossed, or none when it crossed no registered scope.
     /// </summary>
     private static List<string> UnregisteredObjectsAbove(string collectionScope, HashSet<string> registered)
     {
         List<string> objects = [];
-        string current = collectionScope;
-        while (true)
+        int objectsBelowRegisteredScope = 0;
+        string current = ParentPath(collectionScope);
+        while (current != "$")
         {
-            current = ParentPath(current);
-            if (current == "$" || registered.Contains(current))
+            if (registered.Contains(current))
             {
-                objects.Reverse();
-                return objects;
+                objectsBelowRegisteredScope = objects.Count;
+                current = IsExtensionScope(current) ? ParentPath(ParentPath(current)) : ParentPath(current);
+                continue;
             }
 
             if (!EndsWithObjectProperty(current))
             {
-                return [];
+                objects.RemoveRange(objectsBelowRegisteredScope, objects.Count - objectsBelowRegisteredScope);
+                break;
             }
 
             objects.Add(current);
+            current = ParentPath(current);
         }
+
+        objects.Reverse();
+        return objects;
     }
 
     /// <summary>
@@ -166,7 +177,17 @@ internal static class ContentTypeScopeDiscovery
         string[] segments = jsonScope.Split('.');
         return !segments[^1].EndsWith("[*]", StringComparison.Ordinal)
             && segments[^1] != ExtensionPropertyName
-            && segments[^2] != ExtensionPropertyName;
+            && !IsExtensionScope(jsonScope);
+    }
+
+    /// <summary>
+    /// Returns whether <paramref name="jsonScope"/> names an extension, such as
+    /// <c>$.box._ext.sample</c>.
+    /// </summary>
+    private static bool IsExtensionScope(string jsonScope)
+    {
+        string[] segments = jsonScope.Split('.');
+        return segments.Length > 2 && segments[^2] == ExtensionPropertyName;
     }
 
     private static string ParentPath(string jsonScope)

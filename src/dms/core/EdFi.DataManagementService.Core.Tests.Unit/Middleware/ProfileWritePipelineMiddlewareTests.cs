@@ -83,10 +83,9 @@ public class Given_A_Writable_Profile_Post_Request_With_A_Missing_Write_Plan
         return new RequestInfo(
             new FrontendRequest(
                 Path: "/ed-fi/schools",
-                Body: """{"schoolId":255901}""",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("123"),
                 RouteQualifiers: []
             ),
@@ -198,10 +197,9 @@ public class Given_A_Writable_Profile_Post_Request_With_No_Mapping_Set
         return new RequestInfo(
             new FrontendRequest(
                 Path: "/ed-fi/schools",
-                Body: """{"schoolId":255901}""",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("123"),
                 RouteQualifiers: []
             ),
@@ -321,10 +319,9 @@ public class Given_A_Writable_Profile_Post_Request_That_May_Resolve_To_An_Existi
         return new RequestInfo(
             new FrontendRequest(
                 Path: "/ed-fi/schools",
-                Body: """{"schoolId":255901}""",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("123"),
                 RouteQualifiers: []
             ),
@@ -403,10 +400,9 @@ public class Given_A_Writable_Profile_Post_Request_Without_Preseeded_ResourceInf
         _requestInfo = new RequestInfo(
             new FrontendRequest(
                 Path: "/ed-fi/schools",
-                Body: """{"schoolId":255901}""",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("123"),
                 RouteQualifiers: []
             ),
@@ -566,10 +562,9 @@ public class Given_A_Writable_Profile_Post_Create_New_With_Profile_Hiding_A_Requ
         return new RequestInfo(
             new FrontendRequest(
                 Path: "/ed-fi/schools",
-                Body: """{"schoolId":255901}""",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("123"),
                 RouteQualifiers: []
             ),
@@ -736,10 +731,9 @@ public class Given_A_Writable_Profile_Post_Create_With_Profile_Hiding_A_Required
         return new RequestInfo(
             new FrontendRequest(
                 Path: "/ed-fi/studentSchoolEnrollments",
-                Body: """{"studentUniqueId":"S001","schoolReference":{"schoolId":100}}""",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("123"),
                 RouteQualifiers: []
             ),
@@ -886,10 +880,9 @@ public class Given_A_Writable_Profile_Post_Create_With_Profile_Hiding_A_Required
         return new RequestInfo(
             new FrontendRequest(
                 Path: "/ed-fi/studentSchoolEnrollments",
-                Body: """{"studentUniqueId":"S001","classPeriods":[{"classPeriodName":"P1"}]}""",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("123"),
                 RouteQualifiers: []
             ),
@@ -1040,10 +1033,9 @@ public class Given_A_Writable_Profile_Post_Update_Stored_State_Projection_With_H
         return new RequestInfo(
             new FrontendRequest(
                 Path: "/ed-fi/studentSchoolEnrollments",
-                Body: """{"studentUniqueId":"S001","schoolReference":{"schoolId":100}}""",
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("123"),
                 RouteQualifiers: []
             ),

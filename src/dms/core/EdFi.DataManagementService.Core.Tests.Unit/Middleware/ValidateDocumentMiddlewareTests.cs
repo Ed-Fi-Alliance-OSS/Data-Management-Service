@@ -94,10 +94,15 @@ public class ValidateDocumentMiddlewareTests
         return new ValidateDocumentMiddleware(NullLogger.Instance, documentValidator);
     }
 
-    internal RequestInfo Context(FrontendRequest frontendRequest, RequestMethod method)
+    internal RequestInfo Context(
+        FrontendRequest frontendRequest,
+        RequestMethod method,
+        JsonNode? parsedBody = null
+    )
     {
         RequestInfo _requestInfo = new(frontendRequest, method, No.ServiceProvider)
         {
+            ParsedBody = parsedBody ?? No.JsonNode,
             ApiSchemaDocuments = SchemaDocuments(),
             PathComponents = new(
                 ProjectEndpointName: new("ed-fi"),
@@ -112,15 +117,6 @@ public class ValidateDocumentMiddlewareTests
             _requestInfo.ProjectSchema.FindResourceSchemaNodeByEndpointName(new("schools"))
                 ?? new JsonObject()
         );
-
-        if (_requestInfo.FrontendRequest.Body != null)
-        {
-            var body = JsonNode.Parse(_requestInfo.FrontendRequest.Body);
-            if (body != null)
-            {
-                _requestInfo.ParsedBody = body;
-            }
-        }
 
         return _requestInfo;
     }
@@ -139,14 +135,13 @@ public class ValidateDocumentMiddlewareTests
 
             var frontEndRequest = new FrontendRequest(
                 "ed-fi/schools",
-                Body: jsonData,
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
-            _requestInfo = Context(frontEndRequest, RequestMethod.POST);
+            _requestInfo = Context(frontEndRequest, RequestMethod.POST, JsonNode.Parse(jsonData)!);
             await Middleware().Execute(_requestInfo, Next());
         }
 
@@ -171,14 +166,13 @@ public class ValidateDocumentMiddlewareTests
 
             var frontEndRequest = new FrontendRequest(
                 "ed-fi/schools",
-                Body: jsonData,
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
-            _requestInfo = Context(frontEndRequest, RequestMethod.POST);
+            _requestInfo = Context(frontEndRequest, RequestMethod.POST, JsonNode.Parse(jsonData)!);
             await Middleware().Execute(_requestInfo, Next());
         }
 
@@ -203,14 +197,13 @@ public class ValidateDocumentMiddlewareTests
 
             var frontEndRequest = new FrontendRequest(
                 "ed-fi/schools",
-                Body: jsonData,
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
-            _requestInfo = Context(frontEndRequest, RequestMethod.POST);
+            _requestInfo = Context(frontEndRequest, RequestMethod.POST, JsonNode.Parse(jsonData)!);
             await Middleware().Execute(_requestInfo, Next());
         }
 
@@ -221,26 +214,9 @@ public class ValidateDocumentMiddlewareTests
         }
 
         [Test]
-        public void It_should_not_be_equal_than_parsed_body()
+        public void It_removes_the_overposted_object()
         {
-            _requestInfo.FrontendRequest.Body.Should().NotBe(_requestInfo.ParsedBody.ToJsonString());
-        }
-
-        [Test]
-        public void It_should_not_contain_objectOverpost()
-        {
-            _requestInfo
-                .ParsedBody.ToJsonString()
-                .Should()
-                .NotContain("\"objectOverpost\": { \"x\": \"overPostedValue\"}");
-        }
-
-        [Test]
-        public void It_should_contain_objectOverpost()
-        {
-            _requestInfo
-                .FrontendRequest.Body.Should()
-                .Contain(""""objectOverpost": { "x": "overPostedValue"}"""");
+            _requestInfo.ParsedBody.AsObject().ContainsKey("objectOverpost").Should().BeFalse();
         }
 
         [Test]
@@ -280,14 +256,13 @@ public class ValidateDocumentMiddlewareTests
 
             var frontEndRequest = new FrontendRequest(
                 "ed-fi/schools",
-                Body: jsonData,
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
-            _requestInfo = Context(frontEndRequest, RequestMethod.POST);
+            _requestInfo = Context(frontEndRequest, RequestMethod.POST, JsonNode.Parse(jsonData)!);
             await Middleware().Execute(_requestInfo, Next());
         }
 
@@ -312,14 +287,13 @@ public class ValidateDocumentMiddlewareTests
 
             var frontEndRequest = new FrontendRequest(
                 "ed-fi/schools",
-                Body: jsonData,
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
-            _requestInfo = Context(frontEndRequest, RequestMethod.POST);
+            _requestInfo = Context(frontEndRequest, RequestMethod.POST, JsonNode.Parse(jsonData)!);
             await Middleware().Execute(_requestInfo, Next());
         }
 
@@ -344,14 +318,13 @@ public class ValidateDocumentMiddlewareTests
 
             var frontEndRequest = new FrontendRequest(
                 "ed-fi/schools",
-                Body: jsonData,
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
-            _requestInfo = Context(frontEndRequest, RequestMethod.POST);
+            _requestInfo = Context(frontEndRequest, RequestMethod.POST, JsonNode.Parse(jsonData)!);
             await Middleware().Execute(_requestInfo, Next());
         }
 
@@ -388,14 +361,13 @@ public class ValidateDocumentMiddlewareTests
 
             var frontEndRequest = new FrontendRequest(
                 "ed-fi/schools",
-                Body: jsonData,
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
-            _requestInfo = Context(frontEndRequest, RequestMethod.POST);
+            _requestInfo = Context(frontEndRequest, RequestMethod.POST, JsonNode.Parse(jsonData)!);
             await Middleware().Execute(_requestInfo, Next());
         }
 
@@ -436,14 +408,13 @@ public class ValidateDocumentMiddlewareTests
 
             var frontEndRequest = new FrontendRequest(
                 "ed-fi/schools",
-                Body: jsonData,
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
-            _requestInfo = Context(frontEndRequest, RequestMethod.PUT);
+            _requestInfo = Context(frontEndRequest, RequestMethod.PUT, JsonNode.Parse(jsonData)!);
             await Middleware().Execute(_requestInfo, Next());
         }
 
@@ -481,14 +452,13 @@ public class ValidateDocumentMiddlewareTests
 
             var frontEndRequest = new FrontendRequest(
                 "ed-fi/schools",
-                Body: jsonData,
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
-            _requestInfo = Context(frontEndRequest, RequestMethod.POST);
+            _requestInfo = Context(frontEndRequest, RequestMethod.POST, JsonNode.Parse(jsonData)!);
             await Middleware().Execute(_requestInfo, Next());
         }
 
@@ -529,14 +499,13 @@ public class ValidateDocumentMiddlewareTests
 
             var frontEndRequest = new FrontendRequest(
                 "ed-fi/schools",
-                Body: jsonData,
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
-            _requestInfo = Context(frontEndRequest, RequestMethod.POST);
+            _requestInfo = Context(frontEndRequest, RequestMethod.POST, JsonNode.Parse(jsonData)!);
             await Middleware().Execute(_requestInfo, Next());
         }
 
@@ -577,14 +546,13 @@ public class ValidateDocumentMiddlewareTests
 
             var frontEndRequest = new FrontendRequest(
                 "ed-fi/schools",
-                Body: jsonData,
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
-            _requestInfo = Context(frontEndRequest, RequestMethod.POST);
+            _requestInfo = Context(frontEndRequest, RequestMethod.POST, JsonNode.Parse(jsonData)!);
             await Middleware().Execute(_requestInfo, Next());
         }
 
@@ -610,14 +578,13 @@ public class ValidateDocumentMiddlewareTests
 
             var frontEndRequest = new FrontendRequest(
                 "ed-fi/schools",
-                Body: jsonData,
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
-            _requestInfo = Context(frontEndRequest, RequestMethod.POST);
+            _requestInfo = Context(frontEndRequest, RequestMethod.POST, JsonNode.Parse(jsonData)!);
             await Middleware().Execute(_requestInfo, Next());
         }
 
@@ -658,14 +625,13 @@ public class ValidateDocumentMiddlewareTests
 
             var frontEndRequest = new FrontendRequest(
                 "ed-fi/schools",
-                Body: jsonData,
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
-            _requestInfo = Context(frontEndRequest, RequestMethod.POST);
+            _requestInfo = Context(frontEndRequest, RequestMethod.POST, JsonNode.Parse(jsonData)!);
             await Middleware().Execute(_requestInfo, Next());
         }
 
@@ -705,14 +671,13 @@ public class ValidateDocumentMiddlewareTests
 
             var frontEndRequest = new FrontendRequest(
                 "ed-fi/schools",
-                Body: jsonData,
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
-            _requestInfo = Context(frontEndRequest, RequestMethod.POST);
+            _requestInfo = Context(frontEndRequest, RequestMethod.POST, JsonNode.Parse(jsonData)!);
             await Middleware().Execute(_requestInfo, Next());
         }
 
@@ -753,14 +718,13 @@ public class ValidateDocumentMiddlewareTests
 
             var frontEndRequest = new FrontendRequest(
                 "ed-fi/schools",
-                Body: jsonData,
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
-            _requestInfo = Context(frontEndRequest, RequestMethod.POST);
+            _requestInfo = Context(frontEndRequest, RequestMethod.POST, JsonNode.Parse(jsonData)!);
             await Middleware().Execute(_requestInfo, Next());
         }
 
@@ -785,14 +749,13 @@ public class ValidateDocumentMiddlewareTests
 
             var frontEndRequest = new FrontendRequest(
                 "ed-fi/schools",
-                Body: jsonData,
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
-            _requestInfo = Context(frontEndRequest, RequestMethod.POST);
+            _requestInfo = Context(frontEndRequest, RequestMethod.POST, JsonNode.Parse(jsonData)!);
             await Middleware().Execute(_requestInfo, Next());
         }
 
@@ -802,10 +765,9 @@ public class ValidateDocumentMiddlewareTests
             var getContext = Context(
                 new FrontendRequest(
                     "ed-fi/schools/7687",
-                    Body: null,
                     Form: null,
                     Headers: [],
-                    QueryParameters: [],
+                    QueryString: string.Empty,
                     TraceId: new TraceId("traceId"),
                     RouteQualifiers: []
                 ),

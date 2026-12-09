@@ -18,10 +18,9 @@ public class UseSnapshotHeaderTests
     private static FrontendRequest RequestWithHeaders(Dictionary<string, string> headers) =>
         new(
             Path: "/ed-fi/schools",
-            Body: null,
             Form: null,
             Headers: headers,
-            QueryParameters: [],
+            QueryString: string.Empty,
             TraceId: new TraceId("trace"),
             RouteQualifiers: []
         );

@@ -210,7 +210,8 @@ public abstract class ContentTypeScopeDiscoveryTests
     /// The table-backed scopes of a resource whose collections sit inside objects that have no
     /// table: contentStandard, the nested outer.inner, detail inside a parents item, and
     /// extObject inside the sample extension. The mirrored extension collection sits inside a
-    /// table-backed aligned extension scope.
+    /// table-backed aligned extension scope, whose parents collection has no table, and so does
+    /// a second extObject inside that aligned scope.
     /// </summary>
     private static readonly HashSet<string> _tableScopesWithCollectionsInsideObjects =
     [
@@ -223,6 +224,7 @@ public abstract class ContentTypeScopeDiscoveryTests
         "$._ext.sample.extObject.things[*]",
         "$._ext.sample.parents[*]._ext.sample",
         "$._ext.sample.parents[*]._ext.sample.extItems[*]",
+        "$._ext.sample.parents[*]._ext.sample.extObject.extItems[*]",
     ];
 
     private static IReadOnlyList<(string JsonScope, ScopeKind Kind)> DiscoverAroundCollections(
@@ -258,6 +260,7 @@ public abstract class ContentTypeScopeDiscoveryTests
                 .Should()
                 .Equal(
                     ("$._ext.sample.extObject", ScopeKind.NonCollection),
+                    ("$._ext.sample.parents[*]._ext.sample.extObject", ScopeKind.NonCollection),
                     ("$.contentStandard", ScopeKind.NonCollection),
                     ("$.outer", ScopeKind.NonCollection),
                     ("$.outer.inner", ScopeKind.NonCollection),
@@ -319,6 +322,7 @@ public abstract class ContentTypeScopeDiscoveryTests
                 .Should()
                 .Equal(
                     ("$._ext.sample.extObject", ScopeKind.NonCollection),
+                    ("$._ext.sample.parents[*]._ext.sample.extObject", ScopeKind.NonCollection),
                     ("$.parents[*].detail", ScopeKind.NonCollection)
                 );
         }
@@ -383,6 +387,113 @@ public abstract class ContentTypeScopeDiscoveryTests
                 .Any(scope => scope.JsonScope == "$.outer.inner")
                 .Should()
                 .Be(listedObjectCarriesIdentity);
+        }
+    }
+
+    /// <summary>
+    /// The table-backed scopes of collections inside extensions of box, an object that has no
+    /// table, on the root and inside a parents item. Each extension holds detail, an object that
+    /// has no table, which holds the rows.
+    /// </summary>
+    private static readonly HashSet<string> _tableScopesWithExtensionsInsideObjects =
+    [
+        "$",
+        "$.box._ext.sample",
+        "$.box._ext.sample.detail.rows[*]",
+        "$.parents[*]",
+        "$.parents[*].box._ext.sample",
+        "$.parents[*].box._ext.sample.detail.rows[*]",
+    ];
+
+    private static IReadOnlyList<(string JsonScope, ScopeKind Kind)> DiscoverAroundExtensions(
+        ContentTypeDefinition contentType
+    ) =>
+        ContentTypeScopeDiscovery.DiscoverInlinedScopes(
+            contentType,
+            _tableScopesWithExtensionsInsideObjects,
+            _schema
+        );
+
+    [TestFixture(MemberSelection.ExcludeOnly)]
+    [TestFixture(MemberSelection.IncludeAll)]
+    public class Given_Collections_Inside_Extensions_Of_Objects_That_No_Rule_Names(
+        MemberSelection rootMemberSelection
+    ) : ContentTypeScopeDiscoveryTests
+    {
+        private IReadOnlyList<(string JsonScope, ScopeKind Kind)> _discovered = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            _discovered = DiscoverAroundExtensions(
+                new ContentTypeDefinition(rootMemberSelection, [], [], [], [])
+            );
+        }
+
+        [Test]
+        public void It_discovers_the_objects_around_each_extension_outermost_first()
+        {
+            _discovered
+                .Should()
+                .Equal(
+                    ("$.box", ScopeKind.NonCollection),
+                    ("$.box._ext.sample.detail", ScopeKind.NonCollection),
+                    ("$.parents[*].box", ScopeKind.NonCollection),
+                    ("$.parents[*].box._ext.sample.detail", ScopeKind.NonCollection)
+                );
+        }
+    }
+
+    [TestFixture]
+    public class Given_An_ExcludeOnly_Rule_That_Lists_A_Property_Named_Like_The_Object_Around_An_Extension
+        : ContentTypeScopeDiscoveryTests
+    {
+        private IReadOnlyList<(string JsonScope, ScopeKind Kind)> _discovered = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            _discovered = DiscoverAroundExtensions(
+                new ContentTypeDefinition(MemberSelection.ExcludeOnly, [new PropertyRule("box")], [], [], [])
+            );
+        }
+
+        [Test]
+        public void It_leaves_out_the_excluded_object_and_the_object_inside_its_extension()
+        {
+            _discovered
+                .Should()
+                .Equal(
+                    ("$.parents[*].box", ScopeKind.NonCollection),
+                    ("$.parents[*].box._ext.sample.detail", ScopeKind.NonCollection)
+                );
+        }
+    }
+
+    [TestFixture]
+    public class Given_An_IncludeOnly_Rule_That_Names_None_Of_The_Objects_Around_Extensions
+        : ContentTypeScopeDiscoveryTests
+    {
+        private IReadOnlyList<(string JsonScope, ScopeKind Kind)> _discovered = null!;
+
+        [SetUp]
+        public void Setup()
+        {
+            _discovered = DiscoverAroundExtensions(
+                new ContentTypeDefinition(
+                    MemberSelection.IncludeOnly,
+                    [new PropertyRule("webSite")],
+                    [],
+                    [],
+                    []
+                )
+            );
+        }
+
+        [Test]
+        public void It_discovers_none_of_the_hidden_objects()
+        {
+            _discovered.Should().BeEmpty();
         }
     }
 }

@@ -210,10 +210,17 @@ public class Given_WritePlanCompiler_CompactDescriptorBindings(SqlDialect dialec
         }
         else
         {
-            var mssql = new SqlParameter { Value = parameter.Value };
-            mssql
-                .SqlDbType.Should()
-                .Be(expected is int ? System.Data.SqlDbType.Int : System.Data.SqlDbType.BigInt);
+            // The column declares the type, so a present value and a null declare it alike.
+            var expectedType = expected is int ? System.Data.SqlDbType.Int : System.Data.SqlDbType.BigInt;
+            foreach (var value in new[] { parameter.Value!, DBNull.Value })
+            {
+                using var providerCommand = new SqlCommand();
+                var mssql = providerCommand.CreateParameter();
+                mssql.ParameterName = name;
+                mssql.Value = value;
+                parameter.ConfigureParameter?.Invoke(mssql);
+                mssql.SqlDbType.Should().Be(expectedType);
+            }
         }
     }
 

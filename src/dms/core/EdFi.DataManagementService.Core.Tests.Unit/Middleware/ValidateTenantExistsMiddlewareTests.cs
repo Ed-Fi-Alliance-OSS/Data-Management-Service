@@ -79,10 +79,9 @@ public class ValidateTenantExistsMiddlewareTests
     {
         var frontendRequest = new FrontendRequest(
             Path: "/identity/v2/identities",
-            Body: null,
             Form: null,
             Headers: [],
-            QueryParameters: [],
+            QueryString: string.Empty,
             TraceId: new TraceId("validate-tenant-exists"),
             RouteQualifiers: [],
             Tenant: tenant

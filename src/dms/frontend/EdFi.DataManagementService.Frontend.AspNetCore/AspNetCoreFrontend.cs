@@ -3,12 +3,10 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
-using System.Buffers;
 using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Encodings.Web;
 using System.Text.Json;
-using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using EdFi.DataManagementService.Core.External.Frontend;
 using EdFi.DataManagementService.Core.External.Interface;
@@ -39,68 +37,6 @@ public static class AspNetCoreFrontend
             DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         };
 
-    /// <summary>
-    /// Takes an HttpRequest and returns a deserialized request body
-    /// </summary>
-    private static async Task<JsonBodyExtractionResult> ExtractJsonBodyFrom(HttpRequest request)
-    {
-        byte[] rentedBuffer = ArrayPool<byte>.Shared.Rent(GetInitialBodyBufferSize(request.ContentLength));
-        int bodyLength = 0;
-
-        try
-        {
-            while (true)
-            {
-                var readResult = await request.BodyReader.ReadAsync(request.HttpContext.RequestAborted);
-                var buffer = readResult.Buffer;
-
-                if (!buffer.IsEmpty)
-                {
-                    rentedBuffer = EnsureBodyBufferCapacity(rentedBuffer, bodyLength, buffer.Length);
-                    buffer.CopyTo(rentedBuffer.AsSpan(bodyLength));
-                    bodyLength += checked((int)buffer.Length);
-                }
-
-                request.BodyReader.AdvanceTo(buffer.End);
-
-                if (readResult.IsCompleted)
-                {
-                    break;
-                }
-            }
-
-            ReadOnlySpan<byte> body = StripUtf8Bom(rentedBuffer.AsSpan(0, bodyLength));
-
-            if (body.IsEmpty || IsWhiteSpace(body))
-            {
-                return JsonBodyExtractionResult.Empty;
-            }
-
-            try
-            {
-                return new JsonBodyExtractionResult(
-                    JsonNode.Parse(body),
-                    null,
-                    DuplicatePropertyPathScanner.TryFindFirstDuplicatePropertyPath(
-                        body,
-                        out string duplicatePath
-                    )
-                        ? duplicatePath
-                        : null
-                );
-            }
-            catch (Exception ex)
-            {
-                return new JsonBodyExtractionResult(null, ex.Message, null);
-            }
-        }
-        finally
-        {
-            rentedBuffer.AsSpan(0, bodyLength).Clear();
-            ArrayPool<byte>.Shared.Return(rentedBuffer);
-        }
-    }
-
     private static async Task<string?> ExtractRawBodyFrom(HttpRequest request)
     {
         using StreamReader bodyReader = new(
@@ -110,113 +46,9 @@ public static class AspNetCoreFrontend
             bufferSize: 1024,
             leaveOpen: true
         );
-        string requestBody = await bodyReader.ReadToEndAsync();
+        string requestBody = await bodyReader.ReadToEndAsync(request.HttpContext.RequestAborted);
 
         return string.IsNullOrEmpty(requestBody) ? null : requestBody;
-    }
-
-    private static int GetInitialBodyBufferSize(long? contentLength)
-    {
-        const int DefaultInitialBufferSize = 4096;
-
-        if (contentLength is > 0 and <= int.MaxValue)
-        {
-            return Math.Max((int)contentLength, 1);
-        }
-
-        return DefaultInitialBufferSize;
-    }
-
-    private static byte[] EnsureBodyBufferCapacity(byte[] buffer, int length, long additionalLength)
-    {
-        if (additionalLength > int.MaxValue - length)
-        {
-            throw new InvalidOperationException("The request body is too large.");
-        }
-
-        int requiredLength = length + (int)additionalLength;
-
-        if (requiredLength <= buffer.Length)
-        {
-            return buffer;
-        }
-
-        int newLength = buffer.Length;
-        while (newLength < requiredLength)
-        {
-            newLength = checked(newLength * 2);
-        }
-
-        byte[] newBuffer = ArrayPool<byte>.Shared.Rent(newLength);
-        buffer.AsSpan(0, length).CopyTo(newBuffer);
-        buffer.AsSpan(0, length).Clear();
-        ArrayPool<byte>.Shared.Return(buffer);
-        return newBuffer;
-    }
-
-    // Keep normal JSON bodies on the allocation-free span path, but match the previous
-    // StreamReader/string.IsNullOrWhiteSpace behavior for BOM and Unicode whitespace.
-    private static ReadOnlySpan<byte> StripUtf8Bom(ReadOnlySpan<byte> body)
-    {
-        const byte utf8BomFirstByte = 0xEF;
-        const byte utf8BomSecondByte = 0xBB;
-        const byte utf8BomThirdByte = 0xBF;
-
-        return
-            body.Length >= 3
-            && body[0] == utf8BomFirstByte
-            && body[1] == utf8BomSecondByte
-            && body[2] == utf8BomThirdByte
-            ? body[3..]
-            : body;
-    }
-
-    private static bool IsWhiteSpace(ReadOnlySpan<byte> body)
-    {
-        for (int i = 0; i < body.Length; i++)
-        {
-            byte value = body[i];
-
-            if (value is (byte)' ' or (byte)'\t' or (byte)'\n' or (byte)'\v' or (byte)'\f' or (byte)'\r')
-            {
-                continue;
-            }
-
-            if (value < 0x80)
-            {
-                return false;
-            }
-
-            return IsUtf8WhiteSpace(body[i..]);
-        }
-
-        return true;
-    }
-
-    private static bool IsUtf8WhiteSpace(ReadOnlySpan<byte> body)
-    {
-        while (!body.IsEmpty)
-        {
-            OperationStatus status = Rune.DecodeFromUtf8(body, out Rune rune, out int bytesConsumed);
-
-            if (status != OperationStatus.Done || !Rune.IsWhiteSpace(rune))
-            {
-                return false;
-            }
-
-            body = body[bytesConsumed..];
-        }
-
-        return true;
-    }
-
-    private readonly record struct JsonBodyExtractionResult(
-        JsonNode? ParsedBody,
-        string? ParseErrorMessage,
-        string? DuplicatePropertyPath
-    )
-    {
-        public static JsonBodyExtractionResult Empty { get; } = new(null, null, null);
     }
 
     /// <summary>
@@ -224,7 +56,7 @@ public static class AspNetCoreFrontend
     /// </summary>
     private static async Task<Dictionary<string, string>> ExtractFormFrom(HttpRequest request)
     {
-        var formCollection = await request.ReadFormAsync();
+        var formCollection = await request.ReadFormAsync(request.HttpContext.RequestAborted);
         return formCollection.ToDictionary(kvp => kvp.Key, kvp => kvp.Value.ToString());
     }
 
@@ -550,121 +382,6 @@ public static class AspNetCoreFrontend
     }
 
     /// <summary>
-    /// The route segment naming the partitions operation. Held here rather than shared with Core,
-    /// whose recognition constant is internal to a different assembly, and held to that constant by a
-    /// frontend unit test that builds its request from it, seeing it through <c>InternalsVisibleTo</c>.
-    /// Renaming the segment on one side alone fails that test: canonicalization would otherwise
-    /// stop reaching the operation Core recognizes, leaving the partition count to be validated under
-    /// the client's spelling.
-    /// </summary>
-    private const string PartitionsPathSegment = "partitions";
-
-    /// <summary>
-    /// Whether the path names the partitions operation, which is the only place the generic
-    /// <c>number</c> parameter is a paging control rather than a possible resource query field.
-    /// </summary>
-    /// <remarks>
-    /// The segment must be the third of the <c>{project}/{resource}/partitions</c> shape. Testing only
-    /// the final segment would also recognize a two-segment collection whose resource is itself named
-    /// <c>partitions</c>, where <c>number</c> is an ordinary query field and rewriting its spelling
-    /// would change which field is filtered on or which name the ignored-parameter warning reports. The
-    /// position requirement is what makes that impossible rather than merely unlikely, so nothing
-    /// here rests on an assumption about which resource names a schema declares.
-    /// </remarks>
-    /// <remarks>
-    /// Trailing slashes are tolerated, and the shape check deliberately stops there rather than
-    /// re-implementing Core's path expression, which is stricter: it accepts a single trailing slash
-    /// and requires every segment to be non-empty. Core classifies the path before any query parameter
-    /// name is read, so a path it does not recognize is answered as not found whatever this returns for
-    /// it, and a name canonicalized here for such a path never reaches validation. A second definition
-    /// of path shape held in step with Core's would add drift without changing a served response.
-    /// </remarks>
-    private static bool IsPartitionsPath(string dmsPath)
-    {
-        ReadOnlySpan<char> path = dmsPath.AsSpan().TrimEnd('/');
-
-        int projectSeparator = path.IndexOf('/');
-        if (projectSeparator < 0)
-        {
-            return false;
-        }
-
-        ReadOnlySpan<char> afterProject = path[(projectSeparator + 1)..];
-        int resourceSeparator = afterProject.IndexOf('/');
-        if (resourceSeparator < 0)
-        {
-            return false;
-        }
-
-        // Everything after the resource segment, not just the next segment: a longer path leaves the
-        // separators in this span, so it cannot equal the bare segment name.
-        return afterProject[(resourceSeparator + 1)..]
-            .Equals(PartitionsPathSegment, StringComparison.OrdinalIgnoreCase);
-    }
-
-    /// <summary>
-    /// The canonical spellings of the query parameter names recognized on every request: the
-    /// traditional paging and count controls and the cursor paging controls.
-    /// </summary>
-    private static readonly string[] QueryParameterNamesCanonicalizedEverywhere =
-    [
-        "limit",
-        "offset",
-        "totalCount",
-        "pageToken",
-        "pageSize",
-    ];
-
-    /// <summary>
-    /// The canonical spelling of the partition count, recognized only on the partitions operation.
-    /// </summary>
-    private const string PartitionNumberParameterName = "number";
-
-    /// <summary>
-    /// Canonicalizes the query parameter names Core matches exactly. A name that is not recognized is
-    /// returned exactly as supplied.
-    /// </summary>
-    /// <remarks>
-    /// The cursor parameters are canonicalized everywhere. The partition count is canonicalized only
-    /// on the partitions operation, because <c>number</c> is generic enough to collide with a
-    /// resource query field, and rewriting its spelling elsewhere would change resource filtering and
-    /// the ignored-parameter warning on collections this feature does not otherwise touch.
-    /// </remarks>
-    /// <remarks>
-    /// Recognition is an ordinal case-insensitive comparison, which is the same relation the query
-    /// collection uses for its own keys. Matching it exactly is what keeps the result usable as a
-    /// dictionary key: a canonical spelling is produced only for a name ordinally case-insensitively
-    /// equal to it, so any two names producing it are equal to each other and are already a single
-    /// query collection entry, while an unrecognized name passes through and cannot equal a canonical
-    /// spelling without having been recognized. The comparison is also independent of the server's
-    /// culture, which these fixed protocol tokens require; a Turkish locale, for example, lowercases
-    /// <c>I</c> to a dotless <c>ı</c>, and a culture-sensitive fold would leave every name containing
-    /// that letter unrecognized.
-    /// </remarks>
-    private static string FromValidatedQueryParam(
-        KeyValuePair<string, StringValues> queryParam,
-        bool canonicalizePartitionNumber
-    )
-    {
-        string suppliedName = queryParam.Key;
-
-        string? canonicalName = Array.Find(QueryParameterNamesCanonicalizedEverywhere, name =>
-            string.Equals(name, suppliedName, StringComparison.OrdinalIgnoreCase)
-        );
-
-        if (canonicalName is not null)
-        {
-            return canonicalName;
-        }
-
-        return
-            canonicalizePartitionNumber
-            && string.Equals(suppliedName, PartitionNumberParameterName, StringComparison.OrdinalIgnoreCase)
-            ? PartitionNumberParameterName
-            : suppliedName;
-    }
-
-    /// <summary>
     /// Extracts route qualifiers from the HttpRequest based on configured segments.
     /// Returns empty dictionary if no route qualifiers are configured.
     /// </summary>
@@ -717,42 +434,22 @@ public static class AspNetCoreFrontend
     /// <summary>
     /// Converts an AspNetCore HttpRequest to a DMS FrontendRequest
     /// </summary>
-    private static async Task<FrontendRequest> FromRequest(
+    private static FrontendRequest FromRequest(
         HttpRequest httpRequest,
         string dmsPath,
         IOptions<AppSettings> appSettings,
-        bool includeBody,
-        bool includeForm,
-        bool parseJsonBody = true
+        bool includeBody = false
     )
     {
-        JsonBodyExtractionResult jsonBody =
-            includeBody && parseJsonBody
-                ? await ExtractJsonBodyFrom(httpRequest)
-                : JsonBodyExtractionResult.Empty;
-        string? rawBody = includeBody && !parseJsonBody ? await ExtractRawBodyFrom(httpRequest) : null;
-
-        bool canonicalizePartitionNumber = IsPartitionsPath(dmsPath);
-
         return new(
-            Body: rawBody,
-            Form: includeForm ? await ExtractFormFrom(httpRequest) : null,
+            Form: null,
             Headers: ExtractHeadersFrom(httpRequest),
             Path: $"/{dmsPath}",
-            // Repeated exact names and case variants already collapse to one entry in the query
-            // collection, which retains every value in request order, so taking the final value is
-            // last-value-wins. Canonicalizing a name uses the same comparison as the query collection's
-            // own comparer, so two entries it holds separately cannot produce one canonical key.
-            QueryParameters: httpRequest.Query.ToDictionary(
-                queryParam => FromValidatedQueryParam(queryParam, canonicalizePartitionNumber),
-                x => x.Value[^1] ?? ""
-            ),
+            QueryString: httpRequest.QueryString.Value ?? string.Empty,
             TraceId: ExtractTraceIdFrom(httpRequest, appSettings),
             RouteQualifiers: ExtractRouteQualifiersFrom(httpRequest, appSettings),
             Tenant: ExtractTenantFrom(httpRequest, appSettings),
-            ParsedBody: jsonBody.ParsedBody,
-            BodyParseErrorMessage: jsonBody.ParseErrorMessage,
-            DuplicatePropertyPath: jsonBody.DuplicatePropertyPath,
+            BodyStream: includeBody ? httpRequest.Body : null,
             ResponseContentCoding: HttpMethods.IsGet(httpRequest.Method)
                 ? ResolveResponseContentCoding(httpRequest.HttpContext)
                 : ResponseContentCoding.Identity
@@ -913,13 +610,7 @@ public static class AspNetCoreFrontend
     {
         return ToResult(
             await apiService.Upsert(
-                await FromRequest(
-                    httpContext.Request,
-                    dmsPath,
-                    appSettings,
-                    includeBody: true,
-                    includeForm: false
-                ),
+                FromRequest(httpContext.Request, dmsPath, appSettings, includeBody: true),
                 httpContext.RequestAborted
             ),
             httpContext,
@@ -939,13 +630,7 @@ public static class AspNetCoreFrontend
     {
         return ToResult(
             await apiService.Get(
-                await FromRequest(
-                    httpContext.Request,
-                    dmsPath,
-                    appSettings,
-                    includeBody: false,
-                    includeForm: false
-                ),
+                FromRequest(httpContext.Request, dmsPath, appSettings),
                 httpContext.RequestAborted
             ),
             httpContext,
@@ -965,13 +650,7 @@ public static class AspNetCoreFrontend
     {
         return ToResult(
             await apiService.UpdateById(
-                await FromRequest(
-                    httpContext.Request,
-                    dmsPath,
-                    appSettings,
-                    includeBody: true,
-                    includeForm: false
-                ),
+                FromRequest(httpContext.Request, dmsPath, appSettings, includeBody: true),
                 httpContext.RequestAborted
             ),
             httpContext,
@@ -991,13 +670,7 @@ public static class AspNetCoreFrontend
     {
         return ToResult(
             await apiService.DeleteById(
-                await FromRequest(
-                    httpContext.Request,
-                    dmsPath,
-                    appSettings,
-                    includeBody: false,
-                    includeForm: false
-                ),
+                FromRequest(httpContext.Request, dmsPath, appSettings),
                 httpContext.RequestAborted
             ),
             httpContext,
@@ -1021,18 +694,14 @@ public static class AspNetCoreFrontend
                 StringComparison.OrdinalIgnoreCase
             ) == true;
 
+        var request = FromRequest(httpContext.Request, string.Empty, appSettings) with
+        {
+            Form = isUrlEncodedForm ? await ExtractFormFrom(httpContext.Request) : null,
+            TokenIntrospectionBody = isUrlEncodedForm ? null : await ExtractRawBodyFrom(httpContext.Request),
+        };
+
         return ToResult(
-            await apiService.GetTokenInfo(
-                await FromRequest(
-                    httpContext.Request,
-                    string.Empty,
-                    appSettings,
-                    includeBody: !isUrlEncodedForm,
-                    includeForm: isUrlEncodedForm,
-                    parseJsonBody: false
-                ),
-                httpContext.RequestAborted
-            ),
+            await apiService.GetTokenInfo(request, httpContext.RequestAborted),
             httpContext,
             string.Empty
         );
@@ -1049,13 +718,7 @@ public static class AspNetCoreFrontend
     {
         return ToResult(
             await apiService.GetAvailableChangeVersions(
-                await FromRequest(
-                    httpContext.Request,
-                    string.Empty,
-                    appSettings,
-                    includeBody: false,
-                    includeForm: false
-                ),
+                FromRequest(httpContext.Request, string.Empty, appSettings),
                 httpContext.RequestAborted
             ),
             httpContext,
@@ -1075,13 +738,7 @@ public static class AspNetCoreFrontend
     {
         return ToResult(
             await apiService.GetTrackedChanges(
-                await FromRequest(
-                    httpContext.Request,
-                    dmsPath,
-                    appSettings,
-                    includeBody: false,
-                    includeForm: false
-                ),
+                FromRequest(httpContext.Request, dmsPath, appSettings),
                 httpContext.RequestAborted
             ),
             httpContext,
@@ -1103,13 +760,7 @@ public static class AspNetCoreFrontend
     {
         return ToResult(
             await apiService.MethodNotAllowed(
-                await FromRequest(
-                    httpContext.Request,
-                    dmsPath,
-                    appSettings,
-                    includeBody: false,
-                    includeForm: false
-                ),
+                FromRequest(httpContext.Request, dmsPath, appSettings),
                 httpContext.Request.Method
             ),
             httpContext,
@@ -1132,42 +783,13 @@ public static class AspNetCoreFrontend
     {
         return ToResult(
             await apiService.MethodNotAllowedForTrackedChange(
-                await FromRequest(
-                    httpContext.Request,
-                    dmsPath,
-                    appSettings,
-                    includeBody: false,
-                    includeForm: false
-                ),
+                FromRequest(httpContext.Request, dmsPath, appSettings),
                 httpContext.Request.Method
             ),
             httpContext,
             dmsPath
         );
     }
-
-    /// <summary>
-    /// The query parameters the education-organization projection refuses when supplied more than
-    /// once. Held here rather than shared with Core, whose parameter constants are internal to a
-    /// different assembly, and held to those constants by a frontend unit test that sees them through
-    /// <c>InternalsVisibleTo</c>.
-    /// </summary>
-    internal static readonly string[] EducationOrganizationProjectionParameterNames =
-    [
-        "dataStoreId",
-        "limit",
-        "cursor",
-        "contractVersion",
-    ];
-
-    /// <summary>
-    /// The projection parameters supplied more than once. The query collection is keyed
-    /// case-insensitively and keeps every value under one entry, so <c>?cursor=a&amp;Cursor=b</c> is
-    /// one entry with two values here, while <see cref="FrontendRequest.QueryParameters"/> keeps only
-    /// the last of them and cannot show the repeat.
-    /// </summary>
-    private static string[] FindRepeatedProjectionParameters(IQueryCollection query) =>
-        [.. EducationOrganizationProjectionParameterNames.Where(name => query[name].Count > 1)];
 
     /// <summary>
     /// ASP.NET Core entry point for one page of the education-organization projection:
@@ -1187,18 +809,7 @@ public static class AspNetCoreFrontend
     {
         string dmsPath = httpContext.Request.Path.ToUriComponent().TrimStart('/');
 
-        FrontendRequest frontendRequest = await FromRequest(
-            httpContext.Request,
-            dmsPath,
-            appSettings,
-            includeBody: false,
-            includeForm: false
-        );
-
-        frontendRequest = frontendRequest with
-        {
-            RepeatedQueryParameterNames = FindRepeatedProjectionParameters(httpContext.Request.Query),
-        };
+        FrontendRequest frontendRequest = FromRequest(httpContext.Request, dmsPath, appSettings);
 
         IFrontendResponse frontendResponse = await apiService.GetEducationOrganizationProjection(
             frontendRequest,
@@ -1299,12 +910,9 @@ public static class AspNetCoreFrontend
 
     /// <summary>
     /// Converts an AspNetCore HttpRequest to a DMS FrontendRequest for one of the five identity
-    /// operation entry points. Unlike <see cref="FromRequest"/>, the path is supplied by the
-    /// caller as the already-redacted route template rather than derived from a dmsPath route
-    /// value, and no query-parameter canonicalization applies (identity has no partitions
-    /// operation).
+    /// operation entry points. The caller supplies the redacted route template as the path.
     /// </summary>
-    private static async Task<FrontendRequest> FromIdentityRequest(
+    private static FrontendRequest FromIdentityRequest(
         HttpRequest httpRequest,
         string path,
         IOptions<AppSettings> appSettings,
@@ -1312,25 +920,15 @@ public static class AspNetCoreFrontend
         bool includeBody
     )
     {
-        JsonBodyExtractionResult jsonBody = includeBody
-            ? await ExtractJsonBodyFrom(httpRequest)
-            : JsonBodyExtractionResult.Empty;
-
         return new(
-            Body: null,
             Form: null,
             Headers: ExtractHeadersFrom(httpRequest),
             Path: path,
-            QueryParameters: httpRequest.Query.ToDictionary(
-                queryParam => FromValidatedQueryParam(queryParam, canonicalizePartitionNumber: false),
-                x => x.Value[^1] ?? ""
-            ),
+            QueryString: httpRequest.QueryString.Value ?? string.Empty,
             TraceId: ExtractTraceIdFrom(httpRequest, appSettings),
             RouteQualifiers: ExtractRouteQualifiersFrom(httpRequest, appSettings),
             Tenant: ExtractTenantFrom(httpRequest, appSettings),
-            ParsedBody: jsonBody.ParsedBody,
-            BodyParseErrorMessage: jsonBody.ParseErrorMessage,
-            DuplicatePropertyPath: jsonBody.DuplicatePropertyPath,
+            BodyStream: includeBody ? httpRequest.Body : null,
             ResponseContentCoding: HttpMethods.IsGet(httpRequest.Method)
                 ? ResolveResponseContentCoding(httpRequest.HttpContext)
                 : ResponseContentCoding.Identity,
@@ -1349,7 +947,7 @@ public static class AspNetCoreFrontend
     )
     {
         string dmsPath = ExtractIdentityDmsPath(httpContext.Request);
-        FrontendRequest frontendRequest = await FromIdentityRequest(
+        FrontendRequest frontendRequest = FromIdentityRequest(
             httpContext.Request,
             BuildIdentityTemplatePath(httpContext.Request, string.Empty),
             appSettings,
@@ -1378,7 +976,7 @@ public static class AspNetCoreFrontend
     )
     {
         string dmsPath = ExtractIdentityDmsPath(httpContext.Request);
-        FrontendRequest frontendRequest = await FromIdentityRequest(
+        FrontendRequest frontendRequest = FromIdentityRequest(
             httpContext.Request,
             BuildIdentityTemplatePath(httpContext.Request, "/{id}"),
             appSettings,
@@ -1404,7 +1002,7 @@ public static class AspNetCoreFrontend
     )
     {
         string dmsPath = ExtractIdentityDmsPath(httpContext.Request);
-        FrontendRequest frontendRequest = await FromIdentityRequest(
+        FrontendRequest frontendRequest = FromIdentityRequest(
             httpContext.Request,
             BuildIdentityTemplatePath(httpContext.Request, "/find"),
             appSettings,
@@ -1430,7 +1028,7 @@ public static class AspNetCoreFrontend
     )
     {
         string dmsPath = ExtractIdentityDmsPath(httpContext.Request);
-        FrontendRequest frontendRequest = await FromIdentityRequest(
+        FrontendRequest frontendRequest = FromIdentityRequest(
             httpContext.Request,
             BuildIdentityTemplatePath(httpContext.Request, "/search"),
             appSettings,
@@ -1458,7 +1056,7 @@ public static class AspNetCoreFrontend
     )
     {
         string dmsPath = ExtractIdentityDmsPath(httpContext.Request);
-        FrontendRequest frontendRequest = await FromIdentityRequest(
+        FrontendRequest frontendRequest = FromIdentityRequest(
             httpContext.Request,
             BuildIdentityTemplatePath(httpContext.Request, "/results/{token}"),
             appSettings,

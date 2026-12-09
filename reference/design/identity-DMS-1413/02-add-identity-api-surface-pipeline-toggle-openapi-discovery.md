@@ -20,6 +20,8 @@ This story depends on story 00, which makes the CMS claim-set provider tenant-sa
 Service-claim authorization calls that provider, so landing this story first would add a caller to a path that can cache one tenant's authorization metadata under another tenant's key.
 It also depends on story 00a for consistent CMS support of identity-only clients with empty datastore assignments.
 
+> **DMS-1732 update.** Two criteria below describe the original Identity pipeline. The frontend parsed POST bodies, and Core reported parse errors and duplicate properties after authorization. For create, find, and search, see the [current parsing order in the Identity design](design.md#dms-1732-identity-body-parsing).
+
 ## Acceptance Criteria
 
 ### Core Pipeline and Response Mapping

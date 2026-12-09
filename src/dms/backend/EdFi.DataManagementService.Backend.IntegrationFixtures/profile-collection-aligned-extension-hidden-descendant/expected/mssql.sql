@@ -905,9 +905,9 @@ IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     JOIN sys.tables t ON i.object_id = t.object_id
     JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'aligned' AND t.name = N'ParentResourceExtensionParent' AND i.name = N'IX_ParentResourceExtensionParent_BaseCollectionItemId_ParentResource_DocumentId'
+    WHERE s.name = N'aligned' AND t.name = N'ParentResourceExtensionParent' AND i.name = N'IX_ParentResourceExtensionParent_ParentResource_DocumentId_BaseCollectionItemId'
 )
-CREATE INDEX [IX_ParentResourceExtensionParent_BaseCollectionItemId_ParentResource_DocumentId] ON [aligned].[ParentResourceExtensionParent] ([BaseCollectionItemId], [ParentResource_DocumentId]);
+CREATE INDEX [IX_ParentResourceExtensionParent_ParentResource_DocumentId_BaseCollectionItemId] ON [aligned].[ParentResourceExtensionParent] ([ParentResource_DocumentId], [BaseCollectionItemId]);
 
 IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i

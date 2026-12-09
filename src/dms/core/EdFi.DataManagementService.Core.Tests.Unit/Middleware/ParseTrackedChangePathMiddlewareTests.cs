@@ -23,10 +23,9 @@ public class ParseTrackedChangePathMiddlewareTests
         new(
             new FrontendRequest(
                 Path: path,
-                Body: null,
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("trace"),
                 RouteQualifiers: []
             ),

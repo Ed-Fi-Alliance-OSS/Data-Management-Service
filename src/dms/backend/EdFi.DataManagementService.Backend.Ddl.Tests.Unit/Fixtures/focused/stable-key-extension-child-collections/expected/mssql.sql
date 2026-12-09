@@ -1082,17 +1082,17 @@ IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     JOIN sys.tables t ON i.object_id = t.object_id
     JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'edfi' AND t.name = N'SchoolAddressPeriod' AND i.name = N'IX_SchoolAddressPeriod_ParentCollectionItemId_School_DocumentId'
+    WHERE s.name = N'edfi' AND t.name = N'SchoolAddressPeriod' AND i.name = N'IX_SchoolAddressPeriod_School_DocumentId_ParentCollectionItemId'
 )
-CREATE INDEX [IX_SchoolAddressPeriod_ParentCollectionItemId_School_DocumentId] ON [edfi].[SchoolAddressPeriod] ([ParentCollectionItemId], [School_DocumentId]);
+CREATE INDEX [IX_SchoolAddressPeriod_School_DocumentId_ParentCollectionItemId] ON [edfi].[SchoolAddressPeriod] ([School_DocumentId], [ParentCollectionItemId]);
 
 IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     JOIN sys.tables t ON i.object_id = t.object_id
     JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'sample' AND t.name = N'SchoolExtensionAddressSponsorReference' AND i.name = N'IX_SchoolExtensionAddressSponsorReference_BaseCollectionItemId_School_DocumentId'
+    WHERE s.name = N'sample' AND t.name = N'SchoolExtensionAddress' AND i.name = N'IX_SchoolExtensionAddress_School_DocumentId_BaseCollectionItemId'
 )
-CREATE INDEX [IX_SchoolExtensionAddressSponsorReference_BaseCollectionItemId_School_DocumentId] ON [sample].[SchoolExtensionAddressSponsorReference] ([BaseCollectionItemId], [School_DocumentId]);
+CREATE INDEX [IX_SchoolExtensionAddress_School_DocumentId_BaseCollectionItemId] ON [sample].[SchoolExtensionAddress] ([School_DocumentId], [BaseCollectionItemId]);
 
 IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
@@ -1106,9 +1106,17 @@ IF NOT EXISTS (
     SELECT 1 FROM sys.indexes i
     JOIN sys.tables t ON i.object_id = t.object_id
     JOIN sys.schemas s ON t.schema_id = s.schema_id
-    WHERE s.name = N'sample' AND t.name = N'SchoolExtensionInterventionVisit' AND i.name = N'IX_SchoolExtensionInterventionVisit_ParentCollectionItemId_School_DocumentId'
+    WHERE s.name = N'sample' AND t.name = N'SchoolExtensionAddressSponsorReference' AND i.name = N'IX_SchoolExtensionAddressSponsorReference_School_DocumentId_BaseCollectionItemId'
 )
-CREATE INDEX [IX_SchoolExtensionInterventionVisit_ParentCollectionItemId_School_DocumentId] ON [sample].[SchoolExtensionInterventionVisit] ([ParentCollectionItemId], [School_DocumentId]);
+CREATE INDEX [IX_SchoolExtensionAddressSponsorReference_School_DocumentId_BaseCollectionItemId] ON [sample].[SchoolExtensionAddressSponsorReference] ([School_DocumentId], [BaseCollectionItemId]);
+
+IF NOT EXISTS (
+    SELECT 1 FROM sys.indexes i
+    JOIN sys.tables t ON i.object_id = t.object_id
+    JOIN sys.schemas s ON t.schema_id = s.schema_id
+    WHERE s.name = N'sample' AND t.name = N'SchoolExtensionInterventionVisit' AND i.name = N'IX_SchoolExtensionInterventionVisit_School_DocumentId_ParentCollectionItemId'
+)
+CREATE INDEX [IX_SchoolExtensionInterventionVisit_School_DocumentId_ParentCollectionItemId] ON [sample].[SchoolExtensionInterventionVisit] ([School_DocumentId], [ParentCollectionItemId]);
 
 GO
 CREATE OR ALTER TRIGGER [edfi].[TR_Program_Stamp]

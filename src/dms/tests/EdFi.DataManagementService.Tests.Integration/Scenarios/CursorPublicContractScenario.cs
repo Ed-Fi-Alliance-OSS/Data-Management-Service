@@ -18,8 +18,8 @@ namespace EdFi.DataManagementService.Tests.Integration.Scenarios;
 /// a result object. They cannot show the status code, the media type, the ProblemDetails fields, or
 /// that a rejected request produced no page at all. Handler tests already pin the continuation-header
 /// rules, but they construct a <c>QuerySuccess</c> rather than selecting one. These tests observe both
-/// through the assembled host, which is the only place the frontend's parameter canonicalization, Core
-/// validation, page selection, and response assembly are the ones a client meets.
+/// through the assembled host, from Core's query parsing and validation through page selection and
+/// response assembly.
 /// </para>
 ///
 /// <para>
@@ -138,10 +138,9 @@ internal static class CursorPublicContractScenario
     /// query field.
     /// </summary>
     /// <remarks>
-    /// <c>limit</c> has been case-insensitive at the HTTP boundary since long before cursor paging, so
-    /// <c>LIMIT</c> reaches Core as <c>limit</c> and the request really does carry both paging modes.
-    /// Answering it as an invalid query field would be the visible symptom of that fold being lost,
-    /// which is why the conflict message rather than any 400 is what is asserted.
+    /// Core matches the single <c>LIMIT=10</c> parameter to <c>limit</c> case-insensitively.
+    /// With a valid <c>pageToken</c>, Core returns the conflict message directing the caller to use
+    /// <c>pageSize</c> instead of <c>limit</c>.
     /// </remarks>
     public static async Task It_reports_a_mixed_mode_conflict_for_a_case_folded_limit(
         ApiIntegrationHarness harness

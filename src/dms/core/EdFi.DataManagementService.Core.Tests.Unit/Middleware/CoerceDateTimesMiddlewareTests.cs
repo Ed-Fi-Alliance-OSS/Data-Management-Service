@@ -99,10 +99,9 @@ public class CoerceDateTimesMiddlewareTests
 
             var frontEndRequest = new FrontendRequest(
                 "ed-fi/academicWeeks",
-                Body: requestBody,
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
@@ -209,10 +208,9 @@ public class CoerceDateTimesMiddlewareTests
 
             var frontEndRequest = new FrontendRequest(
                 "ed-fi/academicWeeks",
-                Body: requestBody,
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
@@ -291,10 +289,9 @@ public class CoerceDateTimesMiddlewareTests
 
             var frontEndRequest = new FrontendRequest(
                 "ed-fi/academicWeeks",
-                Body: requestBody,
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
@@ -369,10 +366,9 @@ public class CoerceDateTimesMiddlewareTests
 
             var frontEndRequest = new FrontendRequest(
                 "ed-fi/academicWeeks",
-                Body: requestBody,
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );
@@ -466,10 +462,9 @@ public class CoerceDateTimesMiddlewareTests
 
             var frontEndRequest = new FrontendRequest(
                 "ed-fi/simpleResources",
-                Body: requestBody,
                 Form: null,
                 Headers: [],
-                QueryParameters: [],
+                QueryString: string.Empty,
                 TraceId: new TraceId("traceId"),
                 RouteQualifiers: []
             );

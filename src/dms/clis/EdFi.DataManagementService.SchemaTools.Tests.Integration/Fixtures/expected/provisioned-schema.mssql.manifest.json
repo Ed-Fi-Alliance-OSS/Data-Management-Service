@@ -117066,11 +117066,11 @@
     {
       "schema_name": "edfi",
       "table_name": "CommunityOrganizationAddressPeriod",
-      "index_name": "IX_CommunityOrganizationAddressPeriod_ParentCollectionItemId_CommunityOrganization_DocumentId",
+      "index_name": "IX_CommunityOrganizationAddressPeriod_CommunityOrganization_DocumentId_ParentCollectionItemId",
       "is_unique": false,
       "columns": [
-        "ParentCollectionItemId",
-        "CommunityOrganization_DocumentId"
+        "CommunityOrganization_DocumentId",
+        "ParentCollectionItemId"
       ]
     },
     {
@@ -117121,11 +117121,11 @@
     {
       "schema_name": "edfi",
       "table_name": "CommunityOrganizationIndicatorPeriod",
-      "index_name": "IX_CommunityOrganizationIndicatorPeriod_ParentCollectionItemId_CommunityOrganization_DocumentId",
+      "index_name": "IX_CommunityOrganizationIndicatorPeriod_CommunityOrganization_DocumentId_ParentCollectionItemId",
       "is_unique": false,
       "columns": [
-        "ParentCollectionItemId",
-        "CommunityOrganization_DocumentId"
+        "CommunityOrganization_DocumentId",
+        "ParentCollectionItemId"
       ]
     },
     {
@@ -117240,11 +117240,11 @@
     {
       "schema_name": "edfi",
       "table_name": "CommunityProviderAddressPeriod",
-      "index_name": "IX_CommunityProviderAddressPeriod_ParentCollectionItemId_CommunityProvider_DocumentId",
+      "index_name": "IX_CommunityProviderAddressPeriod_CommunityProvider_DocumentId_ParentCollectionItemId",
       "is_unique": false,
       "columns": [
-        "ParentCollectionItemId",
-        "CommunityProvider_DocumentId"
+        "CommunityProvider_DocumentId",
+        "ParentCollectionItemId"
       ]
     },
     {
@@ -117295,11 +117295,11 @@
     {
       "schema_name": "edfi",
       "table_name": "CommunityProviderIndicatorPeriod",
-      "index_name": "IX_CommunityProviderIndicatorPeriod_ParentCollectionItemId_CommunityProvider_DocumentId",
+      "index_name": "IX_CommunityProviderIndicatorPeriod_CommunityProvider_DocumentId_ParentCollectionItemId",
       "is_unique": false,
       "columns": [
-        "ParentCollectionItemId",
-        "CommunityProvider_DocumentId"
+        "CommunityProvider_DocumentId",
+        "ParentCollectionItemId"
       ]
     },
     {
@@ -117480,11 +117480,11 @@
     {
       "schema_name": "edfi",
       "table_name": "ContactAddressPeriod",
-      "index_name": "IX_ContactAddressPeriod_ParentCollectionItemId_Contact_DocumentId",
+      "index_name": "IX_ContactAddressPeriod_Contact_DocumentId_ParentCollectionItemId",
       "is_unique": false,
       "columns": [
-        "ParentCollectionItemId",
-        "Contact_DocumentId"
+        "Contact_DocumentId",
+        "ParentCollectionItemId"
       ]
     },
     {
@@ -117526,20 +117526,20 @@
     {
       "schema_name": "edfi",
       "table_name": "ContactLanguageUs",
-      "index_name": "IX_ContactLanguageUs_LanguageUseDescriptor_DescriptorId",
+      "index_name": "IX_ContactLanguageUs_Contact_DocumentId_ParentCollectionItemId",
       "is_unique": false,
       "columns": [
-        "LanguageUseDescriptor_DescriptorId"
+        "Contact_DocumentId",
+        "ParentCollectionItemId"
       ]
     },
     {
       "schema_name": "edfi",
       "table_name": "ContactLanguageUs",
-      "index_name": "IX_ContactLanguageUs_ParentCollectionItemId_Contact_DocumentId",
+      "index_name": "IX_ContactLanguageUs_LanguageUseDescriptor_DescriptorId",
       "is_unique": false,
       "columns": [
-        "ParentCollectionItemId",
-        "Contact_DocumentId"
+        "LanguageUseDescriptor_DescriptorId"
       ]
     },
     {
@@ -118483,11 +118483,11 @@
     {
       "schema_name": "edfi",
       "table_name": "EducationOrganizationNetworkAddressPeriod",
-      "index_name": "IX_EducationOrganizationNetworkAddressPeriod_ParentCollectionItemId_EducationOrganizationNetwork_DocumentId",
+      "index_name": "IX_EducationOrganizationNetworkAddressPeriod_EducationOrganizationNetwork_DocumentId_ParentCollectionItemId",
       "is_unique": false,
       "columns": [
-        "ParentCollectionItemId",
-        "EducationOrganizationNetwork_DocumentId"
+        "EducationOrganizationNetwork_DocumentId",
+        "ParentCollectionItemId"
       ]
     },
     {
@@ -118576,11 +118576,11 @@
     {
       "schema_name": "edfi",
       "table_name": "EducationOrganizationNetworkIndicatorPeriod",
-      "index_name": "IX_EducationOrganizationNetworkIndicatorPeriod_ParentCollectionItemId_EducationOrganizationNetwork_DocumentId",
+      "index_name": "IX_EducationOrganizationNetworkIndicatorPeriod_EducationOrganizationNetwork_DocumentId_ParentCollectionItemId",
       "is_unique": false,
       "columns": [
-        "ParentCollectionItemId",
-        "EducationOrganizationNetwork_DocumentId"
+        "EducationOrganizationNetwork_DocumentId",
+        "ParentCollectionItemId"
       ]
     },
     {
@@ -118706,11 +118706,11 @@
     {
       "schema_name": "edfi",
       "table_name": "EducationServiceCenterAddressPeriod",
-      "index_name": "IX_EducationServiceCenterAddressPeriod_ParentCollectionItemId_EducationServiceCenter_DocumentId",
+      "index_name": "IX_EducationServiceCenterAddressPeriod_EducationServiceCenter_DocumentId_ParentCollectionItemId",
       "is_unique": false,
       "columns": [
-        "ParentCollectionItemId",
-        "EducationServiceCenter_DocumentId"
+        "EducationServiceCenter_DocumentId",
+        "ParentCollectionItemId"
       ]
     },
     {
@@ -118761,11 +118761,11 @@
     {
       "schema_name": "edfi",
       "table_name": "EducationServiceCenterIndicatorPeriod",
-      "index_name": "IX_EducationServiceCenterIndicatorPeriod_ParentCollectionItemId_EducationServiceCenter_DocumentId",
+      "index_name": "IX_EducationServiceCenterIndicatorPeriod_EducationServiceCenter_DocumentId_ParentCollectionItemId",
       "is_unique": false,
       "columns": [
-        "ParentCollectionItemId",
-        "EducationServiceCenter_DocumentId"
+        "EducationServiceCenter_DocumentId",
+        "ParentCollectionItemId"
       ]
     },
     {
@@ -119204,11 +119204,11 @@
     {
       "schema_name": "edfi",
       "table_name": "GraduationPlanCreditsByCoursCours",
-      "index_name": "IX_GraduationPlanCreditsByCoursCours_ParentCollectionItemId_GraduationPlan_DocumentId",
+      "index_name": "IX_GraduationPlanCreditsByCoursCours_GraduationPlan_DocumentId_ParentCollectionItemId",
       "is_unique": false,
       "columns": [
-        "ParentCollectionItemId",
-        "GraduationPlan_DocumentId"
+        "GraduationPlan_DocumentId",
+        "ParentCollectionItemId"
       ]
     },
     {
@@ -119297,11 +119297,11 @@
     {
       "schema_name": "edfi",
       "table_name": "GraduationPlanRequiredAssessmentScore",
-      "index_name": "IX_GraduationPlanRequiredAssessmentScore_ParentCollectionItemId_GraduationPlan_DocumentId",
+      "index_name": "IX_GraduationPlanRequiredAssessmentScore_GraduationPlan_DocumentId_ParentCollectionItemId",
       "is_unique": false,
       "columns": [
-        "ParentCollectionItemId",
-        "GraduationPlan_DocumentId"
+        "GraduationPlan_DocumentId",
+        "ParentCollectionItemId"
       ]
     },
     {
@@ -120060,11 +120060,11 @@
     {
       "schema_name": "edfi",
       "table_name": "LocalEducationAgencyAddressPeriod",
-      "index_name": "IX_LocalEducationAgencyAddressPeriod_ParentCollectionItemId_LocalEducationAgency_DocumentId",
+      "index_name": "IX_LocalEducationAgencyAddressPeriod_LocalEducationAgency_DocumentId_ParentCollectionItemId",
       "is_unique": false,
       "columns": [
-        "ParentCollectionItemId",
-        "LocalEducationAgency_DocumentId"
+        "LocalEducationAgency_DocumentId",
+        "ParentCollectionItemId"
       ]
     },
     {
@@ -120115,11 +120115,11 @@
     {
       "schema_name": "edfi",
       "table_name": "LocalEducationAgencyIndicatorPeriod",
-      "index_name": "IX_LocalEducationAgencyIndicatorPeriod_ParentCollectionItemId_LocalEducationAgency_DocumentId",
+      "index_name": "IX_LocalEducationAgencyIndicatorPeriod_LocalEducationAgency_DocumentId_ParentCollectionItemId",
       "is_unique": false,
       "columns": [
-        "ParentCollectionItemId",
-        "LocalEducationAgency_DocumentId"
+        "LocalEducationAgency_DocumentId",
+        "ParentCollectionItemId"
       ]
     },
     {
@@ -120585,11 +120585,11 @@
     {
       "schema_name": "edfi",
       "table_name": "OrganizationDepartmentAddressPeriod",
-      "index_name": "IX_OrganizationDepartmentAddressPeriod_ParentCollectionItemId_OrganizationDepartment_DocumentId",
+      "index_name": "IX_OrganizationDepartmentAddressPeriod_OrganizationDepartment_DocumentId_ParentCollectionItemId",
       "is_unique": false,
       "columns": [
-        "ParentCollectionItemId",
-        "OrganizationDepartment_DocumentId"
+        "OrganizationDepartment_DocumentId",
+        "ParentCollectionItemId"
       ]
     },
     {
@@ -120640,11 +120640,11 @@
     {
       "schema_name": "edfi",
       "table_name": "OrganizationDepartmentIndicatorPeriod",
-      "index_name": "IX_OrganizationDepartmentIndicatorPeriod_ParentCollectionItemId_OrganizationDepartment_DocumentId",
+      "index_name": "IX_OrganizationDepartmentIndicatorPeriod_OrganizationDepartment_DocumentId_ParentCollectionItemId",
       "is_unique": false,
       "columns": [
-        "ParentCollectionItemId",
-        "OrganizationDepartment_DocumentId"
+        "OrganizationDepartment_DocumentId",
+        "ParentCollectionItemId"
       ]
     },
     {
@@ -120805,11 +120805,11 @@
     {
       "schema_name": "edfi",
       "table_name": "PostSecondaryInstitutionAddressPeriod",
-      "index_name": "IX_PostSecondaryInstitutionAddressPeriod_ParentCollectionItemId_PostSecondaryInstitution_DocumentId",
+      "index_name": "IX_PostSecondaryInstitutionAddressPeriod_PostSecondaryInstitution_DocumentId_ParentCollectionItemId",
       "is_unique": false,
       "columns": [
-        "ParentCollectionItemId",
-        "PostSecondaryInstitution_DocumentId"
+        "PostSecondaryInstitution_DocumentId",
+        "ParentCollectionItemId"
       ]
     },
     {
@@ -120860,11 +120860,11 @@
     {
       "schema_name": "edfi",
       "table_name": "PostSecondaryInstitutionIndicatorPeriod",
-      "index_name": "IX_PostSecondaryInstitutionIndicatorPeriod_ParentCollectionItemId_PostSecondaryInstitution_DocumentId",
+      "index_name": "IX_PostSecondaryInstitutionIndicatorPeriod_PostSecondaryInstitution_DocumentId_ParentCollectionItemId",
       "is_unique": false,
       "columns": [
-        "ParentCollectionItemId",
-        "PostSecondaryInstitution_DocumentId"
+        "PostSecondaryInstitution_DocumentId",
+        "ParentCollectionItemId"
       ]
     },
     {
@@ -121530,11 +121530,11 @@
     {
       "schema_name": "edfi",
       "table_name": "SchoolAddressPeriod",
-      "index_name": "IX_SchoolAddressPeriod_ParentCollectionItemId_School_DocumentId",
+      "index_name": "IX_SchoolAddressPeriod_School_DocumentId_ParentCollectionItemId",
       "is_unique": false,
       "columns": [
-        "ParentCollectionItemId",
-        "School_DocumentId"
+        "School_DocumentId",
+        "ParentCollectionItemId"
       ]
     },
     {
@@ -121603,11 +121603,11 @@
     {
       "schema_name": "edfi",
       "table_name": "SchoolIndicatorPeriod",
-      "index_name": "IX_SchoolIndicatorPeriod_ParentCollectionItemId_School_DocumentId",
+      "index_name": "IX_SchoolIndicatorPeriod_School_DocumentId_ParentCollectionItemId",
       "is_unique": false,
       "columns": [
-        "ParentCollectionItemId",
-        "School_DocumentId"
+        "School_DocumentId",
+        "ParentCollectionItemId"
       ]
     },
     {
@@ -122060,11 +122060,11 @@
     {
       "schema_name": "edfi",
       "table_name": "StaffAddressPeriod",
-      "index_name": "IX_StaffAddressPeriod_ParentCollectionItemId_Staff_DocumentId",
+      "index_name": "IX_StaffAddressPeriod_Staff_DocumentId_ParentCollectionItemId",
       "is_unique": false,
       "columns": [
-        "ParentCollectionItemId",
-        "Staff_DocumentId"
+        "Staff_DocumentId",
+        "ParentCollectionItemId"
       ]
     },
     {
@@ -122569,11 +122569,11 @@
     {
       "schema_name": "edfi",
       "table_name": "StaffLanguageUs",
-      "index_name": "IX_StaffLanguageUs_ParentCollectionItemId_Staff_DocumentId",
+      "index_name": "IX_StaffLanguageUs_Staff_DocumentId_ParentCollectionItemId",
       "is_unique": false,
       "columns": [
-        "ParentCollectionItemId",
-        "Staff_DocumentId"
+        "Staff_DocumentId",
+        "ParentCollectionItemId"
       ]
     },
     {
@@ -122957,11 +122957,11 @@
     {
       "schema_name": "edfi",
       "table_name": "StateEducationAgencyAddressPeriod",
-      "index_name": "IX_StateEducationAgencyAddressPeriod_ParentCollectionItemId_StateEducationAgency_DocumentId",
+      "index_name": "IX_StateEducationAgencyAddressPeriod_StateEducationAgency_DocumentId_ParentCollectionItemId",
       "is_unique": false,
       "columns": [
-        "ParentCollectionItemId",
-        "StateEducationAgency_DocumentId"
+        "StateEducationAgency_DocumentId",
+        "ParentCollectionItemId"
       ]
     },
     {
@@ -123012,11 +123012,11 @@
     {
       "schema_name": "edfi",
       "table_name": "StateEducationAgencyIndicatorPeriod",
-      "index_name": "IX_StateEducationAgencyIndicatorPeriod_ParentCollectionItemId_StateEducationAgency_DocumentId",
+      "index_name": "IX_StateEducationAgencyIndicatorPeriod_StateEducationAgency_DocumentId_ParentCollectionItemId",
       "is_unique": false,
       "columns": [
-        "ParentCollectionItemId",
-        "StateEducationAgency_DocumentId"
+        "StateEducationAgency_DocumentId",
+        "ParentCollectionItemId"
       ]
     },
     {
@@ -123819,20 +123819,20 @@
     {
       "schema_name": "edfi",
       "table_name": "StudentAssessmentStudentObjectiveAssessmentPerformanceLevel",
-      "index_name": "IX_StudentAssessmentStudentObjectiveAssessmentPerformanceLevel_ParentCollectionItemId_StudentAssessment_DocumentId",
+      "index_name": "IX_StudentAssessmentStudentObjectiveAssessmentPerformanceLevel_PerformanceLevelDescriptor_DescriptorId",
       "is_unique": false,
       "columns": [
-        "ParentCollectionItemId",
-        "StudentAssessment_DocumentId"
+        "PerformanceLevelDescriptor_DescriptorId"
       ]
     },
     {
       "schema_name": "edfi",
       "table_name": "StudentAssessmentStudentObjectiveAssessmentPerformanceLevel",
-      "index_name": "IX_StudentAssessmentStudentObjectiveAssessmentPerformanceLevel_PerformanceLevelDescriptor_DescriptorId",
+      "index_name": "IX_StudentAssessmentStudentObjectiveAssessmentPerformanceLevel_StudentAssessment_DocumentId_ParentCollectionItemId",
       "is_unique": false,
       "columns": [
-        "PerformanceLevelDescriptor_DescriptorId"
+        "StudentAssessment_DocumentId",
+        "ParentCollectionItemId"
       ]
     },
     {
@@ -123847,20 +123847,20 @@
     {
       "schema_name": "edfi",
       "table_name": "StudentAssessmentStudentObjectiveAssessmentScoreResult",
-      "index_name": "IX_StudentAssessmentStudentObjectiveAssessmentScoreResult_ParentCollectionItemId_StudentAssessment_DocumentId",
+      "index_name": "IX_StudentAssessmentStudentObjectiveAssessmentScoreResult_ResultDatatypeTypeDescriptor_DescriptorId",
       "is_unique": false,
       "columns": [
-        "ParentCollectionItemId",
-        "StudentAssessment_DocumentId"
+        "ResultDatatypeTypeDescriptor_DescriptorId"
       ]
     },
     {
       "schema_name": "edfi",
       "table_name": "StudentAssessmentStudentObjectiveAssessmentScoreResult",
-      "index_name": "IX_StudentAssessmentStudentObjectiveAssessmentScoreResult_ResultDatatypeTypeDescriptor_DescriptorId",
+      "index_name": "IX_StudentAssessmentStudentObjectiveAssessmentScoreResult_StudentAssessment_DocumentId_ParentCollectionItemId",
       "is_unique": false,
       "columns": [
-        "ResultDatatypeTypeDescriptor_DescriptorId"
+        "StudentAssessment_DocumentId",
+        "ParentCollectionItemId"
       ]
     },
     {
@@ -124515,11 +124515,11 @@
     {
       "schema_name": "edfi",
       "table_name": "StudentEducationOrganizationAssociationAddressPeriod",
-      "index_name": "IX_StudentEducationOrganizationAssociationAddressPeriod_ParentCollectionItemId_StudentEducationOrganizationAssociatio_7f7de14569",
+      "index_name": "IX_StudentEducationOrganizationAssociationAddressPeriod_StudentEducationOrganizationAssociation_DocumentId_ParentColl_10acfdceb4",
       "is_unique": false,
       "columns": [
-        "ParentCollectionItemId",
-        "StudentEducationOrganizationAssociation_DocumentId"
+        "StudentEducationOrganizationAssociation_DocumentId",
+        "ParentCollectionItemId"
       ]
     },
     {
@@ -124589,11 +124589,11 @@
     {
       "schema_name": "edfi",
       "table_name": "StudentEducationOrganizationAssociationDisabilityDesignation",
-      "index_name": "IX_StudentEducationOrganizationAssociationDisabilityDesignation_ParentCollectionItemId_StudentEducationOrganizationAs_070f6c39eb",
+      "index_name": "IX_StudentEducationOrganizationAssociationDisabilityDesignation_StudentEducationOrganizationAssociation_DocumentId_Pa_9bdd7d0c34",
       "is_unique": false,
       "columns": [
-        "ParentCollectionItemId",
-        "StudentEducationOrganizationAssociation_DocumentId"
+        "StudentEducationOrganizationAssociation_DocumentId",
+        "ParentCollectionItemId"
       ]
     },
     {
@@ -124663,11 +124663,11 @@
     {
       "schema_name": "edfi",
       "table_name": "StudentEducationOrganizationAssociationLanguageUs",
-      "index_name": "IX_StudentEducationOrganizationAssociationLanguageUs_ParentCollectionItemId_StudentEducationOrganizationAssociation_DocumentId",
+      "index_name": "IX_StudentEducationOrganizationAssociationLanguageUs_StudentEducationOrganizationAssociation_DocumentId_ParentCollectionItemId",
       "is_unique": false,
       "columns": [
-        "ParentCollectionItemId",
-        "StudentEducationOrganizationAssociation_DocumentId"
+        "StudentEducationOrganizationAssociation_DocumentId",
+        "ParentCollectionItemId"
       ]
     },
     {
@@ -124691,11 +124691,11 @@
     {
       "schema_name": "edfi",
       "table_name": "StudentEducationOrganizationAssociationStudentCharacteristicPeriod",
-      "index_name": "IX_StudentEducationOrganizationAssociationStudentCharacteristicPeriod_ParentCollectionItemId_StudentEducationOrganiza_9da524c027",
+      "index_name": "IX_StudentEducationOrganizationAssociationStudentCharacteristicPeriod_StudentEducationOrganizationAssociation_Documen_f813062079",
       "is_unique": false,
       "columns": [
-        "ParentCollectionItemId",
-        "StudentEducationOrganizationAssociation_DocumentId"
+        "StudentEducationOrganizationAssociation_DocumentId",
+        "ParentCollectionItemId"
       ]
     },
     {
@@ -124710,11 +124710,11 @@
     {
       "schema_name": "edfi",
       "table_name": "StudentEducationOrganizationAssociationStudentIndicatorPeriod",
-      "index_name": "IX_StudentEducationOrganizationAssociationStudentIndicatorPeriod_ParentCollectionItemId_StudentEducationOrganizationA_60ef3eeb54",
+      "index_name": "IX_StudentEducationOrganizationAssociationStudentIndicatorPeriod_StudentEducationOrganizationAssociation_DocumentId_P_10cf35b33d",
       "is_unique": false,
       "columns": [
-        "ParentCollectionItemId",
-        "StudentEducationOrganizationAssociation_DocumentId"
+        "StudentEducationOrganizationAssociation_DocumentId",
+        "ParentCollectionItemId"
       ]
     },
     {
@@ -124925,11 +124925,11 @@
     {
       "schema_name": "edfi",
       "table_name": "StudentHealthAdditionalImmunizationDate",
-      "index_name": "IX_StudentHealthAdditionalImmunizationDate_ParentCollectionItemId_StudentHealth_DocumentId",
+      "index_name": "IX_StudentHealthAdditionalImmunizationDate_StudentHealth_DocumentId_ParentCollectionItemId",
       "is_unique": false,
       "columns": [
-        "ParentCollectionItemId",
-        "StudentHealth_DocumentId"
+        "StudentHealth_DocumentId",
+        "ParentCollectionItemId"
       ]
     },
     {
@@ -124944,11 +124944,11 @@
     {
       "schema_name": "edfi",
       "table_name": "StudentHealthRequiredImmunizationDate",
-      "index_name": "IX_StudentHealthRequiredImmunizationDate_ParentCollectionItemId_StudentHealth_DocumentId",
+      "index_name": "IX_StudentHealthRequiredImmunizationDate_StudentHealth_DocumentId_ParentCollectionItemId",
       "is_unique": false,
       "columns": [
-        "ParentCollectionItemId",
-        "StudentHealth_DocumentId"
+        "StudentHealth_DocumentId",
+        "ParentCollectionItemId"
       ]
     },
     {
@@ -126787,11 +126787,11 @@
     {
       "schema_name": "edfi",
       "table_name": "StudentSpecialEducationProgramAssociationDisabilityDesignation",
-      "index_name": "IX_StudentSpecialEducationProgramAssociationDisabilityDesignation_ParentCollectionItemId_StudentSpecialEducationProgr_eb07dbe4ec",
+      "index_name": "IX_StudentSpecialEducationProgramAssociationDisabilityDesignation_StudentSpecialEducationProgramAssociation_DocumentI_09145e2e3f",
       "is_unique": false,
       "columns": [
-        "ParentCollectionItemId",
-        "StudentSpecialEducationProgramAssociation_DocumentId"
+        "StudentSpecialEducationProgramAssociation_DocumentId",
+        "ParentCollectionItemId"
       ]
     },
     {
@@ -126825,21 +126825,21 @@
     {
       "schema_name": "edfi",
       "table_name": "StudentSpecialEducationProgramAssociationSpecialEducationProgramServiceProvider",
-      "index_name": "IX_StudentSpecialEducationProgramAssociationSpecialEducationProgramServiceProvider_ParentCollectionItemId_StudentSpec_2d80214f4c",
-      "is_unique": false,
-      "columns": [
-        "ParentCollectionItemId",
-        "StudentSpecialEducationProgramAssociation_DocumentId"
-      ]
-    },
-    {
-      "schema_name": "edfi",
-      "table_name": "StudentSpecialEducationProgramAssociationSpecialEducationProgramServiceProvider",
       "index_name": "IX_StudentSpecialEducationProgramAssociationSpecialEducationProgramServiceProvider_SpecialEducationProgramServiceServ_fc61a77aa5",
       "is_unique": false,
       "columns": [
         "SpecialEducationProgramServiceServiceProviderStaff_StaffUniqueId",
         "SpecialEducationProgramServiceServiceProviderStaff_DocumentId"
+      ]
+    },
+    {
+      "schema_name": "edfi",
+      "table_name": "StudentSpecialEducationProgramAssociationSpecialEducationProgramServiceProvider",
+      "index_name": "IX_StudentSpecialEducationProgramAssociationSpecialEducationProgramServiceProvider_StudentSpecialEducationProgramAsso_9fe3ef2901",
+      "is_unique": false,
+      "columns": [
+        "StudentSpecialEducationProgramAssociation_DocumentId",
+        "ParentCollectionItemId"
       ]
     },
     {
@@ -127863,22 +127863,32 @@
     },
     {
       "schema_name": "sample",
-      "table_name": "ContactExtensionAddressSchoolDistrict",
-      "index_name": "IX_ContactExtensionAddressSchoolDistrict_BaseCollectionItemId_Contact_DocumentId",
+      "table_name": "ContactExtensionAddress",
+      "index_name": "IX_ContactExtensionAddress_Contact_DocumentId_BaseCollectionItemId",
       "is_unique": false,
       "columns": [
-        "BaseCollectionItemId",
-        "Contact_DocumentId"
+        "Contact_DocumentId",
+        "BaseCollectionItemId"
+      ]
+    },
+    {
+      "schema_name": "sample",
+      "table_name": "ContactExtensionAddressSchoolDistrict",
+      "index_name": "IX_ContactExtensionAddressSchoolDistrict_Contact_DocumentId_BaseCollectionItemId",
+      "is_unique": false,
+      "columns": [
+        "Contact_DocumentId",
+        "BaseCollectionItemId"
       ]
     },
     {
       "schema_name": "sample",
       "table_name": "ContactExtensionAddressTerm",
-      "index_name": "IX_ContactExtensionAddressTerm_BaseCollectionItemId_Contact_DocumentId",
+      "index_name": "IX_ContactExtensionAddressTerm_Contact_DocumentId_BaseCollectionItemId",
       "is_unique": false,
       "columns": [
-        "BaseCollectionItemId",
-        "Contact_DocumentId"
+        "Contact_DocumentId",
+        "BaseCollectionItemId"
       ]
     },
     {
@@ -128139,22 +128149,32 @@
     },
     {
       "schema_name": "sample",
-      "table_name": "StudentEducationOrganizationAssociationExtensionAddressSchoolDistrict",
-      "index_name": "IX_StudentEducationOrganizationAssociationExtensionAddressSchoolDistrict_BaseCollectionItemId_StudentEducationOrganiz_dd36c86c93",
+      "table_name": "StudentEducationOrganizationAssociationExtensionAddress",
+      "index_name": "IX_StudentEducationOrganizationAssociationExtensionAddress_StudentEducationOrganizationAssociation_DocumentId_BaseCol_5ddc9bb56e",
       "is_unique": false,
       "columns": [
-        "BaseCollectionItemId",
-        "StudentEducationOrganizationAssociation_DocumentId"
+        "StudentEducationOrganizationAssociation_DocumentId",
+        "BaseCollectionItemId"
+      ]
+    },
+    {
+      "schema_name": "sample",
+      "table_name": "StudentEducationOrganizationAssociationExtensionAddressSchoolDistrict",
+      "index_name": "IX_StudentEducationOrganizationAssociationExtensionAddressSchoolDistrict_StudentEducationOrganizationAssociation_Docu_7786ae75f6",
+      "is_unique": false,
+      "columns": [
+        "StudentEducationOrganizationAssociation_DocumentId",
+        "BaseCollectionItemId"
       ]
     },
     {
       "schema_name": "sample",
       "table_name": "StudentEducationOrganizationAssociationExtensionAddressTerm",
-      "index_name": "IX_StudentEducationOrganizationAssociationExtensionAddressTerm_BaseCollectionItemId_StudentEducationOrganizationAssoc_3ae65243ee",
+      "index_name": "IX_StudentEducationOrganizationAssociationExtensionAddressTerm_StudentEducationOrganizationAssociation_DocumentId_Bas_b2e774ccb1",
       "is_unique": false,
       "columns": [
-        "BaseCollectionItemId",
-        "StudentEducationOrganizationAssociation_DocumentId"
+        "StudentEducationOrganizationAssociation_DocumentId",
+        "BaseCollectionItemId"
       ]
     },
     {
@@ -128168,12 +128188,22 @@
     },
     {
       "schema_name": "sample",
-      "table_name": "StudentEducationOrganizationAssociationExtensionStudentCharacteristicStudentNeed",
-      "index_name": "IX_StudentEducationOrganizationAssociationExtensionStudentCharacteristicStudentNeed_BaseCollectionItemId_StudentEduca_f1a15b6d97",
+      "table_name": "StudentEducationOrganizationAssociationExtensionStudentCharacteristic",
+      "index_name": "IX_StudentEducationOrganizationAssociationExtensionStudentCharacteristic_StudentEducationOrganizationAssociation_Docu_18c447f88b",
       "is_unique": false,
       "columns": [
-        "BaseCollectionItemId",
-        "StudentEducationOrganizationAssociation_DocumentId"
+        "StudentEducationOrganizationAssociation_DocumentId",
+        "BaseCollectionItemId"
+      ]
+    },
+    {
+      "schema_name": "sample",
+      "table_name": "StudentEducationOrganizationAssociationExtensionStudentCharacteristicStudentNeed",
+      "index_name": "IX_StudentEducationOrganizationAssociationExtensionStudentCharacteristicStudentNeed_StudentEducationOrganizationAssoc_8030dfeb7e",
+      "is_unique": false,
+      "columns": [
+        "StudentEducationOrganizationAssociation_DocumentId",
+        "BaseCollectionItemId"
       ]
     },
     {
@@ -128197,11 +128227,11 @@
     {
       "schema_name": "sample",
       "table_name": "StudentExtensionFavoriteBookArtMedia",
-      "index_name": "IX_StudentExtensionFavoriteBookArtMedia_ParentCollectionItemId_Student_DocumentId",
+      "index_name": "IX_StudentExtensionFavoriteBookArtMedia_Student_DocumentId_ParentCollectionItemId",
       "is_unique": false,
       "columns": [
-        "ParentCollectionItemId",
-        "Student_DocumentId"
+        "Student_DocumentId",
+        "ParentCollectionItemId"
       ]
     },
     {

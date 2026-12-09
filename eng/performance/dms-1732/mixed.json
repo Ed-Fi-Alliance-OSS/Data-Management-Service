@@ -1,0 +1,22 @@
+{
+  "EVENTDATE": "2025-09-09",
+  "attendanceEventCategoryDescriptor": "uri://ed-fi.org/AttendanceEventCategoryDescriptor#In Attendance",
+  "StudentReference": {
+    "StudentUniqueID": "Synthetic-47"
+  },
+  "sectionReference": {
+    "localCourseCode": "Math-7",
+    "SchoolID": 12001,
+    "schoolYear": 2026,
+    "sessionName": "Fall",
+    "sectionIdentifier": "Math-7-A"
+  },
+  "CLASSPERIODS": [
+    {
+      "ClassPeriodReference": {
+        "ClassPeriodName": "Period 1",
+        "SchoolID": 12001
+      }
+    }
+  ]
+}

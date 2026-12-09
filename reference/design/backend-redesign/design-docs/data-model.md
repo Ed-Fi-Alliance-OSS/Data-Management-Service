@@ -1218,6 +1218,13 @@ CREATE TABLE IF NOT EXISTS edfi.SchoolAddressPeriod (
     CONSTRAINT UX_SchoolAddressPeriod UNIQUE (ParentCollectionItemId, BeginDate)
 );
 
+-- Support index for the nested FK (ParentCollectionItemId, School_DocumentId). It leads with the root locator
+-- (School_DocumentId) so single-document hydration, which filters by the root alone, can seek it; the FK
+-- constraint above keeps its own column order. Leading with the root locator enables one direct lookup
+-- without repeated searches across parent keys (such as a PostgreSQL 18 skip scan).
+CREATE INDEX IF NOT EXISTS IX_SchoolAddressPeriod_School_DocumentId_ParentCollectionItemId
+    ON edfi.SchoolAddressPeriod (School_DocumentId, ParentCollectionItemId);
+
 CREATE TABLE IF NOT EXISTS edfi.StudentSchoolAssociation (
     DocumentId         bigint PRIMARY KEY
                        REFERENCES dms.Document(DocumentId) ON DELETE RESTRICT,

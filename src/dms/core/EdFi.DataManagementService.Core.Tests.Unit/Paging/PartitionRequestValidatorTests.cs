@@ -19,7 +19,7 @@ public class PartitionRequestValidatorTests
             queryParameters.ToDictionary(
                 static parameter => parameter.Key,
                 static parameter => parameter.Value,
-                StringComparer.Ordinal
+                StringComparer.OrdinalIgnoreCase
             )
         );
 
