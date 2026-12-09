@@ -69,9 +69,9 @@ internal static class MssqlReadCommittedSnapshotDatabase
 {
     /// <summary>
     /// Provisions a dedicated database, never the shared baseline cache, and turns read committed snapshot
-    /// isolation on: criterion 7 is defined with it on, and the spike measured the capture with it on. No
-    /// other fixture sees the setting. If turning it on fails, the database is dropped before the failure
-    /// propagates, as the provisioner does when its own setup fails.
+    /// isolation on, as DMS provisioning does for the SQL Server databases it creates; the capture's one
+    /// snapshot read is defined under it. No other fixture sees the setting. If turning it on fails, the
+    /// database is dropped before the failure propagates, as the provisioner does when its own setup fails.
     /// </summary>
     public static async Task<MssqlGeneratedDdlTestDatabase> CreateProvisionedAsync(
         MssqlGeneratedDdlFixture fixture
@@ -574,7 +574,8 @@ public class Given_A_Mssql_Relational_Post_With_A_Reference_Natural_Key
         );
 
         // The capture read its snapshot, where K1 still named S1, then waited for A1's document lock: it
-        // selects A1, whose key the committed move has since changed. Observed on main and pinned.
+        // selects A1, whose key the committed move has since changed. The inline predicate selected A1 as
+        // well; the test pins the outcome.
         serviceProvider
             .GetRequiredService<FirstPhaseLockedTargetRecorder>()
             .LockedTargetDocumentIds.Should()

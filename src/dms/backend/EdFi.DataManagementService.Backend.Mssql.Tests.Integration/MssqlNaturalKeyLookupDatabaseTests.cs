@@ -163,7 +163,8 @@ public class Given_Mssql_Natural_Key_Lookup_Database : NaturalKeyLookupDatabaseT
 
             using (new AssertionScope())
             {
-                // AC5 at database level: the populated table still finds the stored document, and the miss nothing.
+                // On a populated table the capture still finds the stored document, and the miss
+                // finds nothing.
                 stageOneHit.Captured.Should().Equal(seed.HitDocumentId);
                 stageTwoHit.Captured.Should().Equal(seed.HitDocumentId);
                 stageOneMiss.Captured.Should().BeEmpty();
@@ -764,8 +765,9 @@ public class Given_Mssql_Natural_Key_Lookup_Database : NaturalKeyLookupDatabaseT
     }
 
     /// <summary>
-    /// Commits stage 2: both reads the old plan can choose grow to the growth factor times their stage-1 size,
-    /// the busy partial key by student and the heavy and miss students by date. The miss key is never loaded.
+    /// Commits stage 2: both reads SQL Server can choose for the inline predicate grow to the growth factor
+    /// times their stage-1 size, the busy partial key by student and the heavy and miss students by date. The
+    /// miss key is never loaded.
     /// </summary>
     private async Task LoadAttendanceStageTwoAsync(AttendanceSeed seed)
     {

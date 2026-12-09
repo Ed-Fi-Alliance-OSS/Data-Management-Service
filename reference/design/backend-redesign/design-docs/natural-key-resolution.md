@@ -521,7 +521,6 @@ The capture contract is unchanged:
   one snapshot under read committed snapshot isolation, and `dms.Document` is read under the
   capture's `UPDLOCK`, which waits for an uncommitted change and then reads the committed row, as
   before. It returns one result set, with no extra round trip.
-- The ordered-segments path uses the same form.
 
 PostgreSQL, and keys of scalars only on either engine, keep the inline predicate. The form keeps
 rung 1's lookups and contract, so it sits below rung 2 of the contingency ladder and is not a
@@ -529,8 +528,8 @@ second capture shape. Rung 2 would need a new `RefKey` on never-referenced resou
 attendance events.
 
 The ordered-segments fallback path (taken when the resolver cannot embed a single-statement lookup)
-will use **the same inline-subselect capture predicate**, on SQL Server in the form above, issued as
-its own first command. Today that path captures and locks the target *before* it resolves references
+will use **the same capture statement**, issued as its own first command. Today that path captures
+and locks the target *before* it resolves references
 (`RelationalWriteFirstPhase.ResolveInOrderedSegmentsAsync`), so no resolved `..._DocumentId` values
 exist at capture time on either path; the fallback will not be resequenced by this design, and no
 second, "flat" capture shape will be introduced. There is no separate production POST target-lookup
@@ -561,8 +560,9 @@ drop.
 
 **Contingency ladder** (pre-agreed; climb only on measurement):
 
-1. *Baseline:* the inline-subselect capture predicate above — zero schema change, uniform for all
-   resources.
+1. *Baseline:* the capture above, in either form: the inline-subselect predicate, or the SQL Server
+   form when the key holds a reference or a descriptor — zero schema change, no per-resource
+   decision.
 2. *If its benchmark case lags:* capture via the resource's **own `UX_<R>_RefKey`** using flattened
    payload scalars — a flat single seek, no subselects, zero schema change for every resource that
    already carries a RefKey (i.e., every referenced resource). For a never-referenced resource this

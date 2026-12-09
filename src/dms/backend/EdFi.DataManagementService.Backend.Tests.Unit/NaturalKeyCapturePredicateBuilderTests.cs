@@ -563,8 +563,8 @@ public class Given_The_Natural_Key_Capture_Statement
     }
 
     /// <summary>
-    /// Criterion 7: the SQL Server capture resolves every lookup inside its one statement, so it reads one
-    /// snapshot under RCSI. A form that assigned the lookups to variables in statements of their own ahead of
+    /// The SQL Server capture resolves every lookup inside its one statement, so it reads one snapshot under
+    /// RCSI. A form that assigned the lookups to variables in statements of their own ahead of
     /// the capture, <c>SET @v = (SELECT ... FROM ...)</c>, would put a <c>SELECT</c> and a <c>FROM</c> in the
     /// command text before the capture's assignment select, which this test refuses.
     /// </summary>
