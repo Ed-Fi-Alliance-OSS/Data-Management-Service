@@ -880,6 +880,10 @@ A `<Property>` element that names a collection or an embedded object, such as
 `gradeLevels` or `contentStandard`, excludes the whole member under
 `ExcludeOnly` and makes the profile invalid under `IncludeOnly`, as in the
 ODS/API (see 6.2.1). Use a `<Collection>` or `<Object>` element to include one.
+Under an `IncludeOnly` rule inside a member that an `ExcludeOnly` rule lists,
+such as an `IncludeOnly` `contentStandard` object in a LearningStandard
+`ExcludeOnly` rule, the element is valid: the member is excluded whole, and the
+ODS/API leaves it out before it reads the rules under it.
 
 ### 7.2 Collection-Level Rules
 

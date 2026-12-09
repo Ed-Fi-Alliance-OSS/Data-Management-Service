@@ -37,22 +37,34 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
         HashSet<string>? IdentityPaths,
         ResourceKeys? Keys,
         IReadOnlyList<CollectionItemKeyPath>? ItemKeyPaths = null,
-        MemberSelection Selection = MemberSelection.IncludeAll
+        MemberSelection Selection = MemberSelection.IncludeAll,
+        bool InsideExcludedMember = false
     )
     {
         public ValidationContext WithPathPrefix(string newPrefix) => this with { PathPrefix = newPrefix };
 
         /// <summary>
-        /// Sets the member selection of the rule at this level, and the identity paths an
-        /// ExcludeOnly rule at this level must not exclude: those of the resource and those of each
-        /// collection item. Collection segments are written <c>[]</c>, the form
-        /// <see cref="PathPrefix"/> uses.
+        /// Moves to the rule for a member that the rule at this level lists: sets that rule's
+        /// member selection, and the identity paths an ExcludeOnly rule there must not exclude:
+        /// those of the resource and those of each collection item. Collection segments are
+        /// written <c>[]</c>, the form <see cref="PathPrefix"/> uses. A member that an ExcludeOnly
+        /// rule lists is excluded whole, so the new level and every level under it are inside an
+        /// excluded member. The root context's own selection is IncludeAll, so the content type's
+        /// rule is not.
         /// </summary>
         public ValidationContext ForMemberSelection(MemberSelection memberSelection)
         {
+            bool insideExcludedMember = InsideExcludedMember || Selection == MemberSelection.ExcludeOnly;
+
             if (memberSelection != MemberSelection.ExcludeOnly || Keys is null)
             {
-                return this with { Selection = memberSelection, IdentityPaths = null, ItemKeyPaths = null };
+                return this with
+                {
+                    Selection = memberSelection,
+                    IdentityPaths = null,
+                    ItemKeyPaths = null,
+                    InsideExcludedMember = insideExcludedMember,
+                };
             }
 
             return this with
@@ -60,6 +72,7 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
                 Selection = memberSelection,
                 IdentityPaths = Keys.IdentityPaths,
                 ItemKeyPaths = Keys.ItemKeyPaths,
+                InsideExcludedMember = insideExcludedMember,
             };
         }
 
@@ -68,13 +81,15 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
         /// include under an IncludeOnly rule at this level: a collection, or an object that is not a
         /// reference object. As in the ODS/API, a Property rule cannot include either, so the
         /// profile is invalid. <see cref="ProfileStructuralKind.None"/> under any other member
-        /// selection, and for a scalar, a descriptor or a reference object.
+        /// selection, for a scalar, a descriptor or a reference object, and inside a member an
+        /// ExcludeOnly rule lists: the ODS/API excludes that member before it reads the rules
+        /// under it.
         /// </summary>
         public ProfileStructuralKind StructureIncludedByProperty(
             JsonObject schemaProperties,
             string memberName
         ) =>
-            Selection == MemberSelection.IncludeOnly && Keys is not null
+            Selection == MemberSelection.IncludeOnly && Keys is not null && !InsideExcludedMember
                 ? ProfileStructuralMembers.KindOf(
                     schemaProperties,
                     memberName,
@@ -142,7 +157,8 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
     ///   member (errors if not): a resource identity member, or a key member of a collection
     ///   item from <paramref name="collectionItemKeys"/>
     /// - IncludeOnly mode, at any level: a Property rule must not name a collection or an object
-    ///   that is not a reference object (errors if it does), as in the ODS/API
+    ///   that is not a reference object (errors if it does), as in the ODS/API. A rule inside a
+    ///   member that an ExcludeOnly rule lists is exempt, because that member is excluded whole.
     /// - A Collection or Object rule must name a member of that kind (errors if not). Profiles are
     ///   loaded through <see cref="ProfileMemberKindCanonicalizer" /> first, which moves each such
     ///   rule to the kind of the member it names, so this guards only definitions not canonicalized.
@@ -646,7 +662,8 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
     /// Returns an error when an IncludeOnly rule at <paramref name="context"/>'s level lists
     /// <paramref name="memberName"/> in a Property rule and the member is a collection or an object
     /// that is not a reference object, otherwise null. As in the ODS/API, such a profile is invalid:
-    /// a Collection or Object rule includes the member.
+    /// a Collection or Object rule includes the member. Null inside a member an ExcludeOnly rule
+    /// lists, which the ODS/API excludes without reading the rules under it.
     /// </summary>
     private static ValidationFailure? CheckStructureIncludedByProperty(
         string memberName,

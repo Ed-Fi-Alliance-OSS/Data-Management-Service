@@ -4428,6 +4428,29 @@ public class CachedProfileServiceTests
                 .NotBeNull(string.Join(Environment.NewLine, logger.Messages));
         }
 
+        [Test]
+        public async Task It_loads_an_IncludeOnly_property_naming_a_collection_inside_an_object_an_ExcludeOnly_rule_lists()
+        {
+            // The ExcludeOnly rule excludes contentStandard whole, so, as in the ODS/API, the rule
+            // under it is never applied and does not make the profile invalid.
+            (CachedProfileService service, CapturingLogger logger) = CreateCatalog(
+                Resource(
+                    "LearningStandard",
+                    "ExcludeOnly",
+                    """
+                    <Object name="contentStandard" memberSelection="IncludeOnly">
+                        <Property name="authors"/>
+                    </Object>
+                    """
+                )
+            );
+
+            (await service.GetProfileDefinitionAsync(ProfileName, null))
+                .Should()
+                .NotBeNull(string.Join(Environment.NewLine, logger.Messages));
+            logger.Messages.Should().NotContain(logged => logged.Level >= LogLevel.Warning);
+        }
+
         [TestCase(
             "School",
             """<Property name="nameOfInstitution"/><Property name="gradeLevels"/>""",

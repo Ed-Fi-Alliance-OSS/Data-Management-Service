@@ -790,8 +790,8 @@ public class Given_Profile_Rules_That_Name_Members_By_Kind
 [TestFixture]
 public class Given_Property_Rules_That_Name_Collections_Or_Objects
 {
-    // gradeLevels, addresses, contentStandard.authors, addresses[*].periods and _ext.sample.pets
-    // are collections, and gradeLevelDescriptors an array of descriptor URIs. contentStandard, fakeReference, contentStandard.sessionReference,
+    // gradeLevels, addresses, contentStandard.authors, addresses[*].periods,
+    // addresses[*].addressDetail.lines and _ext.sample.pets are collections, and gradeLevelDescriptors an array of descriptor URIs. contentStandard, fakeReference, contentStandard.sessionReference,
     // addresses[*].addressDetail and _ext.sample.petDetail are embedded objects. sessionReference,
     // contentStandard.mandatingEducationOrganizationReference, addresses[*].programReference and
     // _ext.sample.petReference are reference objects. fakeReference is named like a reference, and
@@ -818,7 +818,9 @@ public class Given_Property_Rules_That_Name_Collections_Or_Objects
             "addresses": { "type": "array", "items": { "type": "object", "properties": {
                 "city": { "type": "string" },
                 "addressDetail": { "type": "object", "properties": {
-                    "note": { "type": "string" } } },
+                    "note": { "type": "string" },
+                    "lines": { "type": "array", "items": { "type": "object", "properties": {
+                        "line": { "type": "string" } } } } } },
                 "programReference": { "type": "object", "properties": {
                     "programName": { "type": "string" } } },
                 "periods": { "type": "array", "items": { "type": "object", "properties": {
@@ -1148,7 +1150,13 @@ public class Given_Property_Rules_That_Name_Collections_Or_Objects
         """<Object name="contentStandard" memberSelection="IncludeOnly"><Property name="authors"/></Object>""",
         "contentStandard.authors",
         "a collection",
-        "ExcludeOnly"
+        "IncludeAll"
+    )]
+    [TestCase(
+        """<Collection name="addresses" memberSelection="IncludeAll"><Object name="addressDetail" memberSelection="IncludeOnly"><Property name="lines"/></Object></Collection>""",
+        "addresses[].addressDetail.lines",
+        "a collection",
+        "IncludeAll"
     )]
     [TestCase(
         """<Collection name="addresses" memberSelection="IncludeOnly"><Property name="addressDetail"/></Collection>""",
@@ -1174,6 +1182,28 @@ public class Given_Property_Rules_That_Name_Collections_Or_Objects
                 f.Severity == ValidationSeverity.Error
                 && f.Message.Contains($"IncludeOnly names {kind}", StringComparison.Ordinal)
             );
+    }
+
+    // As in the ODS/API, which excludes a member an ExcludeOnly rule lists before it reads the
+    // rules under it, a rule inside that member does not make the profile invalid. The same rules
+    // under a visible member are rejected above.
+    [TestCase(
+        """<Object name="contentStandard" memberSelection="IncludeOnly"><Property name="authors"/></Object>"""
+    )]
+    [TestCase(
+        """<Collection name="addresses" memberSelection="IncludeOnly"><Property name="addressDetail"/><Property name="periods"/></Collection>"""
+    )]
+    [TestCase(
+        """<Extension name="Sample" memberSelection="IncludeOnly"><Property name="petDetail"/><Property name="pets"/></Extension>"""
+    )]
+    [TestCase(
+        """<Collection name="addresses" memberSelection="IncludeAll"><Object name="addressDetail" memberSelection="IncludeOnly"><Property name="lines"/></Object></Collection>"""
+    )]
+    public void It_accepts_an_IncludeOnly_property_naming_a_collection_or_an_object_inside_a_member_an_ExcludeOnly_rule_lists(
+        string rules
+    )
+    {
+        Validate("ExcludeOnly", rules).Failures.Should().BeEmpty();
     }
 
     [TestCase("""<Property name="sessionReference"/><Property name="webSite"/>""")]

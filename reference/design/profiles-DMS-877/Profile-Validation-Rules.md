@@ -57,11 +57,15 @@ IncludeOnly profiles specify exactly which data elements are allowed. All refere
   scalar items such as descriptor URIs, or an object that is not a reference object. A reference
   object, such as `schoolReference`, is told apart by its full JSON path among the reference paths
   of the resource's document references. Use a `Collection` or `Object` rule to include a
-  collection or an embedded object
+  collection or an embedded object. A rule inside an object, a collection or an extension that an
+  ExcludeOnly rule lists is not checked: the ExcludeOnly rule excludes that member whole, and the
+  ODS/API leaves it out before it reads the rules under it
 - **Severity**: Error
 - **Example**: `<Property name="gradeLevels"/>` in a School IncludeOnly rule, or
   `<Property name="contentStandard"/>` in a LearningStandard IncludeOnly rule, rejects the profile;
-  `<Property name="localEducationAgencyReference"/>` is valid
+  `<Property name="localEducationAgencyReference"/>` is valid. Under a LearningStandard
+  ExcludeOnly rule, `<Object name="contentStandard" memberSelection="IncludeOnly">` with
+  `<Property name="authors"/>` is valid, because `contentStandard` is excluded
 
 #### Collection Item Keys
 

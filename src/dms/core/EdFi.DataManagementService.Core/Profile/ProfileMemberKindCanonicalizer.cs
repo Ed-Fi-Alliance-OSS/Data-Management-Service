@@ -56,7 +56,7 @@ namespace EdFi.DataManagementService.Core.Profile;
 ///   the ODS/API. Reference objects are found by their full JSON path, from the resource's document
 ///   references (see <see cref="ProfileStructuralMembers"/>). Validation checks the
 ///   <c>Property</c> rule as written, and rejects one that names a collection or an embedded object
-///   under an IncludeOnly rule.</item>
+///   under an IncludeOnly rule, unless the rule is inside a member an ExcludeOnly rule lists.</item>
 /// </list>
 /// <para>
 /// Other <c>Property</c> rules and extension rule names are not changed here; extension names are
