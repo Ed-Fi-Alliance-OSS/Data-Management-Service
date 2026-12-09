@@ -52,7 +52,7 @@ internal class Given_a_transactional_cache_conversion : MssqlCacheFixture
             Populate();
         }
         var original = ReadCache();
-        var writer = new MssqlCacheUpgrade(_schema);
+        var writer = new DmsPrimaryUpgrade(_schema);
         var result = writer.Apply(Primary);
         result.State.Should().Be(UpgradeState.Target, result.Detail);
         Inspect(Primary).State.Should().Be(UpgradeState.Target);
@@ -101,7 +101,7 @@ internal class Given_a_transactional_cache_conversion : MssqlCacheFixture
     {
         Populate();
         var before = ReadCache();
-        var writer = new MssqlCacheUpgrade(_schema, beforeComparison: tx =>
+        var writer = new DmsPrimaryUpgrade(_schema, beforeComparison: tx =>
             tx.Connection!.Execute(mutation, transaction: tx)
         );
         var result = writer.Apply(Primary);
@@ -124,7 +124,7 @@ internal class Given_a_transactional_cache_conversion : MssqlCacheFixture
             "UPDATE dms.SchemaComponent SET ProjectVersion = 'changed'",
             "DELETE FROM dms.DocumentCache WHERE DocumentId = 42",
         };
-        var writer = new MssqlCacheUpgrade(_schema, beforeComparison: _ =>
+        var writer = new DmsPrimaryUpgrade(_schema, beforeComparison: _ =>
         {
             foreach (string sql in competingWrites)
             {
@@ -150,7 +150,7 @@ internal class Given_a_transactional_cache_conversion : MssqlCacheFixture
         Populate();
         var before = ReadCache();
         bool verified = false;
-        var writer = new MssqlCacheUpgrade(_schema, beforeCommit: _ =>
+        var writer = new DmsPrimaryUpgrade(_schema, beforeCommit: _ =>
         {
             verified = true;
             throw new IOException("private test fault");
@@ -181,7 +181,7 @@ internal class Given_a_transactional_cache_conversion : MssqlCacheFixture
         Inspect(Primary).State.Should().Be(UpgradeState.Pending);
         Connection.Execute(change);
         var before = ReadCache();
-        var result = new MssqlCacheUpgrade(_schema).Apply(Primary);
+        var result = new DmsPrimaryUpgrade(_schema).Apply(Primary);
         result.State.Should().Be(UpgradeState.Blocked);
         result.Detail.Should().Contain(reason);
         Connection
@@ -202,7 +202,7 @@ internal class Given_a_transactional_cache_conversion : MssqlCacheFixture
     {
         Populate();
         int attempts = 0;
-        var writer = new MssqlCacheUpgrade(_schema, commit: tx =>
+        var writer = new DmsPrimaryUpgrade(_schema, commit: tx =>
         {
             attempts++;
             tx.Commit();

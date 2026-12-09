@@ -49,10 +49,7 @@ internal sealed class ConnectedDatabaseInspector(
         var failure = "Unable to connect to the selected database.";
         try
         {
-            using DbConnection connection =
-                database.Provider == DatabaseProvider.Postgresql
-                    ? new NpgsqlConnection(database.ConnectionString)
-                    : new SqlConnection(database.ConnectionString);
+            using var connection = CreateConnection(database);
             // Capture the configured name before opening or following a provider redirect.
             var expectedDatabase = connection.Database;
             connection.Open();
@@ -65,6 +62,11 @@ internal sealed class ConnectedDatabaseInspector(
             return new(UpgradeState.Blocked, failure);
         }
     }
+
+    internal static DbConnection CreateConnection(DatabaseSelection database) =>
+        database.Provider == DatabaseProvider.Postgresql
+            ? new NpgsqlConnection(database.ConnectionString)
+            : new SqlConnection(database.ConnectionString);
 
     internal DatabaseInspection InspectConnected(
         DbConnection connection,

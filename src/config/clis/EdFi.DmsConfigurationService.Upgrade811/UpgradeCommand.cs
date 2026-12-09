@@ -18,7 +18,7 @@ internal static class UpgradeCommand
     private static int Main(string[] args)
     {
         var dms = new DmsSchemaIdentity(DmsReleaseInventory.Load());
-        var preflight = CreatePreflight(Console.Out, Console.Error, dms, new MssqlCacheUpgrade(dms));
+        var preflight = CreatePreflight(Console.Out, Console.Error, dms, new DmsPrimaryUpgrade(dms));
         return Run(args, Console.Error, preflight.Run);
     }
 
@@ -26,7 +26,7 @@ internal static class UpgradeCommand
         TextWriter output,
         TextWriter error,
         DmsSchemaIdentity dms,
-        MssqlCacheUpgrade primary
+        DmsPrimaryUpgrade primary
     )
     {
         var inspector = new ConnectedDatabaseInspector(

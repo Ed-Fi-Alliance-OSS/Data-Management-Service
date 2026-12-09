@@ -25,7 +25,10 @@ virtual machine) without a container.
 ### Offline upgrade from 8.1.0 to 8.1.1
 
 Rehearse the upgrade on a test deployment, then use the release utility on the
-existing CMS database and DMS primaries during a single outage. Follow the
+existing CMS database and DMS primaries during a single outage. The
+8.1.1-alpha.0.52 pilot migrates shipped indexes on both database engines.
+SQL Server combines index work and any native JSON conversion in one
+transaction per primary. Follow the
 [8.1.1 offline upgrade runbook](UPGRADE-8.1.1.md) for backup, preflight, recovery
 and restart.
 

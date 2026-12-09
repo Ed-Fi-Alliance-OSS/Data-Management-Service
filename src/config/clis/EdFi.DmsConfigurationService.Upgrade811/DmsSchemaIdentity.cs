@@ -8,6 +8,12 @@ using Dapper;
 
 namespace EdFi.DmsConfigurationService.Upgrade811;
 
+internal sealed record DmsPrimaryInspection(
+    DatabaseInspection Result,
+    bool ConvertCache = false,
+    DmsIndexChanges? PendingIndexes = null
+);
+
 internal sealed class DmsSchemaIdentity(DmsReleaseInventory inventory)
 {
     // Connected-target query and release floor from PgsqlDatabaseProvisioner.
@@ -44,7 +50,7 @@ internal sealed class DmsSchemaIdentity(DmsReleaseInventory inventory)
                 : null;
         try
         {
-            return InspectSchema(connection, database) with { CdcGuidance = guidance };
+            return InspectPrimary(connection, database).Result with { CdcGuidance = guidance };
         }
         catch (DbException) when (guidance is not null)
         {
@@ -52,7 +58,7 @@ internal sealed class DmsSchemaIdentity(DmsReleaseInventory inventory)
         }
     }
 
-    internal DatabaseInspection InspectSchema(
+    internal DmsPrimaryInspection InspectPrimary(
         DbConnection connection,
         DatabaseSelection database,
         DbTransaction? transaction = null
@@ -61,12 +67,49 @@ internal sealed class DmsSchemaIdentity(DmsReleaseInventory inventory)
         if (database.SchemaSet is null || !inventory.SchemaSets.TryGetValue(database.SchemaSet, out var set))
         {
             return new(
-                UpgradeState.Blocked,
-                "The configured DMS schema set is absent from the release inventory."
+                new(
+                    UpgradeState.Blocked,
+                    "The configured DMS schema set is absent from the release inventory."
+                )
             );
         }
 
-        bool postgres = database.Provider == DatabaseProvider.Postgresql;
+        var cache = InspectSchemaAndCache(connection, database.Provider, set, transaction);
+        if (cache.State == UpgradeState.Blocked)
+        {
+            return new(cache);
+        }
+        bool convertCache = cache.State == UpgradeState.Pending;
+        var changes = set.LoadIndexChanges(database.Provider);
+        if (changes is null)
+        {
+            return new(cache, convertCache);
+        }
+
+        var indexes = changes.Inspect(connection, database.Provider, transaction);
+        if (indexes.State == UpgradeState.Blocked)
+        {
+            return new(indexes);
+        }
+        bool migrateIndexes = indexes.State == UpgradeState.Pending;
+        return new(
+            new(
+                convertCache || migrateIndexes ? UpgradeState.Pending : UpgradeState.Target,
+                $"{cache.Detail} {indexes.Detail}"
+            ),
+            convertCache,
+            migrateIndexes ? changes : null
+        );
+    }
+
+    private DatabaseInspection InspectSchemaAndCache(
+        DbConnection connection,
+        DatabaseProvider provider,
+        DmsSchemaSet set,
+        DbTransaction? transaction
+    )
+    {
+        bool postgres = provider == DatabaseProvider.Postgresql;
         if (postgres)
         {
             var (version, encoding) = connection.QuerySingle<(int, string)>(

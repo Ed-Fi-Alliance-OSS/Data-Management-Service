@@ -3,21 +3,13 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
-using System.Data;
+using System.Data.Common;
 using Dapper;
-using Microsoft.Data.SqlClient;
 
 namespace EdFi.DmsConfigurationService.Upgrade811;
 
-internal sealed class MssqlCacheUpgrade(
-    DmsSchemaIdentity schema,
-    Action<SqlTransaction>? beforeComparison = null,
-    Action<SqlTransaction>? beforeCommit = null,
-    Action<SqlTransaction>? commit = null
-)
+internal static class MssqlCacheUpgrade
 {
-    private readonly Action<SqlTransaction> _commit = commit ?? (tx => tx.Commit());
-
     private const string ConvertCache = """
         SELECT DocumentId, DocumentJson, CONVERT(varbinary(64), StreamEtag) AS Etag
         INTO #OriginalCache FROM dms.DocumentCache WITH (TABLOCKX, HOLDLOCK);
@@ -36,55 +28,10 @@ internal sealed class MssqlCacheUpgrade(
         INSERT INTO dms.MssqlPhysicalSchema (SingletonId, MssqlPhysicalSchemaVersion) VALUES (1, N'v2');
         """;
 
-    internal DatabaseInspection Apply(DatabaseSelection database)
-    {
-        bool commitAttempted = false;
-        try
-        {
-            using var connection = new SqlConnection(database.ConnectionString);
-            string expectedDatabase = connection.Database;
-            connection.Open();
-            // Hold the rechecked fingerprint, component rows and source cache stable through commit.
-            using var transaction = connection.BeginTransaction(IsolationLevel.Serializable);
-            var source = ConnectedDatabaseInspector.InspectDatabaseFacts(
-                connection,
-                expectedDatabase,
-                database,
-                transaction
-            ) ?? schema.InspectSchema(connection, database, transaction);
-            if (source.State != UpgradeState.Pending)
-            {
-                transaction.Rollback();
-                return source;
-            }
+    internal static void Convert(DbConnection connection, DbTransaction transaction) =>
+        connection.Execute(ConvertCache, transaction: transaction, commandTimeout: 0);
 
-            connection.Execute(ConvertCache, transaction: transaction, commandTimeout: 0);
-            beforeComparison?.Invoke(transaction);
-            var target = CompareRows(connection, transaction)
-                ?? MssqlCacheSchema.Inspect(connection, MssqlCacheTarget.NativeJson, transaction);
-            if (target.State != UpgradeState.Target)
-            {
-                transaction.Rollback();
-                return new(UpgradeState.Blocked, $"Cache conversion verification failed. {target.Detail}");
-            }
-
-            connection.Execute("DROP TABLE #OriginalCache", transaction: transaction);
-            beforeCommit?.Invoke(transaction);
-            commitAttempted = true;
-            _commit(transaction);
-            return target;
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            // Disposing the local transaction rolls back precommit failures. Once commit starts,
-            // the client cannot infer whether the server committed from a provider exception.
-            return commitAttempted
-                ? new(UpgradeState.CommitOutcomeUnknown, "The cache conversion commit outcome is unknown.")
-                : new(UpgradeState.Blocked, "The SQL Server cache conversion failed before commit.");
-        }
-    }
-
-    private static DatabaseInspection? CompareRows(SqlConnection connection, SqlTransaction transaction)
+    internal static DatabaseInspection? VerifyRows(DbConnection connection, DbTransaction transaction)
     {
         var rows = connection.Query<(
             long? OriginalId,
@@ -124,6 +71,7 @@ internal sealed class MssqlCacheUpgrade(
                 return new(UpgradeState.Blocked, $"DocumentId {row.OriginalId}: {reason}");
             }
         }
+        connection.Execute("DROP TABLE #OriginalCache", transaction: transaction);
         return null;
     }
 }

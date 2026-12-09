@@ -117,7 +117,7 @@ internal static class DmsTargetComparison
             var (connection, database) in new[] { (fresh, referenceDatabase), (migrated, migratedDatabase) }
         )
         {
-            var inspection = identity.InspectSchema(connection, database);
+            var inspection = identity.InspectPrimary(connection, database).Result;
             if (inspection.State != UpgradeState.Target)
             {
                 differences.Add($"{database.Label}: {inspection.Detail}");

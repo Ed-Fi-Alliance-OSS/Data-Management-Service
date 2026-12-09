@@ -126,6 +126,56 @@ internal sealed record DmsIndexChanges(DmsReleaseIndex[] SourceOnly, DmsReleaseI
         ORDER BY pos
         """;
 
+    internal DatabaseInspection? Apply(
+        DbConnection connection,
+        DatabaseProvider provider,
+        DbTransaction transaction
+    )
+    {
+        // Identifiers come exclusively from the embedded release definitions. Use ordinary transactional DDL.
+        bool postgres = provider == DatabaseProvider.Postgresql;
+        using DbCommandBuilder builder = postgres
+            ? new Npgsql.NpgsqlCommandBuilder()
+            : new Microsoft.Data.SqlClient.SqlCommandBuilder();
+        string Quote(string identifier) => builder.QuoteIdentifier(identifier);
+        foreach (var index in SourceOnly)
+        {
+            string sql = postgres
+                ? $"DROP INDEX {Quote(index.Schema)}.{Quote(index.Name)}"
+                : $"DROP INDEX {Quote(index.Name)} ON {Quote(index.Schema)}.{Quote(index.Table)}";
+            if (Execute(sql, index) is { } failure)
+            {
+                return failure;
+            }
+        }
+        foreach (var index in TargetOnly)
+        {
+            string sql =
+                $"CREATE INDEX {Quote(index.Name)} ON {Quote(index.Schema)}.{Quote(index.Table)} ({Quote(index.FirstKey)}, {Quote(index.SecondKey)})";
+            if (Execute(sql, index) is { } failure)
+            {
+                return failure;
+            }
+        }
+        return null;
+
+        DatabaseInspection? Execute(string sql, DmsReleaseIndex index)
+        {
+            try
+            {
+                connection.Execute(sql, transaction: transaction, commandTimeout: 0);
+                return null;
+            }
+            catch (DbException)
+            {
+                return new(
+                    UpgradeState.Blocked,
+                    $"Index migration failed before commit at {index.QualifiedName}."
+                );
+            }
+        }
+    }
+
     private sealed record Observation(int Pos, bool Present, bool? CanChange, string? Problem);
 
     internal DatabaseInspection Inspect(
