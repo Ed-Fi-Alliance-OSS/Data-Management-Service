@@ -200,19 +200,24 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
         // for collection items via the collection planner. A flattened scope such as the
         // Assessment contentStandard, or the performanceLevel of a GraduationPlan
         // requiredAssessments item, has no separate table, so its non-creatable result would be
-        // dropped and a non-creatable create silently allowed, even inside a matched item.
+        // dropped and a non-creatable create silently allowed, even inside a matched item. A scope
+        // on the root row is refused here, before the root merge. A scope inside a collection item
+        // is refused after it, with the merged root, as the collection planner's refusals are.
         var flattenedScopeTableScopes = new HashSet<string>(
             request.WritePlan.TablePlansInDependencyOrder.Select(plan => plan.TableModel.JsonScope.Canonical),
             StringComparer.Ordinal
         );
-        ProfileCreatabilityRejection? flattenedScopeRejection = DetectFlattenedScopeCreatabilityRejection(
+        var storedScopeStates = request.ProfileAppliedContext?.StoredScopeStates
+            ?? ImmutableArray<StoredScopeState>.Empty;
+        ProfileCreatabilityRejection? rootRowScopeRejection = DetectFlattenedScopeCreatabilityRejection(
             request.ProfileRequest.RequestScopeStates,
-            request.ProfileAppliedContext?.StoredScopeStates ?? ImmutableArray<StoredScopeState>.Empty,
-            flattenedScopeTableScopes
+            storedScopeStates,
+            flattenedScopeTableScopes,
+            insideCollectionItems: false
         );
-        if (flattenedScopeRejection is not null)
+        if (rootRowScopeRejection is not null)
         {
-            return ProfileMergeOutcome.Reject(flattenedScopeRejection);
+            return ProfileMergeOutcome.Reject(rootRowScopeRejection);
         }
 
         // Per-table accumulators keyed by DbTableName. Pre-seed one builder per
@@ -241,6 +246,23 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
             // key unification, but do not match collections whose reference identities may be unresolved.
             // The executor runs authorization-only and returns the deferred reference conflict if allowed.
             return new ProfileMergeOutcome { AuthorizationRootTableState = rootTableState };
+        }
+
+        // Proposed authorization precedes this refusal, as it precedes the collection planner's, and
+        // like those refusals it is not checked while missing references are deferred.
+        ProfileCreatabilityRejection? collectionItemScopeRejection =
+            DetectFlattenedScopeCreatabilityRejection(
+                request.ProfileRequest.RequestScopeStates,
+                storedScopeStates,
+                flattenedScopeTableScopes,
+                insideCollectionItems: true
+            );
+        if (collectionItemScopeRejection is not null)
+        {
+            return ProfileMergeOutcome.Reject(collectionItemScopeRejection) with
+            {
+                AuthorizationRootTableState = rootTableState,
+            };
         }
 
         try
@@ -442,55 +464,69 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
     /// includes the ancestor collection items). Mirrors the separate-table decider's
     /// RejectCreateDenied for the flattened case the separate-table decider and the collection
     /// planner do not reach, including an object a request adds to a matched collection item.
-    /// Returns null when no such scope is found.
+    /// Checks only the scopes inside collection items when <paramref name="insideCollectionItems"/>
+    /// is true, and only the scopes on the root row otherwise. Returns null when no such scope is
+    /// found.
     /// </summary>
     internal static ProfileCreatabilityRejection? DetectFlattenedScopeCreatabilityRejection(
         IReadOnlyList<RequestScopeState> requestScopeStates,
         IReadOnlyList<StoredScopeState> storedScopeStates,
-        IReadOnlySet<string> tableScopes
+        IReadOnlySet<string> tableScopes,
+        bool insideCollectionItems
     )
     {
-        RequestScopeState? denied = requestScopeStates.FirstOrDefault(requestScope =>
-            IsNonCreatableFlattenedScopeCreate(requestScope, storedScopeStates, tableScopes)
-        );
+        // Core also marks an object that already exists non-creatable, so an update looks up each
+        // object it keeps. Index the visible stored addresses once, on the first lookup.
+        HashSet<ScopeInstanceAddress>? visibleStoredAddresses = null;
 
-        return denied is null
-            ? null
-            : new ProfileCreatabilityRejection(
-                denied.Address.JsonScope,
-                $"Profile forbids creation of new visible scope '{denied.Address.JsonScope}'."
+        foreach (var requestScope in requestScopeStates)
+        {
+            if (!IsNonCreatableFlattenedScope(requestScope, tableScopes, insideCollectionItems))
+            {
+                continue;
+            }
+
+            visibleStoredAddresses ??= new HashSet<ScopeInstanceAddress>(
+                storedScopeStates
+                    .Where(stored => stored.Visibility == ProfileVisibilityKind.VisiblePresent)
+                    .Select(stored => stored.Address),
+                ScopeInstanceAddressComparer.Instance
             );
+
+            // A visible stored scope means this is an update/preserve, not a create.
+            if (!visibleStoredAddresses.Contains(requestScope.Address))
+            {
+                return new ProfileCreatabilityRejection(
+                    requestScope.Address.JsonScope,
+                    $"Profile forbids creation of new visible scope '{requestScope.Address.JsonScope}'."
+                );
+            }
+        }
+
+        return null;
     }
 
-    private static bool IsNonCreatableFlattenedScopeCreate(
+    private static bool IsNonCreatableFlattenedScope(
         RequestScopeState requestScope,
-        IReadOnlyList<StoredScopeState> storedScopeStates,
-        IReadOnlySet<string> tableScopes
+        IReadOnlySet<string> tableScopes,
+        bool insideCollectionItems
     )
     {
         string scope = requestScope.Address.JsonScope;
+        bool isInsideCollectionItem = !requestScope.Address.AncestorCollectionInstances.IsDefaultOrEmpty;
 
         // Root creatability is enforced via RootResourceCreatable and scopes with their own table
         // via the separate-table decider. A flattened non-collection scope, owned by the root
         // table or by a collection item's table, reaches this enforcement: the collection
         // planner decides only whether an item may be created, so an object a request adds to
         // a stored item is checked here, against the stored scope of the same item.
-        if (scope == "$" || tableScopes.Contains(scope))
+        if (scope == "$" || tableScopes.Contains(scope) || isInsideCollectionItem != insideCollectionItems)
         {
             return false;
         }
 
-        // Only a newly created, visible, non-creatable scope is denied.
-        if (requestScope.Visibility != ProfileVisibilityKind.VisiblePresent || requestScope.Creatable)
-        {
-            return false;
-        }
-
-        // A visible stored scope means this is an update/preserve, not a create.
-        return !storedScopeStates.Any(stored =>
-            stored.Visibility == ProfileVisibilityKind.VisiblePresent
-            && ScopeInstanceAddressComparer.ScopeInstanceAddressEquals(stored.Address, requestScope.Address)
-        );
+        // Only a visible, non-creatable scope can be a denied create.
+        return requestScope.Visibility == ProfileVisibilityKind.VisiblePresent && !requestScope.Creatable;
     }
 
     /// <summary>

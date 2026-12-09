@@ -134,6 +134,87 @@ public class Given_ProfileSynthesizer_for_ExistingDocument_with_hidden_scalar_bi
     }
 }
 
+/// <summary>
+/// An object a request adds inside a stored collection item, which the profile forbids creating, is
+/// refused with the merged root, so proposed authorization precedes the refusal, as it precedes the
+/// collection planner's. Like those refusals, it is not checked when missing references are deferred
+/// past authorization. An object on the root row is still refused before the root merge.
+/// </summary>
+[TestFixture(true, false)]
+[TestFixture(true, true)]
+[TestFixture(false, false)]
+[TestFixture(false, true)]
+public class Given_ProfileSynthesizer_for_ExistingDocument_adding_a_non_creatable_flattened_object(
+    bool insideCollectionItem,
+    bool deferMissingReference
+)
+{
+    private ProfileMergeOutcome _outcome;
+
+    private string ObjectScope => insideCollectionItem ? "$.things[*].period" : "$.period";
+
+    [SetUp]
+    public void Setup()
+    {
+        var plan = BuildSingleScalarBindingRootPlan(scalarRelativePath: "$.birthDate");
+        var body = new JsonObject { ["birthDate"] = "2026-01-01" };
+        var objectScope = insideCollectionItem
+            ? RequestVisiblePresentScopeWithAncestors(
+                ObjectScope,
+                "$.things[*]",
+                SemanticIdentityForRow("A"),
+                creatable: false
+            )
+            : RequestVisiblePresentScope(ObjectScope, creatable: false);
+        var request = CreateRequest(body, true, RequestVisiblePresentScope("$"), objectScope);
+        var appliedContext = CreateContext(request, storedScopeStates: StoredVisiblePresentScope("$"));
+
+        _outcome = BuildProfileSynthesizer()
+            .Synthesize(
+                new RelationalWriteProfileMergeRequest(
+                    writePlan: plan,
+                    flattenedWriteSet: BuildFlattenedWriteSetFrom(plan, "request-value"),
+                    writableRequestBody: body,
+                    currentState: BuildCurrentStateWithSingleRootRow(plan, "stored-value"),
+                    profileRequest: request,
+                    profileAppliedContext: appliedContext,
+                    resolvedReferences: EmptyResolvedReferenceSet(),
+                    allowMissingDocumentReferencesForPrecedence: deferMissingReference
+                )
+            );
+    }
+
+    [Test]
+    public void It_refuses_the_object_unless_a_collection_item_waits_for_deferred_references()
+    {
+        _outcome.MergeResult.Should().BeNull();
+
+        if (insideCollectionItem && deferMissingReference)
+        {
+            _outcome.IsRejection.Should().BeFalse();
+        }
+        else
+        {
+            _outcome.IsRejection.Should().BeTrue();
+            _outcome.CreatabilityRejection!.ScopeJsonScope.Should().Be(ObjectScope);
+        }
+    }
+
+    [Test]
+    public void It_returns_the_merged_root_for_proposed_authorization_only_for_a_collection_item()
+    {
+        if (insideCollectionItem)
+        {
+            _outcome.AuthorizationRootTableState.Should().NotBeNull();
+            _outcome.AuthorizationRootTableState!.MergedRows.Should().ContainSingle();
+        }
+        else
+        {
+            _outcome.AuthorizationRootTableState.Should().BeNull();
+        }
+    }
+}
+
 [TestFixture]
 public class Given_ProfileSynthesizer_for_ExistingDocument_root_with_change_version_mirror_columns
 {

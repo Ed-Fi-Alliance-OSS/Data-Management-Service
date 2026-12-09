@@ -47,7 +47,8 @@ public abstract class FlattenedScopeCreatabilityDetectionTests
                     Request("$.contentStandard", ProfileVisibilityKind.VisiblePresent, false),
                 ],
                 [Stored("$.contentStandard", ProfileVisibilityKind.VisibleAbsent)],
-                RootOnlyTableScopes
+                RootOnlyTableScopes,
+                insideCollectionItems: false
             );
 
             rejection.Should().NotBeNull();
@@ -65,7 +66,8 @@ public abstract class FlattenedScopeCreatabilityDetectionTests
                 .DetectFlattenedScopeCreatabilityRejection(
                     [Request("$.contentStandard", ProfileVisibilityKind.VisiblePresent, true)],
                     [],
-                    RootOnlyTableScopes
+                    RootOnlyTableScopes,
+                    insideCollectionItems: false
                 )
                 .Should()
                 .BeNull();
@@ -84,7 +86,8 @@ public abstract class FlattenedScopeCreatabilityDetectionTests
                 .DetectFlattenedScopeCreatabilityRejection(
                     [Request("$.contentStandard", ProfileVisibilityKind.VisiblePresent, false)],
                     [Stored("$.contentStandard", ProfileVisibilityKind.VisiblePresent)],
-                    RootOnlyTableScopes
+                    RootOnlyTableScopes,
+                    insideCollectionItems: false
                 )
                 .Should()
                 .BeNull();
@@ -101,7 +104,8 @@ public abstract class FlattenedScopeCreatabilityDetectionTests
                 .DetectFlattenedScopeCreatabilityRejection(
                     [Request("$.contentStandard", ProfileVisibilityKind.VisibleAbsent, false)],
                     [],
-                    RootOnlyTableScopes
+                    RootOnlyTableScopes,
+                    insideCollectionItems: false
                 )
                 .Should()
                 .BeNull();
@@ -121,7 +125,8 @@ public abstract class FlattenedScopeCreatabilityDetectionTests
                 .DetectFlattenedScopeCreatabilityRejection(
                     [Request("$._ext.sample", ProfileVisibilityKind.VisiblePresent, false)],
                     [],
-                    tableScopes
+                    tableScopes,
+                    insideCollectionItems: false
                 )
                 .Should()
                 .BeNull();
@@ -138,7 +143,8 @@ public abstract class FlattenedScopeCreatabilityDetectionTests
                 .DetectFlattenedScopeCreatabilityRejection(
                     [Request("$", ProfileVisibilityKind.VisiblePresent, false)],
                     [],
-                    RootOnlyTableScopes
+                    RootOnlyTableScopes,
+                    insideCollectionItems: false
                 )
                 .Should()
                 .BeNull();
@@ -182,7 +188,8 @@ public abstract class FlattenedScopeCreatabilityDetectionTests
             var rejection = RelationalWriteProfileMergeSynthesizer.DetectFlattenedScopeCreatabilityRejection(
                 [NewPeriodOf("A")],
                 [new StoredScopeState(PeriodOf("A"), ProfileVisibilityKind.VisibleAbsent, [])],
-                ItemTableScopes
+                ItemTableScopes,
+                insideCollectionItems: true
             );
 
             rejection.Should().NotBeNull();
@@ -196,7 +203,8 @@ public abstract class FlattenedScopeCreatabilityDetectionTests
                 .DetectFlattenedScopeCreatabilityRejection(
                     [NewPeriodOf("A")],
                     [new StoredScopeState(PeriodOf("A"), ProfileVisibilityKind.VisiblePresent, [])],
-                    ItemTableScopes
+                    ItemTableScopes,
+                    insideCollectionItems: true
                 )
                 .Should()
                 .BeNull();
@@ -209,10 +217,95 @@ public abstract class FlattenedScopeCreatabilityDetectionTests
                 .DetectFlattenedScopeCreatabilityRejection(
                     [NewPeriodOf("A")],
                     [new StoredScopeState(PeriodOf("B"), ProfileVisibilityKind.VisiblePresent, [])],
-                    ItemTableScopes
+                    ItemTableScopes,
+                    insideCollectionItems: true
                 )
                 .Should()
                 .NotBeNull();
         }
+
+        [Test]
+        public void It_leaves_an_object_inside_an_item_to_the_collection_item_check()
+        {
+            RelationalWriteProfileMergeSynthesizer
+                .DetectFlattenedScopeCreatabilityRejection(
+                    [NewPeriodOf("A")],
+                    [],
+                    ItemTableScopes,
+                    insideCollectionItems: false
+                )
+                .Should()
+                .BeNull();
+        }
+
+        [Test]
+        public void It_leaves_an_object_on_the_root_row_to_the_root_row_check()
+        {
+            RelationalWriteProfileMergeSynthesizer
+                .DetectFlattenedScopeCreatabilityRejection(
+                    [Request("$.contentStandard", ProfileVisibilityKind.VisiblePresent, false)],
+                    [],
+                    ItemTableScopes,
+                    insideCollectionItems: true
+                )
+                .Should()
+                .BeNull();
+        }
+
+        /// <summary>
+        /// Core marks the object of every stored item non-creatable on an update, so each one is looked
+        /// up against the stored scopes. They are read once, not once per object.
+        /// </summary>
+        [Test]
+        public void It_reads_the_stored_scopes_once_for_every_object_an_update_keeps()
+        {
+            string[] thingCodes = [.. Enumerable.Range(0, 50).Select(index => $"T{index}")];
+            var storedScopes = new EnumerationCountingList<StoredScopeState>([
+                .. thingCodes.Select(code => new StoredScopeState(
+                    PeriodOf(code),
+                    ProfileVisibilityKind.VisiblePresent,
+                    []
+                )),
+            ]);
+
+            RelationalWriteProfileMergeSynthesizer
+                .DetectFlattenedScopeCreatabilityRejection(
+                    [.. thingCodes.Select(NewPeriodOf)],
+                    storedScopes,
+                    ItemTableScopes,
+                    insideCollectionItems: true
+                )
+                .Should()
+                .BeNull();
+
+            storedScopes.ReadCount.Should().Be(1);
+        }
+    }
+
+    /// <summary>
+    /// A read-only list that counts how often it is enumerated or indexed.
+    /// </summary>
+    private sealed class EnumerationCountingList<T>(IReadOnlyList<T> items) : IReadOnlyList<T>
+    {
+        public int ReadCount { get; private set; }
+
+        public int Count => items.Count;
+
+        public T this[int index]
+        {
+            get
+            {
+                ReadCount++;
+                return items[index];
+            }
+        }
+
+        public IEnumerator<T> GetEnumerator()
+        {
+            ReadCount++;
+            return items.GetEnumerator();
+        }
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
     }
 }
