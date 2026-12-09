@@ -166,6 +166,7 @@ public class Given_The_Parity_Scenario_Catalog
         "Api/ExcludeOnlyListedMembersProfile/HiddenRequiredObjectMemberItemAdd",
         "Api/ExcludeOnlyListedMembersProfile/HiddenRequiredObjectMemberItemUpdate",
         "Api/ExcludeOnlyListedMembersProfile/HiddenRequiredObjectMemberItemRecasedKey",
+        "Api/ExcludeOnlyListedMembersProfile/HiddenRequiredObjectMemberItemCollationEquatedKey",
         "Api/ExcludeOnlyListedMembersProfile/ExcludeOnlyPropertyCollection",
         "Api/ExcludeOnlyListedMembersProfile/ExcludeOnlyPropertyCollectionCreate",
         "Api/ExcludeOnlyListedMembersProfile/ExcludeOnlyPropertyObject",

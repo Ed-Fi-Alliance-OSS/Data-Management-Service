@@ -2765,7 +2765,9 @@ internal static class ExcludeOnlyListedMembersProfileScenario
                 ["minimumScore"] = minimumScore,
             };
 
-            await SendExpectingAsync(
+            await SendToPlanExpectingAsync(
+                harness,
+                location,
                 isPostgresql,
                 method,
                 update,
@@ -2796,7 +2798,9 @@ internal static class ExcludeOnlyListedMembersProfileScenario
                 };
             }
 
-            await SendExpectingAsync(
+            await SendToPlanExpectingAsync(
+                harness,
+                location,
                 isPostgresql,
                 method,
                 add,
@@ -2842,7 +2846,9 @@ internal static class ExcludeOnlyListedMembersProfileScenario
                 }
             );
 
-            await SendExpectingAsync(
+            await SendToPlanExpectingAsync(
+                harness,
+                location,
                 isPostgresql,
                 method,
                 scoreUpdate,
@@ -2866,41 +2872,169 @@ internal static class ExcludeOnlyListedMembersProfileScenario
                     .Be("16", $"the profile hides the performanceLevel: {stored}");
             }
         }
+    }
 
-        async Task SendExpectingAsync(
-            bool postgresql,
-            HttpMethod method,
-            JsonObject payload,
-            HttpStatusCode expectedSqlServerStatus,
-            string? expectedSqlServerType,
-            string contentType = PerformanceLevelReportingMethodExcludedWritable
+    /// <summary>
+    /// The SQL Server identity collation equates spellings that differ by more than letter case, such as
+    /// STRAßE and STRASSE, and resolves a reference named in either to the one stored assessment. A PUT,
+    /// or a POST that updates, through the same profile may then name a stored requiredAssessments item
+    /// in the other spelling and leave the hidden assessmentReportingMethodDescriptor out of the
+    /// performanceLevel that item has, and the item keeps the stored descriptor, while a
+    /// performanceLevel added to a stored item named in the other spelling is still refused. PostgreSQL
+    /// compares the identifier ordinally, so it resolves no assessment and refuses every such request as
+    /// an unresolved reference.
+    /// </summary>
+    public static async Task It_matches_a_stored_item_whose_reference_a_write_names_in_a_spelling_the_collation_equates(
+        ApiIntegrationHarness harness
+    )
+    {
+        const string StrasseWithEszett = "LISTED-MEMBERS-STRA\u00DFE";
+        const string StrasseWithDoubleS = "LISTED-MEMBERS-STRASSE";
+        const string GrosseWithEszett = "LISTED-MEMBERS-GRO\u00DFE";
+        const string GrosseWithDoubleS = "LISTED-MEMBERS-GROSSE";
+
+        await SeedAssessmentKeyedPlanPrerequisitesAsync(harness, 593153);
+        await SeedAssessmentAsync(harness, StrasseWithEszett);
+        await SeedAssessmentAsync(harness, GrosseWithEszett);
+        JsonObject plan = AssessmentKeyedPlan(593153, 24, StrasseWithEszett, GrosseWithEszett);
+        plan["requiredAssessments"]![0] = ScoredItem(StrasseWithEszett, "10", "20");
+        string location = await CreateAsync(harness, GraduationPlansEndpoint, plan);
+        bool isPostgresql = harness.DbConnection is NpgsqlConnection;
+
+        foreach (
+            (HttpMethod method, string minimumScore) in new[]
+            {
+                (HttpMethod.Put, "15"),
+                (HttpMethod.Post, "16"),
+            }
         )
         {
-            bool isPut = method == HttpMethod.Put;
-            if (isPut)
-            {
-                payload["id"] = location.Split('/')[^1];
-            }
-
-            using HttpResponseMessage response = await SendAsync(
-                harness,
-                method,
-                isPut ? location : GraduationPlansEndpoint,
-                payload,
-                contentType
+            // Name the item in the spelling it is not stored in, whichever the previous write left.
+            string storedSpelling = ItemIdentifierStartingWith(
+                await GetAsync(harness, location, StandardJsonContentType),
+                "LISTED-MEMBERS-STRA"
             );
-            string body = await response.Content.ReadAsStringAsync();
-            response
-                .StatusCode.Should()
-                .Be(postgresql ? HttpStatusCode.Conflict : expectedSqlServerStatus, $"{method}: {body}");
-
-            string? expectedType = postgresql ? UnresolvedReferenceType : expectedSqlServerType;
-            if (expectedType is not null)
+            string otherSpelling =
+                storedSpelling == StrasseWithEszett ? StrasseWithDoubleS : StrasseWithEszett;
+            JsonObject update = AssessmentKeyedPlan(593153, 24, otherSpelling, GrosseWithEszett);
+            update["requiredAssessments"]![0]!["performanceLevel"] = new JsonObject
             {
-                JsonNode.Parse(body)!["type"]!.GetValue<string>().Should().Be(expectedType, body);
+                ["performanceLevelDescriptor"] = Descriptor("PerformanceLevelDescriptor", "Proficient"),
+                ["minimumScore"] = minimumScore,
+            };
+
+            await SendToPlanExpectingAsync(
+                harness,
+                location,
+                isPostgresql,
+                method,
+                update,
+                method == HttpMethod.Put ? HttpStatusCode.NoContent : HttpStatusCode.OK,
+                expectedSqlServerType: null
+            );
+
+            if (!isPostgresql)
+            {
+                JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
+                JsonNode storedLevel = ItemStartingWith(stored, "LISTED-MEMBERS-STRA")["performanceLevel"]!;
+                storedLevel["minimumScore"]!.GetValue<string>().Should().Be(minimumScore, stored.ToString());
+                storedLevel["assessmentReportingMethodDescriptor"]!
+                    .GetValue<string>()
+                    .Should()
+                    .Be(Descriptor("AssessmentReportingMethodDescriptor", "Scale score"), stored.ToString());
             }
         }
+
+        foreach (HttpMethod method in new[] { HttpMethod.Put, HttpMethod.Post })
+        {
+            string storedSpelling = ItemIdentifierStartingWith(
+                await GetAsync(harness, location, StandardJsonContentType),
+                "LISTED-MEMBERS-STRA"
+            );
+            JsonObject add = AssessmentKeyedPlan(593153, 24, storedSpelling, GrosseWithDoubleS);
+            foreach (JsonNode? item in add["requiredAssessments"]!.AsArray())
+            {
+                item!["performanceLevel"] = new JsonObject
+                {
+                    ["performanceLevelDescriptor"] = Descriptor("PerformanceLevelDescriptor", "Proficient"),
+                };
+            }
+
+            await SendToPlanExpectingAsync(
+                harness,
+                location,
+                isPostgresql,
+                method,
+                add,
+                HttpStatusCode.BadRequest,
+                expectedSqlServerType: DataPolicyEnforcedType
+            );
+        }
+
+        JsonObject afterRefusals = await GetAsync(harness, location, StandardJsonContentType);
+        ItemStartingWith(afterRefusals, "LISTED-MEMBERS-GRO")
+            .AsObject()
+            .ContainsKey("performanceLevel")
+            .Should()
+            .BeFalse($"the refused requests add nothing: {afterRefusals}");
     }
+
+    /// <summary>
+    /// Sends <paramref name="payload"/> to the graduation plan at <paramref name="location"/>, as a PUT
+    /// to it or a POST that updates it, and checks the answer: on PostgreSQL 409
+    /// unresolved-reference, and on SQL Server <paramref name="expectedSqlServerStatus"/> with
+    /// <paramref name="expectedSqlServerType"/> when one is given.
+    /// </summary>
+    private static async Task SendToPlanExpectingAsync(
+        ApiIntegrationHarness harness,
+        string location,
+        bool postgresql,
+        HttpMethod method,
+        JsonObject payload,
+        HttpStatusCode expectedSqlServerStatus,
+        string? expectedSqlServerType,
+        string contentType = PerformanceLevelReportingMethodExcludedWritable
+    )
+    {
+        bool isPut = method == HttpMethod.Put;
+        if (isPut)
+        {
+            payload["id"] = location.Split('/')[^1];
+        }
+
+        using HttpResponseMessage response = await SendAsync(
+            harness,
+            method,
+            isPut ? location : GraduationPlansEndpoint,
+            payload,
+            contentType
+        );
+        string body = await response.Content.ReadAsStringAsync();
+        response
+            .StatusCode.Should()
+            .Be(postgresql ? HttpStatusCode.Conflict : expectedSqlServerStatus, $"{method}: {body}");
+
+        string? expectedType = postgresql ? UnresolvedReferenceType : expectedSqlServerType;
+        if (expectedType is not null)
+        {
+            JsonNode.Parse(body)!["type"]!.GetValue<string>().Should().Be(expectedType, body);
+        }
+    }
+
+    /// <summary>
+    /// The one requiredAssessments item of <paramref name="plan"/> whose assessment identifier starts
+    /// with <paramref name="prefix"/>.
+    /// </summary>
+    private static JsonNode ItemStartingWith(JsonObject plan, string prefix) =>
+        plan["requiredAssessments"]!
+            .AsArray()
+            .Single(item => ItemIdentifier(item!).StartsWith(prefix, StringComparison.Ordinal))!;
+
+    private static string ItemIdentifierStartingWith(JsonObject plan, string prefix) =>
+        ItemIdentifier(ItemStartingWith(plan, prefix));
+
+    private static string ItemIdentifier(JsonNode item) =>
+        item["assessmentReference"]!["assessmentIdentifier"]!.GetValue<string>();
 
     /// <summary>
     /// The requiredAssessments item of <paramref name="plan"/> whose assessment identifier equals
@@ -3395,29 +3529,34 @@ internal static class ExcludeOnlyListedMembersProfileScenario
             }
         )
         {
-            using HttpResponseMessage assessment = await SendAsync(
-                harness,
-                HttpMethod.Post,
-                AssessmentsEndpoint,
-                new JsonObject
-                {
-                    ["assessmentIdentifier"] = assessmentIdentifier,
-                    ["namespace"] = "uri://ed-fi.org/Assessment",
-                    ["assessmentTitle"] = assessmentIdentifier,
-                    ["academicSubjects"] = new JsonArray(
-                        new JsonObject
-                        {
-                            ["academicSubjectDescriptor"] = Descriptor(
-                                "AcademicSubjectDescriptor",
-                                "Mathematics"
-                            ),
-                        }
-                    ),
-                },
-                StandardJsonContentType
-            );
-            assessment.StatusCode.Should().BeOneOf(HttpStatusCode.Created, HttpStatusCode.OK);
+            await SeedAssessmentAsync(harness, assessmentIdentifier);
         }
+    }
+
+    private static async Task SeedAssessmentAsync(ApiIntegrationHarness harness, string assessmentIdentifier)
+    {
+        using HttpResponseMessage assessment = await SendAsync(
+            harness,
+            HttpMethod.Post,
+            AssessmentsEndpoint,
+            new JsonObject
+            {
+                ["assessmentIdentifier"] = assessmentIdentifier,
+                ["namespace"] = "uri://ed-fi.org/Assessment",
+                ["assessmentTitle"] = assessmentIdentifier,
+                ["academicSubjects"] = new JsonArray(
+                    new JsonObject
+                    {
+                        ["academicSubjectDescriptor"] = Descriptor(
+                            "AcademicSubjectDescriptor",
+                            "Mathematics"
+                        ),
+                    }
+                ),
+            },
+            StandardJsonContentType
+        );
+        assessment.StatusCode.Should().BeOneOf(HttpStatusCode.Created, HttpStatusCode.OK);
     }
 
     /// <summary>

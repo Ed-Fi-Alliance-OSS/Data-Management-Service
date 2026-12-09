@@ -737,6 +737,15 @@ public static partial class ParityScenarioCatalog
             )
         ),
         ListedMembers(
+            "HiddenRequiredObjectMemberItemCollationEquatedKey",
+            "A PUT or a POST that updates may name a stored collection item by a reference in another spelling the database resolves to the same document, such as STRASSE for STRAßE: it may omit the hidden required member of the object the item has, but may not add the object to an item that has none.",
+            "It_matches_a_stored_item_whose_reference_a_write_names_in_a_spelling_the_collation_equates",
+            diff: new DialectDifference(
+                "SQL Server matches the stored item by the document its reference resolves to, answers 204 or 200 to each update and 400 data-policy-enforced to the add; PostgreSQL answers 409 unresolved-reference to every request.",
+                "SQL Server identity text columns use the SQL_Latin1_General_CP1_CI_AS collation, which equates STRASSE and STRAßE, so the reference resolves to the stored assessment; PostgreSQL identity text compares ordinally, so it resolves to no assessment."
+            )
+        ),
+        ListedMembers(
             "ExcludeOnlyPropertyCollection",
             "A GET leaves out the collection an ExcludeOnly Property element names, and a PUT and a POST that update keep its stored items whether they omit or replace it.",
             "It_leaves_out_and_keeps_the_collection_an_ExcludeOnly_property_names"

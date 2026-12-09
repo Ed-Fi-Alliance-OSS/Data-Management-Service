@@ -365,6 +365,83 @@ internal static class RequestAncestorAlignmentTestSupport
     public static FlatteningResolvedReferenceLookupSet NoLookups(ResourceWritePlan writePlan) =>
         FlatteningResolvedReferenceLookupSet.Create(writePlan, ResolvedReferenceSets.Create());
 
+    // The request's classPeriodReference on $.addresses[0] resolves to documentId, whatever its spelling.
+    public static FlatteningResolvedReferenceLookupSet ReferenceLookups(
+        ResourceWritePlan writePlan,
+        string requestClassPeriodName,
+        long documentId
+    )
+    {
+        var path = new JsonPath("$.addresses[0].classPeriodReference");
+
+        return FlatteningResolvedReferenceLookupSet.Create(
+            writePlan,
+            ResolvedReferenceSets.Create(
+                successfulDocumentReferencesByPath: new Dictionary<JsonPath, ResolvedDocumentReference>
+                {
+                    [path] = new ResolvedDocumentReference(
+                        new DocumentReference(
+                            new BaseResourceInfo(
+                                new ProjectName("Ed-Fi"),
+                                new ResourceName("ClassPeriod"),
+                                false
+                            ),
+                            new DocumentIdentity([
+                                new DocumentIdentityElement(
+                                    new JsonPath("$.classPeriodName"),
+                                    requestClassPeriodName
+                                ),
+                            ]),
+                            path
+                        ),
+                        documentId,
+                        ResourceKeyId: 1
+                    ),
+                }
+            )
+        );
+    }
+
+    // The hydrated rows of the ReferenceWritePlan collection table, one per stored classPeriodReference,
+    // each holding the document id and the natural-key spelling the row stores.
+    public static RelationalWriteCurrentState ReferenceCurrentState(
+        ResourceWritePlan writePlan,
+        params (long DocumentId, string ClassPeriodName)[] storedReferences
+    )
+    {
+        var rootTable = writePlan.TablePlansInDependencyOrder[0].TableModel;
+        var collectionTable = writePlan.TablePlansInDependencyOrder[1].TableModel;
+        var columnNames = collectionTable.Columns.Select(column => column.ColumnName.Value).ToList();
+        var documentIdOrdinal = columnNames.IndexOf("ClassPeriod_DocumentId");
+        var classPeriodNameOrdinal = columnNames.IndexOf("ClassPeriod_ClassPeriodName");
+
+        return new RelationalWriteCurrentState(
+            new DocumentMetadataRow(
+                345L,
+                Guid.Parse("aaaaaaaa-1111-2222-3333-bbbbbbbbbbbb"),
+                44L,
+                new DateTimeOffset(2026, 12, 9, 12, 0, 0, TimeSpan.Zero),
+                1
+            ),
+            [
+                new HydratedTableRows(rootTable, []),
+                new HydratedTableRows(
+                    collectionTable,
+                    [
+                        .. storedReferences.Select(reference =>
+                        {
+                            var row = new object?[columnNames.Count];
+                            row[documentIdOrdinal] = reference.DocumentId;
+                            row[classPeriodNameOrdinal] = reference.ClassPeriodName;
+                            return row;
+                        }),
+                    ]
+                ),
+            ],
+            []
+        );
+    }
+
     public static ImmutableArray<SemanticIdentityPart> Identity(string relativePath, string value) =>
         [new SemanticIdentityPart(relativePath, JsonValue.Create(value), IsPresent: true)];
 
@@ -469,7 +546,8 @@ internal static class RequestAncestorAlignmentTestSupport
             request,
             StoredContext(request, storedAddressTypes),
             writePlan,
-            NoLookups(writePlan)
+            NoLookups(writePlan),
+            currentState: null
         );
     }
 
@@ -543,7 +621,8 @@ public class Given_request_ancestor_alignment_that_must_leave_the_request_unchan
                 request,
                 RequestAncestorAlignmentTestSupport.StoredContext(request, "Home"),
                 writePlan,
-                RequestAncestorAlignmentTestSupport.NoLookups(writePlan)
+                RequestAncestorAlignmentTestSupport.NoLookups(writePlan),
+                currentState: null
             )
             .Should()
             .BeSameAs(request);
@@ -562,7 +641,8 @@ public class Given_request_ancestor_alignment_that_must_leave_the_request_unchan
                 request,
                 profileAppliedContext: null,
                 writePlan,
-                RequestAncestorAlignmentTestSupport.NoLookups(writePlan)
+                RequestAncestorAlignmentTestSupport.NoLookups(writePlan),
+                currentState: null
             )
             .Should()
             .BeSameAs(request);
@@ -617,7 +697,8 @@ public class Given_request_ancestor_alignment_for_a_parent_recased_on_a_collated
                 RequestAncestorAlignmentTestSupport.MixedIdentity(StoredStateUri, "Work")
             ),
             writePlan,
-            RequestAncestorAlignmentTestSupport.DescriptorLookups(writePlan, RequestStateUri, StoredStateUri)
+            RequestAncestorAlignmentTestSupport.DescriptorLookups(writePlan, RequestStateUri, StoredStateUri),
+            currentState: null
         );
     }
 
@@ -665,7 +746,12 @@ public class Given_request_ancestor_alignment_for_a_parent_whose_descriptor_reso
                 RequestAncestorAlignmentTestSupport.MixedIdentity(StoredStateUri, "Home")
             ),
             writePlan,
-            RequestAncestorAlignmentTestSupport.DescriptorLookups(writePlan, RequestStateUri, RequestStateUri)
+            RequestAncestorAlignmentTestSupport.DescriptorLookups(
+                writePlan,
+                RequestStateUri,
+                RequestStateUri
+            ),
+            currentState: null
         );
     }
 
@@ -701,7 +787,8 @@ public class Given_request_ancestor_alignment_for_a_parent_recased_on_a_collated
                 RequestAncestorAlignmentTestSupport.ReferenceIdentity("Period 1", "Work")
             ),
             writePlan,
-            RequestAncestorAlignmentTestSupport.NoLookups(writePlan)
+            RequestAncestorAlignmentTestSupport.NoLookups(writePlan),
+            currentState: null
         );
     }
 
@@ -750,7 +837,8 @@ public class Given_request_ancestor_alignment_for_a_parent_recased_only_in_a_ref
                 RequestAncestorAlignmentTestSupport.ReferenceIdentity("Period 1", "Work")
             ),
             writePlan,
-            RequestAncestorAlignmentTestSupport.NoLookups(writePlan)
+            RequestAncestorAlignmentTestSupport.NoLookups(writePlan),
+            currentState: null
         );
     }
 
@@ -767,4 +855,228 @@ public class Given_request_ancestor_alignment_for_a_parent_recased_only_in_a_ref
             .AncestorValues(_aligned.RequestScopeStates[1].Address)
             .Should()
             .Equal("Period 1", "Home");
+}
+
+/// <summary>
+/// SQL Server resolves a reference to a document under its identity collation, which equates spellings
+/// such as Straße and Strasse that differ by more than letter case, and the collection planner matches
+/// the item by that document id. The ancestor alignment compares a reference member by the same id: the
+/// request's from its resolved reference and the stored row's from the current row that stores its
+/// natural key.
+/// </summary>
+[TestFixture]
+[Parallelizable]
+public class Given_request_ancestor_alignment_for_a_parent_whose_reference_resolves_to_the_stored_document
+{
+    private ProfileAppliedWriteRequest _aligned = null!;
+
+    [SetUp]
+    public void Setup()
+    {
+        var request = RequestAncestorAlignmentTestSupport.Request(
+            RequestAncestorAlignmentTestSupport.ReferenceIdentity("Strasse", "Home")
+        );
+        var writePlan = RequestAncestorAlignmentTestSupport.ReferenceWritePlan(
+            addressTypeUsesSqlServerIdentityCollation: false
+        );
+
+        _aligned = RelationalWriteProfileMergeSynthesizer.AlignRequestAncestorsToStoredIdentities(
+            request,
+            RequestAncestorAlignmentTestSupport.StoredContext(
+                request,
+                RequestAncestorAlignmentTestSupport.ReferenceIdentity("Straße", "Home"),
+                RequestAncestorAlignmentTestSupport.ReferenceIdentity("Straße", "Work")
+            ),
+            writePlan,
+            RequestAncestorAlignmentTestSupport.ReferenceLookups(writePlan, "Strasse", documentId: 101),
+            RequestAncestorAlignmentTestSupport.ReferenceCurrentState(
+                writePlan,
+                (101, "Straße"),
+                (101, "Straße")
+            )
+        );
+    }
+
+    [Test]
+    public void It_aligns_the_parent_address_of_a_nested_request_item() =>
+        RequestAncestorAlignmentTestSupport
+            .AncestorValues(_aligned.VisibleRequestCollectionItems[1].Address.ParentAddress)
+            .Should()
+            .Equal("Straße", "Home");
+
+    [Test]
+    public void It_aligns_the_ancestors_of_a_request_scope_state() =>
+        RequestAncestorAlignmentTestSupport
+            .AncestorValues(_aligned.RequestScopeStates[1].Address)
+            .Should()
+            .Equal("Straße", "Home");
+
+    [Test]
+    public void It_keeps_the_request_spelling_of_the_item_own_identity() =>
+        _aligned
+            .VisibleRequestCollectionItems[0]
+            .Address.SemanticIdentityInOrder.Select(part => part.Value!.GetValue<string>())
+            .Should()
+            .Equal("Strasse", "Home");
+}
+
+/// <summary>
+/// A resolved reference is matched by its document id alone, so a stored row whose natural key the
+/// identity comparer calls equal, but which stores another document, is not the request's parent, and
+/// two stored rows of one document and parent leave the parent ambiguous.
+/// </summary>
+[TestFixture]
+[Parallelizable]
+public class Given_request_ancestor_alignment_for_a_parent_whose_reference_resolves_to_no_single_stored_row
+{
+    [Test]
+    public void It_keeps_the_request_ancestor_when_the_stored_row_stores_another_document()
+    {
+        var aligned = Align(
+            requestClassPeriodName: "PERIOD 1",
+            requestDocumentId: 102,
+            storedRows: [(101, "Period 1")]
+        );
+
+        RequestAncestorAlignmentTestSupport
+            .AncestorValues(aligned.RequestScopeStates[1].Address)
+            .Should()
+            .Equal("PERIOD 1", "Home");
+    }
+
+    [Test]
+    public void It_keeps_the_request_ancestor_when_two_stored_rows_store_its_document()
+    {
+        var aligned = Align(
+            requestClassPeriodName: "Strasse",
+            requestDocumentId: 101,
+            storedRows: [(101, "Straße"), (101, "STRASSE")]
+        );
+
+        RequestAncestorAlignmentTestSupport
+            .AncestorValues(aligned.RequestScopeStates[1].Address)
+            .Should()
+            .Equal("Strasse", "Home");
+    }
+
+    private static ProfileAppliedWriteRequest Align(
+        string requestClassPeriodName,
+        long requestDocumentId,
+        (long DocumentId, string ClassPeriodName)[] storedRows
+    )
+    {
+        var request = RequestAncestorAlignmentTestSupport.Request(
+            RequestAncestorAlignmentTestSupport.ReferenceIdentity(requestClassPeriodName, "Home")
+        );
+        var writePlan = RequestAncestorAlignmentTestSupport.ReferenceWritePlan(
+            addressTypeUsesSqlServerIdentityCollation: false
+        );
+
+        return RelationalWriteProfileMergeSynthesizer.AlignRequestAncestorsToStoredIdentities(
+            request,
+            RequestAncestorAlignmentTestSupport.StoredContext(
+                request,
+                [
+                    .. storedRows.Select(row =>
+                        RequestAncestorAlignmentTestSupport.ReferenceIdentity(row.ClassPeriodName, "Home")
+                    ),
+                ]
+            ),
+            writePlan,
+            RequestAncestorAlignmentTestSupport.ReferenceLookups(
+                writePlan,
+                requestClassPeriodName,
+                requestDocumentId
+            ),
+            RequestAncestorAlignmentTestSupport.ReferenceCurrentState(writePlan, storedRows)
+        );
+    }
+}
+
+/// <summary>
+/// Visible stored rows are indexed by their parent ancestor chain as well as their identity, so two
+/// rows with one identity under different parents are not ambiguous, and an ancestor aligns to the row
+/// under its own, already aligned, parent.
+/// </summary>
+[TestFixture]
+[Parallelizable]
+public class Given_request_ancestor_alignment_for_a_parent_whose_identity_two_parents_hold
+{
+    private const string ParentsScope = "$.parents[*]";
+
+    private ProfileAppliedWriteRequest _aligned = null!;
+
+    [SetUp]
+    public void Setup()
+    {
+        var request = new ProfileAppliedWriteRequest(
+            WritableRequestBody: new JsonObject(),
+            RootResourceCreatable: true,
+            RequestScopeStates:
+            [
+                new RequestScopeState(
+                    new ScopeInstanceAddress(
+                        RequestAncestorAlignmentTestSupport.AlignedScope,
+                        [
+                            .. ParentChain("B"),
+                            new AncestorCollectionInstance(
+                                RequestAncestorAlignmentTestSupport.AddressesScope,
+                                RequestAncestorAlignmentTestSupport.Identity("addressType", "HOME")
+                            ),
+                        ]
+                    ),
+                    ProfileVisibilityKind.VisiblePresent,
+                    true
+                ),
+            ],
+            VisibleRequestCollectionItems: []
+        );
+        var writePlan = RequestAncestorAlignmentTestSupport.WritePlan(
+            addressTypeUsesSqlServerIdentityCollation: true
+        );
+
+        _aligned = RelationalWriteProfileMergeSynthesizer.AlignRequestAncestorsToStoredIdentities(
+            request,
+            new ProfileAppliedWriteContext(
+                request,
+                new JsonObject(),
+                [],
+                [
+                    StoredAddress(parentName: "A", addressType: "Home"),
+                    StoredAddress(parentName: "B", addressType: "home"),
+                ]
+            ),
+            writePlan,
+            RequestAncestorAlignmentTestSupport.NoLookups(writePlan),
+            currentState: null
+        );
+    }
+
+    [Test]
+    public void It_aligns_to_the_stored_row_under_the_ancestor_parent() =>
+        _aligned
+            .RequestScopeStates[0]
+            .Address.AncestorCollectionInstances.Select(ancestor =>
+                ancestor.SemanticIdentityInOrder.Single().Value!.GetValue<string>()
+            )
+            .Should()
+            .Equal("B", "home");
+
+    private static ImmutableArray<AncestorCollectionInstance> ParentChain(string parentName) =>
+        [
+            new AncestorCollectionInstance(
+                ParentsScope,
+                RequestAncestorAlignmentTestSupport.Identity("parentName", parentName)
+            ),
+        ];
+
+    private static VisibleStoredCollectionRow StoredAddress(string parentName, string addressType) =>
+        new(
+            new CollectionRowAddress(
+                RequestAncestorAlignmentTestSupport.AddressesScope,
+                new ScopeInstanceAddress(ParentsScope, ParentChain(parentName)),
+                RequestAncestorAlignmentTestSupport.Identity("addressType", addressType)
+            ),
+            []
+        );
 }
