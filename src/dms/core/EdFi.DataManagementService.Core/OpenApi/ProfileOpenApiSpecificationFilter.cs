@@ -731,9 +731,9 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
                 continue;
             }
 
-            // Extract resource name from path (e.g., "/ed-fi/students" -> "student")
-            string? resourceName = ExtractResourceNameFromPath(pathObject, logger);
-            if (resourceName is null)
+            // The resource of the path (e.g., "/ed-fi/students" -> "student"), read before any GET
+            // was removed
+            if (!resourceNamesByBasePath.TryGetValue(pathKey, out string? resourceName))
             {
                 continue;
             }
