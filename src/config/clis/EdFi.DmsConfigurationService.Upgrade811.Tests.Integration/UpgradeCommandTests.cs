@@ -62,6 +62,10 @@ internal class Given_upgrade_command_settings
             selection.Cms.Provider.Should().Be(DatabaseProvider.Postgresql);
             selection.Cms.ConnectionString.Should().Be(PgCms);
             selection
+                .Primaries.Select(p => p.Label)
+                .Should()
+                .Equal("District PostgreSQL", "District SQL Server");
+            selection
                 .Primaries.Select(p => p.Provider)
                 .Should()
                 .Equal(DatabaseProvider.Postgresql, DatabaseProvider.Mssql);
@@ -75,6 +79,24 @@ internal class Given_upgrade_command_settings
 
         result.Should().Be(23, "the command must propagate the selected operation's exit code");
         error.ToString().Should().BeEmpty();
+    }
+
+    [TestCase("dry-run", "  Central\tCMS  ", "CMS")]
+    [TestCase("apply", "  Central\tCMS  ", "CMS")]
+    [TestCase("dry-run", "District PostgreSQL", "DMS primary 1")]
+    [TestCase("apply", "District PostgreSQL", "DMS primary 1")]
+    public void It_rejects_duplicate_display_labels_before_dispatching(
+        string verb,
+        string duplicateLabel,
+        string firstPosition
+    )
+    {
+        _settings["primaries"]![1]!["label"] = duplicateLabel;
+        File.WriteAllText(_path, _settings.ToJsonString());
+        AssertRejected(
+            [verb, "--settings", _path],
+            $"{firstPosition} and DMS primary 2 have the same display label"
+        );
     }
 
     [Test]
