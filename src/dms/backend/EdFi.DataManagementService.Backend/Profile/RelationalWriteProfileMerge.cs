@@ -3118,19 +3118,19 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
     /// <paramref name="currentState"/> row whose natural-key columns hold the stored row's values gives
     /// the stored side's. Two spellings the database resolves to one document, such as Straße and
     /// Strasse under the SQL Server identity collation, therefore compare equal although they differ by
-    /// more than letter case. A natural key that resolves on neither side compares as the reference
-    /// identity column it is stored in, and one that resolves on only one side matches no stored
-    /// row.</para>
+    /// more than letter case, as do 1.50 and 1.5 for a decimal member, whose stored identity holds
+    /// the reconstituted 1.5 while its decimal(9,2) column hydrates 1.50. A natural key that resolves
+    /// on neither side compares as the reference identity column it is stored in, and one that
+    /// resolves on only one side matches no stored row.</para>
     /// <para>A table is aligned when a member compares as a column flagged for the SQL Server identity
-    /// collation, including a table keyed only by a reference, whose members bind the unflagged
-    /// document id column but compare as the flagged identity columns, or when a member is a
-    /// descriptor, whose URI both engines resolve without regard to letter case. A table keyed only by
-    /// descriptors, on either engine, and any table with a descriptor member on PostgreSQL, where no
-    /// column is flagged, are aligned through their descriptor members alone; their other members
-    /// compare exactly. A request item's own identity is not rewritten: the planner
-    /// matches it and the overlay keeps the stored values. The visible stored rows of a scope are
-    /// indexed on its first lookup, so an ancestor is found without comparing it with every stored
-    /// row.</para>
+    /// collation, when a member is a descriptor, whose URI both engines resolve without regard to
+    /// letter case, or when a member is part of a reference, which both engines match by the document
+    /// it resolves to, whatever the type of its natural-key members. A table with a descriptor member
+    /// but no reference or flagged member, on either engine, is aligned through its descriptor
+    /// members alone; its other members compare exactly. A request item's own identity is not
+    /// rewritten: the planner matches it and the overlay keeps the stored values. The visible stored
+    /// rows of a scope are indexed on its first lookup, so an ancestor is found without comparing it
+    /// with every stored row.</para>
     /// </remarks>
     internal static ProfileAppliedWriteRequest AlignRequestAncestorsToStoredIdentities(
         ProfileAppliedWriteRequest profileRequest,
@@ -3159,7 +3159,11 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
 
             var alignment = AncestorAlignmentScope.For(tablePlan, writePlan);
 
-            if (alignment.Equality.HasCaseInsensitiveMembers || alignment.DescriptorMembers.Count > 0)
+            if (
+                alignment.Equality.HasCaseInsensitiveMembers
+                || alignment.DescriptorMembers.Count > 0
+                || alignment.References.Count > 0
+            )
             {
                 alignmentByJsonScope[tablePlan.TableModel.JsonScope.Canonical] = alignment;
             }
@@ -3392,7 +3396,7 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
         /// <summary>
         /// Joins the JSON of a reference's natural-key members, in member order, into one lookup key.
         /// Stored identities and current rows both build their keys with it, from the member JSON
-        /// <see cref="DocumentReferenceIdentityPartsMatch"/> compares.
+        /// the stored document holds.
         /// </summary>
         public static string JoinNaturalKey(IEnumerable<string> memberJson) =>
             string.Join(NaturalKeySeparator, memberJson);
@@ -3724,9 +3728,18 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
                 _ => null,
             };
 
-        // The JSON form DocumentReferenceIdentityPartsMatch gives a current row's column value.
+        // The JSON form a current row's column value takes in the stored document, which stored
+        // identities come from. Reconstitution writes a decimal with its scale normalized, so a
+        // decimal(9,2) column that hydrates 1.50 stands for the 1.5 the stored identity holds.
         private static string CurrentValueJson(object? value) =>
-            value is null ? "null" : JsonValue.Create(value)?.ToJsonString() ?? "null";
+            value switch
+            {
+                null => "null",
+                decimal number => JsonValue
+                    .Create(DecimalValueCanonicalizer.NormalizeScale(number))
+                    .ToJsonString(),
+                _ => JsonValue.Create(value)?.ToJsonString() ?? "null",
+            };
     }
 
     /// <summary>
