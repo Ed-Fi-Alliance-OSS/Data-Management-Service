@@ -5,6 +5,7 @@
 
 using Dapper;
 using EdFi.DmsConfigurationService.Backend.Deploy;
+using Microsoft.Data.SqlClient;
 using Npgsql;
 using MssqlDeploy = EdFi.DmsConfigurationService.Backend.Mssql.Deploy.DatabaseDeploy;
 using PostgresqlDeploy = EdFi.DmsConfigurationService.Backend.Postgresql.Deploy.DatabaseDeploy;
@@ -74,22 +75,62 @@ internal sealed class CmsUpgrade(
 
     internal DatabaseInspection Apply(DatabaseSelection database)
     {
-        const string deploymentFailure = "The CMS database deployer failed.";
         try
         {
-            if (deploy(database) is not DatabaseDeployResult.DatabaseDeploySuccess)
+            var result = deploy(database);
+            if (result is not DatabaseDeployResult.DatabaseDeploySuccess)
             {
-                return new(UpgradeState.Blocked, deploymentFailure);
+                return DeploymentFailure(
+                    database.Provider,
+                    (result as DatabaseDeployResult.DatabaseDeployFailure)?.Error
+                );
             }
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            return new(UpgradeState.Blocked, deploymentFailure);
+            return DeploymentFailure(database.Provider, ex);
         }
 
         var verification = inspect(database);
         return verification.State == UpgradeState.Target
             ? verification
             : new(UpgradeState.Blocked, $"CMS post-upgrade verification failed. {verification.Detail}");
+    }
+
+    private static DatabaseInspection DeploymentFailure(DatabaseProvider provider, Exception? error)
+    {
+        string? code = null;
+        string? script = null;
+        for (; error is not null; error = error.InnerException)
+        {
+            code ??= error switch
+            {
+                SqlException sql => $"SQL Server error {sql.Number}",
+                PostgresException { SqlState: { Length: 5 } state }
+                    when state.All(c => char.IsAsciiLetterUpper(c) || char.IsAsciiDigit(c)) =>
+                    $"PostgreSQL SQLSTATE {state}",
+                _ => null,
+            };
+            // DbUp 5.0.87 uses this exact key, including its trailing space.
+            if (
+                script is null
+                && error.Data["Error occurred in script: "] is string name
+                && CmsJournal.DeployableResourceNames(provider).Contains(name, StringComparer.Ordinal)
+            )
+            {
+                script = name;
+            }
+        }
+
+        var detail = "The CMS database deployer failed.";
+        if (code is not null)
+        {
+            detail += $" {code}.";
+        }
+        if (script is not null)
+        {
+            detail += $" Script: {script}.";
+        }
+        return new(UpgradeState.Blocked, detail);
     }
 }
