@@ -29,15 +29,16 @@ internal static class UpgradeCommand
         DmsPrimaryUpgrade primary
     )
     {
-        var inspector = new ConnectedDatabaseInspector(
-            (connection, database) =>
-                database.SchemaSet is null
-                    ? CmsJournal.Inspect(connection, database.Provider)
-                    : dms.Inspect(connection, database)
+        var cmsInspector = new ConnectedDatabaseInspector(
+            (connection, database) => CmsJournal.Inspect(connection, database.Provider)
         );
-        var cms = new CmsUpgrade(CmsUpgrade.Deploy, inspector.Inspect);
-        return new SelectionPreflight(output, inspector.Inspect, pending =>
-            ApplyPending(pending, output, error, cms.Apply, primary.Apply)
+        var cms = new CmsUpgrade(CmsUpgrade.Deploy, cmsInspector.Inspect);
+        var primaryInspector = new ConnectedDatabaseInspector(dms.Inspect);
+        return new SelectionPreflight(
+            output,
+            database =>
+                database.SchemaSet is null ? cms.Inspect(database) : primaryInspector.Inspect(database),
+            pending => ApplyPending(pending, output, error, cms.Apply, primary.Apply)
         );
     }
 
