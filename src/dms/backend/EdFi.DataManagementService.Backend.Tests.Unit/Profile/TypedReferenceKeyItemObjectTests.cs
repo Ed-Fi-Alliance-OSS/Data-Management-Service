@@ -16,19 +16,37 @@ using static EdFi.DataManagementService.Backend.Tests.Unit.Profile.ProfileTestDo
 namespace EdFi.DataManagementService.Backend.Tests.Unit.Profile;
 
 /// <summary>
-/// A profiled update names a stored collection item, keyed only by a reference, with a decimal
-/// natural-key member written as 1.50, where the stored document, reconstituted with its decimals
-/// normalized, holds 1.5 and the item's row hydrates the scale-2 column as 1.50. Both spellings
-/// resolve to one document, so the planner matches the stored item, on either engine. The request
-/// sends the period object inlined on the item's row, and the profile hides period.note, which
-/// period requires, so Core marks period non-creatable. The update keeps the stored note. An item
-/// that has no stored period still refuses the period the request adds.
+/// A profiled update names a stored collection item, keyed only by a reference, in a spelling that
+/// differs from the stored document's, and the item's row hydrates a typed natural-key member in a
+/// form the stored document does not hold. Reconstitution writes the stored document's decimals with
+/// their scale normalized and its timestamps in UTC with a Z, so a decimal(9,2) row value of 1.50
+/// stands for a stored 1.5, and a SQL Server datetime2 row value of 2026-12-09T12:00:00, which
+/// hydrates with no kind, stands for a stored 2026-12-09T12:00:00Z. Both spellings resolve to one
+/// document, so the planner matches the stored item. The request sends the period object inlined on
+/// the item's row, and the profile hides period.note, which period requires, so Core marks period
+/// non-creatable. The update keeps the stored note. An item that has no stored period still refuses
+/// the period the request adds.
 /// </summary>
-public abstract class DecimalReferenceKeyItemObjectTests
+public abstract class TypedReferenceKeyItemObjectTests(TypedReferenceKeyItemObjectTests.KeyMember keyMember)
 {
+    /// <summary>
+    /// The typed member of the item's reference key.
+    /// </summary>
+    public enum KeyMember
+    {
+        /// <summary>
+        /// A decimal(9,2) schoolId the request writes as 1.50 and the stored document holds as 1.5.
+        /// </summary>
+        Decimal,
+
+        /// <summary>
+        /// A datetime2 schoolId beside an educationOrganizationId the request recases, which SQL
+        /// Server's case-insensitive collation resolves to the same document.
+        /// </summary>
+        Timestamp,
+    }
+
     private const string PeriodScope = "$.addresses[*].period";
-    private const string EducationOrganizationId =
-        DocumentReferenceCanonicalizeBuilders.EducationOrganizationId;
     private const long DocumentId = 345L;
     private const long ItemId = 1L;
     private const long SchoolDocumentId = DocumentReferenceCanonicalizeBuilders.SchoolDocumentId;
@@ -37,9 +55,10 @@ public abstract class DecimalReferenceKeyItemObjectTests
 
     private protected void Synthesize(bool storedItemHasPeriod)
     {
+        var key = KeyShape.For(keyMember);
         var (basePlan, baseCollection) = DocumentReferenceCanonicalizeBuilders.BuildPlan();
         var root = basePlan.TablePlansInDependencyOrder[0];
-        var collection = WithPeriodMembers(WithDecimalSchoolId(baseCollection));
+        var collection = WithPeriodMembers(WithSchoolIdType(baseCollection, key.SchoolIdType));
         var plan = basePlan with
         {
             Model = basePlan.Model with
@@ -49,8 +68,8 @@ public abstract class DecimalReferenceKeyItemObjectTests
             TablePlansInDependencyOrder = [root, collection],
         };
 
-        var requestIdentity = Identity(JsonNode.Parse("1.50")!);
-        var storedIdentity = Identity(JsonValue.Create(1.5m));
+        var requestIdentity = Identity(key.RequestSchoolId(), key.RequestEducationOrganizationId);
+        var storedIdentity = Identity(key.StoredSchoolId(), key.StoredEducationOrganizationId);
 
         var body = new JsonObject
         {
@@ -59,8 +78,8 @@ public abstract class DecimalReferenceKeyItemObjectTests
                 {
                     ["schoolReference"] = new JsonObject
                     {
-                        ["schoolId"] = JsonNode.Parse("1.50"),
-                        ["educationOrganizationId"] = EducationOrganizationId,
+                        ["schoolId"] = key.RequestSchoolId(),
+                        ["educationOrganizationId"] = key.RequestEducationOrganizationId,
                     },
                     ["period"] = new JsonObject { ["room"] = "New room" },
                 }
@@ -122,8 +141,8 @@ public abstract class DecimalReferenceKeyItemObjectTests
                 new FlattenedWriteValue.Literal(null),
                 new FlattenedWriteValue.Literal(null),
                 new FlattenedWriteValue.Literal(SchoolDocumentId),
-                new FlattenedWriteValue.Literal(1.50m),
-                new FlattenedWriteValue.Literal(EducationOrganizationId),
+                new FlattenedWriteValue.Literal(key.SchoolIdValue),
+                new FlattenedWriteValue.Literal(key.RequestEducationOrganizationId),
                 new FlattenedWriteValue.Literal("New room"),
                 new FlattenedWriteValue.Literal(null),
             ],
@@ -158,8 +177,8 @@ public abstract class DecimalReferenceKeyItemObjectTests
                                 DocumentId,
                                 0,
                                 SchoolDocumentId,
-                                1.50m,
-                                EducationOrganizationId,
+                                key.SchoolIdValue,
+                                key.StoredEducationOrganizationId,
                                 "Room",
                                 "Note",
                             ]
@@ -169,8 +188,8 @@ public abstract class DecimalReferenceKeyItemObjectTests
                                 DocumentId,
                                 0,
                                 SchoolDocumentId,
-                                1.50m,
-                                EducationOrganizationId,
+                                key.SchoolIdValue,
+                                key.StoredEducationOrganizationId,
                                 null,
                                 null,
                             ],
@@ -200,7 +219,48 @@ public abstract class DecimalReferenceKeyItemObjectTests
             );
     }
 
-    private static ImmutableArray<SemanticIdentityPart> Identity(JsonNode schoolId) =>
+    /// <summary>
+    /// How one key spells the reference's members: the schoolId column's type, the schoolId the
+    /// request sends and the stored document holds, the value the request flattens to and the item's
+    /// row hydrates, and the educationOrganizationId the request sends and the stored document and
+    /// row hold.
+    /// </summary>
+    private sealed record KeyShape(
+        RelationalScalarType SchoolIdType,
+        Func<JsonNode> RequestSchoolId,
+        Func<JsonNode> StoredSchoolId,
+        object SchoolIdValue,
+        string RequestEducationOrganizationId,
+        string StoredEducationOrganizationId
+    )
+    {
+        public static KeyShape For(KeyMember keyMember) =>
+            keyMember switch
+            {
+                KeyMember.Decimal => new(
+                    new RelationalScalarType(ScalarKind.Decimal, Decimal: (9, 2)),
+                    () => JsonNode.Parse("1.50")!,
+                    () => JsonValue.Create(1.5m),
+                    1.50m,
+                    DocumentReferenceCanonicalizeBuilders.EducationOrganizationId,
+                    DocumentReferenceCanonicalizeBuilders.EducationOrganizationId
+                ),
+                KeyMember.Timestamp => new(
+                    new RelationalScalarType(ScalarKind.DateTime),
+                    () => JsonValue.Create("2026-12-09T12:00:00Z"),
+                    () => JsonValue.Create("2026-12-09T12:00:00Z"),
+                    new DateTime(2026, 12, 9, 12, 0, 0, DateTimeKind.Unspecified),
+                    "ABC",
+                    "abc"
+                ),
+                _ => throw new ArgumentOutOfRangeException(nameof(keyMember), keyMember, null),
+            };
+    }
+
+    private static ImmutableArray<SemanticIdentityPart> Identity(
+        JsonNode schoolId,
+        string educationOrganizationId
+    ) =>
         [
             new SemanticIdentityPart(
                 DocumentReferenceCanonicalizeBuilders.SchoolIdRelativePath,
@@ -209,7 +269,7 @@ public abstract class DecimalReferenceKeyItemObjectTests
             ),
             new SemanticIdentityPart(
                 DocumentReferenceCanonicalizeBuilders.EducationOrganizationIdRelativePath,
-                JsonValue.Create(EducationOrganizationId),
+                JsonValue.Create(educationOrganizationId),
                 IsPresent: true
             ),
         ];
@@ -226,18 +286,19 @@ public abstract class DecimalReferenceKeyItemObjectTests
         );
 
     /// <summary>
-    /// Stores the reference's schoolId member in a decimal(9,2) column, as a custom schema whose
-    /// referenced resource has a decimal identity member would.
+    /// Stores the reference's schoolId member in a column of <paramref name="schoolIdType"/>, as a
+    /// custom schema whose referenced resource has a decimal or timestamp identity member would.
     /// </summary>
-    private static TableWritePlan WithDecimalSchoolId(TableWritePlan collection)
+    private static TableWritePlan WithSchoolIdType(
+        TableWritePlan collection,
+        RelationalScalarType schoolIdType
+    )
     {
-        var decimalType = new RelationalScalarType(ScalarKind.Decimal, Decimal: (9, 2));
-
-        DbColumnModel ToDecimal(DbColumnModel column) =>
+        DbColumnModel Retype(DbColumnModel column) =>
             column.ColumnName.Value == "SchoolReference_SchoolId"
                 ? column with
                 {
-                    ScalarType = decimalType,
+                    ScalarType = schoolIdType,
                 }
                 : column;
 
@@ -245,14 +306,14 @@ public abstract class DecimalReferenceKeyItemObjectTests
         {
             TableModel = collection.TableModel with
             {
-                Columns = [.. collection.TableModel.Columns.Select(ToDecimal)],
+                Columns = [.. collection.TableModel.Columns.Select(Retype)],
             },
             ColumnBindings =
             [
                 .. collection.ColumnBindings.Select(binding =>
                     binding with
                     {
-                        Column = ToDecimal(binding.Column),
+                        Column = Retype(binding.Column),
                     }
                 ),
             ],
@@ -306,8 +367,10 @@ public abstract class DecimalReferenceKeyItemObjectTests
         };
     }
 
-    [TestFixture]
-    public class Given_A_Stored_Item_With_The_Period : DecimalReferenceKeyItemObjectTests
+    [TestFixture(KeyMember.Decimal)]
+    [TestFixture(KeyMember.Timestamp)]
+    public class Given_A_Stored_Item_With_The_Period(KeyMember keyMember)
+        : TypedReferenceKeyItemObjectTests(keyMember)
     {
         [SetUp]
         public void Setup() => Synthesize(storedItemHasPeriod: true);
@@ -331,8 +394,10 @@ public abstract class DecimalReferenceKeyItemObjectTests
         }
     }
 
-    [TestFixture]
-    public class Given_A_Stored_Item_Without_The_Period : DecimalReferenceKeyItemObjectTests
+    [TestFixture(KeyMember.Decimal)]
+    [TestFixture(KeyMember.Timestamp)]
+    public class Given_A_Stored_Item_Without_The_Period(KeyMember keyMember)
+        : TypedReferenceKeyItemObjectTests(keyMember)
     {
         [SetUp]
         public void Setup() => Synthesize(storedItemHasPeriod: false);

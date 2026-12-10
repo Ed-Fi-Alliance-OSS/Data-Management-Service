@@ -7,6 +7,7 @@ using System.Collections.Immutable;
 using System.Text.Json.Nodes;
 using EdFi.DataManagementService.Backend.External;
 using EdFi.DataManagementService.Backend.External.Plans;
+using EdFi.DataManagementService.Backend.Plans;
 using EdFi.DataManagementService.Core.External.Model;
 using EdFi.DataManagementService.Core.Profile;
 
@@ -3118,10 +3119,12 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
     /// <paramref name="currentState"/> row whose natural-key columns hold the stored row's values gives
     /// the stored side's. Two spellings the database resolves to one document, such as Straße and
     /// Strasse under the SQL Server identity collation, therefore compare equal although they differ by
-    /// more than letter case, as do 1.50 and 1.5 for a decimal member, whose stored identity holds
-    /// the reconstituted 1.5 while its decimal(9,2) column hydrates 1.50. A natural key that resolves
-    /// on neither side compares as the reference identity column it is stored in, and one that
-    /// resolves on only one side matches no stored row.</para>
+    /// more than letter case, as do 1.50 and 1.5 for a decimal member. The stored identity holds each
+    /// member as reconstitution writes it, so the natural-key columns of a current row are read through
+    /// the same conversion: a decimal(9,2) column that hydrates 1.50 stands for the stored 1.5, and a
+    /// SQL Server datetime2 that hydrates with no kind stands for the stored UTC value with a Z. A
+    /// natural key that resolves on neither side compares as the reference identity column it is
+    /// stored in, and one that resolves on only one side matches no stored row.</para>
     /// <para>A table is aligned when a member compares as a column flagged for the SQL Server identity
     /// collation, when a member is a descriptor, whose URI both engines resolve without regard to
     /// letter case, or when a member is part of a reference, which both engines match by the document
@@ -3685,14 +3688,7 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
                     var key = (
                         reference.BindingIndex,
                         AncestorAlignmentScope.JoinNaturalKey(
-                            memberOrdinals.Select(ordinal =>
-                                CurrentValueJson(
-                                    RelationalWriteMergeSupport.NormalizeHydratedValue(
-                                        columns[ordinal],
-                                        row[ordinal]
-                                    )
-                                )
-                            )
+                            memberOrdinals.Select(ordinal => CurrentValueJson(columns[ordinal], row[ordinal]))
                         )
                     );
 
@@ -3729,15 +3725,17 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
             };
 
         // The JSON form a current row's column value takes in the stored document, which stored
-        // identities come from. Reconstitution writes a decimal with its scale normalized, so a
-        // decimal(9,2) column that hydrates 1.50 stands for the 1.5 the stored identity holds.
-        private static string CurrentValueJson(object? value) =>
+        // identities come from, through the conversion reconstitution applies to a hydrated row.
+        // So a decimal(9,2) column that hydrates 1.50 stands for the stored 1.5, and a SQL Server
+        // datetime2 that hydrates 2026-12-09T12:00:00 with no kind stands for the stored
+        // 2026-12-09T12:00:00Z. The stored-side key resolves a descriptor member's URI to its id,
+        // so a descriptor column keeps the id it hydrates.
+        private static string CurrentValueJson(DbColumnModel column, object? value) =>
             value switch
             {
                 null => "null",
-                decimal number => JsonValue
-                    .Create(DecimalValueCanonicalizer.NormalizeScale(number))
-                    .ToJsonString(),
+                _ when column.Kind != ColumnKind.DescriptorFk && column.ScalarType is { } scalarType =>
+                    DocumentReconstituter.ConvertToJsonValue(value, scalarType).ToJsonString(),
                 _ => JsonValue.Create(value)?.ToJsonString() ?? "null",
             };
     }
