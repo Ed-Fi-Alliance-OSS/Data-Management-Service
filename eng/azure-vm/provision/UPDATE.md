@@ -482,12 +482,11 @@ The DS 6.1 template must exist for the running build; builds before 8.0.1-alpha.
 
    ```bash
    python3 ./seed/check-ods-parity.py --package-version 7.3.20067 \
-     --database edfi_st --database edfi_mt --database edfi_mt_t2 --allow-diff schoolyeartype
+     --database edfi_st --database edfi_mt --database edfi_mt_t2
    ```
 
    Expect every populated table to match (1959 students, 9 schools, 2958 enrollments, 999 candidates, 4012 descriptors).
-   `--allow-diff schoolyeartype` covers DS 6.1 templates built before 8.1.1, which seed 1991–2037 (47 rows) where the ODS template seeds 1991–2050 (60 rows). Templates built for 8.1.1 or later seed 1991–2050 and match.
-   For templates built for 8.1.1 or later, omit `--allow-diff schoolyeartype` from the command so a school-year count mismatch fails the comparison. Also verify that the school-year values are exactly 1991–2050; matching counts alone do not establish the year set.
+   A template built before DMS-1633 reports a `DIFF` for `schoolyeartype` with ODS 60, DMS 47, and `MISMATCH`; for such a template, re-run with `--allow-diff schoolyeartype`.
 
 ## Part D: Add the review-variant keys  [pwsh]
 
