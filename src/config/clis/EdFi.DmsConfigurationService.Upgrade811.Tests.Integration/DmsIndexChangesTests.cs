@@ -303,6 +303,66 @@ internal class Given_a_sql_server_index_dependency_reader(string schemaSet)
 
     [TestCase(false)]
     [TestCase(true)]
+    public void It_blocks_the_whole_selection_for_a_named_index_hint_through_a_local_synonym(
+        bool qualifyDatabase
+    )
+    {
+        using var cms = new CmsTestDatabase(DatabaseProvider.Mssql);
+        cms.Create();
+        cms.DeployThrough(CmsTestDatabase.BaselineEnd);
+        string[] Journal() =>
+            cms
+                .Connection.Query<string>($"SELECT ScriptName FROM {cms.JournalTable} ORDER BY ScriptName")
+                .ToArray();
+        var baseline = Journal();
+        var db = _source.Connection;
+        string table = $"[{_index.Schema}].[{_index.Table}]";
+        string database = qualifyDatabase ? $"[{db.Database}]." : "";
+        db.Execute($"CREATE SYNONYM dbo.operator_synonym FOR {database}{table}");
+        try
+        {
+            string view = $"VIEW dbo.operator_view AS SELECT [{_index.FirstKey}] FROM dbo.operator_synonym";
+            db.Execute($"CREATE {view} WITH (INDEX([{_index.Name}]))");
+            int ReadView() => db.QuerySingle<int>("SELECT COUNT(*) FROM dbo.operator_view");
+            ReadView().Should().Be(0);
+
+            var identity = new DmsSchemaIdentity(DmsReleaseInventory.Load());
+            var selection = new UpgradeSelection(cms.Selection, [_source.Primary]);
+            using var output = new StringWriter();
+            var command = UpgradeCommand.CreatePreflight(output, output, identity, new(identity));
+            foreach (var mode in new[] { UpgradeMode.DryRun, UpgradeMode.Apply })
+            {
+                output.GetStringBuilder().Clear();
+                command.Run(mode, selection).Should().Be(1, "{0}", output);
+                output
+                    .ToString()
+                    .Should()
+                    .Contain("cms [Pending]")
+                    .And.Contain("8.1.0 [Blocked]")
+                    .And.Contain(_index.QualifiedName);
+                Journal().Should().Equal(baseline);
+                db.QuerySingle<int>(
+                        "SELECT COUNT(*) FROM sys.indexes WHERE object_id = OBJECT_ID(@table) AND name = @Name AND is_disabled = 0",
+                        new { table, _index.Name }
+                    )
+                    .Should()
+                    .Be(1);
+                ReadView().Should().Be(0);
+            }
+
+            db.Execute($"ALTER {view}");
+            output.GetStringBuilder().Clear();
+            command.Run(UpgradeMode.DryRun, selection).Should().Be(0, "{0}", output);
+            output.ToString().Should().Contain("8.1.0 [Pending]");
+        }
+        finally
+        {
+            db.Execute("DROP VIEW IF EXISTS dbo.operator_view; DROP SYNONYM dbo.operator_synonym;");
+        }
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
     public void It_blocks_a_hinted_view_with_denied_definition(bool canSelectView)
     {
         using var tx = _source.Connection.BeginTransaction();
@@ -320,6 +380,32 @@ internal class Given_a_sql_server_index_dependency_reader(string schemaSet)
             transaction: tx
         );
         AssertIndexBlocked(tx);
+    }
+
+    [Test]
+    public void It_allows_a_synonym_hint_on_a_matching_index_in_another_database()
+    {
+        using var other = new CmsTestDatabase(DatabaseProvider.Mssql);
+        other.Create();
+        string table = $"[{_index.Schema}].[{_index.Table}]";
+        other.Connection.Execute($"CREATE SCHEMA [{_index.Schema}]");
+        other.Connection.Execute($"CREATE TABLE {table} (k int, INDEX [{_index.Name}] (k))");
+
+        using var tx = _source.Connection.BeginTransaction();
+        _source.Connection.Execute(
+            $"CREATE SYNONYM dbo.operator_synonym FOR [{other.Connection.Database}].{table}",
+            transaction: tx
+        );
+        _source.Connection.Execute(
+            $"CREATE VIEW dbo.operator_view AS SELECT k FROM dbo.operator_synonym WITH (INDEX([{_index.Name}]))",
+            transaction: tx
+        );
+        _source
+            .Connection.QuerySingle<int>("SELECT COUNT(*) FROM dbo.operator_view", transaction: tx)
+            .Should()
+            .Be(0);
+        var result = InspectAsReader(tx);
+        result.State.Should().Be(UpgradeState.Pending, "{0}", result.Detail);
     }
 
     [Test]
