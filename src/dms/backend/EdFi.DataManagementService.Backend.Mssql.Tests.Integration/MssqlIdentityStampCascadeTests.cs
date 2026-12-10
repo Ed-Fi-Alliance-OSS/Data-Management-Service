@@ -4,9 +4,12 @@
 // See the LICENSE and NOTICES files in the project root for more information.
 
 using System.Globalization;
+using EdFi.DataManagementService.Backend.External;
+using EdFi.DataManagementService.Backend.Mssql;
 using EdFi.DataManagementService.Backend.Tests.Integration.Common;
 using FluentAssertions;
 using Microsoft.Data.SqlClient;
+using Microsoft.Extensions.Logging.Abstractions;
 using NUnit.Framework;
 
 namespace EdFi.DataManagementService.Backend.Mssql.Tests.Integration;
@@ -15,7 +18,7 @@ namespace EdFi.DataManagementService.Backend.Mssql.Tests.Integration;
 [Category("DatabaseIntegration")]
 [Category("MssqlIntegration")]
 [Category(MssqlCiShards.Shard3)]
-public class MssqlIdentityStampCascadeTests
+public class Given_MssqlIdentityStampCascadeTests
 {
     private const string FixtureRelativePath =
         "src/dms/backend/EdFi.DataManagementService.Backend.Ddl.Tests.Unit/Fixtures/small/identity-references";
@@ -60,7 +63,7 @@ public class MssqlIdentityStampCascadeTests
     }
 
     [Test]
-    public async Task Cascaded_identity_update_bumps_stamps_and_is_visible_in_same_transaction()
+    public async Task It_cascades_identity_updates_bumps_stamps_and_is_visible_in_same_transaction()
     {
         // Arrange — Student → ResourceA/B → KeyUnifiedResource chain
         const string OldStudentUniqueId = "STU-XACT-OLD";
@@ -148,7 +151,31 @@ public class MssqlIdentityStampCascadeTests
         // foreign keys on SQL Server) through the same connection BEFORE COMMIT.
         await using var connection = new SqlConnection(_database.ConnectionString);
         await connection.OpenAsync();
+        var capability = await MssqlCanonicalWriteCapabilityValidator.ValidateAsync(
+            connection,
+            _fixture.MappingSet.Model,
+            CancellationToken.None
+        );
+        capability.IsAvailable.Should().BeTrue();
+        await using var observer = await MssqlCanonicalWriteCountObserver.PrepareAsync(
+            connection,
+            new CanonicalWriteContext(
+                new QualifiedResourceName("Ed-Fi", "Student"),
+                CanonicalWriteOperation.Put,
+                _fixture.MappingSet,
+                null
+            ),
+            capability,
+            new SqlClientPoolClearing(),
+            new CanonicalWriteTelemetry(NullLogger<CanonicalWriteTelemetry>.Instance),
+            CancellationToken.None
+        );
         await using var transaction = (SqlTransaction)await connection.BeginTransactionAsync();
+        await using var session = new RelationalWriteSession(
+            connection,
+            transaction,
+            canonicalWriteCountObserver: observer
+        );
 
         await using (var updateCmd = connection.CreateCommand())
         {
@@ -234,7 +261,19 @@ public class MssqlIdentityStampCascadeTests
         inTxnKeyUnified.ContentVersion.Should().BeGreaterThan(beforeKeyUnified.ContentVersion);
         inTxnKeyUnified.ContentLastModifiedAt.Should().BeAfter(beforeKeyUnified.ContentLastModifiedAt);
 
-        await transaction.CommitAsync();
+        CanonicalWriteCountObservation observation = await observer.CompleteAsync(
+            session,
+            CanonicalWriteKind.Applied,
+            CancellationToken.None
+        );
+        observation
+            .Counts.Should()
+            .Be(
+                new CanonicalWriteCounts(4, 4),
+                "the initiating Student and all three referrers each stamp Document and emit one key-change row"
+            );
+        session.SetCanonicalWriteKind(CanonicalWriteKind.Applied);
+        await session.CommitAsync();
 
         // Post-commit — the propagated identity survives commit on a fresh connection.
         (await ReadIdentityValueAsync("ResourceA", "StudentReference_StudentUniqueId", resourceADocumentId))

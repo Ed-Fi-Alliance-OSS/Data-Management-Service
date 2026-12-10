@@ -4,6 +4,7 @@
 // See the LICENSE and NOTICES files in the project root for more information.
 
 using System.Globalization;
+using EdFi.DataManagementService.Backend.Postgresql;
 using EdFi.DataManagementService.Backend.Tests.Integration.Common;
 using FluentAssertions;
 using Npgsql;
@@ -14,7 +15,7 @@ namespace EdFi.DataManagementService.Backend.Postgresql.Tests.Integration;
 [TestFixture]
 [Category("DatabaseIntegration")]
 [Category("PostgresqlIntegration")]
-public class PostgresqlIdentityStampCascadeTests
+public class Given_PostgresqlIdentityStampCascadeTests
 {
     private const string FixtureRelativePath =
         "src/dms/backend/EdFi.DataManagementService.Backend.Ddl.Tests.Unit/Fixtures/small/identity-references";
@@ -46,7 +47,7 @@ public class PostgresqlIdentityStampCascadeTests
     }
 
     [Test]
-    public async Task Cascaded_identity_update_bumps_stamps_and_is_visible_in_same_transaction()
+    public async Task It_cascades_identity_updates_bumps_stamps_and_is_visible_in_same_transaction()
     {
         // Arrange — Student → ResourceA/B → KeyUnifiedResource chain
         const string OldStudentUniqueId = "STU-XACT-OLD";
@@ -133,7 +134,10 @@ public class PostgresqlIdentityStampCascadeTests
         // observe the cascade through the same connection BEFORE COMMIT.
         await using var connection = new NpgsqlConnection(_database.ConnectionString);
         await connection.OpenAsync();
+        var observer = new PostgresqlCanonicalWriteCountObserver(_fixture.MappingSet.Model);
+        await observer.PrepareAsync(connection, CancellationToken.None);
         await using var transaction = await connection.BeginTransactionAsync();
+        await using var session = new RelationalWriteSession(connection, transaction);
 
         await using (var updateCmd = connection.CreateCommand())
         {
@@ -219,7 +223,18 @@ public class PostgresqlIdentityStampCascadeTests
         inTxnKeyUnified.ContentVersion.Should().BeGreaterThan(beforeKeyUnified.ContentVersion);
         inTxnKeyUnified.ContentLastModifiedAt.Should().BeAfter(beforeKeyUnified.ContentLastModifiedAt);
 
-        await transaction.CommitAsync();
+        CanonicalWriteCountObservation observation = await observer.CompleteAsync(
+            session,
+            CanonicalWriteKind.Applied,
+            CancellationToken.None
+        );
+        observation
+            .Counts.Should()
+            .Be(
+                new CanonicalWriteCounts(4, 4),
+                "the initiating Student and all three referrers each stamp Document and emit one key-change row"
+            );
+        await session.CommitAsync();
 
         // Post-commit — the propagated identity survives commit on a fresh connection.
         (await ReadIdentityValueAsync("ResourceA", "StudentReference_StudentUniqueId", resourceADocumentId))

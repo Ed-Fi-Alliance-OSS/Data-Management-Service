@@ -5,6 +5,7 @@
 
 using System.Data;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using EdFi.DataManagementService.Backend.External;
 using EdFi.DataManagementService.SchemaTools.Introspection;
 using EdFi.DataManagementService.SchemaTools.Provisioning;
@@ -436,6 +437,10 @@ public class Given_Mssql_Provisioning_Rerun_On_Same_Database
     private ProvisionTestHelper.DocumentCacheMutableStateSnapshot? _afterRerun;
     private DateTime _beforeRerunTimestamp;
     private DateTime _afterRerunTimestamp;
+    private string _downgradedTriggerName = null!;
+    private string _effectiveSchemaHashBeforeRerun = null!;
+    private string _effectiveSchemaHashAfterRerun = null!;
+    private string? _restoredTriggerDefinition;
 
     [OneTimeSetUp]
     public void OneTimeSetUp()
@@ -468,6 +473,13 @@ public class Given_Mssql_Provisioning_Rerun_On_Same_Database
         using (var connection = new SqlConnection(connectionString))
         {
             connection.Open();
+            _effectiveSchemaHashBeforeRerun = ReadEffectiveSchemaHash(connection);
+            _downgradedTriggerName = DowngradeOneCanonicalWriteTrigger(connection);
+        }
+
+        using (var connection = new SqlConnection(connectionString))
+        {
+            connection.Open();
             ProvisionTestHelper.InsertRowsThatMustSurviveRerun(connection, "mssql");
             _beforeRerun = ProvisionTestHelper.ReadDocumentCacheMutableStateSnapshot(connection, "mssql");
             _beforeRerunTimestamp = ProvisionTestHelper.AssertCachedContentStamp(
@@ -494,6 +506,8 @@ public class Given_Mssql_Provisioning_Rerun_On_Same_Database
         using (var connection = new SqlConnection(connectionString))
         {
             connection.Open();
+            _effectiveSchemaHashAfterRerun = ReadEffectiveSchemaHash(connection);
+            _restoredTriggerDefinition = ReadTriggerDefinition(connection, _downgradedTriggerName);
             _afterRerun = ProvisionTestHelper.ReadDocumentCacheMutableStateSnapshot(connection, "mssql");
             _afterRerunTimestamp = ProvisionTestHelper.AssertCachedContentStamp(
                 connection,
@@ -540,6 +554,72 @@ public class Given_Mssql_Provisioning_Rerun_On_Same_Database
     {
         _afterRerun.Should().Be(_beforeRerun);
         _afterRerunTimestamp.Should().Be(_beforeRerunTimestamp);
+    }
+
+    [Test]
+    public void It_refreshes_counting_triggers_on_a_compatible_same_hash_provision_rerun()
+    {
+        _effectiveSchemaHashAfterRerun.Should().Be(_effectiveSchemaHashBeforeRerun);
+        _restoredTriggerDefinition.Should().Contain("DMS1017|1|");
+        _restoredTriggerDefinition.Should().NotContain("DMSOLD0|1|");
+    }
+
+    private static string ReadEffectiveSchemaHash(SqlConnection connection)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = "SELECT [EffectiveSchemaHash] FROM [dms].[EffectiveSchema];";
+        return (string)command.ExecuteScalar()!;
+    }
+
+    private static string DowngradeOneCanonicalWriteTrigger(SqlConnection connection)
+    {
+        string triggerName;
+        string definition;
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = """
+                SELECT TOP (1) t.[name], m.[definition]
+                FROM sys.triggers t
+                INNER JOIN sys.sql_modules m ON m.[object_id] = t.[object_id]
+                WHERE t.[parent_class] = 1 AND m.[definition] LIKE '%DMS1017|1|%'
+                ORDER BY t.[name];
+                """;
+            using var reader = command.ExecuteReader();
+            reader.Read().Should().BeTrue("the current generated DDL has counting triggers");
+            triggerName = reader.GetString(0);
+            definition = reader.GetString(1);
+        }
+
+        string alteredDefinition = Regex
+            .Replace(
+                definition,
+                @"^\s*CREATE\s+(?:OR\s+ALTER\s+)?TRIGGER\b",
+                "ALTER TRIGGER",
+                RegexOptions.IgnoreCase
+            )
+            .Replace("DMS1017|1|", "DMSOLD0|1|", StringComparison.Ordinal);
+        alteredDefinition.Should().NotBe(definition);
+
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = alteredDefinition;
+            command.ExecuteNonQuery();
+        }
+
+        return triggerName;
+    }
+
+    private static string? ReadTriggerDefinition(SqlConnection connection, string triggerName)
+    {
+        using var command = connection.CreateCommand();
+        command.CommandText = """
+            SELECT m.[definition]
+            FROM sys.triggers t
+            INNER JOIN sys.sql_modules m ON m.[object_id] = t.[object_id]
+            WHERE t.[name] = @triggerName;
+            """;
+        command.Parameters.AddWithValue("@triggerName", triggerName);
+        return command.ExecuteScalar() as string;
     }
 }
 

@@ -45,6 +45,19 @@ public static class Utility
                 or UpsertResult.UpsertFailureWriteConflict;
 
     /// <summary>
+    /// Returns the bounded database failure class behind a retryable write conflict, or
+    /// <see cref="WriteConflictCause.Unspecified" /> when the result carries none. Diagnostic only.
+    /// </summary>
+    internal static WriteConflictCause GetWriteConflictCause(object? result) =>
+        result switch
+        {
+            DeleteResult.DeleteFailureWriteConflict conflict => conflict.Cause,
+            UpdateResult.UpdateFailureWriteConflict conflict => conflict.Cause,
+            UpsertResult.UpsertFailureWriteConflict conflict => conflict.Cause,
+            _ => WriteConflictCause.Unspecified,
+        };
+
+    /// <summary>
     /// Returns true if the given result represents an unknown backend or system failure. This is the
     /// single source of truth for the circuit-breaker predicate used by the resilience pipeline.
     /// </summary>
@@ -81,11 +94,12 @@ public static class Utility
             retryLogger.LogWarning(
                 "Deadlock retry attempt {DeadlockRetryAttempt}/{DeadlockRetryMaxAttempts} "
                     + "after {DelayMs}ms. OperationType: {OperationType}, "
-                    + "OperationName: {OperationName} - {TraceId}",
+                    + "ConflictCause: {ConflictCause}, OperationName: {OperationName} - {TraceId}",
                 args.AttemptNumber,
                 maxRetryAttempts,
                 args.RetryDelay.TotalMilliseconds,
                 args.Outcome.Result?.GetType().Name,
+                GetWriteConflictCause(args.Outcome.Result),
                 operationName ?? "unknown",
                 traceId ?? "unknown"
             );
@@ -307,11 +321,13 @@ public static class Utility
                 {
                     logger.LogError(
                         "All deadlock retry attempts exhausted for {OperationName} on resource {ResourceName} "
-                            + "(DocumentUuid: {DocumentUuid}) after {AttemptCount} attempts - {TraceId}",
+                            + "(DocumentUuid: {DocumentUuid}) after {AttemptCount} attempts. "
+                            + "ConflictCause: {ConflictCause} - {TraceId}",
                         operationName,
                         resourceName,
                         documentUuid,
                         attemptCount,
+                        GetWriteConflictCause(result),
                         traceId.Value
                     );
                 }
@@ -319,10 +335,12 @@ public static class Utility
                 {
                     logger.LogWarning(
                         "Operation {OperationName} on resource {ResourceName} (DocumentUuid: {DocumentUuid}) "
-                            + "returned retryable result but retries are disabled - {TraceId}",
+                            + "returned retryable result but retries are disabled. "
+                            + "ConflictCause: {ConflictCause} - {TraceId}",
                         operationName,
                         resourceName,
                         documentUuid,
+                        GetWriteConflictCause(result),
                         traceId.Value
                     );
                 }

@@ -48,6 +48,7 @@ internal class DeleteByIdHandler(ILogger _logger, ResiliencePipeline _resilience
                         MappingSet: mappingSet
                     )
                     {
+                        TenantKey = requestInfo.FrontendRequest.Tenant ?? string.Empty,
                         AuthorizationContext = RelationalAuthorizationContext.Create(
                             requestInfo.ClientAuthorizations,
                             requestInfo.ApplicationContext?.CreatorOwnershipTokenId,

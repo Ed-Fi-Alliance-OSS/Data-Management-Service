@@ -55,7 +55,11 @@ public class Given_MssqlRelationalWriteSessionFactory
                 }
             ),
             Options.Create(new DatabaseOptions { IsolationLevel = IsolationLevel.Snapshot }),
-            NullLogger<MssqlRelationalWriteSessionFactory>.Instance
+            NullLogger<MssqlRelationalWriteSessionFactory>.Instance,
+            new MssqlCanonicalWriteCapabilityCache(),
+            new SqlClientPoolClearing(),
+            new CanonicalWriteTelemetry(NullLogger<CanonicalWriteTelemetry>.Instance),
+            TimeProvider.System
         );
 
         await using var session = await sut.CreateAsync();

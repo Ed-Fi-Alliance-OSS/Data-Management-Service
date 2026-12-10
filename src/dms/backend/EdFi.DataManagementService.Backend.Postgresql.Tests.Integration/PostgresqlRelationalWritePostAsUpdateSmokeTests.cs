@@ -82,6 +82,24 @@ internal sealed class GatedFirstWriteSessionFactory(
 
         return session;
     }
+
+    public async Task<IRelationalWriteSession> CreateAsync(
+        CanonicalWriteContext context,
+        CancellationToken cancellationToken = default
+    )
+    {
+        IRelationalWriteSession session = await innerFactory.CreateAsync(context, cancellationToken);
+        try
+        {
+            await coordinator.WaitForFirstWriteSessionWindowAsync(cancellationToken);
+            return session;
+        }
+        catch
+        {
+            await session.DisposeAsync();
+            throw;
+        }
+    }
 }
 
 file static class PostAsUpdateIntegrationTestSupport

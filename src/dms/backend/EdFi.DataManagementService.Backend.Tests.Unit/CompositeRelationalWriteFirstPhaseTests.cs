@@ -1347,6 +1347,82 @@ public class Given_The_Composite_Relational_Write_First_Phase
         session.Commands.Should().ContainSingle();
     }
 
+    /// <summary>
+    /// A SQL Server POST of a Program, whose natural key holds an abstract reference and a descriptor,
+    /// captures through the forced-order statement on the single composite path and decodes its one result set.
+    /// </summary>
+    [Test]
+    public async Task It_captures_a_sql_server_reference_key_post_with_the_forced_order_statement_in_one_composite_command()
+    {
+        var input = CreateProgramPostInput();
+        var session = new ScriptedWriteSession(CreateCaptureReader(target: null));
+
+        var resolution = await CreateSut().ResolveAsync(input, session);
+
+        resolution.ImmediateResult.Should().BeNull();
+        resolution
+            .Outcome!.ExecutionRequest.TargetContext.Should()
+            .BeOfType<RelationalWriteTargetContext.CreateNew>();
+        resolution.Outcome.LockedTarget.Should().BeNull();
+        ShouldCarryTheForcedOrderProgramCapture(
+            session.Commands.Should().ContainSingle().Subject.CommandText
+        );
+    }
+
+    /// <summary>
+    /// A deferred stored-ownership failure sends the same POST down the ordered-segments path. For an existing
+    /// target, its capture-only first command carries the forced-order statement, the target it decodes selects
+    /// Update, and the deferred failure is returned in the ownership slot with no other command sent. Only that
+    /// slot returns the deferred failure, so the result shows which path ran.
+    /// </summary>
+    [Test]
+    public async Task It_captures_a_sql_server_reference_key_post_with_the_forced_order_statement_in_the_ordered_segments_first_command()
+    {
+        var deferred = RelationalWriteExecutorResults.BuildSecurityConfigurationFailureResult(
+            RelationalWriteOperationKind.Post,
+            ["ownership token cap"]
+        );
+        var target = new CapturedTarget(345L, 44L, ExistingDocumentUuid.Value);
+        var input = CreateProgramPostInput() with { DeferredStoredOwnershipFailureResult = deferred };
+        var session = new ScriptedWriteSession(CreateCaptureReader(target));
+
+        var resolution = await CreateSut().ResolveAsync(input, session);
+
+        resolution.ImmediateResult.Should().Be(AttributedTo(deferred, UpsertTargetAction.Update));
+        resolution.Outcome.Should().BeNull();
+        ShouldCarryTheForcedOrderProgramCapture(
+            session.Commands.Should().ContainSingle().Subject.CommandText
+        );
+    }
+
+    private static RelationalWriteExecutorInput CreateProgramPostInput()
+    {
+        var mappingSet = NaturalKeyLookupTestMappingSets.Ds52(SqlDialect.Mssql);
+
+        return CreateInput(
+            RelationalWriteOperationKind.Post,
+            includeReadPlan: false,
+            mappingSet: mappingSet,
+            writePlan: mappingSet.WritePlansByResource[NaturalKeyCaptureTestIdentities.Program],
+            target: new RelationalWriteTargetRequest.Post(
+                NaturalKeyCaptureTestIdentities.ProgramIdentity(),
+                CandidateDocumentUuid
+            )
+        );
+    }
+
+    private static void ShouldCarryTheForcedOrderProgramCapture(string commandText)
+    {
+        commandText
+            .Should()
+            .Contain("FROM (SELECT (SELECT t1.[DocumentId] FROM [edfi].[EducationOrganizationIdentity] t1")
+            .And.Contain("CROSS APPLY (SELECT (SELECT root.[DocumentId] FROM [edfi].[Program] root")
+            .And.Contain(
+                "INNER JOIN [dms].[Document] d WITH (UPDLOCK, ROWLOCK) ON d.[DocumentId] = nk.[DocumentId]"
+            )
+            .And.Contain("OPTION (FORCE ORDER);");
+    }
+
     private static CompositeRelationalWriteFirstPhase CreateSut(
         INaturalKeyLookupCommandBuilder? lookupCommandBuilder = null,
         IRelationshipAuthorizationProviderFailureExtractor? providerFailureExtractor = null,
@@ -1384,15 +1460,17 @@ public class Given_The_Composite_Relational_Write_First_Phase
         bool includeReadPlan = true,
         SqlDialect dialect = SqlDialect.Pgsql,
         IReadOnlyList<DocumentReference>? documentReferences = null,
-        IReadOnlyList<DescriptorReference>? descriptorReferences = null
+        IReadOnlyList<DescriptorReference>? descriptorReferences = null,
+        MappingSet? mappingSet = null,
+        ResourceWritePlan? writePlan = null,
+        RelationalWriteTargetRequest? target = null
     )
     {
         var rootPlan = Given_Default_Relational_Write_Executor.CreateRootPlan();
-        var resourceModel = Given_Default_Relational_Write_Executor.CreateRelationalResourceModel(
-            rootPlan.TableModel
-        );
-        var writePlan = new ResourceWritePlan(resourceModel, [rootPlan]);
-        var mappingSet = Given_Default_Relational_Write_Executor.CreateMappingSet(
+        var resourceModel = writePlan?.Model
+            ?? Given_Default_Relational_Write_Executor.CreateRelationalResourceModel(rootPlan.TableModel);
+        writePlan ??= new ResourceWritePlan(resourceModel, [rootPlan]);
+        mappingSet ??= Given_Default_Relational_Write_Executor.CreateMappingSet(
             resourceModel,
             [rootPlan],
             dialect
@@ -1401,15 +1479,23 @@ public class Given_The_Composite_Relational_Write_First_Phase
         return new RelationalWriteExecutorInput(
             mappingSet,
             operationKind,
-            operationKind is RelationalWriteOperationKind.Put
-                ? new RelationalWriteTargetRequest.Put(ExistingDocumentUuid)
-                : new RelationalWriteTargetRequest.Post(
-                    new DocumentIdentity([new DocumentIdentityElement(new JsonPath("$.schoolId"), "255901")]),
-                    CandidateDocumentUuid
+            target
+                ?? (
+                    operationKind is RelationalWriteOperationKind.Put
+                        ? new RelationalWriteTargetRequest.Put(ExistingDocumentUuid)
+                        : new RelationalWriteTargetRequest.Post(
+                            new DocumentIdentity([
+                                new DocumentIdentityElement(new JsonPath("$.schoolId"), "255901"),
+                            ]),
+                            CandidateDocumentUuid
+                        )
                 ),
             writePlan,
             includeReadPlan
-                ? Given_Default_Relational_Write_Executor.CreateReadPlan(resourceModel, dialect)
+                ? Given_Default_Relational_Write_Executor.CreateReadPlan(
+                    resourceModel,
+                    mappingSet.Key.Dialect
+                )
                 : null,
             JsonNode.Parse("""{"schoolId":255901,"name":"Lincoln High"}""")!,
             allowIdentityUpdates: false,

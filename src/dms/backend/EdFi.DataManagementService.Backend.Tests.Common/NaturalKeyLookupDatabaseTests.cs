@@ -107,6 +107,24 @@ public abstract class NaturalKeyLookupDatabaseTests
 
     private bool IsPgsql => Dialect == SqlDialect.Pgsql;
 
+    /// <summary>The compiled DS 5.2 mapping set the fixture's database was provisioned from.</summary>
+    private protected MappingSet MappingSet => _mappingSet;
+
+    /// <summary>The seeded School's document, for School 255901.</summary>
+    private protected long SchoolDocumentId => _schoolDocumentId;
+
+    private protected static QualifiedResourceName StudentProgramAssociation => _studentProgramAssociation;
+
+    /// <summary>The seeded StudentProgramAssociation's document.</summary>
+    private protected long AssociationDocumentId => _associationDocumentId;
+
+    /// <summary>
+    /// The seeded StudentProgramAssociation's identity. Its Program reference carries the program type
+    /// descriptor, so one lookup depends on another.
+    /// </summary>
+    private protected static DocumentIdentity SeededAssociationIdentity =>
+        CaptureAssociationIdentity(ProgramName);
+
     private string Q(string name) => IsPgsql ? $"\"{name}\"" : $"[{name}]";
 
     private string Table(string schema, string name) => $"{Q(schema)}.{Q(name)}";
@@ -144,7 +162,13 @@ public abstract class NaturalKeyLookupDatabaseTests
     {
         if (_transaction is not null)
         {
-            await _transaction.RollbackAsync();
+            // The SQL Server composite prologue sets XACT_ABORT ON, so a failing capture has already rolled the
+            // transaction back on the server, and SqlClient then reports it complete by clearing Connection.
+            if (_transaction.Connection is not null)
+            {
+                await _transaction.RollbackAsync();
+            }
+
             await _transaction.DisposeAsync();
         }
 
@@ -756,9 +780,80 @@ public abstract class NaturalKeyLookupDatabaseTests
 
         var act = () => CaptureAsync(_program, CaptureProgramIdentity(ProgramName, CareerUri));
 
-        var exception = (await act.Should().ThrowAsync<DbException>()).Which;
+        AssertMoreThanOneRowFailure((await act.Should().ThrowAsync<DbException>()).Which);
+    }
 
-        // A multi-row scalar subquery: PostgreSQL SQLSTATE 21000, SQL Server error 512. Never a silent pick.
+    [Test]
+    public async Task It_fails_the_capture_when_a_referenced_identity_admits_more_than_one_row()
+    {
+        await ExecuteAsync(
+            _connection,
+            _transaction,
+            $"ALTER TABLE {Table("edfi", "Program")} DROP CONSTRAINT {Q("UX_Program_NK")};"
+        );
+        await InsertProgramAsync(_connection, ProgramName, CareerDescriptorId, _transaction);
+
+        // The association's key references the now-duplicated Program, so the lookup, not the root, sees two rows.
+        var act = () => CaptureAsync(_studentProgramAssociation, CaptureAssociationIdentity(ProgramName));
+
+        AssertMoreThanOneRowFailure((await act.Should().ThrowAsync<DbException>()).Which);
+    }
+
+    [Test]
+    public async Task It_fails_the_capture_when_a_descriptor_identity_admits_more_than_one_row()
+    {
+        var descriptor = Table("dms", "Descriptor");
+        await ExecuteAsync(
+            _connection,
+            _transaction,
+            IsPgsql
+                ? """
+                DROP INDEX "dms"."UX_Descriptor_UriLowered_ResourceKeyId";
+                """
+                : $"""
+                DROP INDEX [UX_Descriptor_UriLowered_ResourceKeyId] ON {descriptor};
+                """
+        );
+        await InsertDescriptorAsync(
+            _connection,
+            DuplicateDescriptorDocumentId,
+            DuplicateDescriptorId,
+            _programTypeDescriptor,
+            ProgramTypeNamespace.ToUpperInvariant(),
+            CareerCodeValue,
+            _transaction
+        );
+
+        var act = () => CaptureAsync(_program, CaptureProgramIdentity(ProgramName, CareerUri));
+
+        AssertMoreThanOneRowFailure((await act.Should().ThrowAsync<DbException>()).Which);
+    }
+
+    [Test]
+    public async Task It_captures_nothing_when_a_referenced_identity_is_not_stored()
+    {
+        // The stored association proves the identity paths reach the capture, so the miss below is the lookup's.
+        (await CaptureAsync(_studentProgramAssociation, CaptureAssociationIdentity(ProgramName)))
+            .Should()
+            .Equal(_associationDocumentId);
+        (await CaptureAsync(_studentProgramAssociation, CaptureAssociationIdentity("Unknown Program")))
+            .Should()
+            .BeEmpty();
+    }
+
+    [Test]
+    public async Task It_captures_nothing_when_a_descriptor_uri_is_not_stored()
+    {
+        (await CaptureAsync(_program, CaptureProgramIdentity(ProgramName, $"{ProgramTypeNamespace}#Missing")))
+            .Should()
+            .BeEmpty();
+    }
+
+    /// <summary>
+    /// A multi-row scalar subquery: PostgreSQL SQLSTATE 21000, SQL Server error 512. Never a silent pick.
+    /// </summary>
+    private void AssertMoreThanOneRowFailure(DbException exception)
+    {
         if (IsPgsql)
         {
             exception.SqlState.Should().Be("21000");
@@ -932,34 +1027,54 @@ public abstract class NaturalKeyLookupDatabaseTests
         ]);
 
     /// <summary>
-    /// Runs the POST capture predicate the way the capture statement embeds it, over <c>dms.Document d</c>,
-    /// on the real session executor.
+    /// Runs the POST capture statement production runs: the composite command the first phase seals around
+    /// <see cref="RelationalWriteTargetLookupSupport.AppendNaturalKeyCaptureTarget"/>, executed on the real
+    /// session. Returns the captured document id, or nothing when no target matched.
     /// </summary>
-    private Task<List<long>> CaptureAsync(QualifiedResourceName resource, DocumentIdentity identity)
+    private Task<List<long>> CaptureAsync(QualifiedResourceName resource, DocumentIdentity identity) =>
+        CaptureAsync(_connection, _transaction, resource, identity);
+
+    /// <summary>
+    /// Runs the POST capture statement on <paramref name="connection"/> and <paramref name="transaction"/>, so a
+    /// test can end the transaction, and with it the capture's row lock, as soon as the capture returns.
+    /// </summary>
+    private protected async Task<List<long>> CaptureAsync(
+        DbConnection connection,
+        DbTransaction transaction,
+        QualifiedResourceName resource,
+        DocumentIdentity identity
+    )
     {
-        var predicate = RelationalWriteTargetLookupSupport.BuildNaturalKeyCaptureTargetPredicate(
+        var capture = BuildCaptureCommand(resource, identity);
+
+        var outcomes = await new RelationalCompositeCommandExecution().ExecuteAsync(
+            new RelationalWriteSession(connection, transaction),
+            capture.Command
+        );
+        var captured = (RelationalCompositeCapturedTarget?)
+            outcomes.Single(outcome => outcome.Ordinal == capture.Ordinal).Value;
+
+        return captured is null ? [] : [captured.DocumentId];
+    }
+
+    /// <summary>The sealed composite command holding only the POST capture statement, and that statement's ordinal.</summary>
+    private protected (RelationalCompositeCommand Command, int Ordinal) BuildCaptureCommand(
+        QualifiedResourceName resource,
+        DocumentIdentity identity
+    )
+    {
+        IRelationalCompositeCommandDialect compositeDialect = IsPgsql
+            ? PgsqlCompositeCommandDialect.Instance
+            : MssqlCompositeCommandDialect.Instance;
+        var compositeBuilder = new RelationalCompositeCommandBuilder(compositeDialect);
+        var captureOrdinal = RelationalWriteTargetLookupSupport.AppendNaturalKeyCaptureTarget(
+            compositeBuilder,
             _mappingSet,
             _mappingSet.WritePlansByResource[resource],
             identity
         );
 
-        return ExecuteAsync(
-            new RelationalCommand(
-                $"SELECT d.{Q("DocumentId")} FROM {Table("dms", "Document")} d WHERE {predicate.CommandText};",
-                predicate.Parameters
-            ),
-            static async (reader, cancellationToken) =>
-            {
-                List<long> documentIds = [];
-
-                while (await reader.ReadAsync(cancellationToken))
-                {
-                    documentIds.Add(reader.GetFieldValue<long>(0));
-                }
-
-                return documentIds;
-            }
-        );
+        return (compositeBuilder.Seal(), captureOrdinal);
     }
 
     private Task<RelationalWriteTargetLookupResult> ProbeDescriptorTargetAsync(
@@ -1004,6 +1119,16 @@ public abstract class NaturalKeyLookupDatabaseTests
             ),
             ("$.programName", programName),
             ("$.programTypeDescriptor", programTypeUri)
+        );
+
+    private static DocumentIdentity CaptureAssociationIdentity(string programName) =>
+        CaptureIdentity(
+            ("$.beginDate", _beginDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)),
+            ("$.educationOrganizationReference.educationOrganizationId", Text(SchoolId)),
+            ("$.programReference.educationOrganizationId", Text(SchoolId)),
+            ("$.programReference.programName", programName),
+            ("$.programReference.programTypeDescriptor", CareerUri),
+            ("$.studentReference.studentUniqueId", StudentUniqueId)
         );
 
     private static DocumentIdentity CaptureIdentity(params (string Path, string Value)[] elements) =>

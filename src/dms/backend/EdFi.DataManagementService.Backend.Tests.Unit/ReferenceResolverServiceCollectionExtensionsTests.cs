@@ -8,6 +8,7 @@ using EdFi.DataManagementService.Backend.External.Plans;
 using EdFi.DataManagementService.Backend.Mssql;
 using EdFi.DataManagementService.Backend.Plans;
 using EdFi.DataManagementService.Backend.Postgresql;
+using EdFi.DataManagementService.Backend.Tests.Common;
 using EdFi.DataManagementService.Backend.Tests.Unit.TestSupport;
 using EdFi.DataManagementService.Core.Configuration;
 using EdFi.DataManagementService.Core.DocumentCache;
@@ -102,6 +103,69 @@ public class Given_ReferenceResolver_Service_Collection_Extensions
             .Be(
                 registerSupervisor ? provider.GetRequiredService<IDocumentCacheProjectionSupervisor>() : null
             );
+    }
+
+    [Test]
+    public void It_routes_unavailable_canonical_write_warnings_to_the_registered_logger()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<ILoggerFactory>(NullLoggerFactory.Instance);
+        services.AddSingleton(typeof(ILogger<>), typeof(NullLogger<>));
+        services.AddSingleton(A.Fake<IReadableProfileProjector>());
+        var logger = new CanonicalWriteRecordingLogger();
+        services.AddSingleton<ILogger<CanonicalWriteTelemetry>>(logger);
+        services.AddReferenceResolver<
+            ThrowingNaturalKeyLookupCommandBuilder,
+            TestRelationalCommandExecutor,
+            TestRelationalWriteSessionFactory,
+            TestDocumentHydrator,
+            TestSessionDocumentHydrator
+        >();
+        using var serviceProvider = BuildServiceProvider(services);
+
+        serviceProvider
+            .GetRequiredService<ICanonicalWriteTelemetry>()
+            .RecordUnavailable(
+                new CanonicalWriteContext(
+                    new QualifiedResourceName("ed-fi", "School"),
+                    CanonicalWriteOperation.Put,
+                    CandidateProbePlannerInputs.CreateDescriptorMappingSet(SqlDialect.Pgsql),
+                    null
+                ),
+                CanonicalWriteUnavailableReason.ObservationFailed
+            );
+
+        logger
+            .Warnings.Should()
+            .ContainSingle()
+            .Which.Should()
+            .Contain("postgresql")
+            .And.Contain("ed-fi.School")
+            .And.Contain("observationFailed");
+    }
+
+    private sealed class CanonicalWriteRecordingLogger : ILogger<CanonicalWriteTelemetry>
+    {
+        public List<string> Warnings { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter
+        )
+        {
+            if (logLevel == LogLevel.Warning)
+            {
+                Warnings.Add(formatter(state, exception));
+            }
+        }
     }
 
     [Test]

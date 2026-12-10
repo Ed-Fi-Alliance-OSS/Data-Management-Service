@@ -941,14 +941,19 @@ internal sealed class CompositeRelationalWriteFirstPhase(
         RelationalWriteExecutorInput input
     )
     {
+        if (input.TargetRequest is RelationalWriteTargetRequest.Post(var documentIdentity, _))
+        {
+            RelationalWriteTargetLookupSupport.AppendNaturalKeyCaptureTarget(
+                builder,
+                input.MappingSet,
+                input.WritePlan,
+                documentIdentity
+            );
+            return;
+        }
+
         var capturePredicate = input.TargetRequest switch
         {
-            RelationalWriteTargetRequest.Post(var documentIdentity, _) =>
-                RelationalWriteTargetLookupSupport.BuildNaturalKeyCaptureTargetPredicate(
-                    input.MappingSet,
-                    input.WritePlan,
-                    documentIdentity
-                ),
             RelationalWriteTargetRequest.Put(var documentUuid) =>
                 RelationalWriteTargetLookupSupport.BuildDocumentUuidCaptureTargetPredicate(
                     input.MappingSet,
@@ -1180,7 +1185,10 @@ internal sealed class CompositeRelationalWriteFirstPhase(
             // maps to the same retryable write-conflict result the executor's failure mapper would produce.
             _ when IsAttributableToCustomView(customViewPlan, failureContext) =>
                 _writeExceptionClassifier.IsTransientFailure(exception)
-                    ? BuildTransientWriteConflictResult(input.OperationKind)
+                    ? BuildTransientWriteConflictResult(
+                        input.OperationKind,
+                        _writeExceptionClassifier.GetTransientFailureCause(exception)
+                    )
                     : throw new CustomViewAuthorizationValidationException(exception),
             _ => null,
         };
@@ -1190,15 +1198,16 @@ internal sealed class CompositeRelationalWriteFirstPhase(
     /// mapping so a deadlock in the opening command answers the same retryable 409 as one in the DML.
     /// </summary>
     private static RelationalWriteExecutorResult BuildTransientWriteConflictResult(
-        RelationalWriteOperationKind operationKind
+        RelationalWriteOperationKind operationKind,
+        WriteConflictCause cause
     ) =>
         operationKind switch
         {
             RelationalWriteOperationKind.Post => new RelationalWriteExecutorResult.Upsert(
-                new UpsertResult.UpsertFailureWriteConflict()
+                new UpsertResult.UpsertFailureWriteConflict(cause)
             ),
             RelationalWriteOperationKind.Put => new RelationalWriteExecutorResult.Update(
-                new UpdateResult.UpdateFailureWriteConflict()
+                new UpdateResult.UpdateFailureWriteConflict(cause)
             ),
             _ => throw new ArgumentOutOfRangeException(nameof(operationKind), operationKind, null),
         };

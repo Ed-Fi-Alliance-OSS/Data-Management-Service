@@ -668,6 +668,8 @@ BEGIN
         [DocumentId] bigint NOT NULL PRIMARY KEY,
         [ContentVersion] bigint NOT NULL
     );
+    DECLARE @dmsCanonicalStampRows bigint = 0;
+    DECLARE @dmsCanonicalHistoryRows bigint = 0;
     INSERT INTO @stamped ([DocumentId], [ContentVersion])
     SELECT d.[DocumentId], d.[ContentVersion]
     FROM [dms].[Document] d
@@ -692,6 +694,7 @@ BEGIN
         OUTPUT inserted.[DocumentId], inserted.[ContentVersion] INTO @stamped
         FROM [dms].[Document] d
         INNER JOIN affectedDocs a ON d.[DocumentId] = a.[DocumentId];
+        SET @dmsCanonicalStampRows += ROWCOUNT_BIG();
     END
     IF EXISTS (SELECT 1 FROM @stamped)
     BEGIN
@@ -724,6 +727,11 @@ BEGIN
             INNER JOIN @stamped s ON s.[DocumentId] = r.[DocumentId];
         END
     END
+DECLARE @dmsCanonicalToken nvarchar(32) = TRY_CONVERT(nvarchar(32), SESSION_CONTEXT(N'edfi.dms.canonical_write'));
+IF (EXISTS (SELECT 1 FROM inserted) OR EXISTS (SELECT 1 FROM deleted)) AND @dmsCanonicalToken IS NOT NULL AND LEN(@dmsCanonicalToken) = 32 AND @dmsCanonicalToken NOT LIKE '%[^0-9a-f]%'
+BEGIN
+    RAISERROR(N'DMS1017|1|%s|%I64d|%I64d', 10, 1, @dmsCanonicalToken, @dmsCanonicalStampRows, @dmsCanonicalHistoryRows);
+END;
 END;
 GO
 
@@ -870,6 +878,8 @@ BEGIN
         [DocumentId] bigint NOT NULL PRIMARY KEY,
         [ContentVersion] bigint NOT NULL
     );
+    DECLARE @dmsCanonicalStampRows bigint = 0;
+    DECLARE @dmsCanonicalHistoryRows bigint = 0;
     INSERT INTO @stamped ([DocumentId], [ContentVersion])
     SELECT d.[DocumentId], d.[ContentVersion]
     FROM [dms].[Document] d
@@ -894,6 +904,7 @@ BEGIN
         OUTPUT inserted.[DocumentId], inserted.[ContentVersion] INTO @stamped
         FROM [dms].[Document] d
         INNER JOIN affectedDocs a ON d.[DocumentId] = a.[DocumentId];
+        SET @dmsCanonicalStampRows += ROWCOUNT_BIG();
     END
     IF EXISTS (SELECT 1 FROM @stamped)
     BEGIN
@@ -941,6 +952,7 @@ BEGIN
             del.[DocumentId]
         FROM deleted del
         INNER JOIN [dms].[Document] doc ON doc.[DocumentId] = del.[DocumentId];
+        SET @dmsCanonicalHistoryRows += ROWCOUNT_BIG();
     END
     IF EXISTS (SELECT 1 FROM deleted) AND EXISTS (SELECT 1 FROM inserted)
     BEGIN
@@ -968,8 +980,14 @@ BEGIN
             INNER JOIN inserted i ON i.[DocumentId] = cd.[DocumentId]
             INNER JOIN deleted del ON del.[DocumentId] = i.[DocumentId]
             INNER JOIN [dms].[Document] doc ON doc.[DocumentId] = i.[DocumentId];
+            SET @dmsCanonicalHistoryRows += ROWCOUNT_BIG();
         END
     END
+    DECLARE @dmsCanonicalToken nvarchar(32) = TRY_CONVERT(nvarchar(32), SESSION_CONTEXT(N'edfi.dms.canonical_write'));
+    IF (EXISTS (SELECT 1 FROM inserted) OR EXISTS (SELECT 1 FROM deleted)) AND @dmsCanonicalToken IS NOT NULL AND LEN(@dmsCanonicalToken) = 32 AND @dmsCanonicalToken NOT LIKE '%[^0-9a-f]%'
+    BEGIN
+        RAISERROR(N'DMS1017|1|%s|%I64d|%I64d', 10, 1, @dmsCanonicalToken, @dmsCanonicalStampRows, @dmsCanonicalHistoryRows);
+    END;
 END;
 GO
 

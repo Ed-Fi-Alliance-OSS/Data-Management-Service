@@ -7,6 +7,7 @@ using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
 using System.Text.RegularExpressions;
 using EdFi.DataManagementService.Backend;
+using EdFi.DataManagementService.Core.External.Backend;
 using Microsoft.Data.SqlClient;
 
 namespace EdFi.DataManagementService.Backend.Mssql;
@@ -123,6 +124,25 @@ internal sealed partial class MssqlRelationalWriteExceptionClassifier : IRelatio
                     or RepeatableReadValidationFailureNumber
                     or UpdateConflictNumber
                     or DependencyFailureNumber;
+    }
+
+    public WriteConflictCause GetTransientFailureCause(DbException exception)
+    {
+        ArgumentNullException.ThrowIfNull(exception);
+
+        return exception is SqlException sqlException
+            ? sqlException.Number switch
+            {
+                DeadlockVictimNumber => WriteConflictCause.Deadlock,
+                LockRequestTimeoutNumber => WriteConflictCause.LockTimeout,
+                SnapshotIsolationUpdateConflictNumber
+                or SerializableValidationFailureNumber
+                or RepeatableReadValidationFailureNumber
+                or UpdateConflictNumber
+                or DependencyFailureNumber => WriteConflictCause.SerializationFailure,
+                _ => WriteConflictCause.Unspecified,
+            }
+            : WriteConflictCause.Unspecified;
     }
 
     private static RelationalWriteExceptionClassification BuildConstraintClassification(

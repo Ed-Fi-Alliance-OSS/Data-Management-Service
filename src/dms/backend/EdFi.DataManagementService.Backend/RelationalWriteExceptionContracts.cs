@@ -7,6 +7,7 @@ using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
 using EdFi.DataManagementService.Backend.External;
 using EdFi.DataManagementService.Backend.External.Plans;
+using EdFi.DataManagementService.Core.External.Backend;
 
 namespace EdFi.DataManagementService.Backend;
 
@@ -48,6 +49,12 @@ public interface IRelationalWriteExceptionClassifier
     /// retried, so the distinction is one of diagnosis, not of safety.
     /// </summary>
     bool IsTransientFailure(DbException exception);
+
+    /// <summary>
+    /// Reports the bounded diagnostic class of a failure for which
+    /// <see cref="IsTransientFailure"/> is true. The label never affects retry eligibility.
+    /// </summary>
+    WriteConflictCause GetTransientFailureCause(DbException exception) => WriteConflictCause.Unspecified;
 }
 
 public abstract record RelationalWriteExceptionClassification

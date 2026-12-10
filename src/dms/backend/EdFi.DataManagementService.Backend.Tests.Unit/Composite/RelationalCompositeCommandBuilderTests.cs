@@ -15,6 +15,20 @@ public class Given_A_Relational_Composite_Command_Builder
 {
     private const string TargetPredicate = "d.\"DocumentUuid\" = @documentUuid_s0";
 
+    private const string LookupSource =
+        "(SELECT (SELECT root.[DocumentId] FROM [edfi].[School] root WHERE root.[SchoolId] = @nk1_s0) "
+        + "AS [DocumentId]) nk";
+
+    private const string SourcedTargetPredicate =
+        "d.[DocumentId] = nk.[DocumentId] AND d.[ResourceKeyId] = @resourceKeyId_s0";
+
+    private static int AppendSourcedCapture(RelationalCompositeCommandBuilder builder) =>
+        builder.AppendCaptureTarget(
+            SourcedTargetPredicate,
+            [Allocate(builder, "nk1", 0), Allocate(builder, "resourceKeyId", 0)],
+            LookupSource
+        );
+
     private static RelationalCompositeCommandBuilder CreateBuilder(
         SqlDialect dialect = SqlDialect.Pgsql,
         IEnumerable<string>? reservedParameterNames = null
@@ -107,6 +121,40 @@ public class Given_A_Relational_Composite_Command_Builder
         act.Should()
             .Throw<InvalidOperationException>()
             .WithMessage("*repeats the captured target predicate*");
+    }
+
+    [Test]
+    public void It_passes_a_lookup_source_to_the_carrier()
+    {
+        var builder = CreateBuilder(SqlDialect.Mssql);
+        var ordinal = AppendSourcedCapture(builder);
+
+        builder
+            .Seal()
+            .StatementsInOrder.Single(statement => statement.Ordinal == ordinal)
+            .Sql.Should()
+            .Be(builder.Carrier.EmitCaptureTarget(SourcedTargetPredicate, LookupSource));
+    }
+
+    [Test]
+    public void It_fails_the_build_when_a_later_statement_repeats_the_captured_lookup_source()
+    {
+        var builder = CreateBuilder(SqlDialect.Mssql);
+        AppendSourcedCapture(builder);
+
+        // The natural-key lookup lives in the source, so repeating it re-observes the target as a fresh
+        // predicate would.
+        var act = () =>
+            builder.Append(
+                "stored-namespace-auth",
+                $"SELECT 1 FROM {LookupSource};",
+                [],
+                RelationalCompositeResultShape.Scalar
+            );
+
+        act.Should()
+            .Throw<InvalidOperationException>()
+            .WithMessage("*repeats the captured target lookup source*");
     }
 
     [Test]

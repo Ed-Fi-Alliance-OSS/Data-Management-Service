@@ -161,7 +161,24 @@ internal sealed class DefaultRelationalWriteExecutor(
         IRelationalWriteSession createdSession;
         try
         {
-            createdSession = await _writeSessionFactory.CreateAsync(cancellationToken).ConfigureAwait(false);
+            var canonicalWriteContext = new CanonicalWriteContext(
+                input.WritePlan.Model.Resource,
+                input.OperationKind switch
+                {
+                    RelationalWriteOperationKind.Post => CanonicalWriteOperation.Post,
+                    RelationalWriteOperationKind.Put => CanonicalWriteOperation.Put,
+                    _ => throw new ArgumentOutOfRangeException(
+                        nameof(input),
+                        input.OperationKind,
+                        "Unsupported relational write operation."
+                    ),
+                },
+                input.MappingSet,
+                DocumentCacheTelemetryTargetKeyResolver.Resolve(_dataStoreSelection, input.TenantKey)
+            );
+            createdSession = await _writeSessionFactory
+                .CreateAsync(canonicalWriteContext, cancellationToken)
+                .ConfigureAwait(false);
         }
         catch (DbException ex)
         {
@@ -430,6 +447,7 @@ internal sealed class DefaultRelationalWriteExecutor(
                 // ContentVersion since it was observed. A no-op without the proof is a decode bug,
                 // not a fall-back-to-query situation.
                 ValidateGuardedNoOpLockProof(lockedTarget, guardedTarget, writeSession);
+                writeSession.SetCanonicalWriteKind(CanonicalWriteKind.NoOp);
 
                 var guardedNoOpEtag = ComposeCommittedEtag(
                     executionRequest,
@@ -469,6 +487,7 @@ internal sealed class DefaultRelationalWriteExecutor(
                     persistedTarget,
                     committedEtag
                 );
+                writeSession.SetCanonicalWriteKind(CanonicalWriteKind.Applied);
             }
         }
         catch (RelationalWriteRequestValidationException ex)
