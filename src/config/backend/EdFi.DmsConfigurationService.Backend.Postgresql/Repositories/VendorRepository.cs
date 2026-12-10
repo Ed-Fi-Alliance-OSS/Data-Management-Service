@@ -472,6 +472,19 @@ namespace EdFi.DmsConfigurationService.Backend.Postgresql.Repositories
                     return new VendorDeleteResult.FailureClientsChanged();
                 }
 
+                // Only after the guard: the restrictive client reference must not depend on the
+                // order of the cascades. Rolled back with everything else if a later step fails.
+                await connection.ExecuteAsync(
+                    """
+                    DELETE FROM "dmscs"."ApiClientEducationOrganization"
+                    WHERE "ApplicationId" IN (
+                        SELECT "Id" FROM "dmscs"."Application" WHERE "VendorId" = @Id
+                    );
+                    """,
+                    new { Id = id },
+                    transaction
+                );
+
                 var deleteSql = $"""
                     DELETE FROM "dmscs"."VendorNamespacePrefix" WHERE "VendorId" IN (
                         SELECT "Id" FROM "dmscs"."Vendor" WHERE "Id" = @Id AND {TenantContext.TenantWhereClause()}

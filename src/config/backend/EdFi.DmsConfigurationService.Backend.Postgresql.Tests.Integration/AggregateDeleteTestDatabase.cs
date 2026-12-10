@@ -322,8 +322,15 @@ internal static class AggregateDeleteSeed
     /// A complete, ordered snapshot (including audit columns) of every aggregate table, leaving out
     /// the rows owned by <paramref name="excluded"/>. Equal snapshots mean nothing else changed.
     /// </summary>
+    public static Task<string> SnapshotAsync(
+        NpgsqlConnection connection,
+        params SeededApplication[] excluded
+    ) => SnapshotAsync(connection, [], excluded);
+
+    /// <summary>As above, also leaving out the vendors in <paramref name="excludedVendorIds"/>.</summary>
     public static async Task<string> SnapshotAsync(
         NpgsqlConnection connection,
+        int[] excludedVendorIds,
         params SeededApplication[] excluded
     )
     {
@@ -332,7 +339,7 @@ internal static class AggregateDeleteSeed
 
         (string Table, string Filter)[] tables =
         [
-            ("Vendor", "TRUE"),
+            ("Vendor", "t.\"Id\" <> ALL(@VendorIds)"),
             ("DataStore", "TRUE"),
             ("Profile", "TRUE"),
             ("Application", "t.\"Id\" <> ALL(@ApplicationIds)"),
@@ -351,7 +358,12 @@ internal static class AggregateDeleteSeed
                 SELECT COALESCE(jsonb_agg(to_jsonb(t) ORDER BY to_jsonb(t)::text), '[]'::jsonb)::text
                 FROM "dmscs"."{table}" t WHERE {filter};
                 """,
-                new { ApplicationIds = applicationIds, ClientIds = clientIds }
+                new
+                {
+                    ApplicationIds = applicationIds,
+                    ClientIds = clientIds,
+                    VendorIds = excludedVendorIds,
+                }
             ) ?? "[]";
             parts.Add($"{table}:{json}");
         }
