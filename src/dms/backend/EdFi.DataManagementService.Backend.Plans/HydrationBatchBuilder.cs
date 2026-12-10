@@ -1290,12 +1290,18 @@ public static class HydrationBatchBuilder
                 break;
 
             case PageKeysetSpec.Query query:
+                // The keyset readers read the carrier through a NULL array. Its binding is created first,
+                // so a plan that binds the array's name is refused before the command changes.
+                var pgsqlKeysetBinding =
+                    resolveKeysetBindingDialect() is SqlDialect.Pgsql
+                        ? CreatePgsqlKeysetBinding(query)
+                        : null;
+
                 AddQueryParameters(command, query);
 
-                if (resolveKeysetBindingDialect() is SqlDialect.Pgsql)
+                if (pgsqlKeysetBinding is not null)
                 {
-                    // The keyset readers read the carrier through a NULL array.
-                    AddPgsqlKeysetParameter(command, query);
+                    AddPgsqlKeysetParameter(command, pgsqlKeysetBinding);
                 }
 
                 break;
@@ -1608,7 +1614,8 @@ public static class HydrationBatchBuilder
     /// Creates the PostgreSQL page keyset array binding for a keyset batch: the typed <c>bigint[]</c>
     /// parameter every PostgreSQL keyset reader reads. A query keyset binds it <c>NULL</c>, so the readers
     /// read the carrier its selecting statement set; a selected page binds its ids in caller order, an
-    /// empty page as an empty array. A single-document keyset binds no array.
+    /// empty page as an empty array. A single-document keyset binds no array. A query plan that binds a
+    /// parameter of the array's name, in any case, is refused with <see cref="InvalidOperationException"/>.
     /// </summary>
     /// <param name="keyset">The page keyset specification.</param>
     /// <returns>The parameter name, value, and the configuration that types it.</returns>
@@ -1622,7 +1629,11 @@ public static class HydrationBatchBuilder
     /// </summary>
     private static void AddPgsqlKeysetParameter(DbCommand command, PageKeysetSpec keyset)
     {
-        var binding = CreatePgsqlKeysetBinding(keyset);
+        AddPgsqlKeysetParameter(command, CreatePgsqlKeysetBinding(keyset));
+    }
+
+    private static void AddPgsqlKeysetParameter(DbCommand command, PgsqlKeysetParameterBinding binding)
+    {
         var parameter = new NpgsqlParameter { ParameterName = binding.ParameterName, Value = binding.Value };
         binding.ConfigureParameter(parameter);
         command.Parameters.Add(parameter);

@@ -2151,6 +2151,11 @@ public sealed class RelationalDocumentStoreRepository(
         SqlDialect dialect
     )
     {
+        // The metadata select reads the carrier the selecting statement set, through a NULL array. Its
+        // binding is created first, so a plan that binds the array's name is refused before any binding.
+        var pgsqlKeysetBinding =
+            dialect is SqlDialect.Pgsql ? HydrationBatchBuilder.CreatePgsqlKeysetBinding(plannedQuery) : null;
+
         List<RelationalParameter> parameters =
         [
             .. PlannedQueryParameterBinder
@@ -2168,15 +2173,13 @@ public sealed class RelationalDocumentStoreRepository(
                 )),
         ];
 
-        if (dialect is SqlDialect.Pgsql)
+        if (pgsqlKeysetBinding is not null)
         {
-            // The metadata select reads the carrier the selecting statement set, through a NULL array.
-            var keysetBinding = HydrationBatchBuilder.CreatePgsqlKeysetBinding(plannedQuery);
             parameters.Add(
                 new RelationalParameter(
-                    keysetBinding.ParameterName,
-                    keysetBinding.Value,
-                    keysetBinding.ConfigureParameter
+                    pgsqlKeysetBinding.ParameterName,
+                    pgsqlKeysetBinding.Value,
+                    pgsqlKeysetBinding.ConfigureParameter
                 )
             );
         }

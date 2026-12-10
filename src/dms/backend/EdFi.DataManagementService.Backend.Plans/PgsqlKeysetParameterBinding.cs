@@ -34,6 +34,10 @@ public sealed record PgsqlKeysetParameterBinding(
 /// replay harness owns its binding and checks parity with this one in tests; KeysetSpike obtains this
 /// binding through <c>AddParameters</c>.
 /// </summary>
+/// <remarks>
+/// Both callers create the binding before they bind a query plan's own parameters, so a plan that already
+/// binds the array's name is refused before anything is bound.
+/// </remarks>
 internal static class PgsqlKeysetParameterBinder
 {
     private static readonly string _parameterName =
@@ -53,11 +57,7 @@ internal static class PgsqlKeysetParameterBinder
 
         return keyset switch
         {
-            PageKeysetSpec.Query => new PgsqlKeysetParameterBinding(
-                _parameterName,
-                DBNull.Value,
-                ConfigureParameter
-            ),
+            PageKeysetSpec.Query query => CreateQueryBinding(query),
             PageKeysetSpec.SelectedPage selectedPage => new PgsqlKeysetParameterBinding(
                 _parameterName,
                 selectedPage.DocumentIds.ToArray(),
@@ -73,6 +73,40 @@ internal static class PgsqlKeysetParameterBinder
                 "Unexpected PageKeysetSpec variant."
             ),
         };
+    }
+
+    private static PgsqlKeysetParameterBinding CreateQueryBinding(PageKeysetSpec.Query query)
+    {
+        RejectReservedNameCollision(query.Plan);
+
+        return new PgsqlKeysetParameterBinding(_parameterName, DBNull.Value, ConfigureParameter);
+    }
+
+    /// <summary>
+    /// Refuses a query plan whose page or total-count inventory binds the array's bare name, compared
+    /// case-insensitively. The array would otherwise be bound beside it under the same name. The paged
+    /// planner moves a colliding query field to a free name, so only a plan supplied without it reaches
+    /// this check.
+    /// </summary>
+    private static void RejectReservedNameCollision(PageDocumentIdSqlPlan plan)
+    {
+        var collision = plan
+            .PageParametersInOrder.Concat(plan.TotalCountParametersInOrder ?? [])
+            .FirstOrDefault(static parameter =>
+                string.Equals(
+                    parameter.ParameterName,
+                    KeysetTableConventions.PgsqlDocumentIdsParameterName,
+                    StringComparison.OrdinalIgnoreCase
+                )
+            );
+
+        if (collision is not null)
+        {
+            throw new InvalidOperationException(
+                $"The query plan binds a parameter named '{collision.ParameterName}', which PostgreSQL "
+                    + $"reserves for the page keyset array '{_parameterName}'."
+            );
+        }
     }
 
     private static void ConfigureParameter(DbParameter parameter)

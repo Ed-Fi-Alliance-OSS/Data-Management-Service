@@ -10,6 +10,7 @@ using EdFi.DataManagementService.Backend.Plans;
 using EdFi.DataManagementService.Core.External.Model;
 using FluentAssertions;
 using Npgsql;
+using NpgsqlTypes;
 using NUnit.Framework;
 
 namespace EdFi.DataManagementService.Backend.Tests.Unit;
@@ -25,6 +26,10 @@ namespace EdFi.DataManagementService.Backend.Tests.Unit;
 public class Given_RelationalQueryPageKeysetPlanner_With_The_Pgsql_Page_Keyset_Array_Name
 {
     private const string ReservedName = "page_document_ids";
+
+    private static readonly NpgsqlDbType _bigintArray = (NpgsqlDbType)(
+        (int)NpgsqlDbType.Array | (int)NpgsqlDbType.Bigint
+    );
 
     private static readonly Regex _reservedToken = new(
         "@page_document_ids(?![A-Za-z0-9_])",
@@ -97,6 +102,24 @@ public class Given_RelationalQueryPageKeysetPlanner_With_The_Pgsql_Page_Keyset_A
                 .Be(1);
             names.Should().Contain($"@{ReservedName}_2");
         }
+
+        // The planned parameters keep their order, and the one keyset array follows them as a typed NULL.
+        var hydrationKeyset = hydrationCommand.Parameters[^1];
+        hydrationKeyset.ParameterName.Should().Be("@page_document_ids");
+        hydrationKeyset.NpgsqlDbType.Should().Be(_bigintArray);
+        hydrationKeyset.Value.Should().Be(DBNull.Value);
+
+        var candidateKeyset = RelationalDocumentStoreRepository.BuildQueryCandidateSelectionParameters(
+            keyset,
+            SqlDialect.Pgsql
+        )[^1];
+        var candidateParameter = new NpgsqlParameter();
+        candidateKeyset.ConfigureParameter!(candidateParameter);
+        candidateKeyset.Name.Should().Be("@page_document_ids");
+        candidateKeyset.Value.Should().Be(DBNull.Value);
+        candidateParameter.NpgsqlDbType.Should().Be(_bigintArray);
+
+        hydrationNames[..^1].Should().Equal(candidateNames[..^1]);
     }
 
     [Test]
@@ -212,5 +235,108 @@ public class Given_RelationalQueryPageKeysetPlanner_With_The_Pgsql_Page_Keyset_A
                     )),
             ],
             []
+        );
+}
+
+/// <summary>
+/// A query plan built without the paged planner can still bind a parameter named like the PostgreSQL page
+/// keyset array, in its page or its total-count inventory. Both PostgreSQL binders refuse such a plan
+/// before they bind any planned parameter, rather than bind two parameters under one name.
+/// </summary>
+[TestFixture]
+[Parallelizable]
+public class Given_A_Directly_Supplied_Pgsql_Query_Plan_That_Binds_The_Page_Keyset_Array_Name
+{
+    private static readonly object[] _collidingPlans =
+    [
+        new TestCaseData(PageCollision(), "page_document_ids").SetName("{m}(page)"),
+        new TestCaseData(MixedCaseCountOnlyCollision(), "Page_Document_IDS").SetName("{m}(count only)"),
+    ];
+
+    [TestCaseSource(nameof(_collidingPlans))]
+    public void It_rejects_hydration_binding_and_leaves_the_command_parameters_intact(
+        PageKeysetSpec.Query plan,
+        string collidingName
+    )
+    {
+        using var command = new NpgsqlCommand();
+        var sentinel = command.Parameters.AddWithValue("@sentinel", 1);
+
+        var act = () => HydrationBatchBuilder.AddParameters(command, plan);
+
+        act.Should().Throw<InvalidOperationException>().WithMessage($"*'{collidingName}'*");
+        command.Parameters.Should().ContainSingle().Which.Should().BeSameAs(sentinel);
+    }
+
+    [TestCaseSource(nameof(_collidingPlans))]
+    public void It_rejects_candidate_binding_before_returning_bindings(
+        PageKeysetSpec.Query plan,
+        string collidingName
+    )
+    {
+        var act = () =>
+            RelationalDocumentStoreRepository.BuildQueryCandidateSelectionParameters(plan, SqlDialect.Pgsql);
+
+        act.Should().Throw<InvalidOperationException>().WithMessage($"*'{collidingName}'*");
+    }
+
+    /// <summary>
+    /// A page filter named exactly like the array, with no total count.
+    /// </summary>
+    private static PageKeysetSpec.Query PageCollision() =>
+        new(
+            new PageDocumentIdSqlPlan(
+                PageDocumentIdSql: "SELECT r.\"DocumentId\" FROM \"edfi\".\"AcademicWeek\" r "
+                    + "WHERE r.\"Field0\" = @page_document_ids "
+                    + "ORDER BY r.\"DocumentId\" LIMIT @limit OFFSET @offset",
+                TotalCountSql: null,
+                PageParametersInOrder:
+                [
+                    new QuerySqlParameter(QuerySqlParameterRole.Filter, "page_document_ids"),
+                    new QuerySqlParameter(QuerySqlParameterRole.Offset, "offset"),
+                    new QuerySqlParameter(QuerySqlParameterRole.Limit, "limit"),
+                ],
+                TotalCountParametersInOrder: null
+            ),
+            new Dictionary<string, object?>
+            {
+                ["page_document_ids"] = 456L,
+                ["offset"] = 0L,
+                ["limit"] = 25L,
+            },
+            PageOrderingMode.DocumentId
+        );
+
+    /// <summary>
+    /// A case variant of the array's name that only the total-count inventory binds.
+    /// </summary>
+    private static PageKeysetSpec.Query MixedCaseCountOnlyCollision() =>
+        new(
+            new PageDocumentIdSqlPlan(
+                PageDocumentIdSql: "SELECT r.\"DocumentId\" FROM \"edfi\".\"AcademicWeek\" r "
+                    + "WHERE r.\"Field0\" = @field0 "
+                    + "ORDER BY r.\"DocumentId\" LIMIT @limit OFFSET @offset",
+                TotalCountSql: "SELECT COUNT(1) FROM \"edfi\".\"AcademicWeek\" r "
+                    + "WHERE r.\"Field0\" = @field0 AND r.\"Field1\" = @Page_Document_IDS",
+                PageParametersInOrder:
+                [
+                    new QuerySqlParameter(QuerySqlParameterRole.Filter, "field0"),
+                    new QuerySqlParameter(QuerySqlParameterRole.Offset, "offset"),
+                    new QuerySqlParameter(QuerySqlParameterRole.Limit, "limit"),
+                ],
+                TotalCountParametersInOrder:
+                [
+                    new QuerySqlParameter(QuerySqlParameterRole.Filter, "field0"),
+                    new QuerySqlParameter(QuerySqlParameterRole.Filter, "Page_Document_IDS"),
+                ]
+            ),
+            new Dictionary<string, object?>
+            {
+                ["field0"] = 456L,
+                ["Page_Document_IDS"] = 457L,
+                ["offset"] = 0L,
+                ["limit"] = 25L,
+            },
+            PageOrderingMode.DocumentId
         );
 }
