@@ -17,7 +17,7 @@
     The first school year to load. Defaults to 1991.
 
 .PARAMETER EndYear
-    The last school year to load. Defaults to 2037.
+    The last school year to load (inclusive). Defaults to 2050.
 
 .PARAMETER CurrentSchoolYear
     Optional. The school year to mark as the current one. If not provided, it will be automatically calculated based on the current date: if current month is after June, uses next year; otherwise uses current year.
@@ -34,7 +34,8 @@
 .EXAMPLE
     .\Load-SchoolYears.ps1
 
-    Loads school years 1991-2037 using default settings (current year: 2025).
+    Loads school years 1991-2050 (inclusive) using default settings. The current school year is
+    calculated automatically from today's date (July 1 starts the next school year).
 
 .EXAMPLE
     .\Load-SchoolYears.ps1 -StartYear 2020 -EndYear 2030 -CurrentSchoolYear 2024
@@ -57,7 +58,7 @@
 [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '', Justification = 'Standalone loader script intentionally writes operator progress and status output to the console.')]
 param(
     [int]$StartYear = 1991,
-    [int]$EndYear = 2037,
+    [int]$EndYear = 2050,
     [int]$CurrentSchoolYear = 0,  # 0 indicates auto-calculate
     [string]$DmsUrl = "http://localhost:8080",
     [string]$CmsUrl = "http://localhost:8081",
