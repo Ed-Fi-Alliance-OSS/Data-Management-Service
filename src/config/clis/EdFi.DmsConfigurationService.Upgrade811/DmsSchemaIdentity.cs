@@ -88,9 +88,13 @@ internal sealed class DmsSchemaIdentity(DmsReleaseInventory inventory)
         bool convertCache = cache.State == UpgradeState.Pending;
         var changes = set.LoadIndexChanges(database.Provider);
         DatabaseInspection? indexes = null;
-        if (changes is not null && cache.State != UpgradeState.Blocked)
+        try
         {
-            indexes = changes.Inspect(connection, database.Provider, transaction);
+            indexes = changes?.Inspect(connection, database.Provider, transaction);
+        }
+        catch (DbException) when (cache.State == UpgradeState.Blocked)
+        {
+            // Preserve the cache blocker when the index catalog cannot be read.
         }
 
         DmsSchoolYearInspection? schoolYears = null;

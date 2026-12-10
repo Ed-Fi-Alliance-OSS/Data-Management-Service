@@ -8,6 +8,7 @@ using System.Diagnostics;
 using System.Text.Json;
 using Dapper;
 using FluentAssertions;
+using Npgsql;
 
 namespace EdFi.DmsConfigurationService.Upgrade811.Tests.Integration;
 
@@ -16,6 +17,126 @@ namespace EdFi.DmsConfigurationService.Upgrade811.Tests.Integration;
 [NonParallelizable]
 internal class Given_a_pilot_primary_upgrade
 {
+    [TestCase(DatabaseProvider.Postgresql)]
+    [TestCase(DatabaseProvider.Mssql)]
+    public void It_reports_readable_indexes_alongside_a_blocked_cache(DatabaseProvider provider)
+    {
+        const string schemaSet = "ds-5.2-tpdm-sample-homograph";
+        using var primary = new DmsTestDatabase(provider);
+        primary.CreateEmpty("district", schemaSet);
+        primary.Provision("source");
+        primary.Connection.Execute(
+            provider == DatabaseProvider.Postgresql
+                ? """ALTER TABLE dms."DocumentCache" DROP CONSTRAINT "CK_DocumentCache_JsonObject" """
+                : "ALTER TABLE dms.DocumentCache DROP CONSTRAINT CK_DocumentCache_IsJsonObject"
+        );
+        var inventory = DmsReleaseInventory.Load();
+        var changes = inventory.SchemaSets[schemaSet].LoadIndexChanges(provider)!;
+        var identity = new DmsSchemaIdentity(inventory);
+        using var cms = new CmsTestDatabase(provider);
+        cms.Create();
+        cms.DeployThrough(CmsTestDatabase.BaselineEnd);
+
+        void Verify(UpgradeState indexState, string indexDetail)
+        {
+            var result = identity.InspectPrimary(primary.Connection, primary.Primary).Result;
+            result.State.Should().Be(UpgradeState.Blocked);
+            result.Detail.Should().Contain("object check").And.Contain(indexDetail);
+            AssertSelectionRemainsBlocked(cms, primary.Primary, result.Detail);
+            changes.Inspect(primary.Connection, provider).State.Should().Be(indexState);
+            primary.Connection.ExecuteScalar<int>("""SELECT COUNT(*) FROM dms."Document" """).Should().Be(0);
+        }
+
+        Verify(UpgradeState.Pending, "The complete source index set requires migration.");
+        using (var transaction = primary.Connection.BeginTransaction())
+        {
+            changes.Apply(primary.Connection, provider, transaction).Should().BeNull();
+            transaction.Commit();
+        }
+        Verify(UpgradeState.Target, "All target indexes are present and obsolete indexes are absent.");
+        var obsolete = changes.SourceOnly[0];
+        primary.Connection.Execute(
+            $"""CREATE INDEX "{obsolete.Name}" ON "{obsolete.Schema}"."{obsolete.Table}" ("{obsolete.SecondKey}")"""
+        );
+        Verify(UpgradeState.Blocked, obsolete.QualifiedName);
+    }
+
+    [Test]
+    public void It_preserves_the_blocked_cache_when_index_metadata_cannot_be_read()
+    {
+        const DatabaseProvider provider = DatabaseProvider.Postgresql;
+        using var primary = new DmsTestDatabase(provider);
+        primary.CreateEmpty("district", "ds-5.2-tpdm-sample-homograph");
+        primary.Provision("source");
+        primary.SeedRequiredSchoolYears();
+        primary.Connection.Execute("REVOKE EXECUTE ON FUNCTION pg_catalog.pg_get_indexdef(oid) FROM PUBLIC");
+        var options = new NpgsqlConnectionStringBuilder(primary.Primary.ConnectionString)
+        {
+            Options = "-c role=pg_read_all_data",
+        };
+        var reader = new DatabaseSelection(
+            primary.Primary.Label,
+            provider,
+            options.ConnectionString,
+            primary.Primary.SchemaSet
+        );
+        using var connection = ConnectedDatabaseInspector.CreateConnection(reader);
+        connection.Open();
+        var identity = new DmsSchemaIdentity(DmsReleaseInventory.Load());
+        // With a healthy cache, the index permission failure must reach the caller.
+        var read = () => identity.InspectPrimary(connection, reader);
+        read.Should()
+            .Throw<PostgresException>()
+            .Where(e =>
+                e.SqlState == PostgresErrorCodes.InsufficientPrivilege
+                && e.MessageText.Contains("pg_get_indexdef")
+            );
+
+        primary.Connection.Execute(
+            """ALTER TABLE dms."DocumentCache" DROP CONSTRAINT "CK_DocumentCache_JsonObject" """
+        );
+        using (var transaction = connection.BeginTransaction())
+        {
+            var result = identity.InspectPrimary(connection, reader, transaction).Result;
+            result.State.Should().Be(UpgradeState.Blocked);
+            result.Detail.Should().Contain("validated object check");
+            // PostgreSQL aborts the transaction on the failed index read, proving the query was attempted.
+            var probe = () => connection.ExecuteScalar<int>("SELECT 1", transaction: transaction);
+            probe
+                .Should()
+                .Throw<PostgresException>()
+                .Where(e => e.SqlState == PostgresErrorCodes.InFailedSqlTransaction);
+            transaction.Rollback();
+        }
+        var inspection = identity.Inspect(connection, reader);
+        inspection.State.Should().Be(UpgradeState.Blocked);
+        inspection.Detail.Should().Contain("validated object check");
+        using var cms = new CmsTestDatabase(provider);
+        cms.Create();
+        cms.DeployThrough(CmsTestDatabase.BaselineEnd);
+        AssertSelectionRemainsBlocked(cms, reader, inspection.Detail);
+    }
+
+    private static void AssertSelectionRemainsBlocked(
+        CmsTestDatabase cms,
+        DatabaseSelection primary,
+        string detail
+    )
+    {
+        string[] Journal() =>
+            cms
+                .Connection.Query<string>($"SELECT ScriptName FROM {cms.JournalTable} ORDER BY ScriptName")
+                .ToArray();
+        var baseline = Journal();
+        foreach (string verb in new[] { "dry-run", "apply" })
+        {
+            var (exit, log) = Run(verb, new UpgradeSelection(cms.Selection, [primary]));
+            exit.Should().Be(1, log);
+            log.Should().Contain("cms [Pending]").And.Contain($"{primary.Label} [Blocked] {detail}");
+            Journal().Should().Equal(baseline);
+        }
+    }
+
     [TestCase(DatabaseProvider.Postgresql, "ds-5.2-tpdm-sample-homograph", true)]
     [TestCase(DatabaseProvider.Postgresql, "ds-6.1-sample-homograph", false)]
     [TestCase(DatabaseProvider.Mssql, "ds-5.2-tpdm-sample-homograph", true)]
