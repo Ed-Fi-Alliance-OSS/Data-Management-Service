@@ -31,7 +31,8 @@ internal static class MssqlCacheDocuments
                     WHERE DocumentId >= @firstId ORDER BY DocumentId
                     """,
                     new { BatchSize, firstId },
-                    transaction
+                    transaction,
+                    commandTimeout: 0
                 )
                 .AsList();
             if (ids.Count > 0 && InspectBatch(connection, ids, transaction) is { } blocker)
@@ -65,7 +66,8 @@ internal static class MssqlCacheDocuments
                 """,
                 new { ids },
                 transaction,
-                buffered: false
+                buffered: false,
+                commandTimeout: 0
             );
             int index = 0;
             foreach (var row in rows)
@@ -84,9 +86,9 @@ internal static class MssqlCacheDocuments
                 ? null
                 : Blocked(ids[index], "The cache row disappeared during preflight.");
         }
-        catch (SqlException)
+        // Only isolate rows for numeric overflow, invalid JSON text, or native JSON size and nesting limits.
+        catch (SqlException ex) when (ex.Number is 1007 or 13606 or 13609 or 13641 or (>= 13644 and <= 13649))
         {
-            // A numeric overflow can abort the whole SELECT before SqlClient receives its offending ID.
             if (ids.Count == 1)
             {
                 return Blocked(ids[0], "SQL Server could not round-trip DocumentJson through native json.");
