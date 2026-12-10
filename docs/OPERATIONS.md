@@ -24,14 +24,14 @@ virtual machine) without a container.
 
 ### Offline upgrade from 8.1.0 to 8.1.1
 
+This limited prerelease pilot supports specific builds and schema sets. Check
+[pilot eligibility](UPGRADE-8.1.1.md#pilot-eligibility) before scheduling an outage.
 Rehearse the upgrade on a test deployment, then use the release utility on the
 existing CMS database and DMS primaries during a single outage. The utility
 migrates shipped indexes and creates missing Ed-Fi `SchoolYearType` resources
 for `2038`–`2050` on both database engines. SQL Server combines index work,
 school-year inserts and any native JSON conversion in one transaction per
-primary. Follow the
-[8.1.1 offline upgrade runbook](UPGRADE-8.1.1.md) for backup, preflight, recovery
-and restart.
+primary. The runbook covers backup, preflight, recovery and restart.
 
 ### Database versions
 

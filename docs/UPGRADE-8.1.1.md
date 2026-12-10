@@ -29,13 +29,15 @@ upgrade utility and the target CMS and Ed-Fi API builds you intend to deploy.
    added school year (for example `2050`), verify it can be referenced, and make
    a test write confirming it appears when querying from the saved newest
    version plus one.
-4. Practice recovery on a disposable run before scheduling production. The
-   earlier alpha.0.47 rehearsal covers CMS script and SQL Server cache conversion
-   interruptions. Also exercise an interruption on each engine after school-year
-   inserts and index work have started inside the primary transaction. Verify
-   the affected primary retains its source indexes, original school-year rows
-   (with no orphan documents or projection work) and original cache after
-   rollback, then follow the whole-selection recovery procedure below.
+
+### Optional recovery practice on disposable copies
+
+To practice an interruption, start with fresh disposable copies of the populated
+8.1.0 databases. The rehearsal shows how to interrupt the PostgreSQL CMS between
+the two 0039 scripts and how to trigger a primary rollback on PostgreSQL and SQL
+Server after school-year inserts and during index creation. Check the CMS journal
+or the rolled-back primary from a separate connection, then rehearse the retry.
+[Rehearse interrupted apply](https://github.com/Ed-Fi-Alliance-OSS/Data-Management-Service/blob/41b4c62f21116f95dfa55fae7a39fee882f59a33/src/config/clis/EdFi.DmsConfigurationService.Upgrade811.Tests.Integration/Fixtures/populated/REHEARSAL.md#rehearse-interrupted-apply)
 
 ### Optional outage and space measurements
 
@@ -85,15 +87,25 @@ FROM sys.dm_db_file_space_usage;
 
 ## Match the release and prepare the selection
 
-Match your deployment to the two pilot schema sets in the packaged `ReleaseData/Dms/inventory.json`.
-The source is 8.1.0. Deploy EdFi.Api and EdFi.Api.SchemaTools `8.1.1-alpha.0.52`
-and EdFi.Api.ConfigurationService `8.1.1-alpha.0.43`. The API uses the standard
-ApiSchema packages at `1.0.335`.
+### Pilot eligibility
+
+This limited prerelease pilot upgrades existing 8.1.0 databases to EdFi.Api and
+EdFi.Api.SchemaTools `8.1.1-alpha.0.52` and EdFi.Api.ConfigurationService
+`8.1.1-alpha.0.43`. Each selected primary must match one of the two complete
+schema sets in the packaged `ReleaseData/Dms/inventory.json`. The API uses the
+standard ApiSchema packages at `1.0.335`.
 
 | Settings schemaSet | Core | Extensions |
 | --- | --- | --- |
 | `ds-5.2-tpdm-sample-homograph` | 5.2.0 | TPDM 1.1.0, Sample 1.0.0, Homograph 1.0.0 |
 | `ds-6.1-sample-homograph` | 6.1.0 | Sample 1.0.0, Homograph 1.0.0 |
+
+On SQL Server, SchemaTools `8.1.1-alpha.0.52` raises error `51129` when
+`ddl provision` recognizes a legacy v1 `dms.DocumentCache.DocumentJson` column.
+Its drop-and-recreate guidance applies to fresh provisioning. For a populated
+deployment matching this pilot, stop writers and run the offline utility's
+`dry-run` over the CMS and every selected primary before considering fresh
+provisioning.
 
 Match your package to the digests in the pilot handoff. The published directory contains
 `package-inventory.json` for the utility and CMS providers, `ReleaseData/Cms/inventory.json`
@@ -245,7 +257,8 @@ selection. A blocked preflight prevents writes to the CMS and every primary.
    CMS work first, then upgrades pending primaries in settings order. It
    rechecks each primary inside its own transaction and applies its pending
    index, cache and school-year work together. Each completed database reports
-   `[Target]`. On a nonzero exit, follow the recovery procedure below.
+   `[Target]`. On a nonzero exit, keep the deployment offline and follow
+   [Interrupted apply or unknown commit outcome](#interrupted-apply-or-unknown-commit-outcome).
 5. Run a final dry-run. Require exit zero and **`[Target]` for every database**.
 
    ```sh
