@@ -273,6 +273,103 @@ public class Given_A_Sql_Server_Candidate_Command_With_A_Query_Field_Named_Like_
         command.CommandText.Should().NotContain("DECLARE");
     }
 
+    /// <summary>
+    /// Called directly, without the repository's remap, the builder declares its carrier under the first
+    /// name no planned parameter takes, compared case-insensitively, and leaves the caller's field token
+    /// and binding as planned.
+    /// </summary>
+    [TestCase("page_keyset")]
+    [TestCase("Page_Keyset")]
+    public void It_declares_the_carrier_under_a_free_name_when_the_builder_is_called_directly(
+        string fieldName
+    )
+    {
+        var plannedQuery = Plan(SqlDialect.Mssql, [fieldName]);
+        var plannedName = FilterNames(plannedQuery.Plan).Should().ContainSingle().Subject;
+
+        var batch = HydrationBatchBuilder.BuildCandidateMetadataBatch(
+            _mssqlReadPlan,
+            plannedQuery,
+            SqlDialect.Mssql
+        );
+
+        AssertCarrierReferences(batch, $"{Carrier}_2");
+        Regex
+            .Count(batch, $"@{plannedName}(?![A-Za-z0-9_])")
+            .Should()
+            .Be(2, "the field keeps its planned token in the page and the count SQL");
+        RelationalParameterTokenRewriter
+            .CollectParameterNames(batch, SqlDialect.Mssql)
+            .Should()
+            .BeEquivalentTo([
+                $"{Carrier}_2",
+                .. RelationalDocumentStoreRepository
+                    .BuildQueryCandidateSelectionParameters(plannedQuery, SqlDialect.Mssql)
+                    .Select(static parameter => RelationalParameterTokenRewriter.BareName(parameter.Name)),
+            ]);
+    }
+
+    [Test]
+    public void It_skips_a_carrier_name_that_only_the_total_count_inventory_takes()
+    {
+        var plannedQuery = new PageKeysetSpec.Query(
+            new PageDocumentIdSqlPlan(
+                PageDocumentIdSql: "SELECT r.[DocumentId] FROM [edfi].[School] r WHERE r.[SchoolId] = @page_keyset "
+                    + "ORDER BY r.[DocumentId] OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY",
+                TotalCountSql: "SELECT COUNT(1) FROM [edfi].[School] r WHERE r.[SchoolId] = @page_keyset "
+                    + "AND r.[DocumentId] <> @Page_Keyset_2",
+                PageParametersInOrder:
+                [
+                    new QuerySqlParameter(QuerySqlParameterRole.Filter, Carrier),
+                    new QuerySqlParameter(QuerySqlParameterRole.Offset, "offset"),
+                    new QuerySqlParameter(QuerySqlParameterRole.Limit, "limit"),
+                ],
+                TotalCountParametersInOrder:
+                [
+                    new QuerySqlParameter(QuerySqlParameterRole.Filter, Carrier),
+                    new QuerySqlParameter(QuerySqlParameterRole.Filter, "Page_Keyset_2"),
+                ]
+            ),
+            new Dictionary<string, object?>
+            {
+                [Carrier] = 910001L,
+                ["Page_Keyset_2"] = 0L,
+                ["offset"] = 0L,
+                ["limit"] = 25L,
+            },
+            PageOrderingMode.DocumentId
+        );
+
+        var batch = HydrationBatchBuilder.BuildCandidateMetadataBatch(
+            _mssqlReadPlan,
+            plannedQuery,
+            SqlDialect.Mssql
+        );
+
+        AssertCarrierReferences(batch, $"{Carrier}_3");
+        CountOf(batch, "@Page_Keyset_2").Should().Be(1, "the count SQL keeps its own parameter");
+    }
+
+    /// <summary>
+    /// The carrier is declared once and referenced exactly by the fill, the selected-key read and the
+    /// metadata relation, all under one name.
+    /// </summary>
+    private static void AssertCarrierReferences(string batch, string carrierName)
+    {
+        var carrierToken = new Regex(
+            $"@{carrierName}(?![A-Za-z0-9_])",
+            RegexOptions.IgnoreCase | RegexOptions.CultureInvariant
+        );
+
+        batch.Should().StartWith($"DECLARE @{carrierName} nvarchar(max);");
+        CountOf(batch, "DECLARE ").Should().Be(1);
+        CountOf(batch, $"SELECT @{carrierName} = (SELECT ").Should().Be(1, "the carrier is filled once");
+        CountOf(batch, $"OPENJSON(@{carrierName})")
+            .Should()
+            .Be(2, "the selected keys and the metadata relation read the carrier");
+        carrierToken.Count(batch).Should().Be(4, "declare, fill, and two reads");
+    }
+
     private static PageKeysetSpec.Query Plan(SqlDialect dialect, IReadOnlyList<string> queryFieldNames) =>
         new RelationalQueryPageKeysetPlanner(dialect).Plan(
             (

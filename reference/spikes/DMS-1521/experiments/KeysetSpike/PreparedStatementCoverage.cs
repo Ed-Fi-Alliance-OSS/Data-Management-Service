@@ -40,7 +40,9 @@ public sealed record PreparedCoverageVerdict(
     IReadOnlyList<string> Reasons,
     IReadOnlyList<ExpectedReader> ExpectedReaders,
     int ObservedEntries,
-    int InspectingBackendPid
+    int InspectingBackendPid,
+    int Executions,
+    IReadOnlyList<int> ReplayBackendPids
 )
 {
     public JsonObject ToJson() =>
@@ -50,6 +52,8 @@ public sealed record PreparedCoverageVerdict(
             ["counts"] = Counts,
             ["reasons"] = new JsonArray([.. Reasons.Select(reason => (JsonNode)reason)]),
             ["inspectingBackendPid"] = InspectingBackendPid,
+            ["executions"] = Executions,
+            ["replayBackendPids"] = new JsonArray([.. ReplayBackendPids.Select(pid => (JsonNode)pid)]),
             ["observedEntries"] = ObservedEntries,
             ["expectedReaders"] = new JsonArray([
                 .. ExpectedReaders.Select(reader =>
@@ -73,8 +77,10 @@ public sealed record PreparedCoverageVerdict(
 /// <summary>
 /// Evaluates the DMS-1694 generic-plan window rule (spec §7.3) for one story-branch replay window:
 /// every keyset reader of the replayed batch must have been prepared exactly once, under the expected
-/// parameter types, on the inspecting connection, with at least one generic plan. Pure: it reads the
-/// batch text, its recorded binding, and the recorded <c>pg_prepared_statements</c> rows.
+/// parameter types, on the inspecting connection, with at least one generic plan, and every execution
+/// of the window must have run on that connection. Pure: it reads the batch text, its recorded binding,
+/// the backend pid each execution's connection reported, and the recorded <c>pg_prepared_statements</c>
+/// rows.
 /// </summary>
 /// <remarks>
 /// Expected and observed statements are matched on text, never on counts, so a substituted reader
@@ -100,7 +106,9 @@ public static class PreparedStatementCoverage
         string batchSql,
         IReadOnlyList<SpikeParameterSpec> parameters,
         IReadOnlyList<PreparedEntry> entries,
-        int inspectingBackendPid
+        int inspectingBackendPid,
+        IReadOnlyList<int> replayBackendPids,
+        int executions
     )
     {
         List<string> reasons = [];
@@ -108,6 +116,29 @@ public static class PreparedStatementCoverage
         if (expected.Count == 0)
         {
             reasons.Add("The batch has no keyset readers, so the rule cannot be evaluated.");
+        }
+
+        // pg_prepared_statements is session-local, so an execution on another backend left plans the
+        // inspection never reads.
+        if (replayBackendPids.Count != executions)
+        {
+            reasons.Add(
+                $"Expected one replay backend observation per execution ({executions}); "
+                    + $"recorded {replayBackendPids.Count}."
+            );
+        }
+
+        foreach (
+            IGrouping<int, int> other in replayBackendPids
+                .Select((pid, index) => (Pid: pid, Execution: index + 1))
+                .Where(observation => observation.Pid != inspectingBackendPid)
+                .GroupBy(observation => observation.Pid, observation => observation.Execution)
+        )
+        {
+            reasons.Add(
+                $"Replay execution{(other.Count() > 1 ? "s" : "")} {string.Join(", ", other)} ran on backend "
+                    + $"{other.Key}, not the inspecting backend {inspectingBackendPid}."
+            );
         }
 
         int[] pids = [.. entries.Select(entry => entry.BackendPid).Distinct().Order()];
@@ -183,7 +214,9 @@ public static class PreparedStatementCoverage
             reasons,
             expected,
             entries.Count,
-            inspectingBackendPid
+            inspectingBackendPid,
+            executions,
+            replayBackendPids
         );
     }
 

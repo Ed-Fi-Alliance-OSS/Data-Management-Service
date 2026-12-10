@@ -91,7 +91,15 @@ public class Given_Prepared_Probe_Artifact
     [Test]
     public void It_records_the_verdict_or_the_evaluation_error()
     {
-        PreparedCoverageVerdict verdict = new(false, ["a reason"], [], _entries.Length, CoverageSamples.Pid);
+        PreparedCoverageVerdict verdict = new(
+            false,
+            ["a reason"],
+            [],
+            _entries.Length,
+            CoverageSamples.Pid,
+            CoverageSamples.WindowExecutions,
+            CoverageSamples.ReplayPids
+        );
 
         JsonObject withVerdict = PreparedProbeArtifact.Create(
             "selected-page",

@@ -25,6 +25,12 @@ internal static class CoverageSamples
 {
     public const int Pid = 4242;
 
+    /// <summary>The executions of a scored replay window.</summary>
+    public const int WindowExecutions = 20;
+
+    /// <summary>A scored window whose every execution ran on the inspecting backend.</summary>
+    public static IReadOnlyList<int> ReplayPids => [.. Enumerable.Repeat(Pid, WindowExecutions)];
+
     /// <summary>The table the descriptor projections read.</summary>
     public const string DescriptorTable = "\"dms\".\"Descriptor\"";
 
@@ -190,7 +196,14 @@ public class Given_Prepared_Statement_Coverage
     }
 
     private PreparedCoverageVerdict Evaluate(IReadOnlyList<PreparedEntry> entries) =>
-        PreparedStatementCoverage.Evaluate(_batch, _parameters, entries, CoverageSamples.Pid);
+        PreparedStatementCoverage.Evaluate(
+            _batch,
+            _parameters,
+            entries,
+            CoverageSamples.Pid,
+            CoverageSamples.ReplayPids,
+            CoverageSamples.WindowExecutions
+        );
 
     [Test]
     public void It_counts_the_window_when_the_shared_fences_collapse_to_one_identity()
@@ -232,7 +245,9 @@ public class Given_Prepared_Statement_Coverage
             batch,
             parameters,
             CoverageSamples.Inventory(batch, parameters),
-            CoverageSamples.Pid
+            CoverageSamples.Pid,
+            CoverageSamples.ReplayPids,
+            CoverageSamples.WindowExecutions
         );
 
         verdict.Reasons.Should().BeEmpty();
@@ -386,7 +401,9 @@ public class Given_Prepared_Statement_Coverage
             batch,
             parameters,
             inventory,
-            CoverageSamples.Pid
+            CoverageSamples.Pid,
+            CoverageSamples.ReplayPids,
+            CoverageSamples.WindowExecutions
         );
 
         verdict.Counts.Should().BeFalse();
@@ -428,7 +445,9 @@ public class Given_Prepared_Statement_Coverage
             batch,
             parameters,
             entries,
-            CoverageSamples.Pid
+            CoverageSamples.Pid,
+            CoverageSamples.ReplayPids,
+            CoverageSamples.WindowExecutions
         );
 
         verdict.Reasons.Should().BeEmpty();
@@ -509,7 +528,9 @@ public class Given_Prepared_Statement_Coverage
                     entry == reader ? entry with { ParameterTypes = ["integer[]"] } : entry
                 ),
             ],
-            CoverageSamples.Pid
+            CoverageSamples.Pid,
+            CoverageSamples.ReplayPids,
+            CoverageSamples.WindowExecutions
         );
 
         verdict.Counts.Should().BeFalse();
@@ -566,7 +587,9 @@ public class Given_Prepared_Statement_Coverage
             _batch,
             _parameters,
             _inventory,
-            99
+            99,
+            [.. Enumerable.Repeat(99, CoverageSamples.WindowExecutions)],
+            CoverageSamples.WindowExecutions
         );
 
         verdict.Counts.Should().BeFalse();
@@ -575,6 +598,61 @@ public class Given_Prepared_Statement_Coverage
             .ContainSingle()
             .Which.Should()
             .Be($"The entries come from backend {CoverageSamples.Pid}, not the inspecting backend 99.");
+    }
+
+    /// <summary>
+    /// The final inventory alone qualifies, but an earlier execution of the window ran on another backend,
+    /// whose prepared statements the inspection never reads. The window counts only when every replay ran
+    /// on the inspecting backend.
+    /// </summary>
+    [Test]
+    public void It_fails_a_qualifying_inventory_when_an_earlier_replay_ran_on_another_backend()
+    {
+        List<int> replayPids = [.. CoverageSamples.ReplayPids];
+        replayPids[3] = 5151;
+
+        PreparedCoverageVerdict verdict = PreparedStatementCoverage.Evaluate(
+            _batch,
+            _parameters,
+            _inventory,
+            CoverageSamples.Pid,
+            replayPids,
+            CoverageSamples.WindowExecutions
+        );
+        PreparedCoverageVerdict matching = Evaluate(_inventory);
+
+        verdict.Counts.Should().BeFalse();
+        verdict
+            .Reasons.Should()
+            .ContainSingle()
+            .Which.Should()
+            .Be($"Replay execution 4 ran on backend 5151, not the inspecting backend {CoverageSamples.Pid}.");
+        verdict.ReplayBackendPids.Should().Equal(replayPids);
+        matching.Reasons.Should().BeEmpty();
+        matching.Counts.Should().BeTrue();
+    }
+
+    [Test]
+    public void It_fails_a_window_without_one_replay_backend_observation_per_execution()
+    {
+        PreparedCoverageVerdict verdict = PreparedStatementCoverage.Evaluate(
+            _batch,
+            _parameters,
+            _inventory,
+            CoverageSamples.Pid,
+            [.. CoverageSamples.ReplayPids.Skip(1)],
+            CoverageSamples.WindowExecutions
+        );
+
+        verdict.Counts.Should().BeFalse();
+        verdict
+            .Reasons.Should()
+            .ContainSingle()
+            .Which.Should()
+            .Be(
+                $"Expected one replay backend observation per execution ({CoverageSamples.WindowExecutions}); "
+                    + $"recorded {CoverageSamples.WindowExecutions - 1}."
+            );
     }
 
     [Test]
@@ -594,7 +672,9 @@ public class Given_Prepared_Statement_Coverage
             "SELECT 1;",
             [],
             [new PreparedEntry("SELECT 1", [], 1, 0, CoverageSamples.Pid)],
-            CoverageSamples.Pid
+            CoverageSamples.Pid,
+            CoverageSamples.ReplayPids,
+            CoverageSamples.WindowExecutions
         );
 
         verdict.Counts.Should().BeFalse();
@@ -618,7 +698,9 @@ public class Given_Prepared_Statement_Coverage
                     CoverageSamples.Pid
                 ),
             ],
-            CoverageSamples.Pid
+            CoverageSamples.Pid,
+            CoverageSamples.ReplayPids,
+            CoverageSamples.WindowExecutions
         );
 
         verdict.Counts.Should().BeFalse();
@@ -637,6 +719,12 @@ public class Given_Prepared_Statement_Coverage
         json["counts"]!.GetValue<bool>().Should().BeTrue();
         json["reasons"]!.AsArray().Should().BeEmpty();
         json["inspectingBackendPid"]!.GetValue<int>().Should().Be(CoverageSamples.Pid);
+        json["executions"]!.GetValue<int>().Should().Be(CoverageSamples.WindowExecutions);
+        json["replayBackendPids"]!
+            .AsArray()
+            .Select(pid => pid!.GetValue<int>())
+            .Should()
+            .Equal(CoverageSamples.ReplayPids);
         json["expectedReaders"]!.AsArray().Should().HaveCount(verdict.ExpectedReaders.Count);
         json["expectedReaders"]![0]!["parameterTypes"]!
             .AsArray()

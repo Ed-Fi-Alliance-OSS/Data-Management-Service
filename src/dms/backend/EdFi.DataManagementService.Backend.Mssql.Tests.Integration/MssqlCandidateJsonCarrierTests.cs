@@ -173,9 +173,10 @@ public class Given_A_Mssql_Candidate_Metadata_Batch_On_A_Json_Carrier
     }
 
     /// <summary>
-    /// A query field planned as <c>@page_keyset</c>, in either case, executes on both the hydration batch
-    /// (which binds the field's own name) and the candidate command (which binds it as <c>@page_keyset_2</c>
-    /// beside the declared carrier). Bound unmoved, the candidate command would declare the name twice.
+    /// A query field planned as <c>@page_keyset</c>, in either case, executes on the hydration batch (which
+    /// binds the field's own name), on the candidate command (which binds it as <c>@page_keyset_2</c>
+    /// beside the declared carrier), and on the candidate batch built directly from the planned query (which
+    /// keeps the field's name and declares its carrier under a free one).
     /// </summary>
     [TestCase("page_keyset")]
     [TestCase("Page_Keyset")]
@@ -210,17 +211,19 @@ public class Given_A_Mssql_Candidate_Metadata_Batch_On_A_Json_Carrier
         hydrated.DocumentMetadata.Select(static metadata => metadata.DocumentId).Should().Equal(509L);
         hydrated.TotalCount.Should().Be(1);
 
-        var unmoved = new RelationalCommand(
+        var direct = new RelationalCommand(
             HydrationBatchBuilder.BuildCandidateMetadataBatch(_plan, plannedQuery, SqlDialect.Mssql),
             RelationalDocumentStoreRepository.BuildQueryCandidateSelectionParameters(
                 plannedQuery,
                 SqlDialect.Mssql
             )
         );
-        var unmovedAct = () => RunAsync(unmoved, includeTotalCount: true, probeCarrier: false);
-        (await unmovedAct.Should().ThrowAsync<SqlException>())
-            .Which.Number.Should()
-            .Be(134, "the variable name '@page_keyset' has already been declared");
+        var directResult = await RunAsync(direct, includeTotalCount: true, probeCarrier: false);
+
+        directResult.KeyColumns.Should().Equal("DocumentId");
+        directResult.Keys.Should().BeEquivalentTo([new[] { 509L }]);
+        directResult.TotalCount.Should().Be(1);
+        directResult.Metadata.Should().Equal(ExpectedMetadata([509L]));
     }
 
     /// <summary>

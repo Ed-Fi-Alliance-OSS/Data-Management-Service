@@ -449,6 +449,13 @@ public class Given_Postgresql_Hydration_Batches_Without_A_Keyset_Temp_Table
         yield return new TestCaseData(
             "AND E'a'\v'b\\' <> '' AND cardinality(@page_document_ids) > 0"
         ).SetArgDisplayNames("reference after an escape string and a vertical tab without a newline");
+
+        // PostgreSQL reads "a$E" as one identifier, so the "E" before the quote prefixes nothing and 'x\' is
+        // an ordinary literal that ends at its second quote. Read as an escape string, "\'" keeps the literal
+        // open over the reference after it.
+        yield return new TestCaseData(
+            "AND a$E'x\\' <> '' AND cardinality(@page_document_ids) > 0"
+        ).SetArgDisplayNames("reference after an ordinary literal behind an identifier ending in $E");
     }
 
     private const string QuotedKeysetParameterLiteral = "'@page_document_ids'";

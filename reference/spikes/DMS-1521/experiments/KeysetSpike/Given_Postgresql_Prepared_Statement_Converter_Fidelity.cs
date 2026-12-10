@@ -60,7 +60,7 @@ public class Given_Postgresql_Prepared_Statement_Converter_Fidelity : Postgresql
         // The replay target is the runner's: Npgsql with NoResetOnClose, AutoPrepareMinUsages 3 and
         // MaxAutoPrepare 256. One sequential client reuses one physical connection.
         await using ReplayTarget target = new(PerfProvider.Postgresql, _leased);
-        HashSet<int> replayPids = [];
+        List<int> replayPids = [];
         List<string> executed = [];
         for (int execution = 0; execution < Executions; execution++)
         {
@@ -89,7 +89,14 @@ public class Given_Postgresql_Prepared_Statement_Converter_Fidelity : Postgresql
         InvalidOperationException? evaluationError = null;
         try
         {
-            verdict = PreparedStatementCoverage.Evaluate(batch, parameters, entries, inspectingPid);
+            verdict = PreparedStatementCoverage.Evaluate(
+                batch,
+                parameters,
+                entries,
+                inspectingPid,
+                replayPids,
+                Executions
+            );
         }
         catch (InvalidOperationException exception)
         {
@@ -126,8 +133,13 @@ public class Given_Postgresql_Prepared_Statement_Converter_Fidelity : Postgresql
         executed
             .Should()
             .OnlyContain(sql => sql == batch, "production prepared the batch the converter is given");
-        replayPids.Should().ContainSingle("the replay ran on one physical connection");
-        inspectingPid.Should().Be(replayPids.Single(), "the inspection reads the replay's own session");
+        replayPids
+            .Should()
+            .HaveCount(Executions)
+            .And.OnlyContain(
+                pid => pid == inspectingPid,
+                "the replay ran on one physical connection, which the inspection reads"
+            );
         entries.Should().NotBeEmpty();
         entries.Should().OnlyContain(entry => entry.BackendPid == inspectingPid);
 

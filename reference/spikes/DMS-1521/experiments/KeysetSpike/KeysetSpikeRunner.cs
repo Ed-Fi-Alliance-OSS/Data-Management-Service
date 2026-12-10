@@ -814,12 +814,21 @@ public static class KeysetSpikeRunner
         await AutoExplainWindow.CaptureAsync(context.OpenConnectionAsync, run, label, async () =>
         {
             await using ReplayTarget fresh = new(context.Provider, context.LeasedConnectionString);
-            ReplayResult result = await KeysetReplay.RunAsync(fresh, batch, 1, 0, AutoExplainWindow.Requests);
+            List<int> replayPids = [];
+            ReplayResult result = await KeysetReplay.RunAsync(
+                fresh,
+                batch,
+                1,
+                0,
+                AutoExplainWindow.Requests,
+                measuredBackendPids: replayPids
+            );
             run.WriteJson($"autoexplain/{label}.replay.json", result.ToJson());
             Require(result.Errors == 0 && result.WarmupErrors == 0, $"auto_explain {label}: replay errors");
 
-            // The fresh pool served one sequential client, so this is the replay's physical
-            // connection and its session-local prepared statements. Recorded, not required: on
+            // The fresh pool served one sequential client, so the inspection should lease the replay's
+            // physical connection and read its session-local prepared statements; the verdict checks
+            // that every measured replay ran on the inspecting backend. Recorded, not required: on
             // main the recreated temp table invalidates them. On the story branch the DMS-1694
             // §7.3 rule decides whether the window counts; its verdict is written beside them.
             (JsonArray prepared, IReadOnlyList<PreparedEntry> entries, int inspectingPid) =
@@ -828,7 +837,14 @@ public static class KeysetSpikeRunner
             run.WriteJson(
                 $"autoexplain/{label}.prepared-coverage.json",
                 PreparedStatementCoverage
-                    .Evaluate(batch.Text, batch.Parameters, entries, inspectingPid)
+                    .Evaluate(
+                        batch.Text,
+                        batch.Parameters,
+                        entries,
+                        inspectingPid,
+                        replayPids,
+                        result.Executions
+                    )
                     .ToJson()
             );
         });

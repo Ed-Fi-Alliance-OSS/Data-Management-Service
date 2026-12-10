@@ -10,9 +10,10 @@ namespace EdFi.DataManagementService.Backend;
 
 /// <summary>
 /// Moves a planned query parameter off the name of a batch variable the candidate-metadata command
-/// declares, for that one command. The SQL Server candidate batch declares its JSON page carrier, so a
-/// planned parameter with the same name (compared case-insensitively, as variable names follow the
-/// instance collation) would be declared twice.
+/// declares, for that one command. The SQL Server candidate batch declares its JSON page carrier under the
+/// first name no planned parameter takes (compared case-insensitively, as variable names follow the
+/// instance collation); moving the colliding parameter first keeps the carrier at its default name, so the
+/// candidate command keeps one shape whatever the query fields are named.
 /// </summary>
 /// <remarks>
 /// The result is a local of the candidate command and is never stored or returned to a caller: the

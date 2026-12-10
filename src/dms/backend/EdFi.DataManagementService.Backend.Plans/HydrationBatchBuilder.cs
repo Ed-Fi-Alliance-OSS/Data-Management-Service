@@ -175,13 +175,12 @@ public static class HydrationBatchBuilder
         }
         else
         {
+            var carrier = ChooseMssqlCarrierName(keyset.Plan);
             metadataKeyset = plan.KeysetTable with
             {
-                Table = new SqlRelationRef.MssqlJsonPageKeyset(
-                    KeysetTableConventions.MssqlCarrierVariableName
-                ),
+                Table = new SqlRelationRef.MssqlJsonPageKeyset(carrier),
             };
-            AppendMssqlCandidateKeysetSelection(writer, plan.KeysetTable, keyset);
+            AppendMssqlCandidateKeysetSelection(writer, plan.KeysetTable, keyset, carrier);
         }
 
         writer.AppendLine();
@@ -203,17 +202,16 @@ public static class HydrationBatchBuilder
     /// table and holds no table variable; the <c>DECLARE</c> and the assignment return no result set.
     /// </summary>
     /// <remarks>
-    /// A planned parameter named like the carrier would collide with this <c>DECLARE</c>; the repository
-    /// moves such a parameter off the name for this command only before it builds the batch.
+    /// <paramref name="carrier"/> is chosen by <see cref="ChooseMssqlCarrierName"/>, so no planned parameter
+    /// collides with this <c>DECLARE</c>.
     /// </remarks>
     private static void AppendMssqlCandidateKeysetSelection(
         SqlWriter writer,
         KeysetTableContract keyset,
-        PageKeysetSpec.Query query
+        PageKeysetSpec.Query query,
+        string carrier
     )
     {
-        const string Carrier = KeysetTableConventions.MssqlCarrierVariableName;
-
         var carriesAnchor = CarriesSelectedAnchor(query);
         var idName = keyset.DocumentIdColumnName.Value;
         var id = writer.Dialect.QuoteIdentifier(idName);
@@ -228,7 +226,7 @@ public static class HydrationBatchBuilder
             keyColumns += $", k.{anchor}";
         }
 
-        writer.Append("DECLARE ").AppendParameter(Carrier).AppendLine(" nvarchar(max);");
+        writer.Append("DECLARE ").AppendParameter(carrier).AppendLine(" nvarchar(max);");
         writer.AppendLine("WITH page_ids AS (");
 
         if (HasZeroPageSelectionSize(query))
@@ -251,11 +249,42 @@ public static class HydrationBatchBuilder
         writer
             .AppendLine(")")
             .Append("SELECT ")
-            .AppendParameter(Carrier)
+            .AppendParameter(carrier)
             .AppendLine($" = (SELECT {columns} FROM page_ids FOR JSON PATH);")
             .Append($"SELECT {keyColumns} FROM OPENJSON(")
-            .AppendParameter(Carrier)
+            .AppendParameter(carrier)
             .AppendLine($") WITH ({jsonColumns}) k;");
+    }
+
+    /// <summary>
+    /// The bare name of the SQL Server candidate batch's JSON carrier variable:
+    /// <see cref="KeysetTableConventions.MssqlCarrierVariableName"/> when no planned page or total-count
+    /// parameter takes it, otherwise the first free <c>&lt;carrier&gt;_&lt;n&gt;</c>, n ≥ 2. Names compare
+    /// case-insensitively, as variable names follow the instance collation.
+    /// </summary>
+    private static string ChooseMssqlCarrierName(PageDocumentIdSqlPlan plan)
+    {
+        const string Default = KeysetTableConventions.MssqlCarrierVariableName;
+
+        HashSet<string> taken = new(
+            plan.PageParametersInOrder.Concat(plan.TotalCountParametersInOrder ?? [])
+                .Select(static parameter => parameter.ParameterName),
+            StringComparer.OrdinalIgnoreCase
+        );
+
+        if (!taken.Contains(Default))
+        {
+            return Default;
+        }
+
+        var suffix = 2;
+
+        while (taken.Contains($"{Default}_{suffix}"))
+        {
+            suffix++;
+        }
+
+        return $"{Default}_{suffix}";
     }
 
     /// <summary>
@@ -749,8 +778,11 @@ public static class HydrationBatchBuilder
         }
 
         // An "E" or "e" that starts a token, directly before the quote, makes the literal an escape string.
+        // One that ends a longer identifier, "$" included as in "a$E'x'", does not.
         static bool IsEscapeStringPrefix(string sql, int quote) =>
-            quote > 0 && sql[quote - 1] is 'E' or 'e' && (quote == 1 || !IsSqlNamePart(sql[quote - 2]));
+            quote > 0
+            && sql[quote - 1] is 'E' or 'e'
+            && (quote == 1 || !(IsSqlNamePart(sql[quote - 2]) || sql[quote - 2] == '$'));
 
         // An escape string runs through every segment that continues it on a later line.
         static int SkipEscapeString(string sql, int start)
