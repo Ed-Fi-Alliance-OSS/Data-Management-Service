@@ -294,20 +294,85 @@ Describe 'Release image promotion keeps every platform' {
             'tag-cs-image'  = @(Get-WorkflowJobStep (Get-WorkflowJobText -Workflow $workflow -Id 'tag-cs-image'))
         }
 
-        $script:promoteCommand = './eng/ci/Invoke-ReleaseImagePromotion.ps1 -Source $env:PRE_IMAGE -Tag $env:RELEASE_MAJOR, $env:RELEASE_MINOR'
+        $script:promoteCommand = './eng/ci/Invoke-ReleaseImagePromotion.ps1 -Source $env:PRE_IMAGE -Tag $tags'
 
         function script:Get-PromoteStep([string] $JobId) {
-            return @($script:jobSteps[$JobId] | Where-Object { (Get-WorkflowStepRun $_).Trim() -ceq $script:promoteCommand })
+            return @($script:jobSteps[$JobId] | Where-Object { (Get-WorkflowStepRun $_) -cmatch '(?m)^\./eng/ci/Invoke-ReleaseImagePromotion\.ps1 -Source \$env:PRE_IMAGE ' })
         }
 
         function script:Get-PromoteStepIndex([string] $JobId) {
             $steps = $script:jobSteps[$JobId]
-            return @(0..($steps.Count - 1) | Where-Object { (Get-WorkflowStepRun $steps[$_]).Trim() -ceq $script:promoteCommand })
+            return @(0..($steps.Count - 1) | Where-Object { (Get-WorkflowStepRun $steps[$_]) -cmatch '(?m)^\./eng/ci/Invoke-ReleaseImagePromotion\.ps1 -Source \$env:PRE_IMAGE ' })
         }
 
         function script:Get-StepIndexByName([string] $JobId, [string] $Name) {
             $steps = $script:jobSteps[$JobId]
             return @(0..($steps.Count - 1) | Where-Object { $steps[$_] -cmatch "^      - name: $([regex]::Escape($Name))\r?\n" })
+        }
+
+        # Runs the promote step body in a child pwsh, in a scratch tree that holds the real version
+        # helpers, a fake git that lists the given v tags, and a fake promotion script that records
+        # the -Source and -Tag it is called with.
+        function script:Invoke-PromoteStep([string] $Step, [string] $ReleaseRef, [string[]] $TaggedVersion, [string] $ImageName) {
+            $repoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
+            $root = Join-Path ([System.IO.Path]::GetTempPath()) "promote-step-$([guid]::NewGuid().ToString('N'))"
+            try {
+                foreach ($file in 'package-helpers.psm1', 'eng/verification/ContractPackageComparison.psm1', 'eng/ci/release-manifest.psm1', 'eng/ci/release-classification.psm1', 'eng/ci/release-readiness.psm1') {
+                    $target = Join-Path $root $file
+                    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $target) | Out-Null
+                    Copy-Item -LiteralPath (Join-Path $repoRoot $file) -Destination $target
+                }
+
+                $capture = Join-Path $root 'promotion.json'
+                Set-Content -LiteralPath (Join-Path $root 'eng/ci/Invoke-ReleaseImagePromotion.ps1') -Value @'
+param([string] $Source, [string[]] $Tag)
+@{ Source = $Source; Tag = @($Tag) } | ConvertTo-Json -Compress | Set-Content -LiteralPath $env:PROMOTION_CAPTURE
+'@
+
+                $bin = Join-Path $root 'bin'
+                New-Item -ItemType Directory -Path $bin | Out-Null
+                $lines = @($TaggedVersion | ForEach-Object { "printf '%s\trefs/tags/v$_\n' abc123" })
+                Set-Content -LiteralPath (Join-Path $bin 'git') -Value (@('#!/bin/sh') + $lines)
+                & chmod +x (Join-Path $bin 'git')
+
+                $stepPath = Join-Path $root 'step.ps1'
+                Set-Content -LiteralPath $stepPath -Value (Get-WorkflowStepRun $Step)
+
+                $saved = @{}
+                $environment = @{
+                    PATH              = "$bin$([System.IO.Path]::PathSeparator)$env:PATH"
+                    RELEASE_REF       = $ReleaseRef
+                    IMAGE_NAME        = $ImageName
+                    PRE_IMAGE         = "${ImageName}:pre-$($ReleaseRef.TrimStart('v'))"
+                    PROMOTION_CAPTURE = $capture
+                }
+                foreach ($name in $environment.Keys) {
+                    $saved[$name] = [System.Environment]::GetEnvironmentVariable($name)
+                    [System.Environment]::SetEnvironmentVariable($name, $environment[$name])
+                }
+                Push-Location -LiteralPath $root
+                try {
+                    $printed = & pwsh -NoProfile -NonInteractive -File $stepPath 2>&1 | ForEach-Object { "$_" }
+                    $exitCode = $LASTEXITCODE
+                }
+                finally {
+                    Pop-Location
+                    foreach ($name in $saved.Keys) {
+                        [System.Environment]::SetEnvironmentVariable($name, $saved[$name])
+                    }
+                }
+
+                $promotion = if (Test-Path -LiteralPath $capture) { Get-Content -LiteralPath $capture -Raw | ConvertFrom-Json } else { $null }
+                [pscustomobject]@{
+                    ExitCode = $exitCode
+                    Printed  = ($printed -join "`n")
+                    Source   = $promotion.Source
+                    Tag      = @($promotion.Tag)
+                }
+            }
+            finally {
+                Remove-Item -LiteralPath $root -Recurse -Force -ErrorAction SilentlyContinue
+            }
         }
 
         # Reads the raw step text rather than Get-WorkflowStepRun, which returns only a block scalar
@@ -326,6 +391,7 @@ Describe 'Release image promotion keeps every platform' {
             $promote = @(script:Get-PromoteStep $JobId)
             $promote.Count | Should -Be 1 -Because "the $Name job must have exactly one step that runs: $script:promoteCommand"
 
+            (Get-WorkflowStepRun $promote[0]) | Should -Match '(?m)^\./eng/ci/Invoke-ReleaseImagePromotion\.ps1 -Source \$env:PRE_IMAGE -Tag \$tags\s*$'
             (Get-WorkflowStepRun $promote[0]) | Should -Not -Match '\$\{\{' -Because 'the promote script must read the tags from its environment, not from expressions expanded into the script'
             $promote[0] | Should -Match '(?m)^        shell: pwsh\s*$' -Because 'the promote command reads $env: variables, which only PowerShell expands'
         }
@@ -335,9 +401,26 @@ Describe 'Release image promotion keeps every platform' {
             $promote.Count | Should -Be 1 -Because "the $Name job must have exactly one step that runs: $script:promoteCommand"
 
             $lines = @($promote[0] -split '\r?\n')
-            foreach ($name in 'PRE_IMAGE', 'RELEASE_MAJOR', 'RELEASE_MINOR') {
+            foreach ($name in 'PRE_IMAGE', 'IMAGE_NAME') {
                 $lines | Should -Contain ('          {0}: ${{{{ steps.prepare-tags.outputs.{0} }}}}' -f $name) -Because "the promote step must map $name from the prepare-tags step"
             }
+        }
+
+        It 'writes the floating X.Y tag only when no newer release of its line is tagged' {
+            $promote = @(script:Get-PromoteStep $JobId)
+            $promote.Count | Should -Be 1 -Because "the $Name job must have exactly one step that runs: $script:promoteCommand"
+
+            $image = "example/$JobId"
+            $current = script:Invoke-PromoteStep -Step $promote[0] -ReleaseRef 'v8.2.0' -TaggedVersion '8.1.0', '8.2.0' -ImageName $image
+            $current.ExitCode | Should -Be 0 -Because $current.Printed
+            $current.Tag | Should -Be @("${image}:8.2.0", "${image}:8.2")
+            $current.Source | Should -Be "${image}:pre-8.2.0"
+            $current.Printed | Should -Not -Match '::notice::'
+
+            $superseded = script:Invoke-PromoteStep -Step $promote[0] -ReleaseRef 'v8.2.0' -TaggedVersion '8.1.0', '8.2.0', '8.2.1' -ImageName $image
+            $superseded.ExitCode | Should -Be 0 -Because $superseded.Printed
+            $superseded.Tag | Should -Be @("${image}:8.2.0")
+            $superseded.Printed | Should -Match '::notice::.*v8\.2\.1'
         }
 
         It 'does not pull, tag or push the image on the runner' {

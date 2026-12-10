@@ -1182,6 +1182,90 @@ jobs:
     }
 }
 
+Describe 'Get-ReleaseImageTag' {
+    # The release tag always; the floating X.Y only while no newer stable release is on its line.
+    It 'returns the release version and its X.Y when it is the newest stable release of its line' {
+        Get-ReleaseImageTag -ReleaseVersion '8.2.0' -TaggedVersion @('8.1.0', '8.2.0') | Should -Be @('8.2.0', '8.2')
+    }
+
+    It 'returns only the release version when a newer patch of the line is tagged' {
+        Get-ReleaseImageTag -ReleaseVersion '8.2.0' -TaggedVersion @('8.2.0', '8.2.1') | Should -Be @('8.2.0')
+    }
+
+    It 'does not count a prerelease tag of the line as newer' {
+        Get-ReleaseImageTag -ReleaseVersion '8.2.0' -TaggedVersion @('8.2.0', '8.2.1-beta1') | Should -Be @('8.2.0', '8.2')
+    }
+
+    It 'does not count a tag of another line as newer' {
+        Get-ReleaseImageTag -ReleaseVersion '8.2.0' -TaggedVersion @('8.2.0', '8.3.0') | Should -Be @('8.2.0', '8.2')
+    }
+
+    It 'compares versions numerically, so 8.2.10 is newer than 8.2.9' {
+        Get-ReleaseImageTag -ReleaseVersion '8.2.9' -TaggedVersion @('8.2.9', '8.2.10') | Should -Be @('8.2.9')
+    }
+
+    It 'does not count an older release as newer, so 8.2.9 does not take 8.2.10 off X.Y' {
+        Get-ReleaseImageTag -ReleaseVersion '8.2.10' -TaggedVersion @('8.2.9', '8.2.10') | Should -Be @('8.2.10', '8.2')
+    }
+
+    It 'treats the stable release as newer than its own prerelease, so a prerelease gets no X.Y once the release is tagged' {
+        Get-ReleaseImageTag -ReleaseVersion '8.1.0-beta2' -TaggedVersion @('8.1.0-beta2', '8.1.0') | Should -Be @('8.1.0-beta2')
+    }
+
+    It 'ignores a tagged version that is not a semantic version' {
+        Get-ReleaseImageTag -ReleaseVersion '8.2.0' -TaggedVersion @('8.2.0', 'not-a-version', '8.2.x') | Should -Be @('8.2.0', '8.2')
+    }
+
+    It 'returns the newest newer stable version of the line, or nothing, from Get-NewerReleaseVersion' {
+        Get-NewerReleaseVersion -ReleaseVersion '8.2.0' -TaggedVersion @('8.2.0', '8.2.1', '8.2.10', '8.2.2', '8.3.0', '8.2.11-beta1') | Should -Be '8.2.10'
+        Get-NewerReleaseVersion -ReleaseVersion '8.2.0' -TaggedVersion @('8.2.0', '8.1.5') | Should -BeNullOrEmpty
+    }
+}
+
+Describe 'Test-ReleaseImageOutcome with a newer release on the line' {
+    BeforeAll {
+        $script:digest = 'sha256:' + 'a' * 64
+        $script:calls = [System.Collections.Generic.List[string]]::new()
+        $script:images = @{}
+        foreach ($image in (Get-ReleaseManifest).Images) {
+            foreach ($ref in "$($image.Repository):$($image.PrereleasePrefix)8.2.0", "$($image.Repository):8.2.0", "$($image.Repository):8.2") {
+                $script:images[$ref] = $script:digest
+            }
+        }
+        $images = $script:images
+        $calls = $script:calls
+        $script:inspect = { param($Reference) $calls.Add($Reference); $images[$Reference] }.GetNewClosure()
+    }
+
+    It 'leaves the X.Y.Z rows as they are, passes the X.Y row naming the newer release, and never reads the X.Y tag' {
+        $script:calls.Clear()
+        $manifestImages = @((Get-ReleaseManifest).Images)
+        $rows = @(Test-ReleaseImageOutcome -Image $manifestImages -ReleaseVersion '8.2.0' -TaggedVersion @('8.2.0', '8.2.1') -InspectImage $script:inspect)
+        $rows | Should -HaveCount (3 * $manifestImages.Count)
+        Get-Failed $rows | Should -BeNullOrEmpty
+        foreach ($image in $manifestImages) {
+            $row = $rows | Where-Object Item -eq "$($image.Repository):8.2"
+            $row.Passed | Should -BeTrue
+            $row.Expected | Should -Match 'v8\.2\.1'
+            $row.Actual | Should -Match 'v8\.2\.1'
+            $script:calls | Should -Not -Contain "$($image.Repository):8.2"
+            $script:calls | Should -Contain "$($image.Repository):8.2.0"
+            ($rows | Where-Object Item -eq "$($image.Repository):8.2.0").Expected | Should -Be "resolves to $($script:digest), the digest of $($image.Repository):$($image.PrereleasePrefix)8.2.0"
+        }
+    }
+
+    It 'still fails a wrong X.Y digest when no newer release is on the line' {
+        $script:calls.Clear()
+        $manifestImages = @((Get-ReleaseManifest).Images)
+        $wrong = @{} + $script:images
+        $wrong["$($manifestImages[0].Repository):8.2"] = 'sha256:' + 'f' * 64
+        $inspect = { param($Reference) $wrong[$Reference] }.GetNewClosure()
+        $failed = Get-Failed (Test-ReleaseImageOutcome -Image $manifestImages -ReleaseVersion '8.2.0' -TaggedVersion @('8.2.0', '8.3.0') -InspectImage $inspect)
+        $failed | Should -HaveCount 1
+        $failed[0].Item | Should -Be "$($manifestImages[0].Repository):8.2"
+    }
+}
+
 Describe 'Invoke-ReleaseOutcome' {
     # The end of a release: the released images carry the digest of the pre-release images they were
     # promoted from, and every package is in the feed's Release view. The fakes are the readiness
@@ -1207,7 +1291,8 @@ Describe 'Invoke-ReleaseOutcome' {
             $seams = New-FakeSeams -State $State
             Invoke-ReleaseOutcome -Tag $script:tag -SourceRoot $SourceRoot -ServiceIndexUrl 'https://feed.example/index.json' `
                 -DmsImage $script:dmsRepository -RepositoryVariables $Variables -InspectImage $seams.InspectImage `
-                -TestPackageInView $seams.TestPackageInView -GetPackageVersion $seams.GetPackageVersion
+                -TestPackageInView $seams.TestPackageInView -GetPackageVersion $seams.GetPackageVersion `
+                -GetTaggedVersion { @('8.1.0') }
         }
     }
 
@@ -1297,8 +1382,19 @@ Describe 'Invoke-ReleaseOutcome' {
             $state = Get-FakeOutcomeState
             $seams = New-FakeSeams -State $state
             $rows = @(Invoke-ReleaseOutcome -Tag $script:tag -SourceRoot $TestDrive -DmsImage 'example/other' -RepositoryVariables $script:bothVariables @{
-                    InspectImage = $seams.InspectImage; TestPackageInView = $seams.TestPackageInView; GetPackageVersion = $seams.GetPackageVersion } )
+                    InspectImage = $seams.InspectImage; TestPackageInView = $seams.TestPackageInView; GetPackageVersion = $seams.GetPackageVersion; GetTaggedVersion = { @('8.1.0') } } )
             @(Get-Failed $rows | Where-Object Category -eq 'Image' | ForEach-Object Item) | Should -Contain 'example/other:8.1.0'
+        }
+    }
+
+    Context 'newer releases of the line' {
+        It 'passes the tagged versions through its seam, so the X.Y rows are skipped for a newer patch' {
+            $state = Get-FakeOutcomeState
+            $seams = New-FakeSeams -State $state
+            $rows = @(Invoke-ReleaseOutcome -Tag $script:tag -SourceRoot $TestDrive -DmsImage $script:dmsRepository -RepositoryVariables $script:bothVariables -InspectImage $seams.InspectImage `
+                    -TestPackageInView $seams.TestPackageInView -GetPackageVersion $seams.GetPackageVersion -GetTaggedVersion { @('8.1.0', '8.1.1') })
+            Get-Failed $rows | Should -BeNullOrEmpty
+            @($rows | Where-Object { $_.Category -eq 'Image' -and $_.Item -match ':8\.1$' } | Where-Object Expected -Match 'v8\.1\.1') | Should -HaveCount (Get-ReleaseManifest).Images.Count
         }
     }
 
@@ -1332,7 +1428,7 @@ Describe 'Invoke-ReleaseOutcome' {
             $version = $seams.GetPackageVersion
             $throwing = { param($Package, $ReleaseVersion) if ($Package.Name -ceq 'EdFi.Api') { throw 'no version' }; & $version $Package $ReleaseVersion }.GetNewClosure()
             $rows = @(Invoke-ReleaseOutcome -Tag $script:tag -SourceRoot $TestDrive -DmsImage $script:dmsRepository -InspectImage $seams.InspectImage `
-                    -TestPackageInView $seams.TestPackageInView -GetPackageVersion $throwing -RepositoryVariables $script:bothVariables)
+                    -TestPackageInView $seams.TestPackageInView -GetPackageVersion $throwing -RepositoryVariables $script:bothVariables -GetTaggedVersion { @('8.1.0') })
             $failed = Get-Failed $rows
             $failed | Should -HaveCount 1
             $failed[0].Item | Should -Be 'EdFi.Api'
@@ -1352,7 +1448,7 @@ Describe 'Invoke-ReleaseOutcome' {
             $state = Get-FakeOutcomeState
             $seams = New-FakeSeams -State $state
             $rows = @(Invoke-ReleaseOutcome -Tag $script:tag -SourceRoot $TestDrive -DmsImage $script:dmsRepository -RepositoryVariables $script:bothVariables `
-                    -InspectImage $seams.InspectImage -GetPackageVersion $seams.GetPackageVersion)
+                    -InspectImage $seams.InspectImage -GetPackageVersion $seams.GetPackageVersion -GetTaggedVersion { @('8.1.0') })
             Get-Failed $rows | Should -BeNullOrEmpty
             $packages = @((Get-ReleaseManifest).Packages)
             $lookups = $packages.Count + @($packages | Where-Object { $_.AttestationCompanion -ceq 'Required' }).Count
@@ -1419,7 +1515,7 @@ Describe 'Test-ReleaseOutcome.ps1' {
 `$state = Get-Content -LiteralPath '$stateFile' -Raw | ConvertFrom-Json -AsHashtable
 `$state.Feed = [System.Collections.Generic.List[string]]@(`$state.Feed)
 `$seams = New-FakeSeams -State `$state
-& '$($script:outcomeScriptPath)' -Tag '$Tag' -SourceRoot '$TestDrive' -RepositoryVariables @{} -InspectImage `$seams.InspectImage -TestPackageInView `$seams.TestPackageInView -GetPackageVersion `$seams.GetPackageVersion
+& '$($script:outcomeScriptPath)' -Tag '$Tag' -SourceRoot '$TestDrive' -RepositoryVariables @{} -InspectImage `$seams.InspectImage -TestPackageInView `$seams.TestPackageInView -GetPackageVersion `$seams.GetPackageVersion -GetTaggedVersion { @('8.1.0') }
 exit `$LASTEXITCODE
 "@
             $savedSummary = $env:GITHUB_STEP_SUMMARY

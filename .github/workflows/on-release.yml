@@ -174,17 +174,13 @@ jobs:
         id: prepare-tags
         run: |
           IMAGE_NAME="${{ vars.IMAGE_NAME }}"
-          MAJOR_TAG="$RELEASE_REF"
-          MAJOR_TAG=${MAJOR_TAG#v}
-          MINOR_TAG=$(echo "$MAJOR_TAG" | cut -d '.' -f 1,2)
-          PRE_IMAGE="${IMAGE_NAME}:dms-pre-${MAJOR_TAG}"
-          RELEASE_MAJOR="${IMAGE_NAME}:${MAJOR_TAG}"
-          RELEASE_MINOR="${IMAGE_NAME}:${MINOR_TAG}"
+          VERSION="$RELEASE_REF"
+          VERSION=${VERSION#v}
+          PRE_IMAGE="${IMAGE_NAME}:dms-pre-${VERSION}"
 
           {
+            echo "IMAGE_NAME=$IMAGE_NAME"
             echo "PRE_IMAGE=$PRE_IMAGE"
-            echo "RELEASE_MAJOR=$RELEASE_MAJOR"
-            echo "RELEASE_MINOR=$RELEASE_MINOR"
           } >> "$GITHUB_OUTPUT"
 
       - name: Login to Docker hub
@@ -199,11 +195,21 @@ jobs:
       - name: Promote DMS Image
         shell: pwsh
         env:
+          IMAGE_NAME: ${{ steps.prepare-tags.outputs.IMAGE_NAME }}
           PRE_IMAGE: ${{ steps.prepare-tags.outputs.PRE_IMAGE }}
-          RELEASE_MAJOR: ${{ steps.prepare-tags.outputs.RELEASE_MAJOR }}
-          RELEASE_MINOR: ${{ steps.prepare-tags.outputs.RELEASE_MINOR }}
         run: |
-          ./eng/ci/Invoke-ReleaseImagePromotion.ps1 -Source $env:PRE_IMAGE -Tag $env:RELEASE_MAJOR, $env:RELEASE_MINOR
+          # X.Y floats to the newest stable release of its line, so a release that a newer one on
+          # the line already followed leaves it alone. The release outcome check reads the same helper.
+          Import-Module ./eng/ci/release-classification.psm1
+          Import-Module ./eng/ci/release-readiness.psm1
+          $version = $env:RELEASE_REF.Substring(1)
+          $tagged = @(Get-ReleaseTagVersion -Remote origin)
+          $newer = Get-NewerReleaseVersion -ReleaseVersion $version -TaggedVersion $tagged
+          if ($newer) {
+            Write-Host "::notice::The floating X.Y tag is left to v$newer, the newer release of this line."
+          }
+          $tags = @(Get-ReleaseImageTag -ReleaseVersion $version -TaggedVersion $tagged | ForEach-Object { "${env:IMAGE_NAME}:$_" })
+          ./eng/ci/Invoke-ReleaseImagePromotion.ps1 -Source $env:PRE_IMAGE -Tag $tags
 
   tag-cs-image:
     name: Release Tag Configuration Image
@@ -232,17 +238,13 @@ jobs:
         id: prepare-tags
         run: |
           IMAGE_NAME="edfialliance/ed-fi-api-configuration-service"
-          MAJOR_TAG="$RELEASE_REF"
-          MAJOR_TAG=${MAJOR_TAG#v}
-          MINOR_TAG=$(echo "$MAJOR_TAG" | cut -d '.' -f 1,2)
-          PRE_IMAGE="${IMAGE_NAME}:cs-pre-${MAJOR_TAG}"
-          RELEASE_MAJOR="${IMAGE_NAME}:${MAJOR_TAG}"
-          RELEASE_MINOR="${IMAGE_NAME}:${MINOR_TAG}"
+          VERSION="$RELEASE_REF"
+          VERSION=${VERSION#v}
+          PRE_IMAGE="${IMAGE_NAME}:cs-pre-${VERSION}"
 
           {
+            echo "IMAGE_NAME=$IMAGE_NAME"
             echo "PRE_IMAGE=$PRE_IMAGE"
-            echo "RELEASE_MAJOR=$RELEASE_MAJOR"
-            echo "RELEASE_MINOR=$RELEASE_MINOR"
           } >> "$GITHUB_OUTPUT"
 
       - name: Login to Docker hub
@@ -257,11 +259,21 @@ jobs:
       - name: Promote Configuration Image
         shell: pwsh
         env:
+          IMAGE_NAME: ${{ steps.prepare-tags.outputs.IMAGE_NAME }}
           PRE_IMAGE: ${{ steps.prepare-tags.outputs.PRE_IMAGE }}
-          RELEASE_MAJOR: ${{ steps.prepare-tags.outputs.RELEASE_MAJOR }}
-          RELEASE_MINOR: ${{ steps.prepare-tags.outputs.RELEASE_MINOR }}
         run: |
-          ./eng/ci/Invoke-ReleaseImagePromotion.ps1 -Source $env:PRE_IMAGE -Tag $env:RELEASE_MAJOR, $env:RELEASE_MINOR
+          # X.Y floats to the newest stable release of its line, so a release that a newer one on
+          # the line already followed leaves it alone. The release outcome check reads the same helper.
+          Import-Module ./eng/ci/release-classification.psm1
+          Import-Module ./eng/ci/release-readiness.psm1
+          $version = $env:RELEASE_REF.Substring(1)
+          $tagged = @(Get-ReleaseTagVersion -Remote origin)
+          $newer = Get-NewerReleaseVersion -ReleaseVersion $version -TaggedVersion $tagged
+          if ($newer) {
+            Write-Host "::notice::The floating X.Y tag is left to v$newer, the newer release of this line."
+          }
+          $tags = @(Get-ReleaseImageTag -ReleaseVersion $version -TaggedVersion $tagged | ForEach-Object { "${env:IMAGE_NAME}:$_" })
+          ./eng/ci/Invoke-ReleaseImagePromotion.ps1 -Source $env:PRE_IMAGE -Tag $tags
 
   # The last word on a release: after every promotion ran, check that the images and packages are
   # where the flip puts them. It needs every job above, so it runs only once all of them

@@ -337,10 +337,10 @@ Describe 'on-release.yml' {
         @(script:Get-RunScript $script:release $Job)[0] | Should -Match 'Assert-ReleaseRef -ReleaseRef \$env:RELEASE_REF -Prefix v\s*$'
     }
 
-    It 'derives the <image> image tags from <tag> as before' -ForEach @(
-        @{ Job = 'tag-dms-image'; Image = 'DMS'; Tag = 'v8.0.0'; Name = 'edfialliance/data-management-service'; Pre = 'dms-pre-8.0.0'; Major = '8.0.0'; Minor = '8.0' }
-        @{ Job = 'tag-dms-image'; Image = 'DMS'; Tag = 'v8.1.0-beta.0.1'; Name = 'edfialliance/data-management-service'; Pre = 'dms-pre-8.1.0-beta.0.1'; Major = '8.1.0-beta.0.1'; Minor = '8.1' }
-        @{ Job = 'tag-cs-image'; Image = 'Configuration'; Tag = 'v8.0.0'; Name = 'edfialliance/ed-fi-api-configuration-service'; Pre = 'cs-pre-8.0.0'; Major = '8.0.0'; Minor = '8.0' }
+    It 'derives the <image> image name and prerelease image from <tag>' -ForEach @(
+        @{ Job = 'tag-dms-image'; Image = 'DMS'; Tag = 'v8.0.0'; Name = 'edfialliance/data-management-service'; Pre = 'dms-pre-8.0.0' }
+        @{ Job = 'tag-dms-image'; Image = 'DMS'; Tag = 'v8.1.0-beta.0.1'; Name = 'edfialliance/data-management-service'; Pre = 'dms-pre-8.1.0-beta.0.1' }
+        @{ Job = 'tag-cs-image'; Image = 'Configuration'; Tag = 'v8.0.0'; Name = 'edfialliance/ed-fi-api-configuration-service'; Pre = 'cs-pre-8.0.0' }
     ) {
         $script = script:Expand-Expression (script:Get-StepScript -Workflow $script:release -Job $Job -StepName 'Prepare Release Tags') @{ 'vars.IMAGE_NAME' = $Name; 'github.ref_name' = $Tag }
 
@@ -348,8 +348,7 @@ Describe 'on-release.yml' {
 
         $result.ExitCode | Should -Be 0
         $result.Outputs['PRE_IMAGE'] | Should -BeExactly "${Name}:$Pre"
-        $result.Outputs['RELEASE_MAJOR'] | Should -BeExactly "${Name}:$Major"
-        $result.Outputs['RELEASE_MINOR'] | Should -BeExactly "${Name}:$Minor"
+        $result.Outputs['IMAGE_NAME'] | Should -BeExactly $Name
     }
 
     It 'runs nothing from a hostile tag name in <job>' -ForEach @(

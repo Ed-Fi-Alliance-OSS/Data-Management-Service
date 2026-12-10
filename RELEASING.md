@@ -120,8 +120,10 @@ One On Release run does everything:
   It continues past a failed package and fails at the end, naming each package it could not promote.
   Its summary lists each package with its version and outcome.
 - **Release Tag DMS Image** and **Release Tag Configuration Image** tag the pre-release images as `X.Y.Z` and `X.Y`.
+  `X.Y` is written only for the newest stable release of its line, so a rerun or a dispatch of an older release leaves `X.Y` on the newer one.
 - **Verify Release** runs after those four jobs succeed.
   It checks that the released images carry the digest of the pre-release images they came from, and that every package is in the Release view.
+  For an `X.Y` image it follows the same rule: when a newer stable release is on the line, the `X.Y` row passes as not checked and names that release.
   On success it posts `:tada: Ed-Fi API vX.Y.Z released` with a link to the run in Slack.
 
 The three jobs that promote or tag run in the `publishing` environment, so they wait for a reviewer when the environment requires one.
@@ -137,12 +139,16 @@ gh run view <run-id> --json jobs --jq '.jobs[] | [.name, .conclusion] | @tsv'
 
 Read the images, with no login.
 The `Digest:` line at the top of each output is the digest of the image.
-The digests of `X.Y.Z` and `X.Y` must equal the digest of `dms-pre-X.Y.Z`, and likewise for `cs-pre-X.Y.Z` and the Configuration Service image `edfialliance/ed-fi-api-configuration-service`:
+The digest of `X.Y.Z` must equal the digest of `dms-pre-X.Y.Z`, and likewise for `cs-pre-X.Y.Z` and the Configuration Service image `edfialliance/ed-fi-api-configuration-service`.
+So must the digest of `X.Y`, unless a newer stable release of the line already owns it:
 
 ```shell
 docker buildx imagetools inspect edfialliance/ed-fi-api:dms-pre-X.Y.Z
 docker buildx imagetools inspect edfialliance/ed-fi-api:X.Y.Z
 docker buildx imagetools inspect edfialliance/ed-fi-api:X.Y
+docker buildx imagetools inspect edfialliance/ed-fi-api-configuration-service:cs-pre-X.Y.Z
+docker buildx imagetools inspect edfialliance/ed-fi-api-configuration-service:X.Y.Z
+docker buildx imagetools inspect edfialliance/ed-fi-api-configuration-service:X.Y
 ```
 
 The release is done when the run is green and the Slack post appears.
@@ -159,7 +165,9 @@ gh run rerun <run-id> --failed
 This reruns only the failed jobs, and the jobs that depend on them run after.
 A job that already succeeded is not run again.
 The rerun keeps the original commit and the same workflow files.
-Do not use **Re-run all jobs** for On Release unless you have checked the image digests, because the image job resolves its pre-release tag again.
+Do not use **Re-run all jobs** for On Release before comparing the image digests with the commands in [Watch On Release](#5-watch-on-release), because the image job copies the pre-release tag to the release tags again.
+The release tag `X.Y.Z` of each image should already have the digest of its pre-release tag, `dms-pre-X.Y.Z` or `cs-pre-X.Y.Z`.
+If a pre-release tag was moved since, a rerun would move the release tags with it.
 
 GitHub allows a rerun only up to 30 days after the run.
 After that, start On Release again on the tag:
@@ -169,7 +177,7 @@ gh workflow run on-release.yml --ref vX.Y.Z
 ```
 
 This runs the workflow file in the tag, so a tag that predates this runbook runs that release's older On Release.
-Like **Re-run all jobs**, it runs every job again, so check the image digests first.
+Like **Re-run all jobs**, it runs every job again, so compare the image digests first, as described above.
 [What a rerun of On Release does to what already succeeded](#what-a-rerun-of-on-release-does-to-what-already-succeeded) describes what each job does when it runs again.
 
 [When a publishing run fails](./docs/CI-PUBLISHING-CREDENTIALS.md#when-a-publishing-run-fails) covers approvals, and a tag whose commit predates the credential changes.
@@ -193,6 +201,7 @@ Like **Re-run all jobs**, it runs every job again, so check the image digests fi
 - **Image tagging.**
   A succeeded image job is not rerun.
   A rerun of a failed one resolves the pre-release tag to its digest and writes the `X.Y.Z` and `X.Y` tags from it again, so a tag an earlier attempt already wrote is rewritten with the same digest.
+  Which tags it writes follows the `X.Y` rule in [Watch On Release](#5-watch-on-release).
   If the job failed after writing a tag, the script's error says a release tag may already point at the digest, and asks you to check which digest the pre-release tag and each release tag point at before rerunning.
 - **Verify Release.**
   It publishes nothing, so it can be rerun at will.

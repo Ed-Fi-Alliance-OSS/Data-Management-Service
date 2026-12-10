@@ -13,8 +13,10 @@
         images to the release tags and moves the packages to the feed's Release view. This script
         checks the result, from the release manifest:
 
-        Image:  the images X.Y.Z and X.Y resolve to the digest of the pre-release image
-                dms-pre-X.Y.Z or cs-pre-X.Y.Z they were promoted from.
+        Image:  the image X.Y.Z, and X.Y while this is the newest stable release of its line,
+                resolve to the digest of the pre-release image dms-pre-X.Y.Z or cs-pre-X.Y.Z
+                they were promoted from. When a newer stable release is tagged on the line, X.Y
+                belongs to it: its row passes, names that release and reads nothing.
         Feed:   every package, and each attestation companion the manifest requires, is in the
                 feed's Release view at its expected version. A package whose publication is held
                 under RepositoryVariables is expected too, exactly as Test-ReleaseReadiness.ps1
@@ -40,6 +42,8 @@
         Seam for tests: param($PackageName, $Version) returns whether the Release view has the version.
     .PARAMETER GetPackageVersion
         Seam for tests: param($Package, $ReleaseVersion) returns the package's expected version.
+    .PARAMETER GetTaggedVersion
+        Seam for tests: returns the versions of every v tag, without the v. Default: the v tags on origin.
 #>
 [CmdletBinding()]
 param(
@@ -67,7 +71,10 @@ param(
     $TestPackageInView,
 
     [scriptblock]
-    $GetPackageVersion
+    $GetPackageVersion,
+
+    [scriptblock]
+    $GetTaggedVersion
 )
 
 Set-StrictMode -Version Latest
@@ -82,7 +89,7 @@ Assert-ReleaseRef -ReleaseRef $Tag -Prefix v
 # Only the settings and seams the caller supplied are passed, so each default stays where it is
 # defined, as in Test-ReleaseReadiness.ps1.
 $optional = @{}
-foreach ($name in 'ServiceIndexUrl', 'DmsImage', 'InspectImage', 'TestPackageInView', 'GetPackageVersion') {
+foreach ($name in 'ServiceIndexUrl', 'DmsImage', 'InspectImage', 'TestPackageInView', 'GetPackageVersion', 'GetTaggedVersion') {
     if ($PSBoundParameters.ContainsKey($name)) { $optional[$name] = $PSBoundParameters[$name] }
 }
 

@@ -35,6 +35,7 @@ $ErrorActionPreference = 'Stop'
 # instance other modules already hold.
 Import-Module (Join-Path $PSScriptRoot '../../package-helpers.psm1')
 Import-Module (Join-Path $PSScriptRoot 'release-manifest.psm1')
+Import-Module (Join-Path $PSScriptRoot 'release-classification.psm1')
 
 # Where every pushed package version is visible, whether or not it has been released.
 $script:FeedViewName = 'Local'
@@ -285,6 +286,69 @@ function Get-FloatingTag {
     return ($ReleaseVersion -split '-', 2)[0] -replace '^([0-9]+\.[0-9]+)\..*$', '$1'
 }
 
+function Get-NewerReleaseVersion {
+    <#
+    .SYNOPSIS
+        Returns the newest stable tagged version on the release's X.Y line that is greater than the
+        release, or nothing when there is none.
+    .DESCRIPTION
+        Versions are compared as semantic versions, so 8.2.10 is newer than 8.2.9 and 8.1.0 is newer
+        than 8.1.0-beta2. A prerelease tag never counts as newer. A tagged version that does not
+        parse, or is on another major.minor line, is ignored, as is the release's own version.
+    .PARAMETER TaggedVersion
+        The versions Get-ReleaseTagVersion returned, without the v.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)] [string] $ReleaseVersion,
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [string[]] $TaggedVersion
+    )
+
+    $release = $null
+    if (-not [System.Management.Automation.SemanticVersion]::TryParse($ReleaseVersion, [ref] $release)) {
+        return
+    }
+
+    $newest = $null
+    foreach ($tagged in $TaggedVersion) {
+        $version = $null
+        if (-not [System.Management.Automation.SemanticVersion]::TryParse($tagged, [ref] $version)) { continue }
+        if ($version.PreReleaseLabel) { continue }
+        if ($version.Major -ne $release.Major -or $version.Minor -ne $release.Minor) { continue }
+        if ($version -le $release) { continue }
+        if ($null -eq $newest -or $version -gt $newest) { $newest = $version }
+    }
+
+    if ($null -ne $newest) { return $newest.ToString() }
+}
+
+function Get-ReleaseImageTag {
+    <#
+    .SYNOPSIS
+        Returns the image tags a release writes: X.Y.Z always, and the floating X.Y only while no
+        newer stable release is on its line.
+    .DESCRIPTION
+        X.Y points at the newest stable release of its line, so a release that an X.Y.(Z+1) already
+        followed leaves it alone. Get-NewerReleaseVersion names that newer release.
+    .PARAMETER TaggedVersion
+        The versions Get-ReleaseTagVersion returned, without the v.
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param(
+        [Parameter(Mandatory)] [string] $ReleaseVersion,
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [string[]] $TaggedVersion
+    )
+
+    $tags = @($ReleaseVersion)
+    if ($null -eq (Get-NewerReleaseVersion -ReleaseVersion $ReleaseVersion -TaggedVersion $TaggedVersion)) {
+        $tags += Get-FloatingTag -ReleaseVersion $ReleaseVersion
+    }
+
+    return [string[]] $tags
+}
+
 function Test-ReleaseImage {
     <#
     .SYNOPSIS
@@ -344,12 +408,19 @@ function Test-ReleaseImage {
 function Test-ReleaseImageOutcome {
     <#
     .SYNOPSIS
-        Returns rows for the released images: each X.Y.Z and X.Y tag points at the same digest as
-        the pre-release tag it was promoted from.
+        Returns rows for the released images: the X.Y.Z tag, and the X.Y tag while this is the newest
+        stable release of its line, point at the same digest as the pre-release tag they were
+        promoted from.
     .DESCRIPTION
         The pre-release tag is the source of the promotion, so its row fails when it cannot be
         read, and the release rows then fail too, because without it nothing can be compared. A
         release tag that does not resolve, or resolves to another digest, fails its own row.
+
+        X.Y is written only for the newest stable release of its line, as Get-ReleaseImageTag
+        decides. When a newer release is tagged, the X.Y row passes without reading the tag and
+        names that release, because X.Y belongs to it.
+    .PARAMETER TaggedVersion
+        The versions Get-ReleaseTagVersion returned, without the v.
     .PARAMETER InspectImage
         Returns the top-level digest of an image reference, $null when it does not exist, or throws.
     #>
@@ -358,10 +429,12 @@ function Test-ReleaseImageOutcome {
     param(
         [Parameter(Mandatory)] [object[]] $Image,
         [Parameter(Mandatory)] [string] $ReleaseVersion,
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [string[]] $TaggedVersion,
         [Parameter(Mandatory)] [scriptblock] $InspectImage
     )
 
     $floating = Get-FloatingTag -ReleaseVersion $ReleaseVersion
+    $newer = Get-NewerReleaseVersion -ReleaseVersion $ReleaseVersion -TaggedVersion $TaggedVersion
 
     foreach ($image in $Image) {
         $sourceRef = "$($image.Repository):$($image.PrereleasePrefix)$ReleaseVersion"
@@ -380,7 +453,7 @@ function Test-ReleaseImageOutcome {
             New-ReadinessRow -Category Image -Item $sourceRef -Expected 'resolves' -Actual "could not be read: $($_.Exception.Message)" -Passed $false
         }
 
-        foreach ($tag in $ReleaseVersion, $floating) {
+        foreach ($tag in Get-ReleaseImageTag -ReleaseVersion $ReleaseVersion -TaggedVersion $TaggedVersion) {
             $ref = "$($image.Repository):$tag"
             $expected = if ($sourceDigest) { "resolves to $sourceDigest, the digest of $sourceRef" } else { "resolves to the digest of $sourceRef, which could not be read" }
             try {
@@ -395,6 +468,10 @@ function Test-ReleaseImageOutcome {
             catch {
                 New-ReadinessRow -Category Image -Item $ref -Expected $expected -Actual "could not be read: $($_.Exception.Message)" -Passed $false
             }
+        }
+
+        if ($null -ne $newer) {
+            New-ReadinessRow -Category Image -Item "$($image.Repository):$floating" -Expected "not written, and not checked, because v$newer is newer on the $floating line" -Actual "not read, v$newer owns $floating" -Passed $true
         }
     }
 }
@@ -692,10 +769,11 @@ function Invoke-ReleaseOutcome {
     .SYNOPSIS
         Runs every outcome check for a release tag after it was promoted and returns the result rows.
     .DESCRIPTION
-        The counterpart of Invoke-ReleaseReadiness for the end of a release. The images X.Y.Z and
-        X.Y must point at the digest of the pre-release image they were promoted from, and every
-        manifest package, with each attestation companion the manifest requires, must be in the
-        feed's Release view at the version it is promoted at.
+        The counterpart of Invoke-ReleaseReadiness for the end of a release. The image X.Y.Z, and X.Y
+        while this is the newest stable release of its line, must point at the digest of the
+        pre-release image they were promoted from, and every manifest package, with each attestation
+        companion the manifest requires, must be in the feed's Release view at the version it is
+        promoted at.
 
         A package whose publication is held under RepositoryVariables is expected like any other,
         exactly as in Invoke-ReleaseReadiness, so the two never disagree about the same release.
@@ -719,6 +797,9 @@ function Invoke-ReleaseOutcome {
     .PARAMETER GetPackageVersion
         Seam: param($Package, $ReleaseVersion) returns the expected version of a package.
         Default: Get-ReleasePackageVersion over SourceRoot.
+    .PARAMETER GetTaggedVersion
+        Seam: returns the versions of every v tag, without the v, which decide whether a newer
+        release owns X.Y. Default: Get-ReleaseTagVersion on origin.
     #>
     [CmdletBinding()]
     [OutputType([pscustomobject[]])]
@@ -730,11 +811,15 @@ function Invoke-ReleaseOutcome {
         [hashtable] $RepositoryVariables = @{},
         [scriptblock] $InspectImage,
         [scriptblock] $TestPackageInView,
-        [scriptblock] $GetPackageVersion
+        [scriptblock] $GetPackageVersion,
+        [scriptblock] $GetTaggedVersion
     )
 
     $releaseVersion = $Tag.Substring(1)
 
+    if ($null -eq $GetTaggedVersion) {
+        $GetTaggedVersion = { Get-ReleaseTagVersion -Remote origin }
+    }
     if ($null -eq $InspectImage) {
         $InspectImage = { param($Reference) Get-ImageIndexDigest -Reference $Reference }
     }
@@ -750,7 +835,8 @@ function Invoke-ReleaseOutcome {
     if ($PSBoundParameters.ContainsKey('DmsImage')) { $manifestArguments.DmsImageRepository = $DmsImage }
     $manifest = Get-ReleaseManifest @manifestArguments
 
-    Test-ReleaseImageOutcome -Image $manifest.Images -ReleaseVersion $releaseVersion -InspectImage $InspectImage
+    $taggedVersion = [string[]] @(& $GetTaggedVersion)
+    Test-ReleaseImageOutcome -Image $manifest.Images -ReleaseVersion $releaseVersion -TaggedVersion $taggedVersion -InspectImage $InspectImage
 
     $holdNote = Get-HoldNote -Package $manifest.Packages -RepositoryVariables $RepositoryVariables
     Test-ManifestPackageFeed -Package $manifest.Packages -ReleaseVersion $releaseVersion -ViewName $script:ReleaseViewName -HoldNote $holdNote -TestPackageInView $TestPackageInView -GetPackageVersion $GetPackageVersion
@@ -789,4 +875,4 @@ function ConvertTo-ReadinessChecklist {
     return ($lines -join "`n") + "`n"
 }
 
-Export-ModuleMember -Function Invoke-ReleaseReadiness, Invoke-ReleaseOutcome, Test-ReleaseImageOutcome, Test-ReleaseBuilder, Test-ReleaseImage, Test-ReleaseAsset, Test-ReleaseFeed, Get-HeldPackage, ConvertTo-ReadinessChecklist, Invoke-GitHubApiGet, Get-ImageIndexDigest
+Export-ModuleMember -Function Invoke-ReleaseReadiness, Invoke-ReleaseOutcome, Test-ReleaseImageOutcome, Get-NewerReleaseVersion, Get-ReleaseImageTag, Test-ReleaseBuilder, Test-ReleaseImage, Test-ReleaseAsset, Test-ReleaseFeed, Get-HeldPackage, ConvertTo-ReadinessChecklist, Invoke-GitHubApiGet, Get-ImageIndexDigest
