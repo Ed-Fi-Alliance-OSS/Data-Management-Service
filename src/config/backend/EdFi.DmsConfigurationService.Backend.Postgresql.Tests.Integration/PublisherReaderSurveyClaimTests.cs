@@ -416,7 +416,8 @@ public class Given_PublisherReaderSurvey_a_partial_root_assignment
                 .Should()
                 .OnlyContain(kv => kv.Value == "Read=NamespaceBased;ReadChanges=NamespaceBased")
                 .And.HaveCount(9);
-            JsonNode expectedReader = ReaderOf(Domain(before))!;
+            JsonNode expectedReader = ClaimSetsOf(Domain(before))
+                .Single(c => string.Equals(NameOf(c), Reader, StringComparison.OrdinalIgnoreCase))!;
             foreach (string action in new[] { "Read", "ReadChanges" }.Except(existing))
             {
                 expectedReader["actions"]!.AsArray().Add(new JsonObject { ["name"] = action });
