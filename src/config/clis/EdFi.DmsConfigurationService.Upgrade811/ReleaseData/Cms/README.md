@@ -35,6 +35,8 @@ For SQL Server, resolve `database_default` against the selected CMS database. Ev
 
 ## Publish and verify the pilot
 
+The CMS deployer scripts are pinned to the CMS target package. For DMS primary inspection, Upgrade811 embeds its own copy of `src/shared/MssqlDocumentCacheCatalog.sql` from commit `f0530da8721f17e22f588c50d31e66d8423e55a7`. That revision includes the boundary-visibility and physical-version checks. The package verifier hashes the embedded query against the SHA-256 recorded in the DMS references. [Pinned query](../Dms/MssqlDocumentCacheCatalog.sql) · [DMS references](../Dms/references.json)
+
 The CLI and its integration fixtures restore the two CMS deployers, their shared backend contract and the data model containing `CatalogName.Canonicalize` from the target CMS package. Publish into an empty directory with .NET SDK 10. Set `CMS_NUPKG` and `SCHEMATOOLS_NUPKG` to the downloaded EdFi.Api.ConfigurationService 8.1.1-alpha.0.43 and EdFi.Api.SchemaTools 8.1.1-alpha.0.52 packages. Verify the actual output before running either verb or handing it to the operator.
 
 ```sh

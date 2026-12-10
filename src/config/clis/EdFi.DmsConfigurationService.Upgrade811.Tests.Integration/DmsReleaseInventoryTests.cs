@@ -3,6 +3,8 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
+using System.Security.Cryptography;
+using System.Text.Json;
 using FluentAssertions;
 
 namespace EdFi.DmsConfigurationService.Upgrade811.Tests.Integration;
@@ -10,6 +12,20 @@ namespace EdFi.DmsConfigurationService.Upgrade811.Tests.Integration;
 [TestFixture]
 internal class Given_the_pilot_dms_release_inventory
 {
+    [Test]
+    public void It_embeds_the_reviewed_sql_server_cache_catalog_query()
+    {
+        using var references = JsonDocument.Parse(
+            File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "ReleaseData", "Dms", "references.json"))
+        );
+        var expected = references.RootElement.GetProperty("mssqlDocumentCacheCatalog").GetProperty("sha256");
+        using var query = typeof(MssqlCacheSchema).Assembly.GetManifestResourceStream(
+            "MssqlDocumentCacheCatalog.sql"
+        );
+        query.Should().NotBeNull();
+        Convert.ToHexStringLower(SHA256.HashData(query!)).Should().Be(expected.GetString());
+    }
+
     [Test]
     public void It_selects_the_native_target_independently_of_the_cdc_worker_capability()
     {

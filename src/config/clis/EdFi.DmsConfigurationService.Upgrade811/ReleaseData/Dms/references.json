@@ -81,6 +81,11 @@
       "projectVersion": "1.0.0"
     }
   },
+  "mssqlDocumentCacheCatalog": {
+    "sourceCommit": "f0530da8721f17e22f588c50d31e66d8423e55a7",
+    "sourcePath": "src/shared/MssqlDocumentCacheCatalog.sql",
+    "sha256": "627708b34818b96f6a92d30d792d81f937d14d70781d70202b6de146646d8478"
+  },
   "cdcWorkerManifest": {
     "targetPath": "src/dms/backend/EdFi.DataManagementService.Backend.Cdc/CdcQualifiedWorkerImage.json",
     "sha256": "b0a427f812f50830c6c8c48ad763f04b7a1dcdbeb1e88828ef52a7f9c3d4519a",

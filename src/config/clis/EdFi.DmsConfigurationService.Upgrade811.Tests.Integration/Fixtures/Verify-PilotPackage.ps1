@@ -69,6 +69,10 @@ $tool = [Reflection.Assembly]::LoadFile("$publish/EdFi.DmsConfigurationService.U
 $embedded = [ordered]@{ 'Upgrade811.DmsReleaseInventory.json' = 'ReleaseData/Dms/inventory.json' }
 $approved = Get-Content "$cli/ReleaseData/Dms/inventory.json" -Raw | ConvertFrom-Json -AsHashtable
 $dms = Get-Content "$cli/ReleaseData/Dms/references.json" -Raw | ConvertFrom-Json -AsHashtable
+$cacheProbe = $tool.GetManifestResourceStream('MssqlDocumentCacheCatalog.sql')
+if ($null -eq $cacheProbe -or (Get-Digest $cacheProbe) -cne $dms.mssqlDocumentCacheCatalog.sha256) {
+    throw 'The embedded SQL Server cache catalog query differs from the reviewed pilot revision.'
+}
 if ((Get-FileDigest (Resolve-Path $SchemaToolsPackage)) -cne $dms.builds.target.schemaToolsPackageSha256) {
     throw 'The SchemaTools package differs from the selected release.'
 }
