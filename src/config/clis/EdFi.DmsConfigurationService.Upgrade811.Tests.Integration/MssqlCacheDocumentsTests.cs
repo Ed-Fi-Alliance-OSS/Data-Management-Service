@@ -5,6 +5,7 @@
 
 using Dapper;
 using FluentAssertions;
+using Microsoft.Data.SqlClient;
 
 namespace EdFi.DmsConfigurationService.Upgrade811.Tests.Integration;
 
@@ -92,12 +93,104 @@ internal class Given_v1_cache_documents() : DmsIdentityFixture(DatabaseProvider.
             .Should()
             .NotBe(large, "the pinned engine changes harmless escapes, whitespace and numeric spelling");
 
-        var (inspection, commands) = SqlClientCommandTrace.Capture(Connection, () =>
-            MssqlCacheDocuments.Inspect(Connection)
+        var commands = new List<(string Sql, int Timeout)>();
+        var inspection = SqlClientCommandTrace.Observe(
+            command =>
+            {
+                if (command.Connection == Connection)
+                {
+                    commands.Add((command.CommandText, command.CommandTimeout));
+                }
+            },
+            () => MssqlCacheDocuments.Inspect(Connection)
         );
         inspection.State.Should().Be(UpgradeState.Pending, inspection.Detail);
-        int conversions = commands.Count(sql => sql.Contains("CONVERT(json, DocumentJson)"));
+        commands.Should().Contain(command => command.Sql.Contains("SELECT TOP (@BatchSize) DocumentId"));
+        int conversions = commands.Count(command => command.Sql.Contains("CONVERT(json, DocumentJson)"));
         conversions.Should().BeInRange(2, 299, "documents are checked in bounded batches");
+        commands.Should().OnlyContain(command => command.Timeout == 0);
+    }
+
+    [Test]
+    public void It_propagates_denied_document_reads_without_retrying_individual_rows()
+    {
+        Populate();
+        Connection.Execute(
+            """
+            CREATE USER cache_key_reader WITHOUT LOGIN;
+            GRANT SELECT ON dms.DocumentCache (DocumentId) TO cache_key_reader;
+            DENY SELECT ON dms.DocumentCache (DocumentJson) TO cache_key_reader;
+            EXECUTE AS USER = 'cache_key_reader';
+            """
+        );
+        try
+        {
+            Action inspect = () => MssqlCacheDocuments.Inspect(Connection);
+            var (error, commands) = SqlClientCommandTrace.Capture(Connection, () =>
+                inspect.Should().Throw<SqlException>().Which
+            );
+            error.Number.Should().Be(230, "SQL Server denied SELECT on the DocumentJson column");
+            commands.Should().ContainSingle(sql => sql.Contains("CONVERT(json, DocumentJson)"));
+        }
+        finally
+        {
+            Connection.Execute("REVERT");
+        }
+    }
+
+    [Test]
+    public void It_reports_a_sanitized_read_failure_with_cdc_guidance_when_a_cache_row_is_locked()
+    {
+        Populate();
+        Connection.Execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ; SET LOCK_TIMEOUT 100");
+        using var writer = new SqlConnection(Primary.ConnectionString);
+        writer.Open();
+        using var transaction = writer.BeginTransaction();
+        var schema = new DmsSchemaIdentity(DmsTestDatabase.CacheInventory());
+        int conversions = 0;
+        var result = SqlClientCommandTrace.Observe(
+            command =>
+            {
+                if (
+                    command.Connection == Connection
+                    && command.CommandText.Contains("CONVERT(json, DocumentJson)")
+                )
+                {
+                    conversions++;
+                    if (conversions == 1)
+                    {
+                        // Lock the healthy row after inspection has read its key.
+                        writer.Execute(
+                            "UPDATE dms.DocumentCache SET StreamEtag = 'locked' WHERE DocumentId = 1",
+                            transaction: transaction
+                        );
+                    }
+                }
+            },
+            () => schema.Inspect(Connection, Primary)
+        );
+        result.State.Should().Be(UpgradeState.Blocked);
+        result.Detail.Should().Be("Unable to read the required DMS schema information.");
+        result
+            .CdcGuidance.Should()
+            .Contain("CDC capture is absent")
+            .And.Contain("mssqlNativeDocumentCache=false");
+        conversions.Should().Be(1);
+    }
+
+    [Test]
+    public void It_identifies_the_row_with_a_key_that_exceeds_the_native_json_limit()
+    {
+        Populate();
+        Connection.Execute(
+            "UPDATE dms.DocumentCache SET DocumentJson = @document WHERE DocumentId = 250",
+            new { document = $$"""{"{{new string('k', 8000)}}":1}""" }
+        );
+        var result = MssqlCacheDocuments.Inspect(Connection);
+        result.State.Should().Be(UpgradeState.Blocked);
+        result
+            .Detail.Should()
+            .Be("DocumentId 250: SQL Server could not round-trip DocumentJson through native json.");
     }
 
     // SQL Server 17.0.5065.9 emits 1.2345678901 for this fraction and aborts with error 1007 for 1e+300.
