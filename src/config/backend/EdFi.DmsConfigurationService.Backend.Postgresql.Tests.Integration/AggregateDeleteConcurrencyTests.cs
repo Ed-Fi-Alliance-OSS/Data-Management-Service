@@ -526,6 +526,51 @@ public class Given_aggregate_deletion_under_concurrency
         await AssertAggregateGoneAsync(connection, AggregateTarget.Vendor, graph);
     }
 
+    // ---- deadlock victim --------------------------------------------------------------------------
+
+    [Test]
+    public async Task It_reports_a_vendor_deadlock_victim_as_retryable_and_changes_nothing()
+    {
+        await using NpgsqlConnection connection = await OpenBoundedAsync();
+        Graph graph = await SeedAsync(connection);
+        string before = await AggregateDeleteSeed.SnapshotAsync(connection);
+        await using NpgsqlConnection holder = await OpenBoundedAsync();
+        await using NpgsqlTransaction holderTransaction = await holder.BeginTransactionAsync();
+        Task<object>? delete = null;
+        Task? crossing = null;
+        try
+        {
+            // A client writer holds its client row; the delete then waits on it while holding the
+            // application rows, and the writer's own application lock request closes the cycle.
+            await holder.ExecuteAsync(
+                """SELECT 1 FROM "dmscs"."ApiClient" WHERE "Id" = @Id FOR UPDATE;""",
+                new { Id = graph.Target.ClientIds[0] },
+                holderTransaction
+            );
+
+            delete = StartDelete(AggregateTarget.Vendor, graph);
+            await WaitForBlockedSessionAsync(delete, holder.ProcessID, null);
+
+            crossing = holder.ExecuteAsync(
+                """SELECT 1 FROM "dmscs"."Application" WHERE "Id" = @Id FOR UPDATE;""",
+                new { Id = graph.Target.ApplicationId },
+                holderTransaction
+            );
+
+            (await delete.WaitAsync(Bound)).Should().BeOfType<VendorDeleteResult.FailureClientsChanged>();
+            await crossing.WaitAsync(Bound);
+        }
+        finally
+        {
+            await RollbackQuietlyAsync(holderTransaction);
+            await DrainAsync(delete, crossing);
+        }
+
+        (await AggregateDeleteSeed.SnapshotAsync(connection)).Should().Be(before);
+        AssertDeleteSucceeded(await StartDelete(AggregateTarget.Vendor, graph));
+        await AssertAggregateGoneAsync(connection, AggregateTarget.Vendor, graph);
+    }
+
     // ---- C1: prior mapping insert ----------------------------------------------------------------
 
     [TestCase(AggregateTarget.Application)]

@@ -512,6 +512,15 @@ namespace EdFi.DmsConfigurationService.Backend.Postgresql.Repositories
                 await transaction.CommitAsync();
                 return new VendorDeleteResult.Success();
             }
+            catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.DeadlockDetected)
+            {
+                // Either participant of a deadlock can be the victim, for example a client write that
+                // holds its client row while the delete holds the application rows. The transaction
+                // rolled back, so the delete can be retried.
+                logger.LogWarning(ex, "Delete vendor transaction was chosen as a deadlock victim");
+                await RollbackSafelyAsync(transaction);
+                return new VendorDeleteResult.FailureClientsChanged();
+            }
             catch (Exception ex)
             {
                 logger.LogError(ex, "Delete vendor failure");
