@@ -116,12 +116,19 @@ internal sealed record DmsIndexChanges(DmsReleaseIndex[] SourceOnly, DmsReleaseI
             -- An ordinary view with an index hint records a table dependency. Check each module once per affected index.
             SELECT DISTINCT a.pos, a.name, d.referencing_id FROM affected a
             JOIN sys.sql_expression_dependencies d ON d.referenced_id = a.object_id AND d.referenced_class = 1
+            WHERE d.referencing_class = 1 AND d.referencing_minor_id = 0
         )
         SELECT TOP (1) pos FROM (
             SELECT a.pos FROM affected a JOIN used u ON u.object_id = a.object_id AND u.index_id = a.index_id
             UNION ALL
-            SELECT r.pos FROM referencingModules r JOIN sys.sql_modules m ON m.object_id = r.referencing_id
-            WHERE m.definition IS NULL OR CHARINDEX(r.name, m.definition) > 0
+            SELECT r.pos FROM referencingModules r
+            LEFT JOIN sys.objects o ON o.object_id = r.referencing_id
+            LEFT JOIN sys.sql_modules m ON m.object_id = r.referencing_id
+            -- A dependency can remain visible after VIEW DEFINITION on its module is denied.
+            WHERE o.object_id IS NULL
+               OR ((o.type IN ('P', 'RF', 'V', 'TR', 'FN', 'IF', 'TF', 'R')
+                    OR (o.type = 'D' AND o.parent_object_id = 0))
+                   AND (m.definition IS NULL OR CHARINDEX(r.name, m.definition) > 0))
         ) usedIndexes
         ORDER BY pos
         """;

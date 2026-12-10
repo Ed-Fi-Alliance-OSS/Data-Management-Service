@@ -267,3 +267,105 @@ internal class Given_the_pilot_index_changes(DatabaseProvider provider, string s
         result.Detail.Should().Contain(i.QualifiedName);
     }
 }
+
+[TestFixture("ds-5.2-tpdm-sample-homograph")]
+[TestFixture("ds-6.1-sample-homograph")]
+[Category("DmsIndexChanges")]
+[NonParallelizable]
+internal class Given_a_sql_server_index_dependency_reader(string schemaSet)
+{
+    private readonly DmsTestDatabase _source = new(DatabaseProvider.Mssql);
+    private DmsIndexChanges _changes = null!;
+    private DmsReleaseIndex _index = null!;
+
+    [OneTimeSetUp]
+    public void SetUp()
+    {
+        _changes = DmsReleaseInventory.Load().SchemaSets[schemaSet].LoadIndexChanges(DatabaseProvider.Mssql)!;
+        _index = _changes.SourceOnly.Single(i => i.Table == "CommunityOrganizationAddressPeriod");
+        _source.CreateEmpty("8.1.0", schemaSet);
+        _source.Provision("source");
+        _source.Connection.Execute(
+            """
+            CREATE USER upgrade_reader WITHOUT LOGIN;
+            GRANT VIEW DEFINITION TO upgrade_reader;
+            GRANT SELECT ON sys.sql_expression_dependencies TO upgrade_reader;
+            """
+        );
+        foreach (var schema in _changes.TargetOnly.Select(i => i.Schema).Distinct())
+        {
+            _source.Connection.Execute($"GRANT ALTER ON SCHEMA::[{schema}] TO upgrade_reader");
+        }
+    }
+
+    [OneTimeTearDown]
+    public void TearDown() => _source.Dispose();
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void It_blocks_a_hinted_view_with_denied_definition(bool canSelectView)
+    {
+        using var tx = _source.Connection.BeginTransaction();
+        CreateView(tx, hint: $"WITH (INDEX([{_index.Name}]))");
+        if (canSelectView)
+        {
+            _source.Connection.Execute(
+                "GRANT SELECT ON dbo.operator_view TO upgrade_reader",
+                transaction: tx
+            );
+        }
+        AssertIndexBlocked(tx);
+        _source.Connection.Execute(
+            "DENY VIEW DEFINITION ON dbo.operator_view TO upgrade_reader",
+            transaction: tx
+        );
+        AssertIndexBlocked(tx);
+    }
+
+    [Test]
+    public void It_blocks_an_encrypted_view_on_the_affected_table()
+    {
+        using var tx = _source.Connection.BeginTransaction();
+        CreateView(tx, options: "WITH ENCRYPTION");
+        AssertIndexBlocked(tx);
+    }
+
+    [Test]
+    public void It_allows_a_readable_unhinted_view_and_a_check_constraint_on_the_affected_table()
+    {
+        using var tx = _source.Connection.BeginTransaction();
+        CreateView(tx);
+        _source.Connection.Execute(
+            $"ALTER TABLE [{_index.Schema}].[{_index.Table}] ADD CONSTRAINT CK_operator CHECK ([{_index.FirstKey}] > 0)",
+            transaction: tx
+        );
+        var result = InspectAsReader(tx);
+        result.State.Should().Be(UpgradeState.Pending, "{0}", result.Detail);
+    }
+
+    private void CreateView(DbTransaction tx, string options = "", string hint = "") =>
+        _source.Connection.Execute(
+            $"CREATE VIEW dbo.operator_view {options} AS SELECT [{_index.FirstKey}] FROM [{_index.Schema}].[{_index.Table}] {hint}",
+            transaction: tx
+        );
+
+    private void AssertIndexBlocked(DbTransaction tx)
+    {
+        var result = InspectAsReader(tx);
+        result.State.Should().Be(UpgradeState.Blocked, "{0}", result.Detail);
+        result.Detail.Should().Contain(_index.QualifiedName);
+    }
+
+    private DatabaseInspection InspectAsReader(DbTransaction tx)
+    {
+        _source.Connection.Execute("EXECUTE AS USER = 'upgrade_reader'", transaction: tx);
+        try
+        {
+            return _changes.Inspect(_source.Connection, DatabaseProvider.Mssql, tx);
+        }
+        finally
+        {
+            _source.Connection.Execute("REVERT", transaction: tx);
+        }
+    }
+}
