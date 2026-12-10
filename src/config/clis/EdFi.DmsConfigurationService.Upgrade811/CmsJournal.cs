@@ -122,6 +122,42 @@ internal sealed class CmsJournal
                 "The CMS journal, DataStore name key, managed table and snapshot tables match the target."
             );
         }
+
+        // DbUp supplies ScriptName and Applied. SQL Server grants INSERT at table scope
+        // and generates the IDENTITY value, while PostgreSQL uses a serial default.
+        var canInsert = connection.ExecuteScalar<bool>(
+            postgres
+                ? """
+                SELECT pg_catalog.has_column_privilege('public."dmscs_SchemaVersions"', 'scriptname', 'INSERT')
+                   AND pg_catalog.has_column_privilege('public."dmscs_SchemaVersions"', 'applied', 'INSERT')
+                """
+                : "SELECT HAS_PERMS_BY_NAME(N'dbo.dmscs_SchemaVersions', 'OBJECT', 'INSERT')"
+        );
+        if (!canInsert)
+        {
+            return new(
+                UpgradeState.Blocked,
+                postgres
+                    ? """The CMS journal requires INSERT on the scriptname and applied columns of public."dmscs_SchemaVersions"."""
+                    : "The CMS journal requires INSERT on dbo.dmscs_SchemaVersions."
+            );
+        }
+        if (
+            postgres
+            && !connection.ExecuteScalar<bool>(
+                """
+                SELECT pg_catalog.has_sequence_privilege(
+                    pg_catalog.pg_get_serial_sequence('public."dmscs_SchemaVersions"', 'schemaversionsid'),
+                    'USAGE, UPDATE')
+                """
+            )
+        )
+        {
+            return new(
+                UpgradeState.Blocked,
+                "The CMS journal sequence requires USAGE or UPDATE to generate dmscs_SchemaVersions.schemaversionsid."
+            );
+        }
         return new(
             UpgradeState.Pending,
             $"Pending CMS scripts: {string.Join(", ", pending.Select(n => n[journal._prefix.Length..]))}."
