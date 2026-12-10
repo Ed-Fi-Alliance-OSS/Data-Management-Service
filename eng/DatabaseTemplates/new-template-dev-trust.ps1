@@ -20,41 +20,21 @@
     tracked eng/docker-compose/template-trust-policy.json. Locally built template packages
     signed with this key then verify through the exact same code path as CI-published ones.
 
-    CI: generates the keypair for the shared CI producer into a caller-supplied output
-    directory and prints the tracked-policy producer block. Nothing tracked or local is
-    modified: a repository administrator installs the private half only as the
-    TEMPLATE_ATTESTATION_SIGNING_KEY secret of the 'template-attestation-signing' GitHub
-    environment (never as a repository or organization secret, which pull request jobs could
-    read, and never under the name TEMPLATE_ATTESTATION_PRIVATE_KEY, which the workflows of the
-    v8.1.0 and v8.1.0-beta2 tags read), and the printed block is added to the tracked
+    CI: generates a signing producer's keypair into a caller-supplied output directory and
+    prints its trust-policy producer entry. Nothing tracked or local is modified. For the Ed-Fi
+    producer, edfi-alliance-ci, it also prints the rest of the setup: a repository administrator
+    installs the private half only as the TEMPLATE_ATTESTATION_SIGNING_KEY secret of the
+    'template-attestation-signing' GitHub environment, and the entry goes into the tracked
     eng/docker-compose/template-trust-policy.json in a reviewed commit.
-
-    The template workflows request that environment only for main and v* tag refs, but a
-    ref name alone does not show that its commit was reviewed: anyone who can create or move
-    a v* tag could otherwise reach the key. GitHub releases an environment secret only to jobs
-    on refs the environment accepts, so before installing the key the administrator makes sure
-    that all of these hold:
-      - deployment-ref restrictions limited to main and the release tag pattern, with
-        administrator bypass off;
-      - no required reviewers, so merges and releases sign without waiting;
-      - main accepts code only through an approved pull request with code-owner review and an
-        approval after the last push;
-      - an enforced tag ruleset restricts creating, updating, and deleting release tags to
-        authorized release maintainers;
-      - every existing release tag points at a commit on main, and release maintainers tag
-        only commits from main.
-
-    Last, the administrator sets the repository variable TEMPLATE_ATTESTATION_SIGNING_ENABLED to
-    'true'. It is a non-secret configuration gate, not a trust boundary: while it is unset, template
-    runs skip the protected signing job and build unattested packages that restore consumers
-    refuse. Once it is 'true', an eligible run that cannot sign fails instead of publishing
-    unattested.
+    docs/TEMPLATE-ATTESTATION-SIGNING.md describes that setup in full, and how other producers
+    sign and publish their own templates.
 
     Key rotation is deliberately manual: an existing key file or an existing producer entry
     is never overwritten; remove them explicitly first.
 
 .PARAMETER Purpose
-    "Dev" for the local development signer, "CI" for the shared CI producer keypair.
+    "Dev" for the local development signer, "CI" for a signing producer's keypair (by default
+    the Ed-Fi CI producer).
 
 .PARAMETER ProducerName
     Trust-policy producer name the key is registered under. Defaults to "local-dev" for
@@ -158,28 +138,25 @@ if ($Purpose -eq "CI") {
     $producerEntry = New-TrustPolicyProducerEntry -Name $ProducerName -SigningKey $signingKey
     $trackedPolicyProducerJson = $producerEntry | ConvertTo-Json -Depth 4
 
-    Write-Host "CI attestation signer generated." -ForegroundColor Green
-    Write-Host "  1. Protect the GitHub environment 'template-attestation-signing' BEFORE installing the key."
-    Write-Host "     The workflows' ref-name check (main, v*) is not enough: a ref name does not show that"
-    Write-Host "     its commit was reviewed. Set up the environment and the repository so that all of these hold:"
-    Write-Host "       - deployment refs restricted to main and the release tag pattern, with administrator bypass off;"
-    Write-Host "       - no required reviewers, so merges and releases sign without waiting;"
-    Write-Host "       - main accepts code only through an approved pull request with code-owner review"
-    Write-Host "         and an approval after the last push;"
-    Write-Host "       - an enforced tag ruleset restricting release-tag creation, updates, and deletion to"
-    Write-Host "         authorized release maintainers;"
-    Write-Host "       - every existing release tag points at a commit on main, and release maintainers tag only commits from main."
-    Write-Host "  2. Install the PRIVATE key only as the secret TEMPLATE_ATTESTATION_SIGNING_KEY of that environment."
-    Write-Host "     Never install it as a repository or organization secret: pull request jobs can read those."
-    Write-Host "       $privateKeyPath"
-    Write-Host "     Then delete the file. Never commit it."
-    Write-Host "     Never create a secret named TEMPLATE_ATTESTATION_PRIVATE_KEY: the workflows of the v8.1.0 and"
-    Write-Host "     v8.1.0-beta2 tags read that name, and a manual run on those tags must find no key."
-    Write-Host "  3. Add this producer entry to the tracked eng/docker-compose/template-trust-policy.json 'producers' array in a reviewed commit:"
+    Write-Host "Attestation signer generated for producer '$ProducerName'." -ForegroundColor Green
+    Write-Host "Private key: $privateKeyPath"
+    Write-Host "Producer entry:"
     Write-Host $trackedPolicyProducerJson
-    Write-Host "  4. After steps 1-3, set the repository variable TEMPLATE_ATTESTATION_SIGNING_ENABLED to 'true'."
-    Write-Host "     It is a configuration gate, not a secret: while it is unset, template runs skip the protected"
-    Write-Host "     signing job and build unattested packages that restore consumers refuse."
+
+    if ($ProducerName -cne "edfi-alliance-ci") {
+        Write-Host "Keep the private key in your own secret store, delete this file, and never commit it."
+        Write-Host "Give the producer entry to each consumer that should trust your templates, for its trust policy."
+        Write-Host "docs/TEMPLATE-ATTESTATION-SIGNING.md#signing-and-publishing-your-own-templates describes how to sign, publish and share them."
+    }
+    else {
+        Write-Host "Finish the Ed-Fi CI signing setup in docs/TEMPLATE-ATTESTATION-SIGNING.md, in this order:"
+        Write-Host "  1. Protect the 'template-attestation-signing' environment before installing the key (setup steps 1 and 2)."
+        Write-Host "  2. Install the private key only as that environment's secret TEMPLATE_ATTESTATION_SIGNING_KEY, then delete the file (setup step 3)."
+        Write-Host "     Never install it as a repository or organization secret: pull request jobs can read those."
+        Write-Host "     Never create a secret named TEMPLATE_ATTESTATION_PRIVATE_KEY: the workflows of the v8.1.0 and v8.1.0-beta2 tags read that name."
+        Write-Host "  3. Add the producer entry to eng/docker-compose/template-trust-policy.json in a pull request (setup step 4)."
+        Write-Host "  4. Only then set the repository variable TEMPLATE_ATTESTATION_SIGNING_ENABLED to 'true' (setup step 5)."
+    }
 
     return [pscustomobject]@{
         Purpose                   = $Purpose

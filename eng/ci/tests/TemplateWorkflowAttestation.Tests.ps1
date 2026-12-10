@@ -182,6 +182,9 @@ BeforeAll {
         $environment = @{
             TEMPLATE_ATTESTATION_SIGNING_KEY = $Key
             EXPECTED_PACKAGE_SHA256          = (Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash.ToLowerInvariant()
+            PACKAGE_VERSION                  = "1.2.3"
+            STANDARD_VERSION                 = "5.2.0"
+            DATABASE_ENGINE                  = "postgresql"
             PACKAGE_DIRECTORY                = Join-Path $WorkDir "template-package"
             RUNNER_TEMP                      = $WorkDir
             STUB_SIGN_FAILS                  = $null
@@ -237,43 +240,16 @@ Describe "template build workflow attestation wiring (<WorkflowFile>)" -ForEach 
         $script:content | Should -Not -BeLike "*TEMPLATE_ATTESTATION_PRIVATE_KEY*"
     }
 
-    It "states that a ref-name match is not the signing boundary and names the required environment protections" {
+    It "keeps the key to its environment and leaves the signing model to the runbook" {
         $secretIndex = $script:content.IndexOf("      TEMPLATE_ATTESTATION_SIGNING_KEY:")
         $secretComment = $script:content.Substring($secretIndex, $script:content.IndexOf("required: false", $secretIndex) - $secretIndex)
         $secretText = $secretComment -replace "\n\s+#", ""
-        foreach ($required in @(
-                "ONLY as a secret of the 'template-attestation-signing' environment"
-                "does not show that its commit was"
-                "deployment refs"
-                "administrator bypass off"
-                "no required reviewers"
-                "approved pull request with code-owner review and an approval after the last push"
-                "enforced tag ruleset"
-                "create, update, or delete release tags"
-                "every existing release tag points at a commit on main"
-                "only on commits from main"
-                "only after the environment's"
-                "named differently from the secret that the v8.1.0 and v8.1.0-beta2 workflows read"
-            )) {
-            $secretText | Should -BeLike "*$($required -replace '\s+', ' ')*"
-        }
-        $secretText | Should -Not -BeLike "*self-review*" -Because "the signing environment has no reviewers to approve a run"
-        $jobCommentStart = $script:content.IndexOf("  # Signing is requested only")
+        $secretText | Should -BeLike "*ONLY as a secret of the 'template-attestation-signing' environment, never as a repository or organization secret*"
+        $secretText | Should -BeLike "*docs/TEMPLATE-ATTESTATION-SIGNING.md*"
+        $jobCommentStart = $script:content.IndexOf("  # Signing runs only")
+        $jobCommentStart | Should -BeGreaterThan 0
         $jobComment = $script:content.Substring($jobCommentStart, $script:content.IndexOf("`n  sign-template-package:`n") - $jobCommentStart)
-        $jobText = $jobComment -replace "\n\s+#", ""
-        foreach ($required in @(
-                "Matching a ref name is not enough to authorize signing"
-                "The boundary is the environment's deployment-ref restrictions"
-                "an approved pull request with code-owner review and an approval after the last push for main"
-                "an enforced ruleset that lets only release maintainers create them"
-                "every existing v* tag points at a commit on main"
-                "The environment has no required reviewers, so merges and releases sign without waiting"
-                "The key reaches this whole job, so it runs on a fresh runner"
-            )) {
-            $jobText | Should -BeLike "*$([WildcardPattern]::Escape($required))*"
-        }
-        $jobText | Should -Not -BeLike "*self-review*" -Because "the signing environment has no reviewers to approve a run"
-        $script:content.Contains('v*.*.*') | Should -BeFalse -Because "signing accepts any v* tag, not only v*.*.* tags"
+        ($jobComment -replace "\n\s+#", "") | Should -BeLike "*Matching a ref name does not authorize signing*docs/TEMPLATE-ATTESTATION-SIGNING.md*"
     }
 
     It "binds only sign-template-package, gated on eligibility and the signing-enabled variable, to the protected environment" {
@@ -370,6 +346,43 @@ Describe "template build workflow attestation wiring (<WorkflowFile>)" -ForEach 
         @(Get-Content -LiteralPath (Join-Path $workDir "stub.log")) | Should -Be @("config ./$SettingsFile 5.2.0 postgresql") -Because "nothing is signed"
         Test-Path -LiteralPath (Join-Path $workDir "template-attestation-signer.pem") | Should -BeFalse
         Test-Path -LiteralPath (Join-Path $workDir "template-package/EdFi.Api.Test.Template.1.2.3.nupkg.attestation.json") | Should -BeFalse
+    }
+
+    It "passes workflow values to the scripts on the key-bearing runner only through env" {
+        # GitHub pastes a ${{ }} expression into a script's text before the shell parses it, so a
+        # value pasted there, such as a build-job output, would run as code next to the key.
+        $runSteps = @([regex]::Matches($script:signJob, '(?m)^      - name: (.+)$') | ForEach-Object { $_.Groups[1].Value } |
+                Where-Object { (Get-WorkflowStepBlock -Content $script:signJob -StepName $_).Contains("`n        run: |") })
+        $runSteps | Should -Be @("Attest template package", "Remove attestation signing key")
+        foreach ($step in $runSteps) {
+            (Get-WorkflowStepRunScript -Content $script:signJob -StepName $step).Contains('${{') | Should -BeFalse -Because "the '$step' script must read workflow values from env"
+        }
+        $attestStep = Get-WorkflowStepBlock -Content $script:signJob -StepName "Attest template package"
+        foreach ($binding in @(
+                'PACKAGE_VERSION: ${{ needs.build-template.outputs.package-version }}'
+                'STANDARD_VERSION: ${{ inputs.standard_version }}'
+                'DATABASE_ENGINE: ${{ inputs.database_engine }}'
+            )) {
+            $attestStep.Contains("`n          $binding`n") | Should -BeTrue
+        }
+    }
+
+    It "refuses a package version that is not plain SemVer, before loading the signer or writing a key (<Case>)" -ForEach @(
+        @{ Case = "a quote that would end a string literal"; Version = "1.2.3'; Write-Host 'injected" }
+        @{ Case = "a trailing newline"; Version = "1.2.3`n" }
+        @{ Case = "build metadata"; Version = "1.2.3+abc" }
+        @{ Case = "no value"; Version = "" }
+    ) {
+        $workDir = New-AttestStepWorkDir
+
+        $result = Invoke-WorkflowStep -Content $script:content -StepName "Attest template package" -WorkDir $workDir `
+            -Environment (Get-AttestStepEnvironment -WorkDir $workDir -Key "-----BEGIN PRIVATE KEY-----" -Overrides @{ PACKAGE_VERSION = $Version })
+
+        $result.ExitCode | Should -Not -Be 0
+        $result.Printed | Should -BeLike "*is not a plain SemVer version; refusing to sign*"
+        $result.Printed | Should -Not -BeLike "*injected*"
+        Test-Path -LiteralPath (Join-Path $workDir "stub.log") | Should -BeFalse -Because "a run that refuses the version loads no signing helper"
+        Test-Path -LiteralPath (Join-Path $workDir "template-attestation-signer.pem") | Should -BeFalse
     }
 
     # The owner-only creation mode is a Unix file mode, so these cases run where the job does:

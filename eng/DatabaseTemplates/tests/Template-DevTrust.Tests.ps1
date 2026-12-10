@@ -179,54 +179,50 @@ Describe "new-template-dev-trust.ps1 -Purpose CI" {
         $policy.Producers[0].PublicKeys[0].KeyId | Should -Be $result.KeyId
     }
 
-    It "tells the administrator to protect the signing environment before installing the key" {
+    It "prints only the key path and the producer entry for a producer other than edfi-alliance-ci" {
+        $workspace = New-TestWorkspace
+        $outputDirectory = Join-Path $workspace "ci-out"
+
+        $records = @(& $script:devTrustScript -Purpose CI -ProducerName contoso-templates -OutputDirectory $outputDirectory 6>&1)
+        $result = $records | Where-Object { $_ -isnot [System.Management.Automation.InformationRecord] }
+        $printed = (@($records | Where-Object { $_ -is [System.Management.Automation.InformationRecord] } | ForEach-Object { "$_" }) -join "`n")
+
+        $result.ProducerName | Should -Be "contoso-templates"
+        $result.PrivateKeyPath | Should -Be (Join-Path $outputDirectory "contoso-templates.pem")
+        { Assert-TemplateAttestationSignerKey -PrivateKeyPath $result.PrivateKeyPath } | Should -Not -Throw
+        $printed | Should -BeLike "*$([WildcardPattern]::Escape($result.PrivateKeyPath))*"
+        $printed | Should -BeLike '*"name": "contoso-templates"*'
+        $printed | Should -BeLike "*docs/TEMPLATE-ATTESTATION-SIGNING.md#signing-and-publishing-your-own-templates*"
+        foreach ($edFiOnly in @("template-attestation-signing", "TEMPLATE_ATTESTATION_SIGNING_KEY", "TEMPLATE_ATTESTATION_SIGNING_ENABLED", "template-trust-policy.json", "edfi-alliance-ci")) {
+            # Case-sensitive: the runbook's file name, TEMPLATE-ATTESTATION-SIGNING.md, is expected.
+            $printed.Contains($edFiOnly) | Should -BeFalse -Because "a third-party producer has no part in the Ed-Fi repository's setup ($edFiOnly)"
+        }
+    }
+
+    It "tells the administrator to protect the environment, install the key under its one name, and only then turn signing on" {
         $workspace = New-TestWorkspace
 
         $printed = (@(& $script:devTrustScript -Purpose CI -OutputDirectory (Join-Path $workspace "ci-out") 6>&1 |
                     Where-Object { $_ -is [System.Management.Automation.InformationRecord] } |
                     ForEach-Object { "$_" }) -join "`n")
 
-        $protectIndex = $printed.IndexOf("Protect the GitHub environment 'template-attestation-signing' BEFORE installing the key.")
-        $installIndex = $printed.IndexOf("Install the PRIVATE key only as the secret TEMPLATE_ATTESTATION_SIGNING_KEY of that environment.")
-        $enableIndex = $printed.IndexOf("set the repository variable TEMPLATE_ATTESTATION_SIGNING_ENABLED to 'true'.")
+        $protectIndex = $printed.IndexOf("Protect the 'template-attestation-signing' environment before installing the key")
+        $installIndex = $printed.IndexOf("Install the private key only as that environment's secret TEMPLATE_ATTESTATION_SIGNING_KEY")
+        $trustIndex = $printed.IndexOf("Add the producer entry to eng/docker-compose/template-trust-policy.json")
+        $enableIndex = $printed.IndexOf("Only then set the repository variable TEMPLATE_ATTESTATION_SIGNING_ENABLED to 'true'")
         $protectIndex | Should -BeGreaterThan -1
         $installIndex | Should -BeGreaterThan $protectIndex
-        $enableIndex | Should -BeGreaterThan $installIndex -Because "signing is enabled only after the key is protected and installed"
-        foreach ($expected in @(
-                "*a ref name does not show that*its commit was reviewed*"
-                "*deployment refs restricted to main and the release tag pattern*"
-                "*administrator bypass off*"
-                "*no required reviewers*"
-                "*approved pull request with code-owner review*and an approval after the last push*"
-                "*enforced tag ruleset restricting release-tag creation, updates, and deletion to*authorized release maintainers*"
-                "*every existing release tag points at a commit on main*"
-                "*release maintainers tag only commits from main*"
-                "*Never install it as a repository or organization secret*"
-                "*Never create a secret named TEMPLATE_ATTESTATION_PRIVATE_KEY*"
-            )) {
-            $printed | Should -BeLike $expected
-        }
-        $printed.Contains('v*.*.*') | Should -BeFalse -Because "signing accepts any v* tag, not only v*.*.* tags"
-        $printed | Should -Not -BeLike "*self-review*" -Because "the signing environment has no reviewers to approve a run"
+        $trustIndex | Should -BeGreaterThan $installIndex
+        $enableIndex | Should -BeGreaterThan $trustIndex -Because "signing is enabled only after the key is protected, installed and trusted"
+        $printed | Should -BeLike "*Never install it as a repository or organization secret*"
+        $printed | Should -BeLike "*Never create a secret named TEMPLATE_ATTESTATION_PRIVATE_KEY*"
+        $printed | Should -BeLike "*docs/TEMPLATE-ATTESTATION-SIGNING.md*"
     }
 
-    It "describes the same signing-environment protections in its help" {
+    It "leaves the signing setup to the runbook in its help" {
         $content = Get-Content -LiteralPath $script:devTrustScript -Raw
         $help = [regex]::Match($content, '(?s)<#(.*?)#>').Groups[1].Value -replace '\s+', ' '
-        foreach ($expected in @(
-                "*a ref name alone does not show that its commit was reviewed*"
-                "*limited to main and the release tag pattern, with administrator bypass off*"
-                "*no required reviewers*"
-                "*approved pull request with code-owner review and an approval after the last push*"
-                "*restricts creating, updating, and deleting release tags to authorized release maintainers*"
-                "*every existing release tag points at a commit on main*"
-                "*tag only commits from main*"
-                "*TEMPLATE_ATTESTATION_SIGNING_KEY secret of the 'template-attestation-signing' GitHub environment*"
-                "*never under the name TEMPLATE_ATTESTATION_PRIVATE_KEY*"
-            )) {
-            $help | Should -BeLike $expected
-        }
-        $help.Contains('v*.*.*') | Should -BeFalse -Because "signing accepts any v* tag, not only v*.*.* tags"
-        $help | Should -Not -BeLike "*self-review*" -Because "the signing environment has no reviewers to approve a run"
+        $help | Should -BeLike "*TEMPLATE_ATTESTATION_SIGNING_KEY secret of the 'template-attestation-signing' GitHub environment*"
+        $help | Should -BeLike "*docs/TEMPLATE-ATTESTATION-SIGNING.md describes that setup in full*"
     }
 }

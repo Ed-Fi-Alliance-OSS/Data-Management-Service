@@ -68,26 +68,13 @@ on:
         # Consumed only on the release-promotion path.
         required: false
       TEMPLATE_ATTESTATION_SIGNING_KEY:
-        # PKCS#8 ECDSA P-256 private key (PEM) for the 'edfi-alliance-ci' trust-policy
-        # producer. Optional: without it the build is UNATTESTED (loud notice) and restore
-        # consumers refuse the published package (fail-closed). Callers pass it by name. It must
-        # exist ONLY as a secret of the 'template-attestation-signing' environment, never as a
-        # repository or organization secret, because the ref check in this workflow is not a
-        # security boundary: a ref name such as refs/tags/v* does not show that its commit was
-        # reviewed. GitHub releases an environment secret only after the environment's
-        # protection rules pass, so an administrator configures that environment, before
-        # installing the key, with deployment refs limited to main and the release tag pattern,
-        # administrator bypass off, and no required reviewers, so merges and releases sign
-        # without waiting. Code reaches main only through an approved pull request with
-        # code-owner review and an approval after the last push, and an enforced tag ruleset
-        # lets only release maintainers create, update, or delete release tags; every existing
-        # release tag points at a commit on main, and release maintainers create tags only on
-        # commits from main. The secret is named differently from the secret that the v8.1.0 and
-        # v8.1.0-beta2 workflows read, because those tags predate the SQL Server publication
-        # hold: once signing is on, a manual run on them finds no key and fails before it signs
-        # or publishes a package. Generate with eng/DatabaseTemplates/new-template-dev-trust.ps1
-        # -Purpose CI; the matching public key belongs in
-        # eng/docker-compose/template-trust-policy.json via a reviewed commit.
+        # PKCS#8 ECDSA P-256 private key (PEM) for the 'edfi-alliance-ci' trust-policy producer.
+        # Optional: without it the build is UNATTESTED (loud notice) and restore consumers refuse
+        # the published package (fail-closed). It must exist ONLY as a secret of the
+        # 'template-attestation-signing' environment, never as a repository or organization
+        # secret: the ref check in this workflow is not a security boundary, and the environment's
+        # deployment-ref rules are. docs/TEMPLATE-ATTESTATION-SIGNING.md explains the signing model
+        # and its setup.
         required: false
     outputs:
       hash-code:
@@ -579,22 +566,14 @@ jobs:
       # TODO: remove this after this issue is resolved: https://github.com/slsa-framework/slsa-github-generator/issues/876
       compile-generator: true
 
-  # Signing is requested only when the caller leaves attest_and_attach_release_assets on (the
-  # template package workflows do, outside the SQL Server publication hold; the scheduled smoke
-  # test never does), only for main and v* tag refs, never for pull_request, and only while the
-  # non-secret repository variable TEMPLATE_ATTESTATION_SIGNING_ENABLED is 'true'. The variable is a configuration gate, not a
-  # trust decision: an intentionally unsigned run skips this job entirely, and a run that cannot
-  # sign fails here rather than publishing unattested. Matching a ref name is not enough to
-  # authorize signing either. The boundary is the environment's deployment-ref restrictions,
-  # which GitHub checks before releasing the secret and which pull request code cannot edit,
-  # together with what it takes to reach those refs: an approved pull request with code-owner
-  # review and an approval after the last push for main, and for v* tags an enforced ruleset
-  # that lets only release maintainers create them, so release maintainers hold signing
-  # authority; every existing v* tag points at a commit on main, and release maintainers tag
-  # only commits from main. The environment has no required reviewers, so merges and releases
-  # sign without waiting. The key reaches this whole job, so it runs on a fresh runner that
-  # only downloads the packed template, outside the checkout, and attests those exact bytes: it
-  # runs no template build, database artifact, dependency restore, or package packing.
+  # Signing runs only when the caller asks for it (the scheduled smoke test never does), only for
+  # main and v* tag refs, never for pull_request, and only while the repository variable
+  # TEMPLATE_ATTESTATION_SIGNING_ENABLED is 'true'; once it is, a run that cannot sign fails here
+  # rather than publishing unattested. Matching a ref name does not authorize signing: the
+  # environment's deployment-ref rules do, and docs/TEMPLATE-ATTESTATION-SIGNING.md explains what
+  # stands behind them. The key reaches this whole job, so it runs on a fresh runner that only
+  # downloads the packed template, outside the checkout, and attests those exact bytes: it runs no
+  # template build, database artifact, dependency restore, or package packing.
   sign-template-package:
     name: Sign Minimal Template Package
     needs: build-template
@@ -618,26 +597,35 @@ jobs:
           name: ${{ inputs.package_name }}-NuGet
           path: ${{ runner.temp }}/template-package/
 
-      # The package is downloaded under RUNNER_TEMP, outside the checkout, so nothing in the
-      # build artifact can replace a module this step loads from eng/DatabaseTemplates. The key
-      # file lands under RUNNER_TEMP, is created owner-only (0600) before any key byte is
-      # written, and is removed in finally whether signing succeeds or fails. The package is
-      # hashed against build-template's record before signing and again after it, and the
-      # attestation must bind that same hash, so the signed bytes are the built bytes.
+      # Workflow values reach this script only through env, never pasted into its text: GitHub
+      # substitutes expressions into a script before the shell parses it. The package version from
+      # build-template is checked before use. The package is downloaded under RUNNER_TEMP, outside
+      # the checkout, so nothing in the build artifact can replace a module this step loads from
+      # eng/DatabaseTemplates. The key file lands under RUNNER_TEMP, is created owner-only (0600)
+      # before any key byte is written, and is removed in finally whether signing succeeds or
+      # fails. The package is hashed against build-template's record before signing and again after
+      # it, and the attestation must bind that same hash, so the signed bytes are the built bytes.
       - name: Attest template package
         id: attestation-signer
         env:
           TEMPLATE_ATTESTATION_SIGNING_KEY: ${{ secrets.TEMPLATE_ATTESTATION_SIGNING_KEY }}
           EXPECTED_PACKAGE_SHA256: ${{ needs.build-template.outputs.package-sha256 }}
+          PACKAGE_VERSION: ${{ needs.build-template.outputs.package-version }}
+          STANDARD_VERSION: ${{ inputs.standard_version }}
+          DATABASE_ENGINE: ${{ inputs.database_engine }}
           PACKAGE_DIRECTORY: ${{ runner.temp }}/template-package
         run: |
           if ([string]::IsNullOrWhiteSpace($env:TEMPLATE_ATTESTATION_SIGNING_KEY)) {
             throw "TEMPLATE_ATTESTATION_SIGNING_ENABLED is 'true' but TEMPLATE_ATTESTATION_SIGNING_KEY is not configured in the 'template-attestation-signing' environment; refusing to continue without signing. Install the key, or clear the variable for unattested builds."
           }
 
+          $packageVersion = $env:PACKAGE_VERSION
+          if ($packageVersion -cnotmatch '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?\z') {
+            throw "The package version from build-template is not a plain SemVer version; refusing to sign."
+          }
+
           Import-Module ./Template-Management.psm1 -Force
-          $config = Get-TemplatePackageConfig -ConfigFilePath './MinimalTemplateSettings.psd1' -StandardVersion '${{ inputs.standard_version }}' -DatabaseEngine '${{ inputs.database_engine }}'
-          $packageVersion = '${{ needs.build-template.outputs.package-version }}'
+          $config = Get-TemplatePackageConfig -ConfigFilePath './MinimalTemplateSettings.psd1' -StandardVersion $env:STANDARD_VERSION -DatabaseEngine $env:DATABASE_ENGINE
           $packageFileName = "$($config.Id).$packageVersion.nupkg"
 
           $packages = @(Get-ChildItem -LiteralPath $env:PACKAGE_DIRECTORY -Filter '*.nupkg')

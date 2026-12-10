@@ -66,7 +66,6 @@ $keyDirectory = '<a directory outside the repository>'
 ```
 
 The script writes the private key to `<producer name>.pem` in that directory and prints your producer entry, without changing anything in the checkout.
-Its numbered steps describe the Ed-Fi repository's own GitHub setup; for your key, follow this section instead.
 Choose a producer name that is not `edfi-alliance-ci` or `local-dev`, starts with a letter or digit, and uses only letters, digits, dots, dashes and underscores.
 
 Keep the private key in your own secret store, and sign only on machines or CI jobs you control.
@@ -289,10 +288,28 @@ In **Settings → Environments**, create the `template-attestation-signing` envi
 
 1. **Deployment branches and tags: Selected branches and tags.**
    Add a branch rule for `main` and a tag rule for `v*`.
+   Choose **Tag** as the type of the `v*` rule: as a branch rule, it would release the key to any branch whose name starts with `v`, which anyone with write access can push.
 2. Turn off **Allow administrators to bypass configured protection rules**.
 
 Leave **Required reviewers** off, so that merges and releases sign without a manual step.
 [How CI signs templates](#how-ci-signs-templates) describes the review that happens instead.
+
+Check the environment.
+The first command must print exactly these four lines, and the second exactly `branch main` and `tag v*`:
+
+```shell
+gh api repos/Ed-Fi-Alliance-OSS/Data-Management-Service/environments/template-attestation-signing --jq '"can_admins_bypass: \(.can_admins_bypass)", "protected_branches: \(.deployment_branch_policy.protected_branches)", "custom_branch_policies: \(.deployment_branch_policy.custom_branch_policies)", "protection rules: \([.protection_rules[].type] | join(" "))"'
+gh api repos/Ed-Fi-Alliance-OSS/Data-Management-Service/environments/template-attestation-signing/deployment-branch-policies --paginate --jq '.branch_policies[] | "\(.type) \(.name)"' | sort
+```
+
+```text
+can_admins_bypass: false
+protected_branches: false
+custom_branch_policies: true
+protection rules: branch_policy
+```
+
+`protection rules: branch_policy` means the environment has its deployment-ref rules and no required reviewers or wait timer.
 
 That review depends on `main` requiring an approved pull request with code-owner review and an approval after the last push.
 Confirm it before you continue.
@@ -423,8 +440,7 @@ Every push to `main` runs the template workflows, so the next merge signs its te
 
 Two conditions from [SQL Server native DocumentCache rollout](RELATIONAL-BACKEND.md#sql-server-native-documentcache-rollout) must hold first:
 
-- The four SQL Server packages passed its qualification gate.
-  [Verification](#verification) records the run that passed it.
+- The four SQL Server packages that `main` currently builds have passed its qualification gate, and the release record holds the results; see [Verification](#verification) check 6.
 - A release maintainer has recorded the CDC release decision it asks for.
   Managed CDC enablement rejects native SQL Server databases, which these templates restore, until DMS ships a CDC worker qualified for native `DocumentJson`.
 
@@ -481,8 +497,14 @@ The script never overwrites an existing key file or producer entry.
 3. Right after that pull request merges, set `$keyDirectory` to the directory from step 1 again if you are in a new session.
    Then install the new private key with the last three lines of the step 3 snippet, which also check the result and delete the key file.
 
-If the private key may have been exposed, rotate it, and also remove the old key from `publicKeys` in the same pull request.
-Runs that sign between that merge and the secret replacement use the removed key, and their versions cannot be restored, so replace the secret right after the merge and cut no release in between.
+If the private key may have been exposed, replace it in the other order, so that CI stops using it at once and signs nothing with a key that restore no longer trusts:
+
+1. Generate the new key as in step 1 above.
+2. Install it right away with the last three lines of the step 3 snippet.
+   Runs from then on sign with the new key, and their versions restore once the next step merges.
+3. In a pull request, copy the new key into the `publicKeys` array of the `edfi-alliance-ci` producer and remove the exposed key.
+   Cut no release until it merges, because the release's templates restore only from checkouts that trust the new key.
+
 Templates signed with the removed key then stop restoring from any checkout that includes the removal.
 Checkouts from before it still trust the old key, so state which template versions are affected.
 
@@ -494,9 +516,7 @@ Each deployment that trusts `edfi-alliance-ci` has to update its copy after a ro
 These commands only read settings, and none of them print a secret value:
 
 ```shell
-# The environment, its protection rules and its deployment-ref rules
-gh api repos/Ed-Fi-Alliance-OSS/Data-Management-Service/environments/template-attestation-signing
-gh api repos/Ed-Fi-Alliance-OSS/Data-Management-Service/environments/template-attestation-signing/deployment-branch-policies
+# The environment and its deployment-ref rules: run the check in setup step 1, which prints exact expected lines
 
 # The secret name in the environment, and that neither secret name exists in the repository or the organization
 gh secret list --env template-attestation-signing -R Ed-Fi-Alliance-OSS/Data-Management-Service
@@ -519,17 +539,11 @@ gh variable list -R Ed-Fi-Alliance-OSS/Data-Management-Service
 
 ### Verification
 
-| Check | Status |
-| --- | --- |
-| 1. Settings are in place | Not run. Needs setup steps 1 to 5, and 6 for SQL Server |
-| 2. Main runs publish signed templates | Not run. Needs setup steps 1 to 5, and 6 for SQL Server |
-| 3. Feed restore accepts a signed template | Not run. Needs check 2 |
-| 4. Unsigned and untrusted templates are still refused | Baseline recorded (see below). The trust check needs check 2 |
-| 5. The release promotes each companion with its template | Not run. Needs the next stable release |
-| 6. SQL Server packages pass the qualification gate | Passed on 2026-12-08 (see below) |
+Each check says when it can run.
+Record its results in the release record, not on this page.
 
 1. **Settings are in place.**
-   The [inspection](#read-only-inspection) shows the environment with deployment refs limited to `main` and `v*`, no required reviewers, and administrator bypass off.
+   After setup steps 1 to 5, and 6 for SQL Server, the environment check in [setup step 1](#1-create-and-protect-the-template-attestation-signing-environment) prints exactly its expected lines, and the rest of the [inspection](#read-only-inspection) shows the following.
    The environment lists `TEMPLATE_ATTESTATION_SIGNING_KEY`, neither the repository nor the organization does, and none of the three holds a secret named `TEMPLATE_ATTESTATION_PRIVATE_KEY`.
    The `Release tag signing` ruleset is active with only release maintainers on its bypass list, and every `v*` tag points at a commit on `main`.
    `main` requires an approved pull request with code-owner review and an approval after the last push, and only release maintainers and administrators can bypass that rule.
@@ -564,30 +578,6 @@ gh variable list -R Ed-Fi-Alliance-OSS/Data-Management-Service
    At the next stable release, each template's companion reaches the release view with it.
    The release notes say from which version published templates can be restored with `-RestoreTemplate`.
 6. **SQL Server packages pass the qualification gate.**
-   The four SQL Server packages pass the restore-consumer gate in [SQL Server native DocumentCache rollout](RELATIONAL-BACKEND.md#sql-server-native-documentcache-rollout).
-   If SQL Server template or provisioning code changes before step 6, qualify the new packages again.
-
-Recorded on 2026-12-07 at commit `dbaf5b536`, before any setup: `-RestoreTemplate Minimal` and `-RestoreTemplate Populated` were refused for PostgreSQL `8.1.1-alpha.0.46` and SQL Server `8.1.1-alpha.0.28`, the newest versions on the feed.
-Each was refused before any Docker activity, with "The companion attestation package '<PackageId>.Attestation' version '<version>' could not be resolved from the feed", a 404.
-Those versions stay unsigned, so they serve as the check 4 control once signing is on.
-
-The SQL Server gate passed on 2026-12-08 for the packages that `main` built at commit `e7a126599`, version `8.1.1-alpha.0.47`.
-They came from runs [47978732121](https://github.com/Ed-Fi-Alliance-OSS/Data-Management-Service/actions/runs/47978732121) (Minimal) and [47978732100](https://github.com/Ed-Fi-Alliance-OSS/Data-Management-Service/actions/runs/47978732100) (Populated).
-During the hold, a push to `main` builds and verifies the packages without publishing them, as the build-only dispatch in the rollout guide does.
-
-| Package | SHA-256 | Documents | Descriptors | Schools |
-| --- | --- | --- | --- | --- |
-| Minimal 5.2.0 | `401e978c448ede9015a7abe24109098804356d0d55f5e73fed0ee5f81e142fa5` | 3,350 | 3,303 | 0 |
-| Minimal 6.1.0 | `0d0489e43fee8659ea5c311d7392d4ec013fd1bc670109dbc4287f70ac405660` | 4,035 | 3,988 | 0 |
-| Populated 5.2.0 | `e40846f9c5e04b6fedc1d5fc6ae6426b330314d5070460f746f44fb8db66fc24` | 104,798 | 3,327 | 3 |
-| Populated 6.1.0 | `d400c9e95092c0b9fb236674fc0701e1adbbbf740215bc4aacc76a5d0a237063` | 104,554 | 4,012 | 3 |
-
-- Each digest matches its run's `verification.json`.
-  Each restore manifest reports format 2, `documentJsonColumnType` `json` and `mssqlPhysicalSchemaVersion` `v2`.
-- The runs' own verification passed: catalog checks on the source and restored databases, the counts above, and descriptors and schools served through the API.
-- Each package restored through `bootstrap-local-dms.ps1 -DatabaseEngine mssql -RestoreTemplate <kind> -PackageDirectory <folder>` with the matching `-DataStandardVersion`, using a development attestation over the unchanged package.
-  Each restored database held the counts above, a `json` `DocumentJson` column and the `v2` marker, and DMS started on it.
-- The Configuration Service's `MssqlRealPackageTests` passed 29 of 29, with nothing skipped, for each Data Standard's Minimal and Populated pair.
-- Both consumers ran against SQL Server 17.0.5065.9, the same image the runs built with.
-
-As of 2026-12-08, the CDC release decision that step 6 also needs was not recorded.
+   Before step 6, the four SQL Server packages that `main` builds pass the restore-consumer gate in [SQL Server native DocumentCache rollout](RELATIONAL-BACKEND.md#sql-server-native-documentcache-rollout).
+   During the hold, each push to `main` builds and verifies the four packages without publishing them, so the gate can use a recent run's packages.
+   If anything that shapes those packages changes before step 6, such as the template build, DDL generation or provisioning, qualify the new packages again.
