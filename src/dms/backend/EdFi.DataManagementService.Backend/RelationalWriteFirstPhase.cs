@@ -941,14 +941,19 @@ internal sealed class CompositeRelationalWriteFirstPhase(
         RelationalWriteExecutorInput input
     )
     {
+        if (input.TargetRequest is RelationalWriteTargetRequest.Post(var documentIdentity, _))
+        {
+            RelationalWriteTargetLookupSupport.AppendNaturalKeyCaptureTarget(
+                builder,
+                input.MappingSet,
+                input.WritePlan,
+                documentIdentity
+            );
+            return;
+        }
+
         var capturePredicate = input.TargetRequest switch
         {
-            RelationalWriteTargetRequest.Post(var documentIdentity, _) =>
-                RelationalWriteTargetLookupSupport.BuildNaturalKeyCaptureTargetPredicate(
-                    input.MappingSet,
-                    input.WritePlan,
-                    documentIdentity
-                ),
             RelationalWriteTargetRequest.Put(var documentUuid) =>
                 RelationalWriteTargetLookupSupport.BuildDocumentUuidCaptureTargetPredicate(
                     input.MappingSet,

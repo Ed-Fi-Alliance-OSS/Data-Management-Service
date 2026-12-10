@@ -15,15 +15,24 @@ namespace EdFi.DataManagementService.Backend;
 
 /// <summary>
 /// Writes the own-natural-key subselect behind
-/// <see cref="RelationalWriteTargetLookupSupport.BuildNaturalKeyCaptureTargetPredicate"/>. Aliases are
-/// <c>root</c> for the resource's root table, <c>tN</c> for referenced targets and <c>xN</c> for descriptor
-/// lookups, so none collides with the capture statement's <c>d</c>. Parameters are plain scalars named
-/// <c>@nkN</c>.
+/// <see cref="RelationalWriteTargetLookupSupport.BuildNaturalKeyCaptureTarget"/>. Aliases are <c>root</c> for
+/// the resource's root table, <c>tN</c> for referenced targets, <c>xN</c> for descriptor lookups, <c>kN</c> for
+/// SQL Server lookup links and <c>nk</c> for the SQL Server root link, so none collides with the capture
+/// statement's <c>d</c>. Parameters are plain scalars named <c>@nkN</c>.
 /// </summary>
+/// <remarks>
+/// On PostgreSQL every reference and descriptor lookup is a scalar subselect nested where its value is
+/// compared. On SQL Server each lookup is instead registered as a one-row link,
+/// <c>(SELECT &lt;subselect&gt; AS [Id]) kN</c>, and compared through <c>kN.[Id]</c>, so the capture can
+/// resolve every lookup before it reads the root table (<see cref="LookupChainSql"/>). A reference builds its
+/// own key predicates before it registers, so a descriptor inside a referenced identity registers ahead of the
+/// reference that uses it.
+/// </remarks>
 internal sealed class NaturalKeyCapturePredicateBuilder
 {
     private const string RootAlias = "root";
     private const string ParameterPrefix = "@nk";
+    private const string LookupLinkColumn = "Id";
 
     private static readonly string MssqlIdentityCollation = IdentityEqualityContract
         .SqlServer
@@ -36,6 +45,8 @@ internal sealed class NaturalKeyCapturePredicateBuilder
     private readonly OwnNaturalKeyProbe _probe;
     private readonly Dictionary<string, string> _valuesByPath;
     private readonly List<RelationalParameter> _parameters = [];
+
+    private readonly List<string> _lookupLinks = [];
 
     private int _targetAliasCount;
     private int _descriptorAliasCount;
@@ -62,6 +73,14 @@ internal sealed class NaturalKeyCapturePredicateBuilder
     }
 
     public IReadOnlyList<RelationalParameter> Parameters => _parameters;
+
+    /// <summary>
+    /// The SQL Server lookup links in dependency order, joined with <c>CROSS APPLY</c>, or
+    /// <see langword="null"/> on PostgreSQL and when the key holds no reference or descriptor. Read it only
+    /// after <see cref="TryBuildRootSubselect"/> returned <see langword="true"/>.
+    /// </summary>
+    public string? LookupChainSql =>
+        _lookupLinks.Count == 0 ? null : string.Join("\nCROSS APPLY ", _lookupLinks);
 
     /// <summary>
     /// Writes <c>(SELECT root.DocumentId FROM &lt;RootTable&gt; root WHERE ...)</c>, or returns
@@ -168,7 +187,9 @@ internal sealed class NaturalKeyCapturePredicateBuilder
             predicates.Add($"{Column(alias, keyColumn.Column.Value)} = {operand}");
         }
 
-        return Subselect(Column(alias, target.DocumentIdColumn.Value), target.Table, alias, predicates);
+        return Lookup(
+            Subselect(Column(alias, target.DocumentIdColumn.Value), target.Table, alias, predicates)
+        );
     }
 
     private string? TryBuildValueOperand(
@@ -257,16 +278,36 @@ internal sealed class NaturalKeyCapturePredicateBuilder
         );
         var resourceKeyId = RelationalWriteSupport.GetResourceKeyIdOrThrow(_mappingSet, descriptorResource);
 
-        return Subselect(
-            Column(alias, descriptorProbe.DescriptorIdColumn.Value),
-            descriptorProbe.DescriptorTable,
-            alias,
-            [
-                foldPredicate,
-                $"{Column(alias, descriptorProbe.ResourceKeyIdColumn.Value)} = "
-                    + $"CAST({resourceKeyId.ToString(CultureInfo.InvariantCulture)} AS smallint)",
-            ]
+        return Lookup(
+            Subselect(
+                Column(alias, descriptorProbe.DescriptorIdColumn.Value),
+                descriptorProbe.DescriptorTable,
+                alias,
+                [
+                    foldPredicate,
+                    $"{Column(alias, descriptorProbe.ResourceKeyIdColumn.Value)} = "
+                        + $"CAST({resourceKeyId.ToString(CultureInfo.InvariantCulture)} AS smallint)",
+                ]
+            )
         );
+    }
+
+    /// <summary>
+    /// Returns the operand that compares a lookup's result. On PostgreSQL it is the scalar subselect itself. On
+    /// SQL Server the subselect becomes the next link, <c>(SELECT &lt;subselect&gt; AS [Id]) kN</c>, and the
+    /// operand is <c>kN.[Id]</c>. The link stays a scalar subselect, so a lookup that matches more than one row
+    /// still fails the statement.
+    /// </summary>
+    private string Lookup(string subselect)
+    {
+        if (_dialect is not SqlDialect.Mssql)
+        {
+            return subselect;
+        }
+
+        var alias = "k" + (_lookupLinks.Count + 1).ToString(CultureInfo.InvariantCulture);
+        _lookupLinks.Add($"(SELECT {subselect} AS {Quote(LookupLinkColumn)}) {alias}");
+        return Column(alias, LookupLinkColumn);
     }
 
     /// <summary>

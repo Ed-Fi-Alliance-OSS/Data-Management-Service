@@ -239,8 +239,9 @@ Note: C# types referenced below are defined in [7.3 Relational resource model](#
    - derive a deterministic natural-key UNIQUE constraint on the root table:
      - scalar identity elements map to scalar columns
      - identity elements that come from document references map to the corresponding `..._DocumentId` FK columns
-   - POST upsert detection finds the existing `DocumentId` with an inline own-natural-key capture
-     predicate over the root natural-key columns (served by `UX_<R>_NK`), not through RI.
+   - POST upsert detection finds the existing `DocumentId` with the own-natural-key capture predicate
+     over the root natural-key columns (served by `UX_<R>_NK`), described in
+     [natural-key-resolution.md](natural-key-resolution.md#post-upsert-detection), not through RI.
 
 5. Apply collection semantic-identity inputs:
    - resolve `arrayUniquenessConstraints` into scope-relative bindings for persisted multi-item collection scopes

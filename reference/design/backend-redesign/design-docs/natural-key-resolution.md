@@ -415,15 +415,14 @@ be replaced by a natural-key predicate over the aliased `dms.Document` row `d`:
 d."DocumentId" = (
     SELECT root."DocumentId"
     FROM edfi."Section" root
-    WHERE root."SectionIdentifier" = @p1
-      AND root."CourseOffering_DocumentId" = (
+    WHERE root."CourseOffering_DocumentId" = (
           SELECT t."DocumentId"
           FROM edfi."CourseOffering" t
-          WHERE t."CourseReference_CourseCode" = @p2
-            AND t."CourseReference_EducationOrganizationId" = @p3
-            AND t."SchoolReference_SchoolId" = @p4
-            AND t."SessionReference_SchoolYear" = @p5
-            AND t."SessionReference_SessionName" = @p6)
+          WHERE t."LocalCourseCode" = @p1
+            AND t."SchoolId_Unified" = @p2
+            AND t."Session_SchoolYear" = @p3
+            AND t."Session_SessionName" = @p4)
+      AND root."SectionIdentifier" = @p5
 )
 AND d."ResourceKeyId" = @rk -- the resource's own ResourceKeyId stays a bound parameter
 ```
@@ -481,9 +480,56 @@ Key properties:
 - All parameters will be renameable, as the composite statement rewriter requires (it renames
   parameters; PostgreSQL array parameters are embeddable today, only SQL Server TVPs are not).
 
+**SQL Server form.** SQL Server may evaluate the nested subqueries of the inline predicate in any
+order, so on a populated table it can read the root table by a prefix of `UX_<R>_NK` or more than
+once (see [Performance validation](#performance-validation)). When the key holds a reference or a
+descriptor, the SQL Server capture therefore resolves the lookups first, inside the same statement:
+
+- Each reference and descriptor lookup is a one-row derived table, and the links are chained with
+  `CROSS APPLY`. A descriptor inside a referenced identity comes before the reference that uses it.
+- The root table follows as a scalar subquery over the resolved values.
+- `dms.Document` is joined last, with the capture's lock hints, and `OPTION (FORCE ORDER)` keeps
+  that order. The hint covers the whole statement: on the inline predicate it would put
+  `dms.Document` first and scan it.
+
+The same Section capture, in that form:
+
+```sql
+SELECT ... -- the capture's assignments, unchanged
+FROM (SELECT (SELECT t.[DocumentId]
+              FROM [edfi].[CourseOffering] t
+              WHERE t.[LocalCourseCode] = @p1
+                AND t.[SchoolId_Unified] = @p2
+                AND t.[Session_SchoolYear] = @p3
+                AND t.[Session_SessionName] = @p4) AS [Id]) k1
+CROSS APPLY (SELECT (SELECT root.[DocumentId]
+                     FROM [edfi].[Section] root
+                     WHERE root.[CourseOffering_DocumentId] = k1.[Id]
+                       AND root.[SectionIdentifier] = @p5) AS [DocumentId]) nk
+INNER JOIN [dms].[Document] d WITH (UPDLOCK, ROWLOCK)
+    ON d.[DocumentId] = nk.[DocumentId] AND d.[ResourceKeyId] = @rk
+OPTION (FORCE ORDER);
+```
+
+The root is then read by one seek on `UX_<R>_NK` with every key column, and every lookup is a seek.
+The capture contract is unchanged:
+
+- A miss at any level yields no target.
+- More than one match at any level fails the statement. Every link and the root stay scalar
+  subqueries; a root joined to the links instead would silently assign one of two matching rows.
+- The capture is still statement 1, and still one SQL statement: its lookups and the root read
+  one snapshot under read committed snapshot isolation, and `dms.Document` is read under the
+  capture's `UPDLOCK`, which waits for an uncommitted change and then reads the committed row, as
+  before. It returns one result set, with no extra round trip.
+
+PostgreSQL, and keys of scalars only on either engine, keep the inline predicate. The form keeps
+rung 1's lookups and contract, so it sits below rung 2 of the contingency ladder and is not a
+second capture shape. Rung 2 would need a new `RefKey` on never-referenced resources such as
+attendance events.
+
 The ordered-segments fallback path (taken when the resolver cannot embed a single-statement lookup)
-will use **the same inline-subselect capture predicate**, issued as its own first command. Today that
-path captures and locks the target *before* it resolves references
+will use **the same capture statement**, issued as its own first command. Today that path captures
+and locks the target *before* it resolves references
 (`RelationalWriteFirstPhase.ResolveInOrderedSegmentsAsync`), so no resolved `..._DocumentId` values
 exist at capture time on either path; the fallback will not be resequenced by this design, and no
 second, "flat" capture shape will be introduced. There is no separate production POST target-lookup
@@ -514,8 +560,9 @@ drop.
 
 **Contingency ladder** (pre-agreed; climb only on measurement):
 
-1. *Baseline:* the inline-subselect capture predicate above — zero schema change, uniform for all
-   resources.
+1. *Baseline:* the capture above, in either form: the inline-subselect predicate, or the SQL Server
+   form when the key holds a reference or a descriptor — zero schema change, no per-resource
+   decision.
 2. *If its benchmark case lags:* capture via the resource's **own `UX_<R>_RefKey`** using flattened
    payload scalars — a flat single seek, no subselects, zero schema change for every resource that
    already carries a RefKey (i.e., every referenced resource). For a never-referenced resource this
@@ -1398,6 +1445,25 @@ surviving shape is pinned by tests rather than left to convention:
   cardinality estimate can put the payload on the inner side of a nested loop. `FORCE ORDER` with the
   OPENJSON input leftmost in every join tree makes the plan shape deterministic; both properties are
   asserted by SQL-shape unit tests.
+
+The POST capture's inline predicate was later measured on populated SQL Server tables
+([DMS-1575 defect C](../../../spikes/DMS-1575/stamp-trigger-findings.md#defect-c-unstable-natural-key-lookup-plan)).
+SQL Server combined its nested subqueries in a data-dependent order. It sought a prefix of
+`UX_<R>_NK` and filtered the rows found, or, on `StudentSchoolAttendanceEvent`, read the root table
+twice (by student, and by category, date and school) and joined the two reads by a hash match. On
+that table at 1.1 million rows the inline statement cost about 615 µs and 34 page reads per
+lookup; the SQL Server form in [POST upsert detection](#post-upsert-detection) cost 11 µs and 11 page
+reads. With the lookups resolved first, the attendance loads rose from 2,083–2,226 to 2,936–3,117
+requests/s and stopped slowing as the table grew. Those throughput figures were measured with a
+prototype that assigned the lookups to variables in statements of their own, not with the
+one-statement form. Three alternatives were rejected:
+
+- `OPTION (FORCE ORDER)` on the inline statement puts `dms.Document` first and scans it, at
+  7.7–7.9 ms per lookup.
+- `FORCESEEK` naming three or more key columns is rejected with error 8622.
+- `OPTION (LOOP JOIN)` made the lookup slower.
+
+PostgreSQL is unaffected: it evaluates the subqueries first and seeks the root once.
 
 Round-trip counts are a separate, CI-enforced property: the command-stream pinning tests assert that
 per-operation command counts do not regress (POST create must stay at 2 commands); those pins will
