@@ -270,13 +270,11 @@ BEGIN TRY
         RETURN;
     END;
 
-    -- The claims that take part in the Reader's effective policy: the domain, its descendants and
-    -- its ancestors.
+    -- The claims that take part in the Reader's effective policy: the root domain and its descendants.
     UPDATE #Nodes
     SET Rel = 1
     WHERE Path = @dp
-       OR LEFT(Path, LEN(@dp + N'x') - 1 + 1) = @dp + N'.'
-       OR LEFT(@dp, LEN(Path + N'x') - 1 + 1) = Path + N'.';
+       OR LEFT(Path, LEN(@dp + N'x') - 1 + 1) = @dp + N'.';
 
     UPDATE n
     SET DefaultActionsType = a.ActionsType
@@ -513,129 +511,126 @@ BEGIN TRY
 
     SET @patched = @doc;
 
-    IF @placement = N'root'
+    -- The domain defaults for the two required actions must each be exactly NamespaceBased.
+    DECLARE @requiredAction NVARCHAR(20);
+    DECLARE required_actions CURSOR LOCAL FAST_FORWARD FOR SELECT N'Read' UNION ALL SELECT N'ReadChanges';
+    OPEN required_actions;
+    FETCH NEXT FROM required_actions INTO @requiredAction;
+    WHILE @@FETCH_STATUS = 0
     BEGIN
-        -- The domain defaults for the two required actions must each be exactly NamespaceBased.
-        DECLARE @requiredAction NVARCHAR(20);
-        DECLARE required_actions CURSOR LOCAL FAST_FORWARD FOR SELECT N'Read' UNION ALL SELECT N'ReadChanges';
-        OPEN required_actions;
-        FETCH NEXT FROM required_actions INTO @requiredAction;
-        WHILE @@FETCH_STATUS = 0
-        BEGIN
-            IF (SELECT COUNT(*) FROM #DefActs d
+        IF (SELECT COUNT(*) FROM #DefActs d
+            WHERE d.NodePath = @dp AND d.ActName = @requiredAction
+              AND DATALENGTH(d.ActName) = DATALENGTH(@requiredAction)) <> 1
+           OR NOT EXISTS (
+                SELECT 1 FROM #DefActs d
                 WHERE d.NodePath = @dp AND d.ActName = @requiredAction
-                  AND DATALENGTH(d.ActName) = DATALENGTH(@requiredAction)) <> 1
-               OR NOT EXISTS (
-                    SELECT 1 FROM #DefActs d
-                    WHERE d.NodePath = @dp AND d.ActName = @requiredAction
-                      AND DATALENGTH(d.ActName) = DATALENGTH(@requiredAction)
-                      AND d.StratCount = 1 AND d.FirstStrat = N'NamespaceBased'
-                      AND DATALENGTH(d.FirstStrat) = DATALENGTH(N'NamespaceBased')
-               )
-            BEGIN
-                SET @msg = CONCAT(@script, N': domain-default-incompatible (hierarchy ', @hierarchyId, N', location ', @dp, N', action ', @requiredAction, N')');
-                THROW 50000, @msg, 1;
-            END;
-
-            FETCH NEXT FROM required_actions INTO @requiredAction;
-        END;
-        CLOSE required_actions;
-        DEALLOCATE required_actions;
-
-        DECLARE @readerIndex INT;
-        DECLARE @domainClaimSetsType INT;
-        DECLARE @readerActionsType INT;
-        DECLARE @hasRead BIT = 0;
-        DECLARE @hasReadChanges BIT = 0;
-        DECLARE @readerPath NVARCHAR(400);
-        DECLARE @assignment NVARCHAR(MAX);
-
-        SELECT @domainClaimSetsType = ClaimSetsType FROM #Nodes WHERE Path = @dp;
-        SELECT @readerIndex = GrantIdx, @readerActionsType = ActionsType FROM #Grants WHERE NodePath = @dp AND IsReader = 1;
-
-        IF @readerIndex IS NOT NULL
+                  AND DATALENGTH(d.ActName) = DATALENGTH(@requiredAction)
+                  AND d.StratCount = 1 AND d.FirstStrat = N'NamespaceBased'
+                  AND DATALENGTH(d.FirstStrat) = DATALENGTH(N'NamespaceBased')
+           )
         BEGIN
-            SELECT TOP (1) @detail = a.ActName
-            FROM #Actions a
-            WHERE a.NodePath = @dp AND a.GrantIdx = @readerIndex
-              AND NOT (
-                    (a.ActName = N'Read' AND DATALENGTH(a.ActName) = DATALENGTH(N'Read'))
-                    OR (a.ActName = N'ReadChanges' AND DATALENGTH(a.ActName) = DATALENGTH(N'ReadChanges'))
-                )
-            ORDER BY a.ActIdx;
-            IF @detail IS NOT NULL
-            BEGIN
-                SET @msg = CONCAT(@script, N': reader-action-unsupported (hierarchy ', @hierarchyId, N', location ', @dp, N', action ', @detail, N')');
-                THROW 50000, @msg, 1;
-            END;
-
-            SELECT TOP (1) @detail = a.ActName
-            FROM #Actions a
-            WHERE a.NodePath = @dp AND a.GrantIdx = @readerIndex AND a.OverridesCount > 0
-            ORDER BY a.ActIdx;
-            IF @detail IS NOT NULL
-            BEGIN
-                SET @msg = CONCAT(@script, N': reader-override (hierarchy ', @hierarchyId, N', location ', @dp, N', action ', @detail, N')');
-                THROW 50000, @msg, 1;
-            END;
-
-            IF EXISTS (
-                SELECT 1 FROM #Actions
-                WHERE NodePath = @dp AND GrantIdx = @readerIndex
-                  AND ActName = N'Read' AND DATALENGTH(ActName) = DATALENGTH(N'Read')
-            )
-                SET @hasRead = 1;
-            IF EXISTS (
-                SELECT 1 FROM #Actions
-                WHERE NodePath = @dp AND GrantIdx = @readerIndex
-                  AND ActName = N'ReadChanges' AND DATALENGTH(ActName) = DATALENGTH(N'ReadChanges')
-            )
-                SET @hasReadChanges = 1;
-
-            SET @readerPath = CONCAT(@dp, N'.claimSets[', @readerIndex, N']');
-
-            IF @hasRead = 0 OR @hasReadChanges = 0
-            BEGIN
-                SET @changed = 1;
-                IF @readerActionsType IS NULL
-                    SET @patched = JSON_MODIFY(@patched, CONCAT(@readerPath, N'.actions'),
-                        JSON_QUERY(N'[{"name":"Read"},{"name":"ReadChanges"}]'));
-                ELSE
-                BEGIN
-                    IF @hasRead = 0
-                        SET @patched = JSON_MODIFY(@patched, CONCAT(N'append ', @readerPath, N'.actions'),
-                            JSON_QUERY(N'{"name":"Read"}'));
-                    IF @hasReadChanges = 0
-                        SET @patched = JSON_MODIFY(@patched, CONCAT(N'append ', @readerPath, N'.actions'),
-                            JSON_QUERY(N'{"name":"ReadChanges"}'));
-                END;
-
-                -- The same completion, as the effective policy check below will see it.
-                IF @hasRead = 0
-                    INSERT INTO #Actions (NodePath, GrantIdx, ActIdx, ActType, ActName)
-                    VALUES (@dp, @readerIndex, 1000, 5, N'Read');
-                IF @hasReadChanges = 0
-                    INSERT INTO #Actions (NodePath, GrantIdx, ActIdx, ActType, ActName)
-                    VALUES (@dp, @readerIndex, 1001, 5, N'ReadChanges');
-            END;
+            SET @msg = CONCAT(@script, N': domain-default-incompatible (hierarchy ', @hierarchyId, N', location ', @dp, N', action ', @requiredAction, N')');
+            THROW 50000, @msg, 1;
         END;
-        ELSE
+
+        FETCH NEXT FROM required_actions INTO @requiredAction;
+    END;
+    CLOSE required_actions;
+    DEALLOCATE required_actions;
+
+    DECLARE @readerIndex INT;
+    DECLARE @domainClaimSetsType INT;
+    DECLARE @readerActionsType INT;
+    DECLARE @hasRead BIT = 0;
+    DECLARE @hasReadChanges BIT = 0;
+    DECLARE @readerPath NVARCHAR(400);
+    DECLARE @assignment NVARCHAR(MAX);
+
+    SELECT @domainClaimSetsType = ClaimSetsType FROM #Nodes WHERE Path = @dp;
+    SELECT @readerIndex = GrantIdx, @readerActionsType = ActionsType FROM #Grants WHERE NodePath = @dp AND IsReader = 1;
+
+    IF @readerIndex IS NOT NULL
+    BEGIN
+        SELECT TOP (1) @detail = a.ActName
+        FROM #Actions a
+        WHERE a.NodePath = @dp AND a.GrantIdx = @readerIndex
+          AND NOT (
+                (a.ActName = N'Read' AND DATALENGTH(a.ActName) = DATALENGTH(N'Read'))
+                OR (a.ActName = N'ReadChanges' AND DATALENGTH(a.ActName) = DATALENGTH(N'ReadChanges'))
+            )
+        ORDER BY a.ActIdx;
+        IF @detail IS NOT NULL
+        BEGIN
+            SET @msg = CONCAT(@script, N': reader-action-unsupported (hierarchy ', @hierarchyId, N', location ', @dp, N', action ', @detail, N')');
+            THROW 50000, @msg, 1;
+        END;
+
+        SELECT TOP (1) @detail = a.ActName
+        FROM #Actions a
+        WHERE a.NodePath = @dp AND a.GrantIdx = @readerIndex AND a.OverridesCount > 0
+        ORDER BY a.ActIdx;
+        IF @detail IS NOT NULL
+        BEGIN
+            SET @msg = CONCAT(@script, N': reader-override (hierarchy ', @hierarchyId, N', location ', @dp, N', action ', @detail, N')');
+            THROW 50000, @msg, 1;
+        END;
+
+        IF EXISTS (
+            SELECT 1 FROM #Actions
+            WHERE NodePath = @dp AND GrantIdx = @readerIndex
+              AND ActName = N'Read' AND DATALENGTH(ActName) = DATALENGTH(N'Read')
+        )
+            SET @hasRead = 1;
+        IF EXISTS (
+            SELECT 1 FROM #Actions
+            WHERE NodePath = @dp AND GrantIdx = @readerIndex
+              AND ActName = N'ReadChanges' AND DATALENGTH(ActName) = DATALENGTH(N'ReadChanges')
+        )
+            SET @hasReadChanges = 1;
+
+        SET @readerPath = CONCAT(@dp, N'.claimSets[', @readerIndex, N']');
+
+        IF @hasRead = 0 OR @hasReadChanges = 0
         BEGIN
             SET @changed = 1;
-            SET @assignment = JSON_MODIFY(
-                N'{"name":"","actions":[{"name":"Read"},{"name":"ReadChanges"}]}', N'$.name', @readerName);
-
-            IF @domainClaimSetsType IS NULL
-                SET @patched = JSON_MODIFY(@patched, CONCAT(@dp, N'.claimSets'),
-                    JSON_QUERY(CONCAT(N'[', @assignment, N']')));
+            IF @readerActionsType IS NULL
+                SET @patched = JSON_MODIFY(@patched, CONCAT(@readerPath, N'.actions'),
+                    JSON_QUERY(N'[{"name":"Read"},{"name":"ReadChanges"}]'));
             ELSE
-                SET @patched = JSON_MODIFY(@patched, CONCAT(N'append ', @dp, N'.claimSets'), JSON_QUERY(@assignment));
+            BEGIN
+                IF @hasRead = 0
+                    SET @patched = JSON_MODIFY(@patched, CONCAT(N'append ', @readerPath, N'.actions'),
+                        JSON_QUERY(N'{"name":"Read"}'));
+                IF @hasReadChanges = 0
+                    SET @patched = JSON_MODIFY(@patched, CONCAT(N'append ', @readerPath, N'.actions'),
+                        JSON_QUERY(N'{"name":"ReadChanges"}'));
+            END;
 
-            INSERT INTO #Grants (NodePath, GrantIdx, GrantType, GrantName, ActionsType, IsReader)
-            VALUES (@dp, -1, 5, @readerName, 4, 1);
-            INSERT INTO #Actions (NodePath, GrantIdx, ActIdx, ActType, ActName)
-            VALUES (@dp, -1, 0, 5, N'Read'), (@dp, -1, 1, 5, N'ReadChanges');
+            -- The same completion, as the effective policy check below will see it.
+            IF @hasRead = 0
+                INSERT INTO #Actions (NodePath, GrantIdx, ActIdx, ActType, ActName)
+                VALUES (@dp, @readerIndex, 1000, 5, N'Read');
+            IF @hasReadChanges = 0
+                INSERT INTO #Actions (NodePath, GrantIdx, ActIdx, ActType, ActName)
+                VALUES (@dp, @readerIndex, 1001, 5, N'ReadChanges');
         END;
+    END;
+    ELSE
+    BEGIN
+        SET @changed = 1;
+        SET @assignment = JSON_MODIFY(
+            N'{"name":"","actions":[{"name":"Read"},{"name":"ReadChanges"}]}', N'$.name', @readerName);
+
+        IF @domainClaimSetsType IS NULL
+            SET @patched = JSON_MODIFY(@patched, CONCAT(@dp, N'.claimSets'),
+                JSON_QUERY(CONCAT(N'[', @assignment, N']')));
+        ELSE
+            SET @patched = JSON_MODIFY(@patched, CONCAT(N'append ', @dp, N'.claimSets'), JSON_QUERY(@assignment));
+
+        INSERT INTO #Grants (NodePath, GrantIdx, GrantType, GrantName, ActionsType, IsReader)
+        VALUES (@dp, -1, 5, @readerName, 4, 1);
+        INSERT INTO #Actions (NodePath, GrantIdx, ActIdx, ActType, ActName)
+        VALUES (@dp, -1, 0, 5, N'Read'), (@dp, -1, 1, 5, N'ReadChanges');
     END;
 
     -- The resulting effective Reader policy of every survey leaf, as the resolver computes it:

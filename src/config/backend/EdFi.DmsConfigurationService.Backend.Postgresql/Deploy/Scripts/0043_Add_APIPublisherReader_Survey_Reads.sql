@@ -197,11 +197,10 @@ BEGIN
     END IF;
 
     -- Shape and ambiguity of every node that takes part in the Reader's effective policy: the
-    -- domain, its descendants and its ancestors.
+    -- root domain and its descendants.
     FOR rec IN
         SELECT n.path, n.node FROM pg_temp."dms1677_nodes" n
         WHERE n.path[1:cardinality(domain_path)] = domain_path
-           OR domain_path[1:cardinality(n.path)] = n.path
         ORDER BY n.path::text
     LOOP
         IF rec.node -> 'defaultAuthorization' IS NOT NULL THEN
@@ -301,82 +300,80 @@ BEGIN
 
     patched := doc;
 
-    IF placement = 'root' THEN
-        -- The domain defaults for the two required actions must each be exactly NamespaceBased.
-        FOREACH expected_name IN ARRAY ARRAY['Read', 'ReadChanges'] LOOP
-            IF (
-                SELECT count(*) FROM jsonb_array_elements(
-                    CASE WHEN jsonb_typeof(domain_node -> 'defaultAuthorization' -> 'actions') = 'array'
-                         THEN domain_node -> 'defaultAuthorization' -> 'actions' ELSE '[]'::jsonb END) a(value)
-                WHERE a.value ->> 'name' = expected_name
-            ) <> 1 OR NOT EXISTS (
-                SELECT 1 FROM jsonb_array_elements(
-                    CASE WHEN jsonb_typeof(domain_node -> 'defaultAuthorization' -> 'actions') = 'array'
-                         THEN domain_node -> 'defaultAuthorization' -> 'actions' ELSE '[]'::jsonb END) a(value)
-                WHERE a.value ->> 'name' = expected_name
-                  AND jsonb_typeof(a.value -> 'authorizationStrategies') = 'array'
-                  AND jsonb_array_length(a.value -> 'authorizationStrategies') = 1
-                  AND a.value -> 'authorizationStrategies' -> 0 ->> 'name' = 'NamespaceBased'
-            ) THEN
-                RAISE EXCEPTION '%: domain-default-incompatible (hierarchy %, location %, action %)',
-                    c_script, hierarchy_id, loc, expected_name;
+    -- The domain defaults for the two required actions must each be exactly NamespaceBased.
+    FOREACH expected_name IN ARRAY ARRAY['Read', 'ReadChanges'] LOOP
+        IF (
+            SELECT count(*) FROM jsonb_array_elements(
+                CASE WHEN jsonb_typeof(domain_node -> 'defaultAuthorization' -> 'actions') = 'array'
+                     THEN domain_node -> 'defaultAuthorization' -> 'actions' ELSE '[]'::jsonb END) a(value)
+            WHERE a.value ->> 'name' = expected_name
+        ) <> 1 OR NOT EXISTS (
+            SELECT 1 FROM jsonb_array_elements(
+                CASE WHEN jsonb_typeof(domain_node -> 'defaultAuthorization' -> 'actions') = 'array'
+                     THEN domain_node -> 'defaultAuthorization' -> 'actions' ELSE '[]'::jsonb END) a(value)
+            WHERE a.value ->> 'name' = expected_name
+              AND jsonb_typeof(a.value -> 'authorizationStrategies') = 'array'
+              AND jsonb_array_length(a.value -> 'authorizationStrategies') = 1
+              AND a.value -> 'authorizationStrategies' -> 0 ->> 'name' = 'NamespaceBased'
+        ) THEN
+            RAISE EXCEPTION '%: domain-default-incompatible (hierarchy %, location %, action %)',
+                c_script, hierarchy_id, loc, expected_name;
+        END IF;
+    END LOOP;
+
+    -- The existing Reader assignment, if any.
+    SELECT (g.o - 1)::int, g.value -> 'actions' INTO reader_index, reader_actions
+    FROM jsonb_array_elements(
+        CASE WHEN jsonb_typeof(domain_node -> 'claimSets') = 'array' THEN domain_node -> 'claimSets' ELSE '[]'::jsonb END
+    ) WITH ORDINALITY g(value, o)
+    WHERE ((g.value ->> 'name') COLLATE "C") ~ '^[ -~]*$'
+      AND upper((g.value ->> 'name') COLLATE "C") = upper(c_reader COLLATE "C");
+
+    IF FOUND THEN
+        IF reader_actions IS NULL THEN
+            reader_actions := '[]'::jsonb;
+        END IF;
+
+        FOR act IN SELECT a.value FROM jsonb_array_elements(reader_actions) a(value) LOOP
+            IF act.value ->> 'name' NOT IN ('Read', 'ReadChanges') THEN
+                RAISE EXCEPTION '%: reader-action-unsupported (hierarchy %, location %, action %)',
+                    c_script, hierarchy_id, loc, act.value ->> 'name';
+            END IF;
+            IF jsonb_typeof(act.value -> 'authorizationStrategyOverrides') = 'array'
+               AND jsonb_array_length(act.value -> 'authorizationStrategyOverrides') > 0 THEN
+                RAISE EXCEPTION '%: reader-override (hierarchy %, location %, action %)',
+                    c_script, hierarchy_id, loc, act.value ->> 'name';
             END IF;
         END LOOP;
 
-        -- The existing Reader assignment, if any.
-        SELECT (g.o - 1)::int, g.value -> 'actions' INTO reader_index, reader_actions
-        FROM jsonb_array_elements(
-            CASE WHEN jsonb_typeof(domain_node -> 'claimSets') = 'array' THEN domain_node -> 'claimSets' ELSE '[]'::jsonb END
-        ) WITH ORDINALITY g(value, o)
-        WHERE ((g.value ->> 'name') COLLATE "C") ~ '^[ -~]*$'
-          AND upper((g.value ->> 'name') COLLATE "C") = upper(c_reader COLLATE "C");
+        SELECT COALESCE(jsonb_agg(jsonb_build_object('name', r.name) ORDER BY r.ord), '[]'::jsonb)
+        INTO missing
+        FROM (VALUES (1, 'Read'), (2, 'ReadChanges')) r(ord, name)
+        WHERE NOT EXISTS (
+            SELECT 1 FROM jsonb_array_elements(reader_actions) a(value) WHERE a.value ->> 'name' = r.name
+        );
 
-        IF FOUND THEN
-            IF reader_actions IS NULL THEN
-                reader_actions := '[]'::jsonb;
-            END IF;
-
-            FOR act IN SELECT a.value FROM jsonb_array_elements(reader_actions) a(value) LOOP
-                IF act.value ->> 'name' NOT IN ('Read', 'ReadChanges') THEN
-                    RAISE EXCEPTION '%: reader-action-unsupported (hierarchy %, location %, action %)',
-                        c_script, hierarchy_id, loc, act.value ->> 'name';
-                END IF;
-                IF jsonb_typeof(act.value -> 'authorizationStrategyOverrides') = 'array'
-                   AND jsonb_array_length(act.value -> 'authorizationStrategyOverrides') > 0 THEN
-                    RAISE EXCEPTION '%: reader-override (hierarchy %, location %, action %)',
-                        c_script, hierarchy_id, loc, act.value ->> 'name';
-                END IF;
-            END LOOP;
-
-            SELECT COALESCE(jsonb_agg(jsonb_build_object('name', r.name) ORDER BY r.ord), '[]'::jsonb)
-            INTO missing
-            FROM (VALUES (1, 'Read'), (2, 'ReadChanges')) r(ord, name)
-            WHERE NOT EXISTS (
-                SELECT 1 FROM jsonb_array_elements(reader_actions) a(value) WHERE a.value ->> 'name' = r.name
-            );
-
-            IF jsonb_array_length(missing) > 0 THEN
-                patched := jsonb_set(
-                    doc,
-                    domain_path || 'claimSets'::text || reader_index::text || 'actions'::text,
-                    reader_actions || missing
-                );
-            END IF;
-        ELSE
+        IF jsonb_array_length(missing) > 0 THEN
             patched := jsonb_set(
                 doc,
-                domain_path || 'claimSets'::text,
-                (CASE WHEN jsonb_typeof(domain_node -> 'claimSets') = 'array' THEN domain_node -> 'claimSets' ELSE '[]'::jsonb END)
-                || jsonb_build_array(jsonb_build_object(
-                    'name', reader_name,
-                    'actions', '[{"name":"Read"},{"name":"ReadChanges"}]'::jsonb
-                ))
+                domain_path || 'claimSets'::text || reader_index::text || 'actions'::text,
+                reader_actions || missing
             );
         END IF;
-
-        TRUNCATE pg_temp."dms1677_nodes";
-        EXECUTE load_sql USING patched;
+    ELSE
+        patched := jsonb_set(
+            doc,
+            domain_path || 'claimSets'::text,
+            (CASE WHEN jsonb_typeof(domain_node -> 'claimSets') = 'array' THEN domain_node -> 'claimSets' ELSE '[]'::jsonb END)
+            || jsonb_build_array(jsonb_build_object(
+                'name', reader_name,
+                'actions', '[{"name":"Read"},{"name":"ReadChanges"}]'::jsonb
+            ))
+        );
     END IF;
+
+    TRUNCATE pg_temp."dms1677_nodes";
+    EXECUTE load_sql USING patched;
 
     -- The resulting effective Reader policy of every survey leaf, as the resolver computes it.
     FOR leaf IN
