@@ -1783,4 +1783,237 @@ public abstract class ApiClientEducationOrganizationRepositoryTests : DatabaseTe
                 .Should()
                 .Equal(ClientRowsBeforeOf(InheritingClientId));
     }
+
+    /// <summary>
+    /// Populated aggregate deletion on SQL Server, whose production code is unchanged: the seeded
+    /// Application holds inherited and narrowed clients, and an unrelated Application of the same
+    /// vendor and a separate vendor's Application provide survivors.
+    /// </summary>
+    public abstract class AggregateDeleteFixture : ApiClientEducationOrganizationRepositoryTests
+    {
+        protected static VendorRepository CreateVendorRepository(
+            TenantContextProvider tenantContextProvider
+        ) =>
+            new(
+                MssqlTestConfiguration.DatabaseOptions,
+                NullLogger<VendorRepository>.Instance,
+                new TestAuditContext(),
+                tenantContextProvider
+            );
+
+        protected static ApplicationRepository CreateApplicationRepository(
+            TenantContextProvider tenantContextProvider
+        ) =>
+            new(
+                MssqlTestConfiguration.DatabaseOptions,
+                NullLogger<ApplicationRepository>.Instance,
+                new TestAuditContext(),
+                tenantContextProvider
+            );
+
+        /// <summary>Every client of the vendor, as the identity provider cleanup would have reported.</summary>
+        protected async Task<VendorApiClient[]> VendorClientsAsync() =>
+            (
+                await Connection!.QueryAsync<VendorApiClient>(
+                    """
+                    SELECT ac.Id, ac.ClientId, ac.ClientUuid, ac.ApplicationId
+                    FROM dmscs.ApiClient ac JOIN dmscs.Application a ON a.Id = ac.ApplicationId
+                    WHERE a.VendorId = @VendorId ORDER BY ac.Id;
+                    """,
+                    new { VendorId }
+                )
+            ).ToArray();
+
+        protected async Task<int> OwnedRowCountAsync(int[] applicationIds) =>
+            await Connection!.ExecuteScalarAsync<int>(
+                """
+                SELECT (SELECT COUNT(*) FROM dmscs.Application WHERE Id IN @Ids)
+                     + (SELECT COUNT(*) FROM dmscs.ApiClient WHERE ApplicationId IN @Ids)
+                     + (SELECT COUNT(*) FROM dmscs.ApplicationEducationOrganization WHERE ApplicationId IN @Ids)
+                     + (SELECT COUNT(*) FROM dmscs.ApiClientEducationOrganization WHERE ApplicationId IN @Ids);
+                """,
+                new { Ids = applicationIds }
+            );
+
+        protected async Task<int> VendorCountAsync(int vendorId) =>
+            await Connection!.ExecuteScalarAsync<int>(
+                """SELECT COUNT(*) FROM dmscs.Vendor WHERE Id = @Id;""",
+                new { Id = vendorId }
+            );
+
+        /// <summary>A different vendor with its own Application, client and education organizations.</summary>
+        protected async Task<(int VendorId, int ApplicationId)> InsertSurvivorAsync(
+            TenantContextProvider tenantContextProvider
+        )
+        {
+            var vendorResult = await CreateVendorRepository(tenantContextProvider)
+                .InsertVendor(
+                    new VendorInsertCommand
+                    {
+                        Company = $"Survivor {Guid.NewGuid():N}",
+                        ContactEmailAddress = "test@test.com",
+                        ContactName = "Fake Name",
+                        NamespacePrefixes = "",
+                    }
+                );
+            int vendorId = vendorResult.Should().BeOfType<VendorInsertResult.Success>().Subject.Id;
+            var applicationResult = await CreateApplicationRepository(tenantContextProvider)
+                .InsertApplication(
+                    new ApplicationInsertCommand
+                    {
+                        ApplicationName = $"Survivor {Guid.NewGuid():N}"[..30],
+                        VendorId = vendorId,
+                        ClaimSetName = "Test Claim set",
+                        EducationOrganizationIds = [1001, 1002],
+                    },
+                    new ApiClientCommand { ClientId = Guid.NewGuid().ToString(), ClientUuid = Guid.NewGuid() }
+                );
+            return (
+                vendorId,
+                applicationResult
+                    .Should()
+                    .BeOfType<ApplicationInsertResult.Success>(applicationResult.ToString())
+                    .Subject.Id
+            );
+        }
+
+        protected async Task<string> RowsOfAsync(int[] applicationIds) =>
+            string.Join(
+                ";",
+                (await ClientRowsAsync())
+                    .Where(row => applicationIds.Contains(row.ApplicationId))
+                    .Select(row => row.ToString())
+                    .Concat(
+                        (await ApplicationRowsAsync())
+                            .Where(row => applicationIds.Contains(row.ApplicationId))
+                            .Select(row => row.ToString())
+                    )
+            );
+    }
+
+    [TestFixture]
+    [Category("CMSAggregateDeleteMssql")]
+    public class Given_a_populated_application_aggregate_deleted : AggregateDeleteFixture
+    {
+        private ApplicationDeleteResult _result = null!;
+        private (int VendorId, int ApplicationId) _survivor;
+        private string _survivorBefore = "";
+
+        [SetUp]
+        public async Task Setup()
+        {
+            var tenantContextProvider = new TenantContextProvider();
+            await SeedAsync(tenantContextProvider);
+            _survivor = await InsertSurvivorAsync(tenantContextProvider);
+            _survivorBefore = await RowsOfAsync([UnrelatedApplicationId, _survivor.ApplicationId]);
+            (await OwnedRowCountAsync([ScopedApplicationId])).Should().BePositive();
+
+            _result = await CreateApplicationRepository(tenantContextProvider)
+                .DeleteApplication(ScopedApplicationId);
+        }
+
+        [Test]
+        public void It_succeeds() => _result.Should().BeOfType<ApplicationDeleteResult.Success>();
+
+        [Test]
+        public async Task It_removes_every_row_the_application_owns() =>
+            (await OwnedRowCountAsync([ScopedApplicationId])).Should().Be(0);
+
+        [Test]
+        public async Task It_keeps_the_unrelated_rows_with_their_audit_values() =>
+            (await RowsOfAsync([UnrelatedApplicationId, _survivor.ApplicationId]))
+                .Should()
+                .Be(_survivorBefore);
+    }
+
+    [TestFixture]
+    [Category("CMSAggregateDeleteMssql")]
+    public class Given_a_populated_vendor_aggregate_deleted : AggregateDeleteFixture
+    {
+        private VendorDeleteResult _result = null!;
+        private (int VendorId, int ApplicationId) _survivor;
+        private string _survivorBefore = "";
+
+        [SetUp]
+        public async Task Setup()
+        {
+            var tenantContextProvider = new TenantContextProvider();
+            await SeedAsync(tenantContextProvider);
+            _survivor = await InsertSurvivorAsync(tenantContextProvider);
+            _survivorBefore = await RowsOfAsync([_survivor.ApplicationId]);
+            VendorApiClient[] cleanedClients = await VendorClientsAsync();
+            cleanedClients.Should().HaveCount(4);
+
+            _result = await CreateVendorRepository(tenantContextProvider)
+                .DeleteVendor(VendorId, cleanedClients);
+        }
+
+        [Test]
+        public void It_succeeds() => _result.Should().BeOfType<VendorDeleteResult.Success>();
+
+        [Test]
+        public async Task It_removes_the_vendor_and_every_row_its_applications_own()
+        {
+            (await VendorCountAsync(VendorId)).Should().Be(0);
+            (await OwnedRowCountAsync([ScopedApplicationId, UnrelatedApplicationId])).Should().Be(0);
+        }
+
+        [Test]
+        public async Task It_keeps_the_other_vendor_unchanged()
+        {
+            (await VendorCountAsync(_survivor.VendorId)).Should().Be(1);
+            (await RowsOfAsync([_survivor.ApplicationId])).Should().Be(_survivorBefore);
+        }
+    }
+
+    [TestFixture(false)]
+    [TestFixture(true)]
+    [Category("CMSAggregateDeleteMssql")]
+    public class Given_a_populated_aggregate_delete_from_another_tenant(bool vendorDelete)
+        : AggregateDeleteFixture
+    {
+        private object _result = null!;
+
+        [SetUp]
+        public async Task Setup()
+        {
+            TenantContextProvider owningTenant = await CreateTenantProviderAsync("Owner");
+            TenantContextProvider otherTenant = await CreateTenantProviderAsync("Other");
+            await SeedAsync(owningTenant);
+
+            _result = vendorDelete
+                ? await CreateVendorRepository(otherTenant).DeleteVendor(VendorId, await VendorClientsAsync())
+                : await CreateApplicationRepository(otherTenant).DeleteApplication(ScopedApplicationId);
+        }
+
+        [Test]
+        public void It_reports_the_target_not_found()
+        {
+            if (vendorDelete)
+            {
+                _result.Should().BeOfType<VendorDeleteResult.FailureNotExists>();
+            }
+            else
+            {
+                _result.Should().BeOfType<ApplicationDeleteResult.FailureNotExists>();
+            }
+        }
+
+        [Test]
+        public async Task It_keeps_the_parent() =>
+            (
+                vendorDelete
+                    ? await VendorCountAsync(VendorId)
+                    : await OwnedRowCountAsync([ScopedApplicationId])
+            )
+                .Should()
+                .BePositive();
+
+        [Test]
+        public async Task It_keeps_every_client_and_application_row()
+        {
+            (await ClientRowsAsync()).Should().Equal(ClientRowsBefore);
+            (await ApplicationRowsAsync()).Should().Equal(ApplicationRowsBefore);
+        }
+    }
 }
