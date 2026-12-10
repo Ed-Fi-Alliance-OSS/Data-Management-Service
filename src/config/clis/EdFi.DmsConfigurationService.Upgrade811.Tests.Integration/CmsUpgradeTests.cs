@@ -8,6 +8,7 @@ using System.Text.Json;
 using Dapper;
 using EdFi.DmsConfigurationService.Backend.Deploy;
 using FluentAssertions;
+using Npgsql;
 
 namespace EdFi.DmsConfigurationService.Upgrade811.Tests.Integration;
 
@@ -140,11 +141,11 @@ internal class Given_a_pending_cms_upgrade(DatabaseProvider provider)
         }
     }
 
-    [TestCase("deployer failure", "deployer failed")]
-    [TestCase("exception", "deployer failed")]
-    [TestCase("incomplete journal", "Pending CMS scripts")]
-    [TestCase("catalog drift", "CK_EducationOrganizationSnapshot_Generation")]
-    public void It_stops_at_the_cms_boundary_before_a_primary_write(string scenario, string reason)
+    [TestCase("deployer failure")]
+    [TestCase("connection setup failure")]
+    [TestCase("incomplete journal")]
+    [TestCase("catalog drift")]
+    public void It_stops_at_the_cms_boundary_before_a_primary_write(string scenario)
     {
         const string privateValue = "private_deployment_detail";
         if (scenario == "deployer failure")
@@ -160,9 +161,9 @@ internal class Given_a_pending_cms_upgrade(DatabaseProvider provider)
             db =>
             {
                 events.Add("deploy");
-                if (scenario == "exception")
+                if (scenario == "connection setup failure")
                 {
-                    throw new InvalidOperationException(privateValue);
+                    return CmsUpgrade.Deploy(new(db.Label, db.Provider, $"{privateValue}=invalid"));
                 }
                 if (scenario == "incomplete journal")
                 {
@@ -222,6 +223,17 @@ internal class Given_a_pending_cms_upgrade(DatabaseProvider provider)
             ? ["cms", "district", "deploy", "verify"]
             : ["cms", "district", "deploy"];
         events.Should().Equal(expected);
+        var code =
+            provider == DatabaseProvider.Postgresql ? "PostgreSQL SQLSTATE 23514" : "SQL Server error 547";
+        var reason = scenario switch
+        {
+            "deployer failure" =>
+                $"The CMS database deployer failed. {code}. Script: {_cms.Prefix}{CmsJournal.NameKey}.{Environment.NewLine}",
+            "connection setup failure" => $"The CMS database deployer failed.{Environment.NewLine}",
+            "incomplete journal" => "Pending CMS scripts",
+            "catalog drift" => "CK_EducationOrganizationSnapshot_Generation",
+            _ => throw new AssertionException("Unknown test scenario."),
+        };
         error
             .ToString()
             .Should()
@@ -233,5 +245,28 @@ internal class Given_a_pending_cms_upgrade(DatabaseProvider provider)
             .And.Contain("Keep services offline and rerun dry-run over the whole selection.");
         output.ToString().Should().Contain("district [Pending]").And.NotContain(privateValue);
         providerOutput.ToString().Should().BeEmpty();
+    }
+}
+
+[TestFixture]
+internal class Given_a_cms_deployer_exception_with_an_unrecognized_script
+{
+    [TestCase("23514", " PostgreSQL SQLSTATE 23514.")]
+    [TestCase("private_invalid_code", "")]
+    public void It_reports_only_a_valid_provider_code(string sqlState, string expectedDetail)
+    {
+        var providerError = new PostgresException("private message", "ERROR", "ERROR", sqlState);
+        var failure = new InvalidOperationException("private wrapper", providerError);
+        failure.Data["Error occurred in script: "] = $"private.{CmsJournal.NameKey}";
+        failure.Data["private field"] = "private value";
+        var writer = new CmsUpgrade(
+            _ => throw failure,
+            _ => throw new AssertionException("Unexpected verification.")
+        );
+
+        var result = writer.Apply(new("cms", DatabaseProvider.Postgresql, "private connection"));
+
+        result.State.Should().Be(UpgradeState.Blocked);
+        result.Detail.Should().Be($"The CMS database deployer failed.{expectedDetail}");
     }
 }
