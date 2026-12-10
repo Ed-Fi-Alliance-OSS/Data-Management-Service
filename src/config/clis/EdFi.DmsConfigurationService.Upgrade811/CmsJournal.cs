@@ -158,6 +158,23 @@ internal sealed class CmsJournal
                 "The CMS journal sequence requires USAGE or UPDATE to generate dmscs_SchemaVersions.schemaversionsid."
             );
         }
+        // Even on replay, 0041 creates a table to verify the existing DataStoreManage definition.
+        if (
+            journal.IsPending(Manage)
+            && !connection.ExecuteScalar<bool>(
+                postgres
+                    ? "SELECT pg_catalog.has_schema_privilege('dmscs', 'CREATE')"
+                    : "SELECT HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'CREATE TABLE')"
+            )
+        )
+        {
+            return new(
+                UpgradeState.Blocked,
+                postgres
+                    ? "The pending CMS script 0041 requires CREATE on schema dmscs."
+                    : "The pending CMS script 0041 requires CREATE TABLE on the selected database."
+            );
+        }
         return new(
             UpgradeState.Pending,
             $"Pending CMS scripts: {string.Join(", ", pending.Select(n => n[journal._prefix.Length..]))}."
