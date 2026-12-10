@@ -60,6 +60,7 @@ internal sealed record UpgradeSelection(DatabaseSelection Cms, IReadOnlyList<Dat
         var settings = JsonSerializer.Deserialize<Settings>(stream, _json)
             ?? throw new InvalidDataException("Expected a settings object with cms and primaries.");
         var cms = Resolve(settings.Cms, "CMS");
+        var labelPositions = new Dictionary<string, string>(StringComparer.Ordinal) { [cms.Label] = "CMS" };
         var primaries = new List<DatabaseSelection>(settings.Primaries.Length);
 
         for (int i = 0; i < settings.Primaries.Length; i++)
@@ -71,7 +72,14 @@ internal sealed record UpgradeSelection(DatabaseSelection Cms, IReadOnlyList<Dat
                 throw new InvalidDataException($"{position} requires a schemaSet.");
             }
 
-            primaries.Add(Resolve(entry, position, entry.SchemaSet));
+            var primary = Resolve(entry, position, entry.SchemaSet);
+            if (!labelPositions.TryAdd(primary.Label, position))
+            {
+                throw new InvalidDataException(
+                    $"{labelPositions[primary.Label]} and {position} have the same display label. Give each database a distinct label."
+                );
+            }
+            primaries.Add(primary);
         }
 
         return new UpgradeSelection(cms, primaries);
