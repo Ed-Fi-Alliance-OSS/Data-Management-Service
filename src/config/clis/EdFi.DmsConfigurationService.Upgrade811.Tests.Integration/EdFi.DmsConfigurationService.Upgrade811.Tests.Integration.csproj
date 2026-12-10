@@ -11,6 +11,7 @@
         <SourceSchemaToolsDir>$(NuGetPackageRoot)edfi.api.schematools/$(SourceSchemaToolsVersion)/tools/net10.0/any</SourceSchemaToolsDir>
         <TargetSchemaToolsDir>$(NuGetPackageRoot)edfi.api.schematools/$(TargetSchemaToolsVersion)/tools/net10.0/any</TargetSchemaToolsDir>
     </PropertyGroup>
+    <Import Project="../EdFi.DmsConfigurationService.Upgrade811/PilotCms.props" />
     <ItemGroup>
         <PackageReference Include="FluentAssertions" />
         <PackageReference Include="Microsoft.NET.Test.Sdk" />

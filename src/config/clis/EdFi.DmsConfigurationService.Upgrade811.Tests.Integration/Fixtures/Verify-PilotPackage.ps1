@@ -25,59 +25,43 @@ function Read-ReleaseAssembly($entry) {
 }
 
 $release = Get-Content "$cli/ReleaseData/Cms/inventory.json" -Raw | ConvertFrom-Json -AsHashtable
-$commit = $release.builds.target.commit
 if ((Get-FileDigest (Resolve-Path $CmsPackage)) -cne $release.builds.target.packageSha256) {
     throw 'The CMS package differs from the selected release.'
-}
-
-# Each deployer project and its packages are pinned to the release tree. The reviewed
-# SQL Server deployer differs by a line wrap. Its catalog probe is excluded from DbUp.
-$backend = 'src/config/backend'
-$paths = @('src/Directory.Packages.props', 'src/config/Directory.Build.props', 'src/config/Directory.Build.targets',
-           "$backend/EdFi.DmsConfigurationService.Backend/Deploy")
-foreach ($provider in $release.providers.Keys) {
-    $name = "EdFi.DmsConfigurationService.Backend.$provider"
-    $paths += "$backend/$name/$name.csproj", "$backend/$name/packages.lock.json", "$backend/$name/Deploy"
-}
-$changed = @(git diff --name-only $commit -- @paths)
-if ($LASTEXITCODE) { throw 'Unable to verify the CMS release source.' }
-$untracked = @(git ls-files --others --exclude-standard -- @paths)
-if ($LASTEXITCODE -or $untracked.Count) { throw 'Unable to establish a tracked CMS deployer source tree.' }
-foreach ($path in $changed) {
-    if ($path -cne "$backend/EdFi.DmsConfigurationService.Backend.Mssql/Deploy/DatabaseDeploy.cs" -or
-        (Get-FileDigest (Resolve-Path $path)) -cne 'fd5cfa24dd5a49f7b8e22ce298ac2d336597bc7214de87ee1192a2fe84e68b6f') {
-        throw "Unreviewed change to pinned CMS build input $path"
-    }
 }
 
 $providers = [ordered]@{}
 $archive = [IO.Compression.ZipFile]::OpenRead((Resolve-Path $CmsPackage))
 try {
+    $dependencies = 'EdFi.DmsConfigurationService.Backend.dll', 'EdFi.DmsConfigurationService.DataModel.dll',
+                    'dbup-core.dll', 'dbup-postgresql.dll', 'dbup-sqlserver.dll'
+    foreach ($dependency in $dependencies) {
+        if ((Get-FileDigest "$publish/$dependency") -cne (Get-Digest $archive.GetEntry($dependency).Open())) {
+            throw "Published $dependency differs from the CMS release."
+        }
+    }
     foreach ($provider in $release.providers.Keys) {
         $pin = $release.providers[$provider]
-        $name = "EdFi.DmsConfigurationService.Backend.$provider"
-        $packageEntry = $archive.GetEntry("$name.dll")
-        if ((Get-Digest $packageEntry.Open()) -cne $pin.target.sha256) { throw "Wrong release DLL for $provider" }
-        $reference = Read-ReleaseAssembly $packageEntry
-        if ($reference.FullName -cne $pin.target.assembly) { throw "Wrong release identity for $provider" }
+        $name = "EdFi.DmsConfigurationService.Backend.$provider.dll"
+        $file = Join-Path $publish $name
+        $digest = Get-FileDigest $file
+        if ($digest -cne $pin.target.sha256 -or (Get-Digest $archive.GetEntry($name).Open()) -cne $digest) {
+            throw "Wrong release DLL for $provider"
+        }
 
-        $file = Join-Path $publish "$name.dll"
         $assembly = [Reflection.Assembly]::LoadFile($file)
-        if ($assembly.GetName().Name -cne $name) { throw "Unexpected provider in $file" }
+        if ($assembly.FullName -cne $pin.target.assembly) { throw "Wrong release identity for $provider" }
         $expected = $pin.baselineScripts + $pin.additionalScripts
-        foreach ($binary in @($reference, $assembly)) {
-            $names = @($binary.GetManifestResourceNames() | Where-Object {
-                $provider -eq 'Postgresql' -or ($_.Contains('.Deploy.Scripts.') -and $_.EndsWith('.sql', [StringComparison]::OrdinalIgnoreCase))
-            })
-            if ($names.Count -ne $expected.Count) { throw "Unexpected number of deployable resources in $($binary.FullName)" }
-            foreach ($script in $names) {
-                if ($expected.Keys -cnotcontains $script -or (Get-Digest $binary.GetManifestResourceStream($script)) -cne $expected[$script]) {
-                    throw "Unexpected deployable resource or SQL content in $($binary.FullName) [$script]"
-                }
+        $names = @($assembly.GetManifestResourceNames() | Where-Object {
+            $provider -eq 'Postgresql' -or ($_.Contains('.Deploy.Scripts.') -and $_.EndsWith('.sql', [StringComparison]::OrdinalIgnoreCase))
+        })
+        if ($names.Count -ne $expected.Count) { throw "Unexpected number of deployable resources in $name" }
+        foreach ($script in $names) {
+            if ($expected.Keys -cnotcontains $script -or (Get-Digest $assembly.GetManifestResourceStream($script)) -cne $expected[$script]) {
+                throw "Unexpected deployable resource or SQL content in $name [$script]"
             }
         }
-        $providers[$provider] = [ordered]@{ assembly = $assembly.FullName; sha256 = Get-FileDigest $file
-            releaseAssembly = $reference.FullName; releaseSha256 = $pin.target.sha256; scripts = $expected }
+        $providers[$provider] = [ordered]@{ assembly = $assembly.FullName; sha256 = $digest
+            releaseAssembly = $pin.target.assembly; releaseSha256 = $pin.target.sha256; scripts = $expected }
     }
 } finally { $archive.Dispose() }
 
