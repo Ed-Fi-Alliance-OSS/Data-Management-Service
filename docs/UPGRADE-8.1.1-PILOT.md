@@ -1,10 +1,59 @@
 # Ed-Fi API 8.1.1 pilot upgrade qualification
 
-## Republished school-year upgrade package (current pilot delivery)
+## Revised pilot archive from `44f620c`
 
-### Operator handoff
+The 10 December 2026 UTC qualification used `upgrade811-pilot-44f620c.tar.gz`, published from `44f620cdb06e4968515eb3419379cbe82e80fec2`. The archive and its SHA-256 sidecar are in the pilot worktree’s `artifacts/` directory. Run the following commands from that directory to verify and extract the tested package. The operator procedure and settings example are inside `upgrade811-pilot-44f620c/`. [Pilot eligibility and procedure](UPGRADE-8.1.1.md)
 
-Use `upgrade811-pilot-school-years.tar.gz` for the offline upgrade from 8.1.0, including the DMS-1633 Ed-Fi school-year migration (2038–2050). The utility was published from `4407094999340f8b17fb99d37367b807d9904da8`. This build inspects DMS indexes when cache inspection reports a blocker, limits SQL Server cache row retries to native JSON conversion errors and blocks obsolete index drops when a referencing module is unreadable. The packaged runbook includes the updated CMS target message.
+```sh
+sha256sum --check upgrade811-pilot-44f620c.tar.gz.sha256
+tar -xzf upgrade811-pilot-44f620c.tar.gz
+```
+
+| Qualified file | SHA-256 |
+| --- | --- |
+| `upgrade811-pilot-44f620c.tar.gz` | `0c07d99660d6a39810109228b43daf0a279235151ffe948b4db2cfe3922d7218` |
+| `EdFi.DmsConfigurationService.Upgrade811.dll` | `918b086b3589942fb8cddec33703177775c0645a7d3f54fbfb04dbe2bcb21359` |
+| `package-inventory.json` | `92a0089f87438d2e0c5dc892679c574739884da4689d01600390df8033579561` |
+| `UPGRADE-8.1.1.md` | `a19f94810fcaafbf37fd599434e6ac3875dbb6c563e1ab5d0ff8fe74533a1efd` |
+| `EdFi.DmsConfigurationService.Backend.Postgresql.dll` | `fe5561255ef030c820092f3b9698e17308855a4e814e82bd5f4f988976cac4ba` |
+| `EdFi.DmsConfigurationService.Backend.Mssql.dll` | `6bc8e09ddd3a7e6487cede0ee2c9528511b86f122fa168dad4aefaaad6b07d87` |
+
+### Release inputs and package verification
+
+The source API, CMS, SchemaTools and DocumentCacheAdmin came from 8.1.0 (`59937bba526a39526649b0071ceb3342ab359387`). The source cache admin package digest was `b500a93f143106920edddc4dee856e5f94349a9532da85885f70661fe6a68612`. The target API and SchemaTools were `8.1.1-alpha.0.52` (`583a09b9c93ef353fff0f342e9323c2845bbe5b8`). Target CMS was `8.1.1-alpha.0.43` (`5d6481323551fb992c73cfc4206e6a5639edb0e3`). The source and target package hashes, both SchemaTools DLLs and all seven ApiSchema 1.0.335 packages and schema payloads matched the release inventories. [DMS package and engine digests](../src/config/clis/EdFi.DmsConfigurationService.Upgrade811/ReleaseData/Dms/references.json) · [CMS package and deployer digests](../src/config/clis/EdFi.DmsConfigurationService.Upgrade811/ReleaseData/Cms/inventory.json)
+
+The CMS solution built in Release with .NET SDK 10.0.102 and zero warnings or errors. `Verify-PilotPackage.ps1` verified the clean publish against both pinned target packages, including the two CMS release deployers and their 45 PostgreSQL and 43 SQL Server scripts. It also verified the embedded SQL Server cache query, index inventories and CDC worker manifest. The sidecar check passed. All 84 files in a fresh extraction matched the publish byte-for-byte and all 65 DLLs matched `package-inventory.json`. Every rehearsal invoked the extracted utility with .NET and ASP.NET Core 10.0.2. [Package verification script](../src/config/clis/EdFi.DmsConfigurationService.Upgrade811.Tests.Integration/Fixtures/Verify-PilotPackage.ps1)
+
+The disposable engines used PostgreSQL 18.6 (Alpine, x86-64, image digest `sha256:9ba53c7d41ea093baf5c1ba635ba5434c4f979880527d49bb7d9237d3193085b`) and SQL Server 2025 RTM-CU11 (17.0.5065.9, x64, image digest `sha256:05644dad1266ca3d445d1e8f6d2ebb9a6a03df9a39376e0f7b48917356dca9d9`). The independent references used the DMS-1633 school-year bootstrap from `32b36e037227cf1927585ca9039c7142f286c8c2`, script SHA-256 `29862d6dfdf33e03e9114b017f56f3304b6936e94746e55e032f3e7ad1865994`. [DMS-1633 bootstrap](https://github.com/Ed-Fi-Alliance-OSS/Data-Management-Service/blob/32b36e037227cf1927585ca9039c7142f286c8c2/eng/docker-compose/load-dms-seed-data.ps1)
+
+### Populated upgrades and recovery
+
+All four populated 8.1.0 pairs passed with the extracted `upgrade811-pilot-44f620c.tar.gz`. Each pair had its own independently provisioned target CMS and primary. The DMS-1633 bootstrap created 60 reference years (1991–2050) through the target API with the reference cache disabled. [Source fixture](../src/config/clis/EdFi.DmsConfigurationService.Upgrade811.Tests.Integration/Fixtures/populated/README.md) · [Rehearsal and interruption procedures](../src/config/clis/EdFi.DmsConfigurationService.Upgrade811.Tests.Integration/Fixtures/populated/REHEARSAL.md)
+
+| Populated schema set | Engine | Interruption before retry | Obsolete / new indexes | Indexes / triggers matched to fresh target |
+| --- | --- | --- | ---: | ---: |
+| `ds-5.2-tpdm-sample-homograph` | PostgreSQL 18.6 | CMS stopped after the name-key 0039 script | 44 / 47 | 3,307 / 1,450 |
+| `ds-5.2-tpdm-sample-homograph` | SQL Server 17.0.5065.9 | Cache conversion session interrupted during the original-row copy | 44 / 47 | 3,308 / 623 |
+| `ds-6.1-sample-homograph` | PostgreSQL 18.6 | Primary rolled back at target index 65 of 66 | 63 / 66 | 3,967 / 1,660 |
+| `ds-6.1-sample-homograph` | SQL Server 17.0.5065.9 | Primary rolled back at target index 65 of 66 | 63 / 66 | 3,968 / 719 |
+
+**Read-only preflight.** Each initial dry-run reported five pending CMS scripts, the source indexes and 12 missing years (2038–2040 and 2042–2050). SQL Server also reported a pending native JSON conversion and confirmed that CDC was disabled. All four source snapshots matched after dry-run, including the CMS journal, registrations and assignments, index definitions, document rows, empty projection queues and the exact cache text and ETag bytes.
+
+**Recovery.** In the PostgreSQL rehearsal with the 5.2 schema set, the deployer stopped at the locked projection-claim 0039 script. Only the name-key 0039 script had joined the journal (entry 41). After releasing the lock, preflight listed the four remaining scripts and all primary work. In the SQL Server rehearsal with the same set, the CMS completed before the test interrupted the session blocked copying `dms.DocumentCache`. On both 6.1 primaries, the test trigger rejected the penultimate index only after all 13 years in the extension range and 12 projection-work rows were visible inside the transaction. On SQL Server it also required the v2 marker. Both apply runs named the failed index on `sample.StudentDirectoryExtensionAddressTerm` and reported the stop before commit.
+
+A separate connection verified each primary’s original documents, two school years, empty projection queue, indexes and seven cache rows after interruption. Both SQL Server databases retained the original `nvarchar(max)` column and had no v2 marker. Whole-selection dry-run identified the committed CMS work and all pending primary work on each pair. Retry reached 45 journal entries on PostgreSQL and 43 on SQL Server.
+
+**Data, catalogs and restart.** Each retry inserted exactly the 12 missing years as non-current, preserved the custom current 2041 row and earlier gaps, and matched the added descriptions to the independently seeded reference. Only the 12 new documents entered the projection queue. All 28 source cache rows retained their semantic JSON values and exact ETag bytes. PostgreSQL retained `jsonb`. SQL Server reached native `json` with the trusted object check and v2 marker. The next dry-run and apply classified both databases as target in every case. Comparing snapshots across the second apply found identical relational, queue and cache state.
+
+The explicit fresh-catalog comparison passed for each pair, including 398 resource keys for 5.2 and 488 for 6.1. After restart, all 19 documents on each upgraded primary projected at their canonical versions. The original client replayed the saved delete and key change, read the 2050 school year by UUID, created a Session referencing it (HTTP 201) and read the Session back. A new class-period write also appeared in a later Change Query window.
+
+**Integration suite.** All 458 regular Upgrade811 integration tests passed in Release. The four explicit fresh-catalog comparisons and the explicit PostgreSQL maintenance-CONNECT case also passed. An earlier run with SQL Server Agent enabled stopped after a CDC capture job kept the fixture database open during teardown (SQL Server error 3702). The successful run used a fresh SQL Server instance with the repository’s default Agent setting.
+
+## Historical school-year archive from `4407094`
+
+### Historical operator handoff
+
+The `upgrade811-pilot-school-years.tar.gz` package was qualified for the offline upgrade from 8.1.0, including the DMS-1633 Ed-Fi school-year migration (2038–2050). The utility was published from `4407094999340f8b17fb99d37367b807d9904da8`. This build inspects DMS indexes when cache inspection reports a blocker, limits SQL Server cache row retries to native JSON conversion errors and blocks obsolete index drops when a referencing module is unreadable. The packaged runbook includes the updated CMS target message.
 
 | Delivery artifact | SHA-256 |
 | --- | --- |
@@ -16,7 +65,7 @@ Use `upgrade811-pilot-school-years.tar.gz` for the offline upgrade from 8.1.0, i
 
 Qualification ran the DLL extracted from `upgrade811-pilot-school-years.tar.gz`. All 197 extracted files (including 170 assemblies listed in `package-inventory.json`) matched the published directory byte-for-byte, and `Fixtures/Verify-PilotPackage.ps1` passed before archiving.
 
-The archive and its companion checksum (`upgrade811-pilot-school-years.tar.gz.sha256`) are in `artifacts/` in the pilot worktree. From the delivery directory, verify the checksum, extract the archive and check for the .NET 10 and ASP.NET Core 10 runtimes. Qualification built with SDK 10.0.102 and ran with both runtimes at 10.0.2.
+This archive and its companion checksum (`upgrade811-pilot-school-years.tar.gz.sha256`) are retained in `artifacts/` in the pilot worktree. The verification commands below refer to this historical build. Qualification built with SDK 10.0.102 and ran with both runtimes at 10.0.2.
 
 ```sh
 sha256sum --check upgrade811-pilot-school-years.tar.gz.sha256
