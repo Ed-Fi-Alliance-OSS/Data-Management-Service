@@ -472,8 +472,9 @@ namespace EdFi.DmsConfigurationService.Backend.Postgresql.Repositories
                     return new VendorDeleteResult.FailureClientsChanged();
                 }
 
-                // Only after the guard: the restrictive client reference must not depend on the
-                // order of the cascades. Rolled back with everything else if a later step fails.
+                // Only after the guard. Restores and pg_upgrade can reverse the cascade order
+                // assumed by script 0038, so the restrictive client references are removed before
+                // the parent. This cleanup rolls back with everything else if a later step fails.
                 await connection.ExecuteAsync(
                     """
                     DELETE FROM "dmscs"."ApiClientEducationOrganization"

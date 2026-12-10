@@ -9,7 +9,6 @@ using EdFi.DmsConfigurationService.Backend.Repositories;
 using EdFi.DmsConfigurationService.Backend.Services;
 using FluentAssertions;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Options;
 using Npgsql;
 
 namespace EdFi.DmsConfigurationService.Backend.Postgresql.Tests.Integration;
@@ -98,25 +97,21 @@ public class Given_aggregate_deletion_under_concurrency
         }
     }
 
-    private IOptions<DatabaseOptions> DatabaseOptionsForTest() =>
-        Options.Create(
-            new DatabaseOptions
-            {
-                DatabaseConnection = _boundedConnectionString,
-                EncryptionKey = Configuration.DatabaseOptions.Value.EncryptionKey,
-            }
-        );
-
     private ApplicationRepository ApplicationRepositoryForTest() =>
         new(
-            DatabaseOptionsForTest(),
+            _database.CreateDatabaseOptions(_boundedConnectionString),
             _applicationLogger,
             new TestAuditContext(),
             new TenantContextProvider()
         );
 
     private VendorRepository VendorRepositoryForTest() =>
-        new(DatabaseOptionsForTest(), _vendorLogger, new TestAuditContext(), new TenantContextProvider());
+        new(
+            _database.CreateDatabaseOptions(_boundedConnectionString),
+            _vendorLogger,
+            new TestAuditContext(),
+            new TenantContextProvider()
+        );
 
     private async Task<NpgsqlConnection> OpenBoundedAsync()
     {
@@ -258,17 +253,7 @@ public class Given_aggregate_deletion_under_concurrency
             (true, [])
         );
 
-        VendorApiClient[] cleaned =
-        [
-            .. await connection.QueryAsync<VendorApiClient>(
-                """
-                SELECT ac."Id", ac."ClientId", ac."ClientUuid", ac."ApplicationId"
-                FROM "dmscs"."ApiClient" ac JOIN "dmscs"."Application" a ON a."Id" = ac."ApplicationId"
-                WHERE a."VendorId" = @VendorId ORDER BY ac."Id";
-                """,
-                new { VendorId = vendorId }
-            ),
-        ];
+        VendorApiClient[] cleaned = await AggregateDeleteSeed.CurrentVendorClientsAsync(connection, vendorId);
         return new Graph(vendorId, target, second, clientless, foreign, moveSource, cleaned);
     }
 
@@ -319,26 +304,6 @@ public class Given_aggregate_deletion_under_concurrency
                 .Be(0);
         }
     }
-
-    private static async Task<int> InsertClientAsync(
-        NpgsqlConnection connection,
-        NpgsqlTransaction? transaction,
-        int applicationId
-    ) =>
-        await connection.ExecuteScalarAsync<int>(
-            """
-            INSERT INTO "dmscs"."ApiClient" ("ApplicationId", "Name", "IsApproved", "ClientId", "ClientUuid")
-            VALUES (@ApplicationId, @Name, true, @ClientId, @ClientUuid) RETURNING "Id";
-            """,
-            new
-            {
-                ApplicationId = applicationId,
-                Name = $"late-{Guid.NewGuid():N}"[..30],
-                ClientId = Guid.NewGuid().ToString(),
-                ClientUuid = Guid.NewGuid(),
-            },
-            transaction
-        );
 
     private static Task InsertMappingAsync(
         NpgsqlConnection connection,
@@ -528,8 +493,46 @@ public class Given_aggregate_deletion_under_concurrency
 
     // ---- deadlock victim --------------------------------------------------------------------------
 
-    [Test]
-    public async Task It_reports_a_vendor_deadlock_victim_as_retryable_and_changes_nothing()
+    private static bool IsRetriable(object result) =>
+        result is ApplicationDeleteResult.FailureRetriable or VendorDeleteResult.FailureClientsChanged;
+
+    [TestCase(AggregateTarget.Application)]
+    [TestCase(AggregateTarget.Vendor)]
+    public async Task It_reports_a_deadlock_victim_delete_as_retryable_and_changes_nothing(
+        AggregateTarget target
+    )
+    {
+        await using NpgsqlConnection connection = await OpenBoundedAsync();
+        Graph graph = await SeedAsync(connection);
+        string before = await AggregateDeleteSeed.SnapshotAsync(connection);
+        int id = target == AggregateTarget.Application ? graph.Target.ApplicationId : graph.VendorId;
+        await InstallTriggerAsync(
+            connection,
+            target,
+            id,
+            "RAISE EXCEPTION 'injected_deadlock' USING ERRCODE = '40P01';"
+        );
+        try
+        {
+            IsRetriable(await StartDelete(target, graph))
+                .Should()
+                .BeTrue("a deadlock victim rolls back and can be retried");
+            (await AggregateDeleteSeed.SnapshotAsync(connection)).Should().Be(before);
+        }
+        finally
+        {
+            await RemoveTriggerAsync(connection, target);
+        }
+
+        AssertDeleteSucceeded(await StartDelete(target, graph));
+        await AssertAggregateGoneAsync(connection, target, graph);
+    }
+
+    [TestCase(AggregateTarget.Application)]
+    [TestCase(AggregateTarget.Vendor)]
+    public async Task It_resolves_a_real_lock_cycle_with_either_participant_as_the_victim(
+        AggregateTarget target
+    )
     {
         await using NpgsqlConnection connection = await OpenBoundedAsync();
         Graph graph = await SeedAsync(connection);
@@ -538,6 +541,8 @@ public class Given_aggregate_deletion_under_concurrency
         await using NpgsqlTransaction holderTransaction = await holder.BeginTransactionAsync();
         Task<object>? delete = null;
         Task? crossing = null;
+        object result;
+        PostgresException? holderFailure = null;
         try
         {
             // A client writer holds its client row; the delete then waits on it while holding the
@@ -548,7 +553,7 @@ public class Given_aggregate_deletion_under_concurrency
                 holderTransaction
             );
 
-            delete = StartDelete(AggregateTarget.Vendor, graph);
+            delete = StartDelete(target, graph);
             await WaitForBlockedSessionAsync(delete, holder.ProcessID, null);
 
             crossing = holder.ExecuteAsync(
@@ -557,8 +562,16 @@ public class Given_aggregate_deletion_under_concurrency
                 holderTransaction
             );
 
-            (await delete.WaitAsync(Bound)).Should().BeOfType<VendorDeleteResult.FailureClientsChanged>();
-            await crossing.WaitAsync(Bound);
+            // PostgreSQL chooses the victim; both outcomes are valid and the other side proceeds.
+            result = await delete.WaitAsync(Bound);
+            try
+            {
+                await crossing.WaitAsync(Bound);
+            }
+            catch (PostgresException ex)
+            {
+                holderFailure = ex;
+            }
         }
         finally
         {
@@ -566,9 +579,18 @@ public class Given_aggregate_deletion_under_concurrency
             await DrainAsync(delete, crossing);
         }
 
+        if (holderFailure is not null)
+        {
+            holderFailure.SqlState.Should().Be(PostgresErrorCodes.DeadlockDetected);
+            AssertDeleteSucceeded(result);
+            await AssertAggregateGoneAsync(connection, target, graph);
+            return;
+        }
+
+        IsRetriable(result).Should().BeTrue("the delete was the deadlock victim");
         (await AggregateDeleteSeed.SnapshotAsync(connection)).Should().Be(before);
-        AssertDeleteSucceeded(await StartDelete(AggregateTarget.Vendor, graph));
-        await AssertAggregateGoneAsync(connection, AggregateTarget.Vendor, graph);
+        AssertDeleteSucceeded(await StartDelete(target, graph));
+        await AssertAggregateGoneAsync(connection, target, graph);
     }
 
     // ---- C1: prior mapping insert ----------------------------------------------------------------
@@ -633,10 +655,10 @@ public class Given_aggregate_deletion_under_concurrency
             }
             else
             {
-                insertedClientId = await InsertClientAsync(
+                insertedClientId = await AggregateDeleteSeed.InsertClientAsync(
                     writer,
-                    writerTransaction,
-                    graph.Target.ApplicationId
+                    graph.Target.ApplicationId,
+                    writerTransaction
                 );
             }
 
@@ -697,10 +719,14 @@ public class Given_aggregate_deletion_under_concurrency
                         new { Name = $"late-{Guid.NewGuid():N}", graph.VendorId },
                         writerTransaction
                     );
-                    await InsertClientAsync(writer, writerTransaction, newApplicationId);
+                    await AggregateDeleteSeed.InsertClientAsync(writer, newApplicationId, writerTransaction);
                     break;
                 case VendorWriterScenario.ClientInClientlessApplication:
-                    await InsertClientAsync(writer, writerTransaction, graph.Clientless.ApplicationId);
+                    await AggregateDeleteSeed.InsertClientAsync(
+                        writer,
+                        graph.Clientless.ApplicationId,
+                        writerTransaction
+                    );
                     break;
                 default:
                     // A mapping-bearing client moves in with a valid transactional rewrite of its rows.
@@ -779,7 +805,7 @@ public class Given_aggregate_deletion_under_concurrency
                     """UPDATE "dmscs"."ApiClient" SET "ApplicationId" = @ApplicationId WHERE "Id" = @Id;""",
                     new { ApplicationId = graph.Target.ApplicationId, Id = movedClientId }
                 )
-                : InsertClientAsync(writer, null, graph.Target.ApplicationId);
+                : AggregateDeleteSeed.InsertClientAsync(writer, graph.Target.ApplicationId);
             await WaitForBlockedSessionAsync(lateWriter, deletePid, writer.ProcessID);
 
             await holderTransaction.CommitAsync();

@@ -1260,6 +1260,16 @@ public class ApplicationModule : IEndpointModule
         }
     }
 
+    private static IResult RetriableConflict(HttpContext httpContext) =>
+        Results.Json(
+            FailureResponse.ForConflict(
+                "Unable to process the request due to a concurrent modification. Retry the request.",
+                httpContext.TraceIdentifier
+            ),
+            contentType: "application/problem+json",
+            statusCode: (int)HttpStatusCode.Conflict
+        );
+
     /// <summary>
     /// Maps a failed lock acquisition: a timeout is a retriable concurrency conflict, and an
     /// infrastructure failure is a sanitized server error. Returns null when the lock was
@@ -1274,14 +1284,7 @@ public class ApplicationModule : IEndpointModule
         switch (lockResult)
         {
             case ApplicationLockResult.FailureTimeout:
-                return Results.Json(
-                    FailureResponse.ForConflict(
-                        "Unable to process the request due to a concurrent modification. Retry the request.",
-                        httpContext.TraceIdentifier
-                    ),
-                    contentType: "application/problem+json",
-                    statusCode: (int)HttpStatusCode.Conflict
-                );
+                return RetriableConflict(httpContext);
             case ApplicationLockResult.FailureUnknown failure:
                 logger.LogError(
                     "Failed to acquire the application lock: {Message}",
@@ -1402,6 +1405,13 @@ public class ApplicationModule : IEndpointModule
             logger.LogError("Error deleting Application {Id}: {Message}", id, unknown.FailureMessage);
             return FailureResults.Unknown(httpContext.TraceIdentifier);
         }
+        if (deleteResult is ApplicationDeleteResult.FailureRetriable)
+        {
+            logger.LogWarning(
+                "The row deletion for Application {Id} rolled back because it lost a deadlock; provider clients already deleted stay deleted",
+                id
+            );
+        }
         return deleteResult switch
         {
             ApplicationDeleteResult.Success => Results.NoContent(),
@@ -1409,6 +1419,7 @@ public class ApplicationModule : IEndpointModule
                 "Application not found",
                 httpContext.TraceIdentifier
             ),
+            ApplicationDeleteResult.FailureRetriable => RetriableConflict(httpContext),
             _ => FailureResults.Unknown(httpContext.TraceIdentifier),
         };
     }

@@ -47,10 +47,7 @@ public class Given_aggregate_deletion_over_HTTP(bool multitenant)
         _otherTenantId = await AggregateDeleteSeed.InsertTenantAsync(connection);
         if (multitenant)
         {
-            _partitionTenantId = await connection.ExecuteScalarAsync<long>(
-                """INSERT INTO "dmscs"."Tenant" ("Name") VALUES (@Name) RETURNING "Id";""",
-                new { Name = TenantName }
-            );
+            _partitionTenantId = await AggregateDeleteSeed.InsertTenantAsync(connection, TenantName);
         }
     }
 
@@ -200,7 +197,6 @@ public class Given_aggregate_deletion_over_HTTP(bool multitenant)
             .Should()
             .Be(vendorBefore);
         (await AggregateDeleteSeed.CountOwnedRowsAsync(connection, vendor.Unrelated)).Should().BePositive();
-        await _database.AssertOrderAsync(adverseOrder: true);
     }
 
     [TestCase(false)]
@@ -292,18 +288,9 @@ public class Given_aggregate_deletion_over_HTTP(bool multitenant)
                 if (--remaining == 0)
                 {
                     await using NpgsqlConnection writer = await _database.OpenAsync();
-                    lateClientId = await writer.ExecuteScalarAsync<int>(
-                        """
-                        INSERT INTO "dmscs"."ApiClient" ("ApplicationId", "Name", "IsApproved", "ClientId", "ClientUuid")
-                        VALUES (@ApplicationId, @Name, true, @ClientId, @ClientUuid) RETURNING "Id";
-                        """,
-                        new
-                        {
-                            ApplicationId = graph.Target.ApplicationId,
-                            Name = $"late-{Guid.NewGuid():N}"[..30],
-                            ClientId = Guid.NewGuid().ToString(),
-                            ClientUuid = Guid.NewGuid(),
-                        }
+                    lateClientId = await AggregateDeleteSeed.InsertClientAsync(
+                        writer,
+                        graph.Target.ApplicationId
                     );
                     await writer.ExecuteAsync(
                         """

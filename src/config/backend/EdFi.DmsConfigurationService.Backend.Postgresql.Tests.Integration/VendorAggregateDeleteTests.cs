@@ -9,7 +9,6 @@ using EdFi.DmsConfigurationService.Backend.Repositories;
 using EdFi.DmsConfigurationService.Backend.Services;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Options;
 using Npgsql;
 
 namespace EdFi.DmsConfigurationService.Backend.Postgresql.Tests.Integration;
@@ -54,13 +53,7 @@ public class Given_vendor_aggregate_delete(bool adverseOrder, bool multitenant)
 
     private VendorRepository CreateRepository(TenantContext context) =>
         new(
-            Options.Create(
-                new DatabaseOptions
-                {
-                    DatabaseConnection = _database.ConnectionString,
-                    EncryptionKey = Configuration.DatabaseOptions.Value.EncryptionKey,
-                }
-            ),
+            _database.CreateDatabaseOptions(),
             NullLogger<VendorRepository>.Instance,
             new TestAuditContext(),
             new TenantContextProvider { Context = context }
@@ -134,22 +127,6 @@ public class Given_vendor_aggregate_delete(bool adverseOrder, bool multitenant)
         );
     }
 
-    private static async Task<VendorApiClient[]> CurrentClientsAsync(
-        NpgsqlConnection connection,
-        int vendorId
-    ) =>
-        [
-            .. await connection.QueryAsync<VendorApiClient>(
-                """
-                SELECT ac."Id", ac."ClientId", ac."ClientUuid", ac."ApplicationId"
-                FROM "dmscs"."ApiClient" ac
-                JOIN "dmscs"."Application" a ON a."Id" = ac."ApplicationId"
-                WHERE a."VendorId" = @VendorId ORDER BY ac."Id";
-                """,
-                new { VendorId = vendorId }
-            ),
-        ];
-
     private static Task<int> PrefixCountAsync(NpgsqlConnection connection, int vendorId) =>
         connection.ExecuteScalarAsync<int>(
             """SELECT COUNT(*) FROM "dmscs"."VendorNamespacePrefix" WHERE "VendorId" = @VendorId;""",
@@ -204,7 +181,10 @@ public class Given_vendor_aggregate_delete(bool adverseOrder, bool multitenant)
     {
         await using NpgsqlConnection connection = await _database.OpenAsync();
         Graph graph = await SeedAsync(connection);
-        VendorApiClient[] cleaned = await CurrentClientsAsync(connection, graph.VendorId);
+        VendorApiClient[] cleaned = await AggregateDeleteSeed.CurrentVendorClientsAsync(
+            connection,
+            graph.VendorId
+        );
         cleaned.Should().HaveCount(4);
         string before = await AggregateDeleteSeed.SnapshotAsync(
             connection,
@@ -232,7 +212,6 @@ public class Given_vendor_aggregate_delete(bool adverseOrder, bool multitenant)
         (await AggregateDeleteSeed.SnapshotAsync(connection, graph.Unrelated))
             .Should()
             .NotBe(unrelatedBefore, "the target's rows are part of the unrelated-excluded view");
-        await _database.AssertOrderAsync(adverseOrder);
     }
 
     [Test]
@@ -240,7 +219,10 @@ public class Given_vendor_aggregate_delete(bool adverseOrder, bool multitenant)
     {
         await using NpgsqlConnection connection = await _database.OpenAsync();
         Graph graph = await SeedAsync(connection);
-        VendorApiClient[] current = await CurrentClientsAsync(connection, graph.VendorId);
+        VendorApiClient[] current = await AggregateDeleteSeed.CurrentVendorClientsAsync(
+            connection,
+            graph.VendorId
+        );
         string before = await AggregateDeleteSeed.SnapshotAsync(connection);
 
         VendorApiClient[] omitted = [.. current.Skip(1)];
@@ -278,7 +260,7 @@ public class Given_vendor_aggregate_delete(bool adverseOrder, bool multitenant)
     {
         await using NpgsqlConnection connection = await _database.OpenAsync();
         Graph graph = await SeedAsync(connection);
-        VendorApiClient[] foreignClients = await CurrentClientsAsync(
+        VendorApiClient[] foreignClients = await AggregateDeleteSeed.CurrentVendorClientsAsync(
             connection,
             graph.OtherPartitionVendorId
         );

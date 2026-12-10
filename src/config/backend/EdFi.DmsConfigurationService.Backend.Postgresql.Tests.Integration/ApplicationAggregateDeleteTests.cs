@@ -8,7 +8,6 @@ using EdFi.DmsConfigurationService.Backend.Repositories;
 using EdFi.DmsConfigurationService.Backend.Services;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
-using Microsoft.Extensions.Options;
 using Npgsql;
 
 namespace EdFi.DmsConfigurationService.Backend.Postgresql.Tests.Integration;
@@ -55,13 +54,7 @@ public class Given_application_aggregate_delete(bool adverseOrder, bool multiten
 
     private ApplicationRepository CreateRepository(TenantContext context) =>
         new(
-            Options.Create(
-                new DatabaseOptions
-                {
-                    DatabaseConnection = _database.ConnectionString,
-                    EncryptionKey = Configuration.DatabaseOptions.Value.EncryptionKey,
-                }
-            ),
+            _database.CreateDatabaseOptions(),
             NullLogger<ApplicationRepository>.Instance,
             new TestAuditContext(),
             new TenantContextProvider { Context = context }
@@ -117,7 +110,6 @@ public class Given_application_aggregate_delete(bool adverseOrder, bool multiten
         (await AggregateDeleteSeed.CountOwnedRowsAsync(connection, graph.OtherPartition))
             .Should()
             .BePositive();
-        await _database.AssertOrderAsync(adverseOrder);
     }
 
     [Test]

@@ -970,10 +970,16 @@ public class ApplicationRepository(
     public async Task<ApplicationDeleteResult> DeleteApplication(int id)
     {
         await using var connection = new NpgsqlConnection(databaseOptions.Value.DatabaseConnection);
-        await connection.OpenAsync();
-        await using var transaction = await connection.BeginTransactionAsync();
+        NpgsqlTransaction? transaction = null;
         try
         {
+            await connection.OpenAsync();
+            transaction = await connection.BeginTransactionAsync();
+
+            // The caller's aggregate lock (IApplicationLockManager) does not cover every writer:
+            // SaveApplication and other repository writes also order themselves with row locks.
+            // Taking the Application row, then its client rows, matches that order, so a writer
+            // outside the aggregate lock cannot add a mapping between the cleanup and the delete.
             // The lock, the client locks and the cleanup are separate statements: after any wait
             // each one reads a fresh READ COMMITTED snapshot, which a single CTE would not.
             string lockApplicationSql = $"""
@@ -1005,7 +1011,8 @@ public class ApplicationRepository(
                 transaction
             );
 
-            // The restrictive client reference must not depend on the order of the cascades.
+            // Restores and pg_upgrade can reverse the cascade order assumed by script 0038.
+            // Remove the restrictive client references explicitly before deleting the parent.
             await connection.ExecuteAsync(
                 """
                 DELETE FROM "dmscs"."ApiClientEducationOrganization"
@@ -1016,11 +1023,11 @@ public class ApplicationRepository(
             );
 
             string deleteSql = $"""
-                DELETE FROM "dmscs"."Application" WHERE "Id" = @Id AND {TenantScopedVendorCondition()};
+                DELETE FROM "dmscs"."Application" WHERE "Id" = @ApplicationId AND {TenantScopedVendorCondition()};
                 """;
             int affectedRows = await connection.ExecuteAsync(
                 deleteSql,
-                new { Id = id, TenantId },
+                new { ApplicationId = lockedApplicationId, TenantId },
                 transaction
             );
 
@@ -1033,11 +1040,26 @@ public class ApplicationRepository(
             await transaction.CommitAsync();
             return new ApplicationDeleteResult.Success();
         }
+        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.DeadlockDetected)
+        {
+            // A writer holding a client row can deadlock with the row locks taken above. The
+            // transaction rolled back, so the delete can be retried.
+            logger.LogWarning(ex, "Delete application transaction was chosen as a deadlock victim");
+            await RollbackSafelyAsync(transaction);
+            return new ApplicationDeleteResult.FailureRetriable();
+        }
         catch (Exception ex)
         {
             await RollbackSafelyAsync(transaction);
             logger.LogError(ex, "Delete application failure");
             return new ApplicationDeleteResult.FailureUnknown(ex.Message);
+        }
+        finally
+        {
+            if (transaction is not null)
+            {
+                await transaction.DisposeAsync();
+            }
         }
     }
 
@@ -1069,8 +1091,13 @@ public class ApplicationRepository(
     /// Rolls the transaction back without letting a rollback failure replace the intended
     /// failure result; the disposal of the transaction remains the backstop.
     /// </summary>
-    private async Task RollbackSafelyAsync(NpgsqlTransaction transaction)
+    private async Task RollbackSafelyAsync(NpgsqlTransaction? transaction)
     {
+        if (transaction is null)
+        {
+            return;
+        }
+
         try
         {
             await transaction.RollbackAsync();

@@ -5,7 +5,9 @@
 
 using Dapper;
 using EdFi.DmsConfigurationService.Backend.Deploy;
+using EdFi.DmsConfigurationService.Backend.Repositories;
 using FluentAssertions;
+using Microsoft.Extensions.Options;
 using Npgsql;
 
 namespace EdFi.DmsConfigurationService.Backend.Postgresql.Tests.Integration;
@@ -37,6 +39,15 @@ internal sealed class AggregateDeleteTestDatabase : IAsyncDisposable
     }
 
     public string ConnectionString { get; }
+
+    public IOptions<DatabaseOptions> CreateDatabaseOptions(string? connectionString = null) =>
+        Options.Create(
+            new DatabaseOptions
+            {
+                DatabaseConnection = connectionString ?? ConnectionString,
+                EncryptionKey = Configuration.DatabaseOptions.Value.EncryptionKey,
+            }
+        );
 
     public async Task DeployAsync(bool adverseOrder)
     {
@@ -165,10 +176,46 @@ internal sealed record SeededApplication(int ApplicationId, int[] ClientIds);
 /// <summary>Seeds and snapshots populated CMS aggregates by raw SQL in a disposable database.</summary>
 internal static class AggregateDeleteSeed
 {
-    public static async Task<long> InsertTenantAsync(NpgsqlConnection connection) =>
+    public static async Task<long> InsertTenantAsync(NpgsqlConnection connection, string? name = null) =>
         await connection.ExecuteScalarAsync<long>(
             """INSERT INTO "dmscs"."Tenant" ("Name") VALUES (@Name) RETURNING "Id";""",
-            new { Name = $"tenant-{Guid.NewGuid():N}" }
+            new { Name = name ?? $"tenant-{Guid.NewGuid():N}" }
+        );
+
+    public static async Task<VendorApiClient[]> CurrentVendorClientsAsync(
+        NpgsqlConnection connection,
+        int vendorId
+    ) =>
+        [
+            .. await connection.QueryAsync<VendorApiClient>(
+                """
+                SELECT ac."Id", ac."ClientId", ac."ClientUuid", ac."ApplicationId"
+                FROM "dmscs"."ApiClient" ac
+                JOIN "dmscs"."Application" a ON a."Id" = ac."ApplicationId"
+                WHERE a."VendorId" = @VendorId ORDER BY ac."Id";
+                """,
+                new { VendorId = vendorId }
+            ),
+        ];
+
+    public static async Task<int> InsertClientAsync(
+        NpgsqlConnection connection,
+        int applicationId,
+        NpgsqlTransaction? transaction = null
+    ) =>
+        await connection.ExecuteScalarAsync<int>(
+            """
+            INSERT INTO "dmscs"."ApiClient" ("ApplicationId", "Name", "IsApproved", "ClientId", "ClientUuid")
+            VALUES (@ApplicationId, @Name, true, @ClientId, @ClientUuid) RETURNING "Id";
+            """,
+            new
+            {
+                ApplicationId = applicationId,
+                Name = $"late-{Guid.NewGuid():N}"[..30],
+                ClientId = Guid.NewGuid().ToString(),
+                ClientUuid = Guid.NewGuid(),
+            },
+            transaction
         );
 
     public static async Task<int> InsertVendorAsync(NpgsqlConnection connection, long? tenantId) =>
