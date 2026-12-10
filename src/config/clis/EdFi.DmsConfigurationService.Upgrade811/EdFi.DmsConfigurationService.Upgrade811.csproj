@@ -5,10 +5,19 @@
         <ImplicitUsings>enable</ImplicitUsings>
         <Nullable>enable</Nullable>
     </PropertyGroup>
+    <Import Project="PilotCms.props" />
     <ItemGroup>
+        <PackageReference Include="Dapper" />
+        <PackageReference Include="dbup-core" />
+        <PackageReference Include="dbup-postgresql" />
+        <PackageReference Include="dbup-sqlserver" />
         <PackageReference Include="FastGuid" />
-        <ProjectReference Include="../../backend/EdFi.DmsConfigurationService.Backend.Mssql/EdFi.DmsConfigurationService.Backend.Mssql.csproj" />
-        <ProjectReference Include="../../backend/EdFi.DmsConfigurationService.Backend.Postgresql/EdFi.DmsConfigurationService.Backend.Postgresql.csproj" />
+        <PackageReference Include="Microsoft.Data.SqlClient" />
+        <PackageReference Include="Npgsql" />
+        <!-- Preserve the CMS release's ASP.NET Core framework and SQL client identity dependencies. -->
+        <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />
+        <PackageReference Include="Microsoft.IdentityModel.Protocols" />
+        <PackageReference Include="System.IdentityModel.Tokens.Jwt" />
         <InternalsVisibleTo Include="EdFi.DmsConfigurationService.Upgrade811.Tests.Integration" />
         <None
             Include="../../../../docs/UPGRADE-8.1.1.md"

@@ -1,0 +1,15 @@
+<Project>
+    <PropertyGroup>
+        <PilotCmsVersion>8.1.1-alpha.0.43</PilotCmsVersion>
+        <PilotCmsDirectory>$(NuGetPackageRoot)edfi.api.configurationservice/$(PilotCmsVersion)</PilotCmsDirectory>
+    </PropertyGroup>
+    <ItemGroup>
+        <!-- This release package ships the CMS assemblies at its root, outside NuGet's lib folders. -->
+        <PackageDownload Include="EdFi.Api.ConfigurationService" Version="[$(PilotCmsVersion)]" />
+        <PilotCmsAssembly Include="EdFi.DmsConfigurationService.Backend" />
+        <PilotCmsAssembly Include="EdFi.DmsConfigurationService.Backend.Mssql" />
+        <PilotCmsAssembly Include="EdFi.DmsConfigurationService.Backend.Postgresql" />
+        <PilotCmsAssembly Include="EdFi.DmsConfigurationService.DataModel" />
+        <Reference Include="@(PilotCmsAssembly->'$(PilotCmsDirectory)/%(Identity).dll')" ExternallyResolved="true" />
+    </ItemGroup>
+</Project>

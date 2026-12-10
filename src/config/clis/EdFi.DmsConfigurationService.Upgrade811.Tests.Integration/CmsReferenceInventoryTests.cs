@@ -16,7 +16,7 @@ internal class Given_the_reference_cms_script_inventory
 {
     [TestCase(DatabaseProvider.Postgresql)]
     [TestCase(DatabaseProvider.Mssql)]
-    public void It_matches_every_deployable_resource_in_the_rebuilt_provider(DatabaseProvider provider)
+    public void It_loads_the_release_provider_and_matches_every_deployable_resource(DatabaseProvider provider)
     {
         var assembly =
             provider == DatabaseProvider.Postgresql
@@ -26,6 +26,11 @@ internal class Given_the_reference_cms_script_inventory
             File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "ReleaseData", "Cms", "inventory.json"))
         );
         var reference = inventory.RootElement.GetProperty("providers").GetProperty(provider.ToString());
+        using var providerFile = File.OpenRead(assembly.Location);
+        Convert
+            .ToHexStringLower(SHA256.HashData(providerFile))
+            .Should()
+            .Be(reference.GetProperty("target").GetProperty("sha256").GetString());
         var expected = reference
             .GetProperty("baselineScripts")
             .EnumerateObject()
