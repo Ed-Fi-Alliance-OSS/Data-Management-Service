@@ -970,19 +970,72 @@ public class ApplicationRepository(
     public async Task<ApplicationDeleteResult> DeleteApplication(int id)
     {
         await using var connection = new NpgsqlConnection(databaseOptions.Value.DatabaseConnection);
+        await connection.OpenAsync();
+        await using var transaction = await connection.BeginTransactionAsync();
         try
         {
-            string sql = $"""
-                DELETE FROM "dmscs"."Application" where "Id" = @Id AND {TenantScopedVendorCondition()};
+            // The lock, the client locks and the cleanup are separate statements: after any wait
+            // each one reads a fresh READ COMMITTED snapshot, which a single CTE would not.
+            string lockApplicationSql = $"""
+                SELECT "Id"
+                FROM "dmscs"."Application"
+                WHERE "Id" = @Id AND {TenantScopedVendorCondition()}
+                FOR UPDATE;
                 """;
+            int? lockedApplicationId = await connection.QuerySingleOrDefaultAsync<int?>(
+                lockApplicationSql,
+                new { Id = id, TenantId },
+                transaction
+            );
 
-            int affectedRows = await connection.ExecuteAsync(sql, new { Id = id, TenantId });
-            return affectedRows > 0
-                ? new ApplicationDeleteResult.Success()
-                : new ApplicationDeleteResult.FailureNotExists();
+            if (lockedApplicationId is null)
+            {
+                await RollbackSafelyAsync(transaction);
+                return new ApplicationDeleteResult.FailureNotExists();
+            }
+
+            await connection.ExecuteAsync(
+                """
+                SELECT "Id" FROM "dmscs"."ApiClient"
+                WHERE "ApplicationId" = @ApplicationId
+                ORDER BY "Id"
+                FOR UPDATE;
+                """,
+                new { ApplicationId = lockedApplicationId },
+                transaction
+            );
+
+            // The restrictive client reference must not depend on the order of the cascades.
+            await connection.ExecuteAsync(
+                """
+                DELETE FROM "dmscs"."ApiClientEducationOrganization"
+                WHERE "ApplicationId" = @ApplicationId;
+                """,
+                new { ApplicationId = lockedApplicationId },
+                transaction
+            );
+
+            string deleteSql = $"""
+                DELETE FROM "dmscs"."Application" WHERE "Id" = @Id AND {TenantScopedVendorCondition()};
+                """;
+            int affectedRows = await connection.ExecuteAsync(
+                deleteSql,
+                new { Id = id, TenantId },
+                transaction
+            );
+
+            if (affectedRows == 0)
+            {
+                await RollbackSafelyAsync(transaction);
+                return new ApplicationDeleteResult.FailureNotExists();
+            }
+
+            await transaction.CommitAsync();
+            return new ApplicationDeleteResult.Success();
         }
         catch (Exception ex)
         {
+            await RollbackSafelyAsync(transaction);
             logger.LogError(ex, "Delete application failure");
             return new ApplicationDeleteResult.FailureUnknown(ex.Message);
         }
