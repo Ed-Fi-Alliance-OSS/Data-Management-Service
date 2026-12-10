@@ -13,6 +13,7 @@
         <PackageReference Include="dbup-sqlserver" />
         <PackageReference Include="FastGuid" />
         <PackageReference Include="Microsoft.Data.SqlClient" />
+        <PackageReference Include="Microsoft.SqlServer.TransactSql.ScriptDom" />
         <PackageReference Include="Npgsql" />
         <!-- Preserve the CMS release's ASP.NET Core framework and SQL client identity dependencies. -->
         <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />

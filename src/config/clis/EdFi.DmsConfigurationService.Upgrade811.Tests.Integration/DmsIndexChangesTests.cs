@@ -301,11 +301,13 @@ internal class Given_a_sql_server_index_dependency_reader(string schemaSet)
     [OneTimeTearDown]
     public void TearDown() => _source.Dispose();
 
-    [TestCase(false)]
-    [TestCase(true)]
-    public void It_blocks_the_whole_selection_for_a_named_index_hint_through_a_local_synonym(
-        bool qualifyDatabase
-    )
+    [TestCase("named index", "synonym")]
+    [TestCase("named index", "database-qualified synonym")]
+    [TestCase("numeric index", "table")]
+    [TestCase("numeric index", "synonym")]
+    [TestCase("numeric forceseek", "table")]
+    [TestCase("numeric forceseek", "synonym")]
+    public void It_blocks_the_whole_selection_for_an_index_hint(string hintKind, string reference)
     {
         using var cms = new CmsTestDatabase(DatabaseProvider.Mssql);
         cms.Create();
@@ -317,12 +319,21 @@ internal class Given_a_sql_server_index_dependency_reader(string schemaSet)
         var baseline = Journal();
         var db = _source.Connection;
         string table = $"[{_index.Schema}].[{_index.Table}]";
-        string database = qualifyDatabase ? $"[{db.Database}]." : "";
+        int indexId = SourceIndexId();
+        string database = reference == "database-qualified synonym" ? $"[{db.Database}]." : "";
+        string source = reference == "table" ? table : "dbo.operator_synonym";
         db.Execute($"CREATE SYNONYM dbo.operator_synonym FOR {database}{table}");
         try
         {
-            string view = $"VIEW dbo.operator_view AS SELECT [{_index.FirstKey}] FROM dbo.operator_synonym";
-            db.Execute($"CREATE {view} WITH (INDEX([{_index.Name}]))");
+            string view = $"VIEW dbo.operator_view AS SELECT t.[{_index.FirstKey}] FROM {source} AS t";
+            string hint = hintKind switch
+            {
+                "named index" => $"INDEX([{_index.Name}])",
+                "numeric index" => $"INDEX /* local index ID */ ({indexId})",
+                "numeric forceseek" => $"FORCESEEK({indexId} ([{_index.FirstKey}]))",
+                _ => throw new ArgumentOutOfRangeException(nameof(hintKind)),
+            };
+            db.Execute($"CREATE {view} WITH ({hint}) WHERE t.[{_index.FirstKey}] = 1");
             int ReadView() => db.QuerySingle<int>("SELECT COUNT(*) FROM dbo.operator_view");
             ReadView().Should().Be(0);
 
@@ -358,6 +369,69 @@ internal class Given_a_sql_server_index_dependency_reader(string schemaSet)
         finally
         {
             db.Execute("DROP VIEW IF EXISTS dbo.operator_view; DROP SYNONYM dbo.operator_synonym;");
+        }
+    }
+
+    [Test]
+    public void It_scopes_numeric_hints_to_their_table_and_ignores_bare_seeks_and_predicate_literals()
+    {
+        var db = _source.Connection;
+        using var tx = db.BeginTransaction();
+        string table = $"[{_index.Schema}].[{_index.Table}]";
+        int indexId = SourceIndexId(tx);
+        CreateOperatorTable(tx, indexId);
+        db.Execute($"CREATE SYNONYM dbo.operator_synonym FOR {table}", transaction: tx);
+        db.Execute(
+            $"""
+            CREATE VIEW dbo.operator_view AS
+            SELECT a.[{_index.FirstKey}] FROM dbo.operator_synonym a WITH (FORCESEEK)
+            JOIN dbo.operator_table b WITH (INDEX = {indexId}) ON b.k = a.[{_index.FirstKey}]
+            WHERE a.[{_index.FirstKey}] = {indexId}
+            """,
+            transaction: tx
+        );
+        db.QuerySingle<int>("SELECT COUNT(*) FROM dbo.operator_view", transaction: tx).Should().Be(0);
+        var result = InspectAsReader(tx);
+        result.State.Should().Be(UpgradeState.Pending, "{0}", result.Detail);
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public void It_resolves_a_numeric_query_hint_to_the_exposed_table_in_the_same_statement(
+        bool hintReleaseTable
+    )
+    {
+        var db = _source.Connection;
+        using var tx = db.BeginTransaction();
+        int indexId = SourceIndexId(tx);
+        db.Execute(
+            $"CREATE SYNONYM dbo.operator_synonym FOR [{_index.Schema}].[{_index.Table}]",
+            transaction: tx
+        );
+        CreateOperatorTable(tx, indexId);
+        string hint = $"OPTION (TABLE HINT(t, INDEX({indexId})))";
+        db.Execute(
+            $"""
+            CREATE PROCEDURE dbo.operator_proc AS
+            SELECT COUNT(*) FROM dbo.operator_synonym t {(hintReleaseTable ? hint : "")};
+            SELECT COUNT(*) FROM dbo.operator_table t {(hintReleaseTable ? "" : hint)};
+            """,
+            transaction: tx
+        );
+        using (var counts = db.QueryMultiple("EXEC dbo.operator_proc", transaction: tx))
+        {
+            counts.ReadSingle<int>().Should().Be(0);
+            counts.ReadSingle<int>().Should().Be(0);
+        }
+        var result = InspectAsReader(tx);
+        if (hintReleaseTable)
+        {
+            result.State.Should().Be(UpgradeState.Blocked, "{0}", result.Detail);
+            result.Detail.Should().Contain(_index.QualifiedName);
+        }
+        else
+        {
+            result.State.Should().Be(UpgradeState.Pending, "{0}", result.Detail);
         }
     }
 
@@ -428,6 +502,24 @@ internal class Given_a_sql_server_index_dependency_reader(string schemaSet)
         var result = InspectAsReader(tx);
         result.State.Should().Be(UpgradeState.Pending, "{0}", result.Detail);
     }
+
+    private void CreateOperatorTable(DbTransaction tx, int indexId)
+    {
+        var db = _source.Connection;
+        // Give another table an index with the same ID as the obsolete release index.
+        db.Execute("CREATE TABLE dbo.operator_table (k bigint PRIMARY KEY)", transaction: tx);
+        for (int id = 2; id <= indexId; id++)
+        {
+            db.Execute($"CREATE INDEX ix_{id} ON dbo.operator_table (k)", transaction: tx);
+        }
+    }
+
+    private int SourceIndexId(DbTransaction? transaction = null) =>
+        _source.Connection.QuerySingle<int>(
+            "SELECT index_id FROM sys.indexes WHERE object_id = OBJECT_ID(@table) AND name = @Name",
+            new { table = $"[{_index.Schema}].[{_index.Table}]", _index.Name },
+            transaction
+        );
 
     private void CreateView(DbTransaction tx, string options = "", string hint = "") =>
         _source.Connection.Execute(
