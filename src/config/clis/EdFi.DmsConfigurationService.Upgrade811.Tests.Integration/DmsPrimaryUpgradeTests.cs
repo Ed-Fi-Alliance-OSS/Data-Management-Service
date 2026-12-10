@@ -17,6 +17,43 @@ namespace EdFi.DmsConfigurationService.Upgrade811.Tests.Integration;
 [NonParallelizable]
 internal class Given_a_pilot_primary_upgrade
 {
+    private const string CmsOnlyNotice = "CMS only. No DMS primaries were selected.";
+
+    [TestCase(DatabaseProvider.Postgresql)]
+    [TestCase(DatabaseProvider.Mssql)]
+    public void It_reports_a_cms_only_selection_and_upgrades_the_selected_cms(DatabaseProvider provider)
+    {
+        using var cms = new CmsTestDatabase(provider);
+        cms.Create();
+        cms.DeployThrough(CmsTestDatabase.BaselineEnd);
+        var selection = new UpgradeSelection(cms.Selection, []);
+        string id = provider == DatabaseProvider.Postgresql ? "schemaversionsid" : "Id";
+        (int Id, string Script, DateTime Applied)[] Journal() =>
+            cms
+                .Connection.Query<(int, string, DateTime)>(
+                    $"SELECT {id}, ScriptName, Applied FROM {cms.JournalTable} ORDER BY {id}"
+                )
+                .ToArray();
+
+        var baseline = Journal();
+        var dryRun = Run("dry-run", selection);
+        dryRun.Exit.Should().Be(0, dryRun.Log);
+        dryRun.Log.Should().Contain(CmsOnlyNotice).And.Contain("cms [Pending]");
+        Journal().Should().Equal(baseline);
+
+        var apply = Run("apply", selection);
+        apply.Exit.Should().Be(0, apply.Log);
+        apply.Log.Should().Contain(CmsOnlyNotice).And.Contain("cms [Pending]").And.Contain("cms [Target]");
+        Journal()
+            .Select(row => row.Script)
+            .Should()
+            .BeEquivalentTo(CmsJournal.DeployableResourceNames(provider));
+
+        var rerun = Run("dry-run", selection);
+        rerun.Exit.Should().Be(0, rerun.Log);
+        rerun.Log.Should().Contain(CmsOnlyNotice).And.Contain("cms [Target]").And.NotContain("[Pending]");
+    }
+
     [TestCase(DatabaseProvider.Postgresql)]
     [TestCase(DatabaseProvider.Mssql)]
     public void It_reports_readable_indexes_alongside_a_blocked_cache(DatabaseProvider provider)
@@ -326,7 +363,7 @@ internal class Given_a_pilot_primary_upgrade
                 .Contain("cms [Target]")
                 .And.Contain("first [Target]")
                 .And.Contain("last [Target]");
-            complete.Log.Should().NotContain("[Pending]");
+            complete.Log.Should().NotContain("[Pending]").And.NotContain(CmsOnlyNotice);
             ReadRow(source.Connection, postgres).Should().Be(stored);
         }
     }
