@@ -128,6 +128,10 @@ internal sealed class MssqlPlanDialect : IPlanSqlDialect
     /// <summary>
     /// Appends the DDL that drops any existing <c>#page</c> keyset temp table and creates it.
     /// </summary>
+    /// <remarks>
+    /// The DDL drops and creates the relation it is given, so a directly supplied plan whose keyset names any
+    /// other relation (including a physical table) is refused before anything is written.
+    /// </remarks>
     /// <param name="writer">The SQL writer to append to.</param>
     /// <param name="keyset">The keyset table contract specifying table and column names.</param>
     /// <param name="includeAnchorColumn">
@@ -142,6 +146,15 @@ internal sealed class MssqlPlanDialect : IPlanSqlDialect
     {
         ArgumentNullException.ThrowIfNull(writer);
         ArgumentNullException.ThrowIfNull(keyset);
+
+        SqlRelationRef expectedTable = KeysetTableConventions.GetKeysetTableContract(SqlDialect.Mssql).Table;
+
+        if (keyset.Table != expectedTable)
+        {
+            throw new InvalidOperationException(
+                $"The SQL Server keyset temp table must be {expectedTable}, but the keyset names {keyset.Table}."
+            );
+        }
 
         writer
             .Append("IF OBJECT_ID('tempdb..")
