@@ -102,6 +102,7 @@ public class ApiServiceOpenApiTests
         public Task<ProfileResolutionResult> ResolveProfileAsync(
             ParsedProfileHeader? parsedHeader,
             RequestMethod method,
+            string projectName,
             string resourceName,
             long applicationId,
             string? tenantId
@@ -142,7 +143,10 @@ public class ApiServiceOpenApiTests
             string profileName,
             string? tenantId,
             Func<JsonNode> baseSpecificationProvider,
-            IReadOnlyDictionary<string, IReadOnlySet<string>> resourceIdentityMembers,
+            IReadOnlyDictionary<
+                (string ProjectEndpointName, string ResourceName),
+                IReadOnlySet<string>
+            > resourceIdentityMembers,
             Guid apiSchemaLoadId
         )
         {

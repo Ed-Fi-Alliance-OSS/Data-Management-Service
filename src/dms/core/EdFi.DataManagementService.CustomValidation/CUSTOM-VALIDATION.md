@@ -319,10 +319,17 @@ What follows from that:
   `ExcludeOnly` filter keeps everything except those, and `IncludeAll` keeps everything. So an
   ordinary member your rule reads can be absent under some profiles and present under others. Write
   the rule so it does not depend on which.
-  **Resource identity is the exception in every mode**: root resource identity members are preserved
+  **Identity is the exception in every mode**: root resource identity members are preserved
   even when a profile's filter would hide them, so a natural-key member such as a student's
-  `studentUniqueId` is there regardless. Do not generalize either half. The surrogate document
-  identifier `$.id` is *not* a resource identity member and so gets no such preservation; see
+  `studentUniqueId` is there regardless. So are the key members of every collection item the
+  profile leaves visible, even when the profile XML does not list them in an `IncludeOnly` rule
+  for the collection or for an object in its items. A key member that is part of a reference
+  brings the whole reference, and a key member inside an object brings that object with only its
+  key members, so a `GraduationPlan` profile whose `requiredAssessments` rule lists only `scores`
+  still gives each item its `assessmentReference`. An `ExcludeOnly` rule cannot hide an item key:
+  DMS rejects such a profile at load. No other member is preserved this way. The surrogate
+  document identifier `$.id` is *not* a resource identity member and so gets no such preservation;
+  see
   [Why the document body is not a substitute for identity](#why-the-document-body-is-not-a-substitute-for-identity).
 - **It is read-only.** The parameter is a `JsonNode` and nothing in the type system stops you
   mutating it. Not mutating it is a contract rule.

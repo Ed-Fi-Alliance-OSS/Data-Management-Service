@@ -465,6 +465,16 @@ public abstract class ApiIntegrationTestBase
 
             builder.ConfigureServices(services =>
             {
+                // IHttpClientFactory arms a handler-lifetime timer (two minutes by default) for each
+                // handler it creates, here the Configuration Service clients, and a pending timer
+                // keeps its handler's service scope, and so the whole host with its schema and
+                // mapping set, reachable from the runtime's global timer queue after the host is
+                // disposed. A lane builds a host per test, so on a large schema the retained hosts
+                // exhaust the runner's memory. An infinite lifetime arms no timer.
+                services.ConfigureHttpClientDefaults(httpClient =>
+                    httpClient.SetHandlerLifetime(Timeout.InfiniteTimeSpan)
+                );
+
                 ExternalDoublesRegistration.RegisterAll(
                     services,
                     fixtureContext,

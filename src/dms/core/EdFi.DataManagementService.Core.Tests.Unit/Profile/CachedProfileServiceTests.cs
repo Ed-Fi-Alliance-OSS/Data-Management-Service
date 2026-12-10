@@ -214,6 +214,7 @@ public class CachedProfileServiceTests
             var result = await service.ResolveProfileAsync(
                 parsedHeader: null,
                 method: RequestMethod.GET,
+                projectName: "Ed-Fi",
                 resourceName: "Student",
                 applicationId: 1,
                 tenantId: null
@@ -252,6 +253,7 @@ public class CachedProfileServiceTests
             var result = await service.ResolveProfileAsync(
                 parsedHeader: parsedHeader,
                 method: RequestMethod.GET,
+                projectName: "Ed-Fi",
                 resourceName: "Student",
                 applicationId: 1,
                 tenantId: null
@@ -293,6 +295,7 @@ public class CachedProfileServiceTests
             var result = await service.ResolveProfileAsync(
                 parsedHeader: parsedHeader,
                 method: RequestMethod.POST,
+                projectName: "Ed-Fi",
                 resourceName: "Student",
                 applicationId: 1,
                 tenantId: null
@@ -334,6 +337,7 @@ public class CachedProfileServiceTests
             var result = await service.ResolveProfileAsync(
                 parsedHeader: parsedHeader,
                 method: RequestMethod.PUT,
+                projectName: "Ed-Fi",
                 resourceName: "Student",
                 applicationId: 1,
                 tenantId: null
@@ -379,6 +383,7 @@ public class CachedProfileServiceTests
             var result = await service.ResolveProfileAsync(
                 parsedHeader: parsedHeader,
                 method: RequestMethod.GET,
+                projectName: "Ed-Fi",
                 resourceName: "Student",
                 applicationId: 1,
                 tenantId: null
@@ -420,6 +425,7 @@ public class CachedProfileServiceTests
             var result = await service.ResolveProfileAsync(
                 parsedHeader: parsedHeader,
                 method: RequestMethod.POST,
+                projectName: "Ed-Fi",
                 resourceName: "Student",
                 applicationId: 1,
                 tenantId: null
@@ -454,6 +460,7 @@ public class CachedProfileServiceTests
             var result = await service.ResolveProfileAsync(
                 parsedHeader: parsedHeader,
                 method: RequestMethod.GET,
+                projectName: "Ed-Fi",
                 resourceName: "Student",
                 applicationId: 1,
                 tenantId: null
@@ -493,6 +500,7 @@ public class CachedProfileServiceTests
             var result = await service.ResolveProfileAsync(
                 parsedHeader: parsedHeader,
                 method: RequestMethod.POST,
+                projectName: "Ed-Fi",
                 resourceName: "Student",
                 applicationId: 1,
                 tenantId: null
@@ -532,6 +540,7 @@ public class CachedProfileServiceTests
             var result = await service.ResolveProfileAsync(
                 parsedHeader: parsedHeader,
                 method: RequestMethod.GET,
+                projectName: "Ed-Fi",
                 resourceName: "Student",
                 applicationId: 1,
                 tenantId: null
@@ -571,6 +580,7 @@ public class CachedProfileServiceTests
             var result = await service.ResolveProfileAsync(
                 parsedHeader: parsedHeader,
                 method: RequestMethod.GET,
+                projectName: "Ed-Fi",
                 resourceName: "Student",
                 applicationId: 1,
                 tenantId: null
@@ -609,6 +619,7 @@ public class CachedProfileServiceTests
             var result = await service.ResolveProfileAsync(
                 parsedHeader: parsedHeader,
                 method: RequestMethod.POST,
+                projectName: "Ed-Fi",
                 resourceName: "Student",
                 applicationId: 1,
                 tenantId: null
@@ -646,6 +657,7 @@ public class CachedProfileServiceTests
             var result = await service.ResolveProfileAsync(
                 parsedHeader: null,
                 method: RequestMethod.GET,
+                projectName: "Ed-Fi",
                 resourceName: "Student",
                 applicationId: 1,
                 tenantId: null
@@ -682,6 +694,7 @@ public class CachedProfileServiceTests
             var result = await service.ResolveProfileAsync(
                 parsedHeader: null,
                 method: RequestMethod.GET,
+                projectName: "Ed-Fi",
                 resourceName: "School",
                 applicationId: 1,
                 tenantId: null
@@ -722,6 +735,7 @@ public class CachedProfileServiceTests
             var result = await service.ResolveProfileAsync(
                 parsedHeader: null,
                 method: RequestMethod.GET,
+                projectName: "Ed-Fi",
                 resourceName: "Student",
                 applicationId: 1,
                 tenantId: null
@@ -765,6 +779,7 @@ public class CachedProfileServiceTests
             var result = await service.ResolveProfileAsync(
                 parsedHeader: null,
                 method: RequestMethod.GET,
+                projectName: "Ed-Fi",
                 resourceName: "School",
                 applicationId: 1,
                 tenantId: null
@@ -801,6 +816,7 @@ public class CachedProfileServiceTests
             var result = await service.ResolveProfileAsync(
                 parsedHeader: null,
                 method: RequestMethod.GET,
+                projectName: "Ed-Fi",
                 resourceName: "Student",
                 applicationId: 1,
                 tenantId: null
@@ -850,6 +866,7 @@ public class CachedProfileServiceTests
             var result = await service.ResolveProfileAsync(
                 parsedHeader: parsedHeader,
                 method: RequestMethod.GET,
+                projectName: "Ed-Fi",
                 resourceName: "Student",
                 applicationId: 1,
                 tenantId: null
@@ -887,6 +904,7 @@ public class CachedProfileServiceTests
             var result = await service.ResolveProfileAsync(
                 parsedHeader: parsedHeader,
                 method: RequestMethod.GET,
+                projectName: "Ed-Fi",
                 resourceName: "School",
                 applicationId: 1,
                 tenantId: null
@@ -929,6 +947,7 @@ public class CachedProfileServiceTests
             var result = await service.ResolveProfileAsync(
                 parsedHeader: parsedHeader,
                 method: RequestMethod.GET,
+                projectName: "Ed-Fi",
                 resourceName: "School",
                 applicationId: 1,
                 tenantId: null
@@ -978,6 +997,7 @@ public class CachedProfileServiceTests
             var result = await service.ResolveProfileAsync(
                 parsedHeader: parsedHeader,
                 method: RequestMethod.GET,
+                projectName: "Ed-Fi",
                 resourceName: "School",
                 applicationId: 1,
                 tenantId: null
@@ -1023,6 +1043,7 @@ public class CachedProfileServiceTests
             var result = await service.ResolveProfileAsync(
                 parsedHeader: parsedHeader,
                 method: RequestMethod.GET,
+                projectName: "Ed-Fi",
                 resourceName: "Student",
                 applicationId: 1,
                 tenantId: null
@@ -1562,12 +1583,13 @@ public class CachedProfileServiceTests
         protected abstract Task Act();
 
         protected Task<ProfileResolutionResult> ImplicitGet(string? tenantId = null) =>
-            Service.ResolveProfileAsync(null, RequestMethod.GET, "Student", ApplicationId, tenantId);
+            Service.ResolveProfileAsync(null, RequestMethod.GET, "Ed-Fi", "Student", ApplicationId, tenantId);
 
         protected Task<ProfileResolutionResult> ExplicitGet(string? tenantId = null) =>
             Service.ResolveProfileAsync(
                 new ParsedProfileHeader("Student", "StudentProfile", ProfileUsageType.Readable),
                 RequestMethod.GET,
+                "Ed-Fi",
                 "Student",
                 ApplicationId,
                 tenantId
@@ -1577,6 +1599,7 @@ public class CachedProfileServiceTests
             Service.ResolveProfileAsync(
                 new ParsedProfileHeader("Student", "StudentProfile", ProfileUsageType.Writable),
                 RequestMethod.POST,
+                "Ed-Fi",
                 "Student",
                 ApplicationId,
                 tenantId
@@ -2066,6 +2089,7 @@ public class CachedProfileServiceTests
             Service.ResolveProfileAsync(
                 new ParsedProfileHeader("School", "SchoolProfile", usageType),
                 method,
+                "Ed-Fi",
                 "School",
                 ApplicationId,
                 null
@@ -2196,6 +2220,7 @@ public class CachedProfileServiceTests
             return service.ResolveProfileAsync(
                 header,
                 method,
+                "Ed-Fi",
                 resourceName,
                 applicationId: 1,
                 tenantId: null
@@ -2442,7 +2467,14 @@ public class CachedProfileServiceTests
                 );
 
             _result = await CreateService(_cmsProvider, new NonCachingHybridCache())
-                .ResolveProfileAsync(null, RequestMethod.GET, "Student", applicationId: 1, tenantId: null);
+                .ResolveProfileAsync(
+                    null,
+                    RequestMethod.GET,
+                    "Ed-Fi",
+                    "Student",
+                    applicationId: 1,
+                    tenantId: null
+                );
         }
 
         [Test]
@@ -2826,6 +2858,7 @@ public class CachedProfileServiceTests
                     ProfileUsageType.Readable
                 ),
                 RequestMethod.GET,
+                "Ed-Fi",
                 "AccreditationStatusDescriptor",
                 applicationId: 1,
                 tenantId: null
@@ -3040,6 +3073,7 @@ public class CachedProfileServiceTests
                 .ResolveProfileAsync(
                     new ParsedProfileHeader("Student", profileName, usageType),
                     method,
+                    "Ed-Fi",
                     "Student",
                     applicationId: 1,
                     tenantId: null
@@ -3068,7 +3102,14 @@ public class CachedProfileServiceTests
         public async Task It_still_applies_the_loaded_profile_to_a_client_it_is_assigned_to()
         {
             var result = await CreateCaseCollisionService(LoadedProfileId)
-                .ResolveProfileAsync(null, RequestMethod.GET, "Student", applicationId: 1, tenantId: null);
+                .ResolveProfileAsync(
+                    null,
+                    RequestMethod.GET,
+                    "Ed-Fi",
+                    "Student",
+                    applicationId: 1,
+                    tenantId: null
+                );
 
             result.IsSuccess.Should().BeTrue();
             result.ProfileContext!.ProfileName.Should().Be("CampusPolicy");
@@ -3210,6 +3251,7 @@ public class CachedProfileServiceTests
             _service.ResolveProfileAsync(
                 new ParsedProfileHeader("School", profileName, ProfileUsageType.Writable),
                 RequestMethod.PUT,
+                "Ed-Fi",
                 "School",
                 applicationId: 1,
                 tenantId: null
@@ -3474,6 +3516,7 @@ public class CachedProfileServiceTests
                     method == RequestMethod.GET ? ProfileUsageType.Readable : ProfileUsageType.Writable
                 ),
                 method,
+                "Ed-Fi",
                 "School",
                 applicationId: 1,
                 tenantId: null
@@ -3828,6 +3871,63 @@ public class CachedProfileServiceTests
             definition.Should().NotBeNull(string.Join(Environment.NewLine, logger.Messages));
         }
 
+        [Test]
+        public async Task It_rejects_an_object_rule_that_excludes_part_of_the_reference_keying_an_item()
+        {
+            (ProfileDefinition? definition, CapturingLogger logger) = await Load(
+                """
+                <Collection name="addresses" memberSelection="IncludeAll">
+                    <Collection name="periods" memberSelection="IncludeOnly">
+                        <Object name="schoolReference" memberSelection="ExcludeOnly">
+                            <Property name="schoolId"/>
+                        </Object>
+                    </Collection>
+                </Collection>
+                """
+            );
+
+            // The key members cannot be added back once a rule inside the item excludes one.
+            definition.Should().BeNull();
+            RejectionErrors(logger).Should().ContainSingle().Which.Should().Contain("schoolId");
+        }
+
+        [Test]
+        public async Task It_caches_IncludeOnly_rules_with_the_item_keys_they_leave_out()
+        {
+            (ProfileDefinition? definition, CapturingLogger logger) = await Load(
+                """
+                <Collection name="addresses" memberSelection="IncludeOnly">
+                    <Collection name="periods" memberSelection="IncludeOnly">
+                        <Property name="note"/>
+                    </Collection>
+                </Collection>
+                <Extension name="Sample" memberSelection="IncludeOnly">
+                    <Collection name="addresses" memberSelection="IncludeOnly"/>
+                </Extension>
+                """
+            );
+
+            definition.Should().NotBeNull(string.Join(Environment.NewLine, logger.Messages));
+            ResourceProfile resource = definition!.Resources.Should().ContainSingle().Subject;
+            ContentTypeDefinition content =
+                contentType == "ReadContentType" ? resource.ReadContentType! : resource.WriteContentType!;
+
+            // As in the ODS/API, each IncludeOnly collection rule keeps its items' key members: the
+            // base addresses their own key, the periods inside them the reference that keys them, and
+            // the extension addresses, once the extension name is canonicalized, their own key.
+            CollectionRule addresses = content.CollectionRulesByName["addresses"];
+            addresses.PropertyNameSet.Should().BeEquivalentTo("streetNumberName");
+            addresses
+                .NestedCollectionRulesByName["periods"]
+                .PropertyNameSet.Should()
+                .BeEquivalentTo("note", "schoolReference");
+            content
+                .ExtensionRulesByName["sample"]
+                .CollectionRulesByName["addresses"]
+                .PropertyNameSet.Should()
+                .BeEquivalentTo("streetNumberName");
+        }
+
         private static string Extension(string rules) =>
             $"""<Extension name="sample" memberSelection="IncludeAll">{rules}</Extension>""";
 
@@ -4172,6 +4272,333 @@ public class CachedProfileServiceTests
                 effectiveApiSchemaProvider: AlignedExtensionCollectionKeyFixture.CreateEffectiveApiSchemaProvider(),
                 collectionItemKeyProvider: keyProvider
             );
+        }
+    }
+
+    /// <summary>
+    /// As in the ODS/API, a Property rule that names a collection, or an object that is not a
+    /// reference object, excludes the whole member under ExcludeOnly, and rejects the profile under
+    /// IncludeOnly. A Property rule that names a reference object stays a property rule. School
+    /// gradeLevels is a collection, LearningStandard contentStandard an embedded object, and
+    /// School localEducationAgencyReference and Cohort programs[*].programReference reference
+    /// objects of the Data Standard 5.2 schema.
+    /// </summary>
+    [TestFixture]
+    public class Given_Property_Rules_That_Name_Collections_Or_Objects : CachedProfileServiceTests
+    {
+        private const string ProfileName = "PropertyStructures";
+
+        private static (CachedProfileService Service, CapturingLogger Logger) CreateCatalog(string resources)
+        {
+            CmsProfileResponse profile = new(
+                1,
+                ProfileName,
+                $"""<Profile name="{ProfileName}">{resources}</Profile>"""
+            );
+            var cmsProvider = A.Fake<IProfileCmsProvider>();
+            A.CallTo(() => cmsProvider.GetApplicationProfileInfoAsync(A<long>._, A<string?>._))
+                .Returns(new ApplicationProfileInfo(1, []));
+            A.CallTo(() => cmsProvider.GetProfilesAsync(A<string?>._))
+                .Returns(Task.FromResult<IReadOnlyList<CmsProfileResponse>>([profile]));
+            A.CallTo(() => cmsProvider.GetProfileAsync(1, A<string?>._))
+                .Returns(Task.FromResult<CmsProfileResponse?>(profile));
+
+            var logger = new CapturingLogger();
+            CachedProfileService service = CreateService(
+                cmsProvider,
+                profileDataValidator: new ProfileDataValidator(NullLogger<ProfileDataValidator>.Instance),
+                effectiveApiSchemaProvider: CreateAuthoritativeSchemaProvider(),
+                logger: logger
+            );
+            return (service, logger);
+        }
+
+        private static string Resource(string resourceName, string memberSelection, string rules) => $"""
+            <Resource name="{resourceName}">
+                <ReadContentType memberSelection="{memberSelection}">{rules}</ReadContentType>
+                <WriteContentType memberSelection="{memberSelection}">{rules}</WriteContentType>
+            </Resource>
+            """;
+
+        [Test]
+        public async Task It_loads_an_ExcludeOnly_property_naming_a_collection_or_an_object_as_a_rule_for_the_whole_member()
+        {
+            (CachedProfileService service, CapturingLogger logger) = CreateCatalog(
+                Resource(
+                    "School",
+                    "ExcludeOnly",
+                    """
+                    <Property name="gradeLevels"/>
+                    <Property name="localEducationAgencyReference"/>
+                    <Property name="webSite"/>
+                    """
+                ) + Resource("LearningStandard", "ExcludeOnly", """<Property name="contentStandard"/>""")
+            );
+
+            ProfileDefinition? definition = await service.GetProfileDefinitionAsync(ProfileName, null);
+
+            definition.Should().NotBeNull(string.Join(Environment.NewLine, logger.Messages));
+            ResourceProfile school = definition!.Resources.Single(r => r.ResourceName == "School");
+            foreach (
+                ContentTypeDefinition contentType in new[]
+                {
+                    school.ReadContentType!,
+                    school.WriteContentType!,
+                }
+            )
+            {
+                contentType
+                    .PropertyNameSet.Should()
+                    .BeEquivalentTo("localEducationAgencyReference", "webSite");
+                contentType.ObjectRulesByName.Should().BeEmpty();
+                contentType
+                    .CollectionRulesByName.Should()
+                    .ContainSingle()
+                    .Which.Value.Should()
+                    .BeEquivalentTo(
+                        new CollectionRule(
+                            "gradeLevels",
+                            MemberSelection.IncludeAll,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null
+                        )
+                    );
+            }
+
+            ResourceProfile learningStandard = definition.Resources.Single(r =>
+                r.ResourceName == "LearningStandard"
+            );
+            foreach (
+                ContentTypeDefinition contentType in new[]
+                {
+                    learningStandard.ReadContentType!,
+                    learningStandard.WriteContentType!,
+                }
+            )
+            {
+                contentType.PropertyNameSet.Should().BeEmpty();
+                contentType.CollectionRulesByName.Should().BeEmpty();
+                contentType
+                    .ObjectRulesByName.Should()
+                    .ContainSingle()
+                    .Which.Value.Should()
+                    .BeEquivalentTo(
+                        new ObjectRule(
+                            "contentStandard",
+                            MemberSelection.IncludeAll,
+                            null,
+                            null,
+                            null,
+                            null,
+                            null
+                        )
+                    );
+            }
+        }
+
+        [Test]
+        public async Task It_loads_an_IncludeOnly_property_naming_a_reference_object()
+        {
+            (CachedProfileService service, CapturingLogger logger) = CreateCatalog(
+                Resource(
+                    "School",
+                    "IncludeOnly",
+                    """
+                    <Property name="nameOfInstitution"/>
+                    <Property name="localEducationAgencyReference"/>
+                    """
+                )
+                    + Resource(
+                        "Cohort",
+                        "IncludeOnly",
+                        """
+                        <Collection name="programs" memberSelection="IncludeOnly">
+                            <Property name="programReference"/>
+                        </Collection>
+                        """
+                    )
+            );
+
+            (await service.GetProfileDefinitionAsync(ProfileName, null))
+                .Should()
+                .NotBeNull(string.Join(Environment.NewLine, logger.Messages));
+        }
+
+        [Test]
+        public async Task It_loads_an_IncludeOnly_property_naming_a_collection_inside_an_object_an_ExcludeOnly_rule_lists()
+        {
+            // The ExcludeOnly rule excludes contentStandard whole, so, as in the ODS/API, the rule
+            // under it is never applied and does not make the profile invalid.
+            (CachedProfileService service, CapturingLogger logger) = CreateCatalog(
+                Resource(
+                    "LearningStandard",
+                    "ExcludeOnly",
+                    """
+                    <Object name="contentStandard" memberSelection="IncludeOnly">
+                        <Property name="authors"/>
+                    </Object>
+                    """
+                )
+            );
+
+            (await service.GetProfileDefinitionAsync(ProfileName, null))
+                .Should()
+                .NotBeNull(string.Join(Environment.NewLine, logger.Messages));
+            logger.Messages.Should().NotContain(logged => logged.Level >= LogLevel.Warning);
+        }
+
+        // The Object element comes first, so, as in the ODS/API, it is the rule for contentStandard,
+        // and the element after it never applies, whether it is a Collection element or another
+        // Object element.
+        [TestCase("Collection")]
+        [TestCase("Object")]
+        public async Task It_loads_an_IncludeOnly_property_naming_a_collection_inside_a_displaced_rule_and_applies_the_first_rule(
+            string displacedElement
+        )
+        {
+            (CachedProfileService service, CapturingLogger logger) = CreateCatalog(
+                Resource(
+                    "LearningStandard",
+                    "IncludeAll",
+                    $"""
+                    <Object name="contentStandard" memberSelection="IncludeAll"/>
+                    <{displacedElement} name="contentStandard" memberSelection="IncludeOnly">
+                        <Property name="authors"/>
+                    </{displacedElement}>
+                    """
+                )
+            );
+
+            (await service.GetProfileDefinitionAsync(ProfileName, null))
+                .Should()
+                .NotBeNull(string.Join(Environment.NewLine, logger.Messages));
+            logger.Messages.Should().NotContain(logged => logged.Level >= LogLevel.Warning);
+
+            foreach (
+                (ProfileUsageType usageType, RequestMethod method) in new[]
+                {
+                    (ProfileUsageType.Readable, RequestMethod.GET),
+                    (ProfileUsageType.Writable, RequestMethod.PUT),
+                }
+            )
+            {
+                ProfileResolutionResult result = await service.ResolveProfileAsync(
+                    new ParsedProfileHeader("LearningStandard", ProfileName, usageType),
+                    method,
+                    "Ed-Fi",
+                    "LearningStandard",
+                    applicationId: 1,
+                    tenantId: null
+                );
+
+                result.IsSuccess.Should().BeTrue(result.Error?.Detail);
+                ResourceProfile resourceProfile = result.ProfileContext!.ResourceProfile;
+                ContentTypeDefinition contentType =
+                    method == RequestMethod.GET
+                        ? resourceProfile.ReadContentType!
+                        : resourceProfile.WriteContentType!;
+                contentType.CollectionRulesByName.Should().BeEmpty();
+                ObjectRule contentStandard = contentType
+                    .ObjectRulesByName.Should()
+                    .ContainSingle()
+                    .Which.Value;
+                contentStandard.Name.Should().Be("contentStandard");
+                contentStandard
+                    .MemberSelection.Should()
+                    .Be(MemberSelection.IncludeAll, "the IncludeAll Object element comes first");
+                contentStandard.Properties.Should().BeNullOrEmpty();
+            }
+        }
+
+        // The same elements in the other order: the IncludeOnly element comes first and applies, so
+        // its Property element naming the authors collection makes the profile invalid.
+        [TestCase("Collection")]
+        [TestCase("Object")]
+        public async Task It_rejects_an_IncludeOnly_property_naming_a_collection_in_the_first_of_two_rules_for_a_member(
+            string firstElement
+        )
+        {
+            (CachedProfileService service, CapturingLogger logger) = CreateCatalog(
+                Resource(
+                    "LearningStandard",
+                    "IncludeAll",
+                    $"""
+                    <{firstElement} name="contentStandard" memberSelection="IncludeOnly">
+                        <Property name="authors"/>
+                    </{firstElement}>
+                    <Object name="contentStandard" memberSelection="IncludeAll"/>
+                    """
+                )
+            );
+
+            (await service.GetProfileDefinitionAsync(ProfileName, null)).Should().BeNull();
+            logger
+                .Messages.Should()
+                .ContainSingle(logged => logged.Message.StartsWith("Profile validation failed with errors."))
+                .Which.Message.Should()
+                .Contain("authors")
+                .And.Contain("names a collection");
+
+            ProfileResolutionResult result = await service.ResolveProfileAsync(
+                new ParsedProfileHeader("LearningStandard", ProfileName, ProfileUsageType.Writable),
+                RequestMethod.PUT,
+                "Ed-Fi",
+                "LearningStandard",
+                applicationId: 1,
+                tenantId: null
+            );
+
+            result.IsSuccess.Should().BeFalse();
+            result.Error!.StatusCode.Should().Be(406);
+        }
+
+        [TestCase(
+            "School",
+            """<Property name="nameOfInstitution"/><Property name="gradeLevels"/>""",
+            "Property gradeLevels in read content type IncludeOnly names a collection",
+            ProfileUsageType.Readable
+        )]
+        [TestCase(
+            "LearningStandard",
+            """<Property name="description"/><Property name="contentStandard"/>""",
+            "Property contentStandard in write content type IncludeOnly names an object that is not a reference",
+            ProfileUsageType.Writable
+        )]
+        public async Task It_rejects_an_IncludeOnly_property_naming_a_collection_or_an_object_and_answers_406(
+            string resourceName,
+            string rules,
+            string message,
+            ProfileUsageType usageType
+        )
+        {
+            (CachedProfileService service, CapturingLogger logger) = CreateCatalog(
+                Resource(resourceName, "IncludeOnly", rules)
+            );
+
+            (await service.GetProfileDefinitionAsync(ProfileName, null)).Should().BeNull();
+            LoggedMessage record = logger
+                .Messages.Should()
+                .ContainSingle(logged => logged.Message.StartsWith("Profile validation failed with errors."))
+                .Subject;
+            record.Level.Should().Be(LogLevel.Error, record.Message);
+            record.Message.Should().Contain(message);
+
+            ProfileResolutionResult result = await service.ResolveProfileAsync(
+                new ParsedProfileHeader(resourceName, ProfileName, usageType),
+                usageType == ProfileUsageType.Readable ? RequestMethod.GET : RequestMethod.PUT,
+                "Ed-Fi",
+                resourceName,
+                applicationId: 1,
+                tenantId: null
+            );
+
+            result.IsSuccess.Should().BeFalse();
+            result.Error!.StatusCode.Should().Be(406);
+            result.Error.ErrorType.Should().Be("urn:ed-fi:api:profile:invalid-profile-usage");
         }
     }
 }

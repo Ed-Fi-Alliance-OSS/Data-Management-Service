@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    A visible collection whose IncludeAll rule names the reference that keys its items as an
+    IncludeOnly Object that lists only namespace. As in the ODS/API, an IncludeOnly rule always
+    includes the key members, so each requiredAssessments item keeps its whole assessmentReference
+    on read and write, and writes match items by it.
+-->
+<Profile name="RequiredAssessment-AssessmentReference-IncludeOnly-Namespace">
+    <Resource name="GraduationPlan">
+        <ReadContentType memberSelection="IncludeAll">
+            <Collection name="requiredAssessments" memberSelection="IncludeAll">
+                <Object name="assessmentReference" memberSelection="IncludeOnly">
+                    <Property name="namespace" />
+                </Object>
+            </Collection>
+        </ReadContentType>
+        <WriteContentType memberSelection="IncludeAll">
+            <Collection name="requiredAssessments" memberSelection="IncludeAll">
+                <Object name="assessmentReference" memberSelection="IncludeOnly">
+                    <Property name="namespace" />
+                </Object>
+            </Collection>
+        </WriteContentType>
+    </Resource>
+</Profile>

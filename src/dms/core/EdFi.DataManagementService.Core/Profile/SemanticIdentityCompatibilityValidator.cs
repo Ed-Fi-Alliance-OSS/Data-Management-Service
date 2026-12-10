@@ -24,6 +24,12 @@ namespace EdFi.DataManagementService.Core.Profile;
 /// orchestration) or the production adapter factory (DMS-1106) calls this when
 /// a writable profile is first associated with a resource's compiled scope catalog.
 /// </para>
+/// <para>
+/// A profile from the profile catalog does not fail this gate: validation rejects an
+/// ExcludeOnly rule inside an item that excludes a key member, and
+/// <see cref="ProfileCollectionItemKeyIncluder"/> adds the key members an IncludeOnly collection
+/// rule leaves out. The gate stays as an invariant check.
+/// </para>
 /// </remarks>
 internal static class SemanticIdentityCompatibilityValidator
 {

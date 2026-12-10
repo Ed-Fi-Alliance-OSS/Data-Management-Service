@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    An addresses rule that lists only the optional localeDescriptor, with the item key the catalog
+    adds, and filters items on that localeDescriptor. As in the ODS/API, an address without a
+    locale matches no listed value, so the IncludeOnly filter leaves it out.
+-->
+<Profile name="School-Addresses-Filter-LocaleDescriptor">
+    <Resource name="School">
+        <ReadContentType memberSelection="IncludeAll">
+            <Collection name="addresses" memberSelection="IncludeOnly">
+                <Property name="localeDescriptor" />
+                <Filter propertyName="localeDescriptor" filterMode="IncludeOnly">
+                    <Value>uri://ed-fi.org/LocaleDescriptor#City</Value>
+                </Filter>
+            </Collection>
+        </ReadContentType>
+    </Resource>
+</Profile>

@@ -36,29 +36,80 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
         string PathPrefix,
         HashSet<string>? IdentityPaths,
         ResourceKeys? Keys,
-        IReadOnlyList<CollectionItemKeyPath>? ItemKeyPaths = null
+        IReadOnlyList<CollectionItemKeyPath>? ItemKeyPaths = null,
+        MemberSelection Selection = MemberSelection.IncludeAll,
+        bool InsideExcludedMember = false,
+        bool InsideDisplacedRule = false
     )
     {
         public ValidationContext WithPathPrefix(string newPrefix) => this with { PathPrefix = newPrefix };
 
         /// <summary>
-        /// Sets the identity paths an ExcludeOnly rule at this level must not exclude: those of the
-        /// resource and those of each collection item. Collection segments are written <c>[]</c>, the
-        /// form <see cref="PathPrefix"/> uses.
+        /// Moves inside a rule that an earlier rule for the same member displaces, when
+        /// <paramref name="displaced"/> is true. The ODS/API applies only the first element that
+        /// names a member, so neither it nor DMS reads the rules at that level or under it.
+        /// </summary>
+        public ValidationContext ForDisplacedRule(bool displaced) =>
+            displaced ? this with { InsideDisplacedRule = true } : this;
+
+        /// <summary>
+        /// Moves to the rule for a member that the rule at this level lists: sets that rule's
+        /// member selection, and the identity paths an ExcludeOnly rule there must not exclude:
+        /// those of the resource and those of each collection item. Collection segments are
+        /// written <c>[]</c>, the form <see cref="PathPrefix"/> uses. A member that an ExcludeOnly
+        /// rule lists is excluded whole, so the new level and every level under it are inside an
+        /// excluded member. The root context's own selection is IncludeAll, so the content type's
+        /// rule is not.
         /// </summary>
         public ValidationContext ForMemberSelection(MemberSelection memberSelection)
         {
+            bool insideExcludedMember = InsideExcludedMember || Selection == MemberSelection.ExcludeOnly;
+
             if (memberSelection != MemberSelection.ExcludeOnly || Keys is null)
             {
-                return this with { IdentityPaths = null, ItemKeyPaths = null };
+                return this with
+                {
+                    Selection = memberSelection,
+                    IdentityPaths = null,
+                    ItemKeyPaths = null,
+                    InsideExcludedMember = insideExcludedMember,
+                };
             }
 
             return this with
             {
+                Selection = memberSelection,
                 IdentityPaths = Keys.IdentityPaths,
                 ItemKeyPaths = Keys.ItemKeyPaths,
+                InsideExcludedMember = insideExcludedMember,
             };
         }
+
+        /// <summary>
+        /// The kind of structure a Property rule that lists <paramref name="memberName"/> would
+        /// include under an IncludeOnly rule at this level: a collection, or an object that is not a
+        /// reference object. As in the ODS/API, a Property rule cannot include either, so the
+        /// profile is invalid. <see cref="ProfileStructuralKind.None"/> under any other member
+        /// selection, for a scalar, a descriptor or a reference object, inside a member an
+        /// ExcludeOnly rule lists, and inside a rule an earlier rule for the same member displaces:
+        /// the ODS/API reads the rules in neither place, because it excludes the member before it
+        /// reads them, or applies only the first rule for the member.
+        /// </summary>
+        public ProfileStructuralKind StructureIncludedByProperty(
+            JsonObject schemaProperties,
+            string memberName
+        ) =>
+            Selection == MemberSelection.IncludeOnly
+            && Keys is not null
+            && !InsideExcludedMember
+            && !InsideDisplacedRule
+                ? ProfileStructuralMembers.KindOf(
+                    schemaProperties,
+                    memberName,
+                    $"$.{PathPrefix}{memberName}",
+                    Keys.ReferenceObjectPaths
+                )
+                : ProfileStructuralKind.None;
 
         /// <summary>
         /// Whether an ExcludeOnly rule at this level that lists <paramref name="memberName"/>
@@ -90,11 +141,15 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
     /// <summary>
     /// The identity members of one resource, resolved once for all of its content types: the
     /// resource's identity paths from the API schema, and the key members of its collection items
-    /// from the compiled relational model (see <see cref="ProfileCollectionItemKeys"/>).
+    /// from the compiled relational model (see <see cref="ProfileCollectionItemKeys"/>). Also the
+    /// paths of the resource's reference objects (see
+    /// <see cref="ProfileStructuralMembers.ReferenceObjectPaths"/>), with collection segments
+    /// written <c>[]</c>.
     /// </summary>
     private sealed record ResourceKeys(
         HashSet<string> IdentityPaths,
-        IReadOnlyList<CollectionItemKeyPath> ItemKeyPaths
+        IReadOnlyList<CollectionItemKeyPath> ItemKeyPaths,
+        IReadOnlySet<string> ReferenceObjectPaths
     );
 
     /// <summary>
@@ -114,6 +169,11 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
     /// - ExcludeOnly mode: All references must exist and none may be or contain an identity
     ///   member (errors if not): a resource identity member, or a key member of a collection
     ///   item from <paramref name="collectionItemKeys"/>
+    /// - IncludeOnly mode, at any level: a Property rule must not name a collection or an object
+    ///   that is not a reference object (errors if it does), as in the ODS/API. A rule inside a
+    ///   member that an ExcludeOnly rule lists is exempt, because that member is excluded whole,
+    ///   as is a rule inside a rule that an earlier rule for the same member displaces, because
+    ///   only the first rule for a member applies. Other checks still cover both.
     /// - A Collection or Object rule must name a member of that kind (errors if not). Profiles are
     ///   loaded through <see cref="ProfileMemberKindCanonicalizer" /> first, which moves each such
     ///   rule to the kind of the member it names, so this guards only definitions not canonicalized.
@@ -200,16 +260,6 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
     }
 
     /// <summary>
-    /// Gets all project schemas (core + extensions) from the API schema documents.
-    /// </summary>
-    private static IEnumerable<ProjectSchema> GetProjectSchemas(ApiSchemaDocuments apiSchemaDocuments)
-    {
-        return new[] { apiSchemaDocuments.GetCoreProjectSchema() }.Concat(
-            apiSchemaDocuments.GetExtensionProjectSchemas()
-        );
-    }
-
-    /// <summary>
     /// Validates all resources in the profile definition in a single pass.
     /// Checks both resource existence and member selection validation.
     /// </summary>
@@ -221,18 +271,19 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
     {
         var failures = new List<ValidationFailure>();
         var apiSchemaDocuments = effectiveApiSchemaProvider.Documents;
-        var projectSchemas = GetProjectSchemas(apiSchemaDocuments);
 
         foreach (var resourceProfile in profileDefinition.Resources)
         {
-            // Find the resource schema across core and extensions (single traversal)
-            (JsonNode? resourceSchemaNode, ProjectName projectName) = FindResourceSchemaNode(
-                resourceProfile.ResourceName,
-                projectSchemas
+            // The resource the element names: by its logicalSchema, or else the core resource or the
+            // one extension resource of its name.
+            ProfileResourceBinding? binding = ProfileResourceBinder.Bind(
+                resourceProfile,
+                apiSchemaDocuments,
+                out string bindingFailure
             );
 
             // Resource doesn't exist - add error and skip member validation
-            if (resourceSchemaNode is null)
+            if (binding is null)
             {
                 failures.Add(
                     new ValidationFailure(
@@ -240,7 +291,7 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
                         profileDefinition.ProfileName,
                         resourceProfile.ResourceName,
                         null,
-                        $"Resource '{resourceProfile.ResourceName}' does not exist in the API schema."
+                        bindingFailure
                     )
                 );
                 continue;
@@ -250,8 +301,8 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
             failures.AddRange(
                 ValidateResourceMemberSelection(
                     resourceProfile,
-                    resourceSchemaNode,
-                    projectName,
+                    binding.ResourceSchemaNode,
+                    binding.ProjectSchema.ProjectName,
                     profileDefinition.ProfileName,
                     collectionItemKeys
                 )
@@ -259,28 +310,6 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
         }
 
         return failures;
-    }
-
-    /// <summary>
-    /// Finds the resource schema node, and the project that defines it, by searching through all
-    /// project schemas once.
-    /// </summary>
-    private static (JsonNode? ResourceSchemaNode, ProjectName ProjectName) FindResourceSchemaNode(
-        string resourceName,
-        IEnumerable<ProjectSchema> projectSchemas
-    )
-    {
-        foreach (var projectSchema in projectSchemas)
-        {
-            var resourceNode = projectSchema.FindResourceSchemaNodeByResourceName(
-                new ResourceName(resourceName)
-            );
-            if (resourceNode is not null)
-            {
-                return (resourceNode, projectSchema.ProjectName);
-            }
-        }
-        return (null, default);
     }
 
     /// <summary>
@@ -338,7 +367,14 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
             identityPaths.UnionWith(DescriptorIdentityPaths);
         }
 
-        var resourceKeys = new ResourceKeys(identityPaths, itemKeyPaths);
+        var resourceKeys = new ResourceKeys(
+            identityPaths,
+            itemKeyPaths,
+            ProfileStructuralMembers
+                .ReferenceObjectPaths(resourceSchemaNode)
+                .Select(path => path.Replace("[*]", "[]"))
+                .ToHashSet(StringComparer.Ordinal)
+        );
 
         // Validate ReadContentType members
         if (resourceProfile.ReadContentType is not null)
@@ -638,6 +674,59 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
     }
 
     /// <summary>
+    /// Returns an error when an IncludeOnly rule at <paramref name="context"/>'s level lists
+    /// <paramref name="memberName"/> in a Property rule and the member is a collection or an object
+    /// that is not a reference object, otherwise null. As in the ODS/API, such a profile is invalid:
+    /// a Collection or Object rule includes the member. Null inside a member an ExcludeOnly rule
+    /// lists, which the ODS/API excludes without reading the rules under it, and inside a rule an
+    /// earlier rule for the same member displaces, which the ODS/API never applies.
+    /// </summary>
+    private static ValidationFailure? CheckStructureIncludedByProperty(
+        string memberName,
+        JsonObject schemaProperties,
+        string location,
+        ValidationContext context
+    )
+    {
+        string? description = context.StructureIncludedByProperty(schemaProperties, memberName) switch
+        {
+            ProfileStructuralKind.Collection =>
+                "a collection, which a Property rule cannot include. Use a Collection rule",
+            ProfileStructuralKind.Object =>
+                "an object that is not a reference, which a Property rule cannot include. Use an Object rule",
+            _ => null,
+        };
+
+        return description is null
+            ? null
+            : new ValidationFailure(
+                ValidationSeverity.Error,
+                context.ProfileName,
+                context.ResourceName,
+                $"{context.PathPrefix}{memberName}",
+                $"Property '{memberName}' in {location} IncludeOnly names {description}."
+            );
+    }
+
+    /// <summary>
+    /// Pairs each of <paramref name="rules"/> with whether an earlier one names the same member. As
+    /// in the ODS/API, only the first rule for a member applies, and the validated profile keeps
+    /// each rule that <see cref="ProfileMemberKindCanonicalizer"/> displaces after the rule that
+    /// wins.
+    /// </summary>
+    private static IEnumerable<(T Rule, bool Displaced)> WithDisplacement<T>(
+        IEnumerable<T> rules,
+        Func<T, string> nameOf
+    )
+    {
+        HashSet<string> names = new(StringComparer.Ordinal);
+        foreach (T rule in rules)
+        {
+            yield return (rule, !names.Add(nameOf(rule)));
+        }
+    }
+
+    /// <summary>
     /// Adds an error when an ExcludeOnly rule lists an object or collection that holds a resource
     /// identity member. The rule excludes the listed member in full, identity included.
     /// </summary>
@@ -761,13 +850,25 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
                         )
                     );
                 }
+                else if (
+                    CheckStructureIncludedByProperty(
+                        property.Name,
+                        schemaProperties,
+                        $"{context.ContentTypeName} content type",
+                        context
+                    )
+                    is ValidationFailure structureFailure
+                )
+                {
+                    propertyFailures.Add(structureFailure);
+                }
 
                 return propertyFailures;
             })
         );
 
         // Validate objects
-        foreach (var obj in contentType.Objects)
+        foreach (var (obj, displaced) in WithDisplacement(contentType.Objects, rule => rule.Name))
         {
             if (ServerGeneratedFieldNames.Contains(obj.Name))
             {
@@ -802,14 +903,17 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
                     ValidateObjectRuleMembers(
                         obj,
                         nestedProperties,
-                        context.WithPathPrefix($"{obj.Name}.").ForMemberSelection(obj.MemberSelection)
+                        context
+                            .WithPathPrefix($"{obj.Name}.")
+                            .ForMemberSelection(obj.MemberSelection)
+                            .ForDisplacedRule(displaced)
                     )
                 );
             }
         }
 
         // Validate collections
-        foreach (var collection in contentType.Collections)
+        foreach (var (collection, displaced) in WithDisplacement(contentType.Collections, rule => rule.Name))
         {
             if (ServerGeneratedFieldNames.Contains(collection.Name))
             {
@@ -847,6 +951,7 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
                         context
                             .WithPathPrefix($"{collection.Name}[].")
                             .ForMemberSelection(collection.MemberSelection)
+                            .ForDisplacedRule(displaced)
                     )
                 );
             }
@@ -1230,6 +1335,18 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
                         )
                     );
                 }
+                else if (
+                    CheckStructureIncludedByProperty(
+                        property.Name,
+                        schemaProperties,
+                        $"{containerName} ({context.ContentTypeName} content type)",
+                        context
+                    )
+                    is ValidationFailure structureFailure
+                )
+                {
+                    propertyFailures.Add(structureFailure);
+                }
 
                 return propertyFailures;
             })
@@ -1247,7 +1364,7 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
     {
         var failures = new List<ValidationFailure>();
 
-        foreach (var nestedObj in nestedObjects)
+        foreach (var (nestedObj, displaced) in WithDisplacement(nestedObjects, rule => rule.Name))
         {
             if (ServerGeneratedFieldNames.Contains(nestedObj.Name))
             {
@@ -1286,6 +1403,7 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
                     context
                         .WithPathPrefix($"{context.PathPrefix}{nestedObj.Name}.")
                         .ForMemberSelection(nestedObj.MemberSelection)
+                        .ForDisplacedRule(displaced)
                 )
             );
         }
@@ -1302,7 +1420,7 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
     {
         var failures = new List<ValidationFailure>();
 
-        foreach (var collection in collections)
+        foreach (var (collection, displaced) in WithDisplacement(collections, rule => rule.Name))
         {
             if (ServerGeneratedFieldNames.Contains(collection.Name))
             {
@@ -1341,6 +1459,7 @@ internal class ProfileDataValidator(ILogger<ProfileDataValidator> logger) : IPro
                     context
                         .WithPathPrefix($"{context.PathPrefix}{collection.Name}[].")
                         .ForMemberSelection(collection.MemberSelection)
+                        .ForDisplacedRule(displaced)
                 )
             );
         }

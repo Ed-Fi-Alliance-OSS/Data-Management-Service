@@ -7,6 +7,9 @@ using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
+using EdFi.DataManagementService.Backend.External;
+using EdFi.DataManagementService.Backend.Plans;
+using EdFi.DataManagementService.Core.ApiSchema;
 using EdFi.DataManagementService.Core.Pipeline;
 using EdFi.DataManagementService.Core.Profile;
 using Json.Pointer;
@@ -38,8 +41,15 @@ internal class DocumentValidator(ICompiledSchemaCache schemaCache) : IDocumentVa
     };
 
     /// <summary>
+    /// A descriptor's identity is its namespace and codeValue, which not every API schema lists in
+    /// identityJsonPaths.
+    /// </summary>
+    private static readonly string[] DescriptorIdentityJsonPaths = ["$.namespace", "$.codeValue"];
+
+    /// <summary>
     /// Returns the collections, objects and extensions that the request's writable profile
-    /// excludes in full, or an empty list without a writable profile.
+    /// excludes in full and the required scalars it hides, or an empty list without a writable
+    /// profile.
     /// </summary>
     private static IReadOnlyList<ExcludedRequestMember> FindExcludedMembers(RequestInfo requestInfo)
     {
@@ -48,24 +58,74 @@ internal class DocumentValidator(ICompiledSchemaCache schemaCache) : IDocumentVa
                 ? requestInfo.ProfileContext.ResourceProfile.WriteContentType
                 : null;
 
-        if (writeContentType is null)
+        // An IncludeAll rule with no Object, Collection or Extension rule below it hides no member,
+        // so there is nothing to find.
+        if (writeContentType is null || IsUnrestricted(writeContentType))
         {
             return [];
+        }
+
+        ResourceSchema resourceSchema = requestInfo.ResourceSchema;
+        IEnumerable<string> resourceIdentityJsonPaths = resourceSchema.IdentityJsonPaths.Select(static path =>
+            path.Value
+        );
+        if (resourceSchema.IsDescriptor)
+        {
+            resourceIdentityJsonPaths = resourceIdentityJsonPaths.Union(DescriptorIdentityJsonPaths);
         }
 
         // The insert schema has the same members as the update schema, which only adds "id",
         // and the resource schema keeps it, whereas the update schema is copied on first use.
         return ProfileExcludedRequestMembers.Find(
-            requestInfo.ResourceSchema.JsonSchemaForInsert,
+            resourceSchema.JsonSchemaForInsert,
             writeContentType,
-            [.. requestInfo.ResourceSchema.IdentityJsonPaths.Select(static path => path.Value)]
+            [.. resourceIdentityJsonPaths],
+            resourceSchema
+                .DocumentPaths.Where(static path => path.IsReference && !path.IsDescriptor)
+                .SelectMany(static path => path.ReferenceJsonPathsElements)
+                .Select(static element => element.ReferenceJsonPath.Value),
+            CollectionItemKeyJsonPaths(requestInfo)
         );
     }
 
     /// <summary>
+    /// Returns the paths of the key members of the requested resource's collection items, from its
+    /// model in the request's compiled mapping set, such as
+    /// <c>$.identificationCodes[*].courseIdentificationSystemDescriptor</c>, or null when the
+    /// request has no mapping set or the mapping set no model of the resource.
+    /// </summary>
+    private static IReadOnlyList<string>? CollectionItemKeyJsonPaths(RequestInfo requestInfo) =>
+        requestInfo.MappingSet is MappingSet mappingSet
+        && mappingSet.TryGetConcreteResourceModel(
+            new QualifiedResourceName(
+                requestInfo.ProjectSchema.ProjectName.Value,
+                requestInfo.ResourceSchema.ResourceName.Value
+            ),
+            out ConcreteResourceModel? resourceModel
+        )
+            ?
+            [
+                .. ProfileCollectionItemKeys
+                    .KeyPathsOf(resourceModel)
+                    .Select(static key => key.KeyPath.Replace("[]", "[*]", StringComparison.Ordinal)),
+            ]
+            : null;
+
+    /// <summary>
+    /// Whether a writable content type shows every member: IncludeAll, with no Object, Collection
+    /// or Extension rule below it that could hide one. Property rules hide nothing under IncludeAll.
+    /// </summary>
+    private static bool IsUnrestricted(ContentTypeDefinition writeContentType) =>
+        writeContentType.MemberSelection == MemberSelection.IncludeAll
+        && writeContentType.Objects.Count == 0
+        && writeContentType.Collections.Count == 0
+        && writeContentType.Extensions.Count == 0;
+
+    /// <summary>
     /// Returns the compiled request schema. Under a writable profile, the required collections
-    /// and objects the profile excludes in full are not required: the write keeps their stored
-    /// values, and creatability refuses a create that needs them.
+    /// and objects the profile excludes in full, and the required scalars it hides, are not
+    /// required: the write keeps their stored values, and creatability refuses a create that needs
+    /// them.
     /// </summary>
     private JsonSchema GetSchema(
         RequestInfo requestInfo,
@@ -103,6 +163,7 @@ internal class DocumentValidator(ICompiledSchemaCache schemaCache) : IDocumentVa
 
         // The write discards what the request sends for a member the profile excludes in full, so
         // it is not validated: neither this schema nor the decimal validation that follows sees it.
+        // A submitted scalar the profile hides is still validated, whether or not it is required.
         ProfileExcludedRequestMembers.RemoveFrom(requestInfo.ParsedBody, excludedMembers);
 
         var resourceSchemaValidator = GetSchema(requestInfo, excludedMembers);

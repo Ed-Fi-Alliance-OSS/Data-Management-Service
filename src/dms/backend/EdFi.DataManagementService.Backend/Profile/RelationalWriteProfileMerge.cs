@@ -7,6 +7,7 @@ using System.Collections.Immutable;
 using System.Text.Json.Nodes;
 using EdFi.DataManagementService.Backend.External;
 using EdFi.DataManagementService.Backend.External.Plans;
+using EdFi.DataManagementService.Backend.Plans;
 using EdFi.DataManagementService.Core.External.Model;
 using EdFi.DataManagementService.Core.Profile;
 
@@ -181,36 +182,46 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
         );
 
         // Request-side ancestor chains are rewritten to the stored spelling of a parent the request
-        // names in another case (SQL Server only), so every lookup the walker and the aligned and
-        // inlined scope synthesis key by the stored parent finds the request-side entries.
+        // names in another spelling the database equates, such as a descriptor URI in another letter
+        // case, on either engine, or a string the SQL Server identity collation equates, so every lookup
+        // the walker, the aligned and inlined scope synthesis and the object-creatability check below
+        // key by the stored parent finds the request-side entries.
         request = request with
         {
             ProfileRequest = AlignRequestAncestorsToStoredIdentities(
                 request.ProfileRequest,
                 request.ProfileAppliedContext,
                 request.WritePlan,
-                resolvedReferenceLookups
+                resolvedReferenceLookups,
+                request.CurrentState
             ),
         };
 
-        // Honor Core's deferred C4 creatability for flattened root-table-owned
-        // embedded-object non-collection scopes. Per-scope creatability is otherwise enforced
-        // only for the root resource via RootResourceCreatable, for separate-table scopes via
-        // the separate-table decider, and for collection items via the collection planner. A
-        // flattened scope such as the Assessment contentStandard has no separate table, so its
-        // non-creatable result would be dropped and a non-creatable create silently allowed.
+        // Honor Core's deferred C4 creatability for flattened embedded-object non-collection
+        // scopes, owned by the root table or by a collection item's table. Per-scope
+        // creatability is otherwise enforced only for the root resource via
+        // RootResourceCreatable, for separate-table scopes via the separate-table decider, and
+        // for collection items via the collection planner. A flattened scope such as the
+        // Assessment contentStandard, or the performanceLevel of a GraduationPlan
+        // requiredAssessments item, has no separate table, so its non-creatable result would be
+        // dropped and a non-creatable create silently allowed, even inside a matched item. A scope
+        // on the root row is refused here, before the root merge. A scope inside a collection item
+        // is refused after it, with the merged root, as the collection planner's refusals are.
         var flattenedScopeTableScopes = new HashSet<string>(
             request.WritePlan.TablePlansInDependencyOrder.Select(plan => plan.TableModel.JsonScope.Canonical),
             StringComparer.Ordinal
         );
-        ProfileCreatabilityRejection? flattenedScopeRejection = DetectFlattenedScopeCreatabilityRejection(
+        var storedScopeStates = request.ProfileAppliedContext?.StoredScopeStates
+            ?? ImmutableArray<StoredScopeState>.Empty;
+        ProfileCreatabilityRejection? rootRowScopeRejection = DetectFlattenedScopeCreatabilityRejection(
             request.ProfileRequest.RequestScopeStates,
-            request.ProfileAppliedContext?.StoredScopeStates ?? ImmutableArray<StoredScopeState>.Empty,
-            flattenedScopeTableScopes
+            storedScopeStates,
+            flattenedScopeTableScopes,
+            insideCollectionItems: false
         );
-        if (flattenedScopeRejection is not null)
+        if (rootRowScopeRejection is not null)
         {
-            return ProfileMergeOutcome.Reject(flattenedScopeRejection);
+            return ProfileMergeOutcome.Reject(rootRowScopeRejection);
         }
 
         // Per-table accumulators keyed by DbTableName. Pre-seed one builder per
@@ -239,6 +250,23 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
             // key unification, but do not match collections whose reference identities may be unresolved.
             // The executor runs authorization-only and returns the deferred reference conflict if allowed.
             return new ProfileMergeOutcome { AuthorizationRootTableState = rootTableState };
+        }
+
+        // Proposed authorization precedes this refusal, as it precedes the collection planner's, and
+        // like those refusals it is not checked while missing references are deferred.
+        ProfileCreatabilityRejection? collectionItemScopeRejection =
+            DetectFlattenedScopeCreatabilityRejection(
+                request.ProfileRequest.RequestScopeStates,
+                storedScopeStates,
+                flattenedScopeTableScopes,
+                insideCollectionItems: true
+            );
+        if (collectionItemScopeRejection is not null)
+        {
+            return ProfileMergeOutcome.Reject(collectionItemScopeRejection) with
+            {
+                AuthorizationRootTableState = rootTableState,
+            };
         }
 
         try
@@ -434,61 +462,75 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
     }
 
     /// <summary>
-    /// Detects a flattened (root-table-owned) embedded-object non-collection scope that Core's
-    /// C4 marked non-creatable and that is being newly created (request VisiblePresent, no
-    /// matching visible stored scope). Mirrors the separate-table decider's RejectCreateDenied
-    /// for the flattened case the separate-table / collection paths do not reach. Returns null
-    /// when no such scope is found.
+    /// Detects a flattened embedded-object non-collection scope, owned by the root table or by a
+    /// collection item's table, that Core's C4 marked non-creatable and that is being newly
+    /// created (request VisiblePresent, no visible stored scope at the same address, which
+    /// includes the ancestor collection items). Mirrors the separate-table decider's
+    /// RejectCreateDenied for the flattened case the separate-table decider and the collection
+    /// planner do not reach, including an object a request adds to a matched collection item.
+    /// Checks only the scopes inside collection items when <paramref name="insideCollectionItems"/>
+    /// is true, and only the scopes on the root row otherwise. Returns null when no such scope is
+    /// found.
     /// </summary>
     internal static ProfileCreatabilityRejection? DetectFlattenedScopeCreatabilityRejection(
         IReadOnlyList<RequestScopeState> requestScopeStates,
         IReadOnlyList<StoredScopeState> storedScopeStates,
-        IReadOnlySet<string> tableScopes
+        IReadOnlySet<string> tableScopes,
+        bool insideCollectionItems
     )
     {
-        RequestScopeState? denied = requestScopeStates.FirstOrDefault(requestScope =>
-            IsNonCreatableFlattenedScopeCreate(requestScope, storedScopeStates, tableScopes)
-        );
+        // Core also marks an object that already exists non-creatable, so an update looks up each
+        // object it keeps. Index the visible stored addresses once, on the first lookup.
+        HashSet<ScopeInstanceAddress>? visibleStoredAddresses = null;
 
-        return denied is null
-            ? null
-            : new ProfileCreatabilityRejection(
-                denied.Address.JsonScope,
-                $"Profile forbids creation of new visible scope '{denied.Address.JsonScope}'."
+        foreach (var requestScope in requestScopeStates)
+        {
+            if (!IsNonCreatableFlattenedScope(requestScope, tableScopes, insideCollectionItems))
+            {
+                continue;
+            }
+
+            visibleStoredAddresses ??= new HashSet<ScopeInstanceAddress>(
+                storedScopeStates
+                    .Where(stored => stored.Visibility == ProfileVisibilityKind.VisiblePresent)
+                    .Select(stored => stored.Address),
+                ScopeInstanceAddressComparer.Instance
             );
+
+            // A visible stored scope means this is an update/preserve, not a create.
+            if (!visibleStoredAddresses.Contains(requestScope.Address))
+            {
+                return new ProfileCreatabilityRejection(
+                    requestScope.Address.JsonScope,
+                    $"Profile forbids creation of new visible scope '{requestScope.Address.JsonScope}'."
+                );
+            }
+        }
+
+        return null;
     }
 
-    private static bool IsNonCreatableFlattenedScopeCreate(
+    private static bool IsNonCreatableFlattenedScope(
         RequestScopeState requestScope,
-        IReadOnlyList<StoredScopeState> storedScopeStates,
-        IReadOnlySet<string> tableScopes
+        IReadOnlySet<string> tableScopes,
+        bool insideCollectionItems
     )
     {
         string scope = requestScope.Address.JsonScope;
+        bool isInsideCollectionItem = !requestScope.Address.AncestorCollectionInstances.IsDefaultOrEmpty;
 
-        // Root creatability is enforced via RootResourceCreatable; scopes with their own table
-        // via the separate-table decider; scopes nested in collections per-item by the walker.
-        // Only flattened (root-table-owned) non-collection scopes reach this enforcement.
-        if (
-            scope == "$"
-            || !requestScope.Address.AncestorCollectionInstances.IsEmpty
-            || tableScopes.Contains(scope)
-        )
+        // Root creatability is enforced via RootResourceCreatable and scopes with their own table
+        // via the separate-table decider. A flattened non-collection scope, owned by the root
+        // table or by a collection item's table, reaches this enforcement: the collection
+        // planner decides only whether an item may be created, so an object a request adds to
+        // a stored item is checked here, against the stored scope of the same item.
+        if (scope == "$" || tableScopes.Contains(scope) || isInsideCollectionItem != insideCollectionItems)
         {
             return false;
         }
 
-        // Only a newly created, visible, non-creatable scope is denied.
-        if (requestScope.Visibility != ProfileVisibilityKind.VisiblePresent || requestScope.Creatable)
-        {
-            return false;
-        }
-
-        // A visible stored scope means this is an update/preserve, not a create.
-        return !storedScopeStates.Any(stored =>
-            stored.Visibility == ProfileVisibilityKind.VisiblePresent
-            && ScopeInstanceAddressComparer.ScopeInstanceAddressEquals(stored.Address, requestScope.Address)
-        );
+        // Only a visible, non-creatable scope can be a denied create.
+        return requestScope.Visibility == ProfileVisibilityKind.VisiblePresent && !requestScope.Creatable;
     }
 
     /// <summary>
@@ -2855,13 +2897,15 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
     )
     {
         var scalarParts = sameReferenceParts
-            .Where(part =>
-            {
-                var column = tablePlan.TableModel.Columns.FirstOrDefault(c =>
-                    c.ColumnName.Equals(part.IdentityBinding.Column)
-                );
-                return column is not null && column.Kind != ColumnKind.DescriptorFk;
-            })
+            .Select(part =>
+                (
+                    Part: part,
+                    Column: tablePlan.TableModel.Columns.FirstOrDefault(c =>
+                        c.ColumnName.Equals(part.IdentityBinding.Column)
+                    )
+                )
+            )
+            .Where(scalar => scalar.Column is not null && scalar.Column.Kind != ColumnKind.DescriptorFk)
             .ToArray();
 
         if (scalarParts.Length == 0)
@@ -2875,7 +2919,7 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
         {
             var allScalarsMatch = true;
 
-            foreach (var scalarPart in scalarParts)
+            foreach (var (scalarPart, scalarColumn) in scalarParts)
             {
                 var storedPart = identity[scalarPart.IdentityIndex];
 
@@ -2897,9 +2941,7 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
                 }
 
                 var storedJson = storedPart.Value?.ToJsonString() ?? "null";
-                var currentJson = currentValue is null
-                    ? "null"
-                    : JsonValue.Create(currentValue)?.ToJsonString() ?? "null";
+                var currentJson = CurrentValueJson(scalarColumn, currentValue);
 
                 if (!string.Equals(storedJson, currentJson, StringComparison.Ordinal))
                 {
@@ -2959,9 +3001,12 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
                 return false;
             }
 
-            var currentJson = currentValue is null
-                ? "null"
-                : JsonValue.Create(currentValue)?.ToJsonString() ?? "null";
+            var currentJson = CurrentValueJson(
+                tablePlan.TableModel.Columns.FirstOrDefault(c =>
+                    c.ColumnName.Equals(documentIdentityPart.IdentityBinding.Column)
+                ),
+                currentValue
+            );
 
             if (!string.Equals(storedJson, currentJson, StringComparison.Ordinal))
             {
@@ -3022,6 +3067,23 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
         return true;
     }
 
+    /// <summary>
+    /// The JSON form a current row's column value takes in the stored document, which stored
+    /// identities come from, through the conversion reconstitution applies to a hydrated row. So a
+    /// decimal(9,2) column that hydrates 1.50 stands for the stored 1.5, and a SQL Server datetime2
+    /// that hydrates 2026-12-09T12:00:00 with no kind stands for the stored 2026-12-09T12:00:00Z.
+    /// The stored side resolves a descriptor member's URI to its id, so a descriptor column keeps
+    /// the id it hydrates, and a column the table model lacks keeps its raw value.
+    /// </summary>
+    private static string CurrentValueJson(DbColumnModel? column, object? value) =>
+        value switch
+        {
+            null => "null",
+            _ when column is { Kind: not ColumnKind.DescriptorFk, ScalarType: { } scalarType } =>
+                DocumentReconstituter.ConvertToJsonValue(value, scalarType).ToJsonString(),
+            _ => JsonValue.Create(value)?.ToJsonString() ?? "null",
+        };
+
     private static long? TryGetInt64CurrentRowValue(
         CurrentCollectionRowSnapshot currentRow,
         DbColumnName columnName
@@ -3065,22 +3127,40 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
     /// <see cref="ProfileAppliedWriteRequest.RequestScopeStates"/>.
     /// </summary>
     /// <remarks>
-    /// The planner matches a request item to a stored row under the identity comparer, and the walker
-    /// then recurses into the matched row with the stored identity. Without this alignment every
-    /// request-side entry under a parent recased by the request would be keyed by the request spelling
-    /// and fail closed as an orphan or a missing scope state. Both sides are Core-emitted raw forms, so
-    /// the comparison mirrors what the planner sees after canonicalization: a descriptor URI compares
-    /// by the descriptor id <paramref name="resolvedReferenceLookups"/> resolves it to (falling back to
-    /// its text), and a reference natural-key member compares as the reference identity column it is
-    /// stored in. Only tables with a member flagged for the SQL Server identity collation are aligned,
-    /// which leaves every PostgreSQL request untouched. A request item's own identity is not
-    /// rewritten: the planner matches it and the overlay keeps the stored values.
+    /// <para>The planner matches a request item to a stored row under the identity comparer, and the
+    /// walker then recurses into the matched row with the stored identity. Without this alignment every
+    /// request-side entry under a parent the request names in another spelling would be keyed by the
+    /// request spelling and fail closed as an orphan or a missing scope state.</para>
+    /// <para>Both sides are Core-emitted raw forms, so the comparison mirrors what the planner sees after
+    /// canonicalization. A descriptor URI compares by the descriptor id
+    /// <paramref name="resolvedReferenceLookups"/> resolves it to, falling back to its text. A
+    /// reference natural key compares by the document id it resolves to, as the planner matches it: the
+    /// request item that is the ancestor gives the request side's id, and the
+    /// <paramref name="currentState"/> row whose natural-key columns hold the stored row's values gives
+    /// the stored side's. Two spellings the database resolves to one document, such as Straße and
+    /// Strasse under the SQL Server identity collation, therefore compare equal although they differ by
+    /// more than letter case, as do 1.50 and 1.5 for a decimal member. The stored identity holds each
+    /// member as reconstitution writes it, so the natural-key columns of a current row are read through
+    /// the same conversion: a decimal(9,2) column that hydrates 1.50 stands for the stored 1.5, and a
+    /// SQL Server datetime2 that hydrates with no kind stands for the stored UTC value with a Z. A
+    /// natural key that resolves on neither side compares as the reference identity column it is
+    /// stored in, and one that resolves on only one side matches no stored row.</para>
+    /// <para>A table is aligned when a member compares as a column flagged for the SQL Server identity
+    /// collation, when a member is a descriptor, whose URI both engines resolve without regard to
+    /// letter case, or when a member is part of a reference, which both engines match by the document
+    /// it resolves to, whatever the type of its natural-key members. A table with a descriptor member
+    /// but no reference or flagged member, on either engine, is aligned through its descriptor
+    /// members alone; its other members compare exactly. A request item's own identity is not
+    /// rewritten: the planner matches it and the overlay keeps the stored values. The visible stored
+    /// rows of a scope are indexed on its first lookup, so an ancestor is found without comparing it
+    /// with every stored row.</para>
     /// </remarks>
     internal static ProfileAppliedWriteRequest AlignRequestAncestorsToStoredIdentities(
         ProfileAppliedWriteRequest profileRequest,
         ProfileAppliedWriteContext? profileAppliedContext,
         ResourceWritePlan writePlan,
-        FlatteningResolvedReferenceLookupSet resolvedReferenceLookups
+        FlatteningResolvedReferenceLookupSet resolvedReferenceLookups,
+        RelationalWriteCurrentState? currentState
     )
     {
         if (
@@ -3095,18 +3175,21 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
 
         foreach (var tablePlan in writePlan.TablePlansInDependencyOrder)
         {
-            if (
-                tablePlan.CollectionMergePlan is null
-                || !CollectionSemanticIdentityEquality.For(tablePlan).HasCaseInsensitiveMembers
-            )
+            if (tablePlan.CollectionMergePlan is null)
             {
                 continue;
             }
 
-            alignmentByJsonScope[tablePlan.TableModel.JsonScope.Canonical] = AncestorAlignmentScope.For(
-                tablePlan,
-                writePlan
-            );
+            var alignment = AncestorAlignmentScope.For(tablePlan, writePlan);
+
+            if (
+                alignment.Equality.HasCaseInsensitiveMembers
+                || alignment.DescriptorMembers.Count > 0
+                || alignment.References.Count > 0
+            )
+            {
+                alignmentByJsonScope[tablePlan.TableModel.JsonScope.Canonical] = alignment;
+            }
         }
 
         if (alignmentByJsonScope.Count == 0)
@@ -3114,7 +3197,13 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
             return profileRequest;
         }
 
-        var storedRows = profileAppliedContext.VisibleStoredCollectionRows;
+        var index = new AncestorAlignmentIndex(
+            alignmentByJsonScope,
+            profileRequest.VisibleRequestCollectionItems,
+            profileAppliedContext.VisibleStoredCollectionRows,
+            currentState,
+            resolvedReferenceLookups
+        );
 
         ScopeInstanceAddress Align(ScopeInstanceAddress address)
         {
@@ -3137,33 +3226,11 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
                 }
 
                 var alignedPrefix = builder is null ? ancestors[..i] : builder.ToImmutable()[..i];
-                var requestIdentity = alignment.ResolveDescriptorMembers(
-                    ancestor.SemanticIdentityInOrder,
-                    resolvedReferenceLookups
-                );
-                var matches = storedRows
-                    .Select(storedRow => storedRow.Address)
-                    .Where(storedAddress =>
-                        string.Equals(storedAddress.JsonScope, ancestor.JsonScope, StringComparison.Ordinal)
-                        && AncestorChainsEqual(
-                            storedAddress.ParentAddress.AncestorCollectionInstances,
-                            alignedPrefix
-                        )
-                        && alignment.Equality.PresenceAware.Equals(
-                            alignment.ResolveDescriptorMembers(
-                                storedAddress.SemanticIdentityInOrder,
-                                resolvedReferenceLookups
-                            ),
-                            requestIdentity
-                        )
-                    )
-                    .Take(2)
-                    .ToArray();
 
                 if (
-                    matches.Length != 1
+                    !index.TryFindStoredIdentity(alignment, ancestor, alignedPrefix, out var storedIdentity)
                     || ScopeInstanceAddressComparer.SemanticIdentityEquals(
-                        matches[0].SemanticIdentityInOrder,
+                        storedIdentity,
                         ancestor.SemanticIdentityInOrder
                     )
                 )
@@ -3172,10 +3239,7 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
                 }
 
                 builder ??= ancestors.ToBuilder();
-                builder[i] = new AncestorCollectionInstance(
-                    ancestor.JsonScope,
-                    matches[0].SemanticIdentityInOrder
-                );
+                builder[i] = new AncestorCollectionInstance(ancestor.JsonScope, storedIdentity);
             }
 
             return builder is null
@@ -3214,16 +3278,30 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
     }
 
     /// <summary>
+    /// The members of one reference that a collection's semantic identity holds, with the document id
+    /// column the reference is stored in.
+    /// </summary>
+    private sealed record AncestorAlignmentReference(
+        int BindingIndex,
+        DbColumnName DocumentIdColumn,
+        IReadOnlyList<DocumentReferenceIdentityPart> Members
+    );
+
+    /// <summary>
     /// How <see cref="AlignRequestAncestorsToStoredIdentities"/> compares the raw semantic identities of
-    /// one collection scope: each member compares as the column its value is stored in (the reference
-    /// identity column for a document-reference natural-key member), and descriptor members compare by
-    /// resolved descriptor id.
+    /// one collection scope: descriptor members compare by resolved descriptor id, reference members by
+    /// the document id they resolve to, and any member left unresolved as the column its value is
+    /// stored in (the reference identity column for a document-reference natural-key member).
     /// </summary>
     private sealed record AncestorAlignmentScope(
+        TableWritePlan TablePlan,
         CollectionSemanticIdentityEquality Equality,
-        IReadOnlyList<(int IdentityIndex, QualifiedResourceName DescriptorResource)> DescriptorMembers
+        IReadOnlyList<(int IdentityIndex, QualifiedResourceName DescriptorResource)> DescriptorMembers,
+        IReadOnlyList<AncestorAlignmentReference> References
     )
     {
+        public string JsonScope => TablePlan.TableModel.JsonScope.Canonical;
+
         public static AncestorAlignmentScope For(TableWritePlan tablePlan, ResourceWritePlan writePlan)
         {
             DbColumnModel[] memberColumns =
@@ -3232,8 +3310,9 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
                     tablePlan.ColumnBindings[binding.BindingIndex].Column
                 ),
             ];
+            var referenceParts = ResolveDocumentReferenceIdentityParts(writePlan, tablePlan);
 
-            foreach (var part in ResolveDocumentReferenceIdentityParts(writePlan, tablePlan))
+            foreach (var part in referenceParts)
             {
                 var identityColumn = tablePlan.TableModel.Columns.FirstOrDefault(column =>
                     column.ColumnName.Equals(part.IdentityBinding.Column)
@@ -3255,10 +3334,150 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
                 }
             }
 
+            AncestorAlignmentReference[] references =
+            [
+                .. referenceParts
+                    .GroupBy(part => part.BindingIndex)
+                    .Select(group => new AncestorAlignmentReference(
+                        group.Key,
+                        group.First().Binding.FkColumn,
+                        [.. group]
+                    )),
+            ];
+
             return new AncestorAlignmentScope(
+                tablePlan,
                 CollectionSemanticIdentityEquality.ForMemberColumns(memberColumns),
-                descriptorMembers
+                descriptorMembers,
+                references
             );
+        }
+
+        /// <summary>
+        /// The request-side canonical form of <paramref name="identity"/>: descriptor members resolved,
+        /// and each reference whose request occurrence at <paramref name="ordinalPath"/> resolved
+        /// replaced by its document id.
+        /// </summary>
+        public ImmutableArray<SemanticIdentityPart> CanonicalizeRequestIdentity(
+            ImmutableArray<SemanticIdentityPart> identity,
+            FlatteningResolvedReferenceLookupSet resolvedReferenceLookups,
+            ReadOnlySpan<int> ordinalPath
+        )
+        {
+            var canonical = ResolveDescriptorMembers(identity, resolvedReferenceLookups);
+            ImmutableArray<SemanticIdentityPart>.Builder? builder = null;
+
+            foreach (var reference in References)
+            {
+                var documentId = resolvedReferenceLookups.GetDocumentId(reference.BindingIndex, ordinalPath);
+
+                if (documentId is not null)
+                {
+                    builder ??= canonical.ToBuilder();
+                    ReplaceWithDocumentId(builder, identity, reference, documentId.Value);
+                }
+            }
+
+            return builder is null ? canonical : builder.MoveToImmutable();
+        }
+
+        /// <summary>
+        /// The stored-side canonical form of <paramref name="identity"/>: descriptor members resolved,
+        /// and each reference whose stored natural key <paramref name="documentIdByNaturalKey"/> maps
+        /// to exactly one document id replaced by that id.
+        /// </summary>
+        public ImmutableArray<SemanticIdentityPart> CanonicalizeStoredIdentity(
+            ImmutableArray<SemanticIdentityPart> identity,
+            FlatteningResolvedReferenceLookupSet resolvedReferenceLookups,
+            IReadOnlyDictionary<(int BindingIndex, string NaturalKey), long?> documentIdByNaturalKey
+        )
+        {
+            var canonical = ResolveDescriptorMembers(identity, resolvedReferenceLookups);
+            ImmutableArray<SemanticIdentityPart>.Builder? builder = null;
+
+            foreach (var reference in References)
+            {
+                if (
+                    TryBuildStoredNaturalKey(
+                        identity,
+                        reference,
+                        resolvedReferenceLookups,
+                        out var naturalKey
+                    )
+                    && documentIdByNaturalKey.TryGetValue((reference.BindingIndex, naturalKey), out var id)
+                    && id is { } documentId
+                )
+                {
+                    builder ??= canonical.ToBuilder();
+                    ReplaceWithDocumentId(builder, identity, reference, documentId);
+                }
+            }
+
+            return builder is null ? canonical : builder.MoveToImmutable();
+        }
+
+        /// <summary>
+        /// Joins the JSON of a reference's natural-key members, in member order, into one lookup key.
+        /// Stored identities and current rows both build their keys with it, from the member JSON
+        /// the stored document holds.
+        /// </summary>
+        public static string JoinNaturalKey(IEnumerable<string> memberJson) =>
+            string.Join(NaturalKeySeparator, memberJson);
+
+        // A control character is escaped in JSON text, so it cannot occur inside a member's JSON.
+        private const char NaturalKeySeparator = '\u001F';
+
+        private bool TryBuildStoredNaturalKey(
+            ImmutableArray<SemanticIdentityPart> identity,
+            AncestorAlignmentReference reference,
+            FlatteningResolvedReferenceLookupSet resolvedReferenceLookups,
+            out string naturalKey
+        )
+        {
+            var memberJson = new string[reference.Members.Count];
+
+            for (var index = 0; index < memberJson.Length; index++)
+            {
+                var member = reference.Members[index];
+
+                if (
+                    member.IdentityIndex >= identity.Length
+                    || !TryBuildStoredDocumentReferenceIdentityJson(
+                        identity[member.IdentityIndex],
+                        member,
+                        TablePlan,
+                        resolvedReferenceLookups,
+                        out memberJson[index]
+                    )
+                )
+                {
+                    naturalKey = string.Empty;
+                    return false;
+                }
+            }
+
+            naturalKey = JoinNaturalKey(memberJson);
+            return true;
+        }
+
+        private static void ReplaceWithDocumentId(
+            ImmutableArray<SemanticIdentityPart>.Builder builder,
+            ImmutableArray<SemanticIdentityPart> identity,
+            AncestorAlignmentReference reference,
+            long documentId
+        )
+        {
+            foreach (var identityIndex in reference.Members.Select(member => member.IdentityIndex))
+            {
+                if (identityIndex < identity.Length && identity[identityIndex].IsPresent)
+                {
+                    builder[identityIndex] = new SemanticIdentityPart(
+                        identity[identityIndex].RelativePath,
+                        JsonValue.Create(documentId),
+                        IsPresent: true
+                    );
+                }
+            }
         }
 
         /// <summary>
@@ -3301,34 +3520,337 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
         }
     }
 
-    private static bool AncestorChainsEqual(
-        ImmutableArray<AncestorCollectionInstance> left,
-        ImmutableArray<AncestorCollectionInstance> right
+    /// <summary>
+    /// The lookups <see cref="AlignRequestAncestorsToStoredIdentities"/> makes for one request, each built
+    /// once: the request-side canonical identities of the request items in reference-keyed scopes, and,
+    /// for each aligned scope on its first lookup, its visible stored rows keyed by parent ancestor chain
+    /// and canonical identity. A key two stored rows share is ambiguous and aligns nothing.
+    /// </summary>
+    private sealed class AncestorAlignmentIndex(
+        IReadOnlyDictionary<string, AncestorAlignmentScope> alignmentByJsonScope,
+        ImmutableArray<VisibleRequestCollectionItem> requestItems,
+        ImmutableArray<VisibleStoredCollectionRow> storedRows,
+        RelationalWriteCurrentState? currentState,
+        FlatteningResolvedReferenceLookupSet resolvedReferenceLookups
     )
     {
-        var leftLength = left.IsDefault ? 0 : left.Length;
-        var rightLength = right.IsDefault ? 0 : right.Length;
+        private Dictionary<
+            (string JsonScope, ImmutableArray<SemanticIdentityPart> Identity),
+            ImmutableArray<SemanticIdentityPart>
+        >? _requestIdentities;
+        private readonly Dictionary<
+            string,
+            Dictionary<StoredAncestorKey, ImmutableArray<SemanticIdentityPart>?>
+        > _storedIdentitiesByScope = new(StringComparer.Ordinal);
 
-        if (leftLength != rightLength)
+        public bool TryFindStoredIdentity(
+            AncestorAlignmentScope alignment,
+            AncestorCollectionInstance ancestor,
+            ImmutableArray<AncestorCollectionInstance> alignedParentChain,
+            out ImmutableArray<SemanticIdentityPart> storedIdentity
+        )
         {
+            var key = new StoredAncestorKey(
+                alignedParentChain,
+                RequestIdentity(alignment, ancestor.SemanticIdentityInOrder)
+            );
+
+            if (StoredIdentities(alignment).TryGetValue(key, out var match) && match is { } identity)
+            {
+                storedIdentity = identity;
+                return true;
+            }
+
+            storedIdentity = default;
             return false;
         }
 
-        for (var i = 0; i < leftLength; i++)
+        // A request ancestor is the request item it names, so that item's resolved references give its
+        // document ids. An ancestor no request item names, or a scope with no reference, keeps its text.
+        private ImmutableArray<SemanticIdentityPart> RequestIdentity(
+            AncestorAlignmentScope alignment,
+            ImmutableArray<SemanticIdentityPart> identity
+        )
         {
-            if (
-                !string.Equals(left[i].JsonScope, right[i].JsonScope, StringComparison.Ordinal)
-                || !ScopeInstanceAddressComparer.SemanticIdentityEquals(
-                    left[i].SemanticIdentityInOrder,
-                    right[i].SemanticIdentityInOrder
+            if (alignment.References.Count == 0)
+            {
+                return alignment.ResolveDescriptorMembers(identity, resolvedReferenceLookups);
+            }
+
+            _requestIdentities ??= BuildRequestIdentities();
+
+            return _requestIdentities.TryGetValue((alignment.JsonScope, identity), out var canonical)
+                ? canonical
+                : alignment.ResolveDescriptorMembers(identity, resolvedReferenceLookups);
+        }
+
+        private Dictionary<
+            (string JsonScope, ImmutableArray<SemanticIdentityPart> Identity),
+            ImmutableArray<SemanticIdentityPart>
+        > BuildRequestIdentities()
+        {
+            var result = new Dictionary<
+                (string JsonScope, ImmutableArray<SemanticIdentityPart> Identity),
+                ImmutableArray<SemanticIdentityPart>
+            >(RequestIdentityKeyComparer.Instance);
+
+            foreach (var item in requestItems)
+            {
+                var address = item.Address;
+
+                if (
+                    !alignmentByJsonScope.TryGetValue(address.JsonScope, out var alignment)
+                    || alignment.References.Count == 0
+                    || result.ContainsKey((address.JsonScope, address.SemanticIdentityInOrder))
                 )
-            )
+                {
+                    continue;
+                }
+
+                var ordinalPath = RelationalJsonPathSupport
+                    .ParseConcretePath(new JsonPath(item.RequestJsonPath))
+                    .OrdinalPath;
+
+                result[(address.JsonScope, address.SemanticIdentityInOrder)] =
+                    alignment.CanonicalizeRequestIdentity(
+                        address.SemanticIdentityInOrder,
+                        resolvedReferenceLookups,
+                        ordinalPath
+                    );
+            }
+
+            return result;
+        }
+
+        private Dictionary<StoredAncestorKey, ImmutableArray<SemanticIdentityPart>?> StoredIdentities(
+            AncestorAlignmentScope alignment
+        )
+        {
+            if (_storedIdentitiesByScope.TryGetValue(alignment.JsonScope, out var existing))
+            {
+                return existing;
+            }
+
+            var documentIdByNaturalKey = DocumentIdByNaturalKey(alignment);
+            var result = new Dictionary<StoredAncestorKey, ImmutableArray<SemanticIdentityPart>?>(
+                new StoredAncestorKeyComparer(alignment.Equality.PresenceAware)
+            );
+
+            foreach (var address in storedRows.Select(storedRow => storedRow.Address))
+            {
+                if (!string.Equals(address.JsonScope, alignment.JsonScope, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                var key = new StoredAncestorKey(
+                    address.ParentAddress.AncestorCollectionInstances,
+                    alignment.CanonicalizeStoredIdentity(
+                        address.SemanticIdentityInOrder,
+                        resolvedReferenceLookups,
+                        documentIdByNaturalKey
+                    )
+                );
+
+                if (!result.TryAdd(key, address.SemanticIdentityInOrder))
+                {
+                    result[key] = null;
+                }
+            }
+
+            _storedIdentitiesByScope[alignment.JsonScope] = result;
+            return result;
+        }
+
+        // Maps the natural key each current row of the scope's table stores for a reference to the
+        // document id it stores beside it. A row keeps the spelling of the write that last matched it,
+        // so one document can appear under several spellings, but no spelling maps to two documents
+        // unless the rows disagree, and then that spelling resolves to nothing.
+        private Dictionary<(int BindingIndex, string NaturalKey), long?> DocumentIdByNaturalKey(
+            AncestorAlignmentScope alignment
+        )
+        {
+            Dictionary<(int BindingIndex, string NaturalKey), long?> result = [];
+            var table = alignment.TablePlan.TableModel.Table;
+            var hydrated = currentState?.TableRowsInDependencyOrder.FirstOrDefault(rows =>
+                rows.TableModel.Table.Equals(table)
+            );
+
+            if (alignment.References.Count == 0 || hydrated is null)
+            {
+                return result;
+            }
+
+            var columns = hydrated.TableModel.Columns;
+
+            foreach (var reference in alignment.References)
+            {
+                var documentIdOrdinal = ColumnOrdinal(columns, reference.DocumentIdColumn);
+                int[] memberOrdinals =
+                [
+                    .. reference.Members.Select(member =>
+                        ColumnOrdinal(columns, member.IdentityBinding.Column)
+                    ),
+                ];
+
+                if (documentIdOrdinal < 0 || Array.Exists(memberOrdinals, ordinal => ordinal < 0))
+                {
+                    continue;
+                }
+
+                foreach (var row in hydrated.Rows)
+                {
+                    if (ReadDocumentId(row[documentIdOrdinal]) is not { } documentId)
+                    {
+                        continue;
+                    }
+
+                    var key = (
+                        reference.BindingIndex,
+                        AncestorAlignmentScope.JoinNaturalKey(
+                            memberOrdinals.Select(ordinal => CurrentValueJson(columns[ordinal], row[ordinal]))
+                        )
+                    );
+
+                    if (!result.TryAdd(key, documentId) && result[key] != documentId)
+                    {
+                        result[key] = null;
+                    }
+                }
+            }
+
+            return result;
+        }
+
+        private static int ColumnOrdinal(IReadOnlyList<DbColumnModel> columns, DbColumnName columnName)
+        {
+            for (var ordinal = 0; ordinal < columns.Count; ordinal++)
+            {
+                if (columns[ordinal].ColumnName.Equals(columnName))
+                {
+                    return ordinal;
+                }
+            }
+
+            return -1;
+        }
+
+        private static long? ReadDocumentId(object? value) =>
+            value switch
+            {
+                null => null,
+                long documentId => documentId,
+                int documentId => documentId,
+                _ => null,
+            };
+    }
+
+    /// <summary>
+    /// A visible stored row's parent ancestor chain and canonical semantic identity.
+    /// </summary>
+    private readonly record struct StoredAncestorKey(
+        ImmutableArray<AncestorCollectionInstance> ParentChain,
+        ImmutableArray<SemanticIdentityPart> Identity
+    );
+
+    /// <summary>
+    /// Compares <see cref="StoredAncestorKey"/> values: the parent chains byte for byte, and the
+    /// identities under the scope's equality.
+    /// </summary>
+    private sealed class StoredAncestorKeyComparer(
+        IEqualityComparer<ImmutableArray<SemanticIdentityPart>> identityComparer
+    ) : IEqualityComparer<StoredAncestorKey>
+    {
+        public bool Equals(StoredAncestorKey x, StoredAncestorKey y) =>
+            AncestorChainsEqual(x.ParentChain, y.ParentChain)
+            && identityComparer.Equals(x.Identity, y.Identity);
+
+        public int GetHashCode(StoredAncestorKey key)
+        {
+            HashCode hashCode = new();
+
+            if (!key.ParentChain.IsDefault)
+            {
+                foreach (var ancestor in key.ParentChain)
+                {
+                    hashCode.Add(ancestor.JsonScope, StringComparer.Ordinal);
+                    AddIdentity(ref hashCode, ancestor.SemanticIdentityInOrder);
+                }
+            }
+
+            hashCode.Add(identityComparer.GetHashCode(key.Identity));
+            return hashCode.ToHashCode();
+        }
+
+        private static bool AncestorChainsEqual(
+            ImmutableArray<AncestorCollectionInstance> left,
+            ImmutableArray<AncestorCollectionInstance> right
+        )
+        {
+            var leftLength = left.IsDefault ? 0 : left.Length;
+            var rightLength = right.IsDefault ? 0 : right.Length;
+
+            if (leftLength != rightLength)
             {
                 return false;
             }
+
+            for (var i = 0; i < leftLength; i++)
+            {
+                if (
+                    !string.Equals(left[i].JsonScope, right[i].JsonScope, StringComparison.Ordinal)
+                    || !ScopeInstanceAddressComparer.SemanticIdentityEquals(
+                        left[i].SemanticIdentityInOrder,
+                        right[i].SemanticIdentityInOrder
+                    )
+                )
+                {
+                    return false;
+                }
+            }
+
+            return true;
         }
 
-        return true;
+        private static void AddIdentity(ref HashCode hashCode, ImmutableArray<SemanticIdentityPart> identity)
+        {
+            if (identity.IsDefault)
+            {
+                return;
+            }
+
+            foreach (var part in identity)
+            {
+                hashCode.Add(part.RelativePath, StringComparer.Ordinal);
+                hashCode.Add(part.IsPresent);
+                hashCode.Add(part.Value?.ToJsonString(), StringComparer.Ordinal);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Compares a request item's scope and raw semantic identity byte for byte.
+    /// </summary>
+    private sealed class RequestIdentityKeyComparer
+        : IEqualityComparer<(string JsonScope, ImmutableArray<SemanticIdentityPart> Identity)>
+    {
+        public static RequestIdentityKeyComparer Instance { get; } = new();
+
+        private static readonly IEqualityComparer<ImmutableArray<SemanticIdentityPart>> _identity =
+            CollectionSemanticIdentityEquality.Ordinal.PresenceAware;
+
+        public bool Equals(
+            (string JsonScope, ImmutableArray<SemanticIdentityPart> Identity) x,
+            (string JsonScope, ImmutableArray<SemanticIdentityPart> Identity) y
+        ) =>
+            string.Equals(x.JsonScope, y.JsonScope, StringComparison.Ordinal)
+            && _identity.Equals(x.Identity, y.Identity);
+
+        public int GetHashCode((string JsonScope, ImmutableArray<SemanticIdentityPart> Identity) key) =>
+            HashCode.Combine(
+                StringComparer.Ordinal.GetHashCode(key.JsonScope),
+                _identity.GetHashCode(key.Identity)
+            );
     }
 
     /// <summary>

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    An internationalAddresses rule that shows only addressLine1, with the item key the catalog adds,
+    and filters items on the countryDescriptor it hides. DMS checks the filter against the
+    submitted item, so an update whose item passes the filter applies the visible change and keeps
+    the stored country, even when it sends another country that passes the filter.
+-->
+<Profile name="School-InternationalAddresses-Filter-Hidden-CountryDescriptor">
+    <Resource name="School">
+        <WriteContentType memberSelection="IncludeAll">
+            <Collection name="internationalAddresses" memberSelection="IncludeOnly">
+                <Property name="addressLine1" />
+                <Filter propertyName="countryDescriptor" filterMode="IncludeOnly">
+                    <Value>uri://ed-fi.org/CountryDescriptor#FR</Value>
+                    <Value>uri://ed-fi.org/CountryDescriptor#CA</Value>
+                </Filter>
+            </Collection>
+        </WriteContentType>
+    </Resource>
+</Profile>

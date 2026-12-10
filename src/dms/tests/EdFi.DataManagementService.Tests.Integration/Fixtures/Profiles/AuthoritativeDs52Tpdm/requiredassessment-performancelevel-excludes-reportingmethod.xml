@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    A requiredAssessments rule whose performanceLevel object hides the assessmentReportingMethodDescriptor
+    the object requires. The object lives in the item's table. An update may leave the descriptor out of
+    a performanceLevel the stored item has, which keeps the stored descriptor, but a request may not add a
+    performanceLevel to a stored item, because the profile hides a member its creation needs.
+-->
+<Profile name="RequiredAssessment-PerformanceLevel-Excludes-ReportingMethod">
+    <Resource name="GraduationPlan">
+        <WriteContentType memberSelection="IncludeAll">
+            <Collection name="requiredAssessments" memberSelection="IncludeOnly">
+                <Object name="performanceLevel" memberSelection="ExcludeOnly">
+                    <Property name="assessmentReportingMethodDescriptor" />
+                </Object>
+            </Collection>
+        </WriteContentType>
+    </Resource>
+</Profile>

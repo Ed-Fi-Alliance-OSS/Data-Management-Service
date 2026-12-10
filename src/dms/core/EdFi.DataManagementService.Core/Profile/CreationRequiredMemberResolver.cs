@@ -19,27 +19,24 @@ public sealed record CreationRequiredMemberResult(ImmutableArray<string> HiddenB
 /// creatability analyzer (C4) to decide whether a new visible instance
 /// can be created.
 /// </summary>
+/// <remarks>
+/// Both inputs name application members of the API document. The required members come from the
+/// resource's <c>jsonSchemaForInsert</c>, which describes the document a client submits, and the
+/// semantic identity comes from the compiled collection key, whose paths are document paths. The
+/// values storage manages, such as the document and collection item ids, the <c>_etag</c> and the
+/// change version, are neither, so a member is never exempt because of its name: an application
+/// field named like one, such as a <c>createDate</c> the insert schema requires, is
+/// creation-required like any other.
+/// </remarks>
 public static class CreationRequiredMemberResolver
 {
-    private static readonly HashSet<string> StorageManagedValues =
-    [
-        "id",
-        "_etag",
-        "documentId",
-        "collectionItemId",
-        "parentCollectionItemId",
-        "lastModifiedDate",
-        "createDate",
-        "contentVersion",
-    ];
-
     /// <summary>
     /// Resolves creation-required members for a scope and identifies which are hidden.
     /// </summary>
     /// <param name="scope">The compiled scope descriptor.</param>
     /// <param name="effectiveSchemaRequiredMembers">
-    /// Required member names from the effective schema for this scope
-    /// (non-nullable members without a default value).
+    /// The member names the scope's insert schema lists as required
+    /// (see <see cref="EffectiveSchemaRequiredMembersBuilder"/>).
     /// </param>
     /// <param name="memberFilter">
     /// The writable profile's member filter for this scope, from
@@ -58,19 +55,9 @@ public static class CreationRequiredMemberResolver
         IReadOnlySet<string>? implicitlyVisibleMembers = null
     )
     {
-        // 1. Start with effective schema required members
-        // 2. Add semantic identity members for collection scopes
-        // 3. Remove storage-managed values
-        // 4. Deduplicate
-        HashSet<string> creationRequired = [];
-
-        foreach (string member in effectiveSchemaRequiredMembers)
-        {
-            if (!StorageManagedValues.Contains(member))
-            {
-                creationRequired.Add(member);
-            }
-        }
+        // The members the insert schema requires, and the semantic identity members of a
+        // collection scope, without duplicates.
+        HashSet<string> creationRequired = [.. effectiveSchemaRequiredMembers];
 
         // Add semantic identity members for persisted multi-item collections
         if (!scope.SemanticIdentityRelativePathsInOrder.IsEmpty)
@@ -87,11 +74,7 @@ public static class CreationRequiredMemberResolver
                 // For dotted paths like "schoolReference.schoolId",
                 // the top-level member ("schoolReference") is what the profile
                 // visibility rules check against.
-                string topLevelMember = MemberPathVisibility.ExtractTopLevelMember(identityPath);
-                if (!StorageManagedValues.Contains(topLevelMember))
-                {
-                    creationRequired.Add(topLevelMember);
-                }
+                creationRequired.Add(MemberPathVisibility.ExtractTopLevelMember(identityPath));
             }
         }
 

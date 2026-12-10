@@ -132,9 +132,12 @@ internal class ApiService : IApiService
     private readonly Lazy<JsonNode> _resourceOpenApiSpecification;
 
     /// <summary>
-    /// The top-level identity members of each resource, which profile OpenAPI filtering keeps
+    /// The top-level identity members of each resource, keyed by project endpoint name and resource
+    /// name, which profile OpenAPI filtering keeps
     /// </summary>
-    private readonly Lazy<IReadOnlyDictionary<string, IReadOnlySet<string>>> _resourceIdentityMembers;
+    private readonly Lazy<
+        IReadOnlyDictionary<(string ProjectEndpointName, string ResourceName), IReadOnlySet<string>>
+    > _resourceIdentityMembers;
 
     /// <summary>
     /// The OpenAPI specification derived from core and extension ApiSchemas
@@ -242,7 +245,9 @@ internal class ApiService : IApiService
             CreateTrackedChangeMethodNotAllowedPipeline
         );
         _resourceOpenApiSpecification = new Lazy<JsonNode>(CreateResourceOpenApiSpecification);
-        _resourceIdentityMembers = new Lazy<IReadOnlyDictionary<string, IReadOnlySet<string>>>(() =>
+        _resourceIdentityMembers = new Lazy<
+            IReadOnlyDictionary<(string ProjectEndpointName, string ResourceName), IReadOnlySet<string>>
+        >(() =>
             ProfileOpenApiSpecificationFilter.CollectResourceIdentityMembers(
                 _apiSchemaProvider.GetApiSchemaNodes(),
                 _logger

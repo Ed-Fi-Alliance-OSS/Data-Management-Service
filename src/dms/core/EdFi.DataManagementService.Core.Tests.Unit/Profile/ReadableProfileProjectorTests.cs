@@ -233,7 +233,9 @@ public class ReadableProfileProjectorTests
 
         [TestCase(FilterMode.IncludeOnly)]
         [TestCase(FilterMode.ExcludeOnly)]
-        public void It_matches_any_allowed_value_and_preserves_items_without_a_filter_value(FilterMode mode)
+        public void It_matches_any_allowed_value_and_matches_none_for_an_item_without_a_filter_value(
+            FilterMode mode
+        )
         {
             JsonNode source = JsonNode.Parse(
                 """
@@ -267,8 +269,7 @@ public class ReadableProfileProjectorTests
                 mode == FilterMode.IncludeOnly
                     ? """
                     { "addresses": [
-                        { "type": "home", "city": "Austin" }, { "type": "Work", "city": "Dallas" },
-                        { "city": "Absent" }, { "type": null, "city": "Null" }, { "type": "", "city": "Empty" }
+                        { "type": "home", "city": "Austin" }, { "type": "Work", "city": "Dallas" }
                     ] }
                     """
                     : """

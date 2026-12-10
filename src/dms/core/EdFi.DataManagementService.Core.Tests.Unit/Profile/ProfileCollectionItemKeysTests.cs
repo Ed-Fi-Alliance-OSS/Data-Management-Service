@@ -306,6 +306,98 @@ internal static class ScalarDescriptorArrayKeyFixture
 }
 
 /// <summary>
+/// A Widget whose things items hold a details object that is not a reference, keyed by the
+/// schoolReference and the code inside it, in that order. The relational model inlines the details
+/// object into the things table, so both key members are bound on that table, beneath the item, and
+/// the details object also holds a note that is not part of the key.
+/// </summary>
+internal static class InlinedObjectKeyFixture
+{
+    public static readonly QualifiedResourceName Widget = new("Ed-Fi", "Widget");
+
+    private const string CoreProjectSchema = """
+        {
+          "apiSchemaVersion": "1.0.0",
+          "projectSchema": {
+            "projectName": "Ed-Fi",
+            "projectEndpointName": "ed-fi",
+            "projectVersion": "1.0.0",
+            "isExtensionProject": false,
+            "abstractResources": {},
+            "resourceNameMapping": { "School": "schools", "Widget": "widgets" },
+            "caseInsensitiveEndpointNameMapping": { "schools": "schools", "widgets": "widgets" },
+            "resourceSchemas": {
+              "widgets": {
+                "resourceName": "Widget",
+                "isDescriptor": false,
+                "isResourceExtension": false,
+                "isSubclass": false,
+                "allowIdentityUpdates": false,
+                "dateTimeJsonPaths": [], "booleanJsonPaths": [], "numericJsonPaths": [], "equalityConstraints": [],
+                "arrayUniquenessConstraints": [
+                  { "paths": ["$.things[*].details.schoolReference.schoolId", "$.things[*].details.code"] }
+                ],
+                "identityJsonPaths": ["$.widgetId"],
+                "documentPathsMapping": {
+                  "WidgetId": { "isReference": false, "isPartOfIdentity": true, "isRequired": true,
+                    "path": "$.widgetId" },
+                  "DetailsSchool": { "isReference": true, "isDescriptor": false, "isRequired": true,
+                    "projectName": "Ed-Fi", "resourceName": "School",
+                    "referenceJsonPaths": [
+                      { "identityJsonPath": "$.schoolId",
+                        "referenceJsonPath": "$.things[*].details.schoolReference.schoolId" } ] }
+                },
+                "jsonSchemaForInsert": {
+                  "type": "object",
+                  "properties": {
+                    "widgetId": { "type": "integer" },
+                    "things": { "type": "array", "items": { "type": "object", "properties": {
+                      "thingName": { "type": "string", "maxLength": 20 },
+                      "details": { "type": "object", "properties": {
+                        "code": { "type": "string", "maxLength": 20 },
+                        "note": { "type": "string", "maxLength": 20 },
+                        "schoolReference": { "type": "object", "properties": {
+                          "schoolId": { "type": "integer" },
+                          "link": { "type": "string", "maxLength": 255 } } } } } } } }
+                  },
+                  "required": ["widgetId"]
+                }
+              },
+              "schools": {
+                "resourceName": "School",
+                "isDescriptor": false,
+                "isResourceExtension": false,
+                "isSubclass": false,
+                "allowIdentityUpdates": false,
+                "dateTimeJsonPaths": [], "booleanJsonPaths": [], "numericJsonPaths": [], "equalityConstraints": [],
+                "arrayUniquenessConstraints": [],
+                "identityJsonPaths": ["$.schoolId"],
+                "documentPathsMapping": {
+                  "SchoolId": { "isReference": false, "isPartOfIdentity": true, "isRequired": true,
+                    "path": "$.schoolId" }
+                },
+                "jsonSchemaForInsert": {
+                  "type": "object",
+                  "properties": { "schoolId": { "type": "integer" } },
+                  "required": ["schoolId"]
+                }
+              }
+            }
+          }
+        }
+        """;
+
+    private static readonly CompiledProfileSchema Schema = new(CoreProjectSchema);
+
+    /// <inheritdoc cref="AlignedExtensionCollectionKeyFixture.CreateEffectiveApiSchemaProvider"/>
+    public static IEffectiveApiSchemaProvider CreateEffectiveApiSchemaProvider() =>
+        Schema.CreateEffectiveApiSchemaProvider();
+
+    /// <inheritdoc cref="AlignedExtensionCollectionKeyFixture.CreateRuntimeCompiler"/>
+    public static RuntimeMappingSetCompiler CreateRuntimeCompiler() => Schema.CreateRuntimeCompiler();
+}
+
+/// <summary>
 /// A core project schema and its extensions, normalized and compiled as a deployment compiles them.
 /// </summary>
 internal sealed class CompiledProfileSchema(string coreProjectSchema, params string[] extensionProjectSchemas)
@@ -478,6 +570,57 @@ public class ProfileCollectionItemKeysTests
                 .BeTrue();
 
             keyPaths.Should().BeEmpty();
+        }
+    }
+
+    /// <summary>
+    /// A key member inside an object that is not a reference is a member of the item's own table,
+    /// which inlines the object, so its key path passes through the object.
+    /// </summary>
+    [TestFixture]
+    public class Given_A_Compiled_Model_With_A_Key_Inside_An_Inlined_Object : ProfileCollectionItemKeysTests
+    {
+        private MappingSet _mappingSet = null!;
+
+        [SetUp]
+        public async Task Setup()
+        {
+            var compiler = InlinedObjectKeyFixture.CreateRuntimeCompiler();
+            _mappingSet = await compiler.CompileAsync(compiler.GetCurrentKey(), CancellationToken.None);
+        }
+
+        [Test]
+        public void It_binds_the_key_on_the_item_table_through_the_object()
+        {
+            DbTableModel table = _mappingSet
+                .Model.ConcreteResourcesInNameOrder.Single(resource =>
+                    resource.ResourceKey.Resource == InlinedObjectKeyFixture.Widget
+                )
+                .RelationalModel.TablesInDependencyOrder.Single(table =>
+                    table.JsonScope.Canonical == "$.things[*]"
+                );
+
+            table
+                .IdentityMetadata.SemanticIdentityBindings.Select(binding => binding.RelativePath.Canonical)
+                .Should()
+                .BeEquivalentTo("$.details.code", "$.details.schoolReference.schoolId");
+        }
+
+        [Test]
+        public void It_keys_each_item_by_the_members_inside_the_object()
+        {
+            ProfileCollectionItemKeys
+                .FromModel(_mappingSet.Model)
+                .TryGetKeyPaths(InlinedObjectKeyFixture.Widget, out var keyPaths)
+                .Should()
+                .BeTrue();
+
+            keyPaths
+                .Should()
+                .BeEquivalentTo([
+                    new CollectionItemKeyPath("$.things[].", "$.things[].details.code"),
+                    new CollectionItemKeyPath("$.things[].", "$.things[].details.schoolReference.schoolId"),
+                ]);
         }
     }
 

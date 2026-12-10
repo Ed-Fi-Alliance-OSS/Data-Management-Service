@@ -66,8 +66,8 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
     /// <param name="baseSpecification">The base OpenAPI specification to filter</param>
     /// <param name="profileDefinition">The profile definition containing filter rules</param>
     /// <param name="resourceIdentityMembers">
-    /// The top-level members of each resource's identity, keyed by lowercase resource name, as
-    /// <see cref="CollectResourceIdentityMembers"/> reads them from the ApiSchema. For a resource
+    /// The top-level members of each resource's identity, keyed by lowercase resource name. An
+    /// entry applies to the resource of that name on the paths of every project. For a resource
     /// found here, a reference outside the identity that an ExcludeOnly rule lists in an Object
     /// element is removed. A resource not found here keeps every reference.
     /// </param>
@@ -76,6 +76,61 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
         JsonNode baseSpecification,
         ProfileDefinition profileDefinition,
         IReadOnlyDictionary<string, IReadOnlySet<string>>? resourceIdentityMembers = null
+    ) =>
+        CreateProfileSpecificationWithIdentity(baseSpecification, profileDefinition, (_, resourceName) =>
+            resourceIdentityMembers is not null
+            && resourceIdentityMembers.TryGetValue(
+                resourceName.ToLowerInvariant(),
+                out IReadOnlySet<string>? members
+            )
+                ? members
+                : null
+        );
+
+    /// <summary>
+    /// Creates a profile-filtered OpenAPI specification from a base specification, with the
+    /// identity members of each project's resources.
+    /// </summary>
+    /// <param name="baseSpecification">The base OpenAPI specification to filter</param>
+    /// <param name="profileDefinition">The profile definition containing filter rules</param>
+    /// <param name="resourceIdentityMembers">
+    /// The top-level members of each resource's identity, keyed by the lowercase endpoint name of
+    /// the resource's project and the lowercase resource name, such as <c>("homograph", "school")</c>,
+    /// as <see cref="CollectResourceIdentityMembers"/> reads them from the ApiSchema. A path's
+    /// resource is found by the project segment that starts the path, such as <c>homograph</c> in
+    /// <c>/homograph/schools</c>, so same-named resources of different projects each have their own
+    /// identity. A resource not found here keeps every reference.
+    /// </param>
+    /// <returns>A new filtered OpenAPI specification</returns>
+    internal JsonNode CreateProfileSpecificationByProjectResource(
+        JsonNode baseSpecification,
+        ProfileDefinition profileDefinition,
+        IReadOnlyDictionary<
+            (string ProjectEndpointName, string ResourceName),
+            IReadOnlySet<string>
+        > resourceIdentityMembers
+    ) =>
+        CreateProfileSpecificationWithIdentity(
+            baseSpecification,
+            profileDefinition,
+            (projectEndpointName, resourceName) =>
+                resourceIdentityMembers.TryGetValue(
+                    (projectEndpointName.ToLowerInvariant(), resourceName.ToLowerInvariant()),
+                    out IReadOnlySet<string>? members
+                )
+                    ? members
+                    : null
+        );
+
+    /// <summary>
+    /// Creates a profile-filtered OpenAPI specification, reading the identity members of the
+    /// resource of each path from <paramref name="identityMembersOf"/>, given the project segment
+    /// that starts the path and the resource name. A null result keeps every reference.
+    /// </summary>
+    private JsonNode CreateProfileSpecificationWithIdentity(
+        JsonNode baseSpecification,
+        ProfileDefinition profileDefinition,
+        Func<string, string, IReadOnlySet<string>?> identityMembersOf
     )
     {
         // Deep clone the specification to avoid modifying the cached base spec
@@ -84,8 +139,22 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
         // Update info.title with profile name
         UpdateInfoTitle(specification, profileDefinition.ProfileName);
 
+        // The profile's rules by resource name. A profile can hold rules for same-named resources of
+        // different projects, so a name can have several.
+        ILookup<string, ResourceProfile> resourceProfilesByName = profileDefinition.Resources.ToLookup(
+            resourceProfile => resourceProfile.ResourceName,
+            StringComparer.OrdinalIgnoreCase
+        );
+
+        // The resource of each path, read from its GET response before Step 1 removes the GET
+        // operations a profile does not allow. Step 1 reads it too. A write-only rule keeps a
+        // resource's POST and PUT but not its GET, and Step 4 must still rewrite them.
+        Dictionary<string, string> resourceNamesByBasePath = specification["paths"] is JsonObject allPaths
+            ? BuildResourceNamesByBasePath(allPaths, logger)
+            : new(StringComparer.OrdinalIgnoreCase);
+
         // Step 1: Filter paths to only include resources covered by the profile and remove disallowed operations
-        FilterPaths(specification, profileDefinition);
+        FilterPaths(specification, resourceProfilesByName, resourceNamesByBasePath);
 
         HashSet<string> retainedChangeQueryPathKeys = GetRetainedChangeQueryPathKeys(specification, logger);
 
@@ -96,7 +165,13 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
         RemoveUnusedSchemas(specification);
 
         // Step 4: Create _readable/_writable schemas and rewrite operations (avoids double suffixes)
-        CreateProfileSchemasAndRewriteOperations(specification, profileDefinition, resourceIdentityMembers);
+        CreateProfileSchemasAndRewriteOperations(
+            specification,
+            profileDefinition.ProfileName,
+            resourceProfilesByName,
+            resourceNamesByBasePath,
+            identityMembersOf
+        );
 
         // Step 5: Remove base schemas that now have suffixed versions, unless Change Query
         // responses still reference the unprofiled schema graph, or a retained component response
@@ -139,10 +214,15 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
     /// Creates _readable/_writable schemas for profile resources and rewrites operations.
     /// Ensures suffixes are only added once to avoid double-suffixing.
     /// </summary>
+    /// <param name="resourceNamesByBasePath">The resource of each base path, read before
+    /// <see cref="FilterPaths"/> removed any operation, so a path whose GET the profile removed
+    /// still has its POST and PUT rewritten.</param>
     private void CreateProfileSchemasAndRewriteOperations(
         JsonNode specification,
-        ProfileDefinition profileDefinition,
-        IReadOnlyDictionary<string, IReadOnlySet<string>>? resourceIdentityMembers
+        string profileName,
+        ILookup<string, ResourceProfile> resourceProfilesByName,
+        IReadOnlyDictionary<string, string> resourceNamesByBasePath,
+        Func<string, string, IReadOnlySet<string>?> identityMembersOf
     )
     {
         if (
@@ -160,13 +240,6 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
 
         // Track which suffixed schemas have been created to avoid duplicates
         var createdSuffixedSchemas = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-        // Build resource profile lookup
-        var resourceProfilesByName = profileDefinition.Resources.ToDictionary(
-            r => r.ResourceName.ToLowerInvariant(),
-            r => r
-        );
-        Dictionary<string, string> resourceNamesByBasePath = BuildResourceNamesByBasePath(paths, logger);
 
         // Process each path and its operations
         foreach ((string pathKey, JsonNode? pathValue) in paths)
@@ -186,30 +259,23 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
                 continue;
             }
 
-            string? resourceName = ExtractResourceNameFromPath(pathObject, logger);
-            if (resourceName is null)
+            if (!resourceNamesByBasePath.TryGetValue(pathKey, out string? resourceName))
             {
                 continue;
             }
 
             if (
-                !resourceProfilesByName.TryGetValue(
-                    resourceName.ToLowerInvariant(),
-                    out ResourceProfile? resourceProfile
-                )
+                FindResourceProfile(resourceProfilesByName, pathKey, resourceName)
+                is not ResourceProfile resourceProfile
             )
             {
                 continue;
             }
 
-            IReadOnlySet<string>? identityMembers =
-                resourceIdentityMembers is not null
-                && resourceIdentityMembers.TryGetValue(
-                    resourceName.ToLowerInvariant(),
-                    out IReadOnlySet<string>? members
-                )
-                    ? members
-                    : null;
+            IReadOnlySet<string>? identityMembers = identityMembersOf(
+                ProjectEndpointNameOf(pathKey),
+                resourceName
+            );
 
             // Process GET operations (readable)
             if (pathObject["get"] is JsonObject getOperation && resourceProfile.ReadContentType is not null)
@@ -225,7 +291,7 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
                 );
                 UpdateOperationContentType(
                     getOperation,
-                    profileDefinition.ProfileName,
+                    profileName,
                     resourceName,
                     "readable",
                     isRequest: false
@@ -249,7 +315,7 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
                 );
                 UpdateOperationContentType(
                     postOperation,
-                    profileDefinition.ProfileName,
+                    profileName,
                     resourceName,
                     "writable",
                     isRequest: true
@@ -270,7 +336,7 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
                 );
                 UpdateOperationContentType(
                     putOperation,
-                    profileDefinition.ProfileName,
+                    profileName,
                     resourceName,
                     "writable",
                     isRequest: true
@@ -622,20 +688,19 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
     /// Filters paths to only include resources covered by the profile.
     /// Updates Accept/Content-Type headers for profile-specific content types.
     /// </summary>
-    private void FilterPaths(JsonNode specification, ProfileDefinition profileDefinition)
+    /// <param name="resourceNamesByBasePath">The resource of each base path, read from the paths
+    /// before any is filtered.</param>
+    private void FilterPaths(
+        JsonNode specification,
+        ILookup<string, ResourceProfile> resourceProfilesByName,
+        IReadOnlyDictionary<string, string> resourceNamesByBasePath
+    )
     {
         if (specification["paths"] is not JsonObject paths)
         {
             return;
         }
 
-        // Build a lookup of resource profiles by lowercase resource name
-        var resourceProfilesByName = profileDefinition.Resources.ToDictionary(
-            r => r.ResourceName.ToLowerInvariant(),
-            r => r
-        );
-
-        Dictionary<string, string> resourceNamesByBasePath = BuildResourceNamesByBasePath(paths, logger);
         var pathsToRemove = new List<string>();
 
         foreach ((string pathKey, JsonNode? pathValue) in paths)
@@ -655,10 +720,8 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
             {
                 if (
                     !resourceNamesByBasePath.TryGetValue(basePath, out string? derivedResourceName)
-                    || !resourceProfilesByName.TryGetValue(
-                        derivedResourceName.ToLowerInvariant(),
-                        out ResourceProfile? derivedResourceProfile
-                    )
+                    || FindResourceProfile(resourceProfilesByName, basePath, derivedResourceName)
+                        is not ResourceProfile derivedResourceProfile
                     || derivedResourceProfile.ReadContentType is null
                 )
                 {
@@ -668,19 +731,17 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
                 continue;
             }
 
-            // Extract resource name from path (e.g., "/ed-fi/students" -> "student")
-            string? resourceName = ExtractResourceNameFromPath(pathObject, logger);
-            if (resourceName is null)
+            // The resource of the path (e.g., "/ed-fi/students" -> "student"), read before any GET
+            // was removed
+            if (!resourceNamesByBasePath.TryGetValue(pathKey, out string? resourceName))
             {
                 continue;
             }
 
             // Check if this resource is covered by the profile
             if (
-                !resourceProfilesByName.TryGetValue(
-                    resourceName.ToLowerInvariant(),
-                    out ResourceProfile? resourceProfile
-                )
+                FindResourceProfile(resourceProfilesByName, pathKey, resourceName)
+                is not ResourceProfile resourceProfile
             )
             {
                 pathsToRemove.Add(pathKey);
@@ -705,6 +766,36 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
             );
         }
     }
+
+    /// <summary>
+    /// Returns the profile's rules for the resource of a path, such as <c>/homograph/contacts</c>:
+    /// among the rules for resources of that name, those whose project's endpoint segment starts the
+    /// path. A profile can hold rules for same-named resources of different projects, each with its
+    /// own paths. Rules the profile catalog did not load record no project and apply to the resource
+    /// of their name in every project.
+    /// </summary>
+    private static ResourceProfile? FindResourceProfile(
+        ILookup<string, ResourceProfile> resourceProfilesByName,
+        string pathKey,
+        string resourceName
+    )
+    {
+        string projectEndpointName = ProjectEndpointNameOf(pathKey);
+        return resourceProfilesByName[resourceName]
+            .FirstOrDefault(resourceProfile =>
+                resourceProfile.Project is null
+                || resourceProfile.Project.ProjectEndpointName.Equals(
+                    projectEndpointName,
+                    StringComparison.OrdinalIgnoreCase
+                )
+            );
+    }
+
+    /// <summary>
+    /// The project endpoint segment that starts a path, such as <c>homograph</c> for
+    /// <c>/homograph/contacts</c>.
+    /// </summary>
+    private static string ProjectEndpointNameOf(string pathKey) => pathKey.TrimStart('/').Split('/')[0];
 
     private static Dictionary<string, string> BuildResourceNamesByBasePath(JsonObject paths, ILogger logger)
     {
@@ -1297,7 +1388,7 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
                 continue;
             }
 
-            // Keep identity fields (UniqueId, identity references)
+            // Keep identity fields (identity members, UniqueId, references)
             if (IsAlwaysIncludedProperty(propertyName, contentType, identityMembers))
             {
                 continue;
@@ -1393,11 +1484,13 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
 
     /// <summary>
     /// Determines if a property is an identity field that readable and writable schemas keep
-    /// whatever the profile rules: a natural key field (UniqueId), or a reference. The one
-    /// reference that is not kept is one an ExcludeOnly rule lists in an Object element and that
-    /// lies outside the resource's identity, such as a required courseReference on CourseOffering;
-    /// the request and response pipelines exclude it, so it follows the profile rules here too.
-    /// Without the resource's identity members, every reference is kept.
+    /// whatever the profile rules: a top-level member of the resource's identity, such as
+    /// schoolId on School, which the request and response pipelines also keep; a natural key
+    /// field (UniqueId); or a reference. The one reference that is not kept is one an ExcludeOnly
+    /// rule lists in an Object element and that lies outside the resource's identity, such as a
+    /// required courseReference on CourseOffering; the request and response pipelines exclude it,
+    /// so it follows the profile rules here too. Without the resource's identity members, every
+    /// UniqueId field and every reference is kept.
     /// </summary>
     private static bool IsAlwaysIncludedProperty(
         string propertyName,
@@ -1405,6 +1498,11 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
         IReadOnlySet<string>? identityMembers
     )
     {
+        if (identityMembers is not null && identityMembers.Contains(propertyName))
+        {
+            return true;
+        }
+
         if (propertyName.EndsWith(ReferenceSuffix, StringComparison.OrdinalIgnoreCase))
         {
             return !IsListedNonIdentityReferenceObject(propertyName, contentType, identityMembers);
@@ -1433,19 +1531,21 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
 
     /// <summary>
     /// Reads the top-level members of each resource's identity from the identityJsonPaths of
-    /// the ApiSchema, keyed by the lowercase resource name that profile schema creation uses.
-    /// For example, CourseOffering's identity paths <c>$.localCourseCode</c> and
-    /// <c>$.schoolReference.schoolId</c> give <c>localCourseCode</c> and <c>schoolReference</c>.
-    /// Resource extensions are skipped, and a resource name that two projects share is left out,
-    /// so its references keep the fallback rule.
+    /// the ApiSchema, keyed by the lowercase endpoint name of the resource's project and the
+    /// lowercase resource name that profile schema creation uses. For example, the core
+    /// CourseOffering's identity paths <c>$.localCourseCode</c> and
+    /// <c>$.schoolReference.schoolId</c> give <c>localCourseCode</c> and <c>schoolReference</c>
+    /// under <c>("ed-fi", "courseoffering")</c>. A resource name that more than one project defines
+    /// has an entry for each project. Resource extensions are skipped: their members are part of
+    /// the extended resource's paths and schemas.
     /// </summary>
-    internal static IReadOnlyDictionary<string, IReadOnlySet<string>> CollectResourceIdentityMembers(
-        ApiSchemaDocumentNodes apiSchemaNodes,
-        ILogger logger
-    )
+    internal static IReadOnlyDictionary<
+        (string ProjectEndpointName, string ResourceName),
+        IReadOnlySet<string>
+    > CollectResourceIdentityMembers(ApiSchemaDocumentNodes apiSchemaNodes, ILogger logger)
     {
-        var membersByResource = new Dictionary<string, IReadOnlySet<string>>(StringComparer.Ordinal);
-        var sharedResourceNames = new HashSet<string>(StringComparer.Ordinal);
+        var membersByResource =
+            new Dictionary<(string ProjectEndpointName, string ResourceName), IReadOnlySet<string>>();
 
         foreach (
             ProjectSchema projectSchema in new ApiSchemaDocuments(
@@ -1462,21 +1562,15 @@ public class ProfileOpenApiSpecificationFilter(ILogger logger)
                     continue;
                 }
 
-                string resourceKey = resourceSchema.ResourceName.Value.ToLowerInvariant();
-                HashSet<string> identityMembers = resourceSchema
+                membersByResource[
+                    (
+                        projectSchema.ProjectEndpointName.Value.ToLowerInvariant(),
+                        resourceSchema.ResourceName.Value.ToLowerInvariant()
+                    )
+                ] = resourceSchema
                     .IdentityJsonPaths.Select(path => TopLevelMemberName(path.Value))
                     .ToHashSet(StringComparer.OrdinalIgnoreCase);
-
-                if (!membersByResource.TryAdd(resourceKey, identityMembers))
-                {
-                    sharedResourceNames.Add(resourceKey);
-                }
             }
-        }
-
-        foreach (string resourceKey in sharedResourceNames)
-        {
-            membersByResource.Remove(resourceKey);
         }
 
         return membersByResource;

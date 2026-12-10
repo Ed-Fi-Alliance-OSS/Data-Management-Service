@@ -27,7 +27,10 @@ public abstract class ProfileOpenApiCourseOfferingReferenceTests
     protected const string SessionReference = "sessionReference";
 
     protected JsonObject UnprofiledCourseOffering { get; private set; } = null!;
-    protected IReadOnlyDictionary<string, IReadOnlySet<string>> IdentityMembers { get; private set; } = null!;
+    protected IReadOnlyDictionary<
+        (string ProjectEndpointName, string ResourceName),
+        IReadOnlySet<string>
+    > IdentityMembers { get; private set; } = null!;
     protected JsonObject ReadableCourseOffering { get; private set; } = null!;
     protected JsonObject WritableCourseOffering { get; private set; } = null!;
 
@@ -55,7 +58,7 @@ public abstract class ProfileOpenApiCourseOfferingReferenceTests
 
         JsonNode profiled = new ProfileOpenApiSpecificationFilter(
             NullLogger.Instance
-        ).CreateProfileSpecification(
+        ).CreateProfileSpecificationByProjectResource(
             assembled,
             new ProfileDefinition(
                 "CourseOffering-References",
@@ -105,7 +108,7 @@ public class Given_an_ExcludeOnly_profile_listing_CourseOffering_references_in_t
     {
         PropertyNames(UnprofiledCourseOffering).Should().Contain(CourseReference);
         RequiredNames(UnprofiledCourseOffering).Should().Contain(CourseReference);
-        IdentityMembers["courseoffering"]
+        IdentityMembers[("ed-fi", "courseoffering")]
             .Should()
             .BeEquivalentTo("localCourseCode", SchoolReference, SessionReference);
     }
@@ -248,20 +251,24 @@ public abstract class ProfileOpenApiUnmarkedIdentityReferenceTests
     }
 
     /// <summary>
-    /// Widget's identity members as ApiService reads them from a custom ApiSchema that has no
-    /// OpenAPI fragments at all.
+    /// Widget's identity members, as the collector reads them from a custom ApiSchema that has no
+    /// OpenAPI fragments at all, keyed by resource name alone, as a caller of the public
+    /// <see cref="ProfileOpenApiSpecificationFilter.CreateProfileSpecification"/> passes them.
     /// </summary>
     protected static IReadOnlyDictionary<string, IReadOnlySet<string>> WidgetIdentityMembers() =>
-        ProfileOpenApiSpecificationFilter.CollectResourceIdentityMembers(
-            new ApiSchemaBuilder()
-                .WithStartProject("ed-fi", "5.0.0")
-                .WithStartResource("Widget")
-                .WithIdentityJsonPaths(["$.widgetCode", "$.schoolReference.schoolId"])
-                .WithEndResource()
-                .WithEndProject()
-                .AsApiSchemaNodes(),
-            NullLogger.Instance
-        );
+        new Dictionary<string, IReadOnlySet<string>>
+        {
+            ["widget"] = ProfileOpenApiSpecificationFilter.CollectResourceIdentityMembers(
+                new ApiSchemaBuilder()
+                    .WithStartProject("ed-fi", "5.0.0")
+                    .WithStartResource("Widget")
+                    .WithIdentityJsonPaths(["$.widgetCode", "$.schoolReference.schoolId"])
+                    .WithEndResource()
+                    .WithEndProject()
+                    .AsApiSchemaNodes(),
+                NullLogger.Instance
+            )[("ed-fi", "widget")],
+        };
 
     private static JsonNode WidgetSpecification()
     {

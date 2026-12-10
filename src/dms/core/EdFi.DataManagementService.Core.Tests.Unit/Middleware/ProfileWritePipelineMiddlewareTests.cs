@@ -1095,3 +1095,228 @@ public class Given_A_Writable_Profile_Post_Update_Stored_State_Projection_With_H
         );
     }
 }
+
+/// <summary>
+/// A School-like resource whose internationalAddresses rule shows only the item key and
+/// addressLine1, with an item filter on the countryDescriptor the rule hides. The request-side
+/// pass accepts an item whose country passes the filter and strips the country from the writable
+/// body.
+/// </summary>
+internal static class HiddenFilterMemberProfileRequest
+{
+    public const string UnitedStates = "uri://ed-fi.org/CountryDescriptor#US";
+    public const string Mailing = "uri://ed-fi.org/AddressTypeDescriptor#Mailing";
+
+    public static RequestInfo Create(string body)
+    {
+        var addressSchema = new JsonSchemaBuilder()
+            .Type(SchemaValueType.Object)
+            .Properties(
+                ("addressTypeDescriptor", new JsonSchemaBuilder().Type(SchemaValueType.String)),
+                ("addressLine1", new JsonSchemaBuilder().Type(SchemaValueType.String)),
+                ("countryDescriptor", new JsonSchemaBuilder().Type(SchemaValueType.String))
+            )
+            .Required("addressTypeDescriptor", "addressLine1", "countryDescriptor");
+        var resourceSchema = new JsonSchemaBuilder()
+            .Type(SchemaValueType.Object)
+            .Properties(
+                ("schoolId", new JsonSchemaBuilder().Type(SchemaValueType.Integer)),
+                (
+                    "internationalAddresses",
+                    new JsonSchemaBuilder().Type(SchemaValueType.Array).Items(addressSchema)
+                )
+            )
+            .Required("schoolId")
+            .Build();
+
+        ApiSchemaDocuments apiSchemaDocuments = new ApiSchemaBuilder()
+            .WithStartProject()
+            .WithStartResource("School")
+            .WithIdentityJsonPaths(["$.schoolId"])
+            .WithJsonSchemaForInsert(resourceSchema)
+            .WithStartDocumentPathsMapping()
+            .WithDocumentPathScalar("SchoolId", "$.schoolId")
+            .WithEndDocumentPathsMapping()
+            .WithEndResource()
+            .WithEndProject()
+            .ToApiSchemaDocuments();
+
+        var resourceInfo = new ResourceInfo(
+            ProjectName: new ProjectName("Ed-Fi"),
+            ResourceName: new ResourceName("School"),
+            IsDescriptor: false,
+            ResourceVersion: new SemVer("1.0.0"),
+            AllowIdentityUpdates: false
+        );
+
+        return new RequestInfo(
+            new FrontendRequest(
+                Path: "/ed-fi/schools/00000000-0000-4000-8000-000000000000",
+                Form: null,
+                Headers: [],
+                QueryString: string.Empty,
+                TraceId: new TraceId("123"),
+                RouteQualifiers: []
+            ),
+            RequestMethod.PUT,
+            No.ServiceProvider
+        )
+        {
+            ParsedBody = JsonNode.Parse(body)!,
+            ProjectSchema = apiSchemaDocuments.FindProjectSchemaForProjectNamespace(new("ed-fi"))!,
+            ResourceSchema = BuildResourceSchema(apiSchemaDocuments, "schools"),
+            ResourceInfo = resourceInfo,
+            MappingSet = ExtractDocumentInfoMiddlewareTests.CreateMappingSet(resourceInfo),
+            ProfileContext = new ProfileContext(
+                ProfileName: "TestWriteProfile",
+                ContentType: ProfileContentType.Write,
+                ResourceProfile: new ResourceProfile(
+                    ResourceName: "School",
+                    LogicalSchema: null,
+                    ReadContentType: null,
+                    WriteContentType: new ContentTypeDefinition(
+                        MemberSelection: MemberSelection.IncludeOnly,
+                        Properties: [new PropertyRule("schoolId")],
+                        Objects: [],
+                        Collections:
+                        [
+                            new CollectionRule(
+                                Name: "internationalAddresses",
+                                MemberSelection: MemberSelection.IncludeOnly,
+                                LogicalSchema: null,
+                                Properties:
+                                [
+                                    new PropertyRule("addressTypeDescriptor"),
+                                    new PropertyRule("addressLine1"),
+                                ],
+                                NestedObjects: null,
+                                NestedCollections: null,
+                                Extensions: null,
+                                ItemFilter: new CollectionItemFilter(
+                                    "countryDescriptor",
+                                    FilterMode.IncludeOnly,
+                                    [UnitedStates]
+                                )
+                            ),
+                        ],
+                        Extensions: []
+                    )
+                ),
+                WasExplicitlySpecified: true
+            ),
+        };
+    }
+}
+
+[TestFixture]
+[Parallelizable]
+public class Given_A_Writable_Profile_Put_Whose_Collection_Item_Filter_Tests_A_Member_The_Rule_Hides
+{
+    private RequestInfo _requestInfo = null!;
+
+    [SetUp]
+    public async Task Setup()
+    {
+        _requestInfo = HiddenFilterMemberProfileRequest.Create(
+            $$"""
+            {"schoolId":255901,"internationalAddresses":[{"addressTypeDescriptor":"{{HiddenFilterMemberProfileRequest.Mailing}}","addressLine1":"2 New St","countryDescriptor":"{{HiddenFilterMemberProfileRequest.UnitedStates}}"}]}
+            """
+        );
+
+        await new ProfileWritePipelineMiddleware(NullLogger<ProfileWritePipelineMiddleware>.Instance).Execute(
+            _requestInfo,
+            () => Task.CompletedTask
+        );
+
+        // Later middleware adds members to the parsed body; the projection must not see them.
+        _requestInfo.ParsedBody["_lastModifiedDate"] = "2026-12-08T00:00:00Z";
+    }
+
+    private ProfileAppliedWriteContext ProjectStoredState() =>
+        _requestInfo.BackendProfileWriteContext!.StoredStateProjectionInvoker.ProjectStoredState(
+            JsonNode.Parse(
+                $$"""
+                {"schoolId":255901,"internationalAddresses":[{"addressTypeDescriptor":"{{HiddenFilterMemberProfileRequest.Mailing}}","addressLine1":"1 Old St","countryDescriptor":"{{HiddenFilterMemberProfileRequest.UnitedStates}}"}]}
+                """
+            )!,
+            _requestInfo.BackendProfileWriteContext.Request,
+            _requestInfo.BackendProfileWriteContext.CompiledScopeCatalog
+        );
+
+    [Test]
+    public void It_accepts_the_item_on_the_request_side()
+    {
+        _requestInfo.FrontendResponse.Should().BeSameAs(No.FrontendResponse);
+        _requestInfo.BackendProfileWriteContext.Should().NotBeNull();
+    }
+
+    [Test]
+    public void It_projects_the_stored_state_for_the_accepted_item()
+    {
+        // The projection used to re-filter the writable body, which had lost the hidden
+        // country, so it rejected the item and the update failed with HTTP 500.
+        Func<ProfileAppliedWriteContext> projection = ProjectStoredState;
+
+        projection.Should().NotThrow();
+    }
+
+    [Test]
+    public void It_keeps_the_hidden_country_out_of_the_projected_write()
+    {
+        JsonNode writableBody = ProjectStoredState().Request.WritableRequestBody;
+
+        JsonNode
+            .DeepEquals(
+                writableBody,
+                JsonNode.Parse(
+                    $$"""
+                    {"schoolId":255901,"internationalAddresses":[{"addressTypeDescriptor":"{{HiddenFilterMemberProfileRequest.Mailing}}","addressLine1":"2 New St"}]}
+                    """
+                )
+            )
+            .Should()
+            .BeTrue(writableBody.ToJsonString());
+    }
+
+    [Test]
+    public void It_projects_the_same_writable_body_as_the_request_side_pass()
+    {
+        JsonNode
+            .DeepEquals(
+                ProjectStoredState().Request.WritableRequestBody,
+                _requestInfo.BackendProfileWriteContext!.Request.WritableRequestBody
+            )
+            .Should()
+            .BeTrue();
+    }
+}
+
+[TestFixture]
+[Parallelizable]
+public class Given_A_Writable_Profile_Put_That_Omits_The_Hidden_Member_Its_Collection_Item_Filter_Tests
+{
+    private RequestInfo _requestInfo = null!;
+
+    [SetUp]
+    public async Task Setup()
+    {
+        _requestInfo = HiddenFilterMemberProfileRequest.Create(
+            $$"""
+            {"schoolId":255901,"internationalAddresses":[{"addressTypeDescriptor":"{{HiddenFilterMemberProfileRequest.Mailing}}","addressLine1":"2 New St"}]}
+            """
+        );
+
+        await new ProfileWritePipelineMiddleware(NullLogger<ProfileWritePipelineMiddleware>.Instance).Execute(
+            _requestInfo,
+            () => Task.CompletedTask
+        );
+    }
+
+    [Test]
+    public void It_rejects_the_item_as_a_filter_violation()
+    {
+        _requestInfo.FrontendResponse.StatusCode.Should().Be(400);
+        _requestInfo.FrontendResponse.Body!.ToJsonString().Should().Contain("data-validation-failed");
+        _requestInfo.BackendProfileWriteContext.Should().BeNull();
+    }
+}

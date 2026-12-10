@@ -7,6 +7,7 @@ using System.Net;
 using System.Text;
 using System.Text.Json.Nodes;
 using FluentAssertions;
+using Npgsql;
 
 namespace EdFi.DataManagementService.Tests.Integration.Scenarios;
 
@@ -57,6 +58,14 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         "application/vnd.ed-fi.graduationplan.requiredassessment-excludes-assessmentreference-property.writable+json";
     private const string AssessmentReferenceIncludedWritable =
         "application/vnd.ed-fi.graduationplan.requiredassessment-includes-assessmentreference.writable+json";
+    private const string IncludeOnlyScoresReadable =
+        "application/vnd.ed-fi.graduationplan.requiredassessment-includeonly-scores.readable+json";
+    private const string IncludeOnlyScoresWritable =
+        "application/vnd.ed-fi.graduationplan.requiredassessment-includeonly-scores.writable+json";
+    private const string AssessmentReferenceNamespaceReadable =
+        "application/vnd.ed-fi.graduationplan.requiredassessment-assessmentreference-includeonly-namespace.readable+json";
+    private const string AssessmentReferenceNamespaceWritable =
+        "application/vnd.ed-fi.graduationplan.requiredassessment-assessmentreference-includeonly-namespace.writable+json";
     private const string UnnamedObjectWritable =
         "application/vnd.ed-fi.learningstandard.excludeonly-collection-beside-unnamed-object.writable+json";
     private const string IncludeOnlyUnnamedObjectWritable =
@@ -68,6 +77,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
     private const string ExtensionObjectWritable =
         "application/vnd.ed-fi.school.excludeonly-extension-object.writable+json";
     private const string DataValidationFailedType = "urn:ed-fi:api:bad-request:data-validation-failed";
+    private const string UnresolvedReferenceType = "urn:ed-fi:api:data-conflict:unresolved-reference";
     private const string ContentStandardExcludesAuthorsWritable =
         "application/vnd.ed-fi.assessment.assessment-contentstandard-excludes-authors.writable+json";
     private const string SurveysEndpoint = "/data/ed-fi/surveys";
@@ -81,6 +91,35 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         "application/vnd.ed-fi.bellschedule.classperiods-excludes-classperiodreference.writable+json";
     private const string IdentityReferenceWritable =
         "application/vnd.ed-fi.studentschoolassociation.excludeonly-identity-reference.writable+json";
+    private const string ExcludesNameOfInstitutionWritable =
+        "application/vnd.ed-fi.school.school-excludes-nameofinstitution.writable+json";
+    private const string IncludeOnlyOmitsNameOfInstitutionWritable =
+        "application/vnd.ed-fi.school.school-includeonly-omits-nameofinstitution.writable+json";
+    private const string InternationalAddressCountryExcludedWritable =
+        "application/vnd.ed-fi.school.school-internationaladdresses-excludes-countrydescriptor.writable+json";
+    private const string InternationalAddressHiddenCountryFilterWritable =
+        "application/vnd.ed-fi.school.school-internationaladdresses-filter-hidden-countrydescriptor.writable+json";
+    private const string PerformanceLevelReportingMethodExcludedWritable =
+        "application/vnd.ed-fi.graduationplan.requiredassessment-performancelevel-excludes-reportingmethod.writable+json";
+    private const string AddressLocaleFilterReadable =
+        "application/vnd.ed-fi.school.school-addresses-filter-localedescriptor.readable+json";
+    private const string PropertyGradeLevelsReadable =
+        "application/vnd.ed-fi.school.school-excludeonly-property-gradelevels.readable+json";
+    private const string PropertyGradeLevelsWritable =
+        "application/vnd.ed-fi.school.school-excludeonly-property-gradelevels.writable+json";
+    private const string PropertyContentStandardReadable =
+        "application/vnd.ed-fi.learningstandard.learningstandard-excludeonly-property-contentstandard.readable+json";
+    private const string PropertyContentStandardWritable =
+        "application/vnd.ed-fi.learningstandard.learningstandard-excludeonly-property-contentstandard.writable+json";
+    private const string IncludeOnlyPropertyGradeLevelsReadable =
+        "application/vnd.ed-fi.school.school-includeonly-property-gradelevels.readable+json";
+    private const string IncludeOnlyExtensionPropertyReferenceReadable =
+        "application/vnd.ed-fi.school.school-includeonly-extension-property-reference.readable+json";
+    private const string IncludeOnlyPropertyContentStandardWritable =
+        "application/vnd.ed-fi.learningstandard.includeonly-property-rule-naming-inlined-object.writable+json";
+    private const string CoursesEndpoint = "/data/ed-fi/courses";
+    private const string IncludeOnlyOmitsIdentificationCodesWritable =
+        "application/vnd.ed-fi.course.course-includeonly-omits-identificationcodes.writable+json";
 
     private static readonly string[] _fourGrades =
     [
@@ -299,9 +338,8 @@ internal static class ExcludeOnlyListedMembersProfileScenario
     /// <summary>
     /// As in the ODS/API, an element excludes the member it names whatever its kind: Object elements
     /// name the gradeLevels collection and the webSite scalar, and a Collection element names the
-    /// nameOfInstitution scalar. A PUT keeps all three as stored when it changes them, and keeps the
-    /// gradeLevels collection and the optional webSite when it omits them. Request validation still
-    /// requires an excluded required scalar, as it does for one a Property element lists.
+    /// required nameOfInstitution scalar. A PUT keeps all three as stored whether it changes them or
+    /// omits them.
     /// </summary>
     public static async Task It_keeps_every_member_listed_as_another_kind_as_stored(
         ApiIntegrationHarness harness
@@ -313,6 +351,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
         JsonObject omitting = SchoolWithCollections(593118);
         omitting.Remove("gradeLevels");
         omitting.Remove("webSite");
+        omitting.Remove("nameOfInstitution");
         JsonObject changing = SchoolWithCollections(593118, gradeCount: 2);
         changing["nameOfInstitution"] = "Changed Name";
         changing["webSite"] = "https://changed.example.org";
@@ -1036,6 +1075,29 @@ internal static class ExcludeOnlyListedMembersProfileScenario
                 sendsReference: true
             );
         }
+
+        // The Property rule names a reference object, so it stays a property rule rather than
+        // listing a whole object, and an update that omits the required reference is invalid.
+        const string OmittingSurveyIdentifier = "PROPERTY-SCHOOL-YEAR-OMITTED";
+        JsonObject stored = Survey(OmittingSurveyIdentifier, "Original");
+        stored["schoolYearTypeReference"] = new JsonObject { ["schoolYear"] = 2027 };
+        string location = await CreateAsync(harness, SurveysEndpoint, stored);
+        JsonObject omitting = Survey(OmittingSurveyIdentifier, "Updated");
+        omitting["id"] = location.Split('/')[^1];
+        using HttpResponseMessage omittingResponse = await SendAsync(
+            harness,
+            HttpMethod.Put,
+            location,
+            omitting,
+            SurveySchoolYearPropertyExcludedWritable
+        );
+        string omittingBody = await omittingResponse.Content.ReadAsStringAsync();
+        omittingResponse.StatusCode.Should().Be(HttpStatusCode.BadRequest, omittingBody);
+        JsonNode.Parse(omittingBody)!["type"]!
+            .GetValue<string>()
+            .Should()
+            .Be(DataValidationFailedType, omittingBody);
+        omittingBody.Should().Contain("schoolYearTypeReference");
     }
 
     private static async Task SeedSchoolYearsAsync(ApiIntegrationHarness harness)
@@ -1203,8 +1265,9 @@ internal static class ExcludeOnlyListedMembersProfileScenario
 
     /// <summary>
     /// The IncludeOnly rule includes only description and names no rule for contentStandard, so
-    /// contentStandard is hidden with its authors. The update changes description and keeps
-    /// contentStandard and its authors as stored, ignoring the submitted values.
+    /// contentStandard is hidden with its authors. The update omits the required
+    /// contentStandard.title, changes description, and keeps contentStandard and its authors as
+    /// stored, ignoring the submitted values.
     /// </summary>
     private static async Task KeepACollectionInsideAnObjectTheIncludeOnlyRuleHidesAsync(
         ApiIntegrationHarness harness,
@@ -1219,6 +1282,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
 
         string description = $"Updated by {method.Method}";
         JsonObject update = LearningStandard(learningStandardId, description, "B");
+        update["contentStandard"]!.AsObject().Remove("title");
         update["contentStandard"]!["authors"] = Authors("Author 3");
         string path = LearningStandardsEndpoint;
         HttpStatusCode expectedStatus = HttpStatusCode.OK;
@@ -1246,6 +1310,10 @@ internal static class ExcludeOnlyListedMembersProfileScenario
             .GetValue<string>()
             .Should()
             .Be("A", $"{method}: the IncludeOnly rule hides contentStandard: {stored}");
+        stored["contentStandard"]!["version"]!
+            .GetValue<string>()
+            .Should()
+            .Be("A-version", $"{method}: the IncludeOnly rule hides contentStandard: {stored}");
         stored["contentStandard"]!["authors"]!
             .AsArray()
             .Select(item => item!["author"]!.GetValue<string>())
@@ -1254,6 +1322,36 @@ internal static class ExcludeOnlyListedMembersProfileScenario
                 ["Author 1", "Author 2"],
                 $"{method}: the IncludeOnly rule hides contentStandard and its authors: {stored}"
             );
+    }
+
+    /// <summary>
+    /// The IncludeOnly rule hides the required contentStandard object, so a POST that creates a
+    /// LearningStandard whose contentStandard omits the required title is refused by the data
+    /// policy, not by request validation, and stores nothing.
+    /// </summary>
+    public static async Task It_refuses_a_create_omitting_the_title_of_an_object_an_IncludeOnly_rule_does_not_name(
+        ApiIntegrationHarness harness
+    )
+    {
+        await SeedDescriptorsAsync(harness);
+        const string LearningStandardId = "HIDDEN-UNNAMED-OBJECT-LS-CREATE";
+        JsonObject create = LearningStandard(LearningStandardId, "New", "A");
+        create["contentStandard"]!.AsObject().Remove("title");
+
+        using HttpResponseMessage response = await SendAsync(
+            harness,
+            HttpMethod.Post,
+            LearningStandardsEndpoint,
+            create,
+            IncludeOnlyUnnamedObjectWritable
+        );
+        string body = await response.Content.ReadAsStringAsync();
+
+        response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
+        JsonNode.Parse(body)!["type"]!.GetValue<string>().Should().Be(DataPolicyEnforcedType, body);
+        (await GetManyAsync(harness, $"{LearningStandardsEndpoint}?learningStandardId={LearningStandardId}"))
+            .Should()
+            .BeEmpty("a refused create must not store the learning standard");
     }
 
     private static JsonArray Authors(params string[] authors) =>
@@ -1642,6 +1740,7 @@ internal static class ExcludeOnlyListedMembersProfileScenario
             ("EducationOrganizationCategoryDescriptor", "School"),
             ("EducationOrganizationCategoryDescriptor", "Post Secondary Institution"),
             ("AddressTypeDescriptor", "Physical"),
+            ("AddressTypeDescriptor", "Mailing"),
             ("CountryDescriptor", "FR"),
             ("StateAbbreviationDescriptor", "TX"),
             ("SchoolCategoryDescriptor", "High School"),
@@ -1655,25 +1754,27 @@ internal static class ExcludeOnlyListedMembersProfileScenario
 
         foreach ((string type, string code) in descriptors)
         {
-            using HttpResponseMessage response = await SendAsync(
-                harness,
-                HttpMethod.Post,
-                $"/data/ed-fi/{char.ToLowerInvariant(type[0])}{type[1..]}s",
-                new JsonObject
-                {
-                    ["namespace"] = $"uri://ed-fi.org/{type}",
-                    ["codeValue"] = code,
-                    ["shortDescription"] = code,
-                },
-                StandardJsonContentType
-            );
-            response
-                .StatusCode.Should()
-                .BeOneOf(
-                    [HttpStatusCode.Created, HttpStatusCode.OK],
-                    await response.Content.ReadAsStringAsync()
-                );
+            await SeedDescriptorAsync(harness, type, code);
         }
+    }
+
+    private static async Task SeedDescriptorAsync(ApiIntegrationHarness harness, string type, string code)
+    {
+        using HttpResponseMessage response = await SendAsync(
+            harness,
+            HttpMethod.Post,
+            $"/data/ed-fi/{char.ToLowerInvariant(type[0])}{type[1..]}s",
+            new JsonObject
+            {
+                ["namespace"] = $"uri://ed-fi.org/{type}",
+                ["codeValue"] = code,
+                ["shortDescription"] = code,
+            },
+            StandardJsonContentType
+        );
+        response
+            .StatusCode.Should()
+            .BeOneOf([HttpStatusCode.Created, HttpStatusCode.OK], await response.Content.ReadAsStringAsync());
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -1839,6 +1940,1519 @@ internal static class ExcludeOnlyListedMembersProfileScenario
             .BeEquivalentTo(["LISTED-MEMBERS-B", "LISTED-MEMBERS-C"], stored.ToString());
     }
 
+    public static async Task It_reads_the_item_key_an_IncludeOnly_rule_leaves_out(
+        ApiIntegrationHarness harness
+    )
+    {
+        await SeedAssessmentKeyedPlanPrerequisitesAsync(harness, 593130);
+        string location = await CreateAsync(
+            harness,
+            GraduationPlansEndpoint,
+            ScoredPlan(
+                593130,
+                24,
+                ScoredItem("LISTED-MEMBERS-B", performanceMinimumScore: "100", scoreMinimum: "1"),
+                ScoredItem("LISTED-MEMBERS-C", performanceMinimumScore: "200", scoreMinimum: "2")
+            )
+        );
+
+        JsonObject read = await GetAsync(harness, location, IncludeOnlyScoresReadable);
+
+        // As in the ODS/API, an IncludeOnly rule always includes the item's key members, so each item
+        // keeps its whole assessmentReference beside the scores the rule lists.
+        JsonArray items = read["requiredAssessments"]!.AsArray();
+        items
+            .Select(item =>
+                (
+                    Identifier: item!["assessmentReference"]?["assessmentIdentifier"]?.GetValue<string>(),
+                    Namespace: item["assessmentReference"]?["namespace"]?.GetValue<string>(),
+                    Score: item["scores"]?[0]?["minimumScore"]?.GetValue<string>()
+                )
+            )
+            .Should()
+            .BeEquivalentTo(
+                [
+                    ("LISTED-MEMBERS-B", "uri://ed-fi.org/Assessment", "1"),
+                    ("LISTED-MEMBERS-C", "uri://ed-fi.org/Assessment", "2"),
+                ],
+                read.ToString()
+            );
+        items
+            .Should()
+            .AllSatisfy(item =>
+                item!
+                    .AsObject()
+                    .ContainsKey("performanceLevel")
+                    .Should()
+                    .BeFalse("the item rule does not list performanceLevel: " + read)
+            );
+    }
+
+    public static Task It_updates_by_put_the_items_an_IncludeOnly_rule_keys_by_a_member_it_leaves_out(
+        ApiIntegrationHarness harness
+    ) => UpdateItemsKeyedByAMemberTheIncludeOnlyRuleLeavesOutAsync(harness, HttpMethod.Put, 593131);
+
+    public static Task It_updates_by_post_the_items_an_IncludeOnly_rule_keys_by_a_member_it_leaves_out(
+        ApiIntegrationHarness harness
+    ) => UpdateItemsKeyedByAMemberTheIncludeOnlyRuleLeavesOutAsync(harness, HttpMethod.Post, 593132);
+
+    public static async Task It_creates_through_an_IncludeOnly_rule_that_leaves_out_the_item_key(
+        ApiIntegrationHarness harness
+    )
+    {
+        await SeedAssessmentKeyedPlanPrerequisitesAsync(harness, 593133);
+
+        string location;
+        using (
+            HttpResponseMessage createResponse = await SendAsync(
+                harness,
+                HttpMethod.Post,
+                GraduationPlansEndpoint,
+                ScoredPlan(
+                    593133,
+                    24,
+                    ScoredItem("LISTED-MEMBERS-B", performanceMinimumScore: "100", scoreMinimum: "1"),
+                    ScoredItem("LISTED-MEMBERS-C", performanceMinimumScore: "200", scoreMinimum: "2")
+                ),
+                IncludeOnlyScoresWritable
+            )
+        )
+        {
+            createResponse
+                .StatusCode.Should()
+                .Be(HttpStatusCode.Created, await createResponse.Content.ReadAsStringAsync());
+            location = LocationPath(createResponse);
+        }
+
+        // Each item is stored under its key with its scores; the hidden performanceLevel is not.
+        JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
+        JsonArray items = stored["requiredAssessments"]!.AsArray();
+        items
+            .Select(item =>
+                (
+                    Identifier: item!["assessmentReference"]!["assessmentIdentifier"]!.GetValue<string>(),
+                    Score: item["scores"]![0]!["minimumScore"]!.GetValue<string>()
+                )
+            )
+            .Should()
+            .BeEquivalentTo([("LISTED-MEMBERS-B", "1"), ("LISTED-MEMBERS-C", "2")], stored.ToString());
+        items
+            .Should()
+            .AllSatisfy(item =>
+                item!
+                    .AsObject()
+                    .ContainsKey("performanceLevel")
+                    .Should()
+                    .BeFalse("the write rule does not list performanceLevel: " + stored)
+            );
+    }
+
+    public static async Task It_reads_and_writes_the_key_member_an_IncludeOnly_object_rule_leaves_out_of_the_reference(
+        ApiIntegrationHarness harness
+    )
+    {
+        await SeedAssessmentKeyedPlanPrerequisitesAsync(harness, 593134);
+        await SeedAssessmentKeyedPlanPrerequisitesAsync(harness, 593135);
+        string location = await CreateAsync(
+            harness,
+            GraduationPlansEndpoint,
+            ScoredPlan(
+                593134,
+                24,
+                ScoredItem("LISTED-MEMBERS-B", performanceMinimumScore: "100", scoreMinimum: "1"),
+                ScoredItem("LISTED-MEMBERS-C", performanceMinimumScore: "200", scoreMinimum: "2")
+            )
+        );
+
+        // The object rule lists only namespace, but as in the ODS/API an IncludeOnly rule always
+        // includes the item's key members, so each reference keeps its assessmentIdentifier.
+        JsonObject read = await GetAsync(harness, location, AssessmentReferenceNamespaceReadable);
+        read["requiredAssessments"]!
+            .AsArray()
+            .Select(item => item!["assessmentReference"]?["assessmentIdentifier"]?.GetValue<string>())
+            .Should()
+            .BeEquivalentTo(["LISTED-MEMBERS-B", "LISTED-MEMBERS-C"], read.ToString());
+
+        // A PUT that drops B, changes C and adds D, then a POST that updates D alone.
+        JsonObject put = ScoredPlan(
+            593134,
+            30,
+            ScoredItem("LISTED-MEMBERS-C", performanceMinimumScore: "200", scoreMinimum: "20"),
+            ScoredItem("LISTED-MEMBERS-D", performanceMinimumScore: "400", scoreMinimum: "40")
+        );
+        put["id"] = location.Split('/')[^1];
+        JsonObject post = ScoredPlan(
+            593134,
+            31,
+            ScoredItem("LISTED-MEMBERS-D", performanceMinimumScore: "400", scoreMinimum: "41")
+        );
+        foreach (
+            (
+                HttpMethod method,
+                string path,
+                JsonObject payload,
+                HttpStatusCode expected,
+                string[] scores
+            ) in new[]
+            {
+                (HttpMethod.Put, location, put, HttpStatusCode.NoContent, new[] { "C:20", "D:40" }),
+                (HttpMethod.Post, GraduationPlansEndpoint, post, HttpStatusCode.OK, new[] { "D:41" }),
+            }
+        )
+        {
+            using (
+                HttpResponseMessage response = await SendAsync(
+                    harness,
+                    method,
+                    path,
+                    payload,
+                    AssessmentReferenceNamespaceWritable
+                )
+            )
+            {
+                response
+                    .StatusCode.Should()
+                    .Be(expected, $"{method}: {await response.Content.ReadAsStringAsync()}");
+            }
+
+            JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
+            stored["requiredAssessments"]!
+                .AsArray()
+                .Select(item =>
+                    $"{item!["assessmentReference"]!["assessmentIdentifier"]!.GetValue<string>()[^1]}:"
+                    + item["scores"]![0]!["minimumScore"]!.GetValue<string>()
+                )
+                .Should()
+                .BeEquivalentTo(scores, $"{method}: {stored}");
+        }
+
+        // A creating POST.
+        using HttpResponseMessage createResponse = await SendAsync(
+            harness,
+            HttpMethod.Post,
+            GraduationPlansEndpoint,
+            ScoredPlan(
+                593135,
+                24,
+                ScoredItem("LISTED-MEMBERS-B", performanceMinimumScore: "100", scoreMinimum: "1")
+            ),
+            AssessmentReferenceNamespaceWritable
+        );
+        createResponse
+            .StatusCode.Should()
+            .Be(HttpStatusCode.Created, await createResponse.Content.ReadAsStringAsync());
+    }
+
+    /// <summary>
+    /// Updates, through an IncludeOnly rule that lists the scores but not the assessmentReference
+    /// keying each requiredAssessments item, a plan whose stored items each carry their own
+    /// performanceLevel. The update reorders, changes, drops and adds items, so only matching by the
+    /// key keeps each stored performanceLevel with its own item.
+    /// </summary>
+    private static async Task UpdateItemsKeyedByAMemberTheIncludeOnlyRuleLeavesOutAsync(
+        ApiIntegrationHarness harness,
+        HttpMethod method,
+        long schoolId
+    )
+    {
+        await SeedAssessmentKeyedPlanPrerequisitesAsync(harness, schoolId);
+        string location = await CreateAsync(
+            harness,
+            GraduationPlansEndpoint,
+            ScoredPlan(
+                schoolId,
+                24,
+                ScoredItem("LISTED-MEMBERS-B", performanceMinimumScore: "100", scoreMinimum: "1"),
+                ScoredItem("LISTED-MEMBERS-C", performanceMinimumScore: "200", scoreMinimum: "2")
+            )
+        );
+
+        // C moves first with a changed score, B is dropped and D is added. Each item's performanceLevel
+        // is hidden, and names a descriptor that does not exist, which must not reach descriptor
+        // resolution.
+        string notSeededLevel = Descriptor("PerformanceLevelDescriptor", "Not Seeded Level");
+        JsonObject update = ScoredPlan(
+            schoolId,
+            30,
+            ScoredItem("LISTED-MEMBERS-C", "999", scoreMinimum: "20", notSeededLevel),
+            ScoredItem("LISTED-MEMBERS-D", "999", scoreMinimum: "40", notSeededLevel)
+        );
+        string path = GraduationPlansEndpoint;
+        HttpStatusCode expectedStatus = HttpStatusCode.OK;
+        if (method == HttpMethod.Put)
+        {
+            update["id"] = location.Split('/')[^1];
+            path = location;
+            expectedStatus = HttpStatusCode.NoContent;
+        }
+
+        using (
+            HttpResponseMessage response = await SendAsync(
+                harness,
+                method,
+                path,
+                update,
+                IncludeOnlyScoresWritable
+            )
+        )
+        {
+            response
+                .StatusCode.Should()
+                .Be(expectedStatus, $"{method}: {await response.Content.ReadAsStringAsync()}");
+        }
+
+        JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
+        stored["totalRequiredCredits"]!.GetValue<decimal>().Should().Be(30);
+        stored["requiredAssessments"]!
+            .AsArray()
+            .Select(item =>
+                (
+                    Identifier: item!["assessmentReference"]!["assessmentIdentifier"]!.GetValue<string>(),
+                    Score: item["scores"]![0]!["minimumScore"]!.GetValue<string>(),
+                    PerformanceMinimumScore: item["performanceLevel"]?["minimumScore"]?.GetValue<string>(),
+                    PerformanceLevel: item["performanceLevel"]
+                        ?["performanceLevelDescriptor"]?.GetValue<string>()
+                )
+            )
+            .Should()
+            .BeEquivalentTo(
+                [
+                    // Matched by its key: the new score is applied, and the hidden performanceLevel is
+                    // kept as stored.
+                    (
+                        "LISTED-MEMBERS-C",
+                        "20",
+                        (string?)"200",
+                        (string?)Descriptor("PerformanceLevelDescriptor", "Proficient")
+                    ),
+                    // Added: the hidden performanceLevel is not stored.
+                    ("LISTED-MEMBERS-D", "40", (string?)null, (string?)null),
+                ],
+                $"{method}: {stored}"
+            );
+    }
+
+    /// <summary>
+    /// As in the ODS/API, an ExcludeOnly rule that lists the required nameOfInstitution scalar lets a
+    /// PUT and a POST that updates omit it: each applies its visible change and keeps the stored name.
+    /// </summary>
+    public static Task It_updates_a_school_omitting_the_required_scalar_an_ExcludeOnly_rule_lists(
+        ApiIntegrationHarness harness
+    ) => UpdateOmittingTheHiddenNameAsync(harness, ExcludesNameOfInstitutionWritable, 593136);
+
+    /// <summary>
+    /// The ExcludeOnly rule hides the required nameOfInstitution, so a POST that creates a School
+    /// without it is refused by the data policy and stores nothing.
+    /// </summary>
+    public static Task It_refuses_a_create_omitting_the_required_scalar_an_ExcludeOnly_rule_lists(
+        ApiIntegrationHarness harness
+    ) => RefuseCreateOmittingTheHiddenNameAsync(harness, ExcludesNameOfInstitutionWritable, 593137);
+
+    /// <summary>
+    /// As in the ODS/API, an IncludeOnly rule that leaves out the required nameOfInstitution scalar
+    /// lets a PUT and a POST that updates omit it: each applies its visible change and keeps the
+    /// stored name.
+    /// </summary>
+    public static Task It_updates_a_school_omitting_the_required_scalar_an_IncludeOnly_rule_leaves_out(
+        ApiIntegrationHarness harness
+    ) => UpdateOmittingTheHiddenNameAsync(harness, IncludeOnlyOmitsNameOfInstitutionWritable, 593138);
+
+    /// <summary>
+    /// The IncludeOnly rule hides the required nameOfInstitution, so a POST that creates a School
+    /// without it is refused by the data policy and stores nothing.
+    /// </summary>
+    public static Task It_refuses_a_create_omitting_the_required_scalar_an_IncludeOnly_rule_leaves_out(
+        ApiIntegrationHarness harness
+    ) => RefuseCreateOmittingTheHiddenNameAsync(harness, IncludeOnlyOmitsNameOfInstitutionWritable, 593139);
+
+    /// <summary>
+    /// As in the ODS/API, an IncludeOnly rule that leaves out the required identificationCodes
+    /// collection hides the required identificationCode of each item, which the compiled model keys
+    /// by courseIdentificationSystemDescriptor alone. A PUT and a POST that updates may send an item
+    /// with its key and without identificationCode: each applies its visible change and keeps the
+    /// stored item. An item without its key is still refused, and changes nothing.
+    /// </summary>
+    public static async Task It_updates_a_course_omitting_the_hidden_scalar_of_an_item_an_IncludeOnly_rule_leaves_out(
+        ApiIntegrationHarness harness
+    )
+    {
+        const long SchoolId = 593145;
+        await SeedCoursePrerequisitesAsync(harness, SchoolId);
+        string location = await CreateAsync(
+            harness,
+            CoursesEndpoint,
+            Course(SchoolId, "ALG-1", "Original Title", "ALG-1-STATE")
+        );
+
+        foreach (HttpMethod method in new[] { HttpMethod.Put, HttpMethod.Post })
+        {
+            string title = $"{method.Method} Title";
+            JsonObject update = Course(SchoolId, "ALG-1", title, identificationCode: null);
+            bool isPut = method == HttpMethod.Put;
+            if (isPut)
+            {
+                update["id"] = location.Split('/')[^1];
+            }
+
+            using (
+                HttpResponseMessage response = await SendAsync(
+                    harness,
+                    method,
+                    isPut ? location : CoursesEndpoint,
+                    update,
+                    IncludeOnlyOmitsIdentificationCodesWritable
+                )
+            )
+            {
+                response
+                    .StatusCode.Should()
+                    .Be(
+                        isPut ? HttpStatusCode.NoContent : HttpStatusCode.OK,
+                        await response.Content.ReadAsStringAsync()
+                    );
+            }
+
+            JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
+            stored["courseTitle"]!.GetValue<string>().Should().Be(title, stored.ToString());
+            IdentificationCodes(stored)
+                .Should()
+                .Equal(
+                    [(StateCourseCode, "ALG-1-STATE")],
+                    "{0} keeps the stored identification code: {1}",
+                    method,
+                    stored
+                );
+        }
+
+        JsonObject withoutKey = Course(SchoolId, "ALG-1", "Keyless Title", "ALG-1-CHANGED");
+        withoutKey["id"] = location.Split('/')[^1];
+        withoutKey["identificationCodes"]![0]!.AsObject().Remove("courseIdentificationSystemDescriptor");
+        using (
+            HttpResponseMessage response = await SendAsync(
+                harness,
+                HttpMethod.Put,
+                location,
+                withoutKey,
+                IncludeOnlyOmitsIdentificationCodesWritable
+            )
+        )
+        {
+            string body = await response.Content.ReadAsStringAsync();
+            response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
+            JsonNode.Parse(body)!["type"]!.GetValue<string>().Should().Be(DataValidationFailedType, body);
+            body.Should().Contain("courseIdentificationSystemDescriptor");
+        }
+
+        JsonObject afterRefusal = await GetAsync(harness, location, StandardJsonContentType);
+        afterRefusal["courseTitle"]!.GetValue<string>().Should().Be("POST Title", afterRefusal.ToString());
+    }
+
+    /// <summary>
+    /// The IncludeOnly rule hides the required identificationCodes collection, so a POST that
+    /// creates a Course whose item omits the hidden identificationCode passes request validation and
+    /// is refused by the data policy, storing nothing.
+    /// </summary>
+    public static async Task It_refuses_a_create_omitting_the_hidden_scalar_of_an_item_an_IncludeOnly_rule_leaves_out(
+        ApiIntegrationHarness harness
+    )
+    {
+        const long SchoolId = 593146;
+        await SeedCoursePrerequisitesAsync(harness, SchoolId);
+
+        using (
+            HttpResponseMessage response = await SendAsync(
+                harness,
+                HttpMethod.Post,
+                CoursesEndpoint,
+                Course(SchoolId, "GEO-1", "Geometry", identificationCode: null),
+                IncludeOnlyOmitsIdentificationCodesWritable
+            )
+        )
+        {
+            string body = await response.Content.ReadAsStringAsync();
+            response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
+            JsonNode.Parse(body)!["type"]!.GetValue<string>().Should().Be(DataPolicyEnforcedType, body);
+        }
+
+        (await GetManyAsync(harness, $"{CoursesEndpoint}?courseCode=GEO-1"))
+            .Should()
+            .BeEmpty("a refused create must not store the course");
+    }
+
+    private static readonly string StateCourseCode = Descriptor(
+        "CourseIdentificationSystemDescriptor",
+        "State course code"
+    );
+
+    /// <summary>
+    /// A Course of the school with one identificationCodes item keyed by the state course code
+    /// system, without its identificationCode when <paramref name="identificationCode"/> is null.
+    /// </summary>
+    private static JsonObject Course(
+        long schoolId,
+        string courseCode,
+        string courseTitle,
+        string? identificationCode
+    )
+    {
+        var item = new JsonObject { ["courseIdentificationSystemDescriptor"] = StateCourseCode };
+        if (identificationCode is not null)
+        {
+            item["identificationCode"] = identificationCode;
+        }
+
+        return new()
+        {
+            ["courseCode"] = courseCode,
+            ["courseTitle"] = courseTitle,
+            ["numberOfParts"] = 1,
+            ["educationOrganizationReference"] = new JsonObject { ["educationOrganizationId"] = schoolId },
+            ["identificationCodes"] = new JsonArray(item),
+        };
+    }
+
+    private static async Task SeedCoursePrerequisitesAsync(ApiIntegrationHarness harness, long schoolId)
+    {
+        await SeedDescriptorsAsync(harness);
+        await SeedDescriptorAsync(harness, "CourseIdentificationSystemDescriptor", "State course code");
+        await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(schoolId));
+    }
+
+    private static List<(string? System, string? Code)> IdentificationCodes(JsonObject course) =>
+        [
+            .. course["identificationCodes"]!
+                .AsArray()
+                .Select(item =>
+                    (
+                        item!["courseIdentificationSystemDescriptor"]?.GetValue<string>(),
+                        item["identificationCode"]?.GetValue<string>()
+                    )
+                ),
+        ];
+
+    /// <summary>
+    /// As in the ODS/API, an internationalAddresses item that matches a stored item may omit the
+    /// required countryDescriptor its rule excludes, and keeps the stored country, while a new item
+    /// without it is refused by the data policy.
+    /// </summary>
+    public static async Task It_keeps_the_excluded_required_descriptor_of_a_matched_item_and_refuses_a_new_item(
+        ApiIntegrationHarness harness
+    )
+    {
+        const long SchoolId = 593140;
+        await SeedDescriptorsAsync(harness);
+        string location = await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(SchoolId));
+
+        JsonObject matched = SchoolWithCollections(SchoolId);
+        matched["id"] = location.Split('/')[^1];
+        JsonObject physical = matched["internationalAddresses"]![0]!.AsObject();
+        physical.Remove("countryDescriptor");
+        physical["addressLine1"] = "2 Rue Changed";
+        using (
+            HttpResponseMessage response = await SendAsync(
+                harness,
+                HttpMethod.Put,
+                location,
+                matched,
+                InternationalAddressCountryExcludedWritable
+            )
+        )
+        {
+            response
+                .StatusCode.Should()
+                .Be(HttpStatusCode.NoContent, await response.Content.ReadAsStringAsync());
+        }
+
+        JsonObject afterUpdate = await GetAsync(harness, location, StandardJsonContentType);
+        InternationalAddresses(afterUpdate)
+            .Should()
+            .Equal(
+                [("2 Rue Changed", Descriptor("CountryDescriptor", "FR"))],
+                "the matched item applies its visible change and keeps its country: {0}",
+                afterUpdate
+            );
+
+        JsonObject added = SchoolWithCollections(SchoolId);
+        added["id"] = location.Split('/')[^1];
+        JsonArray addresses = added["internationalAddresses"]!.AsArray();
+        addresses[0]!.AsObject().Remove("countryDescriptor");
+        addresses[0]!["addressLine1"] = "2 Rue Changed";
+        addresses.Add(
+            new JsonObject
+            {
+                ["addressTypeDescriptor"] = Descriptor("AddressTypeDescriptor", "Mailing"),
+                ["addressLine1"] = "3 Rue Nouvelle",
+            }
+        );
+        using (
+            HttpResponseMessage response = await SendAsync(
+                harness,
+                HttpMethod.Put,
+                location,
+                added,
+                InternationalAddressCountryExcludedWritable
+            )
+        )
+        {
+            string body = await response.Content.ReadAsStringAsync();
+            response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
+            JsonNode.Parse(body)!["type"]!.GetValue<string>().Should().Be(DataPolicyEnforcedType, body);
+        }
+
+        JsonObject afterRefusal = await GetAsync(harness, location, StandardJsonContentType);
+        InternationalAddresses(afterRefusal)
+            .Should()
+            .Equal(
+                [("2 Rue Changed", Descriptor("CountryDescriptor", "FR"))],
+                "a refused update must not store the new item: {0}",
+                afterRefusal
+            );
+    }
+
+    public static Task It_updates_by_put_an_item_whose_filter_tests_a_member_the_rule_hides(
+        ApiIntegrationHarness harness
+    ) => UpdateAnItemWhoseFilterTestsAHiddenMemberAsync(harness, HttpMethod.Put, 593147);
+
+    public static Task It_updates_by_post_an_item_whose_filter_tests_a_member_the_rule_hides(
+        ApiIntegrationHarness harness
+    ) => UpdateAnItemWhoseFilterTestsAHiddenMemberAsync(harness, HttpMethod.Post, 593148);
+
+    /// <summary>
+    /// An update through an internationalAddresses rule that filters items on the countryDescriptor
+    /// it hides, and that sends an item whose country passes the filter, applies the
+    /// visible addressLine1 change and keeps the stored country, even when it sends another country
+    /// that passes the filter. The write hides the country, so the backend's stored-state projection
+    /// must filter the request the profile accepted, not the writable body without the country.
+    /// </summary>
+    private static async Task UpdateAnItemWhoseFilterTestsAHiddenMemberAsync(
+        ApiIntegrationHarness harness,
+        HttpMethod method,
+        long schoolId
+    )
+    {
+        await SeedDescriptorsAsync(harness);
+        await SeedDescriptorAsync(harness, "CountryDescriptor", "CA");
+        string location = await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(schoolId));
+
+        JsonObject update = SchoolWithCollections(schoolId);
+        JsonNode address = update["internationalAddresses"]![0]!;
+        address["addressLine1"] = "2 Rue Changed";
+        address["countryDescriptor"] = Descriptor("CountryDescriptor", "CA");
+        bool isPut = method == HttpMethod.Put;
+        if (isPut)
+        {
+            update["id"] = location.Split('/')[^1];
+        }
+
+        using (
+            HttpResponseMessage response = await SendAsync(
+                harness,
+                method,
+                isPut ? location : SchoolsEndpoint,
+                update,
+                InternationalAddressHiddenCountryFilterWritable
+            )
+        )
+        {
+            response
+                .StatusCode.Should()
+                .Be(
+                    isPut ? HttpStatusCode.NoContent : HttpStatusCode.OK,
+                    await response.Content.ReadAsStringAsync()
+                );
+        }
+
+        JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
+        InternationalAddresses(stored)
+            .Should()
+            .Equal(
+                [("2 Rue Changed", Descriptor("CountryDescriptor", "FR"))],
+                "the item that passes the filter applies its visible change and keeps its country: {0}",
+                stored
+            );
+    }
+
+    /// <summary>
+    /// As in the ODS/API, an IncludeOnly item filter on the optional localeDescriptor leaves out an
+    /// address without a locale, which matches no listed value, even though the catalog adds the
+    /// address key to a rule that lists only the locale. A GET returns only the address whose
+    /// locale passes the filter, with that key.
+    /// </summary>
+    public static async Task It_leaves_out_on_read_an_item_without_the_value_its_IncludeOnly_filter_tests(
+        ApiIntegrationHarness harness
+    )
+    {
+        await SeedDescriptorsAsync(harness);
+        await SeedDescriptorAsync(harness, "LocaleDescriptor", "City");
+        JsonObject school = SchoolWithCollections(593149);
+        JsonObject withLocale = school["addresses"]![0]!.AsObject();
+        withLocale["localeDescriptor"] = Descriptor("LocaleDescriptor", "City");
+        JsonObject withoutLocale = withLocale.DeepClone().AsObject();
+        withoutLocale.Remove("localeDescriptor");
+        withoutLocale["streetNumberName"] = "2 Side St";
+        school["addresses"]!.AsArray().Add(withoutLocale);
+        string location = await CreateAsync(harness, SchoolsEndpoint, school);
+
+        JsonObject read = await GetAsync(harness, location, AddressLocaleFilterReadable);
+
+        JsonNode
+            .DeepEquals(read["addresses"], new JsonArray(withLocale.DeepClone()))
+            .Should()
+            .BeTrue("only the address whose locale passes the filter is read, with its key: {0}", read);
+    }
+
+    /// <summary>
+    /// A PUT, or a POST that updates, through a profile that hides the
+    /// assessmentReportingMethodDescriptor a performanceLevel object requires is refused when it adds
+    /// a performanceLevel to a stored requiredAssessments item that has none, whether it leaves the
+    /// descriptor out or sends one the profile discards. The object lives in the item's table, so
+    /// without the check the plan would store it without the required descriptor. The stored item
+    /// stays as it was.
+    /// </summary>
+    public static async Task It_refuses_an_object_a_write_adds_to_a_stored_item_when_the_profile_hides_its_required_member(
+        ApiIntegrationHarness harness
+    )
+    {
+        await SeedAssessmentKeyedPlanPrerequisitesAsync(harness, 593150);
+        string location = await CreateAsync(
+            harness,
+            GraduationPlansEndpoint,
+            AssessmentKeyedPlan(593150, 24, "LISTED-MEMBERS-B")
+        );
+
+        foreach (HttpMethod method in new[] { HttpMethod.Put, HttpMethod.Post })
+        {
+            foreach (bool sendsHiddenDescriptor in new[] { false, true })
+            {
+                JsonObject update = AssessmentKeyedPlan(593150, 24, "LISTED-MEMBERS-B");
+                bool isPut = method == HttpMethod.Put;
+                if (isPut)
+                {
+                    update["id"] = location.Split('/')[^1];
+                }
+                var performanceLevel = new JsonObject
+                {
+                    ["performanceLevelDescriptor"] = Descriptor("PerformanceLevelDescriptor", "Proficient"),
+                };
+                if (sendsHiddenDescriptor)
+                {
+                    performanceLevel["assessmentReportingMethodDescriptor"] = Descriptor(
+                        "AssessmentReportingMethodDescriptor",
+                        "Scale score"
+                    );
+                }
+                update["requiredAssessments"]![0]!["performanceLevel"] = performanceLevel;
+
+                using HttpResponseMessage response = await SendAsync(
+                    harness,
+                    method,
+                    isPut ? location : GraduationPlansEndpoint,
+                    update,
+                    PerformanceLevelReportingMethodExcludedWritable
+                );
+                string body = await response.Content.ReadAsStringAsync();
+                response
+                    .StatusCode.Should()
+                    .Be(HttpStatusCode.BadRequest, $"{method} sending={sendsHiddenDescriptor}: {body}");
+                JsonNode.Parse(body)!["type"]!.GetValue<string>().Should().Be(DataPolicyEnforcedType, body);
+            }
+        }
+
+        JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
+        stored["requiredAssessments"]![0]!
+            .AsObject()
+            .ContainsKey("performanceLevel")
+            .Should()
+            .BeFalse($"the refused requests add nothing: {stored}");
+    }
+
+    /// <summary>
+    /// A PUT, or a POST that updates, through the same profile may leave the hidden
+    /// assessmentReportingMethodDescriptor out of the performanceLevel a stored requiredAssessments
+    /// item has: it applies the visible change and keeps the stored descriptor.
+    /// </summary>
+    public static async Task It_updates_the_object_a_stored_item_has_omitting_the_required_member_the_profile_hides(
+        ApiIntegrationHarness harness
+    )
+    {
+        await SeedAssessmentKeyedPlanPrerequisitesAsync(harness, 593151);
+        string location = await CreateAsync(
+            harness,
+            GraduationPlansEndpoint,
+            ScoredPlan(593151, 24, ScoredItem("LISTED-MEMBERS-B", "10", "20"))
+        );
+
+        foreach (
+            (HttpMethod method, string minimumScore) in new[]
+            {
+                (HttpMethod.Put, "15"),
+                (HttpMethod.Post, "16"),
+            }
+        )
+        {
+            JsonObject update = AssessmentKeyedPlan(593151, 24, "LISTED-MEMBERS-B");
+            bool isPut = method == HttpMethod.Put;
+            if (isPut)
+            {
+                update["id"] = location.Split('/')[^1];
+            }
+            update["requiredAssessments"]![0]!["performanceLevel"] = new JsonObject
+            {
+                ["performanceLevelDescriptor"] = Descriptor("PerformanceLevelDescriptor", "Proficient"),
+                ["minimumScore"] = minimumScore,
+            };
+
+            using (
+                HttpResponseMessage response = await SendAsync(
+                    harness,
+                    method,
+                    isPut ? location : GraduationPlansEndpoint,
+                    update,
+                    PerformanceLevelReportingMethodExcludedWritable
+                )
+            )
+            {
+                response
+                    .StatusCode.Should()
+                    .Be(
+                        isPut ? HttpStatusCode.NoContent : HttpStatusCode.OK,
+                        $"{method}: {await response.Content.ReadAsStringAsync()}"
+                    );
+            }
+
+            JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
+            JsonNode storedLevel = stored["requiredAssessments"]![0]!["performanceLevel"]!;
+            storedLevel["minimumScore"]!.GetValue<string>().Should().Be(minimumScore, stored.ToString());
+            storedLevel["assessmentReportingMethodDescriptor"]!
+                .GetValue<string>()
+                .Should()
+                .Be(Descriptor("AssessmentReportingMethodDescriptor", "Scale score"), stored.ToString());
+        }
+    }
+
+    /// <summary>
+    /// A PUT, or a POST that updates, through the same profile may name a stored requiredAssessments
+    /// item by an assessment reference in another letter case. SQL Server resolves the reference to
+    /// the stored assessment and matches the stored item, so the request may leave the hidden
+    /// assessmentReportingMethodDescriptor out of the performanceLevel that item has, and the item
+    /// keeps the stored descriptor, while a performanceLevel added to a stored item that has none is
+    /// still refused. Through a profile that shows the item's scores, such a request updates the score
+    /// the item has. PostgreSQL compares the identifier ordinally, so it resolves no assessment and
+    /// refuses every such request as an unresolved reference.
+    /// </summary>
+    public static async Task It_matches_a_stored_item_whose_reference_a_write_names_in_another_letter_case(
+        ApiIntegrationHarness harness
+    )
+    {
+        await SeedAssessmentKeyedPlanPrerequisitesAsync(harness, 593152);
+        JsonObject plan = AssessmentKeyedPlan(593152, 24, "LISTED-MEMBERS-B", "LISTED-MEMBERS-C");
+        plan["requiredAssessments"]![0] = ScoredItem("LISTED-MEMBERS-B", "10", "20");
+        string location = await CreateAsync(harness, GraduationPlansEndpoint, plan);
+        bool isPostgresql = harness.DbConnection is NpgsqlConnection;
+
+        foreach (
+            (HttpMethod method, string minimumScore) in new[]
+            {
+                (HttpMethod.Put, "15"),
+                (HttpMethod.Post, "16"),
+            }
+        )
+        {
+            JsonObject update = AssessmentKeyedPlan(593152, 24, "listed-members-b", "LISTED-MEMBERS-C");
+            update["requiredAssessments"]![0]!["performanceLevel"] = new JsonObject
+            {
+                ["performanceLevelDescriptor"] = Descriptor("PerformanceLevelDescriptor", "Proficient"),
+                ["minimumScore"] = minimumScore,
+            };
+
+            await SendToPlanExpectingAsync(
+                harness,
+                location,
+                isPostgresql,
+                method,
+                update,
+                method == HttpMethod.Put ? HttpStatusCode.NoContent : HttpStatusCode.OK,
+                expectedSqlServerType: null
+            );
+
+            if (!isPostgresql)
+            {
+                JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
+                JsonNode storedLevel = StoredItem(stored, "LISTED-MEMBERS-B")["performanceLevel"]!;
+                storedLevel["minimumScore"]!.GetValue<string>().Should().Be(minimumScore, stored.ToString());
+                storedLevel["assessmentReportingMethodDescriptor"]!
+                    .GetValue<string>()
+                    .Should()
+                    .Be(Descriptor("AssessmentReportingMethodDescriptor", "Scale score"), stored.ToString());
+            }
+        }
+
+        foreach (HttpMethod method in new[] { HttpMethod.Put, HttpMethod.Post })
+        {
+            JsonObject add = AssessmentKeyedPlan(593152, 24, "LISTED-MEMBERS-B", "listed-members-c");
+            foreach (JsonNode? item in add["requiredAssessments"]!.AsArray())
+            {
+                item!["performanceLevel"] = new JsonObject
+                {
+                    ["performanceLevelDescriptor"] = Descriptor("PerformanceLevelDescriptor", "Proficient"),
+                };
+            }
+
+            await SendToPlanExpectingAsync(
+                harness,
+                location,
+                isPostgresql,
+                method,
+                add,
+                HttpStatusCode.BadRequest,
+                expectedSqlServerType: DataPolicyEnforcedType
+            );
+        }
+
+        JsonObject afterRefusals = await GetAsync(harness, location, StandardJsonContentType);
+        StoredItem(afterRefusals, "LISTED-MEMBERS-C")
+            .AsObject()
+            .ContainsKey("performanceLevel")
+            .Should()
+            .BeFalse($"the refused requests add nothing: {afterRefusals}");
+
+        foreach (
+            (HttpMethod method, string scoreMinimum) in new[]
+            {
+                (HttpMethod.Put, "25"),
+                (HttpMethod.Post, "26"),
+            }
+        )
+        {
+            // The stored item keeps the spelling the last matched request sent, so name it in the other case.
+            string storedIdentifier = isPostgresql
+                ? "LISTED-MEMBERS-B"
+                : StoredItem(await GetAsync(harness, location, StandardJsonContentType), "LISTED-MEMBERS-B")[
+                    "assessmentReference"
+                ]!["assessmentIdentifier"]!.GetValue<string>();
+            string recasedIdentifier =
+                storedIdentifier == storedIdentifier.ToUpperInvariant()
+                    ? storedIdentifier.ToLowerInvariant()
+                    : storedIdentifier.ToUpperInvariant();
+            JsonObject scoreUpdate = AssessmentKeyedPlan(593152, 24, recasedIdentifier, "LISTED-MEMBERS-C");
+            scoreUpdate["requiredAssessments"]![0]!["scores"] = new JsonArray(
+                new JsonObject
+                {
+                    ["assessmentReportingMethodDescriptor"] = Descriptor(
+                        "AssessmentReportingMethodDescriptor",
+                        "Scale score"
+                    ),
+                    ["minimumScore"] = scoreMinimum,
+                }
+            );
+
+            await SendToPlanExpectingAsync(
+                harness,
+                location,
+                isPostgresql,
+                method,
+                scoreUpdate,
+                method == HttpMethod.Put ? HttpStatusCode.NoContent : HttpStatusCode.OK,
+                expectedSqlServerType: null,
+                IncludeOnlyScoresWritable
+            );
+
+            if (!isPostgresql)
+            {
+                JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
+                JsonNode storedItem = StoredItem(stored, "LISTED-MEMBERS-B");
+                storedItem["scores"]!
+                    .AsArray()
+                    .Select(score => score!["minimumScore"]!.GetValue<string>())
+                    .Should()
+                    .Equal([scoreMinimum], stored.ToString());
+                storedItem["performanceLevel"]!["minimumScore"]!
+                    .GetValue<string>()
+                    .Should()
+                    .Be("16", $"the profile hides the performanceLevel: {stored}");
+            }
+        }
+    }
+
+    /// <summary>
+    /// The SQL Server identity collation equates spellings that differ by more than letter case, such as
+    /// STRAßE and STRASSE, and resolves a reference named in either to the one stored assessment. A PUT,
+    /// or a POST that updates, through the same profile may then name a stored requiredAssessments item
+    /// in the other spelling and leave the hidden assessmentReportingMethodDescriptor out of the
+    /// performanceLevel that item has, and the item keeps the stored descriptor, while a
+    /// performanceLevel added to a stored item named in the other spelling is still refused. PostgreSQL
+    /// compares the identifier ordinally, so it resolves no assessment and refuses every such request as
+    /// an unresolved reference.
+    /// </summary>
+    public static async Task It_matches_a_stored_item_whose_reference_a_write_names_in_a_spelling_the_collation_equates(
+        ApiIntegrationHarness harness
+    )
+    {
+        const string StrasseWithEszett = "LISTED-MEMBERS-STRA\u00DFE";
+        const string StrasseWithDoubleS = "LISTED-MEMBERS-STRASSE";
+        const string GrosseWithEszett = "LISTED-MEMBERS-GRO\u00DFE";
+        const string GrosseWithDoubleS = "LISTED-MEMBERS-GROSSE";
+
+        await SeedAssessmentKeyedPlanPrerequisitesAsync(harness, 593153);
+        await SeedAssessmentAsync(harness, StrasseWithEszett);
+        await SeedAssessmentAsync(harness, GrosseWithEszett);
+        JsonObject plan = AssessmentKeyedPlan(593153, 24, StrasseWithEszett, GrosseWithEszett);
+        plan["requiredAssessments"]![0] = ScoredItem(StrasseWithEszett, "10", "20");
+        string location = await CreateAsync(harness, GraduationPlansEndpoint, plan);
+        bool isPostgresql = harness.DbConnection is NpgsqlConnection;
+
+        foreach (
+            (HttpMethod method, string minimumScore) in new[]
+            {
+                (HttpMethod.Put, "15"),
+                (HttpMethod.Post, "16"),
+            }
+        )
+        {
+            // Name the item in the spelling it is not stored in, whichever the previous write left.
+            string storedSpelling = ItemIdentifierStartingWith(
+                await GetAsync(harness, location, StandardJsonContentType),
+                "LISTED-MEMBERS-STRA"
+            );
+            string otherSpelling =
+                storedSpelling == StrasseWithEszett ? StrasseWithDoubleS : StrasseWithEszett;
+            JsonObject update = AssessmentKeyedPlan(593153, 24, otherSpelling, GrosseWithEszett);
+            update["requiredAssessments"]![0]!["performanceLevel"] = new JsonObject
+            {
+                ["performanceLevelDescriptor"] = Descriptor("PerformanceLevelDescriptor", "Proficient"),
+                ["minimumScore"] = minimumScore,
+            };
+
+            await SendToPlanExpectingAsync(
+                harness,
+                location,
+                isPostgresql,
+                method,
+                update,
+                method == HttpMethod.Put ? HttpStatusCode.NoContent : HttpStatusCode.OK,
+                expectedSqlServerType: null
+            );
+
+            if (!isPostgresql)
+            {
+                JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
+                JsonNode storedLevel = ItemStartingWith(stored, "LISTED-MEMBERS-STRA")["performanceLevel"]!;
+                storedLevel["minimumScore"]!.GetValue<string>().Should().Be(minimumScore, stored.ToString());
+                storedLevel["assessmentReportingMethodDescriptor"]!
+                    .GetValue<string>()
+                    .Should()
+                    .Be(Descriptor("AssessmentReportingMethodDescriptor", "Scale score"), stored.ToString());
+            }
+        }
+
+        foreach (HttpMethod method in new[] { HttpMethod.Put, HttpMethod.Post })
+        {
+            string storedSpelling = ItemIdentifierStartingWith(
+                await GetAsync(harness, location, StandardJsonContentType),
+                "LISTED-MEMBERS-STRA"
+            );
+            JsonObject add = AssessmentKeyedPlan(593153, 24, storedSpelling, GrosseWithDoubleS);
+            foreach (JsonNode? item in add["requiredAssessments"]!.AsArray())
+            {
+                item!["performanceLevel"] = new JsonObject
+                {
+                    ["performanceLevelDescriptor"] = Descriptor("PerformanceLevelDescriptor", "Proficient"),
+                };
+            }
+
+            await SendToPlanExpectingAsync(
+                harness,
+                location,
+                isPostgresql,
+                method,
+                add,
+                HttpStatusCode.BadRequest,
+                expectedSqlServerType: DataPolicyEnforcedType
+            );
+        }
+
+        JsonObject afterRefusals = await GetAsync(harness, location, StandardJsonContentType);
+        ItemStartingWith(afterRefusals, "LISTED-MEMBERS-GRO")
+            .AsObject()
+            .ContainsKey("performanceLevel")
+            .Should()
+            .BeFalse($"the refused requests add nothing: {afterRefusals}");
+    }
+
+    /// <summary>
+    /// Sends <paramref name="payload"/> to the graduation plan at <paramref name="location"/>, as a PUT
+    /// to it or a POST that updates it, and checks the answer: on PostgreSQL 409
+    /// unresolved-reference, and on SQL Server <paramref name="expectedSqlServerStatus"/> with
+    /// <paramref name="expectedSqlServerType"/> when one is given.
+    /// </summary>
+    private static async Task SendToPlanExpectingAsync(
+        ApiIntegrationHarness harness,
+        string location,
+        bool postgresql,
+        HttpMethod method,
+        JsonObject payload,
+        HttpStatusCode expectedSqlServerStatus,
+        string? expectedSqlServerType,
+        string contentType = PerformanceLevelReportingMethodExcludedWritable
+    )
+    {
+        bool isPut = method == HttpMethod.Put;
+        if (isPut)
+        {
+            payload["id"] = location.Split('/')[^1];
+        }
+
+        using HttpResponseMessage response = await SendAsync(
+            harness,
+            method,
+            isPut ? location : GraduationPlansEndpoint,
+            payload,
+            contentType
+        );
+        string body = await response.Content.ReadAsStringAsync();
+        response
+            .StatusCode.Should()
+            .Be(postgresql ? HttpStatusCode.Conflict : expectedSqlServerStatus, $"{method}: {body}");
+
+        string? expectedType = postgresql ? UnresolvedReferenceType : expectedSqlServerType;
+        if (expectedType is not null)
+        {
+            JsonNode.Parse(body)!["type"]!.GetValue<string>().Should().Be(expectedType, body);
+        }
+    }
+
+    /// <summary>
+    /// The one requiredAssessments item of <paramref name="plan"/> whose assessment identifier starts
+    /// with <paramref name="prefix"/>.
+    /// </summary>
+    private static JsonNode ItemStartingWith(JsonObject plan, string prefix) =>
+        plan["requiredAssessments"]!
+            .AsArray()
+            .Single(item => ItemIdentifier(item!).StartsWith(prefix, StringComparison.Ordinal))!;
+
+    private static string ItemIdentifierStartingWith(JsonObject plan, string prefix) =>
+        ItemIdentifier(ItemStartingWith(plan, prefix));
+
+    private static string ItemIdentifier(JsonNode item) =>
+        item["assessmentReference"]!["assessmentIdentifier"]!.GetValue<string>();
+
+    /// <summary>
+    /// The requiredAssessments item of <paramref name="plan"/> whose assessment identifier equals
+    /// <paramref name="assessmentIdentifier"/> in any letter case.
+    /// </summary>
+    private static JsonNode StoredItem(JsonObject plan, string assessmentIdentifier) =>
+        plan["requiredAssessments"]!
+            .AsArray()
+            .Single(item =>
+                string.Equals(
+                    item!["assessmentReference"]!["assessmentIdentifier"]!.GetValue<string>(),
+                    assessmentIdentifier,
+                    StringComparison.OrdinalIgnoreCase
+                )
+            )!;
+
+    private static async Task UpdateOmittingTheHiddenNameAsync(
+        ApiIntegrationHarness harness,
+        string writable,
+        long schoolId
+    )
+    {
+        await SeedDescriptorsAsync(harness);
+        string location = await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(schoolId));
+
+        foreach (HttpMethod method in new[] { HttpMethod.Put, HttpMethod.Post })
+        {
+            string webSite = $"https://{method.Method.ToLowerInvariant()}.example.org";
+            JsonObject update = SchoolWithCollections(schoolId);
+            update.Remove("nameOfInstitution");
+            update["webSite"] = webSite;
+            bool isPut = method == HttpMethod.Put;
+            if (isPut)
+            {
+                update["id"] = location.Split('/')[^1];
+            }
+
+            using (
+                HttpResponseMessage response = await SendAsync(
+                    harness,
+                    method,
+                    isPut ? location : SchoolsEndpoint,
+                    update,
+                    writable
+                )
+            )
+            {
+                response
+                    .StatusCode.Should()
+                    .Be(
+                        isPut ? HttpStatusCode.NoContent : HttpStatusCode.OK,
+                        await response.Content.ReadAsStringAsync()
+                    );
+            }
+
+            JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
+            stored["webSite"]!.GetValue<string>().Should().Be(webSite, stored.ToString());
+            stored["nameOfInstitution"]!.GetValue<string>().Should().Be("Original Name", stored.ToString());
+        }
+    }
+
+    private static async Task RefuseCreateOmittingTheHiddenNameAsync(
+        ApiIntegrationHarness harness,
+        string writable,
+        long schoolId
+    )
+    {
+        await SeedDescriptorsAsync(harness);
+        JsonObject create = SchoolWithCollections(schoolId);
+        create.Remove("nameOfInstitution");
+
+        using (
+            HttpResponseMessage response = await SendAsync(
+                harness,
+                HttpMethod.Post,
+                SchoolsEndpoint,
+                create,
+                writable
+            )
+        )
+        {
+            string body = await response.Content.ReadAsStringAsync();
+            response.StatusCode.Should().Be(HttpStatusCode.BadRequest, body);
+            JsonNode.Parse(body)!["type"]!.GetValue<string>().Should().Be(DataPolicyEnforcedType, body);
+        }
+
+        (await GetManyAsync(harness, $"{SchoolsEndpoint}?schoolId={schoolId}"))
+            .Should()
+            .BeEmpty("a refused create must not store the school");
+    }
+
+    private static List<(string? AddressLine1, string? Country)> InternationalAddresses(JsonObject school) =>
+        [
+            .. school["internationalAddresses"]!
+                .AsArray()
+                .Select(address =>
+                    (
+                        address!["addressLine1"]?.GetValue<string>(),
+                        address["countryDescriptor"]?.GetValue<string>()
+                    )
+                ),
+        ];
+
+    /// <summary>
+    /// As in the ODS/API, an ExcludeOnly Property element that names the required gradeLevels
+    /// collection excludes it in full: a read leaves it out, and a PUT or a POST that updates keeps
+    /// the stored grade levels whether it omits them or sends others, while applying a visible change.
+    /// </summary>
+    public static async Task It_leaves_out_and_keeps_the_collection_an_ExcludeOnly_property_names(
+        ApiIntegrationHarness harness
+    )
+    {
+        const long SchoolId = 593141;
+        await SeedDescriptorsAsync(harness);
+        string location = await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(SchoolId));
+
+        JsonObject read = await GetAsync(harness, location, PropertyGradeLevelsReadable);
+        read.ContainsKey("gradeLevels").Should().BeFalse("the read rule lists gradeLevels: " + read);
+        read["nameOfInstitution"]!.GetValue<string>().Should().Be("Original Name", read.ToString());
+
+        (HttpMethod Method, bool SendsGradeLevels)[] updates =
+        [
+            (HttpMethod.Put, false),
+            (HttpMethod.Put, true),
+            (HttpMethod.Post, false),
+            (HttpMethod.Post, true),
+        ];
+        foreach ((HttpMethod method, bool sendsGradeLevels) in updates)
+        {
+            string webSite =
+                $"https://{method.Method.ToLowerInvariant()}-{(sendsGradeLevels ? "sent" : "omitted")}.example.org";
+            JsonObject update = SchoolWithCollections(SchoolId, gradeCount: 2);
+            update["webSite"] = webSite;
+            if (!sendsGradeLevels)
+            {
+                update.Remove("gradeLevels");
+            }
+
+            bool isPut = method == HttpMethod.Put;
+            if (isPut)
+            {
+                update["id"] = location.Split('/')[^1];
+            }
+
+            using (
+                HttpResponseMessage response = await SendAsync(
+                    harness,
+                    method,
+                    isPut ? location : SchoolsEndpoint,
+                    update,
+                    PropertyGradeLevelsWritable
+                )
+            )
+            {
+                response
+                    .StatusCode.Should()
+                    .Be(
+                        isPut ? HttpStatusCode.NoContent : HttpStatusCode.OK,
+                        $"{method} {sendsGradeLevels}: {await response.Content.ReadAsStringAsync()}"
+                    );
+            }
+
+            JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
+            stored["webSite"]!.GetValue<string>().Should().Be(webSite, stored.ToString());
+            GradeDescriptors(stored)
+                .Should()
+                .HaveCount(4, $"{method} {sendsGradeLevels}: the stored grade levels are kept: {stored}");
+        }
+    }
+
+    /// <summary>
+    /// The ExcludeOnly Property element hides the required gradeLevels collection, so a POST that
+    /// creates a School is refused by the data policy and stores nothing, whether it omits the
+    /// collection or sends it.
+    /// </summary>
+    public static async Task It_refuses_a_create_missing_the_collection_an_ExcludeOnly_property_names(
+        ApiIntegrationHarness harness
+    )
+    {
+        const long SchoolId = 593142;
+        await SeedDescriptorsAsync(harness);
+
+        foreach (bool sendsGradeLevels in new[] { false, true })
+        {
+            JsonObject create = SchoolWithCollections(SchoolId);
+            if (!sendsGradeLevels)
+            {
+                create.Remove("gradeLevels");
+            }
+
+            using HttpResponseMessage response = await SendAsync(
+                harness,
+                HttpMethod.Post,
+                SchoolsEndpoint,
+                create,
+                PropertyGradeLevelsWritable
+            );
+            string body = await response.Content.ReadAsStringAsync();
+            response.StatusCode.Should().Be(HttpStatusCode.BadRequest, $"{sendsGradeLevels}: {body}");
+            body.Should().Contain("Profile definition for 'School-ExcludeOnly-Property-GradeLevels'");
+            JsonNode.Parse(body)!["type"]!
+                .GetValue<string>()
+                .Should()
+                .Be(DataPolicyEnforcedType, $"{sendsGradeLevels}: {body}");
+        }
+
+        (await GetManyAsync(harness, $"{SchoolsEndpoint}?schoolId={SchoolId}"))
+            .Should()
+            .BeEmpty("a refused create must not store the school");
+    }
+
+    /// <summary>
+    /// As in the ODS/API, an ExcludeOnly Property element that names the contentStandard object
+    /// excludes it in full: a read leaves it out, and a PUT or a POST that updates keeps the stored
+    /// object and its authors whether it omits the object or sends another, while applying a visible
+    /// change.
+    /// </summary>
+    public static async Task It_leaves_out_and_keeps_the_object_an_ExcludeOnly_property_names(
+        ApiIntegrationHarness harness
+    )
+    {
+        const string LearningStandardId = "PROPERTY-STRUCTURAL-LS-1";
+        await SeedDescriptorsAsync(harness);
+        string location = await CreateAsync(
+            harness,
+            LearningStandardsEndpoint,
+            LearningStandardWithAuthors(LearningStandardId, "Original", "A", "Author One")
+        );
+
+        JsonObject read = await GetAsync(harness, location, PropertyContentStandardReadable);
+        read.ContainsKey("contentStandard").Should().BeFalse("the read rule lists contentStandard: " + read);
+        read["description"]!.GetValue<string>().Should().Be("Original", read.ToString());
+
+        (HttpMethod Method, bool SendsContentStandard)[] updates =
+        [
+            (HttpMethod.Put, false),
+            (HttpMethod.Put, true),
+            (HttpMethod.Post, false),
+            (HttpMethod.Post, true),
+        ];
+        foreach ((HttpMethod method, bool sendsContentStandard) in updates)
+        {
+            string description =
+                $"{method.Method} {(sendsContentStandard ? "sent" : "omitted")} contentStandard";
+            JsonObject update = LearningStandardWithAuthors(
+                LearningStandardId,
+                description,
+                "B",
+                "Author Two",
+                "Author Three"
+            );
+            if (!sendsContentStandard)
+            {
+                update.Remove("contentStandard");
+            }
+
+            bool isPut = method == HttpMethod.Put;
+            if (isPut)
+            {
+                update["id"] = location.Split('/')[^1];
+            }
+
+            using (
+                HttpResponseMessage response = await SendAsync(
+                    harness,
+                    method,
+                    isPut ? location : LearningStandardsEndpoint,
+                    update,
+                    PropertyContentStandardWritable
+                )
+            )
+            {
+                response
+                    .StatusCode.Should()
+                    .Be(
+                        isPut ? HttpStatusCode.NoContent : HttpStatusCode.OK,
+                        $"{description}: {await response.Content.ReadAsStringAsync()}"
+                    );
+            }
+
+            JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
+            stored["description"]!.GetValue<string>().Should().Be(description, stored.ToString());
+            stored["contentStandard"]!["title"]!.GetValue<string>().Should().Be("A", stored.ToString());
+            Authors(stored)
+                .Should()
+                .Equal(["Author One"], "{0}: the stored authors are kept: {1}", description, stored);
+        }
+    }
+
+    /// <summary>
+    /// The ODS/API rejects a profile whose IncludeOnly Property element names a collection when it
+    /// loads, so a GET that names the readable profile is refused.
+    /// </summary>
+    public static async Task It_refuses_a_read_through_an_IncludeOnly_property_that_names_a_collection(
+        ApiIntegrationHarness harness
+    )
+    {
+        await SeedDescriptorsAsync(harness);
+        string location = await CreateAsync(harness, SchoolsEndpoint, SchoolWithCollections(593143));
+
+        using var request = new HttpRequestMessage(HttpMethod.Get, location);
+        request.Headers.TryAddWithoutValidation("Accept", IncludeOnlyPropertyGradeLevelsReadable);
+        using HttpResponseMessage response = await harness.HttpClient.SendAsync(request);
+        string body = await response.Content.ReadAsStringAsync();
+
+        response.StatusCode.Should().Be(HttpStatusCode.NotAcceptable, body);
+        JsonNode.Parse(body)!["type"]!.GetValue<string>().Should().Be(InvalidProfileUsageType, body);
+    }
+
+    /// <summary>
+    /// A Property element of an IncludeOnly TPDM extension rule names the
+    /// postSecondaryInstitutionReference reference object, which a profile treats as a property, so
+    /// the profile loads and a GET through it returns the stored reference and only the other
+    /// members it includes.
+    /// </summary>
+    public static async Task It_reads_through_an_IncludeOnly_extension_property_that_names_a_reference(
+        ApiIntegrationHarness harness
+    )
+    {
+        await SeedDescriptorsAsync(harness);
+        await CreateAsync(harness, PostSecondaryInstitutionsEndpoint, PostSecondaryInstitution(5931004));
+        JsonObject school = SchoolWithCollections(593144);
+        school["_ext"] = TpdmExtension(5931004);
+        string location = await CreateAsync(harness, SchoolsEndpoint, school);
+
+        JsonObject read = await GetAsync(harness, location, IncludeOnlyExtensionPropertyReferenceReadable);
+
+        read["nameOfInstitution"].Should().NotBeNull(read.ToString());
+        read.ContainsKey("gradeLevels").Should().BeFalse(read.ToString());
+        read.ContainsKey("webSite").Should().BeFalse(read.ToString());
+        long? postSecondaryInstitutionId = read["_ext"]
+            ?["tpdm"]?["postSecondaryInstitutionReference"]?["postSecondaryInstitutionId"]?.GetValue<long>();
+        postSecondaryInstitutionId.Should().Be(5931004, $"the extension rule includes the reference: {read}");
+    }
+
+    /// <summary>
+    /// The ODS/API rejects a profile whose IncludeOnly Property element names an object when it
+    /// loads, so a PUT or a POST that names the writable profile is refused, whether or not the stored
+    /// object and the request hold authors, and nothing changes.
+    /// </summary>
+    public static async Task It_refuses_a_write_through_an_IncludeOnly_property_that_names_an_object(
+        ApiIntegrationHarness harness
+    )
+    {
+        await SeedDescriptorsAsync(harness);
+
+        foreach (bool withAuthors in new[] { false, true })
+        {
+            string[] authors = withAuthors ? ["Author One"] : [];
+            string learningStandardId = $"PROPERTY-STRUCTURAL-LS-{(withAuthors ? "AUTHORS" : "PLAIN")}";
+            string location = await CreateAsync(
+                harness,
+                LearningStandardsEndpoint,
+                LearningStandardWithAuthors(learningStandardId, "Original", "A", authors)
+            );
+
+            foreach (HttpMethod method in new[] { HttpMethod.Put, HttpMethod.Post })
+            {
+                string[] sentAuthors = withAuthors ? ["Author Two"] : [];
+                JsonObject update = LearningStandardWithAuthors(
+                    learningStandardId,
+                    "Changed",
+                    "B",
+                    sentAuthors
+                );
+                bool isPut = method == HttpMethod.Put;
+                if (isPut)
+                {
+                    update["id"] = location.Split('/')[^1];
+                }
+
+                using HttpResponseMessage response = await SendAsync(
+                    harness,
+                    method,
+                    isPut ? location : LearningStandardsEndpoint,
+                    update,
+                    IncludeOnlyPropertyContentStandardWritable
+                );
+                string body = await response.Content.ReadAsStringAsync();
+
+                response
+                    .StatusCode.Should()
+                    .Be(HttpStatusCode.NotAcceptable, $"{method} with authors {withAuthors}: {body}");
+                JsonNode.Parse(body)!["type"]!.GetValue<string>().Should().Be(InvalidProfileUsageType, body);
+            }
+
+            JsonObject stored = await GetAsync(harness, location, StandardJsonContentType);
+            stored["description"]!.GetValue<string>().Should().Be("Original", stored.ToString());
+            stored["contentStandard"]!["title"]!.GetValue<string>().Should().Be("A", stored.ToString());
+            Authors(stored).Should().Equal(authors, "a refused write changes nothing: {0}", stored);
+        }
+    }
+
+    private static JsonObject LearningStandardWithAuthors(
+        string id,
+        string description,
+        string title,
+        params string[] authors
+    )
+    {
+        JsonObject learningStandard = LearningStandard(id, description, title);
+        if (authors.Length > 0)
+        {
+            learningStandard["contentStandard"]!["authors"] = new JsonArray([
+                .. authors.Select(author => (JsonNode)new JsonObject { ["author"] = author }),
+            ]);
+        }
+
+        return learningStandard;
+    }
+
+    private static List<string> Authors(JsonObject learningStandard) =>
+        [
+            .. (learningStandard["contentStandard"]?["authors"]?.AsArray() ?? []).Select(author =>
+                author!["author"]!.GetValue<string>()
+            ),
+        ];
+
     public static async Task It_rejects_a_malformed_extension_wrapper_as_invalid_data(
         ApiIntegrationHarness harness
     )
@@ -1906,31 +3520,43 @@ internal static class ExcludeOnlyListedMembersProfileScenario
             schoolYear.StatusCode.Should().BeOneOf(HttpStatusCode.Created, HttpStatusCode.OK);
         }
 
-        foreach (string assessmentIdentifier in new[] { "LISTED-MEMBERS-B", "LISTED-MEMBERS-C" })
+        foreach (
+            string assessmentIdentifier in new[]
+            {
+                "LISTED-MEMBERS-B",
+                "LISTED-MEMBERS-C",
+                "LISTED-MEMBERS-D",
+            }
+        )
         {
-            using HttpResponseMessage assessment = await SendAsync(
-                harness,
-                HttpMethod.Post,
-                AssessmentsEndpoint,
-                new JsonObject
-                {
-                    ["assessmentIdentifier"] = assessmentIdentifier,
-                    ["namespace"] = "uri://ed-fi.org/Assessment",
-                    ["assessmentTitle"] = assessmentIdentifier,
-                    ["academicSubjects"] = new JsonArray(
-                        new JsonObject
-                        {
-                            ["academicSubjectDescriptor"] = Descriptor(
-                                "AcademicSubjectDescriptor",
-                                "Mathematics"
-                            ),
-                        }
-                    ),
-                },
-                StandardJsonContentType
-            );
-            assessment.StatusCode.Should().BeOneOf(HttpStatusCode.Created, HttpStatusCode.OK);
+            await SeedAssessmentAsync(harness, assessmentIdentifier);
         }
+    }
+
+    private static async Task SeedAssessmentAsync(ApiIntegrationHarness harness, string assessmentIdentifier)
+    {
+        using HttpResponseMessage assessment = await SendAsync(
+            harness,
+            HttpMethod.Post,
+            AssessmentsEndpoint,
+            new JsonObject
+            {
+                ["assessmentIdentifier"] = assessmentIdentifier,
+                ["namespace"] = "uri://ed-fi.org/Assessment",
+                ["assessmentTitle"] = assessmentIdentifier,
+                ["academicSubjects"] = new JsonArray(
+                    new JsonObject
+                    {
+                        ["academicSubjectDescriptor"] = Descriptor(
+                            "AcademicSubjectDescriptor",
+                            "Mathematics"
+                        ),
+                    }
+                ),
+            },
+            StandardJsonContentType
+        );
+        assessment.StatusCode.Should().BeOneOf(HttpStatusCode.Created, HttpStatusCode.OK);
     }
 
     /// <summary>
@@ -1960,6 +3586,55 @@ internal static class ExcludeOnlyListedMembersProfileScenario
                         }
                 ),
             ]),
+        };
+
+    /// <summary>
+    /// A graduation plan with the given requiredAssessments items, as <see cref="ScoredItem"/> builds them.
+    /// </summary>
+    private static JsonObject ScoredPlan(long schoolId, int totalRequiredCredits, params JsonObject[] items)
+    {
+        JsonObject plan = AssessmentKeyedPlan(schoolId, totalRequiredCredits);
+        plan["requiredAssessments"] = new JsonArray([.. items]);
+        return plan;
+    }
+
+    /// <summary>
+    /// A requiredAssessments item keyed by its assessment reference, with a performanceLevel object and
+    /// one score.
+    /// </summary>
+    private static JsonObject ScoredItem(
+        string assessmentIdentifier,
+        string performanceMinimumScore,
+        string scoreMinimum,
+        string? performanceLevelDescriptor = null
+    ) =>
+        new()
+        {
+            ["assessmentReference"] = new JsonObject
+            {
+                ["assessmentIdentifier"] = assessmentIdentifier,
+                ["namespace"] = "uri://ed-fi.org/Assessment",
+            },
+            ["performanceLevel"] = new JsonObject
+            {
+                ["performanceLevelDescriptor"] = performanceLevelDescriptor
+                    ?? Descriptor("PerformanceLevelDescriptor", "Proficient"),
+                ["assessmentReportingMethodDescriptor"] = Descriptor(
+                    "AssessmentReportingMethodDescriptor",
+                    "Scale score"
+                ),
+                ["minimumScore"] = performanceMinimumScore,
+            },
+            ["scores"] = new JsonArray(
+                new JsonObject
+                {
+                    ["assessmentReportingMethodDescriptor"] = Descriptor(
+                        "AssessmentReportingMethodDescriptor",
+                        "Scale score"
+                    ),
+                    ["minimumScore"] = scoreMinimum,
+                }
+            ),
         };
 
     // ---------------------------------------------------------------------------------------------

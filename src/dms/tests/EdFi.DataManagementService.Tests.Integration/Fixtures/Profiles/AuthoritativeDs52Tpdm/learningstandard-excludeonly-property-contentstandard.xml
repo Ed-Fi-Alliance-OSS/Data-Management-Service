@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    ExcludeOnly rules whose Property element names the contentStandard object. As in the ODS/API,
+    the element excludes the object in full, its authors collection included, as an Object element
+    does: reads leave it out and an update keeps it as stored whatever the request sends.
+-->
+<Profile name="LearningStandard-ExcludeOnly-Property-ContentStandard">
+    <Resource name="LearningStandard">
+        <ReadContentType memberSelection="ExcludeOnly">
+            <Property name="contentStandard" />
+        </ReadContentType>
+        <WriteContentType memberSelection="ExcludeOnly">
+            <Property name="contentStandard" />
+        </WriteContentType>
+    </Resource>
+</Profile>

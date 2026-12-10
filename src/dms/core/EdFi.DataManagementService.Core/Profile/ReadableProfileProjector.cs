@@ -500,22 +500,24 @@ internal sealed class ReadableProfileProjector : IReadableProfileProjector
     //  Collection item value filter
     // -----------------------------------------------------------------------
 
+    /// <summary>
+    /// An item without a value for the filter's member, or with a null or empty one, matches no
+    /// listed value: an IncludeOnly filter leaves it out and an ExcludeOnly filter keeps it, as the
+    /// ODS/API's item predicate does and as a write classifies a submitted item (see
+    /// <see cref="ProfileVisibilityClassifier.PassesCollectionItemFilter"/>).
+    /// </summary>
     private static bool PassesItemFilter(JsonObject item, CollectionItemFilter itemFilter)
     {
-        if (!item.TryGetPropertyValue(itemFilter.PropertyName, out JsonNode? descriptorNode))
-        {
-            return true;
-        }
+        string? descriptorValue = item.TryGetPropertyValue(
+            itemFilter.PropertyName,
+            out JsonNode? descriptorNode
+        )
+            ? descriptorNode?.GetValue<string>()
+            : null;
 
-        string? descriptorValue = descriptorNode?.GetValue<string>();
-        if (string.IsNullOrEmpty(descriptorValue))
-        {
-            return true;
-        }
-
-        bool matchesFilter = itemFilter.Values.Any(v =>
-            v.Equals(descriptorValue, StringComparison.OrdinalIgnoreCase)
-        );
+        bool matchesFilter =
+            !string.IsNullOrEmpty(descriptorValue)
+            && itemFilter.Values.Any(v => v.Equals(descriptorValue, StringComparison.OrdinalIgnoreCase));
 
         return itemFilter.FilterMode switch
         {
