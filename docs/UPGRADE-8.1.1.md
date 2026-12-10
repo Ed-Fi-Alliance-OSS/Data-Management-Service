@@ -180,8 +180,9 @@ database. Include every primary served by the deployment you will restart.
 For a **PostgreSQL CMS and each PostgreSQL primary**, include
 `Options=-c quote_all_identifiers=off` in the upgrade utility's Npgsql
 connection string. With `quote_all_identifiers=on`, PostgreSQL adds quotes
-when it renders catalog definitions, so the utility can report a catalog
-mismatch on a valid database. The following example omits credentials.
+when it renders catalog definitions. Preflight reports the affected database
+and blocks the upgrade before comparing those definitions. The following
+example omits credentials.
 
 | Upgrade connection variable | Example value |
 | --- | --- |

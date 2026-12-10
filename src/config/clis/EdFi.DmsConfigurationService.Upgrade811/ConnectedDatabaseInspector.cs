@@ -25,7 +25,8 @@ internal sealed class ConnectedDatabaseInspector(
                   ON s.nspname = required.ns AND t.relname = required.rel
                 WHERE t.relkind IN ('r', 'p')
                   AND pg_catalog.has_schema_privilege(s.oid, 'USAGE')
-                  AND pg_catalog.has_table_privilege(t.oid, 'SELECT')) AS CatalogReadable
+                  AND pg_catalog.has_table_privilege(t.oid, 'SELECT')) AS CatalogReadable,
+               pg_catalog.current_setting('quote_all_identifiers')::boolean AS QuoteAllIdentifiers
         """;
 
     // Updateability reflects the connected replica, including a readable Always On secondary.
@@ -39,10 +40,16 @@ internal sealed class ConnectedDatabaseInspector(
                 JOIN (VALUES (@FirstSchema, @FirstTable), (@SecondSchema, @SecondTable)) AS required(ns, rel)
                   ON s.name = required.ns AND t.name = required.rel
                 WHERE HAS_PERMS_BY_NAME(QUOTENAME(s.name) + N'.' + QUOTENAME(t.name), 'OBJECT', 'SELECT') = 1
-               ) AS CatalogReadable
+               ) AS CatalogReadable,
+               CAST(0 AS bit) AS QuoteAllIdentifiers
         """;
 
-    private sealed record DatabaseFacts(bool MatchesDatabase, bool? Writable, bool CatalogReadable);
+    private sealed record DatabaseFacts(
+        bool MatchesDatabase,
+        bool? Writable,
+        bool CatalogReadable,
+        bool QuoteAllIdentifiers
+    );
 
     internal DatabaseInspection Inspect(DatabaseSelection database)
     {
@@ -104,6 +111,14 @@ internal sealed class ConnectedDatabaseInspector(
         if (!facts.MatchesDatabase)
         {
             return new(UpgradeState.Blocked, "The connected database differs from the configured database.");
+        }
+
+        if (facts.QuoteAllIdentifiers)
+        {
+            return new(
+                UpgradeState.Blocked,
+                "The PostgreSQL session has quote_all_identifiers=on. Set Options=-c quote_all_identifiers=off in the upgrade connection string."
+            );
         }
 
         if (facts.Writable is null)
