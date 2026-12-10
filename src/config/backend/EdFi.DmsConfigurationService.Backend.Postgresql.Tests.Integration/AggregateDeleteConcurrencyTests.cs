@@ -494,6 +494,38 @@ public class Given_aggregate_deletion_under_concurrency
         await AssertAggregateGoneAsync(connection, AggregateTarget.Application, graph);
     }
 
+    [Test]
+    public async Task It_restores_the_vendor_graph_when_parent_delete_affects_zero_rows()
+    {
+        await using NpgsqlConnection connection = await OpenBoundedAsync();
+        Graph graph = await SeedAsync(connection);
+        string before = await AggregateDeleteSeed.SnapshotAsync(connection);
+        await InstallTriggerAsync(connection, AggregateTarget.Vendor, graph.VendorId, "RETURN NULL;");
+        try
+        {
+            object result = await StartDelete(AggregateTarget.Vendor, graph);
+
+            result.Should().BeOfType<VendorDeleteResult.FailureNotExists>();
+            _vendorLogger.Exceptions.Should().BeEmpty("no exception may stand in for the zero-row result");
+            (await AggregateDeleteSeed.SnapshotAsync(connection)).Should().Be(before);
+            (
+                await connection.ExecuteScalarAsync<int>(
+                    """SELECT COUNT(*) FROM "dmscs"."VendorNamespacePrefix" WHERE "VendorId" = @Id;""",
+                    new { Id = graph.VendorId }
+                )
+            )
+                .Should()
+                .Be(1);
+        }
+        finally
+        {
+            await RemoveTriggerAsync(connection, AggregateTarget.Vendor);
+        }
+
+        AssertDeleteSucceeded(await StartDelete(AggregateTarget.Vendor, graph));
+        await AssertAggregateGoneAsync(connection, AggregateTarget.Vendor, graph);
+    }
+
     // ---- C1: prior mapping insert ----------------------------------------------------------------
 
     [TestCase(AggregateTarget.Application)]

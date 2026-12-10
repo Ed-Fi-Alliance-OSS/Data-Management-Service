@@ -485,22 +485,32 @@ namespace EdFi.DmsConfigurationService.Backend.Postgresql.Repositories
                     transaction
                 );
 
-                var deleteSql = $"""
+                await connection.ExecuteAsync(
+                    $"""
                     DELETE FROM "dmscs"."VendorNamespacePrefix" WHERE "VendorId" IN (
                         SELECT "Id" FROM "dmscs"."Vendor" WHERE "Id" = @Id AND {TenantContext.TenantWhereClause()}
                     );
-                    DELETE FROM "dmscs"."Vendor" WHERE "Id" = @Id AND {TenantContext.TenantWhereClause()};
-                    """;
-
-                var affectedRows = await connection.ExecuteAsync(
-                    deleteSql,
+                    """,
                     new { Id = id, TenantId },
                     transaction
                 );
+
+                // Only the vendor row decides the outcome; a missing parent row undoes the cleanup.
+                var affectedRows = await connection.ExecuteAsync(
+                    $"""
+                    DELETE FROM "dmscs"."Vendor" WHERE "Id" = @Id AND {TenantContext.TenantWhereClause()};
+                    """,
+                    new { Id = id, TenantId },
+                    transaction
+                );
+                if (affectedRows == 0)
+                {
+                    await RollbackSafelyAsync(transaction);
+                    return new VendorDeleteResult.FailureNotExists();
+                }
+
                 await transaction.CommitAsync();
-                return affectedRows > 0
-                    ? new VendorDeleteResult.Success()
-                    : new VendorDeleteResult.FailureNotExists();
+                return new VendorDeleteResult.Success();
             }
             catch (Exception ex)
             {
