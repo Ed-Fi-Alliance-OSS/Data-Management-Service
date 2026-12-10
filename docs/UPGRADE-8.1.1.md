@@ -146,7 +146,7 @@ primary or one whose catalog was migrated earlier) and only needs school years,
 `dry-run` reports that primary as `[Pending]` with the exact missing years:
 
 ```text
-CMS [Target] All 45 target CMS scripts are journaled and affected PostgreSQL objects match the target.
+CMS [Target] The CMS journal, DataStore name key, managed table and snapshot tables match the target.
 District PostgreSQL [Pending] The DMS schema identity and PostgreSQL jsonb cache match the target. All target indexes are present and obsolete indexes are absent. Missing Ed-Fi school years (2038-2050): 2038, 2039, 2040, 2042, 2043, 2044, 2045, 2046, 2047, 2048, 2049, 2050.
 ```
 
