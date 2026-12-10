@@ -34,6 +34,9 @@ public sealed record SpikePgsqlStatement(
 /// double-quoted identifiers, and <c>--</c> and <c>/* */</c> comments, so the descriptor batch,
 /// the <c>pg-analyze</c> variant, and the <c>inline</c> carrier can all be replayed. Dollar
 /// quoting and anything unclassifiable are refused rather than missplit.
+/// Each statement's text is what Npgsql 8.0.4 sends for it: the <c>;</c> is dropped, the
+/// whitespace directly after it is skipped, and every other whitespace is kept, including the
+/// batch's leading newline and whitespace before a <c>;</c>.
 /// </summary>
 public static class SpikePgsqlPlanCapture
 {
@@ -49,7 +52,7 @@ public static class SpikePgsqlPlanCapture
 
         void Flush()
         {
-            string sql = current.ToString().Trim();
+            string sql = current.ToString();
             current.Clear();
             string leading = LeadingKeyword(sql);
             if (leading.Length == 0)
@@ -99,6 +102,11 @@ public static class SpikePgsqlPlanCapture
                 case ';':
                     Flush();
                     index++;
+                    while (index < batch.Length && char.IsWhiteSpace(batch[index]))
+                    {
+                        index++;
+                    }
+
                     break;
                 default:
                     current.Append(character);

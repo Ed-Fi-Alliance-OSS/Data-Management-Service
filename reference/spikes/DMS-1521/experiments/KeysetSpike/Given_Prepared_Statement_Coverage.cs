@@ -344,47 +344,48 @@ public class Given_Prepared_Statement_Coverage
     }
 
     /// <summary>
-    /// The selected-page probe's failure shape: the leading fence prepared as a newline plus the
-    /// trailing fence's text, so two server statements normalize to one expected reader. Whatever
-    /// their generic-plan counts, the split rejects the reader, and no count is combined.
+    /// A batch that opens with a newline, followed by a version fence that a matching fence repeats
+    /// later in the batch. Npgsql 8.0.4 keeps the first statement's leading whitespace and skips the
+    /// whitespace after each <c>;</c>, so it prepares the leading fence as a newline plus the trailing
+    /// fence's text: two prepared identities, each its own expected reader.
     /// </summary>
-    [TestCase(5L, 5L)]
-    [TestCase(0L, 5L)]
-    [TestCase(5L, 0L)]
-    public void It_rejects_a_fence_prepared_as_two_raw_texts_that_normalize_alike(
-        long newlineVariantGenericPlans,
-        long fenceGenericPlans
-    )
+    private static (
+        string Batch,
+        IReadOnlyList<SpikeParameterSpec> Parameters,
+        PreparedEntry LeadingFence,
+        List<PreparedEntry> Inventory
+    ) NewlineLedFencedBatch()
     {
         (string batch, IReadOnlyList<SpikeParameterSpec> parameters) = CoverageSamples.SelectedPage();
-        List<PreparedEntry> inventory = CoverageSamples.Inventory(batch, parameters);
-        PreparedEntry fence = CoverageSamples.Reader(
-            inventory,
-            "SELECT d.\"DocumentId\", d.\"ContentVersion\" FROM \"dms\".\"Document\" d INNER JOIN "
-        );
-        PreparedEntry newlineVariant = fence with
-        {
-            Statement = "\n" + fence.Statement,
-            GenericPlans = newlineVariantGenericPlans,
-        };
-        List<PreparedEntry> entries =
-        [
-            newlineVariant,
-            .. inventory.Select(entry =>
-                entry == fence ? entry with { GenericPlans = fenceGenericPlans } : entry
-            ),
-        ];
+        batch.Should().StartWith(FencePrefix, "the selected-page batch opens with its leading fence");
 
-        PreparedStatementCoverage
-            .Normalize(newlineVariant.Statement)
-            .Should()
-            .Be(PreparedStatementCoverage.Normalize(fence.Statement), "only trimmed text differs");
-        newlineVariant.Statement.Should().NotBe(fence.Statement);
+        // Every reader of the unled batch, the trailing fence among them, prepared as Npgsql sends it.
+        List<PreparedEntry> inventory = CoverageSamples.Inventory(batch, parameters);
+        PreparedEntry trailingFence = inventory.Single(entry =>
+            entry.Statement.StartsWith(FencePrefix, StringComparison.Ordinal)
+        );
+        PreparedEntry leadingFence = trailingFence with { Statement = "\n" + trailingFence.Statement };
+
+        return ("\n" + batch, parameters, leadingFence, inventory);
+    }
+
+    private const string FencePrefix =
+        "SELECT d.\"DocumentId\", d.\"ContentVersion\" FROM \"dms\".\"Document\" d INNER JOIN ";
+
+    [Test]
+    public void It_reports_the_newline_led_fence_missing_when_only_the_other_fence_identity_is_prepared()
+    {
+        (
+            string batch,
+            IReadOnlyList<SpikeParameterSpec> parameters,
+            PreparedEntry leadingFence,
+            List<PreparedEntry> inventory
+        ) = NewlineLedFencedBatch();
 
         PreparedCoverageVerdict verdict = PreparedStatementCoverage.Evaluate(
             batch,
             parameters,
-            entries,
+            inventory,
             CoverageSamples.Pid
         );
 
@@ -393,15 +394,54 @@ public class Given_Prepared_Statement_Coverage
             .Reasons.Should()
             .ContainSingle()
             .Which.Should()
-            .StartWith("Prepared-statement split for reader (statement ")
-            .And.Contain("2 prepared statements with 2 distinct raw texts normalize to it: ")
-            .And.Contain(
-                $"{KeysetSpikeRunner.Sha256(newlineVariant.Statement)[..12]} (bigint[]) generic {newlineVariantGenericPlans}"
-            )
-            .And.Contain(
-                $"{KeysetSpikeRunner.Sha256(fence.Statement)[..12]} (bigint[]) generic {fenceGenericPlans}"
-            )
-            .And.EndWith("; their plan counts are not combined.");
+            .StartWith(
+                $"Missing reader (statement 1, {KeysetSpikeRunner.Sha256(leadingFence.Statement)[..12]} "
+            );
+    }
+
+    [Test]
+    public void It_counts_the_newline_led_window_when_both_fence_identities_have_generic_plans()
+    {
+        (
+            string batch,
+            IReadOnlyList<SpikeParameterSpec> parameters,
+            PreparedEntry leadingFence,
+            List<PreparedEntry> inventory
+        ) = NewlineLedFencedBatch();
+        List<PreparedEntry> entries = [leadingFence, .. inventory];
+        List<PreparedEntry> fences =
+        [
+            .. entries.Where(entry =>
+                entry.Statement.TrimStart().StartsWith(FencePrefix, StringComparison.Ordinal)
+            ),
+        ];
+
+        fences.Should().HaveCount(2);
+        fences.Should().OnlyContain(entry => entry.GenericPlans > 0);
+        fences
+            .Should()
+            .OnlyContain(entry =>
+                entry.ParameterTypes.SequenceEqual(new[] { PreparedStatementCoverage.KeysetTypeName })
+            );
+
+        PreparedCoverageVerdict verdict = PreparedStatementCoverage.Evaluate(
+            batch,
+            parameters,
+            entries,
+            CoverageSamples.Pid
+        );
+
+        verdict.Reasons.Should().BeEmpty();
+        verdict.Counts.Should().BeTrue();
+        verdict
+            .ExpectedReaders.Should()
+            .HaveCount(
+                SpikePgsqlPlanCapture
+                    .Split(batch)
+                    .Count(statement => CoverageSamples.IsReader(statement.Sql)),
+                "the two fences are distinct prepared identities, so no reader collapses"
+            );
+        verdict.ExpectedReaders[0].Text.Should().Be(leadingFence.Statement);
     }
 
     [Test]
@@ -652,11 +692,25 @@ public class Given_Prepared_Statement_Coverage_Converter
     }
 
     [Test]
-    public void It_normalizes_surrounding_whitespace_and_the_terminator()
+    public void It_keeps_the_whitespace_around_the_statement()
     {
-        PreparedStatementCoverage.Convert("\r\n  SELECT @a ;\n\t").Text.Should().Be("SELECT $1");
-        PreparedStatementCoverage.Normalize("  SELECT $1;  ").Should().Be("SELECT $1");
-        PreparedStatementCoverage.Normalize("SELECT ';'").Should().Be("SELECT ';'");
+        PreparedStatementCoverage.Convert("\r\n  SELECT @a \n\t").Text.Should().Be("\r\n  SELECT $1 \n\t");
+        PreparedStatementCoverage.Convert("SELECT ';'").Text.Should().Be("SELECT ';'");
+    }
+
+    [Test]
+    public void It_splits_statements_as_npgsql_sends_them()
+    {
+        // Npgsql 8.0.4 keeps the first statement's leading whitespace and the whitespace before each
+        // ";", drops the ";", and skips the whitespace directly after it.
+        IReadOnlyList<SpikePgsqlStatement> statements = SpikePgsqlPlanCapture.Split(
+            "\nSELECT @a ;\n\t SELECT ';' ;  \nSELECT @b\n"
+        );
+
+        statements
+            .Select(statement => statement.Sql)
+            .Should()
+            .Equal("\nSELECT @a ", "SELECT ';' ", "SELECT @b\n");
     }
 
     [Test]
@@ -680,8 +734,6 @@ public class Given_Prepared_Statement_Coverage_Converter
                     + PreparedStatementCoverage.CarrierMarker
                     + ", ',') AS bigint[]))"
             );
-        converted
-            .Text.Should()
-            .Be(reader.Sql.Replace("@page_document_ids", "$1", StringComparison.Ordinal).Trim());
+        converted.Text.Should().Be(reader.Sql.Replace("@page_document_ids", "$1", StringComparison.Ordinal));
     }
 }

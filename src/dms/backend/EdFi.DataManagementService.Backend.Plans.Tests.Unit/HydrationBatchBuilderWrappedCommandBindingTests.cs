@@ -3,6 +3,7 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
+using System.Collections;
 using System.Data;
 using System.Data.Common;
 using EdFi.DataManagementService.Backend.External;
@@ -202,12 +203,14 @@ public class Given_HydrationBatchBuilder_Keyset_Binding_On_A_Provider_Command(
 }
 
 /// <summary>
-/// A SQL Server command factory whose commands create wrappers around <see cref="SqlParameter"/>, such as a
-/// profiling decorator. Both hydration executors already know their dialect, so a SQL Server query keyset
-/// binds its planned scalars and no PostgreSQL keyset array, whatever parameter type the command creates.
+/// A command factory whose commands create wrappers around the provider's parameters, such as a profiling
+/// decorator. Both hydration executors already know their dialect, so a query keyset binds its planned
+/// scalars, plus on PostgreSQL one typed <c>bigint[]</c> keyset array, whatever parameter type the command
+/// creates. The PostgreSQL command's collection forwards to a real <see cref="NpgsqlParameterCollection"/>.
 /// </summary>
-[TestFixture]
-public class Given_Sql_Server_Query_Keyset_Hydration_Through_A_Factory_Of_Wrapped_Parameters
+[TestFixture(SqlDialect.Mssql)]
+[TestFixture(SqlDialect.Pgsql)]
+public class Given_Query_Keyset_Hydration_Through_A_Factory_Of_Wrapped_Parameters(SqlDialect dialect)
 {
     public sealed class ReachedExecutionException : Exception;
 
@@ -215,7 +218,11 @@ public class Given_Sql_Server_Query_Keyset_Hydration_Through_A_Factory_Of_Wrappe
     [TestCase(true)]
     public async Task It_binds_the_planned_scalars_and_reaches_execution(bool consistent)
     {
-        var parameters = new RecordingDbParameterCollection();
+        using var provider = new NpgsqlCommand();
+        DbParameterCollection parameters =
+            dialect is SqlDialect.Mssql
+                ? new RecordingDbParameterCollection()
+                : new ForwardingNpgsqlParameterCollection(provider.Parameters);
         var command = A.Fake<DbCommand>();
         A.CallTo(command)
             .Where(call => call.Method.Name == "get_DbParameterCollection")
@@ -224,13 +231,17 @@ public class Given_Sql_Server_Query_Keyset_Hydration_Through_A_Factory_Of_Wrappe
         A.CallTo(command)
             .Where(call => call.Method.Name == "CreateDbParameter")
             .WithReturnType<DbParameter>()
-            .ReturnsLazily(() => A.Fake<DbParameter>(options => options.Wrapping(new SqlParameter())));
+            .ReturnsLazily(() =>
+                dialect is SqlDialect.Mssql
+                    ? A.Fake<DbParameter>(options => options.Wrapping(new SqlParameter()))
+                    : A.Fake<DbParameter>(options => options.Wrapping(new NpgsqlParameter()))
+            );
         A.CallTo(command)
             .Where(call => call.Method.Name == "ExecuteDbDataReaderAsync")
             .WithReturnType<Task<DbDataReader>>()
             .Throws(new ReachedExecutionException());
 
-        var plan = HydrationBatchBuilderTestHelper.BuildTestReadPlan(SqlDialect.Mssql);
+        var plan = HydrationBatchBuilderTestHelper.BuildTestReadPlan(dialect);
         var keyset = Given_HydrationBatchBuilder_Keyset_Binding_On_A_Provider_Command.CreateQueryKeyset();
         var options = new HydrationExecutionOptions(
             IncludeDescriptorProjection: false,
@@ -243,7 +254,7 @@ public class Given_Sql_Server_Query_Keyset_Hydration_Through_A_Factory_Of_Wrappe
                     _ => command,
                     plan,
                     keyset,
-                    SqlDialect.Mssql,
+                    dialect,
                     options,
                     CancellationToken.None
                 )
@@ -252,38 +263,101 @@ public class Given_Sql_Server_Query_Keyset_Hydration_Through_A_Factory_Of_Wrappe
                     _ => command,
                     plan,
                     keyset,
-                    SqlDialect.Mssql,
+                    dialect,
                     options,
                     CancellationToken.None
                 );
 
         await act.Should().ThrowAsync<ReachedExecutionException>();
-        parameters
-            .Items.Select(
-                Given_HydrationBatchBuilder_Keyset_Binding_On_A_Provider_Command.BoundParameter.From
-            )
+
+        // An untyped scalar: SqlParameter infers Int64 from a long value; NpgsqlParameter leaves Object.
+        var untypedInt64 = dialect is SqlDialect.Mssql ? DbType.Int64 : DbType.Object;
+        List<Given_HydrationBatchBuilder_Keyset_Binding_On_A_Provider_Command.BoundParameter> expected =
+        [
+            new("@schoolYear", "Int64:2024", untypedInt64, null),
+            new("@offset", "Int64:0", untypedInt64, null),
+            new("@limit", "Int64:25", untypedInt64, null),
+        ];
+
+        if (dialect is SqlDialect.Pgsql)
+        {
+            // Exactly one keyset array, typed bigint[] and bound NULL so the readers read the carrier.
+            expected.Add(new("@page_document_ids", "DBNull", DbType.Object, "Bigint[]"));
+        }
+
+        IEnumerable<DbParameter> bound =
+            dialect is SqlDialect.Mssql
+                ? ((RecordingDbParameterCollection)parameters).Items
+                : provider.Parameters;
+        bound
+            .Select(Given_HydrationBatchBuilder_Keyset_Binding_On_A_Provider_Command.BoundParameter.From)
             .Should()
-            .Equal(
-                new Given_HydrationBatchBuilder_Keyset_Binding_On_A_Provider_Command.BoundParameter(
-                    "@schoolYear",
-                    "Int64:2024",
-                    DbType.Int64,
-                    null
-                ),
-                new Given_HydrationBatchBuilder_Keyset_Binding_On_A_Provider_Command.BoundParameter(
-                    "@offset",
-                    "Int64:0",
-                    DbType.Int64,
-                    null
-                ),
-                new Given_HydrationBatchBuilder_Keyset_Binding_On_A_Provider_Command.BoundParameter(
-                    "@limit",
-                    "Int64:25",
-                    DbType.Int64,
-                    null
-                )
-            );
+            .Equal(expected);
     }
+}
+
+/// <summary>
+/// A decorator's parameter collection that forwards to a real <see cref="NpgsqlParameterCollection"/>. The
+/// provider collection takes only native parameters, so this adds a native parameter as it is and copies a
+/// wrapper's name and value into a new native one; a wrapper cannot carry a provider type.
+/// </summary>
+internal sealed class ForwardingNpgsqlParameterCollection(NpgsqlParameterCollection inner)
+    : DbParameterCollection
+{
+    private readonly DbParameterCollection _inner = inner;
+
+    public override int Count => _inner.Count;
+
+    public override object SyncRoot => _inner.SyncRoot;
+
+    public override int Add(object value) => _inner.Add(ToNative(value));
+
+    public override void AddRange(Array values)
+    {
+        foreach (var value in values)
+        {
+            Add(value);
+        }
+    }
+
+    public override void Clear() => _inner.Clear();
+
+    public override bool Contains(object value) => _inner.Contains(value);
+
+    public override bool Contains(string value) => _inner.Contains(value);
+
+    public override void CopyTo(Array array, int index) => _inner.CopyTo(array, index);
+
+    public override IEnumerator GetEnumerator() => _inner.GetEnumerator();
+
+    protected override DbParameter GetParameter(int index) => _inner[index];
+
+    protected override DbParameter GetParameter(string parameterName) => _inner[parameterName];
+
+    public override int IndexOf(object value) => _inner.IndexOf(value);
+
+    public override int IndexOf(string parameterName) => _inner.IndexOf(parameterName);
+
+    public override void Insert(int index, object value) => _inner.Insert(index, ToNative(value));
+
+    public override void Remove(object value) => _inner.Remove(value);
+
+    public override void RemoveAt(int index) => _inner.RemoveAt(index);
+
+    public override void RemoveAt(string parameterName) => _inner.RemoveAt(parameterName);
+
+    protected override void SetParameter(int index, DbParameter value) => _inner[index] = ToNative(value);
+
+    protected override void SetParameter(string parameterName, DbParameter value) =>
+        _inner[parameterName] = ToNative(value);
+
+    private static NpgsqlParameter ToNative(object? value) =>
+        value switch
+        {
+            NpgsqlParameter native => native,
+            DbParameter wrapper => new NpgsqlParameter(wrapper.ParameterName, wrapper.Value ?? DBNull.Value),
+            _ => throw new ArgumentException("Expected a DbParameter.", nameof(value)),
+        };
 }
 
 [TestFixture]

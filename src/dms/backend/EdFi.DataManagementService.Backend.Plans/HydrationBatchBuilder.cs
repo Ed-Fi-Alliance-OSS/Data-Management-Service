@@ -664,7 +664,8 @@ public static class HydrationBatchBuilder
     }
 
     /// <summary>
-    /// Whether <paramref name="sql"/> executes the page keyset array parameter, matched as a whole token.
+    /// Whether <paramref name="sql"/> executes the page keyset array parameter, matched as a whole token in
+    /// any letter case, because the provider binds a parameter name whatever its case.
     /// </summary>
     /// <remarks>
     /// The guard predicate is caller-supplied SQL, so the parameter's name can appear there as inert text.
@@ -709,7 +710,8 @@ public static class HydrationBatchBuilder
             else if (
                 current == '@'
                 && (index == 0 || sql[index - 1] != '@')
-                && string.CompareOrdinal(sql, index, marker, 0, marker.Length) == 0
+                && string.Compare(sql, index, marker, 0, marker.Length, StringComparison.OrdinalIgnoreCase)
+                    == 0
                 && (index + marker.Length == sql.Length || !IsSqlNamePart(sql[index + marker.Length]))
             )
             {
@@ -1581,12 +1583,15 @@ public static class HydrationBatchBuilder
     public static PgsqlKeysetParameterBinding CreatePgsqlKeysetBinding(PageKeysetSpec keyset) =>
         PgsqlKeysetParameterBinder.Create(keyset);
 
+    /// <summary>
+    /// Adds the typed keyset array. It is created as an <see cref="NpgsqlParameter"/> rather than through
+    /// <see cref="DbCommand.CreateParameter"/>: a decorator's command may create wrapper parameters, which
+    /// cannot carry the provider type, while its collection forwards a native parameter to the provider's.
+    /// </summary>
     private static void AddPgsqlKeysetParameter(DbCommand command, PageKeysetSpec keyset)
     {
         var binding = CreatePgsqlKeysetBinding(keyset);
-        var parameter = command.CreateParameter();
-        parameter.ParameterName = binding.ParameterName;
-        parameter.Value = binding.Value;
+        var parameter = new NpgsqlParameter { ParameterName = binding.ParameterName, Value = binding.Value };
         binding.ConfigureParameter(parameter);
         command.Parameters.Add(parameter);
     }

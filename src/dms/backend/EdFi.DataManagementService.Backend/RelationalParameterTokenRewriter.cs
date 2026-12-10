@@ -80,7 +80,9 @@ internal static class RelationalParameterTokenRewriter
                 continue;
             }
 
-            if (current == '[')
+            // Only SQL Server brackets identifiers; on PostgreSQL "[" opens an array subscript or an ARRAY
+            // constructor, whose contents are executable.
+            if (current == '[' && dialect is SqlDialect.Mssql)
             {
                 index = AppendBracketedIdentifier(sql, index, rewritten);
                 continue;

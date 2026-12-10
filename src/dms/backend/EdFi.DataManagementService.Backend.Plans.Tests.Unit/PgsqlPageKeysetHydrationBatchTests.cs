@@ -344,8 +344,14 @@ public class Given_Postgresql_Hydration_Batches_Without_A_Keyset_Temp_Table
         );
         var singleRelation =
             $"(SELECT CAST(@DocumentId AS bigint) AS \"DocumentId\", CAST(NULL AS int) AS \"Ordinal\" WHERE {guard})";
+        // The carrier expression replaces every executable "@DocumentId", including one inside the guard.
+        var substitutedGuard = guard.Replace(
+            "@DocumentId",
+            carrier.CapturedTargetIdExpression,
+            StringComparison.Ordinal
+        );
         var substitutedRelation =
-            $"(SELECT CAST({carrier.CapturedTargetIdExpression} AS bigint) AS \"DocumentId\", CAST(NULL AS int) AS \"Ordinal\" WHERE {guard})";
+            $"(SELECT CAST({carrier.CapturedTargetIdExpression} AS bigint) AS \"DocumentId\", CAST(NULL AS int) AS \"Ordinal\" WHERE {substitutedGuard})";
         var resultSetCount = HydrationExecutor.GetResultSetCount(
             _plan,
             new PageKeysetSpec.Single(0),
@@ -406,6 +412,11 @@ public class Given_Postgresql_Hydration_Batches_Without_A_Keyset_Temp_Table
     {
         yield return new TestCaseData("AND cardinality(@page_document_ids) > 0").SetArgDisplayNames(
             "direct reference"
+        );
+
+        // PostgreSQL binds a parameter whatever the case of its name, so this reads the keyset array too.
+        yield return new TestCaseData("AND cardinality(@PAGE_DOCUMENT_IDS) > 0").SetArgDisplayNames(
+            "direct reference in upper case"
         );
 
         // PostgreSQL reads "a$t$" as one identifier, so neither "$t$" opens a dollar-quoted string.
@@ -507,6 +518,11 @@ public class Given_Postgresql_Hydration_Batches_Without_A_Keyset_Temp_Table
         yield return new TestCaseData($"{guard} AND {IdentifierEndingInDollarQuoteTag}").SetArgDisplayNames(
             "guard naming an identifier that ends in a dollar-quote tag"
         );
+
+        // On PostgreSQL "[" opens no bracketed identifier, so both markers here are executable.
+        yield return new TestCaseData(
+            $"{guard} AND @DocumentId = ANY(ARRAY[@DocumentId])"
+        ).SetArgDisplayNames("guard reading the document id inside an array constructor");
     }
 
     // PostgreSQL reads "a$t$" as one identifier. Every keyset reader repeats the guard, so a lexer that

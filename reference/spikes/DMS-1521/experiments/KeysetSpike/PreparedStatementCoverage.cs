@@ -80,9 +80,9 @@ public sealed record PreparedCoverageVerdict(
 /// Expected and observed statements are matched on text, never on counts, so a substituted reader
 /// fails even when the counts agree. The converter mirrors Npgsql 8's named-parameter rewrite; if it
 /// diverged, the expected texts would match nothing and the window would fail, never pass.
-/// Each observed entry keeps its raw identity: an expected reader matches exactly one entry, and
-/// entries that differ only in text the normalization trims are a split, never one statement whose
-/// plan counts add up.
+/// Texts are compared raw and ordinally, whitespace included, because the server identifies a
+/// prepared statement by the exact text Npgsql sends: an expected reader matches exactly one entry,
+/// and readers that differ only in whitespace are distinct readers, each needing its own entry.
 /// </remarks>
 public static class PreparedStatementCoverage
 {
@@ -126,7 +126,7 @@ public static class PreparedStatementCoverage
 
         List<(PreparedEntry Entry, string Text)> observed =
         [
-            .. entries.Select(entry => (entry, Normalize(entry.Statement))),
+            .. entries.Select(entry => (entry, entry.Statement)),
         ];
 
         foreach (ExpectedReader reader in expected)
@@ -189,8 +189,9 @@ public static class PreparedStatementCoverage
 
     /// <summary>
     /// The distinct keyset readers of a batch, in batch order: each statement containing
-    /// <see cref="CarrierMarker" />, converted, and deduplicated on its converted text, so identical
-    /// version fences count once. A referenced name the binding does not carry is a reason.
+    /// <see cref="CarrierMarker" />, converted, and deduplicated only when its converted text is
+    /// byte-identical to an earlier one's, so version fences count once only when Npgsql sends them
+    /// alike. A referenced name the binding does not carry is a reason.
     /// </summary>
     public static IReadOnlyList<ExpectedReader> ExpectedReaders(
         string batchSql,
@@ -230,8 +231,8 @@ public static class PreparedStatementCoverage
     /// <summary>
     /// Rewrites one statement the way Npgsql 8 rewrites named parameters: each <c>@name</c> outside a
     /// string literal, quoted identifier, or comment becomes <c>$k</c>, where <c>k</c> is the order in
-    /// which that name (case-insensitively) first appears in the statement. Then
-    /// <see cref="Normalize" /> applies. Nothing else changes.
+    /// which that name (case-insensitively) first appears in the statement. Nothing else changes, so
+    /// the statement's whitespace, as <see cref="SpikePgsqlPlanCapture.Split" /> keeps it, is kept.
     /// </summary>
     public static PreparedText Convert(string statementSql)
     {
@@ -302,41 +303,19 @@ public static class PreparedStatementCoverage
             }
         }
 
-        return new PreparedText(Normalize(text.ToString()), names);
-    }
-
-    /// <summary>Trims surrounding whitespace and one <c>;</c> terminator, applied to both sides.</summary>
-    public static string Normalize(string text)
-    {
-        string trimmed = text.Trim();
-        return trimmed.EndsWith(';') ? trimmed[..^1].TrimEnd() : trimmed;
+        return new PreparedText(text.ToString(), names);
     }
 
     /// <summary>
-    /// Why several prepared entries matching one reader reject it: distinct raw texts, distinct
-    /// parameter-type lists, or repeated identical entries. Each names every entry it rejects.
+    /// Why several prepared entries matching one reader's raw text reject it: distinct parameter-type
+    /// lists, or repeated identical entries. Each names every entry it rejects.
     /// </summary>
     private static string SplitReason(string name, IReadOnlyList<PreparedEntry> matches)
     {
-        int rawTexts = matches.Select(match => match.Statement).Distinct(StringComparer.Ordinal).Count();
         int typeLists = matches
             .Select(match => string.Join('\u001f', match.ParameterTypes))
             .Distinct(StringComparer.Ordinal)
             .Count();
-
-        if (rawTexts > 1)
-        {
-            return $"Prepared-statement split for {name}: {matches.Count} prepared statements with "
-                + $"{rawTexts} distinct raw texts normalize to it: "
-                + string.Join(
-                    " and ",
-                    matches.Select(match =>
-                        $"{KeysetSpikeRunner.Sha256(match.Statement)[..12]} {Types(match.ParameterTypes)} "
-                        + $"generic {match.GenericPlans}"
-                    )
-                )
-                + "; their plan counts are not combined.";
-        }
 
         if (typeLists > 1)
         {

@@ -138,25 +138,24 @@ public class Given_Postgresql_Prepared_Statement_Converter_Fidelity : Postgresql
                 .Select(statement => PreparedStatementCoverage.Convert(statement.Sql).Text)
                 .Distinct(StringComparer.Ordinal),
         ];
-        List<string> observed =
-        [
-            .. entries.Select(entry => PreparedStatementCoverage.Normalize(entry.Statement)),
-        ];
+        List<string> observed = [.. entries.Select(entry => entry.Statement)];
         observed.Should().OnlyHaveUniqueItems("each distinct statement text is prepared once");
         observed
             .Should()
             .BeEquivalentTo(converted, "the converter reproduces every prepared statement exactly");
 
         IReadOnlyList<ExpectedReader> readers = PreparedStatementCoverage.ExpectedReaders(batch, parameters);
-        int readerStatements = statements.Count(statement => CoverageSamples.IsReader(statement.Sql));
+        int distinctReaderTexts = statements
+            .Where(statement => CoverageSamples.IsReader(statement.Sql))
+            .Select(statement => PreparedStatementCoverage.Convert(statement.Sql).Text)
+            .Distinct(StringComparer.Ordinal)
+            .Count();
         readers.Should().NotBeEmpty();
-        readers
-            .Should()
-            .HaveCount(readerStatements - 1, "the leading and trailing version fences share one identity");
+        readers.Should().HaveCount(distinctReaderTexts, "only byte-identical readers share one identity");
         foreach (ExpectedReader reader in readers)
         {
             entries
-                .Where(entry => PreparedStatementCoverage.Normalize(entry.Statement) == reader.Text)
+                .Where(entry => string.Equals(entry.Statement, reader.Text, StringComparison.Ordinal))
                 .Should()
                 .ContainSingle($"reader statement {reader.Statement} is prepared once")
                 .Which.ParameterTypes.Should()
