@@ -755,39 +755,17 @@ the Reader can read them and their changes only inside its namespaces, and still
 update or delete. DS 5.2 is unchanged: its survey domain is nested under `relationshipBasedData`,
 from which the Reader already inherits `Read` and `ReadChanges`.
 
-Because claims are loaded only into an empty database, the database upgrade
-(`0043_Add_APIPublisherReader_Survey_Reads`, one script for PostgreSQL and one for SQL Server)
-patches an existing catalog's stored hierarchy in place. It classifies the stored policy first and
-writes nothing unless the result is safe:
+The database upgrade (`0043_Add_APIPublisherReader_Survey_Reads` on PostgreSQL and SQL Server)
+adds the missing actions to compatible root survey-domain policies in existing catalogs. It preserves
+other grants and existing Reader action objects, and leaves already-correct policies unchanged.
+Empty catalogs use the configured source on first load. Catalogs without the survey domain or Reader
+identity, and DS 5.2 nested survey domains, are left unchanged with a diagnostic.
 
-| Stored state | Outcome |
-| --- | --- |
-| Both `ClaimSet` and `ClaimsHierarchy` empty | Not changed; the first claims load uses the configured source |
-| Stored hierarchy without a survey domain, or catalog without the shipped Reader identity | Not applicable: not changed, with a `survey-domain-missing` or `reader-catalog-missing` diagnostic; the script is journaled |
-| DS 6.1 root survey domain without a Reader assignment | `Read` and `ReadChanges` are added |
-| Compatible partial Reader assignment (only one action, or none) | The missing action(s) are appended; existing action objects, order and spelling are kept |
-| Reader already correct, in any letter case | Not changed: no hierarchy write, no token or audit change |
-| DS 5.2 survey domain nested under `relationshipBasedData` | Diagnostic no-op; existing policy is not audited or changed |
-| Anything else (see below) | The deployment stops with an error naming `0043_Add_APIPublisherReader_Survey_Reads`, a stable reason and the JSON location; nothing is written and the script is not journaled |
-
-Conflicts, each reported by its reason: `hierarchy-missing`, `multiple-hierarchies`,
-`hierarchy-not-array`, `hierarchy-empty`, `claim-not-object`, `claims-not-array`, `malformed-policy`,
-`survey-domain-duplicate`, `survey-domain-placement`,
-`reader-catalog-duplicate`, `reader-assignment-duplicate`,
-`reader-action-duplicate`, `reader-action-unsupported` (including any write action),
-`reader-override`, `domain-default-incompatible`, `reader-effective-policy` and
-`reader-leaf-not-granted`. The upgrade never strips a Reader write grant, rewrites an override or
-creates the Reader claim set for you. Review the named location, correct that policy, and deploy
-again; the same script is retried because it was not journaled.
-
-Other claim sets and unrelated customizations are left exactly as they are. Claim-set names match
-case-insensitively but exactly otherwise (a trailing space or non-ASCII look-alike is a different
-name), and the stored spelling is kept. Action, strategy and JSON property names are exact and
-case-sensitive; padded action or strategy names do not satisfy the required policy. When the
-hierarchy changes, its last-modified value
-advances, so a writer still holding the pre-upgrade hierarchy gets a conflict instead of removing
-the grant. The script locks the hierarchy while it runs and classifies the latest committed
-state; if that state is a conflict it is rolled back.
+Conflicting root policies stop deployment without changing the hierarchy or journaling the script.
+The error identifies the hierarchy location and conflict, such as a Reader write grant, override, or
+incompatible namespace default. Review and correct that policy before retrying deployment; the upgrade
+never strips existing permissions or rewrites custom strategies. A changed hierarchy advances its
+concurrency token so a stale writer cannot overwrite the grant.
 
 **Run the database deployment.** With `DeployDatabaseOnStartup` enabled, starting the new
 Configuration Service version runs it. With it disabled, run the installer yourself, supplying the
@@ -802,13 +780,12 @@ EdFi.DmsConfigurationService.Backend.Installer --engine postgresql|mssql --conne
 one-time upgrade does not run again (its journal entry exists). A Filesystem or uploaded source
 that predates this change removes the Reader's survey grant when applied. Update it to carry the
 two-action assignment (and, for DS 6.1, the namespace defaults) before replacing; Hybrid mode
-starts from the corrected embedded base. No forced normalization is added to the loader.
+starts from the corrected embedded base.
 
 **Activation.** The Configuration Service reads the stored policy on every request, but the Data
 Management Service caches it per process and tenant. A changed Reader policy takes effect when that
 cache expires (600 seconds by default), when the process restarts, or after the role-protected
-`POST /management/reload-claimsets` on each relevant process and tenant. Do not enable unrestricted
-claims loading in production for this upgrade.
+`POST /management/reload-claimsets` on each relevant process and tenant.
 
 ### Upgrading an Existing Deployment: Fragment Grant Names
 

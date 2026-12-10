@@ -525,11 +525,6 @@ public class Given_Embedded_Claims_Json
                 .Select(action => action["name"]!.GetValue<string>()),
         ];
 
-    private static bool HasAnyStrategyOverride(JsonObject claimSetGrant) =>
-        (claimSetGrant["actions"] as JsonArray ?? [])
-            .OfType<JsonObject>()
-            .Any(action => action["authorizationStrategyOverrides"] is JsonArray { Count: > 0 });
-
     private static string[] EffectiveActionNames(ClaimSetMetadata metadata, string claimName)
     {
         var claim = metadata.Claims.Should().ContainSingle(c => c.Name == claimName).Which;
@@ -549,7 +544,6 @@ public class Given_Embedded_Claims_Json
 
         reader.Should().NotBeNull("Reader must be assigned directly to the DS 6.1 survey domain");
         ActionNames(reader).Should().Equal("Read", "ReadChanges");
-        HasAnyStrategyOverride(reader).Should().BeFalse("namespace authorization comes from the defaults");
         (reader["actions"] as JsonArray)!
             .OfType<JsonObject>()
             .Should()
@@ -558,21 +552,7 @@ public class Given_Embedded_Claims_Json
 
     [TestCase("ds52")]
     [TestCase("ds61")]
-    public async Task It_projects_Reader_survey_reads_with_namespace_authorization(string standardFolder)
-    {
-        _claims = LoadEmbeddedClaims(standardFolder);
-        var metadata = await CreateClaimSetMetadata(PublisherReader);
-
-        foreach (string leaf in SurveyLeafClaims(standardFolder))
-        {
-            AssertActionStrategies(metadata, leaf, "Read", "NamespaceBased");
-            AssertActionStrategies(metadata, leaf, "ReadChanges", "NamespaceBased");
-        }
-    }
-
-    [TestCase("ds52")]
-    [TestCase("ds61")]
-    public async Task It_denies_Reader_survey_writes(string standardFolder)
+    public async Task It_grants_only_Reader_survey_reads_with_namespace_authorization(string standardFolder)
     {
         _claims = LoadEmbeddedClaims(standardFolder);
         var metadata = await CreateClaimSetMetadata(PublisherReader);
@@ -580,6 +560,8 @@ public class Given_Embedded_Claims_Json
         foreach (string leaf in SurveyLeafClaims(standardFolder))
         {
             EffectiveActionNames(metadata, leaf).Should().BeEquivalentTo(["Read", "ReadChanges"], leaf);
+            AssertActionStrategies(metadata, leaf, "Read", "NamespaceBased");
+            AssertActionStrategies(metadata, leaf, "ReadChanges", "NamespaceBased");
         }
     }
 

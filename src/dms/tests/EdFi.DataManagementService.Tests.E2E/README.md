@@ -151,16 +151,9 @@ pwsh ./build-dms.ps1 E2ETest -Configuration Release -SkipDockerBuild -DatabaseEn
 
 ### DMS-1677 API Publisher Reader survey access (DS 6.1)
 
-`Features/Authorization/PublisherReaderSurveys61.feature` (`@DMS1677 @StandardVersion-6_1`) proves that
-the **shipped** `EdFiAPIPublisherReader` claim set reads the nine DS 6.1 survey-domain resources and their
-change queries by namespace, and cannot write them. The fixture graph is written through the API by the
-shipped `SeedLoader` and `EdFiSandbox` claim sets in one authorized namespace
-(`uri://ed-fi.org/DMS1677/Allowed`) and one excluded namespace (`uri://ns2.org/DMS1677/Denied`); the Reader
-is never imported or redefined. The feature is tagged `@reset-data-before-scenario`, so every scenario and
-outline row starts from an empty data store. It needs a DS 6.1 stack (`-DataStandardVersion 6.1`) whose CMS
-catalog carries the Reader `Read` and `ReadChanges` assignment on `surveyDomain`: a catalog that was populated from an older source does not pick
-it up by rebuilding, only through migration `0043`, so use a freshly provisioned catalog. Rebuild the
-images after changing containerized code; do not pass `-SkipDockerBuild` in that case.
+`Features/Authorization/PublisherReaderSurveys61.feature` verifies the shipped Reader's namespace-filtered
+reads and changes, plus write denial, across all nine DS 6.1 survey routes. Rebuild images after changing
+containerized code and use a fresh CMS catalog or upgrade its persisted policy with migration `0043`.
 
 ```pwsh
 # PostgreSQL, DS 6.1:
@@ -170,25 +163,18 @@ pwsh ./build-dms.ps1 E2ETest -Configuration Release -DatabaseEngine postgresql -
 pwsh ./build-dms.ps1 E2ETest -Configuration Release -DatabaseEngine mssql -IdentityProvider self-contained -EnvironmentFile './.env.e2e' -DataStandardVersion 6.1 -TestFilter '(Category=@DMS1677)&(Category=@StandardVersion-6_1)&(Category!=@PostgresqlOnly)'
 ```
 
-Each run must report a nonzero scenario count covering all nine routes for E01–E05 and E07. The
-migration tests in the Configuration Service backend integration projects establish delivery to an
-already-populated catalog; these scenarios establish that the real API consumes the result. Operational
-upgrade guidance lives in `docs/CLAIMS-LOADING-GUIDE.md`.
+For existing-catalog upgrade behavior, see the Configuration Service backend integration tests and
+[claims upgrade guidance](../../../../docs/CLAIMS-LOADING-GUIDE.md).
 
 #### DS 5.2 inheritance
 
-`Features/Authorization/PublisherReaderSurveys52.feature` (`@DMS1677 @DMS1677Ds52`, shard 3, SQL Server
-representative) proves the unchanged DS 5.2 hierarchy already gives the shipped Reader the same behavior on
-the six core survey routes and the two `tpdm` person-target association routes (no aggregate response and no
-evaluation chain exist in DS 5.2). It runs on the default DS 5.2 stack and is expected to pass without a RED
-phase. Run it after building the E2E project so the generated feature code is current:
+`Features/Authorization/PublisherReaderSurveys52.feature` verifies Reader inheritance through the real API
+on the six core DS 5.2 survey routes and two TPDM association routes. It runs on either database engine.
 
 ```pwsh
 pwsh ./build-dms.ps1 E2ETest -Configuration Release -DatabaseEngine postgresql -IdentityProvider self-contained -EnvironmentFile './.env.e2e' -TestFilter '(Category=@DMS1677Ds52)&(Category!=@StandardVersion-6_1)&(Category!=@MssqlOnly)'
 pwsh ./build-dms.ps1 E2ETest -Configuration Release -DatabaseEngine mssql -IdentityProvider self-contained -EnvironmentFile './.env.e2e' -TestFilter '(Category=@DMS1677Ds52)&(Category!=@StandardVersion-6_1)&(Category!=@PostgresqlOnly)'
 ```
-
-Each run must report 42 executed scenarios.
 
 The hosted DocumentCache fixture has an explicit environment overlay so ordinary E2E runs retain
 the production default of disabled read acceleration:
