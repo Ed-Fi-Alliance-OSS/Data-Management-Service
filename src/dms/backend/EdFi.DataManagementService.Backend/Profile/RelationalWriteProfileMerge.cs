@@ -2897,13 +2897,15 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
     )
     {
         var scalarParts = sameReferenceParts
-            .Where(part =>
-            {
-                var column = tablePlan.TableModel.Columns.FirstOrDefault(c =>
-                    c.ColumnName.Equals(part.IdentityBinding.Column)
-                );
-                return column is not null && column.Kind != ColumnKind.DescriptorFk;
-            })
+            .Select(part =>
+                (
+                    Part: part,
+                    Column: tablePlan.TableModel.Columns.FirstOrDefault(c =>
+                        c.ColumnName.Equals(part.IdentityBinding.Column)
+                    )
+                )
+            )
+            .Where(scalar => scalar.Column is not null && scalar.Column.Kind != ColumnKind.DescriptorFk)
             .ToArray();
 
         if (scalarParts.Length == 0)
@@ -2917,7 +2919,7 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
         {
             var allScalarsMatch = true;
 
-            foreach (var scalarPart in scalarParts)
+            foreach (var (scalarPart, scalarColumn) in scalarParts)
             {
                 var storedPart = identity[scalarPart.IdentityIndex];
 
@@ -2939,9 +2941,7 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
                 }
 
                 var storedJson = storedPart.Value?.ToJsonString() ?? "null";
-                var currentJson = currentValue is null
-                    ? "null"
-                    : JsonValue.Create(currentValue)?.ToJsonString() ?? "null";
+                var currentJson = CurrentValueJson(scalarColumn, currentValue);
 
                 if (!string.Equals(storedJson, currentJson, StringComparison.Ordinal))
                 {
@@ -3001,9 +3001,12 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
                 return false;
             }
 
-            var currentJson = currentValue is null
-                ? "null"
-                : JsonValue.Create(currentValue)?.ToJsonString() ?? "null";
+            var currentJson = CurrentValueJson(
+                tablePlan.TableModel.Columns.FirstOrDefault(c =>
+                    c.ColumnName.Equals(documentIdentityPart.IdentityBinding.Column)
+                ),
+                currentValue
+            );
 
             if (!string.Equals(storedJson, currentJson, StringComparison.Ordinal))
             {
@@ -3063,6 +3066,23 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
         storedJson = JsonValue.Create(descriptorId)?.ToJsonString() ?? "null";
         return true;
     }
+
+    /// <summary>
+    /// The JSON form a current row's column value takes in the stored document, which stored
+    /// identities come from, through the conversion reconstitution applies to a hydrated row. So a
+    /// decimal(9,2) column that hydrates 1.50 stands for the stored 1.5, and a SQL Server datetime2
+    /// that hydrates 2026-12-09T12:00:00 with no kind stands for the stored 2026-12-09T12:00:00Z.
+    /// The stored side resolves a descriptor member's URI to its id, so a descriptor column keeps
+    /// the id it hydrates, and a column the table model lacks keeps its raw value.
+    /// </summary>
+    private static string CurrentValueJson(DbColumnModel? column, object? value) =>
+        value switch
+        {
+            null => "null",
+            _ when column is { Kind: not ColumnKind.DescriptorFk, ScalarType: { } scalarType } =>
+                DocumentReconstituter.ConvertToJsonValue(value, scalarType).ToJsonString(),
+            _ => JsonValue.Create(value)?.ToJsonString() ?? "null",
+        };
 
     private static long? TryGetInt64CurrentRowValue(
         CurrentCollectionRowSnapshot currentRow,
@@ -3722,21 +3742,6 @@ internal sealed class RelationalWriteProfileMergeSynthesizer(
                 long documentId => documentId,
                 int documentId => documentId,
                 _ => null,
-            };
-
-        // The JSON form a current row's column value takes in the stored document, which stored
-        // identities come from, through the conversion reconstitution applies to a hydrated row.
-        // So a decimal(9,2) column that hydrates 1.50 stands for the stored 1.5, and a SQL Server
-        // datetime2 that hydrates 2026-12-09T12:00:00 with no kind stands for the stored
-        // 2026-12-09T12:00:00Z. The stored-side key resolves a descriptor member's URI to its id,
-        // so a descriptor column keeps the id it hydrates.
-        private static string CurrentValueJson(DbColumnModel column, object? value) =>
-            value switch
-            {
-                null => "null",
-                _ when column.Kind != ColumnKind.DescriptorFk && column.ScalarType is { } scalarType =>
-                    DocumentReconstituter.ConvertToJsonValue(value, scalarType).ToJsonString(),
-                _ => JsonValue.Create(value)?.ToJsonString() ?? "null",
             };
     }
 

@@ -25,7 +25,8 @@ namespace EdFi.DataManagementService.Backend.Tests.Unit.Profile;
 /// document, so the planner matches the stored item. The request sends the period object inlined on
 /// the item's row, and the profile hides period.note, which period requires, so Core marks period
 /// non-creatable. The update keeps the stored note. An item that has no stored period still refuses
-/// the period the request adds.
+/// the period the request adds. When an item filter hides a stored sibling, the row counts differ, so
+/// the visible item's reference must resolve by its key's value rather than by its position.
 /// </summary>
 public abstract class TypedReferenceKeyItemObjectTests(TypedReferenceKeyItemObjectTests.KeyMember keyMember)
 {
@@ -49,11 +50,13 @@ public abstract class TypedReferenceKeyItemObjectTests(TypedReferenceKeyItemObje
     private const string PeriodScope = "$.addresses[*].period";
     private const long DocumentId = 345L;
     private const long ItemId = 1L;
+    private const long SiblingItemId = 2L;
+    private const long SiblingSchoolDocumentId = 999L;
     private const long SchoolDocumentId = DocumentReferenceCanonicalizeBuilders.SchoolDocumentId;
 
     private protected ProfileMergeOutcome Outcome { get; private set; }
 
-    private protected void Synthesize(bool storedItemHasPeriod)
+    private protected void Synthesize(bool storedItemHasPeriod, bool withHiddenSibling = false)
     {
         var key = KeyShape.For(keyMember);
         var (basePlan, baseCollection) = DocumentReferenceCanonicalizeBuilders.BuildPlan();
@@ -193,6 +196,21 @@ public abstract class TypedReferenceKeyItemObjectTests(TypedReferenceKeyItemObje
                                 null,
                                 null,
                             ],
+                        .. withHiddenSibling
+                            ?
+                            [
+                                [
+                                    SiblingItemId,
+                                    DocumentId,
+                                    1,
+                                    SiblingSchoolDocumentId,
+                                    key.SiblingSchoolIdValue,
+                                    "XYZ",
+                                    "Hidden room",
+                                    "Hidden note",
+                                ],
+                            ]
+                            : Array.Empty<object?[]>(),
                     ]
                 ),
             ],
@@ -230,6 +248,7 @@ public abstract class TypedReferenceKeyItemObjectTests(TypedReferenceKeyItemObje
         Func<JsonNode> RequestSchoolId,
         Func<JsonNode> StoredSchoolId,
         object SchoolIdValue,
+        object SiblingSchoolIdValue,
         string RequestEducationOrganizationId,
         string StoredEducationOrganizationId
     )
@@ -242,6 +261,7 @@ public abstract class TypedReferenceKeyItemObjectTests(TypedReferenceKeyItemObje
                     () => JsonNode.Parse("1.50")!,
                     () => JsonValue.Create(1.5m),
                     1.50m,
+                    2.00m,
                     DocumentReferenceCanonicalizeBuilders.EducationOrganizationId,
                     DocumentReferenceCanonicalizeBuilders.EducationOrganizationId
                 ),
@@ -250,6 +270,7 @@ public abstract class TypedReferenceKeyItemObjectTests(TypedReferenceKeyItemObje
                     () => JsonValue.Create("2026-12-09T12:00:00Z"),
                     () => JsonValue.Create("2026-12-09T12:00:00Z"),
                     new DateTime(2026, 12, 9, 12, 0, 0, DateTimeKind.Unspecified),
+                    new DateTime(2026, 12, 10, 8, 0, 0, DateTimeKind.Unspecified),
                     "ABC",
                     "abc"
                 ),
@@ -407,6 +428,40 @@ public abstract class TypedReferenceKeyItemObjectTests(TypedReferenceKeyItemObje
         {
             Outcome.IsRejection.Should().BeTrue();
             Outcome.CreatabilityRejection!.ScopeJsonScope.Should().Be(PeriodScope);
+        }
+    }
+
+    [TestFixture(KeyMember.Decimal)]
+    [TestFixture(KeyMember.Timestamp)]
+    public class Given_A_Stored_Item_Beside_A_Sibling_The_Profile_Hides(KeyMember keyMember)
+        : TypedReferenceKeyItemObjectTests(keyMember)
+    {
+        [SetUp]
+        public void Setup() => Synthesize(storedItemHasPeriod: true, withHiddenSibling: true);
+
+        [Test]
+        public void It_updates_the_period() => Outcome.IsRejection.Should().BeFalse();
+
+        [Test]
+        public void It_updates_the_visible_item_and_keeps_the_hidden_sibling()
+        {
+            var rows = UnwrapMergeResult(Outcome).TablesInDependencyOrder[1].MergedRows;
+
+            rows.Should().HaveCount(2);
+
+            var visible = rows.Should()
+                .ContainSingle(row => row.Values[0] == new FlattenedWriteValue.Literal(ItemId))
+                .Which;
+            visible.Values[3].Should().Be(new FlattenedWriteValue.Literal(SchoolDocumentId));
+            visible.Values[6].Should().Be(new FlattenedWriteValue.Literal("New room"));
+            visible.Values[7].Should().Be(new FlattenedWriteValue.Literal("Note"));
+
+            var hidden = rows.Should()
+                .ContainSingle(row => row.Values[0] == new FlattenedWriteValue.Literal(SiblingItemId))
+                .Which;
+            hidden.Values[3].Should().Be(new FlattenedWriteValue.Literal(SiblingSchoolDocumentId));
+            hidden.Values[6].Should().Be(new FlattenedWriteValue.Literal("Hidden room"));
+            hidden.Values[7].Should().Be(new FlattenedWriteValue.Literal("Hidden note"));
         }
     }
 }
