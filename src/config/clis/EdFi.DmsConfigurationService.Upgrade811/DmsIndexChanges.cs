@@ -102,7 +102,7 @@ internal sealed record DmsIndexChanges(DmsReleaseIndex[] SourceOnly, DmsReleaseI
 
     private const string MssqlDependentIndex = """
         , affected AS (
-            SELECT e.pos, i.object_id, i.index_id, i.name FROM expected e
+            SELECT e.pos, i.object_id, i.index_id, i.name, s.name AS schema_name, t.name AS table_name FROM expected e
             JOIN sys.schemas s ON s.name = e.ns
             JOIN sys.tables t ON t.schema_id = s.schema_id AND t.name = e.tbl
             JOIN sys.indexes i ON i.object_id = t.object_id AND i.name = e.ix
@@ -112,9 +112,18 @@ internal sealed record DmsIndexChanges(DmsReleaseIndex[] SourceOnly, DmsReleaseI
             UNION ALL SELECT object_id, unique_index_id FROM sys.fulltext_indexes
             UNION ALL SELECT object_id, index_id FROM sys.index_resumable_operations
             UNION ALL SELECT referenced_id, referenced_minor_id FROM sys.sql_expression_dependencies WHERE referenced_class = 7
+        ), dependencyTargets AS (
+            -- A view records a dependency on the name it uses, which may be a synonym for the release table.
+            SELECT pos, name, object_id FROM affected
+            UNION ALL
+            SELECT a.pos, a.name, syn.object_id FROM affected a
+            JOIN sys.synonyms syn ON PARSENAME(syn.base_object_name, 1) = a.table_name
+                -- Without a base schema, the default schema can resolve to the affected table.
+                AND ISNULL(PARSENAME(syn.base_object_name, 2), a.schema_name) = a.schema_name
+            WHERE DB_ID(ISNULL(PARSENAME(syn.base_object_name, 3), DB_NAME())) = DB_ID()
+              AND (PARSENAME(syn.base_object_name, 4) IS NULL OR PARSENAME(syn.base_object_name, 4) = @@SERVERNAME)
         ), referencingModules AS (
-            -- An ordinary view with an index hint records a table dependency. Check each module once per affected index.
-            SELECT DISTINCT a.pos, a.name, d.referencing_id FROM affected a
+            SELECT DISTINCT a.pos, a.name, d.referencing_id FROM dependencyTargets a
             JOIN sys.sql_expression_dependencies d ON d.referenced_id = a.object_id AND d.referenced_class = 1
             WHERE d.referencing_class = 1 AND d.referencing_minor_id = 0
         )
