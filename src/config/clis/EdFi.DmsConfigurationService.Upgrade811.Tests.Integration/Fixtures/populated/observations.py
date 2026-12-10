@@ -62,7 +62,8 @@ def relational(config):
             config,
             "primary",
             '''
-            SELECT "DocumentId", "DocumentUuid", "ResourceKeyId", "ContentVersion"
+            SELECT "DocumentId", "DocumentUuid", "ResourceKeyId", "ContentVersion",
+                   "CreatedByOwnershipTokenId"
             FROM dms."Document" ORDER BY "DocumentId"''',
         ),
         "projectedTimestamps": rows(
@@ -84,6 +85,23 @@ def relational(config):
             f'''
             SELECT "SchoolYear", "SchoolYearDescription", "CurrentSchoolYear", "DocumentId",
                    "ContentVersion", {stamps} FROM edfi."SchoolYearType" ORDER BY "SchoolYear"''',
+        ),
+        "projectionWork": rows(
+            config,
+            "primary",
+            f'''
+            SELECT "DocumentId", "RequiredContentVersion",
+                   {timestamp("FirstEnqueuedAt")}, {timestamp("LastEnqueuedAt")}
+            FROM dms."DocumentProjectionWork" ORDER BY "DocumentId"''',
+        ),
+        "schoolYearResourceKey": rows(
+            config,
+            "primary",
+            '''
+            SELECT "ResourceKeyId"
+            FROM dms."ResourceKey"
+            WHERE "ProjectName" = 'Ed-Fi' AND "ResourceName" = 'SchoolYearType'
+            ORDER BY "ResourceKeyId"''',
         ),
         "registrations": rows(
             config,
@@ -121,6 +139,16 @@ def relational(config):
             ORDER BY "ApiClientId", "DataStoreId"''',
         ),
     }
+
+
+def school_years(config):
+    return rows(
+        config,
+        "primary",
+        '''
+        SELECT "SchoolYear", "SchoolYearDescription", "CurrentSchoolYear"
+        FROM edfi."SchoolYearType" ORDER BY "SchoolYear"''',
+    )
 
 
 def cache(config):

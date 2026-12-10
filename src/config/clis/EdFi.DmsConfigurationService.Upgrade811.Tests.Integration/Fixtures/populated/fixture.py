@@ -10,6 +10,7 @@ import os
 import subprocess
 import sys
 import time
+from decimal import Decimal
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import quote_plus, urlencode
@@ -25,12 +26,28 @@ from observations import (
     relational,
     require,
     rows,
+    school_years,
 )
 
 DATA = "/data/ed-fi/"
 VERSIONS = "/changeQueries/v1/availableChangeVersions"
 SCHOOL = 8118603
+TERM_DESCRIPTOR = "uri://ed-fi.org/TermDescriptor#Fall Semester"
 YEARS = [(2022, "Foundation year", False), (2041, "Local qualification year", True)]
+EXTENSION_YEARS = tuple(range(2038, 2051))
+EXPECTED_NEW_YEARS = tuple(year for year in EXTENSION_YEARS if year not in {y[0] for y in YEARS})
+POST_UPGRADE_YEAR = 2050
+POST_UPGRADE_YEAR_DESCRIPTION = "2049-2050"
+UNCHANGED_OFFLINE_KEYS = (
+    "projectedTimestamps",
+    "periods",
+    "schoolYearResourceKey",
+    "registrations",
+    "derivatives",
+    "applications",
+    "clients",
+    "assignments",
+)
 
 
 def serial(value):
@@ -39,6 +56,10 @@ def serial(value):
     if isinstance(value, UUID):
         return str(value)
     raise TypeError(type(value).__name__)
+
+
+def normalize(value):
+    return json.loads(json.dumps(value, default=serial))
 
 
 def save(path, value):
@@ -132,6 +153,7 @@ def seed(api):
     for name, code in [
         ("GradeLevelDescriptor", "Tenth Grade"),
         ("EducationOrganizationCategoryDescriptor", "School"),
+        ("TermDescriptor", "Fall Semester"),
     ]:
         api.create(
             name[0].lower() + name[1:] + "s",
@@ -210,6 +232,75 @@ def read_api(api, ids):
     return results
 
 
+def wait_for_caught_up(api, config, expected_fingerprint=None):
+    deadline = time.monotonic() + 180
+    while True:
+        state = target(api.call("/health/document-cache")[0], config)
+        fingerprint = state.get("physicalSourceFingerprint")
+        if expected_fingerprint is not None:
+            if fingerprint:
+                require(
+                    fingerprint == expected_fingerprint,
+                    "target API resolved a different physical datastore",
+                )
+            else:
+                require(time.monotonic() < deadline, "target projector did not resolve physical source")
+                time.sleep(1)
+                continue
+        if (
+            state["lifecycle"]["state"] == "tracking"
+            and state["caughtUp"]["status"] == "caughtUp"
+            and state["queueSummary"]["presence"] == "empty"
+        ):
+            return state
+        require(time.monotonic() < deadline, "projector did not catch up")
+        time.sleep(1)
+
+
+def verify_target_school_year_and_session(api, current):
+    years_by_num = {row[0]: row for row in current["years"]}
+    docs_by_id = {row[0]: row for row in current["documents"]}
+    require(POST_UPGRADE_YEAR in years_by_num, f"missing school year {POST_UPGRADE_YEAR}")
+    expected_uuid = str(docs_by_id[years_by_num[POST_UPGRADE_YEAR][3]][1]).lower()
+
+    found, _ = api.call(DATA + f"schoolYearTypes?schoolYear={POST_UPGRADE_YEAR}")
+    require(len(found) == 1, f"expected one schoolYearType for {POST_UPGRADE_YEAR}")
+    year_record = found[0]
+    require(
+        year_record["id"].lower() == expected_uuid
+        and year_record["schoolYear"] == POST_UPGRADE_YEAR
+        and year_record["schoolYearDescription"] == POST_UPGRADE_YEAR_DESCRIPTION
+        and year_record["currentSchoolYear"] is False,
+        f"schoolYearType {POST_UPGRADE_YEAR} read differed",
+    )
+    by_id, _ = api.call(DATA + "schoolYearTypes/" + year_record["id"])
+    require(by_id == year_record, f"schoolYearType {POST_UPGRADE_YEAR} by-id read differed")
+
+    session_name = "Fall 2050 " + uuid4().hex
+    session_body = {
+        "sessionName": session_name,
+        "schoolReference": {"schoolId": SCHOOL},
+        "schoolYearTypeReference": {"schoolYear": POST_UPGRADE_YEAR},
+        "beginDate": "2049-08-15",
+        "endDate": "2049-12-20",
+        "termDescriptor": TERM_DESCRIPTOR,
+        "totalInstructionalDays": 90,
+    }
+    session_id = api.create("sessions", session_body)
+    session_record = api.call(DATA + "sessions/" + session_id)[0]
+    require(
+        session_record["id"] == session_id
+        and session_record["sessionName"] == session_name
+        and session_record["schoolReference"]["schoolId"] == SCHOOL
+        and session_record["schoolYearTypeReference"]["schoolYear"] == POST_UPGRADE_YEAR
+        and session_record["termDescriptor"] == TERM_DESCRIPTOR
+        and session_record["beginDate"] == "2049-08-15"
+        and session_record["endDate"] == "2049-12-20"
+        and session_record["totalInstructionalDays"] == 90,
+        "target Session read-back differed",
+    )
+
+
 def verify_target_write(api, config, evidence):
     hosted = target(api.call("/health/document-cache")[0], config)
     source = load(evidence / "caught-up.json")
@@ -238,7 +329,7 @@ def verify_target_write(api, config, evidence):
 def check_cache(config, ids, documents):
     projected = cache(config)
     require(set(projected) == {str(r[0]) for r in documents}, "cache IDs differ from canonical IDs")
-    for doc_id, uuid, _, version in documents:
+    for doc_id, uuid, _, version, *_ in documents:
         row = projected[str(doc_id)]
         require(
             (row["uuid"], row["version"]) == (str(uuid).lower(), version), "stale cached identity or version"
@@ -252,17 +343,123 @@ def check_cache(config, ids, documents):
     return projected
 
 
+def verify_exact_source(config, ids, evidence, *, exact_text=True):
+    current = normalize(relational(config))
+    baseline = load(evidence / "relational.json")
+    require(set(current) == set(baseline), "relational observation set changed")
+    for name, values in current.items():
+        require(values == baseline[name], name + " changed")
+    require(
+        rows(config, "primary", 'SELECT COUNT(*) FROM dms."DocumentProjectionWork"') == [[0]],
+        "cache work pending",
+    )
+    projected = check_cache(config, ids, current["documents"])
+    compare_cache(load(evidence / "cache.json"), projected, exact_text=exact_text)
+
+
+def verify_upgraded_offline(config, evidence, reference_config=None):
+    current = normalize(relational(config))
+    baseline = load(evidence / "relational.json")
+    for name in UNCHANGED_OFFLINE_KEYS:
+        require(current[name] == baseline[name], name + " changed")
+
+    require(len(baseline["schoolYearResourceKey"]) == 1, "missing Ed-Fi SchoolYearType resource key")
+    year_key_id = baseline["schoolYearResourceKey"][0][0]
+
+    current_cache = cache(config)
+    compare_cache(load(evidence / "cache.json"), current_cache, exact_text=False)
+
+    baseline_years = {row[0]: row for row in baseline["years"]}
+    current_years = {row[0]: row for row in current["years"]}
+    require(len(current["years"]) == len(current_years), "duplicate school year row")
+    for year, row in baseline_years.items():
+        require(current_years.get(year) == row, f"original school year {year} changed")
+
+    added_years = sorted(set(current_years) - set(baseline_years))
+    require(added_years == list(EXPECTED_NEW_YEARS), "unexpected added school years")
+
+    ref_by_year = None
+    if reference_config is not None:
+        ref_rows = school_years(reference_config)
+        ref_by_year = {row[0]: (row[1], row[2]) for row in ref_rows}
+        require(len(ref_rows) == len(ref_by_year), "duplicate reference school year row")
+        for year in EXTENSION_YEARS:
+            require(year in ref_by_year, f"reference target missing school year {year}")
+
+    max_baseline_version = max(row[3] for row in baseline["documents"])
+    expected_new_docs = {}
+    for year in added_years:
+        _, desc, is_current, doc_id, version, created_at, modified_at = current_years[year]
+        require(desc == f"{year - 1}-{year}", f"school year {year} description mismatch")
+        if ref_by_year is not None:
+            require(desc == ref_by_year[year][0], f"school year {year} differs from DMS-1633 reference")
+        require(is_current is False, f"school year {year} must not be current")
+        require(version > max_baseline_version, f"school year {year} version did not advance")
+        require(created_at and created_at == modified_at, f"school year {year} timestamps invalid")
+        expected_new_docs[doc_id] = (year, version)
+
+    baseline_docs = {row[0]: row for row in baseline["documents"]}
+    current_docs = {row[0]: row for row in current["documents"]}
+    require(len(current["documents"]) == len(current_docs), "duplicate document row")
+    for doc_id, row in baseline_docs.items():
+        require(current_docs.get(doc_id) == row, f"original document {doc_id} changed")
+
+    added_doc_ids = sorted(set(current_docs) - set(baseline_docs))
+    require(
+        len(expected_new_docs) == len(added_years) and set(added_doc_ids) == set(expected_new_docs),
+        "added documents do not match added school years",
+    )
+
+    seen_uuids = set()
+    for _, doc_uuid, *_ in current["documents"]:
+        parsed = UUID(str(doc_uuid))
+        require(parsed.int != 0, "zero document UUID")
+        normalized_uuid = str(parsed).lower()
+        require(normalized_uuid not in seen_uuids, "duplicate document UUID")
+        seen_uuids.add(normalized_uuid)
+
+    expected_work = {}
+    for doc_id in added_doc_ids:
+        _, _, rk_id, doc_version, ownership_token = current_docs[doc_id]
+        year, year_version = expected_new_docs[doc_id]
+        require(rk_id == year_key_id, f"school year {year} document has wrong ResourceKeyId")
+        require(ownership_token is None, f"school year {year} document must have null ownership token")
+        require(doc_version == year_version, f"school year {year} document/row version mismatch")
+        expected_work[doc_id] = doc_version
+
+    work_rows = current["projectionWork"]
+    require(len(work_rows) == len(expected_work), "unexpected projection work count")
+    actual_work = {}
+    for doc_id, required_version, first_enqueued, last_enqueued in work_rows:
+        require(first_enqueued and last_enqueued, f"projection work timestamps missing for {doc_id}")
+        actual_work[doc_id] = required_version
+    require(actual_work == expected_work, "projection work does not match newly inserted documents")
+    return current, current_cache
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "phase",
-        choices=("seed", "capture", "verify-source", "compare-db", "compare-api", "verify-target-api"),
+        choices=(
+            "seed",
+            "capture",
+            "verify-source",
+            "verify-rollback",
+            "compare-db",
+            "capture-upgraded",
+            "compare-upgraded",
+            "compare-api",
+            "verify-target-api",
+        ),
     )
     parser.add_argument("config", type=Path)
     parser.add_argument("evidence", type=Path)
+    parser.add_argument("--reference-config", type=Path, default=None)
     args = parser.parse_args()
     os.umask(0o077)
     config, evidence = load(args.config), args.evidence
+    reference_config = load(args.reference_config) if args.reference_config is not None else None
     require(config["provider"] in ("postgresql", "mssql"), "unsupported provider")
     if args.phase in ("seed", "capture", "verify-source"):
         check_source(config)
@@ -274,19 +471,11 @@ def main():
         ids["clientKey"] = config["key"]
         save(evidence / "window.json", ids)
         save(evidence / "api.json", read_api(api, ids))
-        deadline = time.monotonic() + 180
-        while True:
-            state = target(api.call("/health/document-cache")[0], config)
-            if (
-                state["lifecycle"]["state"] == "tracking"
-                and state["caughtUp"]["status"] == "caughtUp"
-                and state["queueSummary"]["presence"] == "empty"
-            ):
-                break
-            require(time.monotonic() < deadline, "projector did not catch up")
-            time.sleep(1)
+        state = wait_for_caught_up(api, config)
         snapshot = relational(config)
         require([tuple(r[:3]) for r in snapshot["years"]] == YEARS, "school-year edge cases missing")
+        require(snapshot["projectionWork"] == [], "cache work pending after catch-up")
+        require(len(snapshot["schoolYearResourceKey"]) == 1, "missing Ed-Fi SchoolYearType resource key")
         require(
             any(r[0] == config["storeId"] and r[5] for r in snapshot["registrations"]),
             "CMS registration missing",
@@ -307,24 +496,64 @@ def main():
         if args.phase in ("compare-api", "verify-target-api"):
             require(config["key"] == ids["clientKey"], "API replay requires the original authorized client")
             api = Api(config)
-            require(read_api(api, ids) == load(evidence / "api.json"), "API response changed")
             if args.phase == "verify-target-api":
+                source_state = load(evidence / "caught-up.json")
+                wait_for_caught_up(
+                    api, config, expected_fingerprint=source_state["physicalSourceFingerprint"]
+                )
+                require(
+                    rows(config, "primary", 'SELECT COUNT(*) FROM dms."DocumentProjectionWork"') == [[0]],
+                    "cache work pending after target catch-up",
+                )
+                current = normalize(relational(config))
+                projected = check_cache(config, ids, current["documents"])
+                years_by_num = {row[0]: row for row in current["years"]}
+                docs_by_id = {row[0]: row for row in current["documents"]}
+                for year in EXPECTED_NEW_YEARS:
+                    require(year in years_by_num, f"missing upgraded school year {year}")
+                    _, desc, is_current, doc_id, *_ = years_by_num[year]
+                    require(is_current is False, f"upgraded school year {year} changed current flag")
+                    projected_doc = json_value(projected[str(doc_id)]["original"])
+                    require(
+                        projected_doc.get("id") == str(docs_by_id[doc_id][1]).lower()
+                        and projected_doc.get("schoolYear") == ("number", Decimal(year))
+                        and projected_doc.get("schoolYearDescription") == desc
+                        and projected_doc.get("currentSchoolYear") is False,
+                        f"projected school year {year} document mismatch",
+                    )
+                require(read_api(api, ids) == load(evidence / "api.json"), "API response changed")
+                verify_target_school_year_and_session(api, current)
                 verify_target_write(api, config, evidence)
+                return
+            require(read_api(api, ids) == load(evidence / "api.json"), "API response changed")
             return
-        current = relational(config)
-        baseline = load(evidence / "relational.json")
-        for name, values in current.items():
-            require(json.loads(json.dumps(values, default=serial)) == baseline[name], name + " changed")
-        require(
-            rows(config, "primary", 'SELECT COUNT(*) FROM dms."DocumentProjectionWork"') == [[0]],
-            "cache work pending",
-        )
-        projected = check_cache(config, ids, current["documents"])
-        original_file = evidence / "cache.json"
         if args.phase == "capture":
-            save(original_file, projected)
-        else:
-            compare_cache(load(original_file), projected, exact_text=args.phase == "verify-source")
+            current = normalize(relational(config))
+            baseline = load(evidence / "relational.json")
+            for name, values in current.items():
+                require(values == baseline[name], name + " changed")
+            require(
+                rows(config, "primary", 'SELECT COUNT(*) FROM dms."DocumentProjectionWork"') == [[0]],
+                "cache work pending",
+            )
+            projected = check_cache(config, ids, current["documents"])
+            save(evidence / "cache.json", projected)
+        elif args.phase in ("verify-source", "verify-rollback"):
+            verify_exact_source(config, ids, evidence, exact_text=True)
+        elif args.phase == "compare-db":
+            verify_upgraded_offline(config, evidence, reference_config=reference_config)
+        elif args.phase == "capture-upgraded":
+            current, current_cache = verify_upgraded_offline(
+                config, evidence, reference_config=reference_config
+            )
+            save(evidence / "upgraded.json", {"relational": current, "cache": current_cache})
+        elif args.phase == "compare-upgraded":
+            current, current_cache = verify_upgraded_offline(
+                config, evidence, reference_config=reference_config
+            )
+            saved = load(evidence / "upgraded.json")
+            require(current == saved["relational"], "second apply changed relational or queue state")
+            compare_cache(saved["cache"], current_cache, exact_text=True)
 
 
 if __name__ == "__main__":
