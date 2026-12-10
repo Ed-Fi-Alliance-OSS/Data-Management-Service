@@ -12,8 +12,10 @@
 # elsewhere drifts as packages are added. Every check that needs the set reads it from here.
 #
 # This module holds data and the derivation of each package's expected version from the release
-# source. It reads no repository variable, calls no network service and decides nothing: a caller
-# that needs to know whether a package is on hold, or whether a builder ran, answers that itself.
+# source, plus Invoke-ReleasePackagePromotion, the release's one promotion function, which writes to
+# the feed. Nothing else here calls a network service, and nothing reads a repository variable: a
+# caller that needs to know whether a package is on hold, or whether a builder ran, answers that
+# itself.
 
 $ErrorActionPreference = 'Stop'
 
