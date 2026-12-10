@@ -24,6 +24,11 @@ internal sealed class SelectionPreflight(
 {
     internal int Run(UpgradeMode mode, UpgradeSelection selection)
     {
+        if (selection.Primaries.Count == 0)
+        {
+            output.WriteLine("CMS only. No DMS primaries were selected.");
+        }
+
         var pending = new List<DatabaseSelection>();
         bool blocked = false;
         foreach (var database in selection.Primaries.Prepend(selection.Cms))
