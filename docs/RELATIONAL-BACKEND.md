@@ -430,7 +430,15 @@ hashes cause fingerprint validation to return HTTP 503 for requests routed to th
 instance while service startup continues, and older `v3` physical layouts can require
 [reprovisioning](#reprovisioning-and-legacy-data-carry-forward) even when the hash matches.
 The emitted DDL creates each index by name, so rerunning provisioning against a compatible existing
-database creates the new index next to the old one and drops nothing. Choose one path:
+database creates the new index next to the old one and drops nothing.
+
+Before manually replacing any index on a populated 8.1.0 primary, check whether the
+deployment qualifies for the offline upgrade pilot. The utility expects either the
+complete source set or the complete target set of affected indexes on each primary.
+A mix of old and new indexes blocks preflight for the whole selection. Eligible
+operators should run the utility's `dry-run` before changing indexes. [Pilot eligibility](UPGRADE-8.1.1.md#pilot-eligibility)
+
+For deployments outside the pilot, choose one of the following paths.
 
 1. **Fresh database or rebuilt template (preferred).** Provision a new database from the 8.1.1
    DDL, or restore a Minimal or Populated template built for 8.1.1. Do not reuse an 8.1.0
@@ -646,15 +654,14 @@ The SQL Server `v2` baseline provisions `dms.DocumentCache.DocumentJson` as buil
 `json NOT NULL` with an object-only check. The marker row `(1, 'v2')` in
 `dms.MssqlPhysicalSchema` and the catalog type together identify the baseline. The
 same `EffectiveSchemaHash` can identify a legacy `v1` database with `nvarchar(max)`.
-For the **8.1.0 to 8.1.1** upgrade, the release inventory selects the cache
-target. If it includes native JSON, the offline utility validates and converts
-each approved `v1` primary in place on SQL Server 2025 or later. If it specifies
-`v1`, the utility verifies the legacy cache. The offline utility also applies
+For the **8.1.0 to 8.1.1 prerelease pilot**, the offline utility validates the
+legacy cache rows and converts each eligible SQL Server `v1` cache to native
+`v2` in place on SQL Server 2025 or later. The offline utility also applies
 the shipped DMS-1722 index changes and inserts missing Ed-Fi `SchoolYearType`
 resources for `2038`–`2050` on both engines. PostgreSQL retains its `jsonb`
 cache. SQL Server applies any pending index, school-year and cache changes
 in the same transaction. Both engines retain the physical source. Follow the
-[8.1.1 offline upgrade runbook](UPGRADE-8.1.1.md), including its publication
+[8.1.1 offline upgrade runbook](UPGRADE-8.1.1.md#pilot-eligibility), including its publication
 hold for established or uncertain CDC.
 
 Cache rollout requires a qualified native-v2 runtime. CDC rollout also requires a
