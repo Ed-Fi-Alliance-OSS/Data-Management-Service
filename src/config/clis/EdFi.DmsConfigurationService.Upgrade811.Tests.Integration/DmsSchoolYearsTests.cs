@@ -6,6 +6,7 @@
 using System.Data.Common;
 using Dapper;
 using FluentAssertions;
+using Microsoft.Data.SqlClient;
 using Npgsql;
 
 namespace EdFi.DmsConfigurationService.Upgrade811.Tests.Integration;
@@ -596,8 +597,111 @@ internal abstract class SchoolYearMigrationFixture(DatabaseProvider provider)
 }
 
 [TestFixture]
-internal class Given_a_sql_server_school_year_migration()
-    : SchoolYearMigrationFixture(DatabaseProvider.Mssql);
+internal class Given_a_sql_server_school_year_migration() : SchoolYearMigrationFixture(DatabaseProvider.Mssql)
+{
+    [TestCase(null, null, null)]
+    [TestCase("dms.ChangeVersionSequence", null, "UPDATE")]
+    [TestCase("dms.DocumentProjectionWork", "UPDATE", "INSERT")]
+    [TestCase(
+        "dms.DocumentProjectionWork",
+        "INSERT, UPDATE (RequiredContentVersion)",
+        "UPDATE (LastEnqueuedAt)"
+    )]
+    [TestCase(
+        "dms.DocumentProjectionWork",
+        "INSERT, UPDATE (LastEnqueuedAt)",
+        "UPDATE (RequiredContentVersion)"
+    )]
+    public void It_checks_direct_permissions_only_when_the_school_year_ownership_chain_is_broken(
+        string? target,
+        string? existingPrivilege,
+        string? missingPrivilege
+    )
+    {
+        using var cms = new CmsTestDatabase(DatabaseProvider.Mssql);
+        cms.Create();
+        cms.DeployThrough(CmsTestDatabase.BaselineEnd);
+        ResetTargetPrimaries();
+
+        var db = _secondTargetPrimary.Connection;
+        db.Execute(
+            "UPDATE dms.DocumentCacheState SET ProjectionLifecycleState = 'Tracking' WHERE StateId = 1"
+        );
+        var login = $"seed_{Guid.NewGuid():N}";
+        var password = $"Sy4!{Guid.NewGuid():N}";
+        db.Execute($"CREATE LOGIN {login} WITH PASSWORD = '{password}'");
+        try
+        {
+            db.Execute(
+                $"""
+                CREATE USER {login} FOR LOGIN {login};
+                GRANT SELECT, VIEW DEFINITION TO {login};
+                GRANT INSERT ON dms.Document TO {login};
+                GRANT INSERT ON edfi.SchoolYearType TO {login};
+                """
+            );
+            var options = new SqlConnectionStringBuilder(_secondTargetPrimary.Primary.ConnectionString)
+            {
+                IntegratedSecurity = false,
+                UserID = login,
+                Password = password,
+            };
+            var last = new DatabaseSelection(
+                "last",
+                DatabaseProvider.Mssql,
+                options.ConnectionString,
+                _secondTargetPrimary.Primary.SchemaSet
+            );
+            var selection = new UpgradeSelection(cms.Selection, [_targetPrimary.Primary, last]);
+            var identity = new DmsSchemaIdentity(DmsReleaseInventory.Load());
+            if (target is not null)
+            {
+                db.Execute(
+                    $"""
+                    CREATE USER other_seed_owner WITHOUT LOGIN;
+                    ALTER AUTHORIZATION ON OBJECT::{target} TO other_seed_owner;
+                    """
+                );
+                if (existingPrivilege is not null)
+                {
+                    db.Execute($"GRANT {existingPrivilege} ON {target} TO {login}");
+                }
+                AssertLastPrimaryBlocksSelection(cms, selection, identity, target);
+                db.Execute($"GRANT {missingPrivilege} ON {target} TO {login}");
+            }
+
+            var pending = RunCommand(UpgradeMode.DryRun, selection, identity);
+            pending.Exit.Should().Be(0, pending.Output + pending.Error);
+            pending.Output.Should().Contain("last [Pending]");
+            var apply = RunCommand(UpgradeMode.Apply, selection, identity);
+            apply.Exit.Should().Be(0, apply.Output + apply.Error);
+            db.Query<int>(
+                    """
+                    SELECT y.SchoolYear FROM edfi.SchoolYearType y
+                    JOIN dms.Document d ON d.DocumentId = y.DocumentId
+                    JOIN dms.DocumentProjectionWork w ON w.DocumentId = d.DocumentId
+                        AND w.RequiredContentVersion = d.ContentVersion
+                    ORDER BY y.SchoolYear
+                    """
+                )
+                .Should()
+                .Equal(Enumerable.Range(2038, 13));
+            var complete = RunCommand(UpgradeMode.DryRun, selection, identity);
+            complete.Exit.Should().Be(0, complete.Output + complete.Error);
+            complete.Output.Should().Contain("last [Target]");
+        }
+        finally
+        {
+            if (target is not null)
+            {
+                db.Execute(
+                    $"ALTER AUTHORIZATION ON OBJECT::{target} TO SCHEMA OWNER; DROP USER IF EXISTS other_seed_owner"
+                );
+            }
+            db.Execute($"DROP USER IF EXISTS {login}; DROP LOGIN {login}");
+        }
+    }
+}
 
 [TestFixture]
 internal class Given_a_postgresql_school_year_migration()
