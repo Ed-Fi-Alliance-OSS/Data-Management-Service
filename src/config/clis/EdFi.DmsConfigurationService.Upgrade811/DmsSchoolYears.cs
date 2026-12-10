@@ -75,7 +75,8 @@ internal static class DmsSchoolYears
             WHERE ns.nspname = 'dms' AND t.relname = 'Document'
               AND t.relkind = 'r' AND t.relpersistence = 'p' AND NOT t.relispartition
               AND pg_catalog.has_schema_privilege(ns.oid, 'USAGE')
-              AND pg_catalog.has_table_privilege(t.oid, 'SELECT, INSERT')
+              AND pg_catalog.has_table_privilege(t.oid, 'SELECT')
+              AND pg_catalog.has_table_privilege(t.oid, 'INSERT')
               AND (SELECT count(*) FROM pg_catalog.pg_attribute a
                    WHERE a.attrelid = t.oid AND NOT a.attisdropped
                      AND a.attname IN ('DocumentId', 'DocumentUuid', 'ResourceKeyId', 'CreatedByOwnershipTokenId', 'ContentVersion')) = 5
@@ -86,7 +87,8 @@ internal static class DmsSchoolYears
             WHERE ns.nspname = 'edfi' AND t.relname = 'SchoolYearType'
               AND t.relkind = 'r' AND t.relpersistence = 'p' AND NOT t.relispartition
               AND pg_catalog.has_schema_privilege(ns.oid, 'USAGE')
-              AND pg_catalog.has_table_privilege(t.oid, 'SELECT, INSERT')
+              AND pg_catalog.has_table_privilege(t.oid, 'SELECT')
+              AND pg_catalog.has_table_privilege(t.oid, 'INSERT')
               AND (SELECT count(*) FROM pg_catalog.pg_attribute a
                    WHERE a.attrelid = t.oid AND NOT a.attisdropped
                      AND a.attname IN ('DocumentId', 'CurrentSchoolYear', 'SchoolYear', 'SchoolYearDescription', 'ContentVersion', 'ContentCreatedAt', 'ContentLastModifiedAt')) = 7

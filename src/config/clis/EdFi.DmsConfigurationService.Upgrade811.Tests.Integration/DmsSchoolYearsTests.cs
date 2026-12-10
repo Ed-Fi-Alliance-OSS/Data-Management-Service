@@ -6,21 +6,20 @@
 using System.Data.Common;
 using Dapper;
 using FluentAssertions;
+using Npgsql;
 
 namespace EdFi.DmsConfigurationService.Upgrade811.Tests.Integration;
 
-[TestFixture(DatabaseProvider.Postgresql)]
-[TestFixture(DatabaseProvider.Mssql)]
 [Category("DmsSchoolYears")]
 [NonParallelizable]
-internal class Given_an_offline_school_year_migration(DatabaseProvider provider)
+internal abstract class SchoolYearMigrationFixture(DatabaseProvider provider)
 {
     private const string SchemaSet52 = "ds-5.2-tpdm-sample-homograph";
     private const string SchemaSet61 = "ds-6.1-sample-homograph";
     private bool Postgres => provider == DatabaseProvider.Postgresql;
 
-    private readonly DmsTestDatabase _targetPrimary = new(provider);
-    private readonly DmsTestDatabase _secondTargetPrimary = new(provider);
+    protected readonly DmsTestDatabase _targetPrimary = new(provider);
+    protected readonly DmsTestDatabase _secondTargetPrimary = new(provider);
 
     [OneTimeSetUp]
     public void ProvisionTargets()
@@ -42,13 +41,13 @@ internal class Given_an_offline_school_year_migration(DatabaseProvider provider)
     {
         db.Connection.Execute(
             """
+            DELETE FROM dms."DocumentCacheState";
+            INSERT INTO dms."DocumentCacheState" ("StateId", "ProjectionLifecycleState", "CacheAheadRecoveryRequired")
+            VALUES (1, 'Disabled', @False);
             DELETE FROM dms."DocumentProjectionWork";
             DELETE FROM edfi."SchoolYearType";
             DELETE FROM homograph."SchoolYearType";
             DELETE FROM dms."Document";
-            DELETE FROM dms."DocumentCacheState";
-            INSERT INTO dms."DocumentCacheState" ("StateId", "ProjectionLifecycleState", "CacheAheadRecoveryRequired")
-            VALUES (1, 'Disabled', @False);
             """,
             new { False = false }
         );
@@ -254,14 +253,7 @@ internal class Given_an_offline_school_year_migration(DatabaseProvider provider)
         using var cms = new CmsTestDatabase(provider);
         cms.Create();
         cms.DeployThrough(CmsTestDatabase.BaselineEnd);
-        ResetTargetPrimary(_targetPrimary);
-        ResetTargetPrimary(_secondTargetPrimary);
-
-        string[] Journal() =>
-            cms
-                .Connection.Query<string>($"SELECT ScriptName FROM {cms.JournalTable} ORDER BY ScriptName")
-                .ToArray();
-        var baselineJournal = Journal();
+        ResetTargetPrimaries();
 
         Action restore = () => { };
         try
@@ -329,30 +321,7 @@ internal class Given_an_offline_school_year_migration(DatabaseProvider provider)
                 cms.Selection,
                 [_targetPrimary.Primary, _secondTargetPrimary.Primary]
             );
-            foreach (var mode in new[] { UpgradeMode.DryRun, UpgradeMode.Apply })
-            {
-                var run = RunCommand(mode, selection, identity);
-                run.Exit.Should().Be(1, run.Output + run.Error);
-                run.Output.Should()
-                    .Contain("cms [Pending]")
-                    .And.Contain("district [Pending]")
-                    .And.Contain("last [Blocked]")
-                    .And.Contain("2038, 2039")
-                    .And.Contain(expectedReason);
-                Journal().Should().Equal(baselineJournal);
-                _targetPrimary
-                    .Connection.ExecuteScalar<int>("""SELECT COUNT(*) FROM edfi."SchoolYearType" """)
-                    .Should()
-                    .Be(0);
-                _targetPrimary
-                    .Connection.ExecuteScalar<int>("""SELECT COUNT(*) FROM dms."Document" """)
-                    .Should()
-                    .Be(0);
-                _secondTargetPrimary
-                    .Connection.ExecuteScalar<int>("""SELECT COUNT(*) FROM edfi."SchoolYearType" """)
-                    .Should()
-                    .Be(0);
-            }
+            AssertLastPrimaryBlocksSelection(cms, selection, identity, expectedReason);
 
             // Also confirm the transaction rechecks prerequisites after an earlier successful preflight.
             _targetPrimary.Connection.Execute("""DELETE FROM dms."DocumentCacheState" """);
@@ -371,8 +340,52 @@ internal class Given_an_offline_school_year_migration(DatabaseProvider provider)
         finally
         {
             restore();
-            ResetTargetPrimary(_targetPrimary);
-            ResetTargetPrimary(_secondTargetPrimary);
+            ResetTargetPrimaries();
+        }
+    }
+
+    protected void ResetTargetPrimaries()
+    {
+        ResetTargetPrimary(_targetPrimary);
+        ResetTargetPrimary(_secondTargetPrimary);
+    }
+
+    protected void AssertLastPrimaryBlocksSelection(
+        CmsTestDatabase cms,
+        UpgradeSelection selection,
+        DmsSchemaIdentity identity,
+        string expectedReason
+    )
+    {
+        string[] Journal() =>
+            cms
+                .Connection.Query<string>($"SELECT ScriptName FROM {cms.JournalTable} ORDER BY ScriptName")
+                .ToArray();
+        var baselineJournal = Journal();
+
+        foreach (var mode in new[] { UpgradeMode.DryRun, UpgradeMode.Apply })
+        {
+            var run = RunCommand(mode, selection, identity);
+            run.Exit.Should().Be(1, run.Output + run.Error);
+            run.Output.Should()
+                .Contain("cms [Pending]")
+                .And.Contain("district [Pending]")
+                .And.Contain("last [Blocked]")
+                .And.Contain("2038, 2039")
+                .And.Contain(expectedReason);
+            Journal().Should().Equal(baselineJournal);
+            _targetPrimary
+                .Connection.ExecuteScalar<int>("""SELECT COUNT(*) FROM edfi."SchoolYearType" """)
+                .Should()
+                .Be(0);
+            _targetPrimary
+                .Connection.ExecuteScalar<int>("""SELECT COUNT(*) FROM dms."Document" """)
+                .Should()
+                .Be(0);
+            _secondTargetPrimary
+                .Connection.ExecuteScalar<int>("""SELECT COUNT(*) FROM edfi."SchoolYearType" """)
+                .Should()
+                .Be(0);
         }
     }
 
@@ -553,7 +566,7 @@ internal class Given_an_offline_school_year_migration(DatabaseProvider provider)
             )
             .AsList();
 
-    private (int Exit, string Output, string Error, List<string> Sql) RunCommand(
+    protected (int Exit, string Output, string Error, List<string> Sql) RunCommand(
         UpgradeMode mode,
         UpgradeSelection selection,
         DmsSchemaIdentity identity,
@@ -579,5 +592,78 @@ internal class Given_an_offline_school_year_migration(DatabaseProvider provider)
                 )
                 : command.Run(mode, selection);
         return (exit, output.ToString(), error.ToString(), sql);
+    }
+}
+
+[TestFixture]
+internal class Given_a_sql_server_school_year_migration()
+    : SchoolYearMigrationFixture(DatabaseProvider.Mssql);
+
+[TestFixture]
+internal class Given_a_postgresql_school_year_migration()
+    : SchoolYearMigrationFixture(DatabaseProvider.Postgresql)
+{
+    [TestCase("dms", "Document")]
+    [TestCase("edfi", "SchoolYearType")]
+    public void It_requires_insert_on_each_seed_table_only_when_years_are_missing(string schema, string table)
+    {
+        using var cms = new CmsTestDatabase(DatabaseProvider.Postgresql);
+        cms.Create();
+        cms.DeployThrough(CmsTestDatabase.BaselineEnd);
+        ResetTargetPrimaries();
+
+        string role = $"seed_{Guid.NewGuid():N}";
+        string deniedTable = $"{schema}.\"{table}\"";
+        var db = _secondTargetPrimary.Connection;
+        var options = new NpgsqlConnectionStringBuilder(_secondTargetPrimary.Primary.ConnectionString)
+        {
+            Options = $"-c role={role}",
+        };
+        var last = new DatabaseSelection(
+            _secondTargetPrimary.Primary.Label,
+            DatabaseProvider.Postgresql,
+            options.ConnectionString,
+            _secondTargetPrimary.Primary.SchemaSet
+        );
+        var identity = new DmsSchemaIdentity(DmsReleaseInventory.Load());
+        db.Execute($"CREATE ROLE {role} IN ROLE pg_read_all_data");
+        try
+        {
+            db.Execute(
+                $"""
+                GRANT USAGE ON ALL SEQUENCES IN SCHEMA dms TO {role};
+                GRANT INSERT ON dms."Document", edfi."SchoolYearType" TO {role};
+                REVOKE INSERT ON {deniedTable} FROM {role};
+                """
+            );
+            var selection = new UpgradeSelection(cms.Selection, [_targetPrimary.Primary, last]);
+            AssertLastPrimaryBlocksSelection(
+                cms,
+                selection,
+                identity,
+                $"{schema}.{table} table or required insert privileges"
+            );
+
+            db.Execute($"GRANT INSERT ON {deniedTable} TO {role}");
+            var pending = RunCommand(UpgradeMode.DryRun, selection, identity);
+            pending.Exit.Should().Be(0, pending.Output + pending.Error);
+            pending.Output.Should().Contain("last [Pending]");
+
+            var apply = RunCommand(UpgradeMode.Apply, selection, identity);
+            apply.Exit.Should().Be(0, apply.Output + apply.Error);
+            db.Execute(
+                $"""
+                REVOKE INSERT ON dms."Document", edfi."SchoolYearType" FROM {role};
+                REVOKE USAGE ON ALL SEQUENCES IN SCHEMA dms FROM {role};
+                """
+            );
+            var complete = RunCommand(UpgradeMode.DryRun, selection, identity);
+            complete.Exit.Should().Be(0, complete.Output + complete.Error);
+            complete.Output.Should().Contain("last [Target]");
+        }
+        finally
+        {
+            db.Execute($"DROP OWNED BY {role}; DROP ROLE {role}");
+        }
     }
 }
