@@ -169,8 +169,14 @@ internal static class DmsSchoolYears
             JOIN sys.schemas s ON s.schema_id = sq.schema_id
             WHERE s.name COLLATE Latin1_General_100_BIN2 = N'dms' AND DATALENGTH(s.name) = DATALENGTH(N'dms')
               AND sq.name COLLATE Latin1_General_100_BIN2 = N'ChangeVersionSequence' AND DATALENGTH(sq.name) = DATALENGTH(N'ChangeVersionSequence')
-              AND HAS_PERMS_BY_NAME(N'dms.ChangeVersionSequence', 'OBJECT', 'UPDATE') = 1
-        ) THEN 'dms.ChangeVersionSequence is missing or inaccessible.'
+              AND (HAS_PERMS_BY_NAME(N'dms.ChangeVersionSequence', 'OBJECT', 'UPDATE') = 1 OR EXISTS (
+                  SELECT 1 FROM sys.default_constraints dc
+                  WHERE dc.parent_object_id = OBJECT_ID(N'dms.Document', N'U')
+                    AND dc.parent_column_id = COLUMNPROPERTY(dc.parent_object_id, N'ContentVersion', 'ColumnId')
+                    AND dc.definition COLLATE Latin1_General_100_BIN2 = N'(NEXT VALUE FOR [dms].[ChangeVersionSequence])'
+                    AND OBJECTPROPERTY(dc.object_id, 'OwnerId') = OBJECTPROPERTY(sq.object_id, 'OwnerId')
+              ))
+        ) THEN 'dms.ChangeVersionSequence is missing or requires UPDATE when the document default does not supply access.'
         WHEN NOT EXISTS (
             SELECT 1 FROM sys.tables t
             JOIN sys.schemas s ON s.schema_id = t.schema_id
@@ -211,8 +217,11 @@ internal static class DmsSchoolYears
         """;
 
     private const string MssqlProjectionWorkWriteCheck = """
-        SELECT CASE WHEN HAS_PERMS_BY_NAME(N'dms.DocumentProjectionWork', 'OBJECT', 'INSERT') = 1
-                     AND HAS_PERMS_BY_NAME(N'dms.DocumentProjectionWork', 'OBJECT', 'UPDATE') = 1
+        SELECT CASE WHEN OBJECTPROPERTY(OBJECT_ID(N'dms.TR_Document_EnqueueProjectionWork', N'TR'), 'OwnerId')
+                       = OBJECTPROPERTY(OBJECT_ID(N'dms.DocumentProjectionWork', N'U'), 'OwnerId')
+                      OR (HAS_PERMS_BY_NAME(N'dms.DocumentProjectionWork', 'OBJECT', 'INSERT') = 1
+                          AND HAS_PERMS_BY_NAME(N'dms.DocumentProjectionWork', 'OBJECT', 'UPDATE', N'RequiredContentVersion', 'COLUMN') = 1
+                          AND HAS_PERMS_BY_NAME(N'dms.DocumentProjectionWork', 'OBJECT', 'UPDATE', N'LastEnqueuedAt', 'COLUMN') = 1)
                     THEN 1 ELSE 0 END
         """;
 
@@ -355,7 +364,7 @@ internal static class DmsSchoolYears
             return new(
                 new(
                     UpgradeState.Blocked,
-                    $"{summary} Missing required INSERT/UPDATE privileges on dms.DocumentProjectionWork."
+                    $"{summary} The projection trigger requires INSERT on dms.DocumentProjectionWork and UPDATE on its RequiredContentVersion and LastEnqueuedAt columns when ownership does not supply access."
                 ),
                 missing,
                 resourceKeyId
