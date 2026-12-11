@@ -39,6 +39,32 @@ internal sealed class LinuxProcDirectory : SafeHandle
         );
     }
 
+    internal LinuxSignalResult SendSignal(int signal)
+    {
+        // DMS publishes linux/amd64 and linux/arm64. Both Linux syscall tables assign
+        // pidfd_send_signal number 424. Never issue that number on an unverified ABI.
+        if (RuntimeInformation.ProcessArchitecture is not (Architecture.X64 or Architecture.Arm64))
+        {
+            return LinuxSignalResult.NotImplemented;
+        }
+
+        // The retained proc directory identifies the original process even after its PID is
+        // reused. glibc and musl expose syscall even without a named pidfd_send_signal wrapper.
+        // Supply all six native-long argument slots read by musl's variadic syscall function.
+        nint result = Syscall(424, DirFd(this), signal, 0, 0, 0, 0);
+        int error = Marshal.GetLastPInvokeError();
+        GC.KeepAlive(this);
+        return result == 0 ? LinuxSignalResult.Success : (LinuxSignalResult)error;
+    }
+
+    internal static LinuxSignalResult ProbePid(int pid)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(pid);
+        int result = Kill(pid, 0);
+        int error = Marshal.GetLastPInvokeError();
+        return result == 0 ? LinuxSignalResult.Success : (LinuxSignalResult)error;
+    }
+
     protected override bool ReleaseHandle() => CloseDirectory(handle) == 0;
 
 #pragma warning disable SYSLIB1054 // Small Linux-only calls without enabling unsafe compilation.
@@ -50,5 +76,41 @@ internal sealed class LinuxProcDirectory : SafeHandle
 
     [DllImport("libc", EntryPoint = "closedir")]
     private static extern int CloseDirectory(IntPtr directory);
+
+    [DllImport(
+        "libc",
+        EntryPoint = "syscall",
+        CallingConvention = CallingConvention.Cdecl,
+        SetLastError = true
+    )]
+    private static extern nint Syscall(
+        nint number,
+        nint fd,
+        nint signal,
+        nint info,
+        nint flags,
+        nint unused5,
+        nint unused6
+    );
+
+    [DllImport("libc", EntryPoint = "kill", SetLastError = true)]
+    private static extern int Kill(int pid, int signal);
 #pragma warning restore SYSLIB1054
+}
+
+internal enum LinuxSignalResult
+{
+    Success = 0,
+    PermissionDenied = 1, // EPERM
+    NoSuchProcess = 3, // ESRCH
+    NotImplemented = 38, // ENOSYS
+}
+
+internal sealed record LinuxProcessSignals(
+    Func<LinuxProcDirectory, int, LinuxSignalResult> Send,
+    Func<int, LinuxSignalResult> ProbePid
+)
+{
+    internal static LinuxProcessSignals Native { get; } =
+        new((directory, signal) => directory.SendSignal(signal), LinuxProcDirectory.ProbePid);
 }
