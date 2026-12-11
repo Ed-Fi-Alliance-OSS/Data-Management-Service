@@ -82,8 +82,14 @@
     }
   },
   "mssqlDocumentCacheCatalog": {
-    "sourceCommit": "f0530da8721f17e22f588c50d31e66d8423e55a7",
+    "sourceTag": "dms-pre-8.1.1-alpha.0.52",
+    "sourceCommit": "583a09b9c93ef353fff0f342e9323c2845bbe5b8",
     "sourcePath": "src/shared/MssqlDocumentCacheCatalog.sql",
+    "appendedSql": {
+      "sourcePath": "src/dms/backend/EdFi.DataManagementService.Backend.External/MssqlDocumentCachePhysicalSchema.cs",
+      "firstLine": 62,
+      "lastLine": 70
+    },
     "sha256": "627708b34818b96f6a92d30d792d81f937d14d70781d70202b6de146646d8478"
   },
   "cdcWorkerManifest": {
