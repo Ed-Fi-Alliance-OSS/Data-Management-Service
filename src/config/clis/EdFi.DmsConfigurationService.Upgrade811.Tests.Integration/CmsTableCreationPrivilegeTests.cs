@@ -43,31 +43,48 @@ internal class Given_a_cms_before_table_creation(DatabaseProvider provider) : Ms
                 WHERE CONSTRAINT_SCHEMA = 'dmscs' AND CONSTRAINT_NAME = 'UX_DataStore_TenantId_Name'
                 ORDER BY ORDINAL_POSITION
                 """;
-            var privilege = Postgres ? "CREATE on schema dmscs" : "CREATE TABLE";
-            foreach (var mode in new[] { UpgradeMode.DryRun, UpgradeMode.Apply })
+            void AssertBlockedWithout(string privilege)
             {
-                Run(selection, mode, 1)
-                    .Should()
-                    .Contain("cms [Blocked]")
-                    .And.Contain("0041")
-                    .And.Contain(privilege)
-                    .And.Contain("district [Pending]");
-                db.Query<string>(journal).Should().Equal(before);
-                db.Query<string>(keyColumns).Should().Equal("TenantId", "Name");
-                Connection
-                    .ExecuteScalar<string>(
-                        """
-                        SELECT TYPE_NAME(user_type_id) FROM sys.columns
-                        WHERE object_id = OBJECT_ID(N'dms.DocumentCache') AND name = 'DocumentJson'
-                        """
-                    )
-                    .Should()
-                    .Be("nvarchar");
+                foreach (var mode in new[] { UpgradeMode.DryRun, UpgradeMode.Apply })
+                {
+                    Run(selection, mode, 1)
+                        .Should()
+                        .Contain("cms [Blocked]")
+                        .And.Contain("0041")
+                        .And.Contain(privilege)
+                        .And.Contain("district [Pending]");
+                    db.Query<string>(journal).Should().Equal(before);
+                    db.Query<string>(keyColumns).Should().Equal("TenantId", "Name");
+                    Connection
+                        .ExecuteScalar<string>(
+                            """
+                            SELECT TYPE_NAME(user_type_id) FROM sys.columns
+                            WHERE object_id = OBJECT_ID(N'dms.DocumentCache') AND name = 'DocumentJson'
+                            """
+                        )
+                        .Should()
+                        .Be("nvarchar");
+                }
             }
 
-            db.Execute(
-                Postgres ? $"GRANT CREATE ON SCHEMA dmscs TO {role}" : $"GRANT CREATE TABLE TO {role}"
-            );
+            AssertBlockedWithout(Postgres ? "CREATE on schema dmscs" : "CREATE TABLE");
+            if (Postgres)
+            {
+                db.Execute($"GRANT CREATE ON SCHEMA dmscs TO {role}");
+            }
+            else
+            {
+                db.Execute(
+                    $"""
+                    GRANT CREATE TABLE TO {role};
+                    REVOKE ALTER ON SCHEMA::dmscs FROM {role};
+                    GRANT ALTER ON OBJECT::dmscs.DataStore TO {role};
+                    """
+                );
+                AssertBlockedWithout("ALTER on schema dmscs");
+                db.Execute($"GRANT ALTER ON SCHEMA::dmscs TO {role}");
+            }
+
             Run(selection, UpgradeMode.DryRun, 0)
                 .Should()
                 .Contain("cms [Pending]")
@@ -84,6 +101,7 @@ internal class Given_a_cms_before_table_creation(DatabaseProvider provider) : Ms
                     : $"""
                     REVOKE CREATE TABLE FROM {role};
                     REVOKE ALTER, REFERENCES ON SCHEMA::dmscs FROM {role};
+                    REVOKE ALTER ON OBJECT::dmscs.DataStore FROM {role};
                     REVOKE INSERT ON {cms.JournalTable} FROM {role};
                     """
             );

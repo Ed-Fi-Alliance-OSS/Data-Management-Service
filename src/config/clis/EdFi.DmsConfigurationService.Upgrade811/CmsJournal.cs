@@ -159,21 +159,27 @@ internal sealed class CmsJournal
             );
         }
         // Even on replay, 0041 creates a table to verify the existing DataStoreManage definition.
-        if (
-            journal.IsPending(Manage)
-            && !connection.ExecuteScalar<bool>(
-                postgres
-                    ? "SELECT pg_catalog.has_schema_privilege('dmscs', 'CREATE')"
-                    : "SELECT HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'CREATE TABLE')"
-            )
-        )
+        if (journal.IsPending(Manage))
         {
-            return new(
-                UpgradeState.Blocked,
+            var missingPrivilege = connection.ExecuteScalar<string?>(
                 postgres
-                    ? "The pending CMS script 0041 requires CREATE on schema dmscs."
-                    : "The pending CMS script 0041 requires CREATE TABLE on the selected database."
+                    ? """
+                    SELECT 'CREATE on schema dmscs'
+                    WHERE pg_catalog.has_schema_privilege('dmscs', 'CREATE') IS NOT TRUE
+                    """
+                    : """
+                    SELECT CASE
+                        WHEN ISNULL(HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'CREATE TABLE'), 0) <> 1
+                            THEN 'CREATE TABLE on the selected database'
+                        WHEN ISNULL(HAS_PERMS_BY_NAME(N'dmscs', 'SCHEMA', 'ALTER'), 0) <> 1
+                            THEN 'ALTER on schema dmscs'
+                    END
+                    """
             );
+            if (missingPrivilege is not null)
+            {
+                return new(UpgradeState.Blocked, $"The pending CMS script 0041 requires {missingPrivilege}.");
+            }
         }
         return new(
             UpgradeState.Pending,
