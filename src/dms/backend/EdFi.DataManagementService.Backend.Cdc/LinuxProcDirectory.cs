@@ -29,7 +29,7 @@ internal sealed class LinuxProcDirectory : SafeHandle
             return directory;
         }
         directory.Dispose();
-        if (error == 2) // ENOENT
+        if (error is 2 or 3) // ENOENT or ESRCH
         {
             return null;
         }
