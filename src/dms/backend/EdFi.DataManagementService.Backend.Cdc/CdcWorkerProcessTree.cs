@@ -18,12 +18,12 @@ internal static class CdcWorkerProcessTree
     internal static async Task TerminateAsync(
         Process process,
         CancellationToken cancellationToken,
-        Action<int, List<Process>, CancellationToken> captureDescendants,
+        Action<Process, List<CapturedDescendant>, CancellationToken> captureDescendants,
         Action<Process> terminate
     )
     {
         using var observation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        List<Process> descendants = [];
+        List<CapturedDescendant> descendants = [];
         Task rootExit = process.WaitForExitAsync(observation.Token);
         List<Task> exits = [rootExit];
         try
@@ -32,7 +32,7 @@ internal static class CdcWorkerProcessTree
             {
                 if (OperatingSystem.IsLinux() && !process.HasExited)
                 {
-                    captureDescendants(process.Id, descendants, cancellationToken);
+                    captureDescendants(process, descendants, cancellationToken);
                 }
                 // Register exit observation before terminating the tree. Waiting for the
                 // root alone does not establish that its Linux descendants have exited.
@@ -82,98 +82,196 @@ internal static class CdcWorkerProcessTree
             }
             foreach (var descendant in descendants)
             {
-                descendant.Dispose();
+                descendant.Directory?.Dispose();
             }
         }
     }
 
     internal static async Task WaitForDescendantExitAsync(
-        Process process,
+        CapturedDescendant descendant,
         CancellationToken cancellationToken,
         Func<string, CancellationToken, Task<string>> readStat
     )
     {
-        while (!process.HasExited)
+        if (descendant.Directory is null)
+        {
+            // Listing a PID does not prove that the child exited before we could bind it.
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            return;
+        }
+
+        while (true)
         {
             try
             {
                 // .NET's non-child exit check treats an unreaped Linux zombie as running.
                 // Cleanup needs termination, not reaping by a parent outside our control.
-                string stat = await readStat($"/proc/{process.Id}/stat", cancellationToken);
-                // The parenthesized process name can itself contain spaces and parentheses.
-                if (stat[stat.LastIndexOf(')') + 2] is 'Z' or 'X' or 'x')
+                string stat = await readStat(descendant.Directory.StatPath, cancellationToken);
+                if (ParseStat(stat).State is 'Z' or 'X' or 'x')
                 {
                     return;
                 }
             }
-            catch (FileNotFoundException)
-            {
-                return; // Process was reaped between observations.
-            }
-            catch (DirectoryNotFoundException)
+            catch (IOException exception) when (IsMissingProcess(exception))
             {
                 return;
-            }
-            catch (IOException exception) when (exception.HResult == 3)
-            {
-                return; // Linux ESRCH: the process exited after its proc file was opened.
             }
             await Task.Delay(10, cancellationToken);
         }
     }
 
     internal static void CaptureDescendants(
-        int rootId,
-        List<Process> descendants,
+        Process root,
+        List<CapturedDescendant> descendants,
         CancellationToken cancellationToken
+    ) =>
+        CaptureDescendants(root, descendants, cancellationToken, File.ReadAllText("/proc/self/status"), id =>
+            LinuxProcDirectory.Open($"/proc/{id}")
+        );
+
+    internal static void CaptureDescendants(
+        Process root,
+        List<CapturedDescendant> descendants,
+        CancellationToken cancellationToken,
+        string selfStatus,
+        Func<int, LinuxProcDirectory?> openDirectory,
+        Func<string, string>? readStat = null
     )
     {
-        HashSet<int> seen = [rootId];
-        Queue<int> pending = new([rootId]);
-        while (pending.TryDequeue(out int parentId))
+        // A procfs mount in an ancestor namespace can name an unrelated process with the same PID.
+        const string field = "NStgid:";
+        string? line = Array.Find(selfStatus.Split('\n'), s => s.StartsWith(field, StringComparison.Ordinal));
+        if (
+            line is null
+            || !int.TryParse(
+                line.AsSpan(field.Length).Trim(),
+                NumberStyles.None,
+                CultureInfo.InvariantCulture,
+                out int namespacePid
+            )
+            || namespacePid != Environment.ProcessId
+        )
+        {
+            throw new IOException("Cannot verify the PID namespace of the worker process tree.");
+        }
+
+        using var rootDirectory = openDirectory(root.Id);
+        // If the original root exited before open, the directory might belong to a replacement.
+        if (root.HasExited)
+        {
+            return;
+        }
+        if (rootDirectory is null)
+        {
+            throw new IOException("Cannot bind the running worker's proc directory.");
+        }
+
+        readStat ??= File.ReadAllText;
+        HashSet<int> seen = [root.Id];
+        Queue<(int Id, LinuxProcDirectory Directory)> pending = new();
+        pending.Enqueue((root.Id, rootDirectory));
+        while (pending.TryDequeue(out var parent))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            string[] threads;
-            try
+            foreach (int id in ReadChildren(parent.Directory, cancellationToken))
             {
-                threads = Directory.GetDirectories($"/proc/{parentId}/task");
-            }
-            catch (DirectoryNotFoundException)
-            {
-                continue; // Process exited during inventory.
-            }
-            foreach (string thread in threads)
-            {
-                string children;
-                try
-                {
-                    children = File.ReadAllText(Path.Combine(thread, "children"));
-                }
-                catch (FileNotFoundException)
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!seen.Add(id))
                 {
                     continue;
                 }
-                catch (DirectoryNotFoundException)
+
+                var child = new CapturedDescendant(id, openDirectory(id));
+                // Transfer ownership before further I/O so partial inventories retain their handles.
+                descendants.Add(child);
+                if (child.Directory is null || ReadParentId(child.Directory, readStat) != parent.Id)
                 {
                     continue;
                 }
-                foreach (string child in children.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+                // PPID alone could name a new process that reused the parent's PID. The original
+                // parent's descriptor must still resolve process-specific data after the match.
+                if (ReadParentId(parent.Directory, readStat) is null)
                 {
-                    int id = int.Parse(child, CultureInfo.InvariantCulture);
-                    if (!seen.Add(id))
-                    {
-                        continue;
-                    }
-                    try
-                    {
-                        descendants.Add(Process.GetProcessById(id));
-                        pending.Enqueue(id);
-                    }
-                    catch (ArgumentException)
-                    { /* Child already exited. */
-                    }
+                    continue;
                 }
+                child.IsVerified = true;
+                pending.Enqueue((id, child.Directory));
             }
         }
     }
+
+    private static IEnumerable<int> ReadChildren(
+        LinuxProcDirectory directory,
+        CancellationToken cancellationToken
+    )
+    {
+        string[] threads;
+        try
+        {
+            threads = Directory.GetDirectories(Path.Combine(directory.DescriptorPath, "task"));
+        }
+        catch (IOException exception) when (IsMissingProcess(exception))
+        {
+            yield break;
+        }
+
+        foreach (string thread in threads)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            string children;
+            try
+            {
+                children = File.ReadAllText(Path.Combine(thread, "children"));
+            }
+            catch (IOException exception) when (IsMissingProcess(exception))
+            {
+                continue; // The thread disappeared during inventory.
+            }
+            foreach (string child in children.Split(' ', StringSplitOptions.RemoveEmptyEntries))
+            {
+                yield return int.Parse(child, NumberStyles.None, CultureInfo.InvariantCulture);
+            }
+        }
+    }
+
+    private static int? ReadParentId(LinuxProcDirectory directory, Func<string, string> readStat)
+    {
+        try
+        {
+            return ParseStat(readStat(directory.StatPath)).ParentId;
+        }
+        catch (IOException exception) when (IsMissingProcess(exception))
+        {
+            return null;
+        }
+    }
+
+    private static (char State, int ParentId) ParseStat(string stat)
+    {
+        // The parenthesized process name can itself contain spaces and parentheses.
+        int endOfName = stat.LastIndexOf(')');
+        if (endOfName >= 0 && endOfName + 2 < stat.Length)
+        {
+            var fields = stat[(endOfName + 2)..].Split(' ', 3);
+            if (
+                fields.Length >= 2
+                && fields[0].Length == 1
+                && int.TryParse(fields[1], NumberStyles.None, CultureInfo.InvariantCulture, out int parentId)
+            )
+            {
+                return (fields[0][0], parentId);
+            }
+        }
+        throw new IOException("Invalid process stat record during worker cleanup.");
+    }
+
+    private static bool IsMissingProcess(IOException exception) =>
+        exception is FileNotFoundException or DirectoryNotFoundException || exception.HResult == 3; // Linux ESRCH
+}
+
+internal sealed class CapturedDescendant(int id, LinuxProcDirectory? directory)
+{
+    public int Id { get; } = id;
+    public LinuxProcDirectory? Directory { get; } = directory;
+    public bool IsVerified { get; set; }
 }
