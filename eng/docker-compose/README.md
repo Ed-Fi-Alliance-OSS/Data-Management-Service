@@ -347,6 +347,9 @@ A few things are specific to the MSSQL path:
   `EdFi.Api.Populated.Template.MsSql.yml` caller workflows invoke them with
   `database_engine: mssql` to build and publish `EdFi.Api.Minimal.Template.MsSql.*` and
   `EdFi.Api.Populated.Template.MsSql.*` NuGet packages alongside the existing PostgreSQL ones.
+  SQL Server publication is held until step 6 of the
+  [Template Attestation Signing setup](../../docs/TEMPLATE-ATTESTATION-SIGNING.md#6-end-the-sql-server-hold)
+  ends the hold; until then, pushes build and verify the SQL Server packages without publishing them.
   On MSSQL the package's data dump is a native `BACKUP DATABASE` `.bak` file (restored with
   `RESTORE DATABASE`); that `.bak` is coupled to the
   `mcr.microsoft.com/mssql/server:2025-latest` image line it was built and verified against
@@ -695,7 +698,10 @@ development producer registered there (see the next section).
 ### Building a dev-signed package locally
 
 Restore never accepts an unattested package, so a package built on your machine must be signed
-by a producer the trust policy knows. These are the commands the
+by a producer the trust policy knows. To build templates from your own data under your own
+package ID and key, and publish them for others, see
+[Signing and publishing your own templates](../../docs/TEMPLATE-ATTESTATION-SIGNING.md#signing-and-publishing-your-own-templates).
+These are the commands the
 `tests/Invoke-BootstrapRestoreSmoke.ps1` smoke runs. Run them in one PowerShell session, starting
 from `eng/docker-compose`, and choose the template kind and package directory once; every later
 step reads them.

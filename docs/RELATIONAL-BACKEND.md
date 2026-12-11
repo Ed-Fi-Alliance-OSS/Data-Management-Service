@@ -718,9 +718,11 @@ Complete the restore-consumer gate against those four artifacts before ending th
 Record the run URLs, commit, package versions, SHA-256 digests, physical catalog checks,
 authenticated probe results and both restore-consumer results for all four packages in
 the release record. After all four packages pass these gates and the CDC release decision
-is recorded, release maintainers end the first-publication hold by setting
-`MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED=true` and enabling attestation signing with
-`TEMPLATE_ATTESTATION_SIGNING_ENABLED=true`. Main and version-tag pushes still build and
+is recorded, a repository administrator ends the first-publication hold by setting
+`MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED=true`, as in step 6 of the
+[Template Attestation Signing setup](TEMPLATE-ATTESTATION-SIGNING.md#6-end-the-sql-server-hold).
+Attestation signing (`TEMPLATE_ATTESTATION_SIGNING_ENABLED=true`) must be on as well; that
+page sets it up once for all templates. Main and version-tag pushes still build and
 verify packages during the hold. An explicit publication dispatch from main or a version
 tag reports a blocked request if either setting is disabled. Once the hold is lifted,
 pushes resume normal publishing through

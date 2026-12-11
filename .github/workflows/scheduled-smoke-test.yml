@@ -123,6 +123,9 @@ jobs:
       # published to the package feed from the smoke path. Feed publishing stays with
       # the template package workflows (tag/release and explicit dispatch opt-in).
       publish_package: false
+      # Nor does it sign: signing belongs to the template package workflows, and a smoke run's
+      # SQL Server legs would otherwise sign during the SQL Server publication hold.
+      attest_and_attach_release_assets: false
       environment_file: ${{ matrix.environment_file }}
       verify_restore: true
       require_populated_data: true

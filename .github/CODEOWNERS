@@ -1,1 +1,11 @@
 .github/**/*    @ed-fi-alliance-oss/blackbird-automation-owners
+
+# Template attestation signing: the modules the signing job runs with the private key, and the
+# trusted producer keys that restore accepts. See docs/TEMPLATE-ATTESTATION-SIGNING.md.
+# eng/ci/tests/TemplateWorkflowAttestation.Tests.ps1 fails when the signing job loads a module
+# that these lines do not cover.
+/eng/DatabaseTemplates/    @ed-fi-alliance-oss/blackbird-automation-owners
+/eng/Package-Management.psm1    @ed-fi-alliance-oss/blackbird-automation-owners
+/eng/Dms-Management.psm1    @ed-fi-alliance-oss/blackbird-automation-owners
+/eng/SchoolYear-Loader.psm1    @ed-fi-alliance-oss/blackbird-automation-owners
+/eng/docker-compose/template-trust-policy.json    @ed-fi-alliance-oss/blackbird-automation-owners

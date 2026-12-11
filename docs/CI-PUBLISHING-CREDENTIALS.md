@@ -164,6 +164,12 @@ the run. Deleting a prerelease tag publishes nothing.
 Add the build-agent identity to either bypass list only after step 3. Until then any branch can read
 its token, and with it create or move any release tag.
 
+Template attestation signing adds a third tag ruleset on `v*`, `Release tag signing`, with only the
+release maintainers on its bypass list; see
+[Template Attestation Signing](TEMPLATE-ATTESTATION-SIGNING.md#2-restrict-release-tags). GitHub
+enforces every active ruleset that targets a tag, so with it in place only release maintainers can
+create `v*` tags. The `EDFI_BUILD_AGENT_PAT` identity still creates the prerelease tags.
+
 ### Docker Scout identity
 
 Done: `DOCKER_SCOUT_USERNAME` and `DOCKER_SCOUT_TOKEN` are set, and the pull request Docker checks
