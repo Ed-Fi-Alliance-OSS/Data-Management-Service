@@ -122,7 +122,7 @@ internal static class CdcWorkerProcessTree
         }
     }
 
-    private static void CaptureDescendants(
+    internal static void CaptureDescendants(
         int rootId,
         List<Process> descendants,
         CancellationToken cancellationToken
