@@ -5,6 +5,7 @@
 
 using System.Diagnostics;
 using System.Globalization;
+using System.Runtime.ExceptionServices;
 
 namespace EdFi.DataManagementService.Backend.Cdc;
 
@@ -23,10 +24,10 @@ internal static class CdcWorkerProcessTree
         LinuxProcessSignals? signals = null
     )
     {
-        using var observation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         List<CapturedDescendant> descendants = [];
-        Task rootExit = process.WaitForExitAsync(observation.Token);
-        List<Task> exits = [rootExit];
+        List<Task> exits = [process.WaitForExitAsync(cancellationToken)];
+        var treeAttempted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        ExceptionDispatchInfo? inventoryFailure = null;
         try
         {
             try
@@ -35,62 +36,113 @@ internal static class CdcWorkerProcessTree
                 {
                     captureDescendants(process, descendants, cancellationToken);
                 }
-                // Register exit observation before terminating the tree. Waiting for the
-                // root alone does not establish that its Linux descendants have exited.
-                foreach (var descendant in descendants)
-                {
-                    exits.Add(
-                        WaitForDescendantExitAsync(
-                            descendant,
-                            observation.Token,
-                            File.ReadAllTextAsync,
-                            signals
-                        )
-                    );
-                }
             }
-            finally
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
             {
-                // Still attempt termination if inventory/observation fails. Non-Linux
-                // hosts retain the existing .NET tree-kill and root-exit behavior.
-                try
-                {
-                    terminate(process);
-                }
-                catch (InvalidOperationException)
-                { /* Root already exited. */
-                }
+                exits.Add(Task.FromCanceled(cancellationToken));
             }
-            await Task.WhenAll(exits);
-        }
-        catch
-        {
-            // Inventory or termination failure must not cancel the root observer early.
-            // Its wait still uses the caller's bounded cleanup deadline.
+            catch (Exception exception)
+            {
+                inventoryFailure = ExceptionDispatchInfo.Capture(exception);
+            }
+
+            foreach (var descendant in descendants)
+            {
+                exits.Add(
+                    TerminateDescendantAsync(
+                        descendant,
+                        treeAttempted.Task,
+                        cancellationToken,
+                        signals ?? LinuxProcessSignals.Native
+                    )
+                );
+            }
             try
             {
-                await rootExit;
+                terminate(process);
             }
-            catch (Exception)
-            { /* Preserve the original cleanup failure if root exit cannot be confirmed. */
+            catch (InvalidOperationException) when (process.HasExited)
+            { /* Root already exited. */
             }
-            throw;
+            catch (Exception exception)
+            {
+                exits.Add(Task.FromException(exception));
+            }
+            treeAttempted.SetResult();
+            await Task.WhenAll(exits);
         }
         finally
         {
-            await observation.CancelAsync();
-            try
-            {
-                await Task.WhenAll(exits);
-            }
-            catch (Exception)
-            { /* Preserve the cleanup result; all exit observers are now complete. */
-            }
             foreach (var descendant in descendants)
             {
                 descendant.Directory?.Dispose();
             }
+            inventoryFailure?.Throw();
         }
+    }
+
+    private static async Task TerminateDescendantAsync(
+        CapturedDescendant descendant,
+        Task treeAttempted,
+        CancellationToken cancellationToken,
+        LinuxProcessSignals signals
+    )
+    {
+        if (!descendant.IsVerified || descendant.Directory is not { } directory)
+        {
+            await WaitForDescendantExitAsync(descendant, cancellationToken, File.ReadAllTextAsync, signals);
+            return;
+        }
+
+        using var observation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        Task exit = WaitForDescendantExitAsync(descendant, observation.Token, File.ReadAllTextAsync, signals);
+        Task<LinuxSignalResult> signal = SignalAfterTreeAttemptAsync();
+        try
+        {
+            await Task.WhenAll(signal, exit);
+        }
+        catch (OperationCanceledException) when (signal.IsCompletedSuccessfully)
+        {
+            switch (await signal)
+            {
+                case LinuxSignalResult.NoSuchProcess:
+                    return; // The descriptor-directed signal already confirmed exit.
+                case LinuxSignalResult.PermissionDenied:
+                    throw SignalFailure(LinuxSignalResult.PermissionDenied);
+                default:
+                    throw;
+            }
+        }
+
+        async Task<LinuxSignalResult> SignalAfterTreeAttemptAsync()
+        {
+            await treeAttempted;
+            if (exit.IsCompletedSuccessfully || cancellationToken.IsCancellationRequested)
+            {
+                return LinuxSignalResult.Success;
+            }
+
+            // The kernel resolves SIGKILL through the same proc descriptor as the observer.
+            // If the original exits immediately before this call, a PID replacement cannot receive it.
+            const int sigkill = 9;
+            var result = signals.Send(directory, sigkill);
+            switch (result)
+            {
+                case LinuxSignalResult.NoSuchProcess:
+                    await observation.CancelAsync();
+                    break;
+                case LinuxSignalResult.Success:
+                case LinuxSignalResult.NotImplemented:
+                case LinuxSignalResult.PermissionDenied:
+                    break; // Keep observing. Confirmed exit also resolves a denied signal.
+                default:
+                    throw SignalFailure(result);
+            }
+            return result;
+        }
+
+        static IOException SignalFailure(LinuxSignalResult result) =>
+            new($"Worker process termination failed with errno {(int)result}.", (int)result);
     }
 
     internal static async Task WaitForDescendantExitAsync(
