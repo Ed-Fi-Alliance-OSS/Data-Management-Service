@@ -895,48 +895,144 @@ public sealed class Given_CdcWorkerProcessTree
         bool cancelCleanup
     )
     {
-        using var process = Process.Start(
-            new ProcessStartInfo("/bin/sleep", "300") { UseShellExecute = false }
-        )!;
+        using var root = StartPipeReader();
+        using var first = StartPipeReader();
+        using var second = cancelCleanup ? null : StartPipeReader();
+        Process[] survivors = second is null ? [first] : [first, second];
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
         using var cleanup = new CancellationTokenSource();
         var inventoryFailure = new IOException("inventory unavailable");
-        bool terminationAttempted = false;
+        Dictionary<LinuxProcDirectory, Process> targets = [];
+        Dictionary<int, Task> observers = [];
+        List<int> attempts = [];
+        Process? denied = null;
+        var killedTarget = new TaskCompletionSource<Process>(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        var holdingObserver = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var releaseObserver = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // Publish the last confirmed exit inline so cleanup can resume before we check the outstanding wait.
+        Process lastConfirmed = cancelCleanup ? first : root;
+        var publishExit = new TaskCompletionSource();
+
         Task termination = CdcWorkerProcessTree.TerminateAsync(
-            process,
+            root,
             cleanup.Token,
-            (_, _, _) => throw inventoryFailure,
-            _ => terminationAttempted = true
+            (_, descendants, _) =>
+            {
+                // These pipe readers stand in for verified descendants that survived the tree kill.
+                foreach (var survivor in survivors)
+                {
+                    var directory = LinuxProcDirectory.Open($"/proc/{survivor.Id}")!;
+                    descendants.Add(new(survivor.Id, directory) { IsVerified = true });
+                    targets.Add(directory, survivor);
+                }
+                throw inventoryFailure;
+            },
+            process =>
+            {
+                lock (attempts)
+                {
+                    attempts.Add(process.Id);
+                }
+            },
+            LinuxProcessSignals.Native with
+            {
+                Send = SendSignal,
+            },
+            (id, exit) =>
+            {
+                if (!cancelCleanup && id != root.Id)
+                {
+                    exit = HoldKilledObserverAsync(id, exit);
+                }
+                observers.Add(id, exit);
+                return id == lastConfirmed.Id ? publishExit.Task : exit;
+            }
         );
         try
         {
-            // Hold the actual exit until explicitly released, independently of OS kill timing.
-            terminationAttempted.Should().BeTrue();
-            termination.IsCompleted.Should().BeFalse("inventory failure must not bypass the root exit wait");
+            Process killed = await killedTarget.Task.WaitAsync(deadline.Token);
+            await killed.WaitForExitAsync(deadline.Token);
+            killed.ExitCode.Should().Be(128 + 9, "SIGKILL terminated this pipe reader");
             if (cancelCleanup)
             {
+                attempts.Should().Equal(root.Id, killed.Id);
+                await observers[killed.Id].WaitAsync(deadline.Token);
+                publishExit.SetResult();
+                root.HasExited.Should().BeFalse();
+                termination.IsCompleted.Should().BeFalse("cleanup still owes the root exit wait");
                 await cleanup.CancelAsync();
             }
             else
             {
-                process.Kill();
+                await holdingObserver.Task.WaitAsync(deadline.Token);
+                attempts.Should().Equal(root.Id, denied!.Id, killed.Id);
+                denied.HasExited.Should().BeFalse("the first direct signal was denied");
+                denied.StandardInput.Close();
+                await observers[denied.Id].WaitAsync(deadline.Token);
+                await denied.WaitForExitAsync(deadline.Token);
+                denied.ExitCode.Should().Be(0, "closing its pipe released the denied survivor");
+
+                root.StandardInput.Close();
+                await observers[root.Id].WaitAsync(deadline.Token);
+                publishExit.SetResult();
+                termination.IsCompleted.Should().BeFalse("the killed survivor's observer is still held");
+                releaseObserver.SetResult();
             }
 
-            Func<Task> act = async () => await termination.WaitAsync(TimeSpan.FromSeconds(5));
+            Func<Task> act = () => termination.WaitAsync(deadline.Token);
             var thrown = await act.Should().ThrowAsync<IOException>();
             thrown.Which.Should().BeSameAs(inventoryFailure);
-            process.HasExited.Should().Be(!cancelCleanup);
+            observers[killed.Id].IsCompletedSuccessfully.Should().BeTrue();
         }
         finally
         {
-            process.Kill();
-            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+            using var teardown = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            releaseObserver.TrySetResult();
+            publishExit.TrySetResult();
+            root.StandardInput.Close();
+            foreach (var survivor in survivors)
+            {
+                survivor.StandardInput.Close();
+            }
             await cleanup.CancelAsync();
+            await Task.WhenAll(survivors.Append(root).Select(p => p.WaitForExitAsync(teardown.Token)));
             try
             {
-                await termination.WaitAsync(TimeSpan.FromSeconds(5));
+                await termination.WaitAsync(teardown.Token);
             }
-            catch (IOException)
+            catch (IOException exception) when (exception == inventoryFailure)
             { /* Expected inventory failure, already asserted. */
+            }
+        }
+
+        LinuxSignalResult SendSignal(LinuxProcDirectory directory, int signal)
+        {
+            signal.Should().Be(9);
+            var target = targets[directory];
+            lock (attempts)
+            {
+                attempts.Add(target.Id);
+                // Either survivor can be the first direct signal target.
+                if (!cancelCleanup && denied is null)
+                {
+                    denied = target;
+                    return LinuxSignalResult.PermissionDenied;
+                }
+                var result = directory.SendSignal(signal);
+                killedTarget.SetResult(target);
+                return result;
+            }
+        }
+
+        async Task HoldKilledObserverAsync(int id, Task exit)
+        {
+            await exit;
+            if (id == (await killedTarget.Task.WaitAsync(cleanup.Token)).Id)
+            {
+                holdingObserver.SetResult();
+                await releaseObserver.Task.WaitAsync(cleanup.Token);
             }
         }
     }

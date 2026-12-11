@@ -21,11 +21,13 @@ internal static class CdcWorkerProcessTree
         CancellationToken cancellationToken,
         Action<Process, List<CapturedDescendant>, CancellationToken> captureDescendants,
         Action<Process> terminate,
-        LinuxProcessSignals? signals = null
+        LinuxProcessSignals? signals = null,
+        Func<int, Task, Task>? observeExit = null
     )
     {
         List<CapturedDescendant> descendants = [];
-        List<Task> exits = [process.WaitForExitAsync(cancellationToken)];
+        observeExit ??= static (_, exit) => exit;
+        List<Task> exits = [observeExit(process.Id, process.WaitForExitAsync(cancellationToken))];
         var treeAttempted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         ExceptionDispatchInfo? inventoryFailure = null;
         try
@@ -48,14 +50,13 @@ internal static class CdcWorkerProcessTree
 
             foreach (var descendant in descendants)
             {
-                exits.Add(
-                    TerminateDescendantAsync(
-                        descendant,
-                        treeAttempted.Task,
-                        cancellationToken,
-                        signals ?? LinuxProcessSignals.Native
-                    )
+                var exit = TerminateDescendantAsync(
+                    descendant,
+                    treeAttempted.Task,
+                    cancellationToken,
+                    signals ?? LinuxProcessSignals.Native
                 );
+                exits.Add(observeExit(descendant.Id, exit));
             }
             try
             {
