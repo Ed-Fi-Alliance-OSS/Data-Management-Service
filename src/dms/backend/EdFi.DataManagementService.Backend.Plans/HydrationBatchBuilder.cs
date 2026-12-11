@@ -502,7 +502,13 @@ public static class HydrationBatchBuilder
     )
     {
         var pageKeyset = RequirePgsqlPageKeyset(plan.KeysetTable);
-        var readerKeyset = plan.KeysetTable;
+
+        // The keyset relations expose the canonical id column whatever the keyset declares, so the
+        // metadata and version fences join that column. The selected-key result set keeps the declared one.
+        var readerKeyset = plan.KeysetTable with
+        {
+            DocumentIdColumnName = new DbColumnName(KeysetTableConventions.DocumentIdColumnNameValue),
+        };
         PgsqlSingleDocumentRelationSubstitution? singleDocumentSubstitution = null;
 
         switch (keyset)
@@ -525,7 +531,7 @@ public static class HydrationBatchBuilder
                 break;
 
             case PageKeysetSpec.Single:
-                readerKeyset = plan.KeysetTable with
+                readerKeyset = readerKeyset with
                 {
                     Table = new SqlRelationRef.PgsqlSingleDocumentKeyset(
                         HydrationSqlConventions.SingleDocumentIdParameterName,

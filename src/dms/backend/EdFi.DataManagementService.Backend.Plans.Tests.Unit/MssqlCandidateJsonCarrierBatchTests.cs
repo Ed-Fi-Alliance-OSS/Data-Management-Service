@@ -190,37 +190,10 @@ public class Given_A_Sql_Server_Candidate_Metadata_Batch_On_A_Json_Carrier
     {
         var sqlDialect = SqlDialectFactory.Create(dialect);
         string Q(string name) => sqlDialect.QuoteIdentifier(name);
-        var anchored = ordering is PageOrderingMode.ContentVersion;
-        var selectedId = Q("SelectedId");
         var documentId = Q("DocumentId");
-        var anchor = Q(HydrationSqlConventions.SelectedAnchorColumnName);
-        var compiledPlan = dialect is SqlDialect.Mssql ? _plan : _pgsqlPlan;
-        var plan = compiledPlan with
-        {
-            KeysetTable = compiledPlan.KeysetTable with
-            {
-                DocumentIdColumnName = new DbColumnName("SelectedId"),
-            },
-        };
-        var paging =
-            dialect is SqlDialect.Mssql
-                ? "OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY"
-                : "LIMIT @limit OFFSET @offset";
-        var keyset = new PageKeysetSpec.Query(
-            new PageDocumentIdSqlPlan(
-                PageDocumentIdSql: $"SELECT d.{documentId} AS {selectedId}{(anchored ? $", d.{anchor}" : "")} "
-                    + $"FROM {Q("dms")}.{Q("Document")} d ORDER BY d.{documentId} {paging}",
-                TotalCountSql: null,
-                PageParametersInOrder:
-                [
-                    new QuerySqlParameter(QuerySqlParameterRole.Offset, "offset"),
-                    new QuerySqlParameter(QuerySqlParameterRole.Limit, "limit"),
-                ],
-                TotalCountParametersInOrder: null
-            ),
-            new Dictionary<string, object?> { ["offset"] = 0L, ["limit"] = 25L },
-            ordering
-        );
+        var anchored = ordering is PageOrderingMode.ContentVersion;
+        var plan = SelectedIdPlan(dialect);
+        var keyset = SelectedIdKeyset(dialect, ordering);
         var relation = new SqlWriter(sqlDialect)
             .AppendRelation(
                 dialect is SqlDialect.Mssql
@@ -265,16 +238,143 @@ public class Given_A_Sql_Server_Candidate_Metadata_Batch_On_A_Json_Carrier
         else
         {
             statements.Should().HaveCount(2);
-            statements[0].Should().Contain("string_agg(CAST(p.\"SelectedId\" AS text)");
-            statements[0]
-                .Should()
-                .Contain(
-                    anchored
-                        ? "\nSELECT u.\"SelectedId\", u.\"ContentVersion\"\n"
-                        : "\nSELECT u.\"SelectedId\"\n"
-                )
-                .And.EndWith(anchored ? "AS u(\"SelectedId\", \"ContentVersion\")" : "AS u(\"SelectedId\")");
+            AssertPgsqlSelectionKeepsTheIdAlias(statements[0], anchored);
         }
+    }
+
+    /// <summary>
+    /// Full PostgreSQL query hydration over the same <c>SelectedId</c> plan, with version fences. The
+    /// selecting statement keeps the caller's alias; the metadata and both fences join the canonical column
+    /// the page keyset relation exposes.
+    /// </summary>
+    [TestCase(PageOrderingMode.DocumentId)]
+    [TestCase(PageOrderingMode.ContentVersion)]
+    public void It_joins_postgresql_query_hydration_readers_on_the_canonical_id_when_the_keyset_declares_an_id_alias(
+        PageOrderingMode ordering
+    )
+    {
+        var plan = SelectedIdPlan(SqlDialect.Pgsql);
+
+        var batch = HydrationBatchBuilder.BuildConsistent(
+            plan,
+            SelectedIdKeyset(SqlDialect.Pgsql, ordering),
+            SqlDialect.Pgsql,
+            new HydrationExecutionOptions(IncludeDescriptorProjection: true)
+        );
+        var statements = Statements(batch);
+
+        AssertPgsqlSelectionKeepsTheIdAlias(statements[0], ordering is PageOrderingMode.ContentVersion);
+        statements.Skip(1).Should().NotContain(static statement => statement.Contains("\"SelectedId\""));
+        AssertPgsqlReadersJoinTheCanonicalId(batch, plan.KeysetTable.Table, expectedFences: 2);
+    }
+
+    /// <summary>
+    /// Guarded single-document hydration off the fast path, over the same <c>SelectedId</c> plan: the
+    /// substituted single-document relation exposes the canonical column, and the metadata joins it.
+    /// </summary>
+    [Test]
+    public void It_joins_the_guarded_postgresql_metadata_on_the_canonical_id_when_the_keyset_declares_an_id_alias()
+    {
+        var batch = HydrationBatchBuilder.BuildGuardedSingleDocumentBatch(
+            SelectedIdPlan(SqlDialect.Pgsql),
+            SqlDialect.Pgsql,
+            new HydrationExecutionOptions(UseSingleDocumentFastPath: false),
+            "1 = 1"
+        );
+
+        batch.Should().NotContain("\"SelectedId\"");
+        AssertPgsqlReadersJoinTheCanonicalId(
+            batch,
+            new SqlRelationRef.PgsqlSingleDocumentKeyset(
+                HydrationSqlConventions.SingleDocumentIdParameterName,
+                "1 = 1"
+            ),
+            expectedFences: 0
+        );
+    }
+
+    /// <summary>
+    /// A directly supplied plan whose keyset declares its id column <c>SelectedId</c>.
+    /// </summary>
+    private static ResourceReadPlan SelectedIdPlan(SqlDialect dialect)
+    {
+        var compiledPlan = dialect is SqlDialect.Mssql ? _plan : _pgsqlPlan;
+
+        return compiledPlan with
+        {
+            KeysetTable = compiledPlan.KeysetTable with
+            {
+                DocumentIdColumnName = new DbColumnName("SelectedId"),
+            },
+        };
+    }
+
+    /// <summary>
+    /// A query keyset whose page SQL projects <c>DocumentId AS SelectedId</c>, with the anchor when the
+    /// ordering carries one.
+    /// </summary>
+    private static PageKeysetSpec.Query SelectedIdKeyset(SqlDialect dialect, PageOrderingMode ordering)
+    {
+        var sqlDialect = SqlDialectFactory.Create(dialect);
+        string Q(string name) => sqlDialect.QuoteIdentifier(name);
+        var documentId = Q("DocumentId");
+        var anchor = Q(HydrationSqlConventions.SelectedAnchorColumnName);
+        var paging =
+            dialect is SqlDialect.Mssql
+                ? "OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY"
+                : "LIMIT @limit OFFSET @offset";
+
+        return new PageKeysetSpec.Query(
+            new PageDocumentIdSqlPlan(
+                PageDocumentIdSql: $"SELECT d.{documentId} AS {Q("SelectedId")}"
+                    + $"{(ordering is PageOrderingMode.ContentVersion ? $", d.{anchor}" : "")} "
+                    + $"FROM {Q("dms")}.{Q("Document")} d ORDER BY d.{documentId} {paging}",
+                TotalCountSql: null,
+                PageParametersInOrder:
+                [
+                    new QuerySqlParameter(QuerySqlParameterRole.Offset, "offset"),
+                    new QuerySqlParameter(QuerySqlParameterRole.Limit, "limit"),
+                ],
+                TotalCountParametersInOrder: null
+            ),
+            new Dictionary<string, object?> { ["offset"] = 0L, ["limit"] = 25L },
+            ordering
+        );
+    }
+
+    private static void AssertPgsqlSelectionKeepsTheIdAlias(string selection, bool anchored)
+    {
+        selection.Should().Contain("string_agg(CAST(p.\"SelectedId\" AS text)");
+        selection
+            .Should()
+            .Contain(
+                anchored ? "\nSELECT u.\"SelectedId\", u.\"ContentVersion\"\n" : "\nSELECT u.\"SelectedId\"\n"
+            )
+            .And.EndWith(anchored ? "AS u(\"SelectedId\", \"ContentVersion\")" : "AS u(\"SelectedId\")");
+    }
+
+    /// <summary>
+    /// The metadata select and every version fence join <paramref name="relation"/> on its canonical
+    /// <c>DocumentId</c> column, and no reader joins the declared alias.
+    /// </summary>
+    private static void AssertPgsqlReadersJoinTheCanonicalId(
+        string batch,
+        SqlRelationRef relation,
+        int expectedFences
+    )
+    {
+        var keyset = new SqlWriter(SqlDialectFactory.Create(SqlDialect.Pgsql))
+            .AppendRelation(relation)
+            .ToString();
+        var join = $"INNER JOIN {keyset} k ON d.\"DocumentId\" = k.\"DocumentId\"";
+
+        CountOf(batch, $"SELECT d.\"DocumentId\", d.\"ContentVersion\" FROM \"dms\".\"Document\" d {join};")
+            .Should()
+            .Be(expectedFences, "each version fence joins the canonical id");
+        CountOf(batch, $"\n{join}\nORDER BY COALESCE(k.\"Ordinal\", d.\"DocumentId\"), d.\"DocumentId\"")
+            .Should()
+            .Be(1, "the metadata joins the canonical id");
+        batch.Should().NotContain("k.\"SelectedId\"");
     }
 
     private static string Build(PageKeysetSpec.Query keyset) =>

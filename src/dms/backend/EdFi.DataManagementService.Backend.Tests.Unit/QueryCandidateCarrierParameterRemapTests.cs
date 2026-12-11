@@ -534,6 +534,50 @@ public class Given_A_Sql_Server_Candidate_Command_With_A_Query_Field_Named_Like_
     }
 
     /// <summary>
+    /// SQL Server has no dollar-quoted strings, so <c>#$ids$</c> is a temp-table identifier and the filter
+    /// after it is executable: it moves off the carrier like any other.
+    /// </summary>
+    [Test]
+    public void It_moves_a_filter_that_follows_a_dollar_identifier()
+    {
+        var plannedQuery = new PageKeysetSpec.Query(
+            new PageDocumentIdSqlPlan(
+                PageDocumentIdSql: "SELECT [DocumentId] FROM #$ids$ WHERE Id = @page_keyset "
+                    + "ORDER BY [DocumentId] OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY",
+                TotalCountSql: null,
+                PageParametersInOrder:
+                [
+                    new QuerySqlParameter(QuerySqlParameterRole.Filter, Carrier),
+                    new QuerySqlParameter(QuerySqlParameterRole.Offset, "offset"),
+                    new QuerySqlParameter(QuerySqlParameterRole.Limit, "limit"),
+                ],
+                TotalCountParametersInOrder: null
+            ),
+            new Dictionary<string, object?>
+            {
+                [Carrier] = 910001L,
+                ["offset"] = 0L,
+                ["limit"] = 25L,
+            },
+            PageOrderingMode.DocumentId
+        );
+
+        var command = RelationalDocumentStoreRepository.BuildQueryCandidateSelectionCommand(
+            SqlDialect.Mssql,
+            _mssqlReadPlan,
+            plannedQuery
+        );
+
+        command.CommandText.Should().Contain("FROM #$ids$ WHERE Id = @page_keyset_2 ");
+        CountOf(command.CommandText, "@page_keyset_2").Should().Be(1);
+        command
+            .Parameters.Select(static parameter => (parameter.Name, parameter.Value))
+            .Should()
+            .Equal(("@page_keyset_2", 910001L), ("@offset", 0L), ("@limit", 25L));
+        AssertCarrierReferences(command.CommandText, Carrier);
+    }
+
+    /// <summary>
     /// The carrier is declared once and referenced exactly by the fill, the selected-key read and the
     /// metadata relation, all under one name.
     /// </summary>

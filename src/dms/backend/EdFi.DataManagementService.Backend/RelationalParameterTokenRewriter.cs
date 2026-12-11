@@ -100,10 +100,12 @@ internal static class RelationalParameterTokenRewriter
                 continue;
             }
 
-            // A "$" that continues an unquoted identifier, as in "a$t$", is part of that identifier and
-            // opens no dollar-quoted string.
+            // Only PostgreSQL dollar-quotes strings; on SQL Server "$" is an identifier character, as in
+            // "#$ids$". A "$" that continues an unquoted identifier, as in "a$t$", is part of that
+            // identifier and opens no dollar-quoted string.
             if (
                 current == '$'
+                && dialect is SqlDialect.Pgsql
                 && (index == 0 || !IsUnquotedIdentifierPart(sql[index - 1]))
                 && TryGetDollarQuoteDelimiter(sql, index, out var delimiter)
             )
