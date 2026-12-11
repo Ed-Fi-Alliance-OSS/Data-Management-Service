@@ -68,6 +68,39 @@ internal static class CmsCollisions
         ) ORDER BY e.tbl, e.col
         """;
 
+    // 0039 reads and updates the same columns on both providers. PostgreSQL also
+    // supports column-level INSERT, while SQL Server grants INSERT on the table.
+    private const string ProjectionClaimReadsAndUpdates = """
+        ('ResourceClaim', 'Id', 'SELECT'),
+        ('ResourceClaim', 'ClaimName', 'SELECT'),
+        ('ClaimsHierarchy', 'Id', 'SELECT'),
+        ('ClaimsHierarchy', 'Hierarchy', 'SELECT'),
+        ('ClaimsHierarchy', 'Hierarchy', 'UPDATE'),
+        ('ClaimsHierarchy', 'LastModifiedDate', 'UPDATE'),
+        ('ClaimsHierarchy', 'LastModifiedAt', 'UPDATE'),
+        ('ClaimsHierarchy', 'ModifiedBy', 'UPDATE')
+        """;
+
+    private const string PostgresqlMissingPermission = $"""
+        SELECT p.perm || ' on dmscs.' || p.tbl || '(' || p.col || ')'
+        FROM (VALUES {ProjectionClaimReadsAndUpdates},
+            ('ResourceClaim', 'ResourceName', 'INSERT'),
+            ('ResourceClaim', 'ClaimName', 'INSERT')
+        ) AS p(tbl, col, perm)
+        WHERE pg_catalog.has_column_privilege(pg_catalog.format('dmscs.%I', p.tbl), p.col, p.perm) IS NOT TRUE
+        ORDER BY p.tbl, p.col, p.perm LIMIT 1
+        """;
+
+    private const string MssqlMissingPermission = $"""
+        IF ISNULL(HAS_PERMS_BY_NAME(N'dmscs.ResourceClaim', 'OBJECT', 'INSERT'), 0) <> 1
+            SELECT 'INSERT on dmscs.ResourceClaim'
+        ELSE
+            SELECT TOP (1) p.perm + ' on dmscs.' + p.tbl + '(' + p.col + ')'
+            FROM (VALUES {ProjectionClaimReadsAndUpdates}) AS p(tbl, col, perm)
+            WHERE ISNULL(HAS_PERMS_BY_NAME(N'dmscs.' + p.tbl, 'OBJECT', p.perm, p.col, 'COLUMN'), 0) <> 1
+            ORDER BY p.tbl, p.col, p.perm
+        """;
+
     // Verbatim opening lookup from the pinned MSSQL 0039 projection-claim resource.
     private const string ConflictingResourceClaimId = """
             SELECT TOP (1) s.Id
@@ -135,6 +168,14 @@ internal static class CmsCollisions
         if (!unique)
         {
             return "The pending 0039 projection claim requires the approved UX_ResourceClaim_ClaimName constraint.";
+        }
+
+        var missingPermission = connection.QuerySingleOrDefault<string>(
+            postgres ? PostgresqlMissingPermission : MssqlMissingPermission
+        );
+        if (missingPermission is not null)
+        {
+            return $"The pending 0039 projection claim requires {missingPermission}.";
         }
 
         if (!postgres)
