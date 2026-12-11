@@ -247,18 +247,7 @@ public sealed class CdcRecordSizeIncrease
                     await RequireEligible();
                     component = CdcDeploymentComponent.Connect;
                     await Attempt(() => Call(t => _connect.ResumeAsync(desired, t)));
-                    bool allowInitialCurrentLag = true;
-                    var ready = await ValidateStage(true, allowInitialCurrentLag: allowInitialCurrentLag);
-                    while (!ready.PublicationReady)
-                    {
-                        // The authorized resume has already run. Re-read all evidence while only its
-                        // first usable lag is pending; never repeat rollout effects or extend the deadline.
-                        // Once usable evidence arrives, later unknown lag must reject even during catch-up.
-                        allowInitialCurrentLag &= ready.AwaitingInitialCurrentLag;
-                        Require(ready.PreStartEligible || allowInitialCurrentLag);
-                        await Task.Delay(desired.Timing.PollInterval, _time, ct);
-                        ready = await ValidateStage(true, allowInitialCurrentLag: allowInitialCurrentLag);
-                    }
+                    await WaitForPublicationReady(allowInitialCurrentLag: true);
                     // Readiness is measured while the pending gate is still durable. Only this live
                     // acknowledged invocation may complete it; generic status/restart cannot enter here.
                     await session.ReconcileCompletionAsync(
@@ -276,8 +265,7 @@ public sealed class CdcRecordSizeIncrease
                         },
                         ct
                     );
-                    ready = await ValidateStage(true);
-                    Require(ready.PublicationReady);
+                    var ready = await WaitForPublicationReady(allowInitialCurrentLag: false);
                     component = CdcDeploymentComponent.WorkflowState;
                     await session.ReconcileCompletionAsync(
                         previous.TargetIdentity,
@@ -319,6 +307,27 @@ public sealed class CdcRecordSizeIncrease
                     );
                     Require(final.PublicationReady);
                     return new CdcRecordSizeIncreaseResult(true, true, scope.OperationId, []);
+
+                    async Task<CdcEstablishedValidationObservation> WaitForPublicationReady(
+                        bool allowInitialCurrentLag
+                    )
+                    {
+                        while (true)
+                        {
+                            var observation = await ValidateStage(
+                                true,
+                                allowInitialCurrentLag: allowInitialCurrentLag
+                            );
+                            if (observation.PublicationReady)
+                            {
+                                return observation;
+                            }
+                            // Once lag has been measured, later samples must supply usable evidence.
+                            allowInitialCurrentLag &= observation.AwaitingInitialCurrentLag;
+                            Require(observation.PreStartEligible || allowInitialCurrentLag);
+                            await Task.Delay(desired.Timing.PollInterval, _time, ct);
+                        }
+                    }
 
                     async Task<CdcEstablishedValidationObservation> ValidateStage(
                         bool publication,
