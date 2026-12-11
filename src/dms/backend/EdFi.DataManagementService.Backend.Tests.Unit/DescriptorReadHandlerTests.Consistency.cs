@@ -135,6 +135,50 @@ public partial class Given_DescriptorReadHandler
         executor.Commands.Should().HaveCount(3);
     }
 
+    // The relational page and the cache candidate selection share the three-attempt loop. After three
+    // unstable acquisitions neither returns a page or a candidate, and no fourth command runs.
+    [Test]
+    public async Task It_fails_a_descriptor_page_after_exactly_three_unstable_acquisitions(
+        [Values(SqlDialect.Pgsql, SqlDialect.Mssql)] SqlDialect dialect,
+        [Values("page", "page-candidate")] string path
+    )
+    {
+        var mixed = DescriptorAttempt(10, 11, 11, oldBody: true);
+        var executor = new DescriptorReadCommandExecutor(
+            [mixed, mixed, mixed],
+            dialect,
+            stableVersions: false
+        );
+        var coordinator = A.Fake<IDocumentCacheReadAccelerationCoordinator>();
+        A.CallTo(() =>
+                coordinator.QueryAsync(A<DocumentCacheReadAccelerationQueryRequest>._, A<CancellationToken>._)
+            )
+            .ReturnsLazily(
+                async (DocumentCacheReadAccelerationQueryRequest request, CancellationToken ct) =>
+                {
+                    if (path == "page")
+                    {
+                        return await request.RelationalFallback(ct);
+                    }
+                    return (await request.SelectAuthorizedCandidatePage(ct))
+                        .Should()
+                        .BeOfType<DocumentCacheReadAccelerationQuerySelectionResult.Complete>(
+                            "an exhausted selection offers no candidate page"
+                        )
+                        .Subject.Result;
+                }
+            );
+
+        var result = await CreateHandler(executor, coordinator).HandleQueryAsync(CreateQueryRequest(dialect));
+
+        result
+            .Should()
+            .BeOfType<QueryResult.UnknownFailure>()
+            .Which.FailureMessage.Should()
+            .Be("Descriptor read could not read a stable representation after concurrent writes.");
+        executor.Commands.Should().HaveCount(3);
+    }
+
     [Test]
     public async Task It_rechecks_document_deletion_before_reporting_a_missing_descriptor_owner(
         [Values(SqlDialect.Pgsql, SqlDialect.Mssql)] SqlDialect dialect,

@@ -6,11 +6,13 @@
 using System.Data;
 using System.Data.Common;
 using System.Net;
+using System.Text;
 using System.Text.Json.Nodes;
 using EdFi.DataManagementService.Backend;
 using EdFi.DataManagementService.Backend.External;
 using EdFi.DataManagementService.Backend.External.Plans;
 using EdFi.DataManagementService.Backend.Plans;
+using EdFi.DataManagementService.Backend.Tests.Common;
 using EdFi.DataManagementService.Core.External.Backend;
 using EdFi.DataManagementService.Core.External.Model;
 using EdFi.DataManagementService.Core.Paging;
@@ -29,6 +31,14 @@ internal static class AuthoritativeTimestampReadConsistencyScenario
 {
     // A watchdog bounds a broken test; ordering comes exclusively from Arrived/Release.
     private static readonly TimeSpan Watchdog = TimeSpan.FromSeconds(90);
+
+    private const string DescriptorEndpoint = "/data/ed-fi/schoolTypeDescriptors";
+
+    // Above the two seeded descriptors, so the page is not full and the inserted one would fit.
+    private const int SelectionInsertionPageSize = 10;
+
+    // Above any ContentVersion a leased database reaches, so the window admits the inserted descriptor.
+    private const long UnreachableMaxChangeVersion = 999_999_999L;
 
     public static void Configure(IServiceCollection services, string connectionString, bool postgresql)
     {
@@ -323,6 +333,127 @@ internal static class AuthoritativeTimestampReadConsistencyScenario
             .Be(later.Uuid.ToString());
     }
 
+    public static async Task RunDescriptorPageSelectionInsertionAsync(
+        ApiIntegrationHarness harness,
+        PageOrderingMode ordering
+    )
+    {
+        // A per-run namespace filter scopes the page to this test's descriptors, and a page size above the
+        // seeded count leaves room for the inserted one, so only the selection can keep it out.
+        string descriptorNamespace = $"uri://ed-fi.org/PageSelectionInsertion/{Guid.NewGuid():N}";
+        Resource first = await CreateDescriptorInNamespaceAsync(harness, descriptorNamespace);
+        Resource second = await CreateDescriptorInNamespaceAsync(harness, descriptorNamespace);
+        Stamp firstStamp = await ReadStampAsync(harness, first);
+        Stamp secondStamp = await ReadStampAsync(harness, second);
+        firstStamp.DocumentId.Should().BeLessThan(secondStamp.DocumentId);
+        firstStamp.Version.Should().BeLessThan(secondStamp.Version);
+        string entryToken = PageTokenCodec.Encode(CursorRange.From(1), ordering);
+        string query =
+            $"namespace={Uri.EscapeDataString(descriptorNamespace)}&pageSize={SelectionInsertionPageSize}"
+            + (
+                ordering is PageOrderingMode.ContentVersion
+                    ? $"&minChangeVersion=1&maxChangeVersion={UnreachableMaxChangeVersion}"
+                    : string.Empty
+            );
+        ReadBoundary boundary = harness.Services.GetRequiredService<ReadBoundary>();
+        boundary.Descriptor = true;
+        boundary.InsertDuringDescriptorPageSelection = true;
+        boundary.Armed = true;
+        boundary.Gate.Arm();
+        using CancellationTokenSource cancellation = new(Watchdog);
+        Task<HttpResponseMessage> pending = harness.HttpClient.GetAsync(
+            $"{first.Endpoint}?pageToken={Uri.EscapeDataString(entryToken)}&{query}",
+            cancellation.Token
+        );
+        Resource inserted = null!;
+        try
+        {
+            Task reached = await Task.WhenAny(boundary.Gate.Arrived, pending).WaitAsync(cancellation.Token);
+            reached
+                .Should()
+                .BeSameAs(
+                    boundary.Gate.Arrived,
+                    $"the descriptor keyset must be selected; {boundary.Failure}"
+                );
+            inserted = await CreateDescriptorInNamespaceAsync(harness, descriptorNamespace)
+                .WaitAsync(cancellation.Token);
+        }
+        finally
+        {
+            boundary.Gate.Release();
+            try
+            {
+                await pending.WaitAsync(Watchdog);
+            }
+            catch
+            {
+                await cancellation.CancelAsync();
+            }
+        }
+
+        using HttpResponseMessage held = await pending;
+        held.StatusCode.Should().Be(HttpStatusCode.OK, await held.Content.ReadAsStringAsync());
+        JsonNode
+            .Parse(await held.Content.ReadAsStringAsync())!
+            .AsArray()
+            .Select(item => item!["id"]!.GetValue<string>())
+            .Should()
+            .Equal(first.Uuid.ToString(), second.Uuid.ToString());
+        boundary.Hits.Should().Be(1);
+        boundary.RetriedAttempts.Should().Be(1, "the held attempt was stable, so no further attempt runs");
+        held.Headers.TryGetValues("Next-Page-Token", out var tokens).Should().BeTrue();
+        string nextToken = tokens!.Single();
+        PageTokenCodec.TryDecode(nextToken, out var range, out var decodedOrdering).Should().BeTrue();
+        decodedOrdering.Should().Be(ordering);
+        range!
+            .InclusiveMinimum.Should()
+            .Be(
+                (ordering is PageOrderingMode.DocumentId ? secondStamp.DocumentId : secondStamp.Version) + 1,
+                "the continuation follows the highest selected key, not the inserted one"
+            );
+
+        using HttpResponseMessage following = await harness.HttpClient.GetAsync(
+            $"{first.Endpoint}?pageToken={Uri.EscapeDataString(nextToken)}&{query}"
+        );
+        following.StatusCode.Should().Be(HttpStatusCode.OK, await following.Content.ReadAsStringAsync());
+        JsonNode
+            .Parse(await following.Content.ReadAsStringAsync())!
+            .AsArray()
+            .Select(item => item!["id"]!.GetValue<string>())
+            .Should()
+            .ContainSingle()
+            .Which.Should()
+            .Be(inserted.Uuid.ToString(), "the insert committed and is visible to the next page");
+    }
+
+    private static async Task<Resource> CreateDescriptorInNamespaceAsync(
+        ApiIntegrationHarness harness,
+        string descriptorNamespace
+    )
+    {
+        await using (DbCommand separate = harness.DbConnection.CreateCommand())
+        {
+            separate.CommandText =
+                harness.DbConnection is NpgsqlConnection
+                    ? CompactDescriptorSeedSupport.PostgresqlSeparateDocumentIdsSql
+                    : CompactDescriptorSeedSupport.MssqlSeparateDocumentIdsSql;
+            await separate.ExecuteNonQueryAsync();
+        }
+        JsonObject body = new()
+        {
+            ["namespace"] = descriptorNamespace,
+            ["codeValue"] = Guid.NewGuid().ToString("N")[..20],
+            ["shortDescription"] = "Selection insertion",
+        };
+        using StringContent content = new(body.ToJsonString(), Encoding.UTF8, "application/json");
+        using HttpResponseMessage response = await harness.HttpClient.PostAsync(DescriptorEndpoint, content);
+        response.StatusCode.Should().Be(HttpStatusCode.Created, await response.Content.ReadAsStringAsync());
+        string path = response.Headers.Location!.IsAbsoluteUri
+            ? response.Headers.Location.AbsolutePath
+            : response.Headers.Location.OriginalString;
+        return new(path, DescriptorEndpoint, Guid.Parse(path.Split('/')[^1]), body, "dms", "Descriptor");
+    }
+
     private static async Task<JsonObject> ReadAsync(ApiIntegrationHarness harness, string path)
     {
         using HttpResponseMessage response = await harness.HttpClient.GetAsync(path);
@@ -350,6 +481,9 @@ internal static class AuthoritativeTimestampReadConsistencyScenario
         public bool BeforeMetadata { get; set; }
         public bool DeleteDuringUuidLookup { get; set; }
         public bool DeleteDuringDescriptorPageSelection { get; set; }
+        public bool InsertDuringDescriptorPageSelection { get; set; }
+        public bool HoldAfterDescriptorPageSelection =>
+            DeleteDuringDescriptorPageSelection || InsertDuringDescriptorPageSelection;
         public bool SplitHydration => BetweenMetadataAndContent || BeforeMetadata;
         public int RetriedAttempts { get; set; }
         public string Checkpoint { get; private set; } = "";
@@ -641,13 +775,13 @@ internal static class AuthoritativeTimestampReadConsistencyScenario
 
             if (
                 boundary.Descriptor
-                && (boundary.BeforeMetadata || boundary.DeleteDuringDescriptorPageSelection)
+                && (boundary.BeforeMetadata || boundary.HoldAfterDescriptorPageSelection)
                 && command.CommandText.Contains("-- Descriptor acquisition:", StringComparison.Ordinal)
             )
             {
                 // Count only attempts from this request, excluding verification reads made while held.
                 bool claimed = boundary.Claim(
-                    boundary.DeleteDuringDescriptorPageSelection
+                    boundary.HoldAfterDescriptorPageSelection
                         ? "descriptor keyset selected before leading versions"
                         : "leading descriptor versions acquired before owner rows"
                 );
@@ -673,7 +807,7 @@ internal static class AuthoritativeTimestampReadConsistencyScenario
                         dbCommand.Parameters.Add(dbParameter);
                     }
                     int split = command.CommandText.IndexOf(
-                        boundary.DeleteDuringDescriptorPageSelection
+                        boundary.HoldAfterDescriptorPageSelection
                             ? "-- Descriptor acquisition: leading document versions"
                             : "-- Descriptor acquisition: owner rows",
                         StringComparison.Ordinal
