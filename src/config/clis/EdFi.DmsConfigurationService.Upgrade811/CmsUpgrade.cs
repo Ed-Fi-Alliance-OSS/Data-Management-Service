@@ -20,9 +20,13 @@ internal sealed class CmsUpgrade(
     internal DatabaseInspection Inspect(DatabaseSelection database)
     {
         var result = inspect(database);
-        if (result.State != UpgradeState.Pending || database.Provider != DatabaseProvider.Postgresql)
+        if (result.State != UpgradeState.Pending)
         {
             return result;
+        }
+        if (database.Provider == DatabaseProvider.Mssql)
+        {
+            return InspectMssqlDestination(database, result);
         }
 
         // DbUp's EnsureDatabase opens postgres and looks up the existing destination before deploying.
@@ -47,6 +51,64 @@ internal sealed class CmsUpgrade(
             return new(
                 UpgradeState.Blocked,
                 "Verify that the CMS login can authenticate and CONNECT to the postgres maintenance database and read pg_database there."
+            );
+        }
+    }
+
+    private static DatabaseInspection InspectMssqlDestination(
+        DatabaseSelection database,
+        DatabaseInspection pending
+    )
+    {
+        var catalog = "master";
+        try
+        {
+            var settings = new SqlConnectionStringBuilder(database.ConnectionString);
+            var destination = settings.InitialCatalog;
+            if (destination.Contains('\''))
+            {
+                return new(
+                    UpgradeState.Blocked,
+                    "The pinned SQL Server CMS deployer cannot quote a database name containing an apostrophe. A deployer that supports this name is required."
+                );
+            }
+
+            // DbUp 5.0.40 compares against a non-Unicode string literal. Require that lookup
+            // to find the selected name, even if the catalog's code page cannot represent it.
+            DatabaseInspection Lookup(SqlConnection connection) =>
+                connection.ExecuteScalar<int>(
+                    """
+                    SELECT TOP (1) 1 FROM sys.sysdatabases
+                    WHERE name = @destination AND name = CONVERT(varchar(max), @destination) AND dbid IS NOT NULL
+                    """,
+                    new { destination }
+                ) == 1
+                    ? pending
+                    : new(
+                        UpgradeState.Blocked,
+                        $"The existing CMS destination must be visible in the deployer's sys.sysdatabases lookup from {catalog}."
+                    );
+
+            settings.InitialCatalog = "master";
+            using var master = new SqlConnection(settings.ConnectionString);
+            try
+            {
+                master.Open();
+            }
+            catch (SqlException)
+            {
+                // EnsureDatabase tries the destination directly only when opening master fails.
+                catalog = "the selected CMS database";
+                using var direct = new SqlConnection(database.ConnectionString);
+                return Lookup(direct);
+            }
+            return Lookup(master);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return new(
+                UpgradeState.Blocked,
+                $"Verify that the CMS login can read sys.sysdatabases from {catalog} to discover the existing CMS destination."
             );
         }
     }

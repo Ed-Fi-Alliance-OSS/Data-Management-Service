@@ -22,12 +22,13 @@ internal sealed class CmsTestDatabase(DatabaseProvider provider) : IDisposable
     internal DbConnection Connection { get; private set; } = null!;
     internal DatabaseSelection Selection => new("cms", provider, _connectionString);
     private bool Postgres => provider == DatabaseProvider.Postgresql;
+    private string QuotedDatabaseName => "\"" + _databaseName.Replace("\"", "\"\"") + "\"";
     internal string Prefix => $"EdFi.DmsConfigurationService.Backend.{provider}.Deploy.Scripts.";
     internal string JournalTable =>
         Postgres ? """public."dmscs_SchemaVersions" """ : "dbo.dmscs_SchemaVersions";
     internal const string BaselineEnd = "0038_Create_ApiClientEducationOrganization_Table.sql";
 
-    internal void Create(string databaseOptions = "")
+    internal void Create(string databaseOptions = "", string nameSuffix = "")
     {
         var variable = Postgres ? "ConnectionStrings__PostgresAdmin" : "ConnectionStrings__MssqlAdmin";
         var settings = Environment.GetEnvironmentVariable(variable);
@@ -35,9 +36,9 @@ internal sealed class CmsTestDatabase(DatabaseProvider provider) : IDisposable
         {
             Assert.Ignore($"Set {variable} for disposable upgrade databases.");
         }
-        _databaseName = $"upgrade811_{Guid.NewGuid():N}";
+        _databaseName = $"upgrade811_{Guid.NewGuid():N}{nameSuffix}";
         _admin = Open(ConnectionString(settings!, Postgres ? "postgres" : "master"));
-        _admin.Execute($"CREATE DATABASE {_databaseName} {databaseOptions}");
+        _admin.Execute($"CREATE DATABASE {QuotedDatabaseName} {databaseOptions}");
         _connectionString = ConnectionString(settings!, _databaseName);
         Connection = Open(_connectionString);
     }
@@ -71,7 +72,7 @@ internal sealed class CmsTestDatabase(DatabaseProvider provider) : IDisposable
             Connection?.Dispose();
             try
             {
-                _admin.Execute($"DROP DATABASE IF EXISTS {_databaseName}");
+                _admin.Execute($"DROP DATABASE IF EXISTS {QuotedDatabaseName}");
             }
             finally
             {
