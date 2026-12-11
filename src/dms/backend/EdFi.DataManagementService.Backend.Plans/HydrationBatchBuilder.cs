@@ -164,7 +164,13 @@ public static class HydrationBatchBuilder
         var sqlDialect = SqlDialectFactory.Create(dialect);
         var planDialect = PlanSqlDialectFactory.Create(dialect);
         var writer = new SqlWriter(sqlDialect);
-        var metadataKeyset = plan.KeysetTable;
+
+        // The carrier relations expose the canonical id column whatever the keyset declares, so the
+        // metadata joins that column. The selected-key result set keeps the declared one.
+        var metadataKeyset = plan.KeysetTable with
+        {
+            DocumentIdColumnName = new DbColumnName(KeysetTableConventions.DocumentIdColumnNameValue),
+        };
 
         // The selected keys are returned even though this batch's candidates come from the metadata
         // rows: the page's continuation boundary describes what selection chose, and a row deleted
@@ -176,10 +182,7 @@ public static class HydrationBatchBuilder
         else
         {
             var carrier = ChooseMssqlCarrierName(keyset.Plan);
-            metadataKeyset = plan.KeysetTable with
-            {
-                Table = new SqlRelationRef.MssqlJsonPageKeyset(carrier),
-            };
+            metadataKeyset = metadataKeyset with { Table = new SqlRelationRef.MssqlJsonPageKeyset(carrier) };
             AppendMssqlCandidateKeysetSelection(writer, plan.KeysetTable, keyset, carrier);
         }
 
@@ -203,7 +206,9 @@ public static class HydrationBatchBuilder
     /// </summary>
     /// <remarks>
     /// <paramref name="carrier"/> is chosen by <see cref="ChooseMssqlCarrierName"/>, so no planned parameter
-    /// collides with this <c>DECLARE</c>.
+    /// collides with this <c>DECLARE</c>. The id is written under the canonical JSON property the metadata
+    /// relation reads, aliased from a declared id column of another name, and read back under the declared
+    /// name, so all three agree and the selected-key result set keeps the caller's column.
     /// </remarks>
     private static void AppendMssqlCandidateKeysetSelection(
         SqlWriter writer,
@@ -215,9 +220,13 @@ public static class HydrationBatchBuilder
         var carriesAnchor = CarriesSelectedAnchor(query);
         var idName = keyset.DocumentIdColumnName.Value;
         var id = writer.Dialect.QuoteIdentifier(idName);
+        const string JsonIdName = KeysetTableConventions.DocumentIdColumnNameValue;
+        var writtenId = string.Equals(idName, JsonIdName, StringComparison.Ordinal)
+            ? id
+            : $"{id} AS {writer.Dialect.QuoteIdentifier(JsonIdName)}";
         var anchor = writer.Dialect.QuoteIdentifier(HydrationSqlConventions.SelectedAnchorColumnName);
-        var columns = carriesAnchor ? $"{id}, {anchor}" : id;
-        var jsonColumns = $"{id} bigint '$.{idName}'";
+        var columns = carriesAnchor ? $"{writtenId}, {anchor}" : writtenId;
+        var jsonColumns = $"{id} bigint '$.{JsonIdName}'";
         var keyColumns = $"k.{id}";
 
         if (carriesAnchor)

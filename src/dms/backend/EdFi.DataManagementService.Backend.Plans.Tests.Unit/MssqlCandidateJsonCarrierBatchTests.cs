@@ -174,6 +174,109 @@ public class Given_A_Sql_Server_Candidate_Metadata_Batch_On_A_Json_Carrier
         batch.Should().NotContain("@page_keyset").And.NotContain("OPENJSON").And.NotContain("DECLARE");
     }
 
+    /// <summary>
+    /// A directly supplied plan whose keyset declares its id column <c>SelectedId</c> and whose page SQL
+    /// projects <c>DocumentId AS SelectedId</c>. The first result set keeps the caller's alias, the carrier
+    /// is written and read under one name, and the metadata joins the column its carrier relation exposes.
+    /// </summary>
+    [TestCase(SqlDialect.Pgsql, PageOrderingMode.DocumentId)]
+    [TestCase(SqlDialect.Pgsql, PageOrderingMode.ContentVersion)]
+    [TestCase(SqlDialect.Mssql, PageOrderingMode.DocumentId)]
+    [TestCase(SqlDialect.Mssql, PageOrderingMode.ContentVersion)]
+    public void It_joins_the_metadata_to_the_carrier_when_the_keyset_declares_an_id_alias(
+        SqlDialect dialect,
+        PageOrderingMode ordering
+    )
+    {
+        var sqlDialect = SqlDialectFactory.Create(dialect);
+        string Q(string name) => sqlDialect.QuoteIdentifier(name);
+        var anchored = ordering is PageOrderingMode.ContentVersion;
+        var selectedId = Q("SelectedId");
+        var documentId = Q("DocumentId");
+        var anchor = Q(HydrationSqlConventions.SelectedAnchorColumnName);
+        var compiledPlan = dialect is SqlDialect.Mssql ? _plan : _pgsqlPlan;
+        var plan = compiledPlan with
+        {
+            KeysetTable = compiledPlan.KeysetTable with
+            {
+                DocumentIdColumnName = new DbColumnName("SelectedId"),
+            },
+        };
+        var paging =
+            dialect is SqlDialect.Mssql
+                ? "OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY"
+                : "LIMIT @limit OFFSET @offset";
+        var keyset = new PageKeysetSpec.Query(
+            new PageDocumentIdSqlPlan(
+                PageDocumentIdSql: $"SELECT d.{documentId} AS {selectedId}{(anchored ? $", d.{anchor}" : "")} "
+                    + $"FROM {Q("dms")}.{Q("Document")} d ORDER BY d.{documentId} {paging}",
+                TotalCountSql: null,
+                PageParametersInOrder:
+                [
+                    new QuerySqlParameter(QuerySqlParameterRole.Offset, "offset"),
+                    new QuerySqlParameter(QuerySqlParameterRole.Limit, "limit"),
+                ],
+                TotalCountParametersInOrder: null
+            ),
+            new Dictionary<string, object?> { ["offset"] = 0L, ["limit"] = 25L },
+            ordering
+        );
+        var relation = new SqlWriter(sqlDialect)
+            .AppendRelation(
+                dialect is SqlDialect.Mssql
+                    ? new SqlRelationRef.MssqlJsonPageKeyset(KeysetTableConventions.MssqlCarrierVariableName)
+                    : plan.KeysetTable.Table
+            )
+            .ToString();
+
+        var batch = HydrationBatchBuilder.BuildCandidateMetadataBatch(plan, keyset, dialect);
+        var statements = Statements(batch);
+
+        // The metadata joins the column the carrier relation exposes, which is the canonical one.
+        relation.Should().Contain($"{documentId}");
+        statements[^1]
+            .Should()
+            .EndWith(
+                $"\nINNER JOIN {relation} k ON d.{documentId} = k.{documentId}\n"
+                    + $"ORDER BY COALESCE(k.{Q(HydrationSqlConventions.SelectedPageOrdinalColumnName)}, d.{documentId}), d.{documentId}"
+            );
+
+        if (dialect is SqlDialect.Mssql)
+        {
+            statements.Should().HaveCount(4);
+            statements[0].Should().Be(Declare);
+            statements[1]
+                .Should()
+                .EndWith(
+                    $"\n)\nSELECT @page_keyset = (SELECT [SelectedId] AS [DocumentId]{(anchored ? ", [ContentVersion]" : "")} FROM page_ids FOR JSON PATH)",
+                    "the carrier is written under the JSON property the reads use"
+                );
+            statements[2]
+                .Should()
+                .Be(
+                    anchored
+                        ? "SELECT k.[SelectedId], k.[ContentVersion] FROM OPENJSON(@page_keyset) WITH ([SelectedId] bigint '$.DocumentId', [ContentVersion] bigint '$.ContentVersion') k"
+                        : "SELECT k.[SelectedId] FROM OPENJSON(@page_keyset) WITH ([SelectedId] bigint '$.DocumentId') k",
+                    "the selected keys keep the caller's alias"
+                );
+            CountOf(batch, "'$.DocumentId'").Should().Be(2, "both reads use the written property");
+            CountOf(batch, "'$.SelectedId'").Should().Be(0);
+        }
+        else
+        {
+            statements.Should().HaveCount(2);
+            statements[0].Should().Contain("string_agg(CAST(p.\"SelectedId\" AS text)");
+            statements[0]
+                .Should()
+                .Contain(
+                    anchored
+                        ? "\nSELECT u.\"SelectedId\", u.\"ContentVersion\"\n"
+                        : "\nSELECT u.\"SelectedId\"\n"
+                )
+                .And.EndWith(anchored ? "AS u(\"SelectedId\", \"ContentVersion\")" : "AS u(\"SelectedId\")");
+        }
+    }
+
     private static string Build(PageKeysetSpec.Query keyset) =>
         HydrationBatchBuilder.BuildCandidateMetadataBatch(_plan, keyset, SqlDialect.Mssql);
 

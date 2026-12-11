@@ -3,6 +3,7 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
+using System.Collections.ObjectModel;
 using System.Data;
 using System.Text.RegularExpressions;
 using EdFi.DataManagementService.Backend.External;
@@ -459,6 +460,80 @@ public class Given_A_Sql_Server_Candidate_Command_With_A_Query_Field_Named_Like_
     }
 
     /// <summary>
+    /// An ordinal value map holds the required <c>page_keyset</c> beside an unused <c>PAGE_KEYSET</c>. Only
+    /// the value the caller's lookup supplies for the collider moves; the unused one keeps its own key.
+    /// </summary>
+    [Test]
+    public void It_moves_only_the_value_that_supplies_the_colliding_filter()
+    {
+        var plannedQuery = CarrierFilterQuery(
+            new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                [Carrier] = 910001L,
+                ["PAGE_KEYSET"] = 910777L,
+                ["offset"] = 0L,
+                ["limit"] = 25L,
+            }
+        );
+
+        var command = RelationalDocumentStoreRepository.BuildQueryCandidateSelectionCommand(
+            SqlDialect.Mssql,
+            _mssqlReadPlan,
+            plannedQuery
+        );
+        var moved = QueryCandidateCarrierParameterRemap.MoveOffCarrier(plannedQuery, Carrier);
+
+        command
+            .Parameters.Select(static parameter => (parameter.Name, parameter.Value))
+            .Should()
+            .Equal(("@page_keyset_2", 910001L), ("@offset", 0L), ("@limit", 25L));
+        AssertCarrierReferences(command.CommandText, Carrier);
+        CountOf(command.CommandText, "@page_keyset_2").Should().Be(2);
+        moved.ParameterValues[$"{Carrier}_2"].Should().Be(910001L);
+        moved.ParameterValues["PAGE_KEYSET"].Should().Be(910777L, "the unused value keeps its own key");
+        moved.ParameterValues.Keys.Should().NotContain(Carrier);
+        plannedQuery.ParameterValues[Carrier].Should().Be(910001L);
+        plannedQuery.ParameterValues["PAGE_KEYSET"].Should().Be(910777L);
+    }
+
+    /// <summary>
+    /// A read-only value map over a case-insensitive dictionary supplies <c>OFFSET</c> and <c>LIMIT</c> for
+    /// the lowercase names the inventories declare. The remapped command still selects the page, rather
+    /// than taking the zero-size path, and binds the caller's values.
+    /// </summary>
+    [Test]
+    public void It_resolves_declared_parameters_through_the_callers_own_lookup()
+    {
+        var plannedQuery = CarrierFilterQuery(
+            new ReadOnlyDictionary<string, object?>(
+                new Dictionary<string, object?>(StringComparer.OrdinalIgnoreCase)
+                {
+                    [Carrier] = 910001L,
+                    ["OFFSET"] = 50L,
+                    ["LIMIT"] = 25L,
+                }
+            )
+        );
+
+        var command = RelationalDocumentStoreRepository.BuildQueryCandidateSelectionCommand(
+            SqlDialect.Mssql,
+            _mssqlReadPlan,
+            plannedQuery
+        );
+
+        command
+            .Parameters.Select(static parameter => (parameter.Name, parameter.Value))
+            .Should()
+            .Equal(("@page_keyset_2", 910001L), ("@offset", 50L), ("@limit", 25L));
+        AssertCarrierReferences(command.CommandText, Carrier);
+        command
+            .CommandText.Should()
+            .Contain("OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY")
+            .And.NotContain("WHERE 1 = 0", "a 25-row limit selects the page");
+        CountOf(command.CommandText, "@page_keyset_2").Should().Be(2);
+    }
+
+    /// <summary>
     /// The carrier is declared once and referenced exactly by the fill, the selected-key read and the
     /// metadata relation, all under one name.
     /// </summary>
@@ -477,6 +552,30 @@ public class Given_A_Sql_Server_Candidate_Command_With_A_Query_Field_Named_Like_
             .Be(2, "the selected keys and the metadata relation read the carrier");
         carrierToken.Count(batch).Should().Be(4, "declare, fill, and two reads");
     }
+
+    /// <summary>
+    /// A hand-built plan whose filter is named like the carrier in both the page and the count SQL, over
+    /// the caller's own value map.
+    /// </summary>
+    private static PageKeysetSpec.Query CarrierFilterQuery(
+        IReadOnlyDictionary<string, object?> parameterValues
+    ) =>
+        new(
+            new PageDocumentIdSqlPlan(
+                PageDocumentIdSql: "SELECT r.[DocumentId] FROM [edfi].[School] r WHERE r.[SchoolId] = @page_keyset "
+                    + "ORDER BY r.[DocumentId] OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY",
+                TotalCountSql: "SELECT COUNT(1) FROM [edfi].[School] r WHERE r.[SchoolId] = @page_keyset",
+                PageParametersInOrder:
+                [
+                    new QuerySqlParameter(QuerySqlParameterRole.Filter, Carrier),
+                    new QuerySqlParameter(QuerySqlParameterRole.Offset, "offset"),
+                    new QuerySqlParameter(QuerySqlParameterRole.Limit, "limit"),
+                ],
+                TotalCountParametersInOrder: [new QuerySqlParameter(QuerySqlParameterRole.Filter, Carrier)]
+            ),
+            parameterValues,
+            PageOrderingMode.DocumentId
+        );
 
     private static PageKeysetSpec.Query Plan(SqlDialect dialect, IReadOnlyList<string> queryFieldNames) =>
         new RelationalQueryPageKeysetPlanner(dialect).Plan(

@@ -99,7 +99,12 @@ internal static class QueryCandidateCarrierParameterRemap
                     ? [.. totalCountParameters.Select(Move)]
                     : null,
             },
-            ParameterValues = RekeyValues(plannedQuery.ParameterValues, carrierBareName, replacementName),
+            ParameterValues = MoveValues(
+                plannedQuery.ParameterValues,
+                plannedParameters,
+                carrierBareName,
+                replacementName
+            ),
         };
     }
 
@@ -125,32 +130,74 @@ internal static class QueryCandidateCarrierParameterRemap
         return $"{carrierBareName}_{suffix}";
     }
 
-    private static Dictionary<string, object?> RekeyValues(
+    /// <summary>
+    /// Keys the moved plan's values ordinally by the names it declares. Each declared parameter is resolved
+    /// through the caller's own lookup, which may match names its own way, so a value the planned query
+    /// binds is still bound. The one entry that supplied the collider moves to the replacement; every
+    /// other entry keeps its own key. A declared parameter the caller's lookup cannot resolve gets no
+    /// value, so the binder still reports it missing.
+    /// </summary>
+    private static Dictionary<string, object?> MoveValues(
         IReadOnlyDictionary<string, object?> parameterValues,
+        IReadOnlyList<QuerySqlParameter> plannedParameters,
         string carrierBareName,
         string replacementName
     )
     {
-        Dictionary<string, object?> rekeyed = new(
-            parameterValues is Dictionary<string, object?> dictionary
-                ? dictionary.Comparer
-                : StringComparer.Ordinal
-        );
+        Dictionary<string, object?> moved = new(StringComparer.Ordinal);
+        string? colliderName = null;
 
-        foreach (var (name, value) in parameterValues)
+        // In binding order, so when the inventories spell the collider differently its value is the one
+        // the binder looks up first.
+        foreach (var name in plannedParameters.Select(static parameter => parameter.ParameterName))
         {
-            var key = IsCarrier(name, carrierBareName) ? replacementName : name;
+            var isCarrier = IsCarrier(name, carrierBareName);
+            colliderName ??= isCarrier ? name : null;
 
-            if (!rekeyed.TryAdd(key, value))
+            if (parameterValues.TryGetValue(name, out var value))
             {
-                throw new InvalidOperationException(
-                    $"Query parameter values already hold a value named '{key}', so the parameter named "
-                        + $"like the candidate carrier '@{carrierBareName}' cannot move to it."
-                );
+                moved.TryAdd(isCarrier ? replacementName : name, value);
             }
         }
 
-        return rekeyed;
+        var supplierKey = colliderName is null ? null : FindSupplierKey(parameterValues, colliderName);
+
+        foreach (var (key, value) in parameterValues)
+        {
+            if (!string.Equals(key, supplierKey, StringComparison.Ordinal))
+            {
+                moved.TryAdd(key, value);
+            }
+        }
+
+        return moved;
+    }
+
+    /// <summary>
+    /// The key of the entry the caller's lookup returns for <paramref name="declaredName" />: the key
+    /// spelled exactly like it when there is one, otherwise, under a lookup that matched another
+    /// spelling, the only key equal to it ignoring case. <see langword="null" /> when the lookup finds no
+    /// value or the entry cannot be told apart.
+    /// </summary>
+    private static string? FindSupplierKey(
+        IReadOnlyDictionary<string, object?> parameterValues,
+        string declaredName
+    )
+    {
+        if (!parameterValues.ContainsKey(declaredName))
+        {
+            return null;
+        }
+
+        string[] caseVariants =
+        [
+            .. parameterValues.Keys.Where(key =>
+                string.Equals(key, declaredName, StringComparison.OrdinalIgnoreCase)
+            ),
+        ];
+
+        return Array.Find(caseVariants, key => string.Equals(key, declaredName, StringComparison.Ordinal))
+            ?? (caseVariants.Length == 1 ? caseVariants[0] : null);
     }
 
     private static bool IsCarrier(string parameterName, string carrierBareName) =>
