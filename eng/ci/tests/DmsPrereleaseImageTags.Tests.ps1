@@ -311,9 +311,11 @@ Describe 'Release image promotion keeps every platform' {
         }
 
         # Runs the promote step body in a child pwsh, in a scratch tree that holds the real version
-        # helpers, a fake git that lists the given v tags, and a fake promotion script that records
-        # the -Source and -Tag it is called with.
-        function script:Invoke-PromoteStep([string] $Step, [string] $ReleaseRef, [string[]] $TaggedVersion, [string] $ImageName) {
+        # helpers, a fake GitHub releases API, and a fake promotion script that records the -Source
+        # and -Tag it is called with. A release is a version, listed as a full release unless it is
+        # in PrereleaseVersion or DraftVersion. The fake answers two releases a page and returns each
+        # page as one array object, the way Invoke-RestMethod does, and ends with an empty page.
+        function script:Invoke-PromoteStep([string] $Step, [string] $ReleaseRef, [string[]] $ReleasedVersion, [string] $ImageName, [string[]] $PrereleaseVersion = @(), [string[]] $DraftVersion = @()) {
             $repoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
             $root = Join-Path ([System.IO.Path]::GetTempPath()) "promote-step-$([guid]::NewGuid().ToString('N'))"
             try {
@@ -329,18 +331,38 @@ param([string] $Source, [string[]] $Tag)
 @{ Source = $Source; Tag = @($Tag) } | ConvertTo-Json -Compress | Set-Content -LiteralPath $env:PROMOTION_CAPTURE
 '@
 
-                $bin = Join-Path $root 'bin'
-                New-Item -ItemType Directory -Path $bin | Out-Null
-                $lines = @($TaggedVersion | ForEach-Object { "printf '%s\trefs/tags/v$_\n' abc123" })
-                Set-Content -LiteralPath (Join-Path $bin 'git') -Value (@('#!/bin/sh') + $lines)
-                & chmod +x (Join-Path $bin 'git')
+                $releases = @()
+                $releases += @($ReleasedVersion | ForEach-Object { [ordered]@{ tag_name = "v$_"; prerelease = $false; draft = $false } })
+                $releases += @($PrereleaseVersion | ForEach-Object { [ordered]@{ tag_name = "v$_"; prerelease = $true; draft = $false } })
+                $releases += @($DraftVersion | ForEach-Object { [ordered]@{ tag_name = "v$_"; prerelease = $false; draft = $true } })
+                $releases += [ordered]@{ tag_name = 'dms-pre-9.9.9-alpha.0.1'; prerelease = $false; draft = $false }
+                $fixture = Join-Path $root 'releases.json'
+                ConvertTo-Json -InputObject $releases -Depth 4 | Set-Content -LiteralPath $fixture
+                $requests = Join-Path $root 'requests.log'
 
                 $stepPath = Join-Path $root 'step.ps1'
                 Set-Content -LiteralPath $stepPath -Value (Get-WorkflowStepRun $Step)
 
+                # A global function wins over the cmdlet, even for the module code that calls it.
+                $wrapperPath = Join-Path $root 'wrapper.ps1'
+                Set-Content -LiteralPath $wrapperPath -Value @'
+function global:Invoke-RestMethod {
+    param($Uri, $Headers, $Method, $TimeoutSec)
+    Add-Content -LiteralPath $env:REQUEST_LOG -Value $Uri
+    $all = Get-Content -LiteralPath $env:RELEASES_FIXTURE -Raw | ConvertFrom-Json -NoEnumerate
+    $page = [int] ($Uri -replace '^.*[?&]page=([0-9]+).*$', '$1')
+    $slice = @($all | Select-Object -Skip (2 * ($page - 1)) -First 2)
+    Write-Output -NoEnumerate $slice
+}
+. $env:STEP_SCRIPT
+'@
+
                 $saved = @{}
                 $environment = @{
-                    PATH              = "$bin$([System.IO.Path]::PathSeparator)$env:PATH"
+                    GITHUB_REPOSITORY = 'example/running-repo'
+                    RELEASES_FIXTURE  = $fixture
+                    REQUEST_LOG       = $requests
+                    STEP_SCRIPT       = $stepPath
                     RELEASE_REF       = $ReleaseRef
                     IMAGE_NAME        = $ImageName
                     PRE_IMAGE         = "${ImageName}:pre-$($ReleaseRef.TrimStart('v'))"
@@ -352,7 +374,7 @@ param([string] $Source, [string[]] $Tag)
                 }
                 Push-Location -LiteralPath $root
                 try {
-                    $printed = & pwsh -NoProfile -NonInteractive -File $stepPath 2>&1 | ForEach-Object { "$_" }
+                    $printed = & pwsh -NoProfile -NonInteractive -File $wrapperPath 2>&1 | ForEach-Object { "$_" }
                     $exitCode = $LASTEXITCODE
                 }
                 finally {
@@ -368,6 +390,7 @@ param([string] $Source, [string[]] $Tag)
                     Printed  = ($printed -join "`n")
                     Source   = $promotion.Source
                     Tag      = @($promotion.Tag)
+                    Requests = @(if (Test-Path -LiteralPath $requests) { Get-Content -LiteralPath $requests })
                 }
             }
             finally {
@@ -406,21 +429,64 @@ param([string] $Source, [string[]] $Tag)
             }
         }
 
-        It 'writes the floating X.Y tag only when no newer release of its line is tagged' {
+        It 'writes the floating X.Y tag only when no newer release of its line is released' {
             $promote = @(script:Get-PromoteStep $JobId)
             $promote.Count | Should -Be 1 -Because "the $Name job must have exactly one step that runs: $script:promoteCommand"
 
             $image = "example/$JobId"
-            $current = script:Invoke-PromoteStep -Step $promote[0] -ReleaseRef 'v8.2.0' -TaggedVersion '8.1.0', '8.2.0' -ImageName $image
+            $current = script:Invoke-PromoteStep -Step $promote[0] -ReleaseRef 'v8.2.0' -ReleasedVersion '8.1.0', '8.2.0' -ImageName $image
             $current.ExitCode | Should -Be 0 -Because $current.Printed
             $current.Tag | Should -Be @("${image}:8.2.0", "${image}:8.2")
             $current.Source | Should -Be "${image}:pre-8.2.0"
             $current.Printed | Should -Not -Match '::notice::'
 
-            $superseded = script:Invoke-PromoteStep -Step $promote[0] -ReleaseRef 'v8.2.0' -TaggedVersion '8.1.0', '8.2.0', '8.2.1' -ImageName $image
+            $superseded = script:Invoke-PromoteStep -Step $promote[0] -ReleaseRef 'v8.2.0' -ReleasedVersion '8.1.0', '8.2.0', '8.2.1' -ImageName $image
             $superseded.ExitCode | Should -Be 0 -Because $superseded.Printed
             $superseded.Tag | Should -Be @("${image}:8.2.0")
             $superseded.Printed | Should -Match '::notice::.*v8\.2\.1'
+        }
+
+        It 'reads the releases of the running repository, a page at a time, until an empty page' {
+            $promote = @(script:Get-PromoteStep $JobId)
+            $promote.Count | Should -Be 1 -Because "the $Name job must have exactly one step that runs: $script:promoteCommand"
+
+            $result = script:Invoke-PromoteStep -Step $promote[0] -ReleaseRef 'v8.2.0' -ReleasedVersion '8.0.0', '8.1.0', '8.2.0', '8.2.1' -ImageName "example/$JobId"
+            $result.ExitCode | Should -Be 0 -Because $result.Printed
+            $result.Tag | Should -Be @("example/${JobId}:8.2.0") -Because 'the newer release is on the second page'
+            $result.Requests | Should -Be @(
+                'https://api.github.com/repos/example/running-repo/releases?per_page=100&page=1'
+                'https://api.github.com/repos/example/running-repo/releases?per_page=100&page=2'
+                'https://api.github.com/repos/example/running-repo/releases?per_page=100&page=3'
+                'https://api.github.com/repos/example/running-repo/releases?per_page=100&page=4'
+            )
+        }
+
+        It 'writes X.Y while the newer patch of the line is still a pre-release' {
+            $promote = @(script:Get-PromoteStep $JobId)
+            $promote.Count | Should -Be 1 -Because "the $Name job must have exactly one step that runs: $script:promoteCommand"
+
+            $image = "example/$JobId"
+            $result = script:Invoke-PromoteStep -Step $promote[0] -ReleaseRef 'v8.2.0' -ReleasedVersion '8.1.0', '8.2.0' -PrereleaseVersion '8.2.1' -ImageName $image
+            $result.ExitCode | Should -Be 0 -Because $result.Printed
+            $result.Tag | Should -Be @("${image}:8.2.0", "${image}:8.2")
+            $result.Printed | Should -Not -Match '::notice::'
+        }
+
+        It 'writes X.Y while the newer patch of the line is only a draft' {
+            $promote = @(script:Get-PromoteStep $JobId)
+            $promote.Count | Should -Be 1 -Because "the $Name job must have exactly one step that runs: $script:promoteCommand"
+
+            $image = "example/$JobId"
+            $result = script:Invoke-PromoteStep -Step $promote[0] -ReleaseRef 'v8.2.0' -ReleasedVersion '8.1.0', '8.2.0' -DraftVersion '8.2.1' -ImageName $image
+            $result.ExitCode | Should -Be 0 -Because $result.Printed
+            $result.Tag | Should -Be @("${image}:8.2.0", "${image}:8.2")
+        }
+
+        It 'passes the workflow token to the step, which sends it to the releases API' {
+            $promote = @(script:Get-PromoteStep $JobId)
+            $promote.Count | Should -Be 1 -Because "the $Name job must have exactly one step that runs: $script:promoteCommand"
+
+            @($promote[0] -split '\r?\n') | Should -Contain '          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}'
         }
 
         It 'does not pull, tag or push the image on the runner' {

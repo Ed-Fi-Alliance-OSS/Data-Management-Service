@@ -51,6 +51,15 @@ The tag rules in [CI Publishing Credentials](./docs/CI-PUBLISHING-CREDENTIALS.md
 
 Do not use `--verify-tag`, because the tag does not exist yet.
 
+To abandon the release before the flip, delete it together with its tag:
+
+```shell
+gh release delete vX.Y.Z --cleanup-tag
+```
+
+Without `--cleanup-tag` the tag stays, and On Release keeps the pre-releases built for a `v` tag, so `dms-pre-X.Y.Z` and `cs-pre-X.Y.Z` would never be cleaned up.
+The same tag rules let only the release maintainers delete a `v*` tag.
+
 Read the state of the release and the builders:
 
 ```shell
@@ -120,10 +129,12 @@ One On Release run does everything:
   It continues past a failed package and fails at the end, naming each package it could not promote.
   Its summary lists each package with its version and outcome.
 - **Release Tag DMS Image** and **Release Tag Configuration Image** tag the pre-release images as `X.Y.Z` and `X.Y`.
-  `X.Y` is written only for the newest stable release of its line, so a rerun or a dispatch of an older release leaves `X.Y` on the newer one.
+  `X.Y` is written only for the newest full release of its line, that is, a published GitHub Release that is not a pre-release, so a rerun or a dispatch of an older release leaves `X.Y` on the newer one.
+  A pre-release, a draft or a tag with no release does not count.
 - **Verify Release** runs after those four jobs succeed.
   It checks that the released images carry the digest of the pre-release images they came from, and that every package is in the Release view.
-  For an `X.Y` image it follows the same rule: when a newer stable release is on the line, the `X.Y` row passes as not checked and names that release.
+  For an `X.Y` image it follows the same rule: when a newer full release is on the line, the `X.Y` row passes as not checked and names that release.
+  A pre-release, a draft or a tag with no release does not count there either.
   On success it posts `:tada: Ed-Fi API vX.Y.Z released` with a link to the run in Slack.
 
 The three jobs that promote or tag run in the `publishing` environment, so they wait for a reviewer when the environment requires one.
@@ -140,7 +151,7 @@ gh run view <run-id> --json jobs --jq '.jobs[] | [.name, .conclusion] | @tsv'
 Read the images, with no login.
 The `Digest:` line at the top of each output is the digest of the image.
 The digest of `X.Y.Z` must equal the digest of `dms-pre-X.Y.Z`, and likewise for `cs-pre-X.Y.Z` and the Configuration Service image `edfialliance/ed-fi-api-configuration-service`.
-So must the digest of `X.Y`, unless a newer stable release of the line already owns it:
+So must the digest of `X.Y`, unless a newer full release of the line already owns it:
 
 ```shell
 docker buildx imagetools inspect edfialliance/ed-fi-api:dms-pre-X.Y.Z

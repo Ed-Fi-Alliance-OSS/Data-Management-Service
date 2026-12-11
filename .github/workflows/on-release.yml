@@ -195,20 +195,21 @@ jobs:
       - name: Promote DMS Image
         shell: pwsh
         env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           IMAGE_NAME: ${{ steps.prepare-tags.outputs.IMAGE_NAME }}
           PRE_IMAGE: ${{ steps.prepare-tags.outputs.PRE_IMAGE }}
         run: |
-          # X.Y floats to the newest stable release of its line, so a release that a newer one on
-          # the line already followed leaves it alone. The release outcome check reads the same helper.
-          Import-Module ./eng/ci/release-classification.psm1
+          # X.Y floats to the newest full release of its line, so a release that a newer published
+          # one on the line already followed leaves it alone. A pre-release, a draft or a tag with no
+          # release does not count. The release outcome check reads the same helper.
           Import-Module ./eng/ci/release-readiness.psm1
           $version = $env:RELEASE_REF.Substring(1)
-          $tagged = @(Get-ReleaseTagVersion -Remote origin)
-          $newer = Get-NewerReleaseVersion -ReleaseVersion $version -TaggedVersion $tagged
+          $released = @(Get-FullReleaseVersion -Repository $env:GITHUB_REPOSITORY)
+          $newer = Get-NewerReleaseVersion -ReleaseVersion $version -ReleasedVersion $released
           if ($newer) {
             Write-Host "::notice::The floating X.Y tag is left to v$newer, the newer release of this line."
           }
-          $tags = @(Get-ReleaseImageTag -ReleaseVersion $version -TaggedVersion $tagged | ForEach-Object { "${env:IMAGE_NAME}:$_" })
+          $tags = @(Get-ReleaseImageTag -ReleaseVersion $version -ReleasedVersion $released | ForEach-Object { "${env:IMAGE_NAME}:$_" })
           ./eng/ci/Invoke-ReleaseImagePromotion.ps1 -Source $env:PRE_IMAGE -Tag $tags
 
   tag-cs-image:
@@ -259,20 +260,21 @@ jobs:
       - name: Promote Configuration Image
         shell: pwsh
         env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           IMAGE_NAME: ${{ steps.prepare-tags.outputs.IMAGE_NAME }}
           PRE_IMAGE: ${{ steps.prepare-tags.outputs.PRE_IMAGE }}
         run: |
-          # X.Y floats to the newest stable release of its line, so a release that a newer one on
-          # the line already followed leaves it alone. The release outcome check reads the same helper.
-          Import-Module ./eng/ci/release-classification.psm1
+          # X.Y floats to the newest full release of its line, so a release that a newer published
+          # one on the line already followed leaves it alone. A pre-release, a draft or a tag with no
+          # release does not count. The release outcome check reads the same helper.
           Import-Module ./eng/ci/release-readiness.psm1
           $version = $env:RELEASE_REF.Substring(1)
-          $tagged = @(Get-ReleaseTagVersion -Remote origin)
-          $newer = Get-NewerReleaseVersion -ReleaseVersion $version -TaggedVersion $tagged
+          $released = @(Get-FullReleaseVersion -Repository $env:GITHUB_REPOSITORY)
+          $newer = Get-NewerReleaseVersion -ReleaseVersion $version -ReleasedVersion $released
           if ($newer) {
             Write-Host "::notice::The floating X.Y tag is left to v$newer, the newer release of this line."
           }
-          $tags = @(Get-ReleaseImageTag -ReleaseVersion $version -TaggedVersion $tagged | ForEach-Object { "${env:IMAGE_NAME}:$_" })
+          $tags = @(Get-ReleaseImageTag -ReleaseVersion $version -ReleasedVersion $released | ForEach-Object { "${env:IMAGE_NAME}:$_" })
           ./eng/ci/Invoke-ReleaseImagePromotion.ps1 -Source $env:PRE_IMAGE -Tag $tags
 
   # The last word on a release: after every promotion ran, check that the images and packages are
@@ -322,6 +324,7 @@ jobs:
       - name: Check the release outcome
         shell: pwsh
         env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           DMS_IMAGE: ${{ vars.IMAGE_NAME }}
           MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED: ${{ vars.MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED }}
           TEMPLATE_ATTESTATION_SIGNING_ENABLED: ${{ vars.TEMPLATE_ATTESTATION_SIGNING_ENABLED }}
