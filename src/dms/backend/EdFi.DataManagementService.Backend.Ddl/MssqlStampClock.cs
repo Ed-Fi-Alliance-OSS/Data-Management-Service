@@ -8,9 +8,10 @@ namespace EdFi.DataManagementService.Backend.Ddl;
 /// <summary>
 /// Emits the SQL Server transaction-stable stamp clock used by every owner stamp. PostgreSQL's
 /// <c>now()</c> is the transaction start time, so every stamp in one transaction shares a value; SQL
-/// Server's <c>sysutcdatetime()</c> is read per statement. A creating write inserts the root and then
-/// its child and <c>_ext</c> rows as later statements, and each of those restamps the root, so a
-/// per-statement clock would leave <c>ContentLastModifiedAt</c> later than <c>ContentCreatedAt</c>.
+/// Server's <c>sysutcdatetime()</c> is read per statement. A stamp can follow an earlier one in a
+/// transaction, for example a firing that writes a tracked-change row, or a document stamped again
+/// after another. In a creating transaction a per-statement clock would then leave
+/// <c>ContentLastModifiedAt</c> later than <c>ContentCreatedAt</c>.
 /// The first stamp in a transaction stores its clock reading in the session context, keyed by
 /// <c>CURRENT_TRANSACTION_ID()</c>, and later stamps in the same transaction reuse it. A new
 /// transaction never matches the stored key, so it reads the clock again.

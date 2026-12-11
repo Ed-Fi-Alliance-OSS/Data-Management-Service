@@ -51,9 +51,12 @@ internal class ProfileResolutionMiddleware(
 
         // Resolve the profile. A ProfileDataUnavailableException is deliberately not caught here: it
         // must reach CoreExceptionLoggingMiddleware's 503 arm and never become "no profile applies".
+        // The endpoint's project selects among a profile's rules for same-named resources of
+        // different projects, as the write plan does.
         ProfileResolutionResult resolutionResult = await profileService.ResolveProfileAsync(
             parseResult.ParsedHeader,
             requestInfo.Method,
+            requestInfo.ProjectSchema.ProjectName.Value,
             requestInfo.ResourceSchema.ResourceName.Value,
             appContext.ApplicationId,
             tenantId

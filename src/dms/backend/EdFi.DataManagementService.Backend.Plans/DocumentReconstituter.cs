@@ -1020,9 +1020,10 @@ public static class DocumentReconstituter
     }
 
     /// <summary>
-    /// Converts a CLR value from a hydrated row to a <see cref="JsonValue"/>.
+    /// Converts a CLR value from a hydrated row to a <see cref="JsonValue"/>. Profiled writes
+    /// compare current rows with the stored document through this conversion too.
     /// </summary>
-    private static JsonNode ConvertToJsonValue(object value, RelationalScalarType scalarType)
+    internal static JsonNode ConvertToJsonValue(object value, RelationalScalarType scalarType)
     {
         return scalarType.Kind switch
         {

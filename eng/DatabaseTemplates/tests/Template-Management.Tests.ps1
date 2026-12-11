@@ -5,6 +5,9 @@
 
 #Requires -Version 7
 
+[Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidGlobalVars', 'global:DmsSchoolYearBuildEvents', Justification = 'The test shares one event list across mocks in separate module scopes and removes it after each case.')]
+param()
+
 Describe "Get-EducationOrganizationIdsFromSampleData" {
     BeforeAll {
         # Import with the module's own directory as the working directory, matching how the
@@ -1318,6 +1321,86 @@ Describe "Build-Template vendor reuse" {
                 $VendorId -eq 23 -and $ClaimSetName -eq 'EdFiSandbox'
             }
         }
+    }
+}
+
+Describe "Build-Template school-year delivery (DMS-1633)" {
+    BeforeAll {
+        $script:templatesDir = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot ".."))
+        Push-Location $script:templatesDir
+        try {
+            Import-Module (Join-Path $script:templatesDir "Template-Management.psm1") -Force
+        }
+        finally {
+            Pop-Location
+        }
+    }
+
+    AfterEach {
+        Remove-Variable -Name DmsSchoolYearBuildEvents -Scope Global -ErrorAction SilentlyContinue
+    }
+
+    It "SY-T01 inherits the real loader's 1991..2050 default before bulk loading and packaging (<Kind>)" -ForEach @(
+        @{ Kind = "Minimal" }
+        @{ Kind = "Populated" }
+    ) {
+        # Invoke-SchoolYearLoader is deliberately NOT mocked: only its HTTP seam (Invoke-Api inside the
+        # SchoolYear-Loader module) and its current-year source are replaced, so a wrong builder-supplied
+        # bound or a stale module default is observable in the captured request bodies.
+        $global:DmsSchoolYearBuildEvents = [System.Collections.Generic.List[hashtable]]::new()
+        Mock Invoke-Api -ModuleName SchoolYear-Loader {
+            $global:DmsSchoolYearBuildEvents.Add(@{ Kind = "seed"; BaseUrl = [string]$BaseUrl; RelativeUrl = $RelativeUrl; Method = $Method; Headers = $Headers; Body = $Body })
+        }
+        Mock Get-CurrentSchoolYear -ModuleName SchoolYear-Loader { 2040 }
+        Mock Write-Host -ModuleName SchoolYear-Loader {}
+
+        InModuleScope Template-Management -Parameters @{ Kind = $Kind } {
+            param($Kind)
+            Mock Add-CmsClient {}
+            Mock Get-CmsToken { return "cms-token" }
+            Mock Get-DataStore { return @() }
+            Mock Resolve-DataStoreIdForTemplate { return [long]5 }
+            Mock Find-CmsVendorByCompany { return [pscustomobject]@{ id = 23; company = 'Demo Vendor' } }
+            Mock Add-Application { return @{ Id = 1; Key = "key"; Secret = "secret" } }
+            Mock Get-DmsToken { return "bound-dms-token" }
+            Mock Initialize-BulkLoad { return @{} }
+            Mock Get-TemplateBulkLoadTuning { return @{} }
+            Mock Invoke-BulkLoad { $global:DmsSchoolYearBuildEvents.Add(@{ Kind = "bulk" }) }
+            Mock Get-EducatorPreparationSampleFileName { return @() }
+            Mock New-EducatorPreparationFilteredSampleDirectory { return "populated-dir" }
+            Mock Get-EducationOrganizationIdsFromSampleData { return @() }
+            Mock Build-TemplateNuGetPackage { $global:DmsSchoolYearBuildEvents.Add(@{ Kind = "package" }) }
+
+            Build-Template `
+                -TemplateType $Kind `
+                -DmsUrl "http://dms-target" `
+                -CmsUrl "http://cms" `
+                -MinimalSampleDataDirectory "minimal-dir" `
+                -PopulatedSampleDataDirectory "populated-dir" `
+                -Extension "ed-fi" `
+                -ConfigFilePath "config.psd1" `
+                -StandardVersion "5.2.0" `
+                -PackageVersion "1.0.0"
+        }
+
+        $events = @($global:DmsSchoolYearBuildEvents)
+        $seeds = @($events | Where-Object Kind -eq "seed")
+        $seeds.Count | Should -Be 60
+        foreach ($seed in $seeds) {
+            $seed.BaseUrl | Should -Be ([uri]"http://dms-target").ToString()
+            $seed.RelativeUrl | Should -Be "data/ed-fi/schoolYearTypes"
+            $seed.Method | Should -Be "Post"
+            $seed.Headers.Authorization | Should -Be "bearer bound-dms-token"
+        }
+        $bodies = @($seeds | ForEach-Object { $_.Body | ConvertFrom-Json })
+        ($bodies.schoolYear -join ',') | Should -Be ((1991..2050) -join ',')
+        ($bodies | Where-Object currentSchoolYear).schoolYear | Should -Be 2040
+
+        # Ordering: every seed event precedes the first bulk, and the package event follows the last bulk.
+        $sequence = [string[]]@($events | ForEach-Object { $_.Kind })
+        [array]::LastIndexOf($sequence, "seed") | Should -BeLessThan ([array]::IndexOf($sequence, "bulk"))
+        [array]::LastIndexOf($sequence, "bulk") | Should -BeLessThan ([array]::IndexOf($sequence, "package"))
+        @($sequence | Where-Object { $_ -eq "bulk" }).Count | Should -Be ($Kind -eq "Populated" ? 2 : 1)
     }
 }
 

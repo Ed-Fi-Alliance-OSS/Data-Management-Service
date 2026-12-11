@@ -121,6 +121,12 @@ public sealed class Given_Mssql_ExcludeOnlyListedMembersProfile : MssqlApiIntegr
         );
 
     [Test]
+    public Task It_refuses_a_create_omitting_the_title_of_an_object_an_IncludeOnly_rule_does_not_name() =>
+        ExcludeOnlyListedMembersProfileScenario.It_refuses_a_create_omitting_the_title_of_an_object_an_IncludeOnly_rule_does_not_name(
+            Harness
+        );
+
+    [Test]
     public Task It_updates_by_put_through_an_IncludeOnly_rule_that_names_an_inlined_object() =>
         ExcludeOnlyListedMembersProfileScenario.It_updates_by_put_through_an_IncludeOnly_rule_that_names_an_inlined_object(
             Harness
@@ -181,6 +187,154 @@ public sealed class Given_Mssql_ExcludeOnlyListedMembersProfile : MssqlApiIntegr
     [Test]
     public Task It_writes_a_collection_whose_IncludeOnly_rule_lists_its_key_reference_as_an_object() =>
         ExcludeOnlyListedMembersProfileScenario.It_writes_a_collection_whose_IncludeOnly_rule_lists_its_key_reference_as_an_object(
+            Harness
+        );
+
+    [Test]
+    public Task It_reads_the_item_key_an_IncludeOnly_rule_leaves_out() =>
+        ExcludeOnlyListedMembersProfileScenario.It_reads_the_item_key_an_IncludeOnly_rule_leaves_out(Harness);
+
+    [Test]
+    public Task It_updates_by_put_the_items_an_IncludeOnly_rule_keys_by_a_member_it_leaves_out() =>
+        ExcludeOnlyListedMembersProfileScenario.It_updates_by_put_the_items_an_IncludeOnly_rule_keys_by_a_member_it_leaves_out(
+            Harness
+        );
+
+    [Test]
+    public Task It_updates_by_post_the_items_an_IncludeOnly_rule_keys_by_a_member_it_leaves_out() =>
+        ExcludeOnlyListedMembersProfileScenario.It_updates_by_post_the_items_an_IncludeOnly_rule_keys_by_a_member_it_leaves_out(
+            Harness
+        );
+
+    [Test]
+    public Task It_creates_through_an_IncludeOnly_rule_that_leaves_out_the_item_key() =>
+        ExcludeOnlyListedMembersProfileScenario.It_creates_through_an_IncludeOnly_rule_that_leaves_out_the_item_key(
+            Harness
+        );
+
+    [Test]
+    public Task It_reads_and_writes_the_key_member_an_IncludeOnly_object_rule_leaves_out_of_the_reference() =>
+        ExcludeOnlyListedMembersProfileScenario.It_reads_and_writes_the_key_member_an_IncludeOnly_object_rule_leaves_out_of_the_reference(
+            Harness
+        );
+
+    [Test]
+    public Task It_updates_a_school_omitting_the_required_scalar_an_ExcludeOnly_rule_lists() =>
+        ExcludeOnlyListedMembersProfileScenario.It_updates_a_school_omitting_the_required_scalar_an_ExcludeOnly_rule_lists(
+            Harness
+        );
+
+    [Test]
+    public Task It_refuses_a_create_omitting_the_required_scalar_an_ExcludeOnly_rule_lists() =>
+        ExcludeOnlyListedMembersProfileScenario.It_refuses_a_create_omitting_the_required_scalar_an_ExcludeOnly_rule_lists(
+            Harness
+        );
+
+    [Test]
+    public Task It_updates_a_school_omitting_the_required_scalar_an_IncludeOnly_rule_leaves_out() =>
+        ExcludeOnlyListedMembersProfileScenario.It_updates_a_school_omitting_the_required_scalar_an_IncludeOnly_rule_leaves_out(
+            Harness
+        );
+
+    [Test]
+    public Task It_refuses_a_create_omitting_the_required_scalar_an_IncludeOnly_rule_leaves_out() =>
+        ExcludeOnlyListedMembersProfileScenario.It_refuses_a_create_omitting_the_required_scalar_an_IncludeOnly_rule_leaves_out(
+            Harness
+        );
+
+    [Test]
+    public Task It_updates_a_course_omitting_the_hidden_scalar_of_an_item_an_IncludeOnly_rule_leaves_out() =>
+        ExcludeOnlyListedMembersProfileScenario.It_updates_a_course_omitting_the_hidden_scalar_of_an_item_an_IncludeOnly_rule_leaves_out(
+            Harness
+        );
+
+    [Test]
+    public Task It_refuses_a_create_omitting_the_hidden_scalar_of_an_item_an_IncludeOnly_rule_leaves_out() =>
+        ExcludeOnlyListedMembersProfileScenario.It_refuses_a_create_omitting_the_hidden_scalar_of_an_item_an_IncludeOnly_rule_leaves_out(
+            Harness
+        );
+
+    [Test]
+    public Task It_keeps_the_excluded_required_descriptor_of_a_matched_item_and_refuses_a_new_item() =>
+        ExcludeOnlyListedMembersProfileScenario.It_keeps_the_excluded_required_descriptor_of_a_matched_item_and_refuses_a_new_item(
+            Harness
+        );
+
+    [Test]
+    public Task It_updates_by_put_an_item_whose_filter_tests_a_member_the_rule_hides() =>
+        ExcludeOnlyListedMembersProfileScenario.It_updates_by_put_an_item_whose_filter_tests_a_member_the_rule_hides(
+            Harness
+        );
+
+    [Test]
+    public Task It_updates_by_post_an_item_whose_filter_tests_a_member_the_rule_hides() =>
+        ExcludeOnlyListedMembersProfileScenario.It_updates_by_post_an_item_whose_filter_tests_a_member_the_rule_hides(
+            Harness
+        );
+
+    [Test]
+    public Task It_leaves_out_on_read_an_item_without_the_value_its_IncludeOnly_filter_tests() =>
+        ExcludeOnlyListedMembersProfileScenario.It_leaves_out_on_read_an_item_without_the_value_its_IncludeOnly_filter_tests(
+            Harness
+        );
+
+    [Test]
+    public Task It_refuses_an_object_a_write_adds_to_a_stored_item_when_the_profile_hides_its_required_member() =>
+        ExcludeOnlyListedMembersProfileScenario.It_refuses_an_object_a_write_adds_to_a_stored_item_when_the_profile_hides_its_required_member(
+            Harness
+        );
+
+    [Test]
+    public Task It_updates_the_object_a_stored_item_has_omitting_the_required_member_the_profile_hides() =>
+        ExcludeOnlyListedMembersProfileScenario.It_updates_the_object_a_stored_item_has_omitting_the_required_member_the_profile_hides(
+            Harness
+        );
+
+    [Test]
+    public Task It_matches_a_stored_item_whose_reference_a_write_names_in_another_letter_case() =>
+        ExcludeOnlyListedMembersProfileScenario.It_matches_a_stored_item_whose_reference_a_write_names_in_another_letter_case(
+            Harness
+        );
+
+    [Test]
+    public Task It_matches_a_stored_item_whose_reference_a_write_names_in_a_spelling_the_collation_equates() =>
+        ExcludeOnlyListedMembersProfileScenario.It_matches_a_stored_item_whose_reference_a_write_names_in_a_spelling_the_collation_equates(
+            Harness
+        );
+
+    [Test]
+    public Task It_leaves_out_and_keeps_the_collection_an_ExcludeOnly_property_names() =>
+        ExcludeOnlyListedMembersProfileScenario.It_leaves_out_and_keeps_the_collection_an_ExcludeOnly_property_names(
+            Harness
+        );
+
+    [Test]
+    public Task It_refuses_a_create_missing_the_collection_an_ExcludeOnly_property_names() =>
+        ExcludeOnlyListedMembersProfileScenario.It_refuses_a_create_missing_the_collection_an_ExcludeOnly_property_names(
+            Harness
+        );
+
+    [Test]
+    public Task It_leaves_out_and_keeps_the_object_an_ExcludeOnly_property_names() =>
+        ExcludeOnlyListedMembersProfileScenario.It_leaves_out_and_keeps_the_object_an_ExcludeOnly_property_names(
+            Harness
+        );
+
+    [Test]
+    public Task It_refuses_a_read_through_an_IncludeOnly_property_that_names_a_collection() =>
+        ExcludeOnlyListedMembersProfileScenario.It_refuses_a_read_through_an_IncludeOnly_property_that_names_a_collection(
+            Harness
+        );
+
+    [Test]
+    public Task It_reads_through_an_IncludeOnly_extension_property_that_names_a_reference() =>
+        ExcludeOnlyListedMembersProfileScenario.It_reads_through_an_IncludeOnly_extension_property_that_names_a_reference(
+            Harness
+        );
+
+    [Test]
+    public Task It_refuses_a_write_through_an_IncludeOnly_property_that_names_an_object() =>
+        ExcludeOnlyListedMembersProfileScenario.It_refuses_a_write_through_an_IncludeOnly_property_that_names_an_object(
             Harness
         );
 

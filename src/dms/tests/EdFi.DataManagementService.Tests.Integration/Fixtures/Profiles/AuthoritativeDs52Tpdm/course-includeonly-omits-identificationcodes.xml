@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    An IncludeOnly rule that leaves out the required identificationCodes collection of a Course,
+    whose items require identificationCode and are keyed by courseIdentificationSystemDescriptor.
+    As in the ODS/API, a PUT or a POST that updates may send an item without identificationCode and
+    keeps the stored item, and a POST that creates is refused.
+-->
+<Profile name="Course-IncludeOnly-Omits-IdentificationCodes">
+    <Resource name="Course">
+        <WriteContentType memberSelection="IncludeOnly">
+            <Property name="courseTitle" />
+            <Property name="numberOfParts" />
+        </WriteContentType>
+    </Resource>
+</Profile>

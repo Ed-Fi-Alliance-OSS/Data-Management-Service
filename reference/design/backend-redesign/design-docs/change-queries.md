@@ -578,10 +578,10 @@ write, a newly written document can have `ChangeVersion == newestChangeVersion`,
 but gaps remain possible when transactions reserve sequence values without
 committing visible rows. Because `minChangeVersion` and `maxChangeVersion`
 filters are inclusive, using `minChangeVersion = watermark` intentionally
-includes records stamped at that exact boundary. Snapshot extractors must still
-account for in-flight transactions as described below; blindly advancing to
-`watermark + 1` can skip rows whose sequence values were visible before their
-transactions committed.
+includes records stamped at that exact boundary. Extractors must still account
+for in-flight transactions as described below, with or without a snapshot;
+blindly advancing to `watermark + 1` can skip rows whose sequence values were
+visible before their transactions committed.
 
 The generated SQL used to fulfill the request is:
 
@@ -940,6 +940,8 @@ Repeating (on a schedule):
 
 Ed-Fi provides the [API Publisher](https://github.com/Ed-Fi-Alliance-OSS/Ed-Fi-API-Publisher), which follows this process out of the box.
 
+As written, the process skips a change whose transaction was still open when step 2 read the newest ChangeVersion. That change commits with a version at or below the value saved in step 5, and step 1 of every later run starts above it. See [Disregarding uncommitted transactions](#disregarding-uncommitted-transactions) for how a tool avoids that.
+
 #### Order of operations
 
 The execution order above (KeyChanges -> Upserts -> Deletes) is important because:
@@ -1011,15 +1013,19 @@ Mitigations:
 
 - Take note of the failed entries and retry them on the next synchronization run (requires local storage)
 
-#### Disregarding uncommitted transactions when using snapshots
+#### Disregarding uncommitted transactions
 
 The `/availableChangeVersions` endpoint calculates the NewestChangeVersion by retrieving the latest value from the `changes.ChangeVersionSequence`. The sequence's maximum value includes changes from uncommitted transactions. If someone creates a snapshot in the middle of a long-running transaction, such as a cascading identity change, the snapshot will not include the uncommitted transaction's changes. However, the `/availableChangeVersions` endpoint will return a NewestChangeVersion that includes the uncommitted changes.
+
+The same happens without a snapshot. A transaction that is still open when the tool reads the NewestChangeVersion can commit after the tool has extracted the resource it changed. Its changes then appear with versions at or below that NewestChangeVersion. On SQL Server this is the behavior with `READ_COMMITTED_SNAPSHOT ON`, which DMS provisioning enables. With that option off, a read whose window includes the open transaction's version waits for that transaction instead, and fails if its command timeout expires first.
+
+A document that several consecutive statements of one transaction change keeps the version that the first of them allocated. Its version is therefore allocated, but not visible, from that first statement until the commit.
 
 Synchronization tools store and use the NewestChangeVersion as the MinChangeVersion for the upcoming synchronization run, which skips the changes from the uncommitted transactions and leads to silent desynchronization.
 
 Mitigations:
 
-- Subtract a predefined number from the MinChangeVersion filter so that uncommitted transaction changes from the previous run get caught. Naturally, some changes will get applied twice.
+- Subtract a predefined number from the MinChangeVersion filter so that uncommitted transaction changes from the previous run get caught. The number has to cover the versions that all writers allocate while one transaction is open. Naturally, some changes will get applied twice.
 - Subtract a predefined number from the MaxChangeVersion filter (not recommended when using snapshots, see below).
 
 #### Subtracting an amount from the MaxChangeVersion while using snapshots
@@ -1310,7 +1316,7 @@ Do not receive the columns:
 
 1. `dms.Document.ContentVersion` remains the lock/concurrency and enqueue authority; the root/descriptor owns its timestamp. Stamps are server-maintained by defaults, `*_Stamp` triggers and the explicit representation-restamp utility; the relational write path MUST NOT include `ContentVersion`, `ContentLastModifiedAt` or `ContentCreatedAt` in client-writable column projections.
 2. For every committed transaction, `<root>.ContentVersion = dms.Document.ContentVersion` for the same `DocumentId`; the authoritative owner timestamp and representation must belong to that version. This also applies to `dms.Descriptor`, joined by its unique `DocumentId`, not its compact `DescriptorId`.
-3. For representation-changing updates and deletes, a trigger fire allocates exactly one `dms.ChangeVersionSequence` value per affected document and writes it to both `dms.Document` and the mirror, captured via `OUTPUT` (SQL Server) / `RETURNING` (PostgreSQL). Root-resource and descriptor inserts are the exception: `dms.Document` defaults allocate the initial content stamp before the root/descriptor row is inserted, and the root/descriptor insert trigger copies that existing version and initializes its own UTC timestamp and creation time without allocating another content version. Owner timestamps are generated directly on the surviving root/descriptor, never captured from `dms.Document`. `NEXT VALUE FOR` MUST NOT be invoked a second time for the same document in the same fire.
+3. For representation-changing updates and deletes, a trigger fire allocates at most one `dms.ChangeVersionSequence` value per affected document and writes it to both `dms.Document` and the mirror, captured via `OUTPUT` (SQL Server) / `RETURNING` (PostgreSQL). A fire that touches only a document the current transaction has already stamped allocates nothing (see "Stamp marker" below), so the consecutive statements of a transaction on one document allocate one value. Root-resource and descriptor inserts are the exception: `dms.Document` defaults allocate the initial content stamp before the root/descriptor row is inserted, and the root/descriptor insert trigger copies that existing version and initializes its own UTC timestamp and creation time without allocating another content version. Owner timestamps are generated directly on the surviving root/descriptor, never captured from `dms.Document`. `NEXT VALUE FOR` MUST NOT be invoked a second time for the same document in the same fire.
 4. There is no separate document-level identity counter; identity-projection changes are handled by the key-change workset and do not add extra mirrored document columns.
 5. The `affectedDocs` CTE inside each `*_Stamp` trigger MUST exclude rows whose `inserted` / `deleted` images differ **only** in the owner metadata columns (`ContentVersion`, `ContentLastModifiedAt`, `ContentCreatedAt`): the generated value diff omits all three. This tightens the existing "no-op updates are not representation changes" rule from [update-tracking.md](update-tracking.md) §"Stamping rules" and is the mechanism that keeps nested-trigger fire safe when a child / `_ext` trigger writes the root stamps.
 6. On SQL Server, the root-resource and descriptor content stamps MUST be **skipped outright** — not merely evaluated to an empty workset — when the firing cannot change anything. Invariant 5 makes the workset empty; it does not stop the optimizer from resolving the join against `dms.Document` to discover that, and that resolution takes update locks on rows the statement will never modify. The guard is `IF EXISTS (SELECT 1 FROM deleted) AND (NOT EXISTS (SELECT 1 FROM inserted) OR UPDATE(<stored column>) OR …)`, which closes two cases in one predicate: a pure `INSERT`, where both `affectedDocs` branches require a matching `deleted` row; and a stamp-only re-firing, where `deleted` is non-empty but no stored column appears in the `SET` clause. `UPDATE(column)` is a **performance pre-filter only** — it reports SET-clause membership, not value change — so it MUST range over exactly the stored columns the invariant-5 value diff uses (never the three owner metadata columns), and that diff remains authoritative. The child / `_ext` shape is deliberately unguarded: its inserted-side branch legitimately matches pure inserts, because a new collection row must stamp its root document.
@@ -1334,9 +1340,25 @@ PostgreSQL is the same shape with `DEFAULT 0` and `now()` defaults and `timestam
 
 The `ContentCreatedAt` default only satisfies `NOT NULL` before the stamping trigger runs. On SQL Server the default reads `sysutcdatetime()` separately from the `AFTER` trigger, so the root and descriptor insert firings overwrite both timestamps from one value (see the trigger excerpt below). PostgreSQL's `now()` is the transaction start time, so its root `BEFORE` trigger and descriptor `AFTER` trigger assign both columns the same value.
 
-Every SQL Server `*_Stamp` trigger owner stamp takes its timestamp from a transaction-stable clock, matching PostgreSQL's `now()`: the first trigger stamp in a transaction reads `sysutcdatetime()` and stores it in the session context keyed by `CURRENT_TRANSACTION_ID()`, and later trigger stamps in that transaction reuse it. A creating write inserts the root and then its child and `_ext` rows as later statements; without the shared value, their restamps would leave the root's `ContentLastModifiedAt` later than its `ContentCreatedAt`.
+Every SQL Server `*_Stamp` trigger owner stamp takes its timestamp from a transaction-stable clock, matching PostgreSQL's `now()`: the first trigger stamp in a transaction reads `sysutcdatetime()` and stores it in the session context keyed by `CURRENT_TRANSACTION_ID()`, and later trigger stamps in that transaction reuse it. A stamp can still follow an earlier one in a transaction, for example a firing that writes a tracked-change row, or a document stamped again after another. Without the shared value, such a stamp in a creating transaction would leave the root's `ContentLastModifiedAt` later than its `ContentCreatedAt`.
 
-The mirror `ContentVersion` default is a non-null sentinel, not a real change-version allocation. The production write path always goes through the `*_Stamp` trigger. Root-resource and descriptor inserts copy the existing document version initialized by its default and initialize the owner timestamp. Updates, deletes, child writes, and `_ext` writes allocate a fresh `dms.Document.ContentVersion` and mirror that captured value to surviving owners while generating their timestamps. A deleted root/descriptor has no owner timestamp to update; its allocated version still feeds history.
+The mirror `ContentVersion` default is a non-null sentinel, not a real change-version allocation. The production write path always goes through the `*_Stamp` trigger. Root-resource and descriptor inserts copy the existing document version initialized by its default and initialize the owner timestamp. Updates, deletes, child writes, and `_ext` writes allocate a fresh `dms.Document.ContentVersion` and mirror that captured value to surviving owners while generating their timestamps, unless the firing touches only a document the transaction has already stamped (see "Stamp marker" below). A deleted root/descriptor has no owner timestamp to update; its allocated version still feeds history.
+
+**Stamp marker (one stamp per document per transaction).** The first stamp of a document in a transaction records a marker: the transaction, the document and the version it was given. A later firing in the same transaction returns before any other work when every row it sees belongs to the marker document and a seek by `DocumentId` shows that `dms.Document` still holds the marker version. One API write that changes several tables of a document therefore allocates one version and fires the projection-enqueue trigger once. The version is allocated at the first of those statements; see [Disregarding uncommitted transactions](#disregarding-uncommitted-transactions) for what that means for extraction tools.
+
+- **PostgreSQL** keeps the marker in the transaction-local settings `dms.stamped_transaction`, `dms.stamped_document` and `dms.stamped_version`. A session can set the same names itself, and such a value outlives its transaction. A firing therefore reads the document and the version only when `dms.stamped_transaction` equals `pg_current_xact_id_if_assigned()`. That comparison is text against text, and the two casts are statements of their own behind it, so a value that does not carry the current transaction's id can neither match nor fail a cast.
+- **SQL Server** keeps it in the session-context keys `dms.MarkerTransactionId`, `dms.MarkerDatabaseId`, `dms.MarkerDocumentId` and `dms.MarkerContentVersion`, separate from the stamp clock's keys. A hit requires `CURRENT_TRANSACTION_ID()` and `DB_ID()` to match: session context belongs to the connection, and one transaction can change two DMS databases.
+- **The version check is required.** On SQL Server, session context survives a rollback to a savepoint, so the marker can name a version that was rolled back. PostgreSQL rolls the settings back with the savepoint; the check is kept there so that the marker is never trusted without the row agreeing.
+- **A firing that writes a tracked-change row always allocates a fresh version**, because those rows are keyed by `ChangeVersion` alone. That is every root delete, and an identity change of a root that tracks key changes. The key change records its version as the marker; a root delete records nothing. An identity change of a root that tracks no key changes is stamped like a change of any other column.
+- **The marker holds one document.** A firing that stamps several documents takes the set-based path and records no marker. A document is therefore stamped again after the transaction stamped another document in between, and by a statement that changes rows of several documents. A statement over several roots differs by engine. On SQL Server it is one firing and stamps every root; a `MERGE` is one firing per action. On PostgreSQL the root trigger fires once per row, so each row is a firing for one document: the root that holds the marker is not stamped again when the statement reaches it before any other root, and the statement leaves the marker of the root it reached last.
+- **A root insert** copies the document row's version and records it as the marker. PostgreSQL's root trigger fires before the insert, also for an upsert (`INSERT ... ON CONFLICT`) whose row conflicts and is never inserted, so it records the marker only when the root row does not exist yet. [update-tracking.md](update-tracking.md) §"Initialization on insert (normative)" covers a root inserted in a later transaction than its document row.
+
+Two API requests still allocate more than one version for a document. DMS-1723 accepted both:
+
+- A PUT that changes the identity and also removes collection or extension rows allocates two. The removals are sent before the root update, and the key change then takes a version of its own.
+- On PostgreSQL, a PUT whose identity change cascades to other documents and that also adds or changes its own collection rows allocates one version more than the documents it changes. The root trigger there fires before the row is updated, so the cascade's stamps replace the marker. On SQL Server the root trigger fires after the cascade and the marker stays.
+
+The alternatives that the DMS-1575 spike measured and rejected are in its findings: [the ticket's proposal](../../../spikes/DMS-1575/stamp-trigger-findings.md#the-tickets-proposal) and [those measured](../../../spikes/DMS-1575/stamp-trigger-findings.md#alternatives-measured).
 
 **`dms.Descriptor` has two ResourceKeyId-leading paging indexes.** Descriptor GET-many page
 selection roots on `dms.Descriptor` and uses `ResourceKeyId` as the authoritative,
@@ -1406,14 +1428,49 @@ AS
 BEGIN
     SET NOCOUNT ON;
 
+    IF NOT EXISTS (SELECT 1 FROM inserted) AND NOT EXISTS (SELECT 1 FROM deleted)
+        RETURN;
+
+    -- Stamp marker. An UPDATE firing returns here when the current transaction, in this
+    -- database, has already stamped the one document it touches, no identity column changed
+    -- and dms.Document still holds the marker version. Root INSERT and DELETE firings never
+    -- take this exit. Child / _ext triggers run the same check for all three firing kinds,
+    -- without the identity term.
+    IF EXISTS (SELECT 1 FROM inserted) AND EXISTS (SELECT 1 FROM deleted)
+    BEGIN
+        DECLARE @markerDocumentId bigint;
+        DECLARE @markerContentVersion bigint;
+        IF CAST(SESSION_CONTEXT(N'dms.MarkerTransactionId') AS bigint) = CURRENT_TRANSACTION_ID()
+            AND CAST(SESSION_CONTEXT(N'dms.MarkerDatabaseId') AS int) = DB_ID()
+        BEGIN
+            SET @markerDocumentId = CAST(SESSION_CONTEXT(N'dms.MarkerDocumentId') AS bigint);
+            SET @markerContentVersion = CAST(SESSION_CONTEXT(N'dms.MarkerContentVersion') AS bigint);
+        END
+        IF @markerDocumentId IS NOT NULL
+        BEGIN
+            IF NOT EXISTS (SELECT 1 FROM inserted WHERE [DocumentId] <> @markerDocumentId OR [DocumentId] IS NULL)
+                AND NOT EXISTS (SELECT 1 FROM deleted WHERE [DocumentId] <> @markerDocumentId OR [DocumentId] IS NULL)
+                AND NOT EXISTS (
+                    SELECT 1 FROM inserted i INNER JOIN deleted del ON del.[DocumentId] = i.[DocumentId]
+                    WHERE (i.[GradeTypeDescriptor_DescriptorId] <> del.[GradeTypeDescriptor_DescriptorId]
+                            OR (i.[GradeTypeDescriptor_DescriptorId] IS NULL AND del.[GradeTypeDescriptor_DescriptorId] IS NOT NULL)
+                            OR (i.[GradeTypeDescriptor_DescriptorId] IS NOT NULL AND del.[GradeTypeDescriptor_DescriptorId] IS NULL))
+                        -- OR the same comparison for each of the other identity projection columns
+                    )
+                AND EXISTS (SELECT 1 FROM [dms].[Document] WHERE [DocumentId] = @markerDocumentId AND [ContentVersion] = @markerContentVersion)
+                RETURN;
+        END
+    END
+
     DECLARE @stamped TABLE (
         [DocumentId] bigint NOT NULL PRIMARY KEY,
         [ContentVersion] bigint NOT NULL
     );
 
     -- Root-resource INSERT rows copy the dms.Document defaults that were allocated when
-    -- the document row was created. Child / _ext INSERT rows still flow through
-    -- affectedDocs below because they change an existing root document.
+    -- the document row was created. Child / _ext INSERT rows flow through affectedDocs
+    -- below because they change an existing root document, unless that document holds the
+    -- stamp marker: they then return at the marker check and stamp nothing.
     INSERT INTO @stamped ([DocumentId], [ContentVersion])
     SELECT d.[DocumentId], d.[ContentVersion]
     FROM [dms].[Document] d
@@ -1483,6 +1540,21 @@ BEGIN
             SET @stampedAt = sysutcdatetime();
             EXEC sys.sp_set_session_context @key = N'dms.StampedAt', @value = @stampedAt;
             EXEC sys.sp_set_session_context @key = N'dms.StampTransactionId', @value = @stampTransactionId;
+        END
+        -- A stamp of one document records the marker before the owner UPDATE below, so the
+        -- root-trigger firing that UPDATE causes returns at the marker check. A root DELETE
+        -- firing records nothing; child / _ext triggers omit the inserted test.
+        IF (SELECT COUNT(*) FROM @stamped) = 1 AND EXISTS (SELECT 1 FROM inserted)
+        BEGIN
+            DECLARE @newMarkerTransactionId bigint = CURRENT_TRANSACTION_ID();
+            DECLARE @newMarkerDatabaseId int = DB_ID();
+            DECLARE @newMarkerDocumentId bigint;
+            DECLARE @newMarkerContentVersion bigint;
+            SELECT @newMarkerDocumentId = [DocumentId], @newMarkerContentVersion = [ContentVersion] FROM @stamped;
+            EXEC sys.sp_set_session_context @key = N'dms.MarkerTransactionId', @value = @newMarkerTransactionId;
+            EXEC sys.sp_set_session_context @key = N'dms.MarkerDatabaseId', @value = @newMarkerDatabaseId;
+            EXEC sys.sp_set_session_context @key = N'dms.MarkerDocumentId', @value = @newMarkerDocumentId;
+            EXEC sys.sp_set_session_context @key = N'dms.MarkerContentVersion', @value = @newMarkerContentVersion;
         END
         IF EXISTS (SELECT 1 FROM deleted)
         BEGIN

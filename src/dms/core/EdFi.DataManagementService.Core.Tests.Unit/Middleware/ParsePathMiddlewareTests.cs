@@ -195,7 +195,9 @@ public class ParsePathMiddlewareTests
             );
         services.AddSingleton(applicationContextProvider);
         var profileService = A.Fake<IProfileService>();
-        A.CallTo(() => profileService.ResolveProfileAsync(null, RequestMethod.GET, "AcademicWeek", 1, null))
+        A.CallTo(() =>
+                profileService.ResolveProfileAsync(null, RequestMethod.GET, "Ed-Fi", "AcademicWeek", 1, null)
+            )
             .Returns(ProfileResolutionResult.NoProfileApplies());
         services.AddSingleton(profileService);
         services.AddTransient<ProfileResolutionMiddleware>();

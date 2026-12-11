@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    An ExcludeOnly rule that lists the required nameOfInstitution scalar. As in the ODS/API, a PUT
+    or a POST that updates may omit it and keeps the stored name, and a POST that creates is refused.
+-->
+<Profile name="School-Excludes-NameOfInstitution">
+    <Resource name="School">
+        <WriteContentType memberSelection="ExcludeOnly">
+            <Property name="nameOfInstitution" />
+        </WriteContentType>
+    </Resource>
+</Profile>

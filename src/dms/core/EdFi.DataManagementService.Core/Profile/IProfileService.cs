@@ -64,6 +64,9 @@ internal interface IProfileService
     /// </summary>
     /// <param name="parsedHeader">The parsed profile header, or null if no profile header was provided</param>
     /// <param name="method">The HTTP request method</param>
+    /// <param name="projectName">The name of the project of the resource being requested, such as
+    /// "Ed-Fi", from the endpoint. A profile's rules for a resource of the same name in another
+    /// project do not apply.</param>
     /// <param name="resourceName">The resource name being requested (singular form from path)</param>
     /// <param name="applicationId">The application ID from client authorization</param>
     /// <param name="tenantId">Optional tenant ID for multi-tenant deployments</param>
@@ -71,6 +74,7 @@ internal interface IProfileService
     Task<ProfileResolutionResult> ResolveProfileAsync(
         ParsedProfileHeader? parsedHeader,
         RequestMethod method,
+        string projectName,
         string resourceName,
         long applicationId,
         string? tenantId
@@ -133,14 +137,17 @@ internal interface IProfileService
     /// <param name="profileName">The name of the profile</param>
     /// <param name="tenantId">Optional tenant identifier for multi-tenant deployments</param>
     /// <param name="baseSpecificationProvider">A function that returns the base OpenAPI specification before request-specific endpoint metadata is applied</param>
-    /// <param name="resourceIdentityMembers">The top-level identity members of each resource, keyed by lowercase resource name, from the same API schema as the base specification</param>
+    /// <param name="resourceIdentityMembers">The top-level identity members of each resource, keyed by lowercase project endpoint name and lowercase resource name, from the same API schema as the base specification</param>
     /// <param name="apiSchemaLoadId">The API schema version/load ID for cache invalidation</param>
     /// <returns>The filtered OpenAPI specification, or null if profile not found</returns>
     Task<JsonNode?> GetProfileOpenApiSpecAsync(
         string profileName,
         string? tenantId,
         Func<JsonNode> baseSpecificationProvider,
-        IReadOnlyDictionary<string, IReadOnlySet<string>> resourceIdentityMembers,
+        IReadOnlyDictionary<
+            (string ProjectEndpointName, string ResourceName),
+            IReadOnlySet<string>
+        > resourceIdentityMembers,
         Guid apiSchemaLoadId
     );
 }

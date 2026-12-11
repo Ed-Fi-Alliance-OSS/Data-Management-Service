@@ -1134,6 +1134,8 @@ CREATE OR REPLACE FUNCTION "edfi"."TF_TR_ProfileRootOnlyMergeItem_Stamp"()
 RETURNS TRIGGER AS $func$
 DECLARE
     _stampedContentVersion bigint;
+    _markerDocumentId bigint;
+    _markerContentVersion bigint;
 BEGIN
     IF TG_OP = 'DELETE' THEN
         UPDATE "dms"."Document"
@@ -1157,6 +1159,18 @@ BEGIN
     IF TG_OP = 'UPDATE' AND NOT (OLD."DocumentId" IS DISTINCT FROM NEW."DocumentId" OR OLD."PrimarySchoolTypeDescriptor_DescriptorId_Present" IS DISTINCT FROM NEW."PrimarySchoolTypeDescriptor_DescriptorId_Present" OR OLD."PrimarySchoolTypeDescriptor_Unified_DescriptorId" IS DISTINCT FROM NEW."PrimarySchoolTypeDescriptor_Unified_DescriptorId" OR OLD."SecondarySchoolTypeDescriptor_DescriptorId_Present" IS DISTINCT FROM NEW."SecondarySchoolTypeDescriptor_DescriptorId_Present" OR OLD."StudentReference_DocumentId" IS DISTINCT FROM NEW."StudentReference_DocumentId" OR OLD."StudentReference_StudentUniqueId" IS DISTINCT FROM NEW."StudentReference_StudentUniqueId" OR OLD."DisplayName" IS DISTINCT FROM NEW."DisplayName" OR OLD."ProfileRootOnlyMergeItemId" IS DISTINCT FROM NEW."ProfileRootOnlyMergeItemId" OR OLD."ProfileScopeClearableText" IS DISTINCT FROM NEW."ProfileScopeClearableText" OR OLD."ProfileScopePreservedText" IS DISTINCT FROM NEW."ProfileScopePreservedText") THEN
         RETURN NEW;
     END IF;
+    IF TG_OP = 'UPDATE' THEN
+        IF current_setting('dms.stamped_transaction', true) = pg_current_xact_id_if_assigned()::text THEN
+            _markerDocumentId := current_setting('dms.stamped_document', true)::bigint;
+            _markerContentVersion := current_setting('dms.stamped_version', true)::bigint;
+        END IF;
+        IF _markerDocumentId = NEW."DocumentId"
+            AND OLD."DocumentId" = NEW."DocumentId"
+            AND NOT (OLD."ProfileRootOnlyMergeItemId" IS DISTINCT FROM NEW."ProfileRootOnlyMergeItemId")
+            AND EXISTS (SELECT 1 FROM "dms"."Document" md WHERE md."DocumentId" = _markerDocumentId AND md."ContentVersion" = _markerContentVersion) THEN
+            RETURN NEW;
+        END IF;
+    END IF;
     IF TG_OP = 'INSERT' THEN
         SELECT "ContentVersion"
         INTO STRICT _stampedContentVersion
@@ -1165,6 +1179,11 @@ BEGIN
         NEW."ContentVersion" := _stampedContentVersion;
         NEW."ContentLastModifiedAt" := now();
         NEW."ContentCreatedAt" := NEW."ContentLastModifiedAt";
+        IF NOT EXISTS (SELECT 1 FROM "edfi"."ProfileRootOnlyMergeItem" existing WHERE existing."DocumentId" = NEW."DocumentId") THEN
+            PERFORM set_config('dms.stamped_transaction', pg_current_xact_id()::text, true);
+            PERFORM set_config('dms.stamped_document', NEW."DocumentId"::text, true);
+            PERFORM set_config('dms.stamped_version', _stampedContentVersion::text, true);
+        END IF;
     ELSIF TG_OP = 'UPDATE' THEN
         UPDATE "dms"."Document"
         SET "ContentVersion" = nextval('"dms"."ChangeVersionSequence"')
@@ -1172,6 +1191,9 @@ BEGIN
         RETURNING "ContentVersion" INTO STRICT _stampedContentVersion;
         NEW."ContentVersion" := _stampedContentVersion;
         NEW."ContentLastModifiedAt" := now();
+        PERFORM set_config('dms.stamped_transaction', pg_current_xact_id()::text, true);
+        PERFORM set_config('dms.stamped_document', NEW."DocumentId"::text, true);
+        PERFORM set_config('dms.stamped_version', _stampedContentVersion::text, true);
     END IF;
     IF TG_OP = 'UPDATE' AND (OLD."ProfileRootOnlyMergeItemId" IS DISTINCT FROM NEW."ProfileRootOnlyMergeItemId") THEN
         INSERT INTO "tracked_changes_edfi"."ProfileRootOnlyMergeItem" (
@@ -1204,6 +1226,8 @@ CREATE OR REPLACE FUNCTION "edfi"."TF_TR_Student_Stamp"()
 RETURNS TRIGGER AS $func$
 DECLARE
     _stampedContentVersion bigint;
+    _markerDocumentId bigint;
+    _markerContentVersion bigint;
 BEGIN
     IF TG_OP = 'DELETE' THEN
         UPDATE "dms"."Document"
@@ -1227,6 +1251,18 @@ BEGIN
     IF TG_OP = 'UPDATE' AND NOT (OLD."DocumentId" IS DISTINCT FROM NEW."DocumentId" OR OLD."FirstName" IS DISTINCT FROM NEW."FirstName" OR OLD."StudentUniqueId" IS DISTINCT FROM NEW."StudentUniqueId") THEN
         RETURN NEW;
     END IF;
+    IF TG_OP = 'UPDATE' THEN
+        IF current_setting('dms.stamped_transaction', true) = pg_current_xact_id_if_assigned()::text THEN
+            _markerDocumentId := current_setting('dms.stamped_document', true)::bigint;
+            _markerContentVersion := current_setting('dms.stamped_version', true)::bigint;
+        END IF;
+        IF _markerDocumentId = NEW."DocumentId"
+            AND OLD."DocumentId" = NEW."DocumentId"
+            AND NOT (OLD."StudentUniqueId" IS DISTINCT FROM NEW."StudentUniqueId")
+            AND EXISTS (SELECT 1 FROM "dms"."Document" md WHERE md."DocumentId" = _markerDocumentId AND md."ContentVersion" = _markerContentVersion) THEN
+            RETURN NEW;
+        END IF;
+    END IF;
     IF TG_OP = 'INSERT' THEN
         SELECT "ContentVersion"
         INTO STRICT _stampedContentVersion
@@ -1235,6 +1271,11 @@ BEGIN
         NEW."ContentVersion" := _stampedContentVersion;
         NEW."ContentLastModifiedAt" := now();
         NEW."ContentCreatedAt" := NEW."ContentLastModifiedAt";
+        IF NOT EXISTS (SELECT 1 FROM "edfi"."Student" existing WHERE existing."DocumentId" = NEW."DocumentId") THEN
+            PERFORM set_config('dms.stamped_transaction', pg_current_xact_id()::text, true);
+            PERFORM set_config('dms.stamped_document', NEW."DocumentId"::text, true);
+            PERFORM set_config('dms.stamped_version', _stampedContentVersion::text, true);
+        END IF;
     ELSIF TG_OP = 'UPDATE' THEN
         UPDATE "dms"."Document"
         SET "ContentVersion" = nextval('"dms"."ChangeVersionSequence"')
@@ -1242,6 +1283,9 @@ BEGIN
         RETURNING "ContentVersion" INTO STRICT _stampedContentVersion;
         NEW."ContentVersion" := _stampedContentVersion;
         NEW."ContentLastModifiedAt" := now();
+        PERFORM set_config('dms.stamped_transaction', pg_current_xact_id()::text, true);
+        PERFORM set_config('dms.stamped_document', NEW."DocumentId"::text, true);
+        PERFORM set_config('dms.stamped_version', _stampedContentVersion::text, true);
     END IF;
     IF TG_OP = 'UPDATE' AND (OLD."StudentUniqueId" IS DISTINCT FROM NEW."StudentUniqueId") THEN
         INSERT INTO "tracked_changes_edfi"."Student" (

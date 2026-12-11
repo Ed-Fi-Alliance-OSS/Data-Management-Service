@@ -20,7 +20,7 @@ Import-Module (Join-Path $PSScriptRoot "Dms-Management.psm1") -Force
     The first school year to load. Defaults to 1991.
 
 .PARAMETER EndYear
-    The last school year to load. Defaults to 2037.
+    The last school year to load (inclusive). Defaults to 2050.
 
 .PARAMETER CurrentSchoolYear
     The school year to mark as the current one. If set to 0, it will be automatically calculated based on the current date: if current month is after June, uses next year; otherwise uses current year. Defaults to 0 (auto-calculate).
@@ -34,7 +34,7 @@ Import-Module (Join-Path $PSScriptRoot "Dms-Management.psm1") -Force
 .EXAMPLE
     Invoke-SchoolYearLoader -DmsUrl "http://localhost:8080" -DmsToken $token
 
-    Loads school years 1991-2037 with auto-calculated current school year based on current date.
+    Loads school years 1991-2050 (inclusive) with auto-calculated current school year based on current date.
 
 .EXAMPLE
     Invoke-SchoolYearLoader -StartYear 2020 -EndYear 2030 -CurrentSchoolYear 2024 -DmsUrl "http://localhost:8080" -DmsToken $token
@@ -49,7 +49,7 @@ function Invoke-SchoolYearLoader {
     [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSAvoidUsingWriteHost', '', Justification = 'School-year loader intentionally writes operator progress to the console.')]
     param (
         [int]$StartYear = 1991,
-        [int]$EndYear = 2037,
+        [int]$EndYear = 2050,
         [int]$CurrentSchoolYear = 0,  # 0 indicates auto-calculate
         [Parameter(Mandatory = $true)]
         [string]$DmsUrl,

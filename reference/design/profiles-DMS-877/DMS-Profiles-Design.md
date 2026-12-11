@@ -210,7 +210,8 @@ With Profile Support:
 
 3. **Resolve profile definition**
    - Fetch from cache or CMS
-   - Validate profile covers the requested resource
+   - Validate profile covers the requested resource, the one the endpoint's
+     project and resource name identify (4.4)
 
 4. **Validate authorization**
    - Check if client's application has the profile assigned
@@ -245,9 +246,17 @@ public record ProfileDefinition(
 
 public record ResourceProfile(
     string ResourceName,
-    string? LogicalSchema,                    // Optional schema for extension resources
+    string? LogicalSchema,                    // Project the element names, or null (4.4)
     ContentTypeDefinition? ReadContentType,
     ContentTypeDefinition? WriteContentType
+)
+{
+    public ProfileResourceProject? Project { get; init; } // Bound resource's project, set at catalog load
+}
+
+public record ProfileResourceProject(
+    string ProjectName,                       // Canonical project name, e.g. "Ed-Fi", "Homograph"
+    string ProjectEndpointName                // Endpoint path segment, e.g. "ed-fi", "homograph"
 );
 
 public record ContentTypeDefinition(
@@ -302,6 +311,40 @@ public record CollectionItemFilter(
 
 public enum FilterMode { IncludeOnly, ExcludeOnly }
 ```
+
+### 4.4 Resource Binding
+
+When DMS loads the profile catalog, it binds each `<Resource>` element to one
+resource of the API schema:
+
+- A `logicalSchema` attribute names the resource's project by its project name,
+  compared ignoring case, such as `logicalSchema="Sample"`, as in the ODS/API
+  (`ProfileResourceModel`). The element binds to the resource of that name in
+  that project. A project the API schema does not have, or a project without
+  the resource, such as `logicalSchema="Sample"` on `School`, which Sample only
+  extends, makes the profile invalid.
+- An element without `logicalSchema` names the core resource, as the ODS/API
+  defaults an omitted `logicalSchema` to Ed-Fi.
+- When the core project has no resource of that name, DMS also binds an
+  unqualified element to the one extension project that has one. When several
+  extension projects have one, the name is ambiguous, and the profile is invalid
+  until the element gives the `logicalSchema` of the resource it names.
+
+A resource extension, such as the Sample fragment of the core School, is part
+of the resource it extends, so an element never binds to it.
+
+Every use of a loaded profile goes through that one binding. Validation checks
+an element's rules against the bound resource's schema, and the catalog
+completes them, such as adding collection item keys (6.2.4), from that
+resource's compiled mapping. The catalog then records the bound resource's
+project in `ResourceProfile.Project`, and the rules apply only on that
+resource's endpoints. Profile selection, explicit or implicit, and the list of
+available profile content types match the endpoint's project and resource name,
+so a profile can give same-named resources of different projects, such as the
+core `Contact` and a Homograph `Contact`, rules of their own. Profile OpenAPI
+matches each path's project segment to `ProjectEndpointName` in the same way.
+The profile content type names the resource only (2.1), as in the ODS/API; the
+endpoint supplies the project.
 
 ---
 
@@ -459,6 +502,8 @@ Certain fields are **always included** regardless of profile rules:
 - Primary key fields (e.g., `id`)
 - Identity fields that form the natural key (e.g., `studentUniqueId`)
 - Reference fields that are part of the identity
+- The key fields of each collection item under an `IncludeOnly` collection rule
+  (6.2.4)
 
 This prevents profiles from creating unusable responses.
 
@@ -547,40 +592,81 @@ a collection rule and one that names an object an object rule, each keeping its
 `memberSelection` and child elements, and one that names a scalar becomes a
 `<Property>` rule. So `<Object name="gradeLevels">` under `ExcludeOnly` excludes
 the `gradeLevels` collection, and under `IncludeOnly` includes it with the
-element's own rule. One exception keeps the write behavior DMS had before rules
+element's own rule. As in the ODS/API, a `<Property>` element that names a
+collection, or an object that is not a reference, excludes the whole member
+under `ExcludeOnly`: DMS loads it as an `IncludeAll` collection or object rule
+with no child elements, unless an `<Object>` or `<Collection>` element names the
+member too, in which case that element applies. So `<Property name="gradeLevels"/>`
+under `ExcludeOnly` excludes the `gradeLevels` collection as a `<Collection>`
+element would. Under `IncludeOnly`, such a `<Property>` element makes the
+profile invalid, and a request that names the profile answers 406 (see
+Profile-Validation-Rules.md), unless it is inside a member that an
+`ExcludeOnly` rule lists, which is excluded whole (see 7.1), or inside an
+element that an earlier element for the same member displaces, as described
+below. DMS tells a reference object from an embedded
+object by its full JSON path, at the root or inside an object, a collection item
+or an extension, among the reference paths of the resource's document
+references. One exception keeps the write behavior DMS had before rules
 were moved by kind: under a write `IncludeOnly` rule, an `<Object>` element that
 names an array of scalar items, such as descriptor URIs, is dropped, so the
 write leaves the array out. The relational backend stores only object items.
 Validation still checks the element as a collection rule, and reads and the
 other write rules move it as usual. A collection item filter on an element that
-names an object or scalar is dropped. When an `<Object>` and a `<Collection>`
-element name the same member, the element that comes first in the XML applies,
-whichever kind it is, as the ODS/API takes the first element that names a
-member. The other is still validated against the member as if it applied, so an
-unknown member or an excluded identity member in it rejects the profile. Inside
-a moved element, at any depth, the same holds for several `<Object>` or
-`<Collection>` elements that name one member. The child elements of an element
-that names a scalar select nothing, but a server-generated name among them still
-rejects the profile.
+names an object or scalar is dropped. When several `<Object>` or `<Collection>`
+elements at one level name the same member, at any depth, the element that comes
+first in the XML applies, whichever kind each is, as the ODS/API takes the first
+element that names a member. The others are still validated against the member,
+so an unknown member or an excluded identity member in one rejects the profile.
+Because they never apply, a `<Property>` element at any depth inside one may name
+a collection, or an object that is not a reference, even under `IncludeOnly`. For
+example, a LearningStandard `IncludeAll` rule may hold `<Object
+name="contentStandard" memberSelection="IncludeAll"/>` followed by an
+`IncludeOnly` `<Object name="contentStandard">` or
+`<Collection name="contentStandard">` element that lists
+`<Property name="authors"/>`: the first element applies. In the other order, the
+`IncludeOnly` element applies and rejects the profile. The child elements of an
+element that names a scalar select nothing, but a server-generated name among
+them still rejects the profile.
 
 Request validation neither requires nor validates a collection, object or
 extension that an `ExcludeOnly` rule lists. A request may omit such a member
 even when the resource requires it, or send a value that would fail validation;
-the write ignores it either way. A POST that creates the resource therefore
-reaches this check and returns `data-policy-enforced`, not
-`data-validation-failed`. Every other required member is still required by
-schema validation, including one that an `IncludeOnly` rule leaves out or a
-`<Property>` rule excludes.
+the write ignores it either way. As in the ODS/API, request validation also does
+not require a scalar, such as a descriptor, that the profile hides at a visible
+scope: a `<Property>` rule of an `ExcludeOnly` rule lists it, or an
+`IncludeOnly` rule leaves it out. The same holds for a required scalar inside an
+object or a collection item that an `IncludeOnly` rule leaves out, at any depth
+of nested objects and collections, because the write keeps that object or
+collection as stored. For example, an `IncludeOnly` rule that leaves out a
+Course's required `identificationCodes` collection lets an update send an item
+with its `courseIdentificationSystemDescriptor` key and without its required
+`identificationCode`, and the item keeps its stored code. A submitted value is
+still validated, as for a hidden optional scalar, and the write ignores it. A
+scalar that identifies the resource, including a descriptor's `namespace` and
+`codeValue`, or that identifies a reference stays required, as do the key
+members of a collection item. The loaded profile lists them in each collection
+rule (6.2.4), and request validation reads them for every other collection from
+the compiled relational model of the request's mapping set. A POST that creates
+the resource therefore reaches this check and returns `data-policy-enforced`,
+not `data-validation-failed`. Every other required member is still required by
+schema validation, including a collection, object or reference that an
+`IncludeOnly` rule leaves out, the required members inside an extension that an
+`IncludeOnly` rule leaves out, or a reference that a `<Property>` rule of an
+`ExcludeOnly` rule lists. A `<Property>` element that names a collection or an
+embedded object is loaded as a collection or object rule, so under `ExcludeOnly`
+it lists the member as above.
 
 **Note:** Update (PUT) behavior is different, and so is a POST that updates an
 existing resource. The creatability check on the resource itself does not
 apply, so an update that satisfies schema validation is allowed even if the
 profile excludes required members: the existing resource already has those
 values stored. Under the rule above, an update may omit the required
-collections and objects that an `ExcludeOnly` rule lists; it must still carry
-every other required member. An update still checks creatability for each
-visible embedded object or collection item it adds that is not stored yet,
-including one inside a visible extension.
+collections and objects that an `ExcludeOnly` rule lists and the required
+scalars the profile hides; it must still carry every other required member. An
+update still checks creatability for each visible embedded object or collection
+item it adds that is not stored yet, including one inside a visible extension,
+so a new collection item that omits a hidden required scalar is refused, while
+a matched item keeps the stored value.
 
 If a profile makes a resource non-creatable, a POST that would create a new
 resource returns a **400 Bad Request** with a `DataPolicyException`:
@@ -658,10 +744,16 @@ normal success response (201 Created or 200 OK).
 
 #### 6.2.3 Collection Item Filter Enforcement
 
-For collections with descriptor-based item filters (see Section 7.3), items
-that don't match the filter criteria are silently stripped during writes.
-For example, if a profile only allows Physical addresses, any submitted
-Billing or Home addresses are removed before persistence.
+For collections with descriptor-based item filters (see Section 7.3), a
+submitted item that fails the filter makes the write fail with
+`data-validation-failed` (HTTP 400), with a validation error for the item's
+request path. For example, if a profile only allows Physical addresses, a POST
+or PUT that submits a Billing or Home address is rejected, and DMS persists
+none of the request.
+
+The filter treats stored items differently. A PUT keeps the stored items the
+filter hides, such as a stored Home address, as they are, because the client
+can neither see nor change them (see Item Matching for Merge in 6.2.4).
 
 #### 6.2.4 PUT Merge Behavior for Excluded Fields
 
@@ -700,16 +792,28 @@ BellSchedule `classPeriods`). A request that names such a profile answers 406 (8
 excludes the whole collection is valid, because a write keeps its items as
 stored and never matches them.
 
-DMS also refuses, before it shapes the request, every write under a profile
-that keeps a collection visible but hides one of its key fields another way,
-such as an `IncludeOnly` rule that leaves one out. That refusal is still
-reported as a server error. The ODS/API instead always includes an item's key
-fields under `IncludeOnly`; DMS does not yet. Request schema validation runs
-before this check, so a request that also fails schema validation returns
-`data-validation-failed` instead. As in the ODS/API, an `IncludeOnly`
-collection rule includes a key reference it lists as an `<Object>`, so listing
-`assessmentReference` that way keeps its key fields visible unless the object's
-own rule leaves one out.
+As in the ODS/API, an `IncludeOnly` rule inside a collection item always
+includes the item's key fields, on read and write, so a write matches the items
+by them. When the profile loads, DMS adds the key fields such a rule leaves out,
+at any depth and on both content types, from the same compiled key paths. A key
+field that an `IncludeOnly` collection rule does not name is added to it as a
+`<Property>` rule, either the field itself or the reference that holds it, so a
+key reference such as `assessmentReference` on `requiredAssessments` is included
+in full. A key field inside an object that is not a reference, which the
+relational mapping inlines into the item's table, is added through an
+`IncludeOnly` `<Object>` rule for that object that holds only the key fields
+inside it, so the object's other members stay hidden on read and write. When an
+`IncludeOnly` `<Object>` rule names the reference or the object, under a
+collection rule of any `memberSelection`, the key fields it leaves out are added
+to that rule instead, and its other members keep their own rules. An
+`IncludeAll` or `ExcludeOnly` `<Object>` rule already shows the key fields. A
+collection of scalar items, such as descriptor URIs, is keyed by the item
+itself, which the rule that lists the collection already includes.
+
+The write still checks, before it shapes the request, that every visible
+collection keeps its key fields, and refuses the write with a server error
+otherwise. With the key fields added at load and key exclusions rejected at load,
+no loaded profile reaches that refusal.
 
 **Key fields for collections** are defined by the `ArrayUniquenessConstraint`
 in the ApiSchema. For example, for addresses, the key fields are:
@@ -730,18 +834,33 @@ in the ApiSchema. For example, for addresses, the key fields are:
 
 ##### Item Matching for Merge
 
-To preserve excluded non-key fields, DMS must match incoming collection items
-with existing items. Matching is performed using the collection's key fields
-(from `ArrayUniquenessConstraint`). When an `ItemFilter` is present on the
-collection, the filter's property is used as the matching key instead.
+To preserve excluded non-key fields, DMS matches each incoming collection item
+with a stored item by the collection's compiled semantic identity: the key
+fields the compiled relational mapping binds to the collection table, from the
+collection's `arrayUniquenessConstraints` or, for an item with none, the
+identity of its one document reference (see Key Field Exclusion above).
+
+An `ItemFilter` controls which stored items are visible and which incoming
+items a writable profile accepts. A submitted item that fails the filter makes
+the write fail with `data-validation-failed`. The write matches each accepted
+item to a visible stored item by its key fields, and keeps the stored items the
+filter hides as they are. Several visible items can share the filter's value,
+such as two `Physical` addresses, and each is matched by its own key fields.
 
 **Merge Process:**
 
-1. Fetch existing document from database
-2. For each collection with excluded non-key properties:
-   a. For each incoming item, find matching existing item by key fields
-   b. Copy excluded property values from existing item to incoming item
-3. Continue with normal PUT processing
+1. Fetch the existing document from the database
+2. For each collection, separate the stored items the profile shows, through
+   its member rules and any `ItemFilter`, from those it hides
+3. For each visible incoming item, find the visible stored item with the same
+   key fields:
+   a. A matched item keeps the stored values of the members the profile hides,
+      such as excluded non-key properties
+   b. An unmatched item is a new item, which the write inserts only when the
+      profile can create it (6.2.1)
+4. Keep each hidden stored item as stored, and remove each visible stored item
+   the request does not match
+5. Continue with normal PUT processing
 
 **ODS/API Reference:** The `SynchronizeTo` method in entity mappings implements
 this behavior by conditionally skipping assignment of excluded properties,
@@ -765,6 +884,17 @@ including:
 
 **Note:** There is no dedicated `<Reference>` element. References are filtered
 using the standard `<Property>` element just like scalar properties.
+
+A `<Property>` element that names a collection or an embedded object, such as
+`gradeLevels` or `contentStandard`, excludes the whole member under
+`ExcludeOnly` and makes the profile invalid under `IncludeOnly`, as in the
+ODS/API (see 6.2.1). Use a `<Collection>` or `<Object>` element to include one.
+Under an `IncludeOnly` rule inside a member that an `ExcludeOnly` rule lists,
+such as an `IncludeOnly` `contentStandard` object in a LearningStandard
+`ExcludeOnly` rule, the element is valid: the member is excluded whole, and the
+ODS/API leaves it out before it reads the rules under it. The element is also
+valid inside an element that an earlier element for the same member displaces,
+which never applies (see 6.2.1).
 
 ### 7.2 Collection-Level Rules
 
@@ -790,7 +920,7 @@ On a visible collection, the collection's own `memberSelection` applies:
 | Value | Behavior |
 |-------|----------|
 | `IncludeAll` | Include entire collection with all items |
-| `IncludeOnly` | Include collection, filter to specified properties |
+| `IncludeOnly` | Include collection, filter to specified properties and the item's key members (6.2.4) |
 | `ExcludeOnly` | Include collection, exclude specified properties |
 
 For example, this rule excludes `addresses`, although the collection's own
@@ -963,10 +1093,11 @@ public enum FilterMode { IncludeOnly, ExcludeOnly }
    - `IncludeOnly`: Exclude the item (doesn't match any allowed value)
    - `ExcludeOnly`: Include the item (doesn't match any excluded value)
 
-5. **Write operations**: For POST/PUT, collection items that don't match the
-   filter criteria are silently stripped. For example, if a profile only allows
-   Physical addresses, any submitted Billing or Home addresses are removed
-   before persistence.
+5. **Write operations**: For POST/PUT, a submitted collection item that fails
+   the filter makes the write fail with `data-validation-failed` (HTTP 400). For
+   example, if a profile only allows Physical addresses, a request that submits
+   a Billing or Home address is rejected. A PUT keeps the stored items the
+   filter hides as they are (6.2.3).
 
 ### 7.4 Nested Object Filtering
 
@@ -1816,7 +1947,9 @@ The transformation follows a 7-step pipeline:
 1. **Filter Paths** - Remove paths for resources not covered by the profile and disallowed operations
 2. **Remove Unused Parameters** - Clean up component parameters no longer referenced
 3. **Remove Unused Schemas (First Pass)** - Clean up schemas not referenced by remaining paths
-4. **Create Profile Schemas** - Generate `_readable` and `_writable` schema variants
+4. **Create Profile Schemas** - Generate `_readable` and `_writable` schema variants.
+   Each path's resource is read from its GET response before step 1 removes any
+   operation, so the POST and PUT of a write-only resource are still rewritten.
 5. **Remove Base Schemas** - Remove original schemas that now have suffixed versions
 6. **Remove Unused Schemas (Final Pass)** - Final cleanup after profile schema creation
 7. **Remove Unused Tags** - Clean up tags not referenced by remaining paths
@@ -1896,6 +2029,8 @@ profile filtering rules:
 - `link` - Self-reference link
 - `_etag` - Concurrency token
 - `_lastModifiedDate` - Last modification timestamp
+- Top-level members of the resource's identity, such as School's `schoolId`,
+  which the request and response pipelines also keep
 - Properties ending with `Reference` - Resource references, with the one
   exception below
 - Properties ending with `UniqueId` - Natural key identifiers
@@ -1907,8 +2042,11 @@ pipelines exclude that reference, so the schema removes it from its properties
 and `required` array (13.5.2). For example, an `ExcludeOnly` rule that lists
 CourseOffering's required `courseReference` in an `<Object>` element removes
 it, while `schoolReference` and `sessionReference`, which carry the identity,
-stay. A reference that another element or mode names is kept, and every
-reference is kept when the filter has no identity information for the resource.
+stay. The filter looks up the identity by the project segment that starts the
+path and the resource name, so the schemas for `/homograph/schools` use the
+Homograph `School`'s identity. A reference that another element or mode names is kept. When the
+filter has no identity information for the resource, it keeps every reference and every property
+ending with `UniqueId`, but no other identity member, such as `schoolId`.
 
 #### 13.5.2 Property Filtering Rules
 
@@ -1973,6 +2111,8 @@ The following properties are **always excluded** from writable schemas:
 
 The following properties are **always included** for identity purposes:
 
+- Top-level members of the resource's identity, such as School's `schoolId`
+  (13.5.1)
 - Properties ending with `Reference` - Required for referential integrity,
   except a reference outside the resource's identity that an `ExcludeOnly`
   rule lists in an `<Object>` element (13.5.1)

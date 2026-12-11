@@ -1128,15 +1128,49 @@ CREATE INDEX IF NOT EXISTS "IX_ParentResource_ContentVersion" ON "edfi"."ParentR
 
 CREATE OR REPLACE FUNCTION "aligned"."TF_TR_ParentResourceExtensionParent_Stamp_ins"()
 RETURNS TRIGGER AS $func$
+DECLARE
+    _markerDocumentId bigint;
+    _markerContentVersion bigint;
+    _affectedDocumentIds bigint[];
+    _stampedContentVersion bigint;
 BEGIN
-    WITH affected AS (
+    IF current_setting('dms.stamped_transaction', true) = pg_current_xact_id_if_assigned()::text THEN
+        _markerDocumentId := current_setting('dms.stamped_document', true)::bigint;
+        _markerContentVersion := current_setting('dms.stamped_version', true)::bigint;
+    END IF;
+    IF _markerDocumentId IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM newtab t WHERE t."ParentResource_DocumentId" IS DISTINCT FROM _markerDocumentId)
+        AND EXISTS (SELECT 1 FROM "dms"."Document" md WHERE md."DocumentId" = _markerDocumentId AND md."ContentVersion" = _markerContentVersion) THEN
+        RETURN NULL;
+    END IF;
+    SELECT array_agg(a."DocumentId") INTO _affectedDocumentIds
+    FROM (
         SELECT DISTINCT newtab."ParentResource_DocumentId" AS "DocumentId"
         FROM newtab
-    ),
-    stamped AS (
+    ) a;
+    IF _affectedDocumentIds IS NULL THEN
+        RETURN NULL;
+    END IF;
+    IF cardinality(_affectedDocumentIds) = 1 THEN
         UPDATE "dms"."Document" d
         SET "ContentVersion" = nextval('"dms"."ChangeVersionSequence"')
-        FROM affected a
+        WHERE d."DocumentId" = _affectedDocumentIds[1]
+        AND EXISTS (SELECT 1 FROM "edfi"."ParentResource" r WHERE r."DocumentId" = _affectedDocumentIds[1])
+        RETURNING d."ContentVersion" INTO _stampedContentVersion;
+        IF FOUND THEN
+            PERFORM set_config('dms.stamped_transaction', pg_current_xact_id()::text, true);
+            PERFORM set_config('dms.stamped_document', _affectedDocumentIds[1]::text, true);
+            PERFORM set_config('dms.stamped_version', _stampedContentVersion::text, true);
+            UPDATE "edfi"."ParentResource" r
+            SET "ContentVersion" = _stampedContentVersion, "ContentLastModifiedAt" = now()
+            WHERE r."DocumentId" = _affectedDocumentIds[1];
+        END IF;
+        RETURN NULL;
+    END IF;
+    WITH stamped AS (
+        UPDATE "dms"."Document" d
+        SET "ContentVersion" = nextval('"dms"."ChangeVersionSequence"')
+        FROM unnest(_affectedDocumentIds) AS a("DocumentId")
         WHERE d."DocumentId" = a."DocumentId"
         AND EXISTS (SELECT 1 FROM "edfi"."ParentResource" r WHERE r."DocumentId" = a."DocumentId")
         RETURNING d."DocumentId", d."ContentVersion"
@@ -1151,8 +1185,24 @@ $func$ LANGUAGE plpgsql;
 
 CREATE OR REPLACE FUNCTION "aligned"."TF_TR_ParentResourceExtensionParent_Stamp_upd"()
 RETURNS TRIGGER AS $func$
+DECLARE
+    _markerDocumentId bigint;
+    _markerContentVersion bigint;
+    _affectedDocumentIds bigint[];
+    _stampedContentVersion bigint;
 BEGIN
-    WITH affected AS (
+    IF current_setting('dms.stamped_transaction', true) = pg_current_xact_id_if_assigned()::text THEN
+        _markerDocumentId := current_setting('dms.stamped_document', true)::bigint;
+        _markerContentVersion := current_setting('dms.stamped_version', true)::bigint;
+    END IF;
+    IF _markerDocumentId IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM newtab t WHERE t."ParentResource_DocumentId" IS DISTINCT FROM _markerDocumentId)
+        AND NOT EXISTS (SELECT 1 FROM oldtab t WHERE t."ParentResource_DocumentId" IS DISTINCT FROM _markerDocumentId)
+        AND EXISTS (SELECT 1 FROM "dms"."Document" md WHERE md."DocumentId" = _markerDocumentId AND md."ContentVersion" = _markerContentVersion) THEN
+        RETURN NULL;
+    END IF;
+    SELECT array_agg(a."DocumentId") INTO _affectedDocumentIds
+    FROM (
         SELECT n."ParentResource_DocumentId" AS "DocumentId"
         FROM newtab n
         LEFT JOIN oldtab o ON o."BaseCollectionItemId" = n."BaseCollectionItemId"
@@ -1162,11 +1212,30 @@ BEGIN
         FROM oldtab o
         LEFT JOIN newtab n ON n."BaseCollectionItemId" = o."BaseCollectionItemId"
         WHERE n."BaseCollectionItemId" IS NULL OR n."BaseCollectionItemId" IS DISTINCT FROM o."BaseCollectionItemId" OR n."ParentResource_DocumentId" IS DISTINCT FROM o."ParentResource_DocumentId" OR n."AlignedHiddenScalar" IS DISTINCT FROM o."AlignedHiddenScalar" OR n."AlignedVisibleScalar" IS DISTINCT FROM o."AlignedVisibleScalar"
-    ),
-    stamped AS (
+    ) a;
+    IF _affectedDocumentIds IS NULL THEN
+        RETURN NULL;
+    END IF;
+    IF cardinality(_affectedDocumentIds) = 1 THEN
         UPDATE "dms"."Document" d
         SET "ContentVersion" = nextval('"dms"."ChangeVersionSequence"')
-        FROM affected a
+        WHERE d."DocumentId" = _affectedDocumentIds[1]
+        AND EXISTS (SELECT 1 FROM "edfi"."ParentResource" r WHERE r."DocumentId" = _affectedDocumentIds[1])
+        RETURNING d."ContentVersion" INTO _stampedContentVersion;
+        IF FOUND THEN
+            PERFORM set_config('dms.stamped_transaction', pg_current_xact_id()::text, true);
+            PERFORM set_config('dms.stamped_document', _affectedDocumentIds[1]::text, true);
+            PERFORM set_config('dms.stamped_version', _stampedContentVersion::text, true);
+            UPDATE "edfi"."ParentResource" r
+            SET "ContentVersion" = _stampedContentVersion, "ContentLastModifiedAt" = now()
+            WHERE r."DocumentId" = _affectedDocumentIds[1];
+        END IF;
+        RETURN NULL;
+    END IF;
+    WITH stamped AS (
+        UPDATE "dms"."Document" d
+        SET "ContentVersion" = nextval('"dms"."ChangeVersionSequence"')
+        FROM unnest(_affectedDocumentIds) AS a("DocumentId")
         WHERE d."DocumentId" = a."DocumentId"
         AND EXISTS (SELECT 1 FROM "edfi"."ParentResource" r WHERE r."DocumentId" = a."DocumentId")
         RETURNING d."DocumentId", d."ContentVersion"
@@ -1181,15 +1250,49 @@ $func$ LANGUAGE plpgsql;
 
 CREATE OR REPLACE FUNCTION "aligned"."TF_TR_ParentResourceExtensionParent_Stamp_del"()
 RETURNS TRIGGER AS $func$
+DECLARE
+    _markerDocumentId bigint;
+    _markerContentVersion bigint;
+    _affectedDocumentIds bigint[];
+    _stampedContentVersion bigint;
 BEGIN
-    WITH affected AS (
+    IF current_setting('dms.stamped_transaction', true) = pg_current_xact_id_if_assigned()::text THEN
+        _markerDocumentId := current_setting('dms.stamped_document', true)::bigint;
+        _markerContentVersion := current_setting('dms.stamped_version', true)::bigint;
+    END IF;
+    IF _markerDocumentId IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM oldtab t WHERE t."ParentResource_DocumentId" IS DISTINCT FROM _markerDocumentId)
+        AND EXISTS (SELECT 1 FROM "dms"."Document" md WHERE md."DocumentId" = _markerDocumentId AND md."ContentVersion" = _markerContentVersion) THEN
+        RETURN NULL;
+    END IF;
+    SELECT array_agg(a."DocumentId") INTO _affectedDocumentIds
+    FROM (
         SELECT DISTINCT oldtab."ParentResource_DocumentId" AS "DocumentId"
         FROM oldtab
-    ),
-    stamped AS (
+    ) a;
+    IF _affectedDocumentIds IS NULL THEN
+        RETURN NULL;
+    END IF;
+    IF cardinality(_affectedDocumentIds) = 1 THEN
         UPDATE "dms"."Document" d
         SET "ContentVersion" = nextval('"dms"."ChangeVersionSequence"')
-        FROM affected a
+        WHERE d."DocumentId" = _affectedDocumentIds[1]
+        AND EXISTS (SELECT 1 FROM "edfi"."ParentResource" r WHERE r."DocumentId" = _affectedDocumentIds[1])
+        RETURNING d."ContentVersion" INTO _stampedContentVersion;
+        IF FOUND THEN
+            PERFORM set_config('dms.stamped_transaction', pg_current_xact_id()::text, true);
+            PERFORM set_config('dms.stamped_document', _affectedDocumentIds[1]::text, true);
+            PERFORM set_config('dms.stamped_version', _stampedContentVersion::text, true);
+            UPDATE "edfi"."ParentResource" r
+            SET "ContentVersion" = _stampedContentVersion, "ContentLastModifiedAt" = now()
+            WHERE r."DocumentId" = _affectedDocumentIds[1];
+        END IF;
+        RETURN NULL;
+    END IF;
+    WITH stamped AS (
+        UPDATE "dms"."Document" d
+        SET "ContentVersion" = nextval('"dms"."ChangeVersionSequence"')
+        FROM unnest(_affectedDocumentIds) AS a("DocumentId")
         WHERE d."DocumentId" = a."DocumentId"
         AND EXISTS (SELECT 1 FROM "edfi"."ParentResource" r WHERE r."DocumentId" = a."DocumentId")
         RETURNING d."DocumentId", d."ContentVersion"
@@ -1226,15 +1329,49 @@ EXECUTE FUNCTION "aligned"."TF_TR_ParentResourceExtensionParent_Stamp_del"();
 
 CREATE OR REPLACE FUNCTION "aligned"."TF_TR_ParentResourceExtensionParentChildren_Stamp_ins"()
 RETURNS TRIGGER AS $func$
+DECLARE
+    _markerDocumentId bigint;
+    _markerContentVersion bigint;
+    _affectedDocumentIds bigint[];
+    _stampedContentVersion bigint;
 BEGIN
-    WITH affected AS (
+    IF current_setting('dms.stamped_transaction', true) = pg_current_xact_id_if_assigned()::text THEN
+        _markerDocumentId := current_setting('dms.stamped_document', true)::bigint;
+        _markerContentVersion := current_setting('dms.stamped_version', true)::bigint;
+    END IF;
+    IF _markerDocumentId IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM newtab t WHERE t."ParentResource_DocumentId" IS DISTINCT FROM _markerDocumentId)
+        AND EXISTS (SELECT 1 FROM "dms"."Document" md WHERE md."DocumentId" = _markerDocumentId AND md."ContentVersion" = _markerContentVersion) THEN
+        RETURN NULL;
+    END IF;
+    SELECT array_agg(a."DocumentId") INTO _affectedDocumentIds
+    FROM (
         SELECT DISTINCT newtab."ParentResource_DocumentId" AS "DocumentId"
         FROM newtab
-    ),
-    stamped AS (
+    ) a;
+    IF _affectedDocumentIds IS NULL THEN
+        RETURN NULL;
+    END IF;
+    IF cardinality(_affectedDocumentIds) = 1 THEN
         UPDATE "dms"."Document" d
         SET "ContentVersion" = nextval('"dms"."ChangeVersionSequence"')
-        FROM affected a
+        WHERE d."DocumentId" = _affectedDocumentIds[1]
+        AND EXISTS (SELECT 1 FROM "edfi"."ParentResource" r WHERE r."DocumentId" = _affectedDocumentIds[1])
+        RETURNING d."ContentVersion" INTO _stampedContentVersion;
+        IF FOUND THEN
+            PERFORM set_config('dms.stamped_transaction', pg_current_xact_id()::text, true);
+            PERFORM set_config('dms.stamped_document', _affectedDocumentIds[1]::text, true);
+            PERFORM set_config('dms.stamped_version', _stampedContentVersion::text, true);
+            UPDATE "edfi"."ParentResource" r
+            SET "ContentVersion" = _stampedContentVersion, "ContentLastModifiedAt" = now()
+            WHERE r."DocumentId" = _affectedDocumentIds[1];
+        END IF;
+        RETURN NULL;
+    END IF;
+    WITH stamped AS (
+        UPDATE "dms"."Document" d
+        SET "ContentVersion" = nextval('"dms"."ChangeVersionSequence"')
+        FROM unnest(_affectedDocumentIds) AS a("DocumentId")
         WHERE d."DocumentId" = a."DocumentId"
         AND EXISTS (SELECT 1 FROM "edfi"."ParentResource" r WHERE r."DocumentId" = a."DocumentId")
         RETURNING d."DocumentId", d."ContentVersion"
@@ -1249,8 +1386,24 @@ $func$ LANGUAGE plpgsql;
 
 CREATE OR REPLACE FUNCTION "aligned"."TF_TR_ParentResourceExtensionParentChildren_Stamp_upd"()
 RETURNS TRIGGER AS $func$
+DECLARE
+    _markerDocumentId bigint;
+    _markerContentVersion bigint;
+    _affectedDocumentIds bigint[];
+    _stampedContentVersion bigint;
 BEGIN
-    WITH affected AS (
+    IF current_setting('dms.stamped_transaction', true) = pg_current_xact_id_if_assigned()::text THEN
+        _markerDocumentId := current_setting('dms.stamped_document', true)::bigint;
+        _markerContentVersion := current_setting('dms.stamped_version', true)::bigint;
+    END IF;
+    IF _markerDocumentId IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM newtab t WHERE t."ParentResource_DocumentId" IS DISTINCT FROM _markerDocumentId)
+        AND NOT EXISTS (SELECT 1 FROM oldtab t WHERE t."ParentResource_DocumentId" IS DISTINCT FROM _markerDocumentId)
+        AND EXISTS (SELECT 1 FROM "dms"."Document" md WHERE md."DocumentId" = _markerDocumentId AND md."ContentVersion" = _markerContentVersion) THEN
+        RETURN NULL;
+    END IF;
+    SELECT array_agg(a."DocumentId") INTO _affectedDocumentIds
+    FROM (
         SELECT n."ParentResource_DocumentId" AS "DocumentId"
         FROM newtab n
         LEFT JOIN oldtab o ON o."CollectionItemId" = n."CollectionItemId"
@@ -1260,11 +1413,30 @@ BEGIN
         FROM oldtab o
         LEFT JOIN newtab n ON n."CollectionItemId" = o."CollectionItemId"
         WHERE n."CollectionItemId" IS NULL OR n."CollectionItemId" IS DISTINCT FROM o."CollectionItemId" OR n."BaseCollectionItemId" IS DISTINCT FROM o."BaseCollectionItemId" OR n."Ordinal" IS DISTINCT FROM o."Ordinal" OR n."ParentResource_DocumentId" IS DISTINCT FROM o."ParentResource_DocumentId" OR n."ChildCode" IS DISTINCT FROM o."ChildCode" OR n."ChildValue" IS DISTINCT FROM o."ChildValue"
-    ),
-    stamped AS (
+    ) a;
+    IF _affectedDocumentIds IS NULL THEN
+        RETURN NULL;
+    END IF;
+    IF cardinality(_affectedDocumentIds) = 1 THEN
         UPDATE "dms"."Document" d
         SET "ContentVersion" = nextval('"dms"."ChangeVersionSequence"')
-        FROM affected a
+        WHERE d."DocumentId" = _affectedDocumentIds[1]
+        AND EXISTS (SELECT 1 FROM "edfi"."ParentResource" r WHERE r."DocumentId" = _affectedDocumentIds[1])
+        RETURNING d."ContentVersion" INTO _stampedContentVersion;
+        IF FOUND THEN
+            PERFORM set_config('dms.stamped_transaction', pg_current_xact_id()::text, true);
+            PERFORM set_config('dms.stamped_document', _affectedDocumentIds[1]::text, true);
+            PERFORM set_config('dms.stamped_version', _stampedContentVersion::text, true);
+            UPDATE "edfi"."ParentResource" r
+            SET "ContentVersion" = _stampedContentVersion, "ContentLastModifiedAt" = now()
+            WHERE r."DocumentId" = _affectedDocumentIds[1];
+        END IF;
+        RETURN NULL;
+    END IF;
+    WITH stamped AS (
+        UPDATE "dms"."Document" d
+        SET "ContentVersion" = nextval('"dms"."ChangeVersionSequence"')
+        FROM unnest(_affectedDocumentIds) AS a("DocumentId")
         WHERE d."DocumentId" = a."DocumentId"
         AND EXISTS (SELECT 1 FROM "edfi"."ParentResource" r WHERE r."DocumentId" = a."DocumentId")
         RETURNING d."DocumentId", d."ContentVersion"
@@ -1279,15 +1451,49 @@ $func$ LANGUAGE plpgsql;
 
 CREATE OR REPLACE FUNCTION "aligned"."TF_TR_ParentResourceExtensionParentChildren_Stamp_del"()
 RETURNS TRIGGER AS $func$
+DECLARE
+    _markerDocumentId bigint;
+    _markerContentVersion bigint;
+    _affectedDocumentIds bigint[];
+    _stampedContentVersion bigint;
 BEGIN
-    WITH affected AS (
+    IF current_setting('dms.stamped_transaction', true) = pg_current_xact_id_if_assigned()::text THEN
+        _markerDocumentId := current_setting('dms.stamped_document', true)::bigint;
+        _markerContentVersion := current_setting('dms.stamped_version', true)::bigint;
+    END IF;
+    IF _markerDocumentId IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM oldtab t WHERE t."ParentResource_DocumentId" IS DISTINCT FROM _markerDocumentId)
+        AND EXISTS (SELECT 1 FROM "dms"."Document" md WHERE md."DocumentId" = _markerDocumentId AND md."ContentVersion" = _markerContentVersion) THEN
+        RETURN NULL;
+    END IF;
+    SELECT array_agg(a."DocumentId") INTO _affectedDocumentIds
+    FROM (
         SELECT DISTINCT oldtab."ParentResource_DocumentId" AS "DocumentId"
         FROM oldtab
-    ),
-    stamped AS (
+    ) a;
+    IF _affectedDocumentIds IS NULL THEN
+        RETURN NULL;
+    END IF;
+    IF cardinality(_affectedDocumentIds) = 1 THEN
         UPDATE "dms"."Document" d
         SET "ContentVersion" = nextval('"dms"."ChangeVersionSequence"')
-        FROM affected a
+        WHERE d."DocumentId" = _affectedDocumentIds[1]
+        AND EXISTS (SELECT 1 FROM "edfi"."ParentResource" r WHERE r."DocumentId" = _affectedDocumentIds[1])
+        RETURNING d."ContentVersion" INTO _stampedContentVersion;
+        IF FOUND THEN
+            PERFORM set_config('dms.stamped_transaction', pg_current_xact_id()::text, true);
+            PERFORM set_config('dms.stamped_document', _affectedDocumentIds[1]::text, true);
+            PERFORM set_config('dms.stamped_version', _stampedContentVersion::text, true);
+            UPDATE "edfi"."ParentResource" r
+            SET "ContentVersion" = _stampedContentVersion, "ContentLastModifiedAt" = now()
+            WHERE r."DocumentId" = _affectedDocumentIds[1];
+        END IF;
+        RETURN NULL;
+    END IF;
+    WITH stamped AS (
+        UPDATE "dms"."Document" d
+        SET "ContentVersion" = nextval('"dms"."ChangeVersionSequence"')
+        FROM unnest(_affectedDocumentIds) AS a("DocumentId")
         WHERE d."DocumentId" = a."DocumentId"
         AND EXISTS (SELECT 1 FROM "edfi"."ParentResource" r WHERE r."DocumentId" = a."DocumentId")
         RETURNING d."DocumentId", d."ContentVersion"
@@ -1324,15 +1530,49 @@ EXECUTE FUNCTION "aligned"."TF_TR_ParentResourceExtensionParentChildren_Stamp_de
 
 CREATE OR REPLACE FUNCTION "aligned"."TF_TR_ParentResourceExtensionParentChildrenExtension_efd1162d7f"()
 RETURNS TRIGGER AS $func$
+DECLARE
+    _markerDocumentId bigint;
+    _markerContentVersion bigint;
+    _affectedDocumentIds bigint[];
+    _stampedContentVersion bigint;
 BEGIN
-    WITH affected AS (
+    IF current_setting('dms.stamped_transaction', true) = pg_current_xact_id_if_assigned()::text THEN
+        _markerDocumentId := current_setting('dms.stamped_document', true)::bigint;
+        _markerContentVersion := current_setting('dms.stamped_version', true)::bigint;
+    END IF;
+    IF _markerDocumentId IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM newtab t WHERE t."ParentResource_DocumentId" IS DISTINCT FROM _markerDocumentId)
+        AND EXISTS (SELECT 1 FROM "dms"."Document" md WHERE md."DocumentId" = _markerDocumentId AND md."ContentVersion" = _markerContentVersion) THEN
+        RETURN NULL;
+    END IF;
+    SELECT array_agg(a."DocumentId") INTO _affectedDocumentIds
+    FROM (
         SELECT DISTINCT newtab."ParentResource_DocumentId" AS "DocumentId"
         FROM newtab
-    ),
-    stamped AS (
+    ) a;
+    IF _affectedDocumentIds IS NULL THEN
+        RETURN NULL;
+    END IF;
+    IF cardinality(_affectedDocumentIds) = 1 THEN
         UPDATE "dms"."Document" d
         SET "ContentVersion" = nextval('"dms"."ChangeVersionSequence"')
-        FROM affected a
+        WHERE d."DocumentId" = _affectedDocumentIds[1]
+        AND EXISTS (SELECT 1 FROM "edfi"."ParentResource" r WHERE r."DocumentId" = _affectedDocumentIds[1])
+        RETURNING d."ContentVersion" INTO _stampedContentVersion;
+        IF FOUND THEN
+            PERFORM set_config('dms.stamped_transaction', pg_current_xact_id()::text, true);
+            PERFORM set_config('dms.stamped_document', _affectedDocumentIds[1]::text, true);
+            PERFORM set_config('dms.stamped_version', _stampedContentVersion::text, true);
+            UPDATE "edfi"."ParentResource" r
+            SET "ContentVersion" = _stampedContentVersion, "ContentLastModifiedAt" = now()
+            WHERE r."DocumentId" = _affectedDocumentIds[1];
+        END IF;
+        RETURN NULL;
+    END IF;
+    WITH stamped AS (
+        UPDATE "dms"."Document" d
+        SET "ContentVersion" = nextval('"dms"."ChangeVersionSequence"')
+        FROM unnest(_affectedDocumentIds) AS a("DocumentId")
         WHERE d."DocumentId" = a."DocumentId"
         AND EXISTS (SELECT 1 FROM "edfi"."ParentResource" r WHERE r."DocumentId" = a."DocumentId")
         RETURNING d."DocumentId", d."ContentVersion"
@@ -1347,8 +1587,24 @@ $func$ LANGUAGE plpgsql;
 
 CREATE OR REPLACE FUNCTION "aligned"."TF_TR_ParentResourceExtensionParentChildrenExtension_ba570e05d2"()
 RETURNS TRIGGER AS $func$
+DECLARE
+    _markerDocumentId bigint;
+    _markerContentVersion bigint;
+    _affectedDocumentIds bigint[];
+    _stampedContentVersion bigint;
 BEGIN
-    WITH affected AS (
+    IF current_setting('dms.stamped_transaction', true) = pg_current_xact_id_if_assigned()::text THEN
+        _markerDocumentId := current_setting('dms.stamped_document', true)::bigint;
+        _markerContentVersion := current_setting('dms.stamped_version', true)::bigint;
+    END IF;
+    IF _markerDocumentId IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM newtab t WHERE t."ParentResource_DocumentId" IS DISTINCT FROM _markerDocumentId)
+        AND NOT EXISTS (SELECT 1 FROM oldtab t WHERE t."ParentResource_DocumentId" IS DISTINCT FROM _markerDocumentId)
+        AND EXISTS (SELECT 1 FROM "dms"."Document" md WHERE md."DocumentId" = _markerDocumentId AND md."ContentVersion" = _markerContentVersion) THEN
+        RETURN NULL;
+    END IF;
+    SELECT array_agg(a."DocumentId") INTO _affectedDocumentIds
+    FROM (
         SELECT n."ParentResource_DocumentId" AS "DocumentId"
         FROM newtab n
         LEFT JOIN oldtab o ON o."CollectionItemId" = n."CollectionItemId"
@@ -1358,11 +1614,30 @@ BEGIN
         FROM oldtab o
         LEFT JOIN newtab n ON n."CollectionItemId" = o."CollectionItemId"
         WHERE n."CollectionItemId" IS NULL OR n."CollectionItemId" IS DISTINCT FROM o."CollectionItemId" OR n."Ordinal" IS DISTINCT FROM o."Ordinal" OR n."ParentCollectionItemId" IS DISTINCT FROM o."ParentCollectionItemId" OR n."ParentResource_DocumentId" IS DISTINCT FROM o."ParentResource_DocumentId" OR n."ExtensionChildCode" IS DISTINCT FROM o."ExtensionChildCode" OR n."ExtensionChildValue" IS DISTINCT FROM o."ExtensionChildValue"
-    ),
-    stamped AS (
+    ) a;
+    IF _affectedDocumentIds IS NULL THEN
+        RETURN NULL;
+    END IF;
+    IF cardinality(_affectedDocumentIds) = 1 THEN
         UPDATE "dms"."Document" d
         SET "ContentVersion" = nextval('"dms"."ChangeVersionSequence"')
-        FROM affected a
+        WHERE d."DocumentId" = _affectedDocumentIds[1]
+        AND EXISTS (SELECT 1 FROM "edfi"."ParentResource" r WHERE r."DocumentId" = _affectedDocumentIds[1])
+        RETURNING d."ContentVersion" INTO _stampedContentVersion;
+        IF FOUND THEN
+            PERFORM set_config('dms.stamped_transaction', pg_current_xact_id()::text, true);
+            PERFORM set_config('dms.stamped_document', _affectedDocumentIds[1]::text, true);
+            PERFORM set_config('dms.stamped_version', _stampedContentVersion::text, true);
+            UPDATE "edfi"."ParentResource" r
+            SET "ContentVersion" = _stampedContentVersion, "ContentLastModifiedAt" = now()
+            WHERE r."DocumentId" = _affectedDocumentIds[1];
+        END IF;
+        RETURN NULL;
+    END IF;
+    WITH stamped AS (
+        UPDATE "dms"."Document" d
+        SET "ContentVersion" = nextval('"dms"."ChangeVersionSequence"')
+        FROM unnest(_affectedDocumentIds) AS a("DocumentId")
         WHERE d."DocumentId" = a."DocumentId"
         AND EXISTS (SELECT 1 FROM "edfi"."ParentResource" r WHERE r."DocumentId" = a."DocumentId")
         RETURNING d."DocumentId", d."ContentVersion"
@@ -1377,15 +1652,49 @@ $func$ LANGUAGE plpgsql;
 
 CREATE OR REPLACE FUNCTION "aligned"."TF_TR_ParentResourceExtensionParentChildrenExtension_c613ce7962"()
 RETURNS TRIGGER AS $func$
+DECLARE
+    _markerDocumentId bigint;
+    _markerContentVersion bigint;
+    _affectedDocumentIds bigint[];
+    _stampedContentVersion bigint;
 BEGIN
-    WITH affected AS (
+    IF current_setting('dms.stamped_transaction', true) = pg_current_xact_id_if_assigned()::text THEN
+        _markerDocumentId := current_setting('dms.stamped_document', true)::bigint;
+        _markerContentVersion := current_setting('dms.stamped_version', true)::bigint;
+    END IF;
+    IF _markerDocumentId IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM oldtab t WHERE t."ParentResource_DocumentId" IS DISTINCT FROM _markerDocumentId)
+        AND EXISTS (SELECT 1 FROM "dms"."Document" md WHERE md."DocumentId" = _markerDocumentId AND md."ContentVersion" = _markerContentVersion) THEN
+        RETURN NULL;
+    END IF;
+    SELECT array_agg(a."DocumentId") INTO _affectedDocumentIds
+    FROM (
         SELECT DISTINCT oldtab."ParentResource_DocumentId" AS "DocumentId"
         FROM oldtab
-    ),
-    stamped AS (
+    ) a;
+    IF _affectedDocumentIds IS NULL THEN
+        RETURN NULL;
+    END IF;
+    IF cardinality(_affectedDocumentIds) = 1 THEN
         UPDATE "dms"."Document" d
         SET "ContentVersion" = nextval('"dms"."ChangeVersionSequence"')
-        FROM affected a
+        WHERE d."DocumentId" = _affectedDocumentIds[1]
+        AND EXISTS (SELECT 1 FROM "edfi"."ParentResource" r WHERE r."DocumentId" = _affectedDocumentIds[1])
+        RETURNING d."ContentVersion" INTO _stampedContentVersion;
+        IF FOUND THEN
+            PERFORM set_config('dms.stamped_transaction', pg_current_xact_id()::text, true);
+            PERFORM set_config('dms.stamped_document', _affectedDocumentIds[1]::text, true);
+            PERFORM set_config('dms.stamped_version', _stampedContentVersion::text, true);
+            UPDATE "edfi"."ParentResource" r
+            SET "ContentVersion" = _stampedContentVersion, "ContentLastModifiedAt" = now()
+            WHERE r."DocumentId" = _affectedDocumentIds[1];
+        END IF;
+        RETURN NULL;
+    END IF;
+    WITH stamped AS (
+        UPDATE "dms"."Document" d
+        SET "ContentVersion" = nextval('"dms"."ChangeVersionSequence"')
+        FROM unnest(_affectedDocumentIds) AS a("DocumentId")
         WHERE d."DocumentId" = a."DocumentId"
         AND EXISTS (SELECT 1 FROM "edfi"."ParentResource" r WHERE r."DocumentId" = a."DocumentId")
         RETURNING d."DocumentId", d."ContentVersion"
@@ -1424,6 +1733,8 @@ CREATE OR REPLACE FUNCTION "edfi"."TF_TR_ParentResource_Stamp"()
 RETURNS TRIGGER AS $func$
 DECLARE
     _stampedContentVersion bigint;
+    _markerDocumentId bigint;
+    _markerContentVersion bigint;
 BEGIN
     IF TG_OP = 'DELETE' THEN
         UPDATE "dms"."Document"
@@ -1447,6 +1758,18 @@ BEGIN
     IF TG_OP = 'UPDATE' AND NOT (OLD."DocumentId" IS DISTINCT FROM NEW."DocumentId" OR OLD."ParentResourceId" IS DISTINCT FROM NEW."ParentResourceId") THEN
         RETURN NEW;
     END IF;
+    IF TG_OP = 'UPDATE' THEN
+        IF current_setting('dms.stamped_transaction', true) = pg_current_xact_id_if_assigned()::text THEN
+            _markerDocumentId := current_setting('dms.stamped_document', true)::bigint;
+            _markerContentVersion := current_setting('dms.stamped_version', true)::bigint;
+        END IF;
+        IF _markerDocumentId = NEW."DocumentId"
+            AND OLD."DocumentId" = NEW."DocumentId"
+            AND NOT (OLD."ParentResourceId" IS DISTINCT FROM NEW."ParentResourceId")
+            AND EXISTS (SELECT 1 FROM "dms"."Document" md WHERE md."DocumentId" = _markerDocumentId AND md."ContentVersion" = _markerContentVersion) THEN
+            RETURN NEW;
+        END IF;
+    END IF;
     IF TG_OP = 'INSERT' THEN
         SELECT "ContentVersion"
         INTO STRICT _stampedContentVersion
@@ -1455,6 +1778,11 @@ BEGIN
         NEW."ContentVersion" := _stampedContentVersion;
         NEW."ContentLastModifiedAt" := now();
         NEW."ContentCreatedAt" := NEW."ContentLastModifiedAt";
+        IF NOT EXISTS (SELECT 1 FROM "edfi"."ParentResource" existing WHERE existing."DocumentId" = NEW."DocumentId") THEN
+            PERFORM set_config('dms.stamped_transaction', pg_current_xact_id()::text, true);
+            PERFORM set_config('dms.stamped_document', NEW."DocumentId"::text, true);
+            PERFORM set_config('dms.stamped_version', _stampedContentVersion::text, true);
+        END IF;
     ELSIF TG_OP = 'UPDATE' THEN
         UPDATE "dms"."Document"
         SET "ContentVersion" = nextval('"dms"."ChangeVersionSequence"')
@@ -1462,6 +1790,9 @@ BEGIN
         RETURNING "ContentVersion" INTO STRICT _stampedContentVersion;
         NEW."ContentVersion" := _stampedContentVersion;
         NEW."ContentLastModifiedAt" := now();
+        PERFORM set_config('dms.stamped_transaction', pg_current_xact_id()::text, true);
+        PERFORM set_config('dms.stamped_document', NEW."DocumentId"::text, true);
+        PERFORM set_config('dms.stamped_version', _stampedContentVersion::text, true);
     END IF;
     IF TG_OP = 'UPDATE' AND (OLD."ParentResourceId" IS DISTINCT FROM NEW."ParentResourceId") THEN
         INSERT INTO "tracked_changes_edfi"."ParentResource" (
@@ -1492,15 +1823,49 @@ EXECUTE FUNCTION "edfi"."TF_TR_ParentResource_Stamp"();
 
 CREATE OR REPLACE FUNCTION "edfi"."TF_TR_ParentResourceParent_Stamp_ins"()
 RETURNS TRIGGER AS $func$
+DECLARE
+    _markerDocumentId bigint;
+    _markerContentVersion bigint;
+    _affectedDocumentIds bigint[];
+    _stampedContentVersion bigint;
 BEGIN
-    WITH affected AS (
+    IF current_setting('dms.stamped_transaction', true) = pg_current_xact_id_if_assigned()::text THEN
+        _markerDocumentId := current_setting('dms.stamped_document', true)::bigint;
+        _markerContentVersion := current_setting('dms.stamped_version', true)::bigint;
+    END IF;
+    IF _markerDocumentId IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM newtab t WHERE t."ParentResource_DocumentId" IS DISTINCT FROM _markerDocumentId)
+        AND EXISTS (SELECT 1 FROM "dms"."Document" md WHERE md."DocumentId" = _markerDocumentId AND md."ContentVersion" = _markerContentVersion) THEN
+        RETURN NULL;
+    END IF;
+    SELECT array_agg(a."DocumentId") INTO _affectedDocumentIds
+    FROM (
         SELECT DISTINCT newtab."ParentResource_DocumentId" AS "DocumentId"
         FROM newtab
-    ),
-    stamped AS (
+    ) a;
+    IF _affectedDocumentIds IS NULL THEN
+        RETURN NULL;
+    END IF;
+    IF cardinality(_affectedDocumentIds) = 1 THEN
         UPDATE "dms"."Document" d
         SET "ContentVersion" = nextval('"dms"."ChangeVersionSequence"')
-        FROM affected a
+        WHERE d."DocumentId" = _affectedDocumentIds[1]
+        AND EXISTS (SELECT 1 FROM "edfi"."ParentResource" r WHERE r."DocumentId" = _affectedDocumentIds[1])
+        RETURNING d."ContentVersion" INTO _stampedContentVersion;
+        IF FOUND THEN
+            PERFORM set_config('dms.stamped_transaction', pg_current_xact_id()::text, true);
+            PERFORM set_config('dms.stamped_document', _affectedDocumentIds[1]::text, true);
+            PERFORM set_config('dms.stamped_version', _stampedContentVersion::text, true);
+            UPDATE "edfi"."ParentResource" r
+            SET "ContentVersion" = _stampedContentVersion, "ContentLastModifiedAt" = now()
+            WHERE r."DocumentId" = _affectedDocumentIds[1];
+        END IF;
+        RETURN NULL;
+    END IF;
+    WITH stamped AS (
+        UPDATE "dms"."Document" d
+        SET "ContentVersion" = nextval('"dms"."ChangeVersionSequence"')
+        FROM unnest(_affectedDocumentIds) AS a("DocumentId")
         WHERE d."DocumentId" = a."DocumentId"
         AND EXISTS (SELECT 1 FROM "edfi"."ParentResource" r WHERE r."DocumentId" = a."DocumentId")
         RETURNING d."DocumentId", d."ContentVersion"
@@ -1515,8 +1880,24 @@ $func$ LANGUAGE plpgsql;
 
 CREATE OR REPLACE FUNCTION "edfi"."TF_TR_ParentResourceParent_Stamp_upd"()
 RETURNS TRIGGER AS $func$
+DECLARE
+    _markerDocumentId bigint;
+    _markerContentVersion bigint;
+    _affectedDocumentIds bigint[];
+    _stampedContentVersion bigint;
 BEGIN
-    WITH affected AS (
+    IF current_setting('dms.stamped_transaction', true) = pg_current_xact_id_if_assigned()::text THEN
+        _markerDocumentId := current_setting('dms.stamped_document', true)::bigint;
+        _markerContentVersion := current_setting('dms.stamped_version', true)::bigint;
+    END IF;
+    IF _markerDocumentId IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM newtab t WHERE t."ParentResource_DocumentId" IS DISTINCT FROM _markerDocumentId)
+        AND NOT EXISTS (SELECT 1 FROM oldtab t WHERE t."ParentResource_DocumentId" IS DISTINCT FROM _markerDocumentId)
+        AND EXISTS (SELECT 1 FROM "dms"."Document" md WHERE md."DocumentId" = _markerDocumentId AND md."ContentVersion" = _markerContentVersion) THEN
+        RETURN NULL;
+    END IF;
+    SELECT array_agg(a."DocumentId") INTO _affectedDocumentIds
+    FROM (
         SELECT n."ParentResource_DocumentId" AS "DocumentId"
         FROM newtab n
         LEFT JOIN oldtab o ON o."CollectionItemId" = n."CollectionItemId"
@@ -1526,11 +1907,30 @@ BEGIN
         FROM oldtab o
         LEFT JOIN newtab n ON n."CollectionItemId" = o."CollectionItemId"
         WHERE n."CollectionItemId" IS NULL OR n."CollectionItemId" IS DISTINCT FROM o."CollectionItemId" OR n."Ordinal" IS DISTINCT FROM o."Ordinal" OR n."ParentResource_DocumentId" IS DISTINCT FROM o."ParentResource_DocumentId" OR n."ParentCode" IS DISTINCT FROM o."ParentCode" OR n."ParentName" IS DISTINCT FROM o."ParentName"
-    ),
-    stamped AS (
+    ) a;
+    IF _affectedDocumentIds IS NULL THEN
+        RETURN NULL;
+    END IF;
+    IF cardinality(_affectedDocumentIds) = 1 THEN
         UPDATE "dms"."Document" d
         SET "ContentVersion" = nextval('"dms"."ChangeVersionSequence"')
-        FROM affected a
+        WHERE d."DocumentId" = _affectedDocumentIds[1]
+        AND EXISTS (SELECT 1 FROM "edfi"."ParentResource" r WHERE r."DocumentId" = _affectedDocumentIds[1])
+        RETURNING d."ContentVersion" INTO _stampedContentVersion;
+        IF FOUND THEN
+            PERFORM set_config('dms.stamped_transaction', pg_current_xact_id()::text, true);
+            PERFORM set_config('dms.stamped_document', _affectedDocumentIds[1]::text, true);
+            PERFORM set_config('dms.stamped_version', _stampedContentVersion::text, true);
+            UPDATE "edfi"."ParentResource" r
+            SET "ContentVersion" = _stampedContentVersion, "ContentLastModifiedAt" = now()
+            WHERE r."DocumentId" = _affectedDocumentIds[1];
+        END IF;
+        RETURN NULL;
+    END IF;
+    WITH stamped AS (
+        UPDATE "dms"."Document" d
+        SET "ContentVersion" = nextval('"dms"."ChangeVersionSequence"')
+        FROM unnest(_affectedDocumentIds) AS a("DocumentId")
         WHERE d."DocumentId" = a."DocumentId"
         AND EXISTS (SELECT 1 FROM "edfi"."ParentResource" r WHERE r."DocumentId" = a."DocumentId")
         RETURNING d."DocumentId", d."ContentVersion"
@@ -1545,15 +1945,49 @@ $func$ LANGUAGE plpgsql;
 
 CREATE OR REPLACE FUNCTION "edfi"."TF_TR_ParentResourceParent_Stamp_del"()
 RETURNS TRIGGER AS $func$
+DECLARE
+    _markerDocumentId bigint;
+    _markerContentVersion bigint;
+    _affectedDocumentIds bigint[];
+    _stampedContentVersion bigint;
 BEGIN
-    WITH affected AS (
+    IF current_setting('dms.stamped_transaction', true) = pg_current_xact_id_if_assigned()::text THEN
+        _markerDocumentId := current_setting('dms.stamped_document', true)::bigint;
+        _markerContentVersion := current_setting('dms.stamped_version', true)::bigint;
+    END IF;
+    IF _markerDocumentId IS NOT NULL
+        AND NOT EXISTS (SELECT 1 FROM oldtab t WHERE t."ParentResource_DocumentId" IS DISTINCT FROM _markerDocumentId)
+        AND EXISTS (SELECT 1 FROM "dms"."Document" md WHERE md."DocumentId" = _markerDocumentId AND md."ContentVersion" = _markerContentVersion) THEN
+        RETURN NULL;
+    END IF;
+    SELECT array_agg(a."DocumentId") INTO _affectedDocumentIds
+    FROM (
         SELECT DISTINCT oldtab."ParentResource_DocumentId" AS "DocumentId"
         FROM oldtab
-    ),
-    stamped AS (
+    ) a;
+    IF _affectedDocumentIds IS NULL THEN
+        RETURN NULL;
+    END IF;
+    IF cardinality(_affectedDocumentIds) = 1 THEN
         UPDATE "dms"."Document" d
         SET "ContentVersion" = nextval('"dms"."ChangeVersionSequence"')
-        FROM affected a
+        WHERE d."DocumentId" = _affectedDocumentIds[1]
+        AND EXISTS (SELECT 1 FROM "edfi"."ParentResource" r WHERE r."DocumentId" = _affectedDocumentIds[1])
+        RETURNING d."ContentVersion" INTO _stampedContentVersion;
+        IF FOUND THEN
+            PERFORM set_config('dms.stamped_transaction', pg_current_xact_id()::text, true);
+            PERFORM set_config('dms.stamped_document', _affectedDocumentIds[1]::text, true);
+            PERFORM set_config('dms.stamped_version', _stampedContentVersion::text, true);
+            UPDATE "edfi"."ParentResource" r
+            SET "ContentVersion" = _stampedContentVersion, "ContentLastModifiedAt" = now()
+            WHERE r."DocumentId" = _affectedDocumentIds[1];
+        END IF;
+        RETURN NULL;
+    END IF;
+    WITH stamped AS (
+        UPDATE "dms"."Document" d
+        SET "ContentVersion" = nextval('"dms"."ChangeVersionSequence"')
+        FROM unnest(_affectedDocumentIds) AS a("DocumentId")
         WHERE d."DocumentId" = a."DocumentId"
         AND EXISTS (SELECT 1 FROM "edfi"."ParentResource" r WHERE r."DocumentId" = a."DocumentId")
         RETURNING d."DocumentId", d."ContentVersion"

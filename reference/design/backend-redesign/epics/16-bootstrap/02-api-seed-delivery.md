@@ -91,7 +91,7 @@ direct-SQL path as an ongoing or permanent alternative.
 - The built-in seed inventories are authoritative and deterministic and mirror the pinned
   Ed-Fi-Data-Standard repository tag contents:
   - `Minimal` loads the core descriptor tier: every `*.xml` file from the repo's `Descriptors/` directory.
-    `SchoolYearType` rows for years 1991 through 2037 are created by a REST precondition
+    `SchoolYearType` rows for years 1991 through 2050 are created by a REST precondition
     (`POST /data/ed-fi/schoolYearTypes`) rather than through XML interchange, because v5.x data
     standards model `SchoolYearType` as a closed XSD enumeration that is not loadable through any bulk
     interchange XSD. Because the original bootstrap design treated `schoolYearType` as a non-endpoint

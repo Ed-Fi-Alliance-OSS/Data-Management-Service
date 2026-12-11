@@ -86,6 +86,45 @@ public static partial class ParityScenarioCatalog
             fixtureSuffix: "IdentityConflict"
         ),
         Api(
+            "Api/StampOncePerTransaction/OneVersionForAWriteThatChangesSeveralTables",
+            "A create and an update that each change the root and two collection tables allocate one ContentVersion; the write's ETag carries it and, with the projection tracking, the projection work requires it and the create queues the document once.",
+            "StampOncePerTransactionScenario.It_allocates_one_version_for_a_write_that_changes_several_tables",
+            "It_allocates_one_version_for_a_write_that_changes_several_tables",
+            fixtureSuffix: "StampOncePerTransaction"
+        ),
+        Api(
+            "Api/StampOncePerTransaction/TwoVersionsForAnIdentityChangeThatRemovesACollectionRow",
+            "A PUT that changes the identity and removes a collection row allocates two ContentVersions, and the key-change row carries the one the document ends on.",
+            "StampOncePerTransactionScenario.It_allocates_two_versions_for_an_identity_change_that_also_removes_a_collection_row",
+            "It_allocates_two_versions_for_an_identity_change_that_also_removes_a_collection_row",
+            fixtureSuffix: "StampOncePerTransaction"
+        ),
+        Api(
+            "Api/StampOncePerTransaction/OneVersionForAnIdentityChangeThatAddsACollectionRow",
+            "A PUT that changes the identity and adds a collection row allocates one ContentVersion, carried by the key-change row.",
+            "StampOncePerTransactionScenario.It_allocates_one_version_for_an_identity_change_that_also_adds_a_collection_row",
+            "It_allocates_one_version_for_an_identity_change_that_also_adds_a_collection_row",
+            fixtureSuffix: "StampOncePerTransaction"
+        ),
+        Api(
+            "Api/StampOncePerTransaction/CascadingIdentityChangeThatAddsACollectionRow",
+            "A PUT that renames a session with course offerings and adds an academic week stamps every course offering once and leaves each root's version copy equal to its document version.",
+            "StampOncePerTransactionScenario.It_stamps_each_document_of_a_cascading_identity_change_that_also_adds_a_collection_row",
+            "It_stamps_each_document_of_a_cascading_identity_change_that_also_adds_a_collection_row",
+            fixtureSuffix: "StampOncePerTransaction",
+            diff: new DialectDifference(
+                "PostgreSQL allocates one version more than the documents changed, and the session's key-change row carries the first of its two versions; SQL Server allocates one version per document.",
+                "The PostgreSQL root stamp trigger fires before the row is updated, so the cascade's stamps replace the marker and the collection insert stamps the session again. The SQL Server root trigger fires after the cascade, so the session keeps the marker."
+            )
+        ),
+        Api(
+            "Api/StampOncePerTransaction/TwoStatementChangeCommitsWithItsFirstVersion",
+            "A direct SQL transaction that changes one document in two statements commits it with the version of the first; a Change Query run that starts above a watermark read while the transaction was open does not return the document, and a run that looks back does.",
+            "StampOncePerTransactionScenario.It_commits_a_two_statement_change_with_the_version_of_its_first_statement",
+            "It_commits_a_two_statement_change_with_the_version_of_its_first_statement",
+            fixtureSuffix: "StampOncePerTransaction"
+        ),
+        Api(
             "Api/ProfileRootOnlyMerge/CreatesAndReadsViaVisibleProfile",
             "Profiled POST+GET via visible content types persists visible columns and never returns the hidden column.",
             "ProfileRootOnlyMergeProfileScenario.It_creates_and_reads_via_visible_profile",
@@ -588,6 +627,11 @@ public static partial class ParityScenarioCatalog
             "It_keeps_on_post_a_collection_inside_an_object_an_IncludeOnly_rule_does_not_name"
         ),
         ListedMembers(
+            "IncludeOnlyHiddenObjectRequiredScalarCreate",
+            "A POST that creates without the required scalar of an object an IncludeOnly rule does not name is refused by the data policy and stores nothing.",
+            "It_refuses_a_create_omitting_the_title_of_an_object_an_IncludeOnly_rule_does_not_name"
+        ),
+        ListedMembers(
             "IncludeOnlyObjectRuleInlinedObjectUpdateByPut",
             "A PUT through an IncludeOnly rule that names an object stored in its parent's table with an Object rule updates the object and keeps the members the rule leaves out as stored.",
             "It_updates_by_put_through_an_IncludeOnly_rule_that_names_an_inlined_object"
@@ -636,6 +680,139 @@ public static partial class ParityScenarioCatalog
             "IncludeOnlyKeyReferenceAsObject",
             "A collection whose IncludeOnly rule lists its key reference as an object is written.",
             "It_writes_a_collection_whose_IncludeOnly_rule_lists_its_key_reference_as_an_object"
+        ),
+        ListedMembers(
+            "IncludeOnlyOmittedItemKeyRead",
+            "A GET keeps the collection item key that an IncludeOnly rule leaves out and omits the members it does not list.",
+            "It_reads_the_item_key_an_IncludeOnly_rule_leaves_out"
+        ),
+        ListedMembers(
+            "IncludeOnlyOmittedItemKeyPut",
+            "A PUT through an IncludeOnly rule that leaves out the item key matches items by it, keeps each stored hidden member with its own item, and drops and adds items.",
+            "It_updates_by_put_the_items_an_IncludeOnly_rule_keys_by_a_member_it_leaves_out"
+        ),
+        ListedMembers(
+            "IncludeOnlyOmittedItemKeyPost",
+            "A POST that updates through an IncludeOnly rule that leaves out the item key matches items by it, keeps each stored hidden member with its own item, and drops and adds items.",
+            "It_updates_by_post_the_items_an_IncludeOnly_rule_keys_by_a_member_it_leaves_out"
+        ),
+        ListedMembers(
+            "IncludeOnlyOmittedItemKeyCreate",
+            "A create through an IncludeOnly rule that leaves out the item key stores each item under its key without the hidden members.",
+            "It_creates_through_an_IncludeOnly_rule_that_leaves_out_the_item_key"
+        ),
+        ListedMembers(
+            "IncludeOnlyObjectRuleOmittedKeyMember",
+            "A GET, PUT, POST that updates and POST that creates keep the key member that an IncludeOnly object rule on the key reference leaves out.",
+            "It_reads_and_writes_the_key_member_an_IncludeOnly_object_rule_leaves_out_of_the_reference"
+        ),
+        ListedMembers(
+            "ExcludeOnlyHiddenRequiredScalarUpdate",
+            "A PUT and a POST that updates may omit the required scalar an ExcludeOnly rule lists, and keep its stored value.",
+            "It_updates_a_school_omitting_the_required_scalar_an_ExcludeOnly_rule_lists"
+        ),
+        ListedMembers(
+            "ExcludeOnlyHiddenRequiredScalarCreate",
+            "A POST that creates without the required scalar an ExcludeOnly rule lists is refused by the data policy.",
+            "It_refuses_a_create_omitting_the_required_scalar_an_ExcludeOnly_rule_lists"
+        ),
+        ListedMembers(
+            "IncludeOnlyHiddenRequiredScalarUpdate",
+            "A PUT and a POST that updates may omit the required scalar an IncludeOnly rule leaves out, and keep its stored value.",
+            "It_updates_a_school_omitting_the_required_scalar_an_IncludeOnly_rule_leaves_out"
+        ),
+        ListedMembers(
+            "IncludeOnlyHiddenRequiredScalarCreate",
+            "A POST that creates without the required scalar an IncludeOnly rule leaves out is refused by the data policy.",
+            "It_refuses_a_create_omitting_the_required_scalar_an_IncludeOnly_rule_leaves_out"
+        ),
+        ListedMembers(
+            "IncludeOnlyHiddenItemScalarUpdate",
+            "A PUT and a POST that update may send an item of a collection an IncludeOnly rule leaves out with its key and without its required scalar, and keep the stored item, while an item without its key is refused.",
+            "It_updates_a_course_omitting_the_hidden_scalar_of_an_item_an_IncludeOnly_rule_leaves_out"
+        ),
+        ListedMembers(
+            "IncludeOnlyHiddenItemScalarCreate",
+            "A POST that creates with an item of a collection an IncludeOnly rule leaves out, omitting the item's required scalar, is refused by the data policy and stores nothing.",
+            "It_refuses_a_create_omitting_the_hidden_scalar_of_an_item_an_IncludeOnly_rule_leaves_out"
+        ),
+        ListedMembers(
+            "HiddenRequiredItemDescriptor",
+            "A matched collection item may omit the required descriptor its rule excludes and keeps the stored value, while a new item without it is refused.",
+            "It_keeps_the_excluded_required_descriptor_of_a_matched_item_and_refuses_a_new_item"
+        ),
+        ListedMembers(
+            "HiddenFilterMemberItemPut",
+            "A PUT through a collection rule that filters items on a member it hides applies the visible change of an item that passes the filter and keeps the stored hidden member.",
+            "It_updates_by_put_an_item_whose_filter_tests_a_member_the_rule_hides"
+        ),
+        ListedMembers(
+            "HiddenFilterMemberItemPost",
+            "A POST that updates through a collection rule that filters items on a member it hides applies the visible change of an item that passes the filter and keeps the stored hidden member.",
+            "It_updates_by_post_an_item_whose_filter_tests_a_member_the_rule_hides"
+        ),
+        ListedMembers(
+            "MissingFilterValueItemRead",
+            "A GET through a collection rule whose IncludeOnly filter tests an optional member leaves out an item without a value for it, even when the rule shows only the item key besides that member.",
+            "It_leaves_out_on_read_an_item_without_the_value_its_IncludeOnly_filter_tests"
+        ),
+        ListedMembers(
+            "HiddenRequiredObjectMemberItemAdd",
+            "A PUT, or a POST that updates, that adds an object to a stored collection item is refused when the profile hides a member the object requires, whether the request sends the member or not.",
+            "It_refuses_an_object_a_write_adds_to_a_stored_item_when_the_profile_hides_its_required_member"
+        ),
+        ListedMembers(
+            "HiddenRequiredObjectMemberItemUpdate",
+            "A PUT, or a POST that updates, may omit a required member the profile hides from an object a stored collection item has, and keeps the stored member.",
+            "It_updates_the_object_a_stored_item_has_omitting_the_required_member_the_profile_hides"
+        ),
+        ListedMembers(
+            "HiddenRequiredObjectMemberItemRecasedKey",
+            "A PUT or a POST that updates may name a stored collection item by a reference in another letter case: it may omit the hidden required member of the object the item has and update the item's visible nested items, but may not add the object to an item that has none.",
+            "It_matches_a_stored_item_whose_reference_a_write_names_in_another_letter_case",
+            diff: new DialectDifference(
+                "SQL Server matches the stored item, answers 204 or 200 to each update and 400 data-policy-enforced to the add; PostgreSQL answers 409 unresolved-reference to every request.",
+                "SQL Server identity text columns use the case-insensitive SQL_Latin1_General_CP1_CI_AS collation, so the recased reference resolves to the stored assessment; PostgreSQL identity text compares ordinally, so the recased reference resolves to no assessment."
+            )
+        ),
+        ListedMembers(
+            "HiddenRequiredObjectMemberItemCollationEquatedKey",
+            "A PUT or a POST that updates may name a stored collection item by a reference in another spelling the database resolves to the same document, such as STRASSE for STRAßE: it may omit the hidden required member of the object the item has, but may not add the object to an item that has none.",
+            "It_matches_a_stored_item_whose_reference_a_write_names_in_a_spelling_the_collation_equates",
+            diff: new DialectDifference(
+                "SQL Server matches the stored item by the document its reference resolves to, answers 204 or 200 to each update and 400 data-policy-enforced to the add; PostgreSQL answers 409 unresolved-reference to every request.",
+                "SQL Server identity text columns use the SQL_Latin1_General_CP1_CI_AS collation, which equates STRASSE and STRAßE, so the reference resolves to the stored assessment; PostgreSQL identity text compares ordinally, so it resolves to no assessment."
+            )
+        ),
+        ListedMembers(
+            "ExcludeOnlyPropertyCollection",
+            "A GET leaves out the collection an ExcludeOnly Property element names, and a PUT and a POST that update keep its stored items whether they omit or replace it.",
+            "It_leaves_out_and_keeps_the_collection_an_ExcludeOnly_property_names"
+        ),
+        ListedMembers(
+            "ExcludeOnlyPropertyCollectionCreate",
+            "A POST that creates through an ExcludeOnly Property element naming a required collection is refused by the data policy.",
+            "It_refuses_a_create_missing_the_collection_an_ExcludeOnly_property_names"
+        ),
+        ListedMembers(
+            "ExcludeOnlyPropertyObject",
+            "A GET leaves out the embedded object an ExcludeOnly Property element names, and a PUT and a POST that update keep it and its child collection whether they omit or replace it.",
+            "It_leaves_out_and_keeps_the_object_an_ExcludeOnly_property_names"
+        ),
+        ListedMembers(
+            "IncludeOnlyPropertyCollection",
+            "A GET through a profile whose IncludeOnly Property element names a collection answers 406 as an invalid profile.",
+            "It_refuses_a_read_through_an_IncludeOnly_property_that_names_a_collection"
+        ),
+        ListedMembers(
+            "IncludeOnlyExtensionPropertyReference",
+            "A GET through a profile whose IncludeOnly extension rule names a reference object in a Property element succeeds.",
+            "It_reads_through_an_IncludeOnly_extension_property_that_names_a_reference"
+        ),
+        ListedMembers(
+            "IncludeOnlyPropertyObject",
+            "A PUT and a POST through a profile whose IncludeOnly Property element names an embedded object answer 406 as an invalid profile and change nothing.",
+            "It_refuses_a_write_through_an_IncludeOnly_property_that_names_an_object"
         ),
         ListedMembers(
             "MalformedExtensionWrapper",
@@ -699,13 +876,19 @@ public static partial class ParityScenarioCatalog
     /// A row for members that an ExcludeOnly rule lists, covered by mirrored fixtures declared in the
     /// <c>Given_{Engine}_ExcludeOnlyListedMembersProfile.cs</c> wrapper files.
     /// </summary>
-    private static ParityScenario ListedMembers(string name, string contract, string method) =>
+    private static ParityScenario ListedMembers(
+        string name,
+        string contract,
+        string method,
+        DialectDifference? diff = null
+    ) =>
         Api(
             $"Api/ExcludeOnlyListedMembersProfile/{name}",
             contract,
             $"ExcludeOnlyListedMembersProfileScenario.{method}",
             method,
-            fixtureSuffix: "ExcludeOnlyListedMembersProfile"
+            fixtureSuffix: "ExcludeOnlyListedMembersProfile",
+            diff: diff
         );
 
     /// <summary>

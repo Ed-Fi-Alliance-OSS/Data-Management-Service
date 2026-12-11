@@ -193,13 +193,16 @@ public class Given_A_Provisioned_Mssql_Database_With_NonRoot_Statement_Level_Sta
     }
 
     [Test]
-    public async Task It_keeps_creation_and_last_modified_equal_when_a_creating_transaction_inserts_children()
+    public async Task It_keeps_creation_and_last_modified_equal_when_a_creating_transaction_stamps_again()
     {
         var resourceKeyId = await GetResourceKeyIdAsync("Ed-Fi", "School");
 
         // The write path's shape: the root, then child and _ext rows as later statements of one
-        // transaction. Seeding the stamp clock's session-context keys for this transaction with a
-        // sentinel is the test hook: a stamp that read the clock itself could never produce it.
+        // transaction. Those inserts find the marker the root insert recorded and stamp nothing. The
+        // key change after them writes a tracked-change row, so it stamps the document again, and
+        // that stamp must reuse the transaction's clock value. Seeding the stamp clock's
+        // session-context keys for this transaction with a sentinel is the test hook: a stamp that
+        // read the clock itself could never produce it.
         var created = (
             await _database.QueryRowsAsync(
                 """
@@ -218,8 +221,13 @@ public class Given_A_Provisioned_Mssql_Database_With_NonRoot_Statement_Level_Sta
                 INSERT INTO [edfi].[SchoolAddress] ([Ordinal], [School_DocumentId], [City])
                 VALUES (1, @documentId, N'City-930');
                 INSERT INTO [sample].[SchoolExtension] ([DocumentId], [CampusCode]) VALUES (@documentId, N'Campus-930');
+                DECLARE @afterChildrenVersion bigint = (SELECT [ContentVersion] FROM [dms].[Document] WHERE [DocumentId] = @documentId);
+                UPDATE [edfi].[School] SET [SchoolId] = 931 WHERE [DocumentId] = @documentId;
                 COMMIT;
-                SELECT @documentId AS [DocumentId], @rootInsertVersion AS [RootInsertVersion];
+                SELECT
+                    @documentId AS [DocumentId],
+                    @rootInsertVersion AS [RootInsertVersion],
+                    @afterChildrenVersion AS [AfterChildrenVersion];
                 """,
                 new SqlParameter("@createdAt", SqlDbType.DateTime2) { Value = CreatedAtSentinel },
                 new SqlParameter("@documentUuid", Guid.NewGuid()),
@@ -233,9 +241,14 @@ public class Given_A_Provisioned_Mssql_Database_With_NonRoot_Statement_Level_Sta
             .Be(CreatedAtSentinel, "the root insert takes the transaction's clock value");
         after
             .Owner.ContentLastModifiedAt.Should()
-            .Be(CreatedAtSentinel, "the child and _ext stamps reuse the transaction's clock value");
-        // The child and _ext inserts still stamp the root with one new version each.
-        after.DocumentVersion.Should().Be(Convert.ToInt64(created["RootInsertVersion"]) + 2);
+            .Be(CreatedAtSentinel, "the key-change stamp reuses the transaction's clock value");
+        // The child and _ext inserts of the creating transaction allocate no version.
+        Convert
+            .ToInt64(created["AfterChildrenVersion"])
+            .Should()
+            .Be(Convert.ToInt64(created["RootInsertVersion"]));
+        // The key change allocates the one further version.
+        after.DocumentVersion.Should().Be(Convert.ToInt64(created["RootInsertVersion"]) + 1);
         after.Owner.ContentVersion.Should().Be(after.DocumentVersion);
     }
 

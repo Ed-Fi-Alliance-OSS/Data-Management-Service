@@ -175,6 +175,21 @@ When a document’s **representation changes**, in the same transaction:
 - generate authoritative `ContentLastModifiedAt` on that owner (`now()` on PostgreSQL,
   `SYSUTCDATETIME()` on SQL Server). No document timestamp is read or written.
 
+A document is stamped once for the consecutive statements of a transaction that touch only it.
+The first stamp records a marker (the transaction, the document and the version). A later trigger
+firing whose rows all belong to that document returns without stamping while `dms.Document` still
+holds that version. The version is therefore allocated at the first of those statements, not the
+last. [change-queries.md](change-queries.md) §"Concrete-resource version mirror and authoritative
+timestamp" holds the marker contract. A document is stamped again in the same transaction:
+
+- by a firing that writes a tracked-change row (a root delete, or an identity change of a root that
+  tracks key changes), which always takes a version of its own;
+- after the transaction has stamped another document in between, because the marker holds one
+  document;
+- by a statement that changes rows of several documents. One exception: on PostgreSQL the root
+  trigger fires once per row, so a statement over several roots does not stamp again the root that
+  holds the marker when it reaches that root first.
+
 Every owner timestamp a stamping trigger writes in one transaction uses one value. PostgreSQL's
 `now()` is the transaction start time. SQL Server reads `SYSUTCDATETIME()` at the transaction's
 first trigger stamp, stores it in the session context keyed by `CURRENT_TRANSACTION_ID()`, and every
@@ -194,17 +209,26 @@ and initializes the authoritative owner timestamp in UTC. The same owner inserti
 `ContentCreatedAt` and the initial `ContentLastModifiedAt` from one database timestamp, so the two
 values are equal on a newly created owner. The two stored initial values MUST come from one clock
 reading: column defaults only satisfy `NOT NULL`, and the insert stamp overwrites both. Both rows are created in one transaction. Child/extension inserts
-change an existing representation and allocate a fresh version normally; they never set the root's
-`ContentCreatedAt`. When they run in the creating transaction, their restamp of
-`ContentLastModifiedAt` reuses the transaction's timestamp (see "Stamp updates"), so a resource
-created with child or `_ext` rows still commits with the two values equal on both engines.
+change an existing representation; they never set the root's `ContentCreatedAt`. In the creating
+transaction they find the marker the root insert recorded and allocate nothing, so a resource
+created with child or `_ext` rows commits with the version its document row allocated. In a later
+transaction they allocate a fresh version normally. A stamp that does follow in the creating
+transaction, such as a key change, reuses the transaction's timestamp (see "Stamp updates"), so
+the two values still commit equal on both engines.
+
+Direct SQL MUST create both rows in one transaction too, or stamp the document itself. A resource
+root inserted for a `dms.Document` row that an earlier transaction committed copies that row's
+version as well, so the document keeps a version that Change Query clients may already have read
+past. SQL that cannot create both rows in one transaction MUST set `dms.Document.ContentVersion` to
+the next `ChangeVersionSequence` value in the transaction that inserts the root, before the insert.
+A value set after the root insert does not reach the root's `ContentVersion`.
 
 A constant default (e.g., `DEFAULT 1`) is not compatible with the uniqueness/monotonicity requirements for `ChangeVersion` and MUST NOT be treated as correct initialization.
 
 Notes:
 
-- Multiple updates to the same `DocumentId` in one transaction may allocate multiple sequence values; the only required property is that the final committed stamps are monotonic and correct.
-- FK-cascade updates to reference identity storage columns MUST cause stamping (the database update itself triggers the same table triggers as a direct UPDATE; under key unification, per-site binding aliases recompute automatically).
+- Multiple updates to the same `DocumentId` in one transaction may allocate multiple sequence values; the only required property is that the final committed stamps are monotonic and correct. The stamp marker removes most of them (see "Stamp updates"). Through the API two cases remain: a PUT that changes the identity and also removes collection or extension rows allocates two versions, and on PostgreSQL a PUT whose identity change cascades to other documents and that also adds or changes its own collection rows allocates one version more than the documents it changes.
+- FK-cascade updates to reference identity storage columns MUST cause stamping (the database update itself triggers the same table triggers as a direct UPDATE; under key unification, per-site binding aliases recompute automatically). A cascade firing allocates no further version only when the marker still names the document it reaches, the firing touches only that document, and it writes no key-change row. Otherwise it stamps as before.
 - A successful no-op update path (request accepted, but no stored/writable row values changed) MUST NOT allocate new content stamps.
 - For watermark-only compatibility, allocating stamps must be **per-document**, not “one stamp for the whole statement”:
   - when a trigger stamps N `dms.Document` rows, it MUST allocate N distinct `ChangeVersionSequence` values (one per affected `DocumentId`).

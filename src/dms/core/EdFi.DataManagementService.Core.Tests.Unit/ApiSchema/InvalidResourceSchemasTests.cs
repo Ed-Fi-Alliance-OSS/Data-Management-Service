@@ -163,6 +163,7 @@ public class InvalidResourceSchemasTests
                         A<ParsedProfileHeader?>._,
                         A<RequestMethod>._,
                         A<string>._,
+                        A<string>._,
                         A<long>._,
                         A<string?>._
                     )

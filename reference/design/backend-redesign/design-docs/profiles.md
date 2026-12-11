@@ -491,13 +491,13 @@ Normative rules:
 - Only existing visible stored data suppresses the create decision. Hidden stored data never converts a create-of-new-visible-data attempt into an update-of-existing-visible-data.
 - Creatability MUST be evaluated top-down. A child scope/item is not creatable unless its immediate visible parent instance already exists in stored state or is itself creatable in the same request.
 - Creation-required members are the writable-profile-controlled request members needed to materialize a valid new visible stored instance for that root/scope/item. They include:
-  - required members of the root/scope/item under the effective schema,
+  - required members of the root/scope/item that the resource's insert schema (`jsonSchemaForInsert`) declares,
   - required members of any newly visible nested/common-type or extension scope/item that must also be created as part of the same request, and
   - compiled semantic-identity members for persisted multi-item collections.
-- Storage-managed values such as `DocumentId`, `CollectionItemId`, `ParentCollectionItemId`, timestamps, and `ContentVersion` are not creation-required members for this algorithm.
+- The insert schema and the compiled semantic identity are the only sources of creation-required members, and both name application members of the API document. A required application field such as `createDate` keeps its requirement whatever its name. The persistence layer supplies the generated storage fields, such as `DocumentId`, `CollectionItemId`, `ParentCollectionItemId`, timestamps, and `ContentVersion`, so they are never creation-required members for this algorithm.
 - A creation-required member hidden by the writable profile makes the create attempt non-creatable.
 - Submitted data that fails a writable profile value filter is a writable-profile validation failure, not a creatability decision.
-- For persisted multi-item collections, a writable profile that hides a compiled semantic-identity member is invalid profile metadata. Core MUST reject that profile definition before runtime instead of reporting `Creatable=false`.
+- For persisted multi-item collections, a writable profile that hides a compiled semantic-identity member is invalid profile metadata. Core MUST reject that profile definition before runtime instead of reporting `Creatable=false`. An `IncludeOnly` collection rule never hides one: as in the ODS/API, Core adds the item's compiled semantic-identity members to the rule when the profile loads.
 - Matched visible stored scopes/rows may be updated even when the same profile would reject creation of a new visible scope/row because hidden required members are preserved from stored state on update.
 
 Normative decision procedure:

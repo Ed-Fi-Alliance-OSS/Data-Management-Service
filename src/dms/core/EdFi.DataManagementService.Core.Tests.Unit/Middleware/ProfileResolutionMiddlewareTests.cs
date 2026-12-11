@@ -99,11 +99,12 @@ public class ProfileResolutionMiddlewareTests
         Dictionary<string, string>? headers = null,
         string resourceName = "Student",
         IServiceProvider? scopedServiceProvider = null,
-        CancellationToken cancellationToken = default
+        CancellationToken cancellationToken = default,
+        string projectName = "Ed-Fi"
     )
     {
         var frontendRequest = new FrontendRequest(
-            Path: $"/ed-fi/{resourceName.ToLowerInvariant()}s",
+            Path: $"/{projectName.ToLowerInvariant()}/{resourceName.ToLowerInvariant()}s",
             Form: null,
             Headers: headers ?? new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase),
             QueryString: string.Empty,
@@ -118,6 +119,10 @@ public class ProfileResolutionMiddlewareTests
             cancellationToken
         )
         {
+            ProjectSchema = new Core.ApiSchema.ProjectSchema(
+                new JsonObject { ["projectName"] = projectName },
+                NullLogger.Instance
+            ),
             ResourceSchema = new Core.ApiSchema.ResourceSchema(
                 new JsonObject { ["resourceName"] = resourceName }
             ),
@@ -501,6 +506,7 @@ public class ProfileResolutionMiddlewareTests
                         A<ParsedProfileHeader?>._,
                         A<RequestMethod>._,
                         A<string>._,
+                        A<string>._,
                         A<long>._,
                         A<string?>._
                     )
@@ -603,6 +609,7 @@ public class ProfileResolutionMiddlewareTests
                         A<ParsedProfileHeader?>._,
                         A<RequestMethod>._,
                         A<string>._,
+                        A<string>._,
                         A<long>._,
                         A<string?>._
                     )
@@ -671,6 +678,7 @@ public class ProfileResolutionMiddlewareTests
                     profileService.ResolveProfileAsync(
                         A<ParsedProfileHeader?>._,
                         A<RequestMethod>._,
+                        A<string>._,
                         A<string>._,
                         A<long>._,
                         A<string?>._
@@ -744,6 +752,7 @@ public class ProfileResolutionMiddlewareTests
                         A<ParsedProfileHeader?>._,
                         A<RequestMethod>._,
                         A<string>._,
+                        A<string>._,
                         A<long>._,
                         A<string?>._
                     )
@@ -813,6 +822,7 @@ public class ProfileResolutionMiddlewareTests
                         A<ParsedProfileHeader?>._,
                         A<RequestMethod>._,
                         A<string>._,
+                        A<string>._,
                         A<long>._,
                         A<string?>._
                     )
@@ -842,6 +852,71 @@ public class ProfileResolutionMiddlewareTests
                         null,
                         RequestMethod.DELETE,
                         A<string>._,
+                        A<string>._,
+                        A<long>._,
+                        A<string?>._
+                    )
+                )
+                .MustHaveHappenedOnceExactly();
+        }
+    }
+
+    /// <summary>
+    /// A request to an extension project's resource, such as the Homograph Contact, names the
+    /// endpoint's project to profile resolution, which selects only rules bound to that project.
+    /// </summary>
+    [TestFixture]
+    public class Given_A_Request_To_An_Extension_Project_Resource : ProfileResolutionMiddlewareTests
+    {
+        private IProfileService _profileService = null!;
+
+        [SetUp]
+        public async Task Setup()
+        {
+            var appContextProvider = A.Fake<IApplicationContextProvider>();
+            A.CallTo(() =>
+                    appContextProvider.GetApplicationByClientIdAsync(
+                        A<string>._,
+                        tenant: null,
+                        A<CancellationToken>._
+                    )
+                )
+                .Returns(new ApplicationContextResult.Success(CreateApplicationContext()));
+
+            _profileService = A.Fake<IProfileService>();
+            A.CallTo(() =>
+                    _profileService.ResolveProfileAsync(
+                        A<ParsedProfileHeader?>._,
+                        A<RequestMethod>._,
+                        A<string>._,
+                        A<string>._,
+                        A<long>._,
+                        A<string?>._
+                    )
+                )
+                .Returns(ProfileResolutionResult.NoProfileApplies());
+
+            await CreateMiddleware(_profileService)
+                .Execute(
+                    CreateRequestInfo(
+                        RequestMethod.GET,
+                        resourceName: "Contact",
+                        scopedServiceProvider: BuildScopedServiceProvider(appContextProvider),
+                        projectName: "Homograph"
+                    ),
+                    () => Task.CompletedTask
+                );
+        }
+
+        [Test]
+        public void It_resolves_the_profile_for_the_endpoint_project_and_resource()
+        {
+            A.CallTo(() =>
+                    _profileService.ResolveProfileAsync(
+                        A<ParsedProfileHeader?>._,
+                        RequestMethod.GET,
+                        "Homograph",
+                        "Contact",
                         A<long>._,
                         A<string?>._
                     )
@@ -888,6 +963,7 @@ public class ProfileResolutionMiddlewareTests
                         A<ParsedProfileHeader?>._,
                         A<RequestMethod>._,
                         A<string>._,
+                        A<string>._,
                         A<long>._,
                         A<string?>._
                     )
@@ -916,6 +992,7 @@ public class ProfileResolutionMiddlewareTests
                     _profileService.ResolveProfileAsync(
                         null,
                         RequestMethod.GET,
+                        A<string>._,
                         A<string>._,
                         A<long>._,
                         A<string?>._
@@ -961,6 +1038,7 @@ public class ProfileResolutionMiddlewareTests
                         A<ParsedProfileHeader?>._,
                         A<RequestMethod>._,
                         A<string>._,
+                        A<string>._,
                         A<long>._,
                         A<string?>._
                     )
@@ -990,7 +1068,14 @@ public class ProfileResolutionMiddlewareTests
         public void It_uses_the_first_request_scope_for_the_first_call()
         {
             A.CallTo(() =>
-                    _profileService.ResolveProfileAsync(null, RequestMethod.GET, "Student", 11, A<string?>._)
+                    _profileService.ResolveProfileAsync(
+                        null,
+                        RequestMethod.GET,
+                        "Ed-Fi",
+                        "Student",
+                        11,
+                        A<string?>._
+                    )
                 )
                 .MustHaveHappenedOnceExactly();
         }
@@ -999,7 +1084,14 @@ public class ProfileResolutionMiddlewareTests
         public void It_uses_the_second_request_scope_for_the_second_call()
         {
             A.CallTo(() =>
-                    _profileService.ResolveProfileAsync(null, RequestMethod.GET, "Student", 22, A<string?>._)
+                    _profileService.ResolveProfileAsync(
+                        null,
+                        RequestMethod.GET,
+                        "Ed-Fi",
+                        "Student",
+                        22,
+                        A<string?>._
+                    )
                 )
                 .MustHaveHappenedOnceExactly();
         }

@@ -50,6 +50,38 @@ IncludeOnly profiles specify exactly which data elements are allowed. All refere
 - **Severity**: Error
 - **Example**: `<Property name="students.studentId">` must exist in the students collection
 
+#### Property Kind
+
+- **Rule**: As in the ODS/API, a `Property` rule under an IncludeOnly rule, at the root or inside
+  an object, a collection or an extension, must not name a collection, including an array of
+  scalar items such as descriptor URIs, or an object that is not a reference object. A reference
+  object, such as `schoolReference`, is told apart by its full JSON path among the reference paths
+  of the resource's document references. Use a `Collection` or `Object` rule to include a
+  collection or an embedded object. A rule inside an object, a collection or an extension that an
+  ExcludeOnly rule lists is not checked: the ExcludeOnly rule excludes that member whole, and the
+  ODS/API leaves it out before it reads the rules under it. Nor is a rule inside an `Object` or
+  `Collection` rule that an earlier element for the same member displaces (see Member Kind),
+  because only the first element for a member applies
+- **Severity**: Error
+- **Example**: `<Property name="gradeLevels"/>` in a School IncludeOnly rule, or
+  `<Property name="contentStandard"/>` in a LearningStandard IncludeOnly rule, rejects the profile;
+  `<Property name="localEducationAgencyReference"/>` is valid. Under a LearningStandard
+  ExcludeOnly rule, `<Object name="contentStandard" memberSelection="IncludeOnly">` with
+  `<Property name="authors"/>` is valid, because `contentStandard` is excluded. Under a
+  LearningStandard IncludeAll rule, `<Object name="contentStandard" memberSelection="IncludeAll"/>`
+  followed by `<Collection name="contentStandard" memberSelection="IncludeOnly">` with
+  `<Property name="authors"/>` is valid, because the `Object` element applies
+
+#### Collection Item Keys
+
+- **Rule**: As in the ODS/API, an IncludeOnly rule inside a collection item, for the item itself
+  or for an object in it, always includes the item's key members, the same compiled keys
+  that Identity Member Exclusion checks below. A rule that leaves one out is valid, and the loaded
+  profile adds it, so reads and writes keep it (see DMS-Profiles-Design.md, section 6.2.4)
+- **Severity**: None
+- **Example**: a `requiredAssessments` IncludeOnly rule that lists only
+  `<Collection name="scores" memberSelection="IncludeAll"/>` also includes `assessmentReference`
+
 ### ExcludeOnly Mode
 
 ExcludeOnly profiles specify which data elements are excluded. As in the ODS/API, a rule at any
@@ -77,20 +109,26 @@ Extension Validation.
   matches the member it names whatever the member's kind. Before validation, DMS moves each
   `Object` and `Collection` rule to the kind the schema declares (a collection, an object, or a
   property for a scalar), keeping its member selection and child rules, so the rules above apply
-  to the member it names. When an `Object` and a `Collection` element name the same member, the
-  element that comes first in the XML applies, whichever kind it is, as in the ODS/API; the other
-  is still validated against the member as if it applied. The child rules of a rule that names a
+  to the member it names. When several `Object` or `Collection` elements at one level name the
+  same member, the element that comes first in the XML applies, whichever kind each is, as in the
+  ODS/API; the others are still validated against the member, for unknown members and excluded
+  identity members, but not for Property Kind. The child rules of a rule that names a
   scalar select nothing, but a server-generated name among them is still an error. One exception
   keeps earlier write behavior. Under a write IncludeOnly rule, the loaded profile drops an
   `Object` rule that names an array of scalar items, such as descriptor URIs, so the write leaves
   the array out, because the relational backend stores only object items. Validation still checks
-  that rule as a `Collection` rule. DMS does not move a `Property` rule. Use a `Property` rule for
-  a scalar, descriptor or reference object such as `schoolReference` (see DMS-Profiles-Design.md,
-  section 7.1). DMS-1747 tracks `Property` rules that name collections or other objects.
+  that rule as a `Collection` rule. Use a `Property` rule for a scalar, descriptor or reference
+  object such as `schoolReference` (see DMS-Profiles-Design.md, section 7.1). As in the ODS/API, a
+  `Property` rule under an ExcludeOnly rule that names a collection, or an object that is not a
+  reference object, excludes the whole member: the loaded profile holds an IncludeAll `Collection`
+  or `Object` rule with no child rules for it, unless a `Collection` or `Object` rule names the
+  member too. Validation checks the `Property` rule as written. Under IncludeOnly, such a
+  `Property` rule is an error (see Property Kind).
 - **Severity**: None
 - **Example**: `<Collection name="webSite" memberSelection="IncludeAll"/>` lists the `webSite`
-  scalar, and `<Object name="gradeLevels" memberSelection="IncludeAll"/>` the `gradeLevels`
-  collection
+  scalar, `<Object name="gradeLevels" memberSelection="IncludeAll"/>` the `gradeLevels`
+  collection, and, under ExcludeOnly, `<Property name="gradeLevels"/>` excludes the whole
+  `gradeLevels` collection
 
 #### Extension Validation
 
@@ -180,6 +218,17 @@ For example, `<Collection name="_ext" memberSelection="IncludeAll"/>` and
 - **Rule**: All resources in a profile are validated independently
 - **Severity**: Varies by individual resource validation results
 - **Example**: A profile with 3 resources validates each resource separately
+
+### Resource Binding
+
+- **Rule**: Each `Resource` element is validated against the one resource it binds to: the resource
+  of its `logicalSchema` project, the core resource when it has none, or else the one extension
+  resource of its name (see DMS-Profiles-Design.md, 4.4). A `logicalSchema` that names no project
+  of the API schema, a project without the resource, such as `Sample` for `School`, which Sample
+  only extends, or an unqualified name that several extension projects define is an error.
+- **Severity**: Error
+- **Example**: `<Resource name="Contact" logicalSchema="Homograph">` is validated against the
+  Homograph `Contact`, so it may name members only that resource has
 
 ### Content Types
 

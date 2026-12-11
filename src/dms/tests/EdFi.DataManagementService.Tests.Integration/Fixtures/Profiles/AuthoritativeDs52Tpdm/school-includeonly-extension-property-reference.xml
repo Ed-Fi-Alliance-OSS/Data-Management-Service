@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    An IncludeOnly rule whose TPDM extension rule names the postSecondaryInstitutionReference
+    reference object in a Property element. A reference is a property in a profile, so the profile
+    is valid and a read through it succeeds.
+-->
+<Profile name="School-IncludeOnly-Extension-Property-Reference">
+    <Resource name="School">
+        <ReadContentType memberSelection="IncludeOnly">
+            <Property name="nameOfInstitution" />
+            <Extension name="tpdm" memberSelection="IncludeOnly">
+                <Property name="postSecondaryInstitutionReference" />
+            </Extension>
+        </ReadContentType>
+    </Resource>
+</Profile>

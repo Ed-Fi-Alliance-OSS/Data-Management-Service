@@ -190,8 +190,11 @@ internal class ProfileWritePipelineMiddleware(ILogger<ProfileWritePipelineMiddle
         // Build the backend profile write context with a captured stored-state projection invoker.
         // The same per-scope required-members map is captured here so the projection rerun
         // (isCreate: false, but child-create decisions still depend on required members)
-        // sees identical schema metadata to the request-side analysis above.
+        // sees identical schema metadata to the request-side analysis above. The invoker also
+        // captures a snapshot of the request body this pass shaped, taken now because later
+        // middleware adds members to the parsed body.
         var invoker = new CapturedStoredStateProjectionInvoker(
+            requestInfo.ParsedBody.DeepClone(),
             writeContentType,
             profileName,
             resourceName,
@@ -218,7 +221,16 @@ internal class ProfileWritePipelineMiddleware(ILogger<ProfileWritePipelineMiddle
     /// Captured invoker that re-executes the profile write pipeline with a stored
     /// document to produce the stored-state projection (ProfileAppliedWriteContext).
     /// </summary>
+    /// <remarks>
+    /// The rerun shapes <paramref name="canonicalizedRequestBody"/>, the request body the
+    /// request-side pass shaped, not the writable body that pass produced. Shaping reads only
+    /// the request and the profile, so the rerun produces the same writable body. The writable
+    /// body has lost the members the profile hides, so a collection item filter that tests a
+    /// hidden member, such as a <c>countryDescriptor</c> the rule leaves out, would reject an
+    /// item the request-side pass accepted.
+    /// </remarks>
     private sealed class CapturedStoredStateProjectionInvoker(
+        JsonNode canonicalizedRequestBody,
         ContentTypeDefinition writeContentType,
         string profileName,
         string resourceName,
@@ -236,7 +248,7 @@ internal class ProfileWritePipelineMiddleware(ILogger<ProfileWritePipelineMiddle
             var operation = method == "POST" ? "upsert" : "update";
 
             ProfileWritePipelineResult result = ProfileWritePipeline.Execute(
-                canonicalizedRequestBody: request.WritableRequestBody,
+                canonicalizedRequestBody: canonicalizedRequestBody,
                 writeContentType: writeContentType,
                 resolvedContentType: ProfileContentType.Write,
                 scopeCatalog: scopeCatalog,

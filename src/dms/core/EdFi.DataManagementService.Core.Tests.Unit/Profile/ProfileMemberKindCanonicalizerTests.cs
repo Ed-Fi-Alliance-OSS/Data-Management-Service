@@ -305,6 +305,33 @@ public class Given_Profile_Rules_That_Name_Members_By_Kind
     }
 
     [Test]
+    public void It_applies_only_the_first_of_two_collection_elements_of_a_member_inside_an_extension_rule()
+    {
+        const string Rules = """
+            <Extension name="Sample" memberSelection="IncludeAll">
+                <Collection name="pets" memberSelection="ExcludeOnly"/>
+                <Collection name="pets" memberSelection="IncludeOnly"/>
+            </Extension>
+            """;
+
+        var result = CanonicalizeXml("IncludeAll", Rules);
+
+        ExtensionRule sample = result.Extensions.Should().ContainSingle().Subject;
+        sample
+            .Collections.Should()
+            .ContainSingle()
+            .Which.MemberSelection.Should()
+            .Be(MemberSelection.ExcludeOnly, "the first Collection element comes first in the XML");
+
+        CanonicalizeXml("IncludeAll", Rules, keepDisplacedRules: true)
+            .Extensions.Should()
+            .ContainSingle()
+            .Which.Collections!.Select(rule => rule.MemberSelection)
+            .Should()
+            .Equal(MemberSelection.ExcludeOnly, MemberSelection.IncludeOnly);
+    }
+
+    [Test]
     public void It_applies_only_the_first_element_when_two_object_elements_precede_a_collection_element()
     {
         const string Rules = """
@@ -382,19 +409,86 @@ public class Given_Profile_Rules_That_Name_Members_By_Kind
     }
 
     [Test]
-    public void It_leaves_duplicate_child_elements_inside_an_element_of_the_member_kind()
+    public void It_applies_only_the_first_of_duplicate_child_elements_inside_an_element_of_the_member_kind()
     {
-        var result = CanonicalizeXml(
-            "IncludeOnly",
-            """
+        const string Rules = """
             <Collection name="addresses" memberSelection="IncludeOnly">
-                <Collection name="periods" memberSelection="IncludeOnly"/>
                 <Collection name="periods" memberSelection="ExcludeOnly"/>
+                <Collection name="periods" memberSelection="IncludeOnly"/>
             </Collection>
-            """
-        );
+            """;
 
-        result.Collections.Should().ContainSingle().Which.NestedCollections.Should().HaveCount(2);
+        var result = CanonicalizeXml("IncludeOnly", Rules);
+
+        result
+            .CollectionRulesByName["addresses"]
+            .NestedCollectionRulesByName.Should()
+            .ContainSingle()
+            .Which.Value.MemberSelection.Should()
+            .Be(MemberSelection.ExcludeOnly, "the first Collection element comes first in the XML");
+
+        CanonicalizeXml("IncludeOnly", Rules, keepDisplacedRules: true)
+            .Collections.Should()
+            .ContainSingle()
+            .Which.NestedCollections!.Select(rule => rule.MemberSelection)
+            .Should()
+            .Equal(MemberSelection.ExcludeOnly, MemberSelection.IncludeOnly);
+    }
+
+    // As in the ODS/API, which takes the first element that names a member, the first of two
+    // elements of one kind applies at the root, whichever member selection comes first.
+    [TestCase(MemberSelection.IncludeAll, MemberSelection.IncludeOnly)]
+    [TestCase(MemberSelection.IncludeOnly, MemberSelection.IncludeAll)]
+    public void It_applies_only_the_first_of_two_object_elements_of_a_member(
+        MemberSelection first,
+        MemberSelection second
+    )
+    {
+        string rules = $"""
+            <Object name="contentStandard" memberSelection="{first}"/>
+            <Object name="contentStandard" memberSelection="{second}"/>
+            """;
+
+        var result = CanonicalizeXml("IncludeAll", rules);
+
+        result.Collections.Should().BeEmpty();
+        result
+            .ObjectRulesByName.Should()
+            .ContainSingle()
+            .Which.Value.MemberSelection.Should()
+            .Be(first, "the first Object element comes first in the XML");
+
+        CanonicalizeXml("IncludeAll", rules, keepDisplacedRules: true)
+            .Objects.Select(rule => rule.MemberSelection)
+            .Should()
+            .Equal(first, second);
+    }
+
+    [TestCase(MemberSelection.IncludeAll, MemberSelection.ExcludeOnly)]
+    [TestCase(MemberSelection.ExcludeOnly, MemberSelection.IncludeAll)]
+    public void It_applies_only_the_first_of_two_collection_elements_of_a_member(
+        MemberSelection first,
+        MemberSelection second
+    )
+    {
+        string rules = $"""
+            <Collection name="addresses" memberSelection="{first}"/>
+            <Collection name="addresses" memberSelection="{second}"/>
+            """;
+
+        var result = CanonicalizeXml("IncludeAll", rules);
+
+        result.Objects.Should().BeEmpty();
+        result
+            .CollectionRulesByName.Should()
+            .ContainSingle()
+            .Which.Value.MemberSelection.Should()
+            .Be(first, "the first Collection element comes first in the XML");
+
+        CanonicalizeXml("IncludeAll", rules, keepDisplacedRules: true)
+            .Collections.Select(rule => rule.MemberSelection)
+            .Should()
+            .Equal(first, second);
     }
 
     [Test]
@@ -719,14 +813,32 @@ public class Given_Profile_Rules_That_Name_Members_By_Kind
     [Test]
     public void It_keeps_rules_naming_absent_members_in_a_write_IncludeAll_rule()
     {
-        var result = Canonicalize(WithAbsentRules(MemberSelection.IncludeAll));
+        ContentTypeDefinition forValidation = ProfileMemberKindCanonicalizer
+            .Canonicalize(
+                Profile(WithAbsentRules(MemberSelection.IncludeAll)),
+                _effectiveApiSchemaProvider,
+                keepDisplacedRules: true
+            )
+            .Resources[0]
+            .WriteContentType!;
 
-        result.Objects.Select(o => o.Name).Should().Equal("NoSuchObject", "NoSuchObject", "contentStandard");
-        result
+        forValidation
+            .Objects.Select(o => o.Name)
+            .Should()
+            .Equal("NoSuchObject", "contentStandard", "NoSuchObject");
+        forValidation
             .Collections.Select(c => c.Name)
             .Should()
-            .Equal("NoSuchCollection", "NoSuchCollection", "addresses");
-        result.Collections[2].NestedObjects!.Should().HaveCount(2);
+            .Equal("NoSuchCollection", "addresses", "NoSuchCollection");
+        forValidation.Collections[1].NestedObjects!.Should().HaveCount(2);
+
+        // As for any member, only the first rule for an absent member is loaded.
+        var result = Canonicalize(WithAbsentRules(MemberSelection.IncludeAll));
+
+        result.Objects.Select(o => o.Name).Should().Equal("NoSuchObject", "contentStandard");
+        result.Objects[0].MemberSelection.Should().Be(MemberSelection.ExcludeOnly);
+        result.Collections.Select(c => c.Name).Should().Equal("NoSuchCollection", "addresses");
+        result.Collections[1].NestedObjects!.Should().ContainSingle();
     }
 
     [TestCase(MemberSelection.ExcludeOnly)]
@@ -778,5 +890,588 @@ public class Given_Profile_Rules_That_Name_Members_By_Kind
         result.Objects.Should().BeEmpty();
         result.Collections.Should().ContainSingle(c => c.Name == "gradeLevels");
         result.Properties.Should().ContainSingle(p => p.Name == "webSite");
+    }
+}
+
+/// <summary>
+/// As in the ODS/API, a Property rule that names a collection, or an object that is not a reference
+/// object, excludes the whole member under ExcludeOnly and makes the profile invalid under
+/// IncludeOnly. A Property rule that names a reference object stays a property rule. Reference
+/// objects are found by their full JSON path in the resource's document references, not by name.
+/// </summary>
+[TestFixture]
+public class Given_Property_Rules_That_Name_Collections_Or_Objects
+{
+    // gradeLevels, addresses, contentStandard.authors, addresses[*].periods,
+    // addresses[*].addressDetail.lines and _ext.sample.pets are collections, and gradeLevelDescriptors an array of descriptor URIs. contentStandard, fakeReference, contentStandard.sessionReference,
+    // addresses[*].addressDetail and _ext.sample.petDetail are embedded objects. sessionReference,
+    // contentStandard.mandatingEducationOrganizationReference, addresses[*].programReference and
+    // _ext.sample.petReference are reference objects. fakeReference is named like a reference, and
+    // contentStandard.sessionReference like the root reference.
+    private const string SchoolSchema = """
+        { "type": "object", "properties": {
+            "schoolId": { "type": "integer" },
+            "webSite": { "type": "string" },
+            "gradeLevelDescriptors": { "type": "array", "items": { "type": "string" } },
+            "sessionReference": { "type": "object", "properties": {
+                "sessionName": { "type": "string" } } },
+            "fakeReference": { "type": "object", "properties": {
+                "note": { "type": "string" } } },
+            "contentStandard": { "type": "object", "properties": {
+                "title": { "type": "string" },
+                "sessionReference": { "type": "object", "properties": {
+                    "note": { "type": "string" } } },
+                "mandatingEducationOrganizationReference": { "type": "object", "properties": {
+                    "educationOrganizationId": { "type": "integer" } } },
+                "authors": { "type": "array", "items": { "type": "object", "properties": {
+                    "author": { "type": "string" } } } } } },
+            "gradeLevels": { "type": "array", "items": { "type": "object", "properties": {
+                "gradeLevelDescriptor": { "type": "string" } } } },
+            "addresses": { "type": "array", "items": { "type": "object", "properties": {
+                "city": { "type": "string" },
+                "addressDetail": { "type": "object", "properties": {
+                    "note": { "type": "string" },
+                    "lines": { "type": "array", "items": { "type": "object", "properties": {
+                        "line": { "type": "string" } } } } } },
+                "programReference": { "type": "object", "properties": {
+                    "programName": { "type": "string" } } },
+                "periods": { "type": "array", "items": { "type": "object", "properties": {
+                    "beginDate": { "type": "string" } } } } } } },
+            "_ext": { "type": "object", "properties": {
+                "sample": { "type": "object", "properties": {
+                    "nickname": { "type": "string" },
+                    "petDetail": { "type": "object", "properties": {
+                        "note": { "type": "string" } } },
+                    "petReference": { "type": "object", "properties": {
+                        "petName": { "type": "string" } } },
+                    "pets": { "type": "array", "items": { "type": "object", "properties": {
+                        "petName": { "type": "string" } } } } } } } }
+        } }
+        """;
+
+    private IEffectiveApiSchemaProvider _effectiveApiSchemaProvider = null!;
+    private JsonNode _resourceNode = null!;
+
+    [SetUp]
+    public void Setup()
+    {
+        var apiSchemaDocuments = new ApiSchemaBuilder()
+            .WithStartProject()
+            .WithStartResource("School")
+            .WithStartDocumentPathsMapping()
+            .WithDocumentPathReference("Session", [new("$.sessionName", "$.sessionReference.sessionName")])
+            .WithDocumentPathReference(
+                "MandatingEducationOrganization",
+                [
+                    new(
+                        "$.educationOrganizationId",
+                        "$.contentStandard.mandatingEducationOrganizationReference.educationOrganizationId"
+                    ),
+                ]
+            )
+            .WithDocumentPathReference(
+                "Program",
+                [new("$.programName", "$.addresses[*].programReference.programName")]
+            )
+            .WithDocumentPathReference(
+                "SamplePet",
+                [new("$.petName", "$._ext.sample.petReference.petName")],
+                "Sample"
+            )
+            .WithDocumentPathDescriptor("GradeLevelDescriptor", "$.gradeLevels[*].gradeLevelDescriptor")
+            .WithDocumentPathScalar("WebSite", "$.webSite")
+            .WithEndDocumentPathsMapping()
+            .WithEndResource()
+            .WithEndProject()
+            .ToApiSchemaDocuments();
+        var resourceNode = (JsonObject)
+            apiSchemaDocuments.GetCoreProjectSchema().FindResourceSchemaNodeByResourceName(new("School"))!;
+        resourceNode["jsonSchemaForInsert"] = JsonNode.Parse(SchoolSchema);
+        resourceNode["identityJsonPaths"] = new JsonArray("$.schoolId");
+        _resourceNode = resourceNode;
+
+        _effectiveApiSchemaProvider = A.Fake<IEffectiveApiSchemaProvider>();
+        A.CallTo(() => _effectiveApiSchemaProvider.Documents).Returns(apiSchemaDocuments);
+    }
+
+    /// <summary>
+    /// Parses a School profile whose read and write content types both hold <paramref name="rules"/>
+    /// under <paramref name="memberSelection"/>.
+    /// </summary>
+    private static ProfileDefinition Parse(string memberSelection, string rules) =>
+        ProfileDefinitionParser
+            .Parse(
+                $"""
+                <Profile name="Repro">
+                    <Resource name="School">
+                        <ReadContentType memberSelection="{memberSelection}">
+                            {rules}
+                        </ReadContentType>
+                        <WriteContentType memberSelection="{memberSelection}">
+                            {rules}
+                        </WriteContentType>
+                    </Resource>
+                </Profile>
+                """
+            )
+            .Definition!;
+
+    /// <summary>The read and write content types of the profile the runtime loads.</summary>
+    private ContentTypeDefinition[] Canonicalize(
+        string memberSelection,
+        string rules,
+        bool keepDisplacedRules = false
+    )
+    {
+        ResourceProfile resource = ProfileMemberKindCanonicalizer
+            .Canonicalize(Parse(memberSelection, rules), _effectiveApiSchemaProvider, keepDisplacedRules)
+            .Resources[0];
+
+        return [resource.ReadContentType!, resource.WriteContentType!];
+    }
+
+    private ProfileValidationResult Validate(
+        string memberSelection,
+        string rules,
+        params (string ResourceName, string KeyPath)[] collectionItemKeys
+    ) =>
+        new ProfileDataValidator(A.Fake<ILogger<ProfileDataValidator>>()).Validate(
+            ProfileMemberKindCanonicalizer.Canonicalize(
+                Parse(memberSelection, rules),
+                _effectiveApiSchemaProvider,
+                keepDisplacedRules: true
+            ),
+            _effectiveApiSchemaProvider,
+            TestProfileCollectionItemKeys.For(_effectiveApiSchemaProvider, collectionItemKeys)
+        );
+
+    private static void ShouldBeWholeMemberRule(MemberSelection memberSelection, params object?[] children)
+    {
+        memberSelection.Should().Be(MemberSelection.IncludeAll);
+        children.Should().OnlyContain(child => child == null);
+    }
+
+    [Test]
+    public void It_finds_the_reference_objects_of_a_resource_by_their_document_references()
+    {
+        ProfileStructuralMembers
+            .ReferenceObjectPaths(_resourceNode)
+            .Should()
+            .BeEquivalentTo(
+                "$.sessionReference",
+                "$.contentStandard.mandatingEducationOrganizationReference",
+                "$.addresses[*].programReference",
+                "$._ext.sample.petReference"
+            );
+        ProfileStructuralMembers.ReferenceObjectPaths(new JsonObject()).Should().BeEmpty();
+    }
+
+    [Test]
+    public void It_turns_an_ExcludeOnly_property_naming_a_collection_or_an_object_into_a_rule_for_the_whole_member()
+    {
+        foreach (
+            ContentTypeDefinition contentType in Canonicalize(
+                "ExcludeOnly",
+                """
+                <Property name="gradeLevels"/>
+                <Property name="gradeLevelDescriptors"/>
+                <Property name="contentStandard"/>
+                <Property name="fakeReference"/>
+                <Property name="sessionReference"/>
+                <Property name="webSite"/>
+                """
+            )
+        )
+        {
+            contentType.Properties.Select(p => p.Name).Should().Equal("sessionReference", "webSite");
+            contentType
+                .Collections.Select(c => c.Name)
+                .Should()
+                .Equal("gradeLevels", "gradeLevelDescriptors");
+            foreach (CollectionRule collectionRule in contentType.Collections)
+            {
+                ShouldBeWholeMemberRule(
+                    collectionRule.MemberSelection,
+                    collectionRule.Properties,
+                    collectionRule.NestedObjects,
+                    collectionRule.NestedCollections,
+                    collectionRule.Extensions,
+                    collectionRule.ItemFilter
+                );
+            }
+            contentType.Objects.Select(o => o.Name).Should().Equal("contentStandard", "fakeReference");
+            foreach (ObjectRule objectRule in contentType.Objects)
+            {
+                ShouldBeWholeMemberRule(
+                    objectRule.MemberSelection,
+                    objectRule.Properties,
+                    objectRule.NestedObjects,
+                    objectRule.Collections,
+                    objectRule.Extensions
+                );
+            }
+        }
+    }
+
+    [Test]
+    public void It_tells_reference_objects_apart_by_their_full_path_in_objects_items_and_extensions()
+    {
+        foreach (
+            ContentTypeDefinition contentType in Canonicalize(
+                "IncludeOnly",
+                """
+                <Property name="sessionReference"/>
+                <Object name="contentStandard" memberSelection="ExcludeOnly">
+                    <Property name="sessionReference"/>
+                    <Property name="mandatingEducationOrganizationReference"/>
+                    <Property name="authors"/>
+                </Object>
+                <Collection name="addresses" memberSelection="ExcludeOnly">
+                    <Property name="addressDetail"/>
+                    <Property name="programReference"/>
+                    <Property name="periods"/>
+                </Collection>
+                <Extension name="Sample" memberSelection="ExcludeOnly">
+                    <Property name="petDetail"/>
+                    <Property name="petReference"/>
+                    <Property name="pets"/>
+                </Extension>
+                """
+            )
+        )
+        {
+            contentType.Properties.Should().ContainSingle(p => p.Name == "sessionReference");
+
+            ObjectRule contentStandard = contentType.Objects.Should().ContainSingle().Subject;
+            contentStandard
+                .Properties!.Select(p => p.Name)
+                .Should()
+                .Equal("mandatingEducationOrganizationReference");
+            contentStandard.NestedObjects!.Select(o => o.Name).Should().Equal("sessionReference");
+            contentStandard.Collections!.Select(c => c.Name).Should().Equal("authors");
+
+            CollectionRule addresses = contentType.Collections.Should().ContainSingle().Subject;
+            addresses.Properties!.Select(p => p.Name).Should().Equal("programReference");
+            addresses.NestedObjects!.Select(o => o.Name).Should().Equal("addressDetail");
+            addresses.NestedCollections!.Select(c => c.Name).Should().Equal("periods");
+
+            ExtensionRule sample = contentType.Extensions.Should().ContainSingle().Subject;
+            sample.Properties!.Select(p => p.Name).Should().Equal("petReference");
+            sample.Objects!.Select(o => o.Name).Should().Equal("petDetail");
+            sample.Collections!.Select(c => c.Name).Should().Equal("pets");
+        }
+    }
+
+    [Test]
+    public void It_keeps_the_rule_an_object_or_collection_element_gives_a_member_a_property_also_names()
+    {
+        foreach (
+            ContentTypeDefinition contentType in Canonicalize(
+                "ExcludeOnly",
+                """
+                <Property name="gradeLevels"/>
+                <Object name="gradeLevels" memberSelection="IncludeOnly">
+                    <Property name="gradeLevelDescriptor"/>
+                </Object>
+                <Property name="contentStandard"/>
+                <Object name="contentStandard" memberSelection="ExcludeOnly">
+                    <Property name="title"/>
+                </Object>
+                """
+            )
+        )
+        {
+            contentType.Properties.Should().BeEmpty();
+            CollectionRule gradeLevels = contentType.Collections.Should().ContainSingle().Subject;
+            gradeLevels.MemberSelection.Should().Be(MemberSelection.IncludeOnly);
+            gradeLevels.PropertyNameSet.Should().Equal("gradeLevelDescriptor");
+            ObjectRule contentStandard = contentType.Objects.Should().ContainSingle().Subject;
+            contentStandard.MemberSelection.Should().Be(MemberSelection.ExcludeOnly);
+            contentStandard.PropertyNameSet.Should().Equal("title");
+        }
+    }
+
+    [TestCase("IncludeOnly")]
+    [TestCase("IncludeAll")]
+    public void It_leaves_the_property_rules_of_other_member_selections_as_written(string memberSelection)
+    {
+        foreach (
+            ContentTypeDefinition contentType in Canonicalize(
+                memberSelection,
+                """
+                <Property name="gradeLevels"/>
+                <Property name="contentStandard"/>
+                """
+            )
+        )
+        {
+            contentType.Properties.Select(p => p.Name).Should().Equal("gradeLevels", "contentStandard");
+            contentType.Objects.Should().BeEmpty();
+            contentType.Collections.Should().BeEmpty();
+        }
+    }
+
+    [Test]
+    public void It_leaves_an_ExcludeOnly_property_as_written_for_validation()
+    {
+        foreach (
+            ContentTypeDefinition contentType in Canonicalize(
+                "ExcludeOnly",
+                """<Property name="gradeLevels"/><Property name="contentStandard"/>""",
+                keepDisplacedRules: true
+            )
+        )
+        {
+            contentType.Properties.Select(p => p.Name).Should().Equal("gradeLevels", "contentStandard");
+            contentType.Objects.Should().BeEmpty();
+            contentType.Collections.Should().BeEmpty();
+        }
+    }
+
+    [TestCase("""<Property name="gradeLevels"/>""", "gradeLevels", "a collection")]
+    [TestCase("""<Property name="gradeLevelDescriptors"/>""", "gradeLevelDescriptors", "a collection")]
+    [TestCase("""<Property name="contentStandard"/>""", "contentStandard", "an object")]
+    [TestCase("""<Property name="fakeReference"/>""", "fakeReference", "an object")]
+    [TestCase(
+        """<Object name="contentStandard" memberSelection="IncludeOnly"><Property name="sessionReference"/></Object>""",
+        "contentStandard.sessionReference",
+        "an object"
+    )]
+    [TestCase(
+        """<Object name="contentStandard" memberSelection="IncludeOnly"><Property name="authors"/></Object>""",
+        "contentStandard.authors",
+        "a collection"
+    )]
+    [TestCase(
+        """<Collection name="addresses" memberSelection="IncludeOnly"><Property name="addressDetail"/></Collection>""",
+        "addresses[].addressDetail",
+        "an object"
+    )]
+    [TestCase(
+        """<Collection name="addresses" memberSelection="IncludeOnly"><Property name="periods"/></Collection>""",
+        "addresses[].periods",
+        "a collection"
+    )]
+    [TestCase(
+        """<Extension name="Sample" memberSelection="IncludeOnly"><Property name="petDetail"/></Extension>""",
+        "_ext.sample.petDetail",
+        "an object"
+    )]
+    [TestCase(
+        """<Extension name="Sample" memberSelection="IncludeOnly"><Property name="pets"/></Extension>""",
+        "_ext.sample.pets",
+        "a collection"
+    )]
+    [TestCase(
+        """<Object name="contentStandard" memberSelection="IncludeOnly"><Property name="authors"/></Object>""",
+        "contentStandard.authors",
+        "a collection",
+        "IncludeAll"
+    )]
+    [TestCase(
+        """<Collection name="addresses" memberSelection="IncludeAll"><Object name="addressDetail" memberSelection="IncludeOnly"><Property name="lines"/></Object></Collection>""",
+        "addresses[].addressDetail.lines",
+        "a collection",
+        "IncludeAll"
+    )]
+    [TestCase(
+        """<Collection name="addresses" memberSelection="IncludeOnly"><Property name="addressDetail"/></Collection>""",
+        "addresses[].addressDetail",
+        "an object",
+        "IncludeAll"
+    )]
+    // The IncludeOnly element comes first, so it applies, and the element after it is displaced.
+    [TestCase(
+        """<Collection name="contentStandard" memberSelection="IncludeOnly"><Property name="authors"/></Collection><Object name="contentStandard" memberSelection="IncludeAll"/>""",
+        "contentStandard.authors",
+        "a collection",
+        "IncludeAll"
+    )]
+    [TestCase(
+        """<Collection name="addresses" memberSelection="IncludeAll"><Collection name="addressDetail" memberSelection="IncludeOnly"><Property name="lines"/></Collection><Object name="addressDetail" memberSelection="IncludeAll"/></Collection>""",
+        "addresses[].addressDetail.lines",
+        "a collection",
+        "IncludeAll"
+    )]
+    [TestCase(
+        """<Object name="contentStandard" memberSelection="IncludeOnly"><Property name="authors"/></Object><Object name="contentStandard" memberSelection="IncludeAll"/>""",
+        "contentStandard.authors",
+        "a collection",
+        "IncludeAll"
+    )]
+    [TestCase(
+        """<Collection name="addresses" memberSelection="IncludeAll"><Object name="addressDetail" memberSelection="IncludeOnly"><Property name="lines"/></Object><Object name="addressDetail" memberSelection="IncludeAll"/></Collection>""",
+        "addresses[].addressDetail.lines",
+        "a collection",
+        "IncludeAll"
+    )]
+    public void It_rejects_an_IncludeOnly_property_naming_a_collection_or_an_object(
+        string rules,
+        string memberName,
+        string kind,
+        string rootMemberSelection = "IncludeOnly"
+    )
+    {
+        ProfileValidationResult result = Validate(rootMemberSelection, rules);
+
+        result.HasErrors.Should().BeTrue();
+        result
+            .Failures.Where(f => f.MemberName == memberName)
+            .Should()
+            .HaveCount(2, "the read and the write content types both name it")
+            .And.OnlyContain(f =>
+                f.Severity == ValidationSeverity.Error
+                && f.Message.Contains($"IncludeOnly names {kind}", StringComparison.Ordinal)
+            );
+    }
+
+    // As in the ODS/API, which excludes a member an ExcludeOnly rule lists before it reads the
+    // rules under it, a rule inside that member does not make the profile invalid. The same rules
+    // under a visible member are rejected above.
+    [TestCase(
+        """<Object name="contentStandard" memberSelection="IncludeOnly"><Property name="authors"/></Object>"""
+    )]
+    [TestCase(
+        """<Collection name="addresses" memberSelection="IncludeOnly"><Property name="addressDetail"/><Property name="periods"/></Collection>"""
+    )]
+    [TestCase(
+        """<Extension name="Sample" memberSelection="IncludeOnly"><Property name="petDetail"/><Property name="pets"/></Extension>"""
+    )]
+    [TestCase(
+        """<Collection name="addresses" memberSelection="IncludeAll"><Object name="addressDetail" memberSelection="IncludeOnly"><Property name="lines"/></Object></Collection>"""
+    )]
+    public void It_accepts_an_IncludeOnly_property_naming_a_collection_or_an_object_inside_a_member_an_ExcludeOnly_rule_lists(
+        string rules
+    )
+    {
+        Validate("ExcludeOnly", rules).Failures.Should().BeEmpty();
+    }
+
+    // As in the ODS/API, which applies only the first element that names a member, a rule inside
+    // an element that an earlier element for the same member displaces does not make the profile
+    // invalid, at any depth under it. The same rules in the element that applies are rejected above.
+    [TestCase(
+        """<Object name="contentStandard" memberSelection="IncludeAll"/><Collection name="contentStandard" memberSelection="IncludeOnly"><Property name="authors"/></Collection>"""
+    )]
+    [TestCase(
+        """<Collection name="contentStandard" memberSelection="IncludeAll"/><Object name="contentStandard" memberSelection="IncludeOnly"><Property name="authors"/></Object>"""
+    )]
+    [TestCase(
+        """<Collection name="addresses" memberSelection="IncludeAll"><Object name="addressDetail" memberSelection="IncludeAll"/><Collection name="addressDetail" memberSelection="IncludeOnly"><Property name="lines"/></Collection></Collection>"""
+    )]
+    [TestCase(
+        """<Collection name="addresses" memberSelection="IncludeAll"/><Object name="addresses" memberSelection="IncludeAll"><Object name="addressDetail" memberSelection="IncludeOnly"><Property name="lines"/></Object></Object>"""
+    )]
+    [TestCase(
+        """<Object name="contentStandard" memberSelection="IncludeAll"/><Object name="contentStandard" memberSelection="IncludeOnly"><Property name="authors"/></Object>"""
+    )]
+    [TestCase(
+        """<Collection name="addresses" memberSelection="IncludeAll"><Object name="addressDetail" memberSelection="IncludeAll"/><Object name="addressDetail" memberSelection="IncludeOnly"><Property name="lines"/></Object></Collection>"""
+    )]
+    public void It_accepts_an_IncludeOnly_property_naming_a_collection_or_an_object_inside_a_displaced_rule(
+        string rules
+    )
+    {
+        Validate("IncludeAll", rules).Failures.Should().BeEmpty();
+    }
+
+    // A displaced rule is still checked for unknown members and for excluded identity members.
+    [TestCase(
+        """<Object name="contentStandard" memberSelection="IncludeAll"/><Collection name="contentStandard" memberSelection="IncludeOnly"><Property name="noSuchMember"/></Collection>""",
+        "contentStandard.noSuchMember",
+        "does not exist"
+    )]
+    [TestCase(
+        """<Object name="gradeLevels" memberSelection="IncludeAll"/><Collection name="gradeLevels" memberSelection="ExcludeOnly"><Property name="gradeLevelDescriptor"/></Collection>""",
+        "gradeLevels[].gradeLevelDescriptor",
+        "is an identity member and cannot be excluded"
+    )]
+    public void It_still_rejects_an_unknown_or_an_excluded_identity_member_in_a_displaced_rule(
+        string rules,
+        string memberName,
+        string message
+    )
+    {
+        ProfileValidationResult result = Validate(
+            "IncludeAll",
+            rules,
+            ("School", "$.gradeLevels[].gradeLevelDescriptor")
+        );
+
+        result
+            .Failures.Should()
+            .HaveCount(2, "the read and the write content types both hold the displaced rule")
+            .And.OnlyContain(f =>
+                f.Severity == ValidationSeverity.Error
+                && f.MemberName == memberName
+                && f.Message.Contains(message, StringComparison.Ordinal)
+            );
+    }
+
+    [TestCase("""<Property name="sessionReference"/><Property name="webSite"/>""")]
+    [TestCase(
+        """<Object name="contentStandard" memberSelection="IncludeOnly"><Property name="mandatingEducationOrganizationReference"/><Property name="title"/></Object>"""
+    )]
+    [TestCase(
+        """<Collection name="addresses" memberSelection="IncludeOnly"><Property name="programReference"/><Property name="city"/></Collection>"""
+    )]
+    [TestCase(
+        """<Extension name="Sample" memberSelection="IncludeOnly"><Property name="petReference"/><Property name="nickname"/></Extension>"""
+    )]
+    public void It_accepts_an_IncludeOnly_property_naming_a_reference_object_or_a_scalar(string rules)
+    {
+        Validate("IncludeOnly", rules).Failures.Should().BeEmpty();
+    }
+
+    [TestCase("ExcludeOnly")]
+    [TestCase("IncludeOnly")]
+    public void It_reports_only_the_wrapper_error_for_a_property_naming_the_extension_wrapper(
+        string memberSelection
+    )
+    {
+        ProfileValidationResult result = Validate(memberSelection, """<Property name="_ext"/>""");
+
+        result.HasErrors.Should().BeTrue();
+        result
+            .Failures.Should()
+            .NotContain(f => f.Message.Contains("names a", StringComparison.Ordinal))
+            .And.OnlyContain(f => f.Message.Contains("_ext", StringComparison.Ordinal));
+        foreach (
+            ContentTypeDefinition contentType in Canonicalize(memberSelection, """<Property name="_ext"/>""")
+        )
+        {
+            contentType.Properties.Should().ContainSingle(p => p.Name == "_ext");
+            contentType.Objects.Should().BeEmpty();
+        }
+    }
+
+    [TestCase("ExcludeOnly")]
+    [TestCase("IncludeAll")]
+    public void It_accepts_a_property_naming_a_collection_or_an_object_under_other_member_selections(
+        string memberSelection
+    )
+    {
+        Validate(
+            memberSelection,
+            """
+            <Property name="gradeLevels"/>
+            <Property name="contentStandard"/>
+            <Property name="fakeReference"/>
+            <Object name="contentStandard" memberSelection="ExcludeOnly">
+                <Property name="sessionReference"/>
+                <Property name="authors"/>
+            </Object>
+            <Collection name="addresses" memberSelection="ExcludeOnly">
+                <Property name="addressDetail"/>
+                <Property name="periods"/>
+            </Collection>
+            <Extension name="Sample" memberSelection="ExcludeOnly">
+                <Property name="petDetail"/>
+                <Property name="pets"/>
+            </Extension>
+            """
+        )
+            .Failures.Should()
+            .BeEmpty();
     }
 }

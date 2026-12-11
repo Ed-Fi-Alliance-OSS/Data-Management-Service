@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    ExcludeOnly rules whose Property element names the required gradeLevels collection. As in the
+    ODS/API, the element excludes the collection in full, as a Collection element does: reads leave
+    it out, an update keeps its stored items whatever the request sends, and a POST that creates is
+    refused.
+-->
+<Profile name="School-ExcludeOnly-Property-GradeLevels">
+    <Resource name="School">
+        <ReadContentType memberSelection="ExcludeOnly">
+            <Property name="gradeLevels" />
+        </ReadContentType>
+        <WriteContentType memberSelection="ExcludeOnly">
+            <Property name="gradeLevels" />
+        </WriteContentType>
+    </Resource>
+</Profile>
