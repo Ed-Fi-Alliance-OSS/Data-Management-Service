@@ -37,7 +37,7 @@ To practice an interruption, start with fresh disposable copies of the populated
 the two 0039 scripts and how to trigger a primary rollback on PostgreSQL and SQL
 Server after school-year inserts and during index creation. Check the CMS journal
 or the rolled-back primary from a separate connection, then rehearse the retry.
-[Rehearse interrupted apply](https://github.com/Ed-Fi-Alliance-OSS/Data-Management-Service/blob/41b4c62f21116f95dfa55fae7a39fee882f59a33/src/config/clis/EdFi.DmsConfigurationService.Upgrade811.Tests.Integration/Fixtures/populated/REHEARSAL.md#rehearse-interrupted-apply)
+[Rehearse interrupted apply](https://github.com/Ed-Fi-Alliance-OSS/Data-Management-Service/blob/main/src/config/clis/EdFi.DmsConfigurationService.Upgrade811.Tests.Integration/Fixtures/populated/REHEARSAL.md#rehearse-interrupted-apply)
 
 ### Optional outage and space measurements
 
