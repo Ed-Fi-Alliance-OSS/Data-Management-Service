@@ -52,10 +52,23 @@ public static class MssqlDocumentCachePhysicalSchema
         return reader.ReadToEnd().ReplaceLineEndings("\n").TrimEnd('\n');
     }
 
-    private static string NativeCatalogObservationSql { get; } = $"""
-        DECLARE @require_native_document_cache bit = 1;
-        {CatalogObservationSql}
-        """;
+    private static string NativeCatalogObservationSql { get; } =
+        $"""
+            DECLARE @require_native_document_cache bit = 1;
+            {CatalogObservationSql}
+            """
+        + "\n\n"
+        + """
+            -- Object-level DENY can hide a boundary object even with broader VIEW DEFINITION.
+            -- Only the database owner can establish absence from the catalog for this guard.
+            DECLARE @can_prove_boundary_absence bit =
+                CASE WHEN USER_ID() = DATABASE_PRINCIPAL_ID(N'dbo') THEN 1 ELSE 0 END;
+            DECLARE @document_cache_physical_version varchar(2) = CASE
+                WHEN @physical_marker_valid = 1 THEN 'v2'
+                WHEN @can_prove_boundary_absence = 1 AND @physical_marker_object_id IS NULL
+                    AND @document_json_type = N'nvarchar(max)' THEN 'v1'
+                ELSE NULL END;
+            """;
 
     /// <summary>
     /// Runs after the separately compiled platform guard and before mutations in both raw
