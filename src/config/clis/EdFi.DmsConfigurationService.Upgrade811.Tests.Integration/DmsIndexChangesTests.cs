@@ -6,6 +6,7 @@
 using System.Data.Common;
 using Dapper;
 using FluentAssertions;
+using Microsoft.Data.SqlClient;
 
 namespace EdFi.DmsConfigurationService.Upgrade811.Tests.Integration;
 
@@ -300,6 +301,105 @@ internal class Given_a_sql_server_index_dependency_reader(string schemaSet)
 
     [OneTimeTearDown]
     public void TearDown() => _source.Dispose();
+
+    [Test]
+    public void It_reports_pending_indexes_with_a_native_cache_as_a_non_dbo_login_without_writes()
+    {
+        const DatabaseProvider provider = DatabaseProvider.Mssql;
+        using var cms = new CmsTestDatabase(provider);
+        cms.Create();
+        cms.DeployThrough(CmsTestDatabase.BaselineEnd);
+        using var primary = new DmsTestDatabase(provider);
+        primary.CreateEmpty("district", schemaSet);
+        primary.Provision("source");
+        primary.SeedRequiredSchoolYears();
+        var db = primary.Connection;
+        using (var tx = db.BeginTransaction())
+        {
+            MssqlCacheUpgrade.Convert(db, tx);
+            tx.Commit();
+        }
+
+        var login = $"index_reader_{Guid.NewGuid():N}";
+        var password = $"Ix7!{Guid.NewGuid():N}";
+        db.Execute($"CREATE LOGIN {login} WITH PASSWORD = '{password}'");
+        try
+        {
+            db.Execute(
+                $"""
+                CREATE USER {login} FOR LOGIN {login};
+                GRANT SELECT, VIEW DEFINITION TO {login};
+                GRANT SELECT ON sys.sql_expression_dependencies TO {login};
+                """
+            );
+            foreach (var schema in _changes.TargetOnly.Select(i => i.Schema).Distinct())
+            {
+                db.Execute($"GRANT ALTER ON SCHEMA::[{schema}] TO {login}");
+            }
+            var options = new SqlConnectionStringBuilder(primary.Primary.ConnectionString)
+            {
+                IntegratedSecurity = false,
+                UserID = login,
+                Password = password,
+            };
+            using (var reader = new SqlConnection(options.ConnectionString))
+            {
+                reader.Open();
+                reader.QuerySingle<string>("SELECT USER_NAME()").Should().Be(login);
+            }
+
+            (int, string, DateTime)[] Journal() =>
+                cms
+                    .Connection.Query<(int, string, DateTime)>(
+                        $"SELECT Id, ScriptName, Applied FROM {cms.JournalTable} ORDER BY Id"
+                    )
+                    .ToArray();
+            var baseline = Journal();
+            var names = _changes
+                .SourceOnly.Concat(_changes.TargetOnly)
+                .Select(i => i.QualifiedName)
+                .ToArray();
+            (string Name, bool Disabled)[] ReleaseIndexes() =>
+                db.Query<(string, bool)>(
+                        """
+                        SELECT CONCAT(s.name, '.', t.name, '.', i.name), i.is_disabled FROM sys.indexes i
+                        JOIN sys.tables t ON t.object_id = i.object_id
+                        JOIN sys.schemas s ON s.schema_id = t.schema_id
+                        WHERE CONCAT(s.name, '.', t.name, '.', i.name) IN @names
+                        ORDER BY s.name, t.name, i.name
+                        """,
+                        new { names }
+                    )
+                    .ToArray();
+            var sourceIndexes = ReleaseIndexes();
+            sourceIndexes.Should().BeEquivalentTo(_changes.SourceOnly.Select(i => (i.QualifiedName, false)));
+
+            var selection = new UpgradeSelection(
+                cms.Selection,
+                [new DatabaseSelection("district", provider, options.ConnectionString, schemaSet)]
+            );
+            var identity = new DmsSchemaIdentity(DmsReleaseInventory.Load());
+            using var output = new StringWriter();
+            var command = UpgradeCommand.CreatePreflight(output, output, identity, new(identity));
+            int exit = command.Run(UpgradeMode.DryRun, selection);
+
+            Journal().Should().Equal(baseline);
+            ReleaseIndexes().Should().Equal(sourceIndexes);
+            exit.Should().Be(0, "{0}", output);
+            output
+                .ToString()
+                .Should()
+                .Contain("cms [Pending]")
+                .And.Contain("district [Pending]")
+                .And.Contain("v2 marker match the target")
+                .And.Contain("complete source index set requires migration");
+        }
+        finally
+        {
+            // Disconnect any closing reader session before removing the login for this disposable primary.
+            db.Execute($"ALTER DATABASE CURRENT SET SINGLE_USER WITH ROLLBACK IMMEDIATE; DROP LOGIN {login}");
+        }
+    }
 
     [TestCase("named index", "synonym")]
     [TestCase("named index", "database-qualified synonym")]
