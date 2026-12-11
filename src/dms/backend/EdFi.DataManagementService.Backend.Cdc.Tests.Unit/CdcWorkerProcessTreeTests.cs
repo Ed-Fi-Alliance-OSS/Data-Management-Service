@@ -199,6 +199,34 @@ public sealed class Given_CdcWorkerProcessTree
     }
 
     [Test]
+    public void It_verifies_a_later_sibling_when_opening_the_first_child_returns_ESRCH()
+    {
+        using var proc = new ProcInventoryFixture();
+        using var child = StartPipeReader();
+        using var input = child.StandardInput;
+        using var childDirectory = LinuxProcDirectory.Open($"/proc/{child.Id}")!;
+        int sibling = child.Id + 1;
+        proc.AddProcess(proc.Root.Id, 1, child.Id, sibling);
+        proc.AddProcess(sibling, proc.Root.Id);
+        input.Close();
+        child.WaitForExit(TimeSpan.FromSeconds(5)).Should().BeTrue();
+
+        CdcWorkerProcessTree.CaptureDescendants(
+            proc.Root,
+            proc.Descendants,
+            CancellationToken.None,
+            CurrentNamespaceStatus,
+            // Reopening the retained directory after reaping the child makes opendir return ESRCH.
+            id => id == child.Id ? LinuxProcDirectory.Open(childDirectory.DescriptorPath) : proc.Open(id)
+        );
+
+        proc.Descendants.Select(entry => (entry.Id, entry.IsVerified))
+            .Should()
+            .Equal((child.Id, false), (sibling, true));
+        proc.Descendants[0].Directory.Should().BeNull();
+    }
+
+    [Test]
     public async Task It_keeps_a_listed_child_for_bounded_observation_if_its_first_open_returns_ENOENT()
     {
         using var proc = new ProcInventoryFixture();
