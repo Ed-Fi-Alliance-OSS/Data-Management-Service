@@ -15,28 +15,45 @@ internal sealed class MssqlIndexHint : TSqlFragmentVisitor
     internal sealed record Dependency(
         int Pos,
         int IndexId,
+        int OwnerId,
         int ReferencedId,
         int ModuleId,
         bool QuotedIdentifier,
         string? Definition
     );
 
-    private sealed record Operand(SchemaObjectName Table, int IndexId, string? Exposed, string? Target);
+    private sealed record Operand(
+        SchemaObjectName Table,
+        string? IndexName,
+        int? IndexId,
+        string? Exposed,
+        string? Target
+    );
 
     private readonly List<Operand> _hints = [];
+    private readonly Dictionary<SchemaObjectName, string[]> _inScopeCtes = [];
 
     public override void Visit(NamedTableReference node) => AddHints(node, node.TableHints);
 
-    // OPTION (TABLE HINT(...)) refers to the exposed table name or alias in this statement.
     public override void Visit(StatementWithCtesAndXmlNamespaces node)
     {
         var options = node.OptimizerHints.OfType<TableHintsOptimizerHint>().ToArray();
-        if (options.Length == 0)
+        var ctes = node.WithCtesAndXmlNamespaces?.CommonTableExpressions;
+        if (options.Length == 0 && ctes is not { Count: > 0 })
         {
             return;
         }
         var tables = new TableReferences();
         node.Accept(tables);
+        if (ctes is { Count: > 0 })
+        {
+            var names = ctes.Select(cte => cte.ExpressionName.Value).ToArray();
+            foreach (var table in tables.References.Where(table => table.SchemaObject.Identifiers.Count == 1))
+            {
+                _inScopeCtes[table.SchemaObject] = names;
+            }
+        }
+        // OPTION (TABLE HINT(...)) refers to the exposed table name or alias in this statement.
         foreach (var option in options)
         {
             string target = DelimitedName(option.ObjectName);
@@ -85,12 +102,16 @@ internal sealed class MssqlIndexHint : TSqlFragmentVisitor
 
         void AddOperand(IdentifierOrValueExpression? operand)
         {
-            if (
+            if (operand?.Identifier is { } name)
+            {
+                _hints.Add(new(table.SchemaObject, name.Value, null, exposed, target));
+            }
+            else if (
                 operand?.ValueExpression is IntegerLiteral literal
                 && int.TryParse(literal.Value, NumberStyles.None, CultureInfo.InvariantCulture, out int id)
             )
             {
-                _hints.Add(new(table.SchemaObject, id, exposed, target));
+                _hints.Add(new(table.SchemaObject, null, id, exposed, target));
             }
         }
     }
@@ -101,7 +122,7 @@ internal sealed class MssqlIndexHint : TSqlFragmentVisitor
         IEnumerable<Dependency> dependencies
     )
     {
-        // A catalog dependency, a named hint, or an unreadable definition already prevents the drop.
+        // A catalog dependency or an unreadable definition already prevents the drop.
         var known = dependencies.FirstOrDefault(row => row.Definition is null);
         if (known is not null)
         {
@@ -120,34 +141,46 @@ internal sealed class MssqlIndexHint : TSqlFragmentVisitor
             }
             var visitor = new MssqlIndexHint();
             tree.Accept(visitor);
-            foreach (var (table, indexId, exposed, target) in visitor._hints)
+            var owners = module.Select(row => row.OwnerId).Distinct().ToArray();
+            foreach (var hint in visitor._hints)
             {
-                // Match the spelling used in the module to its catalog dependency under SQL Server's
-                // identifier collation. The referenced object may be a synonym for the owning table.
-                var references = connection.Query<int>(
+                // SQL Server compares identifiers. A binding can point to the owner or its synonym.
+                // If the catalog cannot bind the table (e.g. a CTE), retain every matching candidate.
+                var matches = connection.Query<(int OwnerId, int IndexId, int? ReferencedId)>(
                     """
-                    SELECT DISTINCT referenced_id FROM sys.sql_expression_dependencies
-                    WHERE referencing_id = @ModuleId AND referenced_class = 1 AND referenced_id IS NOT NULL
-                      AND @Exposed IS NOT DISTINCT FROM @Target
-                      AND referenced_entity_name = @Name
-                      AND referenced_schema_name IS NOT DISTINCT FROM NULLIF(@Schema, N'')
-                      AND referenced_database_name IS NOT DISTINCT FROM NULLIF(@Database, N'')
-                      AND referenced_server_name IS NOT DISTINCT FROM NULLIF(@Server, N'')
+                    SELECT i.object_id, i.index_id, d.referenced_id FROM sys.indexes i
+                    LEFT JOIN sys.sql_expression_dependencies d ON d.referencing_id = @ModuleId
+                        AND d.referenced_class = 1 AND d.referenced_entity_name = @Name
+                        -- A same-named table in another statement cannot bind a CTE reference here.
+                        AND @Name COLLATE CATALOG_DEFAULT NOT IN @CteNames
+                        AND d.referenced_schema_name IS NOT DISTINCT FROM NULLIF(@Schema, N'')
+                        AND d.referenced_database_name IS NOT DISTINCT FROM NULLIF(@Database, N'')
+                        AND d.referenced_server_name IS NOT DISTINCT FROM NULLIF(@Server, N'')
+                    WHERE i.object_id IN @Owners AND (i.name = @IndexName OR i.index_id = @IndexId)
+                      AND @Exposed COLLATE CATALOG_DEFAULT IS NOT DISTINCT FROM @Target
                     """,
                     new
                     {
                         first.ModuleId,
-                        Exposed = exposed,
-                        Target = target,
-                        Name = table.BaseIdentifier.Value,
-                        Schema = table.SchemaIdentifier?.Value,
-                        Database = table.DatabaseIdentifier?.Value,
-                        Server = table.ServerIdentifier?.Value,
+                        Owners = owners,
+                        CteNames = visitor._inScopeCtes.GetValueOrDefault(hint.Table, []),
+                        hint.IndexName,
+                        hint.IndexId,
+                        hint.Exposed,
+                        hint.Target,
+                        Name = hint.Table.BaseIdentifier.Value,
+                        Schema = hint.Table.SchemaIdentifier?.Value,
+                        Database = hint.Table.DatabaseIdentifier?.Value,
+                        Server = hint.Table.ServerIdentifier?.Value,
                     },
                     transaction
                 );
                 var dependency = module.FirstOrDefault(row =>
-                    row.IndexId == indexId && references.Contains(row.ReferencedId)
+                    matches.Any(match =>
+                        row.OwnerId == match.OwnerId
+                        && row.IndexId == match.IndexId
+                        && (match.ReferencedId is null || match.ReferencedId == row.ReferencedId)
+                    )
                 );
                 if (dependency is not null)
                 {
