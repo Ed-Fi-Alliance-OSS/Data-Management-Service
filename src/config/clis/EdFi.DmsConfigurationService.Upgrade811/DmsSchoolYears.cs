@@ -97,8 +97,8 @@ internal static class DmsSchoolYears
             SELECT 1 FROM pg_catalog.pg_class s
             JOIN pg_catalog.pg_namespace ns ON ns.oid = s.relnamespace
             WHERE ns.nspname = 'dms' AND s.relname = 'ChangeVersionSequence' AND s.relkind = 'S'
-              AND pg_catalog.has_sequence_privilege(s.oid, 'USAGE')
-        ) THEN 'dms.ChangeVersionSequence is missing or inaccessible.'
+              AND pg_catalog.has_sequence_privilege(s.oid, 'USAGE, UPDATE')
+        ) THEN 'School-year seeding requires dms.ChangeVersionSequence with USAGE or UPDATE.'
         WHEN NOT EXISTS (
             SELECT 1 FROM pg_catalog.pg_class t
             JOIN pg_catalog.pg_namespace ns ON ns.oid = t.relnamespace
@@ -125,7 +125,8 @@ internal static class DmsSchoolYears
             JOIN pg_catalog.pg_namespace ns ON ns.oid = t.relnamespace
             WHERE ns.nspname = 'edfi' AND t.relname = 'SchoolYearType'
               AND NOT g.tgisinternal AND g.tgname = 'TR_SchoolYearType_Stamp'
-              AND (g.tgenabled = 'A' OR (g.tgenabled = 'O' AND pg_catalog.current_setting('session_replication_role') = 'origin'))
+              AND (g.tgenabled = 'A' OR (g.tgenabled = 'O'
+                   AND pg_catalog.current_setting('session_replication_role') IN ('origin', 'local')))
         ) THEN 'Required enabled trigger edfi.TR_SchoolYearType_Stamp is missing or disabled.'
         WHEN NOT EXISTS (
             SELECT 1 FROM pg_catalog.pg_trigger g
@@ -133,7 +134,8 @@ internal static class DmsSchoolYears
             JOIN pg_catalog.pg_namespace ns ON ns.oid = t.relnamespace
             WHERE ns.nspname = 'dms' AND t.relname = 'Document'
               AND NOT g.tgisinternal AND g.tgname = 'TR_Document_EnqueueProjectionInsert'
-              AND (g.tgenabled = 'A' OR (g.tgenabled = 'O' AND pg_catalog.current_setting('session_replication_role') = 'origin'))
+              AND (g.tgenabled = 'A' OR (g.tgenabled = 'O'
+                   AND pg_catalog.current_setting('session_replication_role') IN ('origin', 'local')))
         ) THEN 'Required enabled trigger dms.TR_Document_EnqueueProjectionInsert is missing or disabled.'
         END
         """;

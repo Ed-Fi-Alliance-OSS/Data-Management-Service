@@ -54,7 +54,7 @@ internal abstract class SchoolYearMigrationFixture(DatabaseProvider provider)
         );
     }
 
-    private sealed record SchoolYearSnapshot(
+    protected sealed record SchoolYearSnapshot(
         long DocumentId,
         Guid DocumentUuid,
         short ResourceKeyId,
@@ -90,7 +90,9 @@ internal abstract class SchoolYearMigrationFixture(DatabaseProvider provider)
     [TestCase("Disabled")]
     public void It_migrates_only_missing_edfi_school_years_and_preserves_existing_rows_gaps_and_homograph(
         string lifecycleState
-    )
+    ) => VerifySchoolYearMigration(lifecycleState, _targetPrimary.Primary);
+
+    protected void VerifySchoolYearMigration(string lifecycleState, DatabaseSelection primary)
     {
         using var cms = new CmsTestDatabase(provider);
         cms.Create();
@@ -113,7 +115,7 @@ internal abstract class SchoolYearMigrationFixture(DatabaseProvider provider)
 
         var inventory = DmsReleaseInventory.Load();
         var identity = new DmsSchemaIdentity(inventory);
-        var selection = new UpgradeSelection(cms.Selection, [_targetPrimary.Primary]);
+        var selection = new UpgradeSelection(cms.Selection, [primary]);
 
         var inspected = identity.InspectPrimary(_targetPrimary.Connection, _targetPrimary.Primary);
         inspected.Result.State.Should().Be(UpgradeState.Pending, inspected.Result.Detail);
@@ -122,6 +124,7 @@ internal abstract class SchoolYearMigrationFixture(DatabaseProvider provider)
         int[] expectedMissing = [2038, 2039, 2040, 2042, 2043, 2044, 2045, 2046, 2047, 2048, 2049, 2050];
         inspected.MissingSchoolYears.Should().Equal(expectedMissing);
 
+        var journal = ReadJournal(cms);
         var dryRun = RunCommand(UpgradeMode.DryRun, selection, identity, _targetPrimary.Connection.Database);
         dryRun.Exit.Should().Be(0, dryRun.Output + dryRun.Error);
         dryRun
@@ -132,6 +135,7 @@ internal abstract class SchoolYearMigrationFixture(DatabaseProvider provider)
         ReadEdFiSchoolYears(_targetPrimary.Connection).Should().Equal(originalEdFi);
         ReadHomographSchoolYears(_targetPrimary.Connection).Should().Equal(originalHomograph);
         ReadProjectionWork(_targetPrimary.Connection).Should().BeEmpty();
+        ReadJournal(cms).Should().Equal(journal);
         if (!Postgres)
         {
             dryRun
@@ -351,6 +355,16 @@ internal abstract class SchoolYearMigrationFixture(DatabaseProvider provider)
         ResetTargetPrimary(_secondTargetPrimary);
     }
 
+    protected (int Id, string ScriptName, DateTime Applied)[] ReadJournal(CmsTestDatabase cms)
+    {
+        string id = Postgres ? "schemaversionsid" : "Id";
+        return cms
+            .Connection.Query<(int, string, DateTime)>(
+                $"SELECT {id}, ScriptName, Applied FROM {cms.JournalTable} ORDER BY {id}"
+            )
+            .ToArray();
+    }
+
     protected void AssertLastPrimaryBlocksSelection(
         CmsTestDatabase cms,
         UpgradeSelection selection,
@@ -358,11 +372,7 @@ internal abstract class SchoolYearMigrationFixture(DatabaseProvider provider)
         string expectedReason
     )
     {
-        string[] Journal() =>
-            cms
-                .Connection.Query<string>($"SELECT ScriptName FROM {cms.JournalTable} ORDER BY ScriptName")
-                .ToArray();
-        var baselineJournal = Journal();
+        var baselineJournal = ReadJournal(cms);
 
         foreach (var mode in new[] { UpgradeMode.DryRun, UpgradeMode.Apply })
         {
@@ -374,7 +384,7 @@ internal abstract class SchoolYearMigrationFixture(DatabaseProvider provider)
                 .And.Contain("last [Blocked]")
                 .And.Contain("2038, 2039")
                 .And.Contain(expectedReason);
-            Journal().Should().Equal(baselineJournal);
+            ReadJournal(cms).Should().Equal(baselineJournal);
             _targetPrimary
                 .Connection.ExecuteScalar<int>("""SELECT COUNT(*) FROM edfi."SchoolYearType" """)
                 .Should()
@@ -525,7 +535,7 @@ internal abstract class SchoolYearMigrationFixture(DatabaseProvider provider)
         );
     }
 
-    private static List<SchoolYearSnapshot> ReadEdFiSchoolYears(DbConnection connection) =>
+    protected static List<SchoolYearSnapshot> ReadEdFiSchoolYears(DbConnection connection) =>
         connection
             .Query<SchoolYearSnapshot>(
                 """
@@ -707,9 +717,39 @@ internal class Given_a_sql_server_school_year_migration() : SchoolYearMigrationF
 internal class Given_a_postgresql_school_year_migration()
     : SchoolYearMigrationFixture(DatabaseProvider.Postgresql)
 {
-    [TestCase("dms", "Document")]
-    [TestCase("edfi", "SchoolYearType")]
-    public void It_requires_insert_on_each_seed_table_only_when_years_are_missing(string schema, string table)
+    [Test]
+    public void It_stamps_and_enqueues_new_school_years_under_the_local_replication_role()
+    {
+        var primary = _targetPrimary.Primary;
+        var options = new NpgsqlConnectionStringBuilder(primary.ConnectionString)
+        {
+            Options = "-c session_replication_role=local",
+        };
+        VerifySchoolYearMigration(
+            "Tracking",
+            new DatabaseSelection(
+                primary.Label,
+                primary.Provider,
+                options.ConnectionString,
+                primary.SchemaSet
+            )
+        );
+    }
+
+    [TestCase("dms.\"Document\"", "INSERT", "INSERT", "dms.Document table or required insert privileges")]
+    [TestCase(
+        "edfi.\"SchoolYearType\"",
+        "INSERT",
+        "INSERT",
+        "edfi.SchoolYearType table or required insert privileges"
+    )]
+    [TestCase("SEQUENCE dms.\"ChangeVersionSequence\"", "USAGE", "UPDATE", "dms.ChangeVersionSequence")]
+    public void It_requires_seed_privileges_only_when_years_are_missing(
+        string target,
+        string revokedPrivilege,
+        string grantedPrivilege,
+        string expectedReason
+    )
     {
         using var cms = new CmsTestDatabase(DatabaseProvider.Postgresql);
         cms.Create();
@@ -717,7 +757,6 @@ internal class Given_a_postgresql_school_year_migration()
         ResetTargetPrimaries();
 
         string role = $"seed_{Guid.NewGuid():N}";
-        string deniedTable = $"{schema}.\"{table}\"";
         var db = _secondTargetPrimary.Connection;
         var options = new NpgsqlConnectionStringBuilder(_secondTargetPrimary.Primary.ConnectionString)
         {
@@ -737,28 +776,34 @@ internal class Given_a_postgresql_school_year_migration()
                 $"""
                 GRANT USAGE ON ALL SEQUENCES IN SCHEMA dms TO {role};
                 GRANT INSERT ON dms."Document", edfi."SchoolYearType" TO {role};
-                REVOKE INSERT ON {deniedTable} FROM {role};
+                REVOKE {revokedPrivilege} ON {target} FROM {role};
                 """
             );
             var selection = new UpgradeSelection(cms.Selection, [_targetPrimary.Primary, last]);
-            AssertLastPrimaryBlocksSelection(
-                cms,
-                selection,
-                identity,
-                $"{schema}.{table} table or required insert privileges"
-            );
+            AssertLastPrimaryBlocksSelection(cms, selection, identity, expectedReason);
 
-            db.Execute($"GRANT INSERT ON {deniedTable} TO {role}");
+            db.Execute($"GRANT {grantedPrivilege} ON {target} TO {role}");
+            var journal = ReadJournal(cms);
             var pending = RunCommand(UpgradeMode.DryRun, selection, identity);
             pending.Exit.Should().Be(0, pending.Output + pending.Error);
             pending.Output.Should().Contain("last [Pending]");
+            ReadJournal(cms).Should().Equal(journal);
+            ReadEdFiSchoolYears(_targetPrimary.Connection).Should().BeEmpty();
+            ReadEdFiSchoolYears(db).Should().BeEmpty();
 
             var apply = RunCommand(UpgradeMode.Apply, selection, identity);
             apply.Exit.Should().Be(0, apply.Output + apply.Error);
+            var years = ReadEdFiSchoolYears(db);
+            years.Select(row => row.SchoolYear).Should().Equal(Enumerable.Range(2038, 13));
+            years
+                .Should()
+                .OnlyContain(row =>
+                    row.DocumentContentVersion > 0 && row.RowContentVersion == row.DocumentContentVersion
+                );
             db.Execute(
                 $"""
                 REVOKE INSERT ON dms."Document", edfi."SchoolYearType" FROM {role};
-                REVOKE USAGE ON ALL SEQUENCES IN SCHEMA dms FROM {role};
+                REVOKE USAGE, UPDATE ON ALL SEQUENCES IN SCHEMA dms FROM {role};
                 """
             );
             var complete = RunCommand(UpgradeMode.DryRun, selection, identity);
