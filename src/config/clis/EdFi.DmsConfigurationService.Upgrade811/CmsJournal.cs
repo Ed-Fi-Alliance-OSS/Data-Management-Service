@@ -158,29 +158,6 @@ internal sealed class CmsJournal
                 "The CMS journal sequence requires USAGE or UPDATE to generate dmscs_SchemaVersions.schemaversionsid."
             );
         }
-        // Even on replay, 0041 creates a table to verify the existing DataStoreManage definition.
-        if (journal.IsPending(Manage))
-        {
-            var missingPrivilege = connection.ExecuteScalar<string?>(
-                postgres
-                    ? """
-                    SELECT 'CREATE on schema dmscs'
-                    WHERE pg_catalog.has_schema_privilege('dmscs', 'CREATE') IS NOT TRUE
-                    """
-                    : """
-                    SELECT CASE
-                        WHEN ISNULL(HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'CREATE TABLE'), 0) <> 1
-                            THEN 'CREATE TABLE on the selected database'
-                        WHEN ISNULL(HAS_PERMS_BY_NAME(N'dmscs', 'SCHEMA', 'ALTER'), 0) <> 1
-                            THEN 'ALTER on schema dmscs'
-                    END
-                    """
-            );
-            if (missingPrivilege is not null)
-            {
-                return new(UpgradeState.Blocked, $"The pending CMS script 0041 requires {missingPrivilege}.");
-            }
-        }
         return new(
             UpgradeState.Pending,
             $"Pending CMS scripts: {string.Join(", ", pending.Select(n => n[journal._prefix.Length..]))}."

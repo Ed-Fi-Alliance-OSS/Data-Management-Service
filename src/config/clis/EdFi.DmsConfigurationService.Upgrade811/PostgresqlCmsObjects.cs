@@ -18,7 +18,8 @@ internal static class PostgresqlCmsObjects
 
     private const string Tables = """
         SELECT n.name, t.oid IS NOT NULL AND t.relkind = 'r' AND t.relpersistence = 'p' AND NOT t.relispartition
-            AND NOT EXISTS (SELECT FROM pg_catalog.pg_inherits WHERE inhparent = t.oid OR inhrelid = t.oid)
+            AND NOT EXISTS (SELECT FROM pg_catalog.pg_inherits WHERE inhparent = t.oid OR inhrelid = t.oid),
+            pg_catalog.pg_has_role(t.relowner, 'USAGE') IS TRUE
         FROM pg_catalog.unnest(@Names) AS n(name)
         LEFT JOIN pg_catalog.pg_class t ON t.relnamespace = 'dmscs'::pg_catalog.regnamespace AND t.relname = n.name
         WHERE t.oid IS NOT NULL OR EXISTS (SELECT FROM pg_catalog.pg_type
@@ -143,11 +144,11 @@ internal static class PostgresqlCmsObjects
     internal static string? Inspect(DbConnection connection, CmsJournal journal, JsonElement catalog)
     {
         var relations = connection
-            .Query<(string Name, bool OrdinaryTable)>(
+            .Query<(string Name, bool OrdinaryTable, bool IsOwner)>(
                 Tables,
                 new { Names = new[] { Manage, Reserved, Target, Snapshot } }
             )
-            .ToDictionary(row => row.Name, row => row.OrdinaryTable);
+            .ToDictionary(row => row.Name);
         var boundary = journal.CheckObjectBoundary(
             relations.ContainsKey(Manage),
             relations.ContainsKey(Reserved),
@@ -187,11 +188,21 @@ internal static class PostgresqlCmsObjects
             }
         }
 
+        // 0041 creates its comparison table on replay, and 0042 always issues CREATE TABLE IF NOT EXISTS.
+        if (
+            journal.IsPending(CmsJournal.Snapshots)
+            && !connection.ExecuteScalar<bool>("SELECT pg_catalog.has_schema_privilege('dmscs', 'CREATE')")
+        )
+        {
+            var script = journal.IsPending(CmsJournal.Manage) ? "0041" : "0042";
+            return $"The pending CMS script {script} requires CREATE on schema dmscs.";
+        }
+
         var referenceTables = catalog.GetProperty("targetTables");
         foreach (var name in new[] { Manage, Target, Snapshot })
         {
             var table = referenceTables.GetProperty(name);
-            bool exists = relations.TryGetValue(name, out bool ordinary);
+            bool exists = relations.TryGetValue(name, out var relation);
             if (!exists || (name == Manage && journal.IsPending(CmsJournal.Manage)))
             {
                 // Index names are schema-wide, including the sibling's indexes during 0041 replay.
@@ -219,9 +230,13 @@ internal static class PostgresqlCmsObjects
             {
                 continue;
             }
-            if (!ordinary)
+            if (!relation.OrdinaryTable)
             {
                 return $"{name} must be an ordinary permanent table without partitioning or inheritance.";
+            }
+            if (journal.IsPending(CmsJournal.Snapshots) && name != Manage && !relation.IsOwner)
+            {
+                return $"Replay of CMS script 0042 requires ownership of dmscs.{name}.";
             }
 
             var parameters = new
