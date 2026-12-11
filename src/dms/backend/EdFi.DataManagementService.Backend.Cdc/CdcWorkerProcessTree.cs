@@ -167,7 +167,6 @@ internal static class CdcWorkerProcessTree
         LinuxProcessSignals signals
     )
     {
-        LinuxSignalResult probe = LinuxSignalResult.NotImplemented;
         if (descendant.Directory is { } directory)
         {
             try
@@ -183,14 +182,9 @@ internal static class CdcWorkerProcessTree
             catch (IOException exception) when (IsMissingProcess(exception))
             {
                 // Procfs can hide a live process. Probe its bound identity before inferring exit.
-                probe = signals.Send(directory, 0);
             }
         }
-        if (probe == LinuxSignalResult.NotImplemented)
-        {
-            // Capture verified the PID namespace. A reused PID can keep this probe inconclusive.
-            probe = signals.ProbePid(descendant.Id);
-        }
+        var probe = ProbeExistence(descendant.Id, descendant.Directory, signals);
         return probe switch
         {
             LinuxSignalResult.NoSuchProcess => true,
@@ -200,6 +194,17 @@ internal static class CdcWorkerProcessTree
                 (int)probe
             ),
         };
+    }
+
+    private static LinuxSignalResult ProbeExistence(
+        int id,
+        LinuxProcDirectory? directory,
+        LinuxProcessSignals signals
+    )
+    {
+        var probe = directory is null ? LinuxSignalResult.NotImplemented : signals.Send(directory, 0);
+        // Capture verified the PID namespace. A reused PID can keep the numeric probe inconclusive.
+        return probe == LinuxSignalResult.NotImplemented ? signals.ProbePid(id) : probe;
     }
 
     internal static void CaptureDescendants(
@@ -217,7 +222,8 @@ internal static class CdcWorkerProcessTree
         CancellationToken cancellationToken,
         string selfStatus,
         Func<int, LinuxProcDirectory?> openDirectory,
-        Func<string, string>? readStat = null
+        Func<string, string>? readStat = null,
+        Func<string, string[]>? enumerateThreads = null
     )
     {
         // A procfs mount in an ancestor namespace can name an unrelated process with the same PID.
@@ -249,13 +255,14 @@ internal static class CdcWorkerProcessTree
         }
 
         readStat ??= File.ReadAllText;
+        enumerateThreads ??= Directory.GetDirectories;
         HashSet<int> seen = [root.Id];
         Queue<(int Id, LinuxProcDirectory Directory)> pending = new();
         pending.Enqueue((root.Id, rootDirectory));
         while (pending.TryDequeue(out var parent))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            foreach (int id in ReadChildren(parent.Directory, cancellationToken))
+            foreach (int id in ReadChildren(parent, cancellationToken, enumerateThreads))
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 if (!seen.Add(id))
@@ -283,16 +290,25 @@ internal static class CdcWorkerProcessTree
     }
 
     private static IEnumerable<int> ReadChildren(
-        LinuxProcDirectory directory,
-        CancellationToken cancellationToken
+        (int Id, LinuxProcDirectory Directory) parent,
+        CancellationToken cancellationToken,
+        Func<string, string[]> enumerateThreads
     )
     {
         string[] threads;
         try
         {
-            threads = Directory.GetDirectories(Path.Combine(directory.DescriptorPath, "task"));
+            threads = enumerateThreads(Path.Combine(parent.Directory.DescriptorPath, "task"));
         }
-        catch (IOException exception) when (IsMissingProcess(exception))
+        // A hidden task directory on a live parent leaves the inventory incomplete.
+        catch (IOException exception)
+            when (exception.HResult == (int)LinuxSignalResult.NoSuchProcess
+                || (
+                    IsMissingProcess(exception)
+                    && ProbeExistence(parent.Id, parent.Directory, LinuxProcessSignals.Native)
+                        == LinuxSignalResult.NoSuchProcess
+                )
+            )
         {
             yield break;
         }
