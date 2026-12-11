@@ -226,6 +226,69 @@ public sealed class Given_CdcWorkerProcessTree
         proc.Descendants[0].Directory.Should().BeNull();
     }
 
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task It_requires_confirmed_parent_exit_to_ignore_a_missing_task_directory(bool parentExits)
+    {
+        using var tree = new ReparentingProcessTree();
+        using var root = Process.Start(tree.CreateDockerStartInfo())!;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var missingTask = new DirectoryNotFoundException("Captured parent's task directory disappeared.");
+        Task shutdown = Task.CompletedTask;
+        try
+        {
+            tree.BindGrandchild(deadline.Token);
+            Task termination = CdcWorkerProcessTree.TerminateAsync(
+                root,
+                deadline.Token,
+                (startedRoot, descendants, token) =>
+                    CdcWorkerProcessTree.CaptureDescendants(
+                        startedRoot,
+                        descendants,
+                        token,
+                        File.ReadAllText("/proc/self/status"),
+                        id => LinuxProcDirectory.Open($"/proc/{id}"),
+                        enumerateThreads: path =>
+                        {
+                            if (descendants.Count == 0)
+                            {
+                                return Directory.GetDirectories(path);
+                            }
+                            var intermediate = descendants.Should().ContainSingle().Which;
+                            intermediate.IsVerified.Should().BeTrue();
+                            path.Should().Be(Path.Combine(intermediate.Directory!.DescriptorPath, "task"));
+                            if (parentExits)
+                            {
+                                tree.ReparentGrandchild(token);
+                            }
+                            throw missingTask;
+                        }
+                    ),
+                _ => shutdown = tree.ShutDownAsync(deadline.Token)
+            );
+
+            await shutdown;
+            if (parentExits)
+            {
+                await termination;
+            }
+            else
+            {
+                Func<Task> wait = () => termination;
+                (await wait.Should().ThrowAsync<DirectoryNotFoundException>())
+                    .Which.Should()
+                    .BeSameAs(missingTask);
+            }
+            root.HasExited.Should().BeTrue();
+            deadline.IsCancellationRequested.Should().BeFalse();
+        }
+        finally
+        {
+            using var teardown = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            await Task.WhenAll(tree.ShutDownAsync(teardown.Token), root.WaitForExitAsync(teardown.Token));
+        }
+    }
+
     [Test]
     public async Task It_keeps_a_listed_child_for_bounded_observation_if_its_first_open_returns_ENOENT()
     {
