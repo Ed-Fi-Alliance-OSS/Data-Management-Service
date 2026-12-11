@@ -177,6 +177,22 @@ internal static class MssqlCmsObjects
                     return $"The pending CMS script {script} requires REFERENCES on dmscs.{table}(Id).";
                 }
             }
+            // 0041 creates a comparison table on replay. 0042 skips creation when its tables exist.
+            var missingPrivilege = connection.ExecuteScalar<string?>(
+                """
+                SELECT CASE
+                    WHEN ISNULL(HAS_PERMS_BY_NAME(DB_NAME(), 'DATABASE', 'CREATE TABLE'), 0) <> 1
+                        THEN 'CREATE TABLE on the selected database'
+                    WHEN ISNULL(HAS_PERMS_BY_NAME(N'dmscs', 'SCHEMA', 'ALTER'), 0) <> 1
+                        THEN 'ALTER on schema dmscs'
+                END
+                """
+            );
+            if (missingPrivilege is not null)
+            {
+                var script = journal.IsPending(CmsJournal.Manage) ? "0041" : "0042";
+                return $"The pending CMS script {script} requires {missingPrivilege}.";
+            }
         }
 
         var defaultCollation = connection.QuerySingle<string>(

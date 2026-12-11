@@ -163,23 +163,73 @@ internal class Given_a_cms_before_table_creation(DatabaseProvider provider) : Ms
     }
 
     [Test]
-    public void It_replays_0042_without_parent_references_when_the_foreign_keys_already_exist()
+    public void It_requires_table_creation_for_0042_when_the_snapshot_tables_are_absent()
+    {
+        _cms.DeployThrough(CmsJournal.Manage);
+        var db = _cms.Connection;
+        if (Postgres)
+        {
+            db.Execute($"""GRANT REFERENCES ("Id") ON dmscs."DataStore", dmscs."Tenant" TO {_role}""");
+            AssertBlockedWithoutWrites("0042", "CREATE on schema dmscs");
+            db.Execute($"GRANT CREATE ON SCHEMA dmscs TO {_role}");
+        }
+        else
+        {
+            AssertBlockedWithoutWrites("0042", "CREATE TABLE");
+            db.Execute($"GRANT CREATE TABLE TO {_role}");
+            Run(UpgradeMode.DryRun, 0).Should().Contain("cms [Pending]");
+            db.Execute($"REVOKE ALTER ON SCHEMA::dmscs FROM {_role}");
+            AssertBlockedWithoutWrites("0042", "ALTER on schema dmscs");
+            db.Execute($"GRANT ALTER ON SCHEMA::dmscs TO {_role}");
+        }
+        AssertPendingAndApply(CmsJournal.Snapshots);
+    }
+
+    [Test]
+    public void It_requires_only_the_permissions_used_by_0042_on_replay()
     {
         _cms.DeployThrough(CmsJournal.Snapshots);
         _cms.DeleteJournal(CmsJournal.Snapshots);
-        _cms.Connection.Execute(
-            Postgres
-                ? $"""
-                GRANT CREATE ON SCHEMA dmscs TO {_role};
-                ALTER TABLE dmscs."EducationOrganizationSnapshotTarget" OWNER TO {_role};
-                ALTER TABLE dmscs."EducationOrganizationSnapshot" OWNER TO {_role};
-                """
-                : $"""
-                GRANT CREATE TABLE TO {_role};
-                REVOKE REFERENCES ON SCHEMA::dmscs FROM {_role};
-                """
-        );
-        AssertPendingAndApply(CmsJournal.Snapshots);
+        var db = _cms.Connection;
+        if (Postgres)
+        {
+            // Inherited ownership must suffice even when the migration role does not own either table directly.
+            var owner = $"snapshot_owner_{Guid.NewGuid():N}";
+            db.Execute($"CREATE ROLE {owner} ROLE {_role}");
+            try
+            {
+                db.Execute(
+                    $"""
+                    ALTER TABLE dmscs."EducationOrganizationSnapshotTarget" OWNER TO {owner};
+                    ALTER TABLE dmscs."EducationOrganizationSnapshot" OWNER TO {owner};
+                    """
+                );
+                AssertBlockedWithoutWrites("0042", "CREATE on schema dmscs");
+                db.Execute($"GRANT CREATE ON SCHEMA dmscs TO {_role}");
+                foreach (
+                    var table in new[]
+                    {
+                        "EducationOrganizationSnapshotTarget",
+                        "EducationOrganizationSnapshot",
+                    }
+                )
+                {
+                    db.Execute($"""ALTER TABLE dmscs."{table}" OWNER TO CURRENT_USER""");
+                    AssertBlockedWithoutWrites("0042", $"ownership of dmscs.{table}.");
+                    db.Execute($"""ALTER TABLE dmscs."{table}" OWNER TO {owner}""");
+                }
+                AssertPendingAndApply(CmsJournal.Snapshots);
+            }
+            finally
+            {
+                db.Execute($"REASSIGN OWNED BY {owner} TO CURRENT_USER; DROP ROLE {owner}");
+            }
+        }
+        else
+        {
+            db.Execute($"REVOKE ALTER, REFERENCES ON SCHEMA::dmscs FROM {_role}");
+            AssertPendingAndApply(CmsJournal.Snapshots);
+        }
         Run(UpgradeMode.DryRun, 0).Should().Contain("cms [Target]");
     }
 
