@@ -51,6 +51,8 @@ internal static class QueryCandidateCarrierParameterRemap
             return plannedQuery;
         }
 
+        RequireOneColliderDeclaration(plannedParameters, carrierBareName);
+
         var replacementName = FirstFreeName(
             plannedParameters,
             plannedQuery.ParameterValues.Keys,
@@ -202,4 +204,37 @@ internal static class QueryCandidateCarrierParameterRemap
 
     private static bool IsCarrier(string parameterName, string carrierBareName) =>
         string.Equals(parameterName, carrierBareName, StringComparison.OrdinalIgnoreCase);
+
+    /// <summary>
+    /// Refuses declarations named like the carrier that are not one parameter. The binder treats names
+    /// that differ only in case as one parameter and refuses two such declarations unless they are
+    /// record-equal; moving them to one suffixed name would otherwise merge them silently, binding the
+    /// first one's value for both. Repeated identical declarations are one parameter and stay valid.
+    /// </summary>
+    private static void RequireOneColliderDeclaration(
+        IReadOnlyList<QuerySqlParameter> plannedParameters,
+        string carrierBareName
+    )
+    {
+        QuerySqlParameter? first = null;
+
+        foreach (var parameter in plannedParameters)
+        {
+            if (!IsCarrier(parameter.ParameterName, carrierBareName))
+            {
+                continue;
+            }
+
+            first ??= parameter;
+
+            if (first != parameter)
+            {
+                throw new InvalidOperationException(
+                    $"Query parameters '{first.ParameterName}' and '{parameter.ParameterName}' are named like "
+                        + $"the candidate carrier '@{carrierBareName}' with conflicting binding metadata, so "
+                        + "they cannot move to one parameter."
+                );
+            }
+        }
+    }
 }

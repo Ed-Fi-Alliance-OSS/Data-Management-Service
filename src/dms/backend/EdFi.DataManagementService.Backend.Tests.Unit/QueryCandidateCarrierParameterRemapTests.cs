@@ -537,6 +537,63 @@ public class Given_A_Sql_Server_Candidate_Command_With_A_Query_Field_Named_Like_
     /// The carrier is declared once and referenced exactly by the fill, the selected-key read and the
     /// metadata relation, all under one name.
     /// </summary>
+    [Test]
+    public void It_refuses_two_conflicting_declarations_named_like_the_carrier()
+    {
+        // Two declarations, not two spellings of one: the page declares page_keyset and the count declares
+        // PAGE_KEYSET, each with its own value. Merging them would filter the count by the page's value.
+        var plannedQuery = new PageKeysetSpec.Query(
+            new PageDocumentIdSqlPlan(
+                PageDocumentIdSql: "SELECT r.[DocumentId] FROM [edfi].[School] r WHERE r.[SchoolId] = @page_keyset "
+                    + "ORDER BY r.[DocumentId] OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY",
+                TotalCountSql: "SELECT COUNT(1) FROM [edfi].[School] r WHERE r.[SchoolId] = @PAGE_KEYSET",
+                PageParametersInOrder:
+                [
+                    new QuerySqlParameter(QuerySqlParameterRole.Filter, Carrier),
+                    new QuerySqlParameter(QuerySqlParameterRole.Offset, "offset"),
+                    new QuerySqlParameter(QuerySqlParameterRole.Limit, "limit"),
+                ],
+                TotalCountParametersInOrder:
+                [
+                    new QuerySqlParameter(QuerySqlParameterRole.Filter, "PAGE_KEYSET"),
+                ]
+            ),
+            new Dictionary<string, object?>(StringComparer.Ordinal)
+            {
+                [Carrier] = 910001L,
+                ["PAGE_KEYSET"] = 910002L,
+                ["offset"] = 0L,
+                ["limit"] = 25L,
+            },
+            PageOrderingMode.DocumentId
+        );
+
+        var buildCandidateCommand = () =>
+            RelationalDocumentStoreRepository.BuildQueryCandidateSelectionCommand(
+                SqlDialect.Mssql,
+                _mssqlReadPlan,
+                plannedQuery
+            );
+        var bindPlannedQuery = () =>
+            RelationalDocumentStoreRepository.BuildQueryCandidateSelectionParameters(
+                plannedQuery,
+                SqlDialect.Mssql
+            );
+
+        buildCandidateCommand
+            .Should()
+            .Throw<InvalidOperationException>()
+            .WithMessage("*'page_keyset'*'PAGE_KEYSET'*conflict*");
+        bindPlannedQuery
+            .Should()
+            .Throw<InvalidOperationException>("the ordinary binder refuses the same declarations")
+            .WithMessage("*'PAGE_KEYSET'*conflicting*");
+    }
+
+    /// <summary>
+    /// The carrier is declared once and referenced exactly by the fill, the selected-key read and the
+    /// metadata relation, all under one name.
+    /// </summary>
     private static void AssertCarrierReferences(string batch, string carrierName)
     {
         var carrierToken = new Regex(
