@@ -62,7 +62,7 @@ Take the snapshot at a quiet time, with no long-running writes in flight.
 A snapshot reports its newest change version from the change-version sequence, and the sequence also counts versions handed to transactions that had not committed when the snapshot was taken.
 A client that records that value as processed, as the Publisher does, starts its next incremental run above it and never receives those changes, and nothing reports an error.
 On PostgreSQL, `pg_dump` also reads the sequence outside the point in time it copies the data from, so a change committed while the dump runs is missed the same way.
-See [Disregarding uncommitted transactions when using snapshots](../reference/design/backend-redesign/design-docs/change-queries.md#disregarding-uncommitted-transactions-when-using-snapshots).
+See [Disregarding uncommitted transactions](../reference/design/backend-redesign/design-docs/change-queries.md#disregarding-uncommitted-transactions).
 
 ### PostgreSQL
 

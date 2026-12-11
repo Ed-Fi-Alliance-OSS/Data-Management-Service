@@ -58,6 +58,8 @@ CREATE OR REPLACE FUNCTION "edfi"."TF_TR_CourseRegistration_Stamp"()
 RETURNS TRIGGER AS $func$
 DECLARE
     _stampedContentVersion bigint;
+    _markerDocumentId bigint;
+    _markerContentVersion bigint;
 BEGIN
     IF TG_OP = 'DELETE' THEN
         UPDATE "dms"."Document"
@@ -68,6 +70,17 @@ BEGIN
     IF TG_OP = 'UPDATE' AND NOT (OLD."DocumentId" IS DISTINCT FROM NEW."DocumentId" OR OLD."CourseOffering_DocumentId" IS DISTINCT FROM NEW."CourseOffering_DocumentId" OR OLD."School_DocumentId" IS DISTINCT FROM NEW."School_DocumentId" OR OLD."CourseOffering_LocalCourseCode" IS DISTINCT FROM NEW."CourseOffering_LocalCourseCode" OR OLD."RegistrationDate" IS DISTINCT FROM NEW."RegistrationDate" OR OLD."SchoolId_Unified" IS DISTINCT FROM NEW."SchoolId_Unified") THEN
         RETURN NEW;
     END IF;
+    IF TG_OP = 'UPDATE' THEN
+        IF current_setting('dms.stamped_transaction', true) = pg_current_xact_id_if_assigned()::text THEN
+            _markerDocumentId := current_setting('dms.stamped_document', true)::bigint;
+            _markerContentVersion := current_setting('dms.stamped_version', true)::bigint;
+        END IF;
+        IF _markerDocumentId = NEW."DocumentId"
+            AND OLD."DocumentId" = NEW."DocumentId"
+            AND EXISTS (SELECT 1 FROM "dms"."Document" md WHERE md."DocumentId" = _markerDocumentId AND md."ContentVersion" = _markerContentVersion) THEN
+            RETURN NEW;
+        END IF;
+    END IF;
     IF TG_OP = 'INSERT' THEN
         SELECT "ContentVersion"
         INTO STRICT _stampedContentVersion
@@ -76,6 +89,11 @@ BEGIN
         NEW."ContentVersion" := _stampedContentVersion;
         NEW."ContentLastModifiedAt" := now();
         NEW."ContentCreatedAt" := NEW."ContentLastModifiedAt";
+        IF NOT EXISTS (SELECT 1 FROM "edfi"."CourseRegistration" existing WHERE existing."DocumentId" = NEW."DocumentId") THEN
+            PERFORM set_config('dms.stamped_transaction', pg_current_xact_id()::text, true);
+            PERFORM set_config('dms.stamped_document', NEW."DocumentId"::text, true);
+            PERFORM set_config('dms.stamped_version', _stampedContentVersion::text, true);
+        END IF;
     ELSIF TG_OP = 'UPDATE' THEN
         UPDATE "dms"."Document"
         SET "ContentVersion" = nextval('"dms"."ChangeVersionSequence"')
@@ -83,6 +101,9 @@ BEGIN
         RETURNING "ContentVersion" INTO STRICT _stampedContentVersion;
         NEW."ContentVersion" := _stampedContentVersion;
         NEW."ContentLastModifiedAt" := now();
+        PERFORM set_config('dms.stamped_transaction', pg_current_xact_id()::text, true);
+        PERFORM set_config('dms.stamped_document', NEW."DocumentId"::text, true);
+        PERFORM set_config('dms.stamped_version', _stampedContentVersion::text, true);
     END IF;
     RETURN NEW;
 END;
@@ -98,6 +119,8 @@ CREATE OR REPLACE FUNCTION "edfi"."TF_TR_School_Stamp"()
 RETURNS TRIGGER AS $func$
 DECLARE
     _stampedContentVersion bigint;
+    _markerDocumentId bigint;
+    _markerContentVersion bigint;
 BEGIN
     IF TG_OP = 'DELETE' THEN
         UPDATE "dms"."Document"
@@ -108,6 +131,17 @@ BEGIN
     IF TG_OP = 'UPDATE' AND NOT (OLD."DocumentId" IS DISTINCT FROM NEW."DocumentId" OR OLD."SchoolId" IS DISTINCT FROM NEW."SchoolId") THEN
         RETURN NEW;
     END IF;
+    IF TG_OP = 'UPDATE' THEN
+        IF current_setting('dms.stamped_transaction', true) = pg_current_xact_id_if_assigned()::text THEN
+            _markerDocumentId := current_setting('dms.stamped_document', true)::bigint;
+            _markerContentVersion := current_setting('dms.stamped_version', true)::bigint;
+        END IF;
+        IF _markerDocumentId = NEW."DocumentId"
+            AND OLD."DocumentId" = NEW."DocumentId"
+            AND EXISTS (SELECT 1 FROM "dms"."Document" md WHERE md."DocumentId" = _markerDocumentId AND md."ContentVersion" = _markerContentVersion) THEN
+            RETURN NEW;
+        END IF;
+    END IF;
     IF TG_OP = 'INSERT' THEN
         SELECT "ContentVersion"
         INTO STRICT _stampedContentVersion
@@ -116,6 +150,11 @@ BEGIN
         NEW."ContentVersion" := _stampedContentVersion;
         NEW."ContentLastModifiedAt" := now();
         NEW."ContentCreatedAt" := NEW."ContentLastModifiedAt";
+        IF NOT EXISTS (SELECT 1 FROM "edfi"."School" existing WHERE existing."DocumentId" = NEW."DocumentId") THEN
+            PERFORM set_config('dms.stamped_transaction', pg_current_xact_id()::text, true);
+            PERFORM set_config('dms.stamped_document', NEW."DocumentId"::text, true);
+            PERFORM set_config('dms.stamped_version', _stampedContentVersion::text, true);
+        END IF;
     ELSIF TG_OP = 'UPDATE' THEN
         UPDATE "dms"."Document"
         SET "ContentVersion" = nextval('"dms"."ChangeVersionSequence"')
@@ -123,6 +162,9 @@ BEGIN
         RETURNING "ContentVersion" INTO STRICT _stampedContentVersion;
         NEW."ContentVersion" := _stampedContentVersion;
         NEW."ContentLastModifiedAt" := now();
+        PERFORM set_config('dms.stamped_transaction', pg_current_xact_id()::text, true);
+        PERFORM set_config('dms.stamped_document', NEW."DocumentId"::text, true);
+        PERFORM set_config('dms.stamped_version', _stampedContentVersion::text, true);
     END IF;
     RETURN NEW;
 END;

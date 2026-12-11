@@ -535,12 +535,22 @@ public class Given_A_Mssql_Generated_Ddl_Apply_Harness_With_The_Authoritative_DS
     {
         // A child collection insert stamps its root document, and the child trigger's mirror
         // UPDATE on [edfi].[Contact] re-fires TR_Contact_Stamp as an UPDATE whose SET list holds
-        // only mirrored stamp columns. That re-firing's affectedDocs workset is provably empty,
-        // so the emitted guard must skip the statement outright instead of letting it resolve a
-        // join against [dms].[Document]. Every stamping assertion in this fixture is satisfied
-        // identically by "the statement was skipped" and by "the statement ran and found
-        // nothing", so this test reads the actual execution plan: a skipped statement executes
-        // no plan and therefore contributes no plan node at all.
+        // only mirrored stamp columns. That re-firing must not resolve a join against
+        // [dms].[Document]. Two things keep it from doing so:
+        //
+        // - A statement over one document records the stamp marker before the mirror UPDATE, so
+        //   the re-firing returns at the marker check, ahead of the guard.
+        // - A statement over several documents records no marker. The re-firing then reaches the
+        //   guard, whose affectedDocs workset is provably empty, and the guard skips the statement.
+        //
+        // Every stamping assertion in this fixture is satisfied identically by "the statement was
+        // skipped" and by "the statement ran and found nothing", so this test reads the actual
+        // execution plan: a skipped statement executes no plan and therefore contributes no plan
+        // node at all.
+        const string Guard =
+            "IF EXISTS (SELECT 1 FROM deleted) AND (NOT EXISTS (SELECT 1 FROM inserted) OR UPDATE(";
+        const string MarkerCheck = "[ContentVersion] = @markerContentVersion";
+
         var rootStampTriggerObjectId = await GetTriggerObjectIdAsync("edfi.TR_Contact_Stamp");
         var childStampTriggerObjectId = await GetTriggerObjectIdAsync("edfi.TR_ContactAddress_Stamp");
         var addressTypeDescriptorId = await GetDescriptorIdAsync("Ed-Fi", "AddressTypeDescriptor", "Home");
@@ -550,9 +560,63 @@ public class Given_A_Mssql_Generated_Ddl_Apply_Harness_With_The_Authoritative_DS
             "TX"
         );
         var before = await GetDocumentStampStateAsync(_seedData.ContactDocumentId);
+        var otherBefore = await GetDocumentStampStateAsync(_seedData.OtherContactDocumentId);
 
+        // ---- A statement over two documents: no marker, so the re-firing reaches the guard.
         await DelayForDistinctTimestampsAsync();
-        var childInsertStatements = await ReadExecutedPlanStatementsAsync(
+        var twoDocumentInsertStatements = await ReadExecutedPlanStatementsAsync(
+            """
+            INSERT INTO [edfi].[ContactAddress] (
+                [Contact_DocumentId],
+                [Ordinal],
+                [AddressTypeDescriptor_DescriptorId],
+                [StateAbbreviationDescriptor_DescriptorId],
+                [City],
+                [PostalCode],
+                [StreetNumberName]
+            )
+            VALUES
+                (@contactDocumentId, 30, @addressTypeDescriptorId, @stateAbbreviationDescriptorId, N'Austin', N'78703', N'300 Congress Ave'),
+                (@otherContactDocumentId, 30, @addressTypeDescriptorId, @stateAbbreviationDescriptorId, N'Austin', N'78704', N'301 Congress Ave');
+            """,
+            new SqlParameter("@contactDocumentId", _seedData.ContactDocumentId),
+            new SqlParameter("@otherContactDocumentId", _seedData.OtherContactDocumentId),
+            new SqlParameter("@addressTypeDescriptorId", addressTypeDescriptorId),
+            new SqlParameter("@stateAbbreviationDescriptorId", stateAbbreviationDescriptorId)
+        );
+
+        var afterTwoDocuments = await GetDocumentStampStateAsync(_seedData.ContactDocumentId);
+        var otherAfter = await GetDocumentStampStateAsync(_seedData.OtherContactDocumentId);
+        var childTriggerStatements = PlanStatementTextsFor(
+            twoDocumentInsertStatements,
+            childStampTriggerObjectId
+        );
+        var rootTriggerStatements = PlanStatementTextsFor(
+            twoDocumentInsertStatements,
+            rootStampTriggerObjectId
+        );
+
+        // The capture is only evidence if it reads statements executed inside triggers at all,
+        // and the child's own affectedDocs UPDATE is the statement that must still run.
+        childTriggerStatements
+            .Should()
+            .ContainSingle(statementText => statementText.Contains("affectedDocs", StringComparison.Ordinal));
+
+        // The root trigger did re-fire and did evaluate the guard.
+        rootTriggerStatements
+            .Should()
+            .Contain(statementText => statementText.Contains(Guard, StringComparison.Ordinal));
+
+        // The defect itself: the guarded statement contributed no plan, so it did not execute.
+        rootTriggerStatements
+            .Should()
+            .NotContain(statementText => statementText.Contains("affectedDocs", StringComparison.Ordinal));
+
+        afterTwoDocuments.ContentVersion.Should().BeGreaterThan(before.ContentVersion);
+        otherAfter.ContentVersion.Should().BeGreaterThan(otherBefore.ContentVersion);
+
+        // ---- A statement over one document: the re-firing returns at the marker check.
+        var oneDocumentInsertStatements = await ReadExecutedPlanStatementsAsync(
             """
             INSERT INTO [edfi].[ContactAddress] (
                 [Contact_DocumentId],
@@ -565,12 +629,12 @@ public class Given_A_Mssql_Generated_Ddl_Apply_Harness_With_The_Authoritative_DS
             )
             VALUES (
                 @contactDocumentId,
-                3,
+                31,
                 @addressTypeDescriptorId,
                 @stateAbbreviationDescriptorId,
                 N'Austin',
-                N'78703',
-                N'300 Congress Ave'
+                N'78705',
+                N'302 Congress Ave'
             );
             """,
             new SqlParameter("@contactDocumentId", _seedData.ContactDocumentId),
@@ -579,31 +643,29 @@ public class Given_A_Mssql_Generated_Ddl_Apply_Harness_With_The_Authoritative_DS
         );
 
         var after = await GetDocumentStampStateAsync(_seedData.ContactDocumentId);
-        var childTriggerStatements = PlanStatementTextsFor(childInsertStatements, childStampTriggerObjectId);
-        var rootTriggerStatements = PlanStatementTextsFor(childInsertStatements, rootStampTriggerObjectId);
+        var markerExitRootStatements = PlanStatementTextsFor(
+            oneDocumentInsertStatements,
+            rootStampTriggerObjectId
+        );
 
-        // The capture is only evidence if it reads statements executed inside triggers at all,
-        // and the child's own affectedDocs UPDATE is the statement that must still run.
-        childTriggerStatements
+        PlanStatementTextsFor(oneDocumentInsertStatements, childStampTriggerObjectId)
             .Should()
             .ContainSingle(statementText => statementText.Contains("affectedDocs", StringComparison.Ordinal));
 
-        // The root trigger did re-fire and did evaluate the guard.
-        rootTriggerStatements
+        // The root trigger did re-fire and did check the marker against [dms].[Document].
+        markerExitRootStatements
             .Should()
-            .Contain(statementText =>
-                statementText.Contains(
-                    "IF EXISTS (SELECT 1 FROM deleted) AND (NOT EXISTS (SELECT 1 FROM inserted) OR UPDATE(",
-                    StringComparison.Ordinal
-                )
-            );
+            .Contain(statementText => statementText.Contains(MarkerCheck, StringComparison.Ordinal));
 
-        // The defect itself: the guarded statement contributed no plan, so it did not execute.
-        rootTriggerStatements
+        // It returned there: neither the guard nor the guarded statement ran.
+        markerExitRootStatements
+            .Should()
+            .NotContain(statementText => statementText.Contains(Guard, StringComparison.Ordinal));
+        markerExitRootStatements
             .Should()
             .NotContain(statementText => statementText.Contains("affectedDocs", StringComparison.Ordinal));
 
-        after.ContentVersion.Should().BeGreaterThan(before.ContentVersion);
+        after.ContentVersion.Should().BeGreaterThan(afterTwoDocuments.ContentVersion);
 
         // Control arm. The same statement is captured when the guard admits real work, so its
         // absence above is "it did not execute", not "it is not visible to this capture".

@@ -86,6 +86,45 @@ public static partial class ParityScenarioCatalog
             fixtureSuffix: "IdentityConflict"
         ),
         Api(
+            "Api/StampOncePerTransaction/OneVersionForAWriteThatChangesSeveralTables",
+            "A create and an update that each change the root and two collection tables allocate one ContentVersion; the write's ETag carries it and, with the projection tracking, the projection work requires it and the create queues the document once.",
+            "StampOncePerTransactionScenario.It_allocates_one_version_for_a_write_that_changes_several_tables",
+            "It_allocates_one_version_for_a_write_that_changes_several_tables",
+            fixtureSuffix: "StampOncePerTransaction"
+        ),
+        Api(
+            "Api/StampOncePerTransaction/TwoVersionsForAnIdentityChangeThatRemovesACollectionRow",
+            "A PUT that changes the identity and removes a collection row allocates two ContentVersions, and the key-change row carries the one the document ends on.",
+            "StampOncePerTransactionScenario.It_allocates_two_versions_for_an_identity_change_that_also_removes_a_collection_row",
+            "It_allocates_two_versions_for_an_identity_change_that_also_removes_a_collection_row",
+            fixtureSuffix: "StampOncePerTransaction"
+        ),
+        Api(
+            "Api/StampOncePerTransaction/OneVersionForAnIdentityChangeThatAddsACollectionRow",
+            "A PUT that changes the identity and adds a collection row allocates one ContentVersion, carried by the key-change row.",
+            "StampOncePerTransactionScenario.It_allocates_one_version_for_an_identity_change_that_also_adds_a_collection_row",
+            "It_allocates_one_version_for_an_identity_change_that_also_adds_a_collection_row",
+            fixtureSuffix: "StampOncePerTransaction"
+        ),
+        Api(
+            "Api/StampOncePerTransaction/CascadingIdentityChangeThatAddsACollectionRow",
+            "A PUT that renames a session with course offerings and adds an academic week stamps every course offering once and leaves each root's version copy equal to its document version.",
+            "StampOncePerTransactionScenario.It_stamps_each_document_of_a_cascading_identity_change_that_also_adds_a_collection_row",
+            "It_stamps_each_document_of_a_cascading_identity_change_that_also_adds_a_collection_row",
+            fixtureSuffix: "StampOncePerTransaction",
+            diff: new DialectDifference(
+                "PostgreSQL allocates one version more than the documents changed, and the session's key-change row carries the first of its two versions; SQL Server allocates one version per document.",
+                "The PostgreSQL root stamp trigger fires before the row is updated, so the cascade's stamps replace the marker and the collection insert stamps the session again. The SQL Server root trigger fires after the cascade, so the session keeps the marker."
+            )
+        ),
+        Api(
+            "Api/StampOncePerTransaction/TwoStatementChangeCommitsWithItsFirstVersion",
+            "A direct SQL transaction that changes one document in two statements commits it with the version of the first; a Change Query run that starts above a watermark read while the transaction was open does not return the document, and a run that looks back does.",
+            "StampOncePerTransactionScenario.It_commits_a_two_statement_change_with_the_version_of_its_first_statement",
+            "It_commits_a_two_statement_change_with_the_version_of_its_first_statement",
+            fixtureSuffix: "StampOncePerTransaction"
+        ),
+        Api(
             "Api/ProfileRootOnlyMerge/CreatesAndReadsViaVisibleProfile",
             "Profiled POST+GET via visible content types persists visible columns and never returns the hidden column.",
             "ProfileRootOnlyMergeProfileScenario.It_creates_and_reads_via_visible_profile",
