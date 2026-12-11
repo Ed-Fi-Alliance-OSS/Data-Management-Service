@@ -19,7 +19,8 @@ internal static class CdcWorkerProcessTree
         Process process,
         CancellationToken cancellationToken,
         Action<Process, List<CapturedDescendant>, CancellationToken> captureDescendants,
-        Action<Process> terminate
+        Action<Process> terminate,
+        LinuxProcessSignals? signals = null
     )
     {
         using var observation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -39,7 +40,12 @@ internal static class CdcWorkerProcessTree
                 foreach (var descendant in descendants)
                 {
                     exits.Add(
-                        WaitForDescendantExitAsync(descendant, observation.Token, File.ReadAllTextAsync)
+                        WaitForDescendantExitAsync(
+                            descendant,
+                            observation.Token,
+                            File.ReadAllTextAsync,
+                            signals
+                        )
                     );
                 }
             }
@@ -90,34 +96,57 @@ internal static class CdcWorkerProcessTree
     internal static async Task WaitForDescendantExitAsync(
         CapturedDescendant descendant,
         CancellationToken cancellationToken,
-        Func<string, CancellationToken, Task<string>> readStat
+        Func<string, CancellationToken, Task<string>> readStat,
+        LinuxProcessSignals? signals = null
     )
     {
-        if (descendant.Directory is null)
+        signals ??= LinuxProcessSignals.Native;
+        while (!await HasDescendantExitedAsync(descendant, cancellationToken, readStat, signals))
         {
-            // Listing a PID does not prove that the child exited before we could bind it.
-            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
-            return;
+            await Task.Delay(10, cancellationToken);
         }
+    }
 
-        while (true)
+    private static async Task<bool> HasDescendantExitedAsync(
+        CapturedDescendant descendant,
+        CancellationToken cancellationToken,
+        Func<string, CancellationToken, Task<string>> readStat,
+        LinuxProcessSignals signals
+    )
+    {
+        LinuxSignalResult probe = LinuxSignalResult.NotImplemented;
+        if (descendant.Directory is { } directory)
         {
             try
             {
-                // .NET's non-child exit check treats an unreaped Linux zombie as running.
-                // Cleanup needs termination, not reaping by a parent outside our control.
-                string stat = await readStat(descendant.Directory.StatPath, cancellationToken);
-                if (ParseStat(stat).State is 'Z' or 'X' or 'x')
-                {
-                    return;
-                }
+                // A zombie leader can still have running siblings. Read both fields together.
+                var stat = ParseStat(await readStat(directory.StatPath, cancellationToken));
+                return stat is { State: 'Z' or 'X' or 'x', ThreadCount: 1 };
+            }
+            catch (IOException exception) when (exception.HResult == (int)LinuxSignalResult.NoSuchProcess)
+            {
+                return true; // The bound process exited between opening and reading stat.
             }
             catch (IOException exception) when (IsMissingProcess(exception))
             {
-                return;
+                // Procfs can hide a live process. Probe its bound identity before inferring exit.
+                probe = signals.Send(directory, 0);
             }
-            await Task.Delay(10, cancellationToken);
         }
+        if (probe == LinuxSignalResult.NotImplemented)
+        {
+            // Capture verified the PID namespace. A reused PID can keep this probe inconclusive.
+            probe = signals.ProbePid(descendant.Id);
+        }
+        return probe switch
+        {
+            LinuxSignalResult.NoSuchProcess => true,
+            LinuxSignalResult.Success or LinuxSignalResult.PermissionDenied => false,
+            _ => throw new IOException(
+                $"Worker process existence probe failed with errno {(int)probe}.",
+                (int)probe
+            ),
+        };
     }
 
     internal static void CaptureDescendants(
@@ -246,27 +275,34 @@ internal static class CdcWorkerProcessTree
         }
     }
 
-    private static (char State, int ParentId) ParseStat(string stat)
+    private static (char State, int ParentId, int ThreadCount) ParseStat(string stat)
     {
         // The parenthesized process name can itself contain spaces and parentheses.
         int endOfName = stat.LastIndexOf(')');
         if (endOfName >= 0 && endOfName + 2 < stat.Length)
         {
-            var fields = stat[(endOfName + 2)..].Split(' ', 3);
+            // The slice starts at field 3 (state), so field 20 (num_threads) is at index 17.
+            var fields = stat[(endOfName + 2)..].Split(' ', 19);
             if (
-                fields.Length >= 2
+                fields.Length >= 18
                 && fields[0].Length == 1
                 && int.TryParse(fields[1], NumberStyles.None, CultureInfo.InvariantCulture, out int parentId)
+                && int.TryParse(
+                    fields[17],
+                    NumberStyles.None,
+                    CultureInfo.InvariantCulture,
+                    out int threadCount
+                )
             )
             {
-                return (fields[0][0], parentId);
+                return (fields[0][0], parentId, threadCount);
             }
         }
         throw new IOException("Invalid process stat record during worker cleanup.");
     }
 
     private static bool IsMissingProcess(IOException exception) =>
-        exception is FileNotFoundException or DirectoryNotFoundException || exception.HResult == 3; // Linux ESRCH
+        exception is FileNotFoundException or DirectoryNotFoundException || exception.HResult is 2 or 3; // Linux ENOENT or ESRCH
 }
 
 internal sealed class CapturedDescendant(int id, LinuxProcDirectory? directory)
