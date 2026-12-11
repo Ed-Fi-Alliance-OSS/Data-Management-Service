@@ -116,7 +116,7 @@ internal sealed record DmsIndexChanges(DmsReleaseIndex[] SourceOnly, DmsReleaseI
 
     private const string MssqlIndexDependencies = """
         , affected AS (
-            SELECT e.pos, i.object_id, i.index_id, i.name, s.name AS schema_name, t.name AS table_name FROM expected e
+            SELECT e.pos, i.object_id, i.index_id, s.name AS schema_name, t.name AS table_name FROM expected e
             JOIN sys.schemas s ON s.name = e.ns
             JOIN sys.tables t ON t.schema_id = s.schema_id AND t.name = e.tbl
             JOIN sys.indexes i ON i.object_id = t.object_id AND i.name = e.ix
@@ -128,34 +128,31 @@ internal sealed record DmsIndexChanges(DmsReleaseIndex[] SourceOnly, DmsReleaseI
             UNION ALL SELECT referenced_id, referenced_minor_id FROM sys.sql_expression_dependencies WHERE referenced_class = 7
         ), dependencyTargets AS (
             -- A view records a dependency on the name it uses, which may be a synonym for the release table.
-            SELECT pos, name, index_id, object_id FROM affected
+            SELECT pos, index_id, object_id AS owner_id, object_id FROM affected
             UNION ALL
-            SELECT a.pos, a.name, a.index_id, syn.object_id FROM affected a
+            SELECT a.pos, a.index_id, a.object_id, syn.object_id FROM affected a
             JOIN sys.synonyms syn ON PARSENAME(syn.base_object_name, 1) = a.table_name
                 -- Without a base schema, the default schema can resolve to the affected table.
                 AND ISNULL(PARSENAME(syn.base_object_name, 2), a.schema_name) = a.schema_name
             WHERE DB_ID(ISNULL(PARSENAME(syn.base_object_name, 3), DB_NAME())) = DB_ID()
               AND (PARSENAME(syn.base_object_name, 4) IS NULL OR PARSENAME(syn.base_object_name, 4) = @@SERVERNAME)
         ), referencingModules AS (
-            SELECT DISTINCT a.pos, a.name, a.index_id, a.object_id, d.referencing_id FROM dependencyTargets a
+            SELECT DISTINCT a.pos, a.index_id, a.owner_id, a.object_id, d.referencing_id FROM dependencyTargets a
             JOIN sys.sql_expression_dependencies d ON d.referenced_id = a.object_id AND d.referenced_class = 1
             WHERE d.referencing_class = 1 AND d.referencing_minor_id = 0
         )
-        SELECT a.pos, a.index_id AS IndexId, a.object_id AS ReferencedId, 0 AS ModuleId,
+        SELECT a.pos, a.index_id AS IndexId, a.object_id AS OwnerId, a.object_id AS ReferencedId, 0 AS ModuleId,
                CAST(0 AS bit) AS QuotedIdentifier, CAST(NULL AS nvarchar(max)) AS Definition
         FROM affected a JOIN used u ON u.object_id = a.object_id AND u.index_id = a.index_id
         UNION ALL
-        SELECT r.pos, r.index_id, r.object_id, r.referencing_id, ISNULL(m.uses_quoted_identifier, 0),
-               CASE WHEN CHARINDEX(r.name, m.definition) > 0 THEN NULL ELSE m.definition END
+        SELECT r.pos, r.index_id, r.owner_id, r.object_id, r.referencing_id, ISNULL(m.uses_quoted_identifier, 0), m.definition
         FROM referencingModules r
         LEFT JOIN sys.objects o ON o.object_id = r.referencing_id
         LEFT JOIN sys.sql_modules m ON m.object_id = r.referencing_id
         -- A dependency can remain visible after VIEW DEFINITION on its module is denied.
         WHERE o.object_id IS NULL
-           OR ((o.type IN ('P', 'RF', 'V', 'TR', 'FN', 'IF', 'TF', 'R')
-                OR (o.type = 'D' AND o.parent_object_id = 0))
-               AND (m.definition IS NULL OR CHARINDEX(r.name, m.definition) > 0
-                    OR m.definition COLLATE Latin1_General_100_BIN2 LIKE '%[0-9]%'))
+           OR o.type IN ('P', 'RF', 'V', 'TR', 'FN', 'IF', 'TF', 'R')
+           OR (o.type = 'D' AND o.parent_object_id = 0)
         ORDER BY pos
         """;
 

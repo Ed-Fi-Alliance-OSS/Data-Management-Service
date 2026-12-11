@@ -305,7 +305,7 @@ internal class Given_a_sql_server_index_dependency_reader(string schemaSet)
     {
         _changes = DmsReleaseInventory.Load().SchemaSets[schemaSet].LoadIndexChanges(DatabaseProvider.Mssql)!;
         _index = _changes.SourceOnly.Single(i => i.Table == "CommunityOrganizationAddressPeriod");
-        _source.CreateEmpty("8.1.0", schemaSet);
+        _source.CreateEmpty("8.1.0", schemaSet, "COLLATE Latin1_General_100_CI_AS");
         _source.Provision("source");
         _source.Connection.Execute(
             """
@@ -484,6 +484,7 @@ internal class Given_a_sql_server_index_dependency_reader(string schemaSet)
 
     [TestCase("named index", "synonym")]
     [TestCase("named index", "database-qualified synonym")]
+    [TestCase("named forceseek", "synonym")]
     [TestCase("numeric index", "table")]
     [TestCase("numeric index", "synonym")]
     [TestCase("numeric forceseek", "table")]
@@ -510,6 +511,7 @@ internal class Given_a_sql_server_index_dependency_reader(string schemaSet)
             string hint = hintKind switch
             {
                 "named index" => $"INDEX([{_index.Name}])",
+                "named forceseek" => $"FORCESEEK([{_index.Name}] ([{_index.FirstKey}]))",
                 "numeric index" => $"INDEX /* local index ID */ ({indexId})",
                 "numeric forceseek" => $"FORCESEEK({indexId} ([{_index.FirstKey}]))",
                 _ => throw new ArgumentOutOfRangeException(nameof(hintKind)),
@@ -554,6 +556,44 @@ internal class Given_a_sql_server_index_dependency_reader(string schemaSet)
     }
 
     [Test]
+    public void It_preserves_views_with_an_index_name_in_a_comment_or_a_longer_index_hint()
+    {
+        const DatabaseProvider provider = DatabaseProvider.Mssql;
+        using var cms = new CmsTestDatabase(provider);
+        cms.Create();
+        cms.DeployThrough(CmsTestDatabase.BaselineEnd);
+        using var primary = new DmsTestDatabase(provider);
+        primary.CreateEmpty("district", schemaSet);
+        primary.Provision("source");
+        var db = primary.Connection;
+        string table = $"[{_index.Schema}].[{_index.Table}]";
+        string operatorIndex = $"{_index.Name}_operator";
+        db.Execute($"CREATE INDEX [{operatorIndex}] ON {table} ([{_index.FirstKey}])");
+        db.Execute(
+            $"CREATE VIEW dbo.commented AS SELECT [{_index.FirstKey}] FROM {table} /* formerly {_index.Name} */"
+        );
+        db.Execute(
+            $"CREATE VIEW dbo.hinted AS SELECT [{_index.FirstKey}] FROM {table} WITH (INDEX([{operatorIndex}]))"
+        );
+        void VerifyViews()
+        {
+            db.QuerySingle<int>("SELECT COUNT(*) FROM dbo.commented").Should().Be(0);
+            db.QuerySingle<int>("SELECT COUNT(*) FROM dbo.hinted").Should().Be(0);
+        }
+        VerifyViews();
+        var identity = new DmsSchemaIdentity(DmsReleaseInventory.Load());
+        var selection = new UpgradeSelection(cms.Selection, [primary.Primary]);
+        using var output = new StringWriter();
+        var command = UpgradeCommand.CreatePreflight(output, output, identity, new(identity));
+        command.Run(UpgradeMode.DryRun, selection).Should().Be(0, "{0}", output);
+        output.ToString().Should().Contain("district [Pending]");
+        output.GetStringBuilder().Clear();
+        command.Run(UpgradeMode.Apply, selection).Should().Be(0, "{0}", output);
+        _changes.Inspect(db, provider).State.Should().Be(UpgradeState.Target);
+        VerifyViews();
+    }
+
+    [Test]
     public void It_scopes_numeric_hints_to_their_table_and_ignores_bare_seeks_and_predicate_literals()
     {
         var db = _source.Connection;
@@ -576,10 +616,36 @@ internal class Given_a_sql_server_index_dependency_reader(string schemaSet)
         result.State.Should().Be(UpgradeState.Pending, "{0}", result.Detail);
     }
 
-    [TestCase(false)]
-    [TestCase(true)]
-    public void It_resolves_a_numeric_query_hint_to_the_exposed_table_in_the_same_statement(
-        bool hintReleaseTable
+    [Test]
+    public void It_blocks_a_matching_hint_when_the_catalog_cannot_bind_the_hinted_cte()
+    {
+        var db = _source.Connection;
+        using var tx = db.BeginTransaction();
+        db.Execute("CREATE TABLE dbo.source_rows (id int)", transaction: tx);
+        db.Execute(
+            $"""
+            CREATE PROCEDURE dbo.operator_proc AS
+            SELECT id FROM source_rows;
+            WITH source_rows AS (SELECT [{_index.FirstKey}] FROM [{_index.Schema}].[{_index.Table}])
+            SELECT [{_index.FirstKey}] FROM source_rows WITH (INDEX([{_index.Name}]))
+            """,
+            transaction: tx
+        );
+        using (var results = db.QueryMultiple("EXEC dbo.operator_proc", transaction: tx))
+        {
+            results.Read<int>().Should().BeEmpty();
+            results.Read<long>().Should().BeEmpty();
+        }
+        AssertIndexBlocked(tx);
+    }
+
+    [TestCase(false, false)]
+    [TestCase(true, false)]
+    [TestCase(false, true)]
+    [TestCase(true, true)]
+    public void It_resolves_a_query_hint_to_the_exposed_table_in_the_same_statement(
+        bool hintReleaseTable,
+        bool named
     )
     {
         var db = _source.Connection;
@@ -590,7 +656,9 @@ internal class Given_a_sql_server_index_dependency_reader(string schemaSet)
             transaction: tx
         );
         CreateOperatorTable(tx, indexId);
-        string hint = $"OPTION (TABLE HINT(t, INDEX({indexId})))";
+        db.Execute($"CREATE INDEX [{_index.Name}] ON dbo.operator_table (k)", transaction: tx);
+        string operand = named ? $"[{_index.Name.ToLowerInvariant()}]" : indexId.ToString();
+        string hint = $"OPTION (TABLE HINT(T, INDEX({operand})))";
         db.Execute(
             $"""
             CREATE PROCEDURE dbo.operator_proc AS
