@@ -60,16 +60,13 @@ on:
         type: string
         default: "postgresql"
     secrets:
-      # The Azure Artifacts publishing credentials. Only publish-template-package and
-      # promote-azure-package read them, in the push and promote steps alone, after entering
-      # the 'publishing' environment. Callers pass them by name only from their trusted publishing
-      # job, never from a pull request or other non-publishing call, which passes no Azure secret
-      # at all; builds restore from the feed anonymously. They must exist ONLY as secrets of the
-      # 'publishing' environment, never as repository or organization secrets.
+      # The Azure Artifacts publishing token. Only publish-template-package reads it, in the push
+      # step alone, after entering the 'publishing' environment. Callers pass it by name only from
+      # their trusted publishing job, never from a pull request or other non-publishing call,
+      # which passes no Azure secret at all; builds restore from the feed anonymously. It must
+      # exist ONLY as a secret of the 'publishing' environment, never as a repository or
+      # organization secret.
       AZURE_ARTIFACTS_PERSONAL_ACCESS_TOKEN:
-        required: false
-      AZURE_ARTIFACTS_USER_NAME:
-        # Consumed only on the release-promotion path.
         required: false
       TEMPLATE_ATTESTATION_PRIVATE_KEY:
         # PKCS#8 ECDSA P-256 private key (PEM) for the 'edfi-alliance-ci' trust-policy
@@ -103,7 +100,6 @@ on:
 
 env:
   ARTIFACTS_FEED_URL: ${{ vars.AZURE_ARTIFACTS_FEED_URL }}
-  ARTIFACTS_PACKAGES_URL: ${{ vars.ARTIFACTS_PACKAGES_URL }}
 
 permissions:
   contents: write
@@ -113,7 +109,6 @@ permissions:
 jobs:
   build-template:
     name: Build Populated Template Package
-    if: ${{ github.event_name != 'release' }}
     # The template is generated, verified, and packed here, on a runner that never holds the
     # signing key: this job has no environment, so the CI key (an environment secret of
     # 'template-attestation-signing') is unreachable. sign-template-package attests the
@@ -878,74 +873,6 @@ jobs:
                 throw "Package push failed for '$_' with exit code $LASTEXITCODE."
               }
            }
-
-  promote-azure-package:
-    name: Promote Azure Package
-    # Only a publishing call promotes, and only a release event on its v* tag; the 'publishing'
-    # environment releases the token only after its protection rules pass.
-    if: ${{ inputs.publish_package && github.event_name == 'release' && github.event.action == 'released' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v') }}
-    environment: publishing
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        shell: pwsh
-    env:
-      RELEASE_REF: ${{ github.ref_name }}
-      DATABASE_ENGINE: ${{ inputs.database_engine }}
-    steps:
-      - name: Checkout the repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      # A stable release promotes by its tag name, so the name must be a v version first.
-      - name: Validate the release tag
-        run: |
-          Import-Module ./eng/ci/release-classification.psm1
-          Assert-ReleaseRef -ReleaseRef $env:RELEASE_REF -Prefix v
-
-      - name: Promote Populated Template Azure Package
-        env:
-          ARTIFACTS_USERNAME: ${{ secrets.AZURE_ARTIFACTS_USER_NAME }}
-          ARTIFACTS_API_KEY: ${{ secrets.AZURE_ARTIFACTS_PERSONAL_ACCESS_TOKEN }}
-        run: |
-          Import-Module ./package-helpers.psm1
-
-          $releaseVersion = $env:RELEASE_REF -replace "^v", ""
-          $companionPackageName = "${{ inputs.package_name }}.Attestation"
-          $credential = New-Object -TypeName PSCredential -ArgumentList $env:ARTIFACTS_USERNAME, (ConvertTo-SecureString -String $env:ARTIFACTS_API_KEY -AsPlainText -Force)
-
-          # Promotion coupling mirrors publication: when the companion attestation package
-          # exists at this version (attested-era release), it promotes FIRST so the template
-          # cannot reach the release view without it. A 404 means an unattested-era release:
-          # PostgreSQL can still promote the template, and restore consumers refuse it. SQL
-          # Server promotion requires the companion. Any other probe outcome is fatal.
-          $probeUri = "${{ env.ARTIFACTS_PACKAGES_URL }}/nuget/packages/$companionPackageName/versions/${releaseVersion}?api-version=5.0-preview.1"
-          $probeResponse = Invoke-WebRequest -Uri $probeUri -Method Get -Credential $credential -SkipHttpErrorCheck
-          $promoteCompanion = $probeResponse.StatusCode -eq 200
-          if (-not $promoteCompanion -and $probeResponse.StatusCode -ne 404) {
-            throw "Companion attestation package probe failed with HTTP $($probeResponse.StatusCode) for $companionPackageName@$releaseVersion."
-          }
-          if (-not $promoteCompanion) {
-            if ($env:DATABASE_ENGINE -eq "mssql") {
-              throw "Cannot promote SQL Server template ${{ inputs.package_name }}@$releaseVersion without its published companion attestation."
-            }
-            Write-Host "::notice title=Unattested-era release::Companion attestation package $companionPackageName@$releaseVersion is not on the feed; promoting the template package only. Restore consumers refuse unattested packages (fail-closed)."
-          }
-
-          $arguments = @{
-            PackagesURL = "${{ env.ARTIFACTS_PACKAGES_URL }}"
-            Username    = $env:ARTIFACTS_USERNAME
-            ViewId      = "release"
-            ReleaseRef  = $env:RELEASE_REF
-            Password    = (ConvertTo-SecureString -String $env:ARTIFACTS_API_KEY -AsPlainText -Force)
-          }
-
-          if ($promoteCompanion) {
-            $arguments.PackageName = $companionPackageName
-            Invoke-Promote @arguments
-          }
-
-          $arguments.PackageName = "${{ inputs.package_name }}"
-          Invoke-Promote @arguments
 
   attach-sbom-and-provenance-to-release:
     name: Attach Populated Template SBOM and Provenance to GitHub Release

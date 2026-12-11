@@ -292,7 +292,7 @@ Describe "Assert-TemplateWorkflowInputs" {
         # pull request; the build call takes every other run. TemplateWorkflowAttestation.Tests.ps1
         # evaluates both conditions per event.
         $publishCall = "github.event_name != 'pull_request' && ((github.ref_type == 'branch' && github.ref == 'refs/heads/main') || (github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v'))) && (github.event_name != 'workflow_dispatch' || inputs.publish_package == true)"
-        $forkGate = "(github.event_name != 'pull_request' || (github.event.pull_request.head.repo.fork == false && github.event.pull_request.draft == false)) && ((github.event_name != 'push' && github.event_name != 'release') || github.repository_owner == 'Ed-Fi-Alliance-OSS')"
+        $forkGate = "(github.event_name != 'pull_request' || (github.event.pull_request.head.repo.fork == false && github.event.pull_request.draft == false)) && (github.event_name != 'push' || github.repository_owner == 'Ed-Fi-Alliance-OSS')"
         $concurrencyGroup = "group: `${{ github.workflow }}-`${{ github.event.pull_request.number || github.run_id }}"
         $cancelInProgress = "cancel-in-progress: `${{ github.event_name == 'pull_request' }}"
 
@@ -301,7 +301,7 @@ Describe "Assert-TemplateWorkflowInputs" {
             $workflowContent = Get-Content -LiteralPath $workflowPath -Raw
             $pullRequestBlock = [regex]::Match(
                 $workflowContent,
-                '(?ms)^  pull_request:\r?\n(?<body>.*?)(?=^  release:)'
+                '(?ms)^  pull_request:\r?\n(?<body>.*?)(?=^  push:)'
             ).Groups["body"].Value
             $actualPaths = @(
                 [regex]::Matches($pullRequestBlock, '(?m)^      - "(?<path>[^"]+)"$') |
@@ -343,17 +343,17 @@ Describe "Assert-TemplateWorkflowInputs" {
         }
     }
 
-    It "keeps template prereleases excluded and stable-release promotion explicit" {
+    It "keeps template prereleases and stable releases from triggering the template workflows, which on-release.yml promotes" {
         foreach ($case in $script:templateCallerCases) {
             $workflowContent = Get-Content -LiteralPath (Join-Path $script:workflowRoot $case.FileName) -Raw
-            $workflowContent | Should -Match '(?ms)^  release:\r?\n(?:.*\r?\n)*?    types:\r?\n      - released$'
-            $workflowContent | Should -Not -Match '(?m)^\s+- (?:prereleased|published)\s*$'
+            $workflowContent | Should -Not -Match '(?m)^  release:' -Because "$($case.FileName) is not triggered by a release"
+            $workflowContent | Should -Not -Match '(?m)^\s+- (?:prereleased|published|released)\s*$'
         }
 
         foreach ($reusableWorkflow in @("build-minimal-template.yml", "build-populated-template.yml")) {
             $workflowContent = Get-Content -LiteralPath (Join-Path $script:workflowRoot $reusableWorkflow) -Raw
-            $workflowContent | Should -Match "if: \`$\{\{ inputs\.publish_package && github\.event_name == 'release' && github\.event\.action == 'released' && github\.ref_type == 'tag' && startsWith\(github\.ref, 'refs/tags/v'\) \}\}"
-            $workflowContent | Should -Not -Match "(?m)^\s*if: \`$\{\{ github\.event_name == 'release'\s*\}\}\s*$"
+            $workflowContent | Should -Not -Match "github\.event_name\s*(==|!=)\s*'release'"
+            $workflowContent | Should -Not -Match 'promote-azure-package'
         }
     }
 

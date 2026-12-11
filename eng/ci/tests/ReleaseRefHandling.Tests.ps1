@@ -11,6 +11,9 @@
 BeforeAll {
     Import-Module (Join-Path $PSScriptRoot '../release-classification.psm1') -Force
     Import-Module (Join-Path $PSScriptRoot '../workflow-ref-guard.psm1') -Force
+    # No -Force, for the reason package-helpers.psm1 gives.
+    Import-Module (Join-Path $PSScriptRoot 'WorkflowText.psm1') -ErrorAction Stop
+    Import-Module (Join-Path $PSScriptRoot 'ReleasePromotionStep.psm1') -ErrorAction Stop
 
     $script:workflows = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../../.github/workflows'))
     $script:repoRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
@@ -334,10 +337,10 @@ Describe 'on-release.yml' {
         @(script:Get-RunScript $script:release $Job)[0] | Should -Match 'Assert-ReleaseRef -ReleaseRef \$env:RELEASE_REF -Prefix v\s*$'
     }
 
-    It 'derives the <image> image tags from <tag> as before' -ForEach @(
-        @{ Job = 'tag-dms-image'; Image = 'DMS'; Tag = 'v8.0.0'; Name = 'edfialliance/data-management-service'; Pre = 'dms-pre-8.0.0'; Major = '8.0.0'; Minor = '8.0' }
-        @{ Job = 'tag-dms-image'; Image = 'DMS'; Tag = 'v8.1.0-beta.0.1'; Name = 'edfialliance/data-management-service'; Pre = 'dms-pre-8.1.0-beta.0.1'; Major = '8.1.0-beta.0.1'; Minor = '8.1' }
-        @{ Job = 'tag-cs-image'; Image = 'Configuration'; Tag = 'v8.0.0'; Name = 'edfialliance/ed-fi-api-configuration-service'; Pre = 'cs-pre-8.0.0'; Major = '8.0.0'; Minor = '8.0' }
+    It 'derives the <image> image name and prerelease image from <tag>' -ForEach @(
+        @{ Job = 'tag-dms-image'; Image = 'DMS'; Tag = 'v8.0.0'; Name = 'edfialliance/data-management-service'; Pre = 'dms-pre-8.0.0' }
+        @{ Job = 'tag-dms-image'; Image = 'DMS'; Tag = 'v8.1.0-beta.0.1'; Name = 'edfialliance/data-management-service'; Pre = 'dms-pre-8.1.0-beta.0.1' }
+        @{ Job = 'tag-cs-image'; Image = 'Configuration'; Tag = 'v8.0.0'; Name = 'edfialliance/ed-fi-api-configuration-service'; Pre = 'cs-pre-8.0.0' }
     ) {
         $script = script:Expand-Expression (script:Get-StepScript -Workflow $script:release -Job $Job -StepName 'Prepare Release Tags') @{ 'vars.IMAGE_NAME' = $Name; 'github.ref_name' = $Tag }
 
@@ -345,8 +348,7 @@ Describe 'on-release.yml' {
 
         $result.ExitCode | Should -Be 0
         $result.Outputs['PRE_IMAGE'] | Should -BeExactly "${Name}:$Pre"
-        $result.Outputs['RELEASE_MAJOR'] | Should -BeExactly "${Name}:$Major"
-        $result.Outputs['RELEASE_MINOR'] | Should -BeExactly "${Name}:$Minor"
+        $result.Outputs['IMAGE_NAME'] | Should -BeExactly $Name
     }
 
     It 'runs nothing from a hostile tag name in <job>' -ForEach @(
@@ -361,6 +363,58 @@ Describe 'on-release.yml' {
 
             Join-Path $workDir 'pwned' | Should -Not -Exist -Because "the tag '$tag' is data"
         }
+    }
+
+    It 'reads the release ref and the feed credentials from env in the promotion step' {
+        $step = Get-ReleasePromotionStep -Workflow $script:release
+        $script = Get-WorkflowStepRun -Step $step
+
+        $script | Should -Not -Match '\$\{\{' -Because 'a ref or a secret written into the script text is code'
+        $script | Should -Match '\$env:RELEASE_REF'
+        $script | Should -Match '\$env:ARTIFACTS_API_KEY'
+        $step | Should -Match '(?m)^          ARTIFACTS_API_KEY: \$\{\{ secrets\.AZURE_ARTIFACTS_PERSONAL_ACCESS_TOKEN \}\}$'
+        $step | Should -Match '(?m)^          ARTIFACTS_USERNAME: \$\{\{ secrets\.AZURE_ARTIFACTS_USER_NAME \}\}$'
+    }
+
+    It 'runs nothing from a hostile ref in the promotion step and promotes nothing for it' {
+        foreach ($tag in $script:hostileRef) {
+            $workDir = script:New-WorkDir
+
+            $result = Invoke-ReleasePromotionStep -Workflow $script:release -SourceRoot $workDir -ReleaseRef $tag
+
+            $result.ExitCode | Should -Not -Be 0 -Because "the tag '$tag' is not a version"
+            $result.Promoted | Should -BeNullOrEmpty
+            Join-Path $workDir 'pwned' | Should -Not -Exist -Because "the tag '$tag' is data"
+        }
+    }
+
+    It 'hands the cleanup step''s arguments to the module with the repository and tags read from the runner' {
+        $workDir = script:New-WorkDir
+        $argumentsPath = Join-Path $workDir 'arguments.json'
+        # The module the step imports is replaced by stubs that record what the step passes.
+        Set-Content -LiteralPath (Join-Path $workDir 'eng/ci/release-classification.psm1') -Value @'
+function Get-ReleaseTagVersion { param([string]$Remote) $script:remote = $Remote; @('8.0.0', '8.1.0') }
+function Invoke-PrereleaseCleanup {
+    [CmdletBinding()]
+    param([string]$Repository, [string]$Remote, [string[]]$TaggedVersion)
+    [pscustomobject]@{
+        TagRemote = $script:remote; Repository = $Repository; Remote = $Remote
+        TaggedVersion = @($TaggedVersion); InformationPreference = "$InformationPreference"
+    } | ConvertTo-Json | Set-Content -LiteralPath $env:ARGUMENTS_PATH
+}
+'@
+        $script = script:Get-StepScript -Workflow $script:release -Job 'delete-pre-releases' -StepName 'Delete other pre-releases and their tags'
+        $script | Should -Not -Match '\$\{\{'
+
+        $result = script:Invoke-Pwsh -Script $script -Environment @{ GITHUB_REPOSITORY = 'Ed-Fi-Alliance-OSS/Data-Management-Service'; ARGUMENTS_PATH = $argumentsPath } -WorkDir $workDir
+
+        $result.ExitCode | Should -Be 0 -Because $result.Printed
+        $passed = Get-Content -LiteralPath $argumentsPath -Raw | ConvertFrom-Json
+        $passed.TagRemote | Should -BeExactly 'origin'
+        $passed.Repository | Should -BeExactly 'Ed-Fi-Alliance-OSS/Data-Management-Service'
+        $passed.Remote | Should -BeExactly 'origin'
+        @($passed.TaggedVersion) | Should -Be @('8.0.0', '8.1.0')
+        $passed.InformationPreference | Should -BeExactly 'Continue'
     }
 
     It 'refuses <case> before anything is deleted, promoted or pushed' -ForEach @(
@@ -413,11 +467,8 @@ Describe 'Reusable package workflows and merge-or-tag workflows' {
 
     It 'checks a tag in <file> <job> before its first script, <when>' -ForEach @(
         @{ File = 'build-minimal-template.yml'; Job = 'build-template'; TagOnly = $true; When = 'on a tag only' }
-        @{ File = 'build-minimal-template.yml'; Job = 'promote-azure-package'; TagOnly = $false; When = 'always' }
         @{ File = 'build-populated-template.yml'; Job = 'build-template'; TagOnly = $true; When = 'on a tag only' }
-        @{ File = 'build-populated-template.yml'; Job = 'promote-azure-package'; TagOnly = $false; When = 'always' }
         @{ File = 'build-sdk-package.yml'; Job = 'build-sdk'; TagOnly = $true; When = 'on a tag only' }
-        @{ File = 'build-sdk-package.yml'; Job = 'promote-azure-package'; TagOnly = $false; When = 'always' }
         @{ File = 'on-dms-merge-or-tag.yml'; Job = 'create-pre-releases'; TagOnly = $true; When = 'on a tag only' }
         @{ File = 'on-config-merge-or-tag.yml'; Job = 'create-pre-releases'; TagOnly = $true; When = 'on a tag only' }
     ) {
@@ -444,20 +495,6 @@ Describe 'Reusable package workflows and merge-or-tag workflows' {
         foreach ($need in script:Get-JobNeed (script:Get-Job $workflow 'attach-sbom-and-provenance-to-release')) {
             @(script:Get-JobNeed (script:Get-Job $workflow $need)) | Should -Contain $Root
         }
-    }
-
-    It 'promotes <file> at the tag''s version, removing only its leading v' -ForEach @(
-        @{ File = 'build-minimal-template.yml'; Step = 'Promote Minimal Template Azure Package' }
-        @{ File = 'build-populated-template.yml'; Step = 'Promote Populated Template Azure Package' }
-    ) {
-        $script = script:Get-StepScript -Workflow (script:Read-Workflow $File) -Job 'promote-azure-package' -StepName $Step
-        $line = @($script -split "`n" | Where-Object { $_ -cmatch '^\$releaseVersion = ' })
-        $line | Should -HaveCount 1
-
-        # A label with a v in it must survive, as the companion is published at the full version.
-        & ([scriptblock]::Create($line[0].Replace('$env:RELEASE_REF', "'v8.2.0-preview.1'") + "`n`$releaseVersion")) |
-            Should -BeExactly '8.2.0-preview.1'
-        $script | Should -Match '(?m)^  ReleaseRef  = \$env:RELEASE_REF$'
     }
 
     It 'refuses a hostile tag with the workflow''s own step in <file>' -ForEach @(
