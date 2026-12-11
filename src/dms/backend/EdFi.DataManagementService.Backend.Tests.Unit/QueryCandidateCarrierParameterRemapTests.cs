@@ -351,6 +351,114 @@ public class Given_A_Sql_Server_Candidate_Command_With_A_Query_Field_Named_Like_
     }
 
     /// <summary>
+    /// A directly supplied plan declares the field once as <c>page_keyset</c> but spells its token
+    /// differently in the page and the count SQL. SQL Server resolves both spellings to that one parameter,
+    /// so both references move to the same suffixed name.
+    /// </summary>
+    [Test]
+    public void It_moves_every_case_spelling_of_the_colliding_token_to_one_parameter()
+    {
+        var plannedQuery = new PageKeysetSpec.Query(
+            new PageDocumentIdSqlPlan(
+                PageDocumentIdSql: "SELECT r.[DocumentId] FROM [edfi].[School] r WHERE r.[SchoolId] = @PAGE_KEYSET "
+                    + "ORDER BY r.[DocumentId] OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY",
+                TotalCountSql: "SELECT COUNT(1) FROM [edfi].[School] r WHERE r.[SchoolId] = @Page_Keyset",
+                PageParametersInOrder:
+                [
+                    new QuerySqlParameter(QuerySqlParameterRole.Filter, Carrier),
+                    new QuerySqlParameter(QuerySqlParameterRole.Offset, "offset"),
+                    new QuerySqlParameter(QuerySqlParameterRole.Limit, "limit"),
+                ],
+                TotalCountParametersInOrder: [new QuerySqlParameter(QuerySqlParameterRole.Filter, Carrier)]
+            ),
+            new Dictionary<string, object?>
+            {
+                [Carrier] = 910001L,
+                ["offset"] = 0L,
+                ["limit"] = 25L,
+            },
+            PageOrderingMode.DocumentId
+        );
+
+        var command = RelationalDocumentStoreRepository.BuildQueryCandidateSelectionCommand(
+            SqlDialect.Mssql,
+            _mssqlReadPlan,
+            plannedQuery
+        );
+
+        AssertCarrierReferences(command.CommandText, Carrier);
+        Regex
+            .Count(command.CommandText, "@page_keyset_2(?![A-Za-z0-9_])", RegexOptions.IgnoreCase)
+            .Should()
+            .Be(2, "the page and the count SQL each reference the field once");
+        CountOf(command.CommandText, "@page_keyset_2").Should().Be(2);
+        command
+            .Parameters.Select(static parameter => (parameter.Name, parameter.Value))
+            .Should()
+            .Equal(("@page_keyset_2", 910001L), ("@offset", 0L), ("@limit", 25L));
+    }
+
+    /// <summary>
+    /// A value key that no inventory declares still occupies its name, so the collider skips it and the
+    /// unused value keeps its own key.
+    /// </summary>
+    [Test]
+    public void It_skips_a_suffixed_name_that_only_an_unused_parameter_value_takes()
+    {
+        var plannedQuery = new PageKeysetSpec.Query(
+            new PageDocumentIdSqlPlan(
+                PageDocumentIdSql: "SELECT r.[DocumentId] FROM [edfi].[School] r WHERE r.[SchoolId] = @page_keyset "
+                    + "ORDER BY r.[DocumentId] OFFSET @offset ROWS FETCH NEXT @limit ROWS ONLY",
+                TotalCountSql: "SELECT COUNT(1) FROM [edfi].[School] r WHERE r.[SchoolId] = @page_keyset",
+                PageParametersInOrder:
+                [
+                    new QuerySqlParameter(QuerySqlParameterRole.Filter, Carrier),
+                    new QuerySqlParameter(QuerySqlParameterRole.Offset, "offset"),
+                    new QuerySqlParameter(QuerySqlParameterRole.Limit, "limit"),
+                ],
+                TotalCountParametersInOrder: [new QuerySqlParameter(QuerySqlParameterRole.Filter, Carrier)]
+            ),
+            new Dictionary<string, object?>
+            {
+                [Carrier] = 910001L,
+                [$"{Carrier}_2"] = 910002L,
+                ["offset"] = 0L,
+                ["limit"] = 25L,
+            },
+            PageOrderingMode.DocumentId
+        );
+        var plannedPageSql = plannedQuery.Plan.PageDocumentIdSql;
+        var plannedTotalCountSql = plannedQuery.Plan.TotalCountSql;
+
+        var moved = QueryCandidateCarrierParameterRemap.MoveOffCarrier(plannedQuery, Carrier);
+
+        moved
+            .Plan.PageParametersInOrder.Select(static parameter => (parameter.Role, parameter.ParameterName))
+            .Should()
+            .Equal(
+                (QuerySqlParameterRole.Filter, $"{Carrier}_3"),
+                (QuerySqlParameterRole.Offset, "offset"),
+                (QuerySqlParameterRole.Limit, "limit")
+            );
+        moved
+            .Plan.TotalCountParametersInOrder!.Value.Select(static parameter => parameter.ParameterName)
+            .Should()
+            .Equal($"{Carrier}_3");
+        moved.Plan.PageDocumentIdSql.Should().Contain("@page_keyset_3 ").And.NotContain("@page_keyset_2");
+        moved.Plan.TotalCountSql.Should().EndWith("@page_keyset_3");
+        moved.ParameterValues.Should().NotContainKey(Carrier);
+        moved.ParameterValues[$"{Carrier}_2"].Should().Be(910002L);
+        moved.ParameterValues[$"{Carrier}_3"].Should().Be(910001L);
+
+        // The planned query keeps its own names, SQL and values.
+        plannedQuery.Plan.PageDocumentIdSql.Should().Be(plannedPageSql);
+        plannedQuery.Plan.TotalCountSql.Should().Be(plannedTotalCountSql);
+        FilterNames(plannedQuery.Plan).Should().Equal(Carrier);
+        plannedQuery.ParameterValues[Carrier].Should().Be(910001L);
+        plannedQuery.ParameterValues[$"{Carrier}_2"].Should().Be(910002L);
+    }
+
+    /// <summary>
     /// The carrier is declared once and referenced exactly by the fill, the selected-key read and the
     /// metadata relation, all under one name.
     /// </summary>

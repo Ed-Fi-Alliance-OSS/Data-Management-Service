@@ -26,7 +26,8 @@ internal static class QueryCandidateCarrierParameterRemap
     /// <summary>
     /// Returns <paramref name="plannedQuery" /> itself when no planned parameter is named
     /// <paramref name="carrierBareName" />; otherwise a copy in which that parameter is named the first
-    /// free <c>&lt;carrier&gt;_&lt;n&gt;</c>, n ≥ 2.
+    /// <c>&lt;carrier&gt;_&lt;n&gt;</c>, n ≥ 2, that neither parameter inventory nor any parameter value key
+    /// takes, compared case-insensitively.
     /// </summary>
     public static PageKeysetSpec.Query MoveOffCarrier(
         PageKeysetSpec.Query plannedQuery,
@@ -50,7 +51,11 @@ internal static class QueryCandidateCarrierParameterRemap
             return plannedQuery;
         }
 
-        var replacementName = FirstFreeName(plannedParameters, carrierBareName);
+        var replacementName = FirstFreeName(
+            plannedParameters,
+            plannedQuery.ParameterValues.Keys,
+            carrierBareName
+        );
 
         string Rename(string name) => IsCarrier(name, carrierBareName) ? replacementName : name;
 
@@ -61,9 +66,11 @@ internal static class QueryCandidateCarrierParameterRemap
             };
 
         // Every planned name maps to itself except the collider, so a token the plan does not declare
-        // still fails the strict rewrite instead of passing through unbound. A replacement takes the whole
-        // token's place, so it carries its own '@'.
-        Dictionary<string, string> tokenReplacements = new(StringComparer.Ordinal);
+        // still fails the strict rewrite instead of passing through unbound. Tokens are looked up
+        // case-insensitively, as SQL Server resolves a variable whatever its spelling, so every spelling of
+        // the collider moves to the one replacement. A replacement takes the whole token's place, so it
+        // carries its own '@'.
+        Dictionary<string, string> tokenReplacements = new(StringComparer.OrdinalIgnoreCase);
 
         foreach (var name in plannedParameters.Select(static parameter => parameter.ParameterName))
         {
@@ -98,11 +105,15 @@ internal static class QueryCandidateCarrierParameterRemap
 
     private static string FirstFreeName(
         IEnumerable<QuerySqlParameter> plannedParameters,
+        IEnumerable<string> parameterValueNames,
         string carrierBareName
     )
     {
+        // A value key occupies its name even when no inventory declares it, so the collider never moves
+        // onto it.
         var takenNames = plannedParameters
             .Select(static parameter => parameter.ParameterName)
+            .Concat(parameterValueNames)
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var suffix = 2;
 
