@@ -363,6 +363,309 @@ public sealed class Given_CdcWorkerProcessTree
     }
 
     [Test]
+    public async Task It_targets_the_original_descriptor_if_the_pid_is_reused_just_before_SIGKILL()
+    {
+        using var proc = new ProcInventoryFixture();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        int child = proc.Root.Id + 1;
+        proc.AddProcess(proc.Root.Id, 1, child);
+        string path = proc.AddProcess(child, proc.Root.Id);
+        await File.WriteAllTextAsync(Path.Combine(path, "identity"), "original", deadline.Token);
+        List<string> targets = [];
+        LinuxProcDirectory? captured = null;
+        await CdcWorkerProcessTree.TerminateAsync(
+            proc.Root,
+            deadline.Token,
+            (root, descendants, token) =>
+            {
+                proc.Capture(root, descendants, token);
+                captured = descendants.Single().Directory;
+            },
+            _ => proc.StopRoot(),
+            new(
+                (bound, signal) =>
+                {
+                    signal.Should().Be(9);
+                    proc.Root.HasExited.Should().BeTrue();
+                    // Replace the numeric directory immediately before the kernel resolves the signal.
+                    Directory.Move(path, path + ".exited");
+                    proc.AddProcess(child, 1);
+                    File.WriteAllText(Path.Combine(path, "identity"), "replacement");
+                    bound.Should().BeSameAs(captured);
+                    targets.Add(File.ReadAllText(Path.Combine(bound.DescriptorPath, "identity")));
+                    return LinuxSignalResult.NoSuchProcess;
+                },
+                _ => throw new AssertionException("The original process has a bound descriptor.")
+            )
+        );
+
+        targets.Should().Equal("original");
+        deadline.IsCancellationRequested.Should().BeFalse();
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task It_waits_for_a_live_child_without_signaling_its_pid_when_SIGKILL_is_unavailable(
+        bool verified
+    )
+    {
+        using var proc = new ProcInventoryFixture();
+        using var child = StartPipeReader();
+        using var input = child.StandardInput;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        proc.AddProcess(proc.Root.Id, 1, child.Id);
+        string path = proc.AddProcess(child.Id, verified ? proc.Root.Id : Environment.ProcessId);
+        var directAttempt = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var numericProbe = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int treeAttempts = 0;
+        Task termination = CdcWorkerProcessTree.TerminateAsync(
+            proc.Root,
+            deadline.Token,
+            proc.Capture,
+            _ =>
+            {
+                treeAttempts++;
+                proc.StopRoot();
+                File.Delete(Path.Combine(path, "stat"));
+            },
+            new(
+                (_, signal) =>
+                {
+                    if (signal == 9)
+                    {
+                        directAttempt.TrySetResult();
+                    }
+                    return LinuxSignalResult.NotImplemented;
+                },
+                id =>
+                {
+                    id.Should().Be(child.Id);
+                    numericProbe.TrySetResult();
+                    return LinuxProcDirectory.ProbePid(id);
+                }
+            )
+        );
+
+        try
+        {
+            await numericProbe.Task.WaitAsync(deadline.Token);
+            if (verified)
+            {
+                await directAttempt.Task.WaitAsync(deadline.Token);
+            }
+            treeAttempts.Should().Be(1);
+            termination.IsCompleted.Should().BeFalse("the child is still alive after the root exited");
+        }
+        finally
+        {
+            await deadline.CancelAsync();
+        }
+        Func<Task> wait = () => termination.WaitAsync(TimeSpan.FromSeconds(5));
+        await wait.Should().ThrowAsync<OperationCanceledException>();
+        directAttempt
+            .Task.IsCompleted.Should()
+            .Be(verified, "only a verified descriptor can receive SIGKILL");
+        child.HasExited.Should().BeFalse();
+        input.Close();
+        await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5));
+        child.ExitCode.Should().Be(0, "the pipe reader exits normally when its input closes");
+    }
+
+    [Test]
+    public async Task It_clears_a_denial_for_an_exited_target_while_another_survivor_reaches_the_deadline()
+    {
+        using var proc = new ProcInventoryFixture();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        int first = proc.Root.Id + 1;
+        int second = first + 1;
+        proc.AddProcess(proc.Root.Id, 1, first, second);
+        string firstStat = Path.Combine(proc.AddProcess(first, proc.Root.Id), "stat");
+        proc.AddProcess(second, proc.Root.Id);
+        LinuxProcDirectory? denied = null;
+        var deniedTargetExited = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var otherTargetSignaled = new TaskCompletionSource(
+            TaskCreationOptions.RunContinuationsAsynchronously
+        );
+        Task termination = CdcWorkerProcessTree.TerminateAsync(
+            proc.Root,
+            deadline.Token,
+            (root, descendants, token) =>
+            {
+                proc.Capture(root, descendants, token);
+                denied = descendants.Single(child => child.Id == first).Directory;
+            },
+            _ => proc.StopRoot(),
+            new(
+                (bound, signal) =>
+                {
+                    if (bound == denied)
+                    {
+                        if (signal == 9)
+                        {
+                            File.Delete(firstStat);
+                            return LinuxSignalResult.PermissionDenied;
+                        }
+                        signal.Should().Be(0);
+                        deniedTargetExited.TrySetResult();
+                        return LinuxSignalResult.NoSuchProcess;
+                    }
+                    signal.Should().Be(9);
+                    otherTargetSignaled.TrySetResult();
+                    return LinuxSignalResult.NotImplemented;
+                },
+                _ => throw new AssertionException("Both survivors have bound descriptors.")
+            )
+        );
+
+        try
+        {
+            await Task.WhenAll(deniedTargetExited.Task, otherTargetSignaled.Task).WaitAsync(deadline.Token);
+            termination.IsCompleted.Should().BeFalse();
+        }
+        finally
+        {
+            await deadline.CancelAsync();
+        }
+        Func<Task> wait = () => termination.WaitAsync(TimeSpan.FromSeconds(5));
+        await wait.Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task It_tracks_a_denied_signal_while_a_zombie_leader_has_a_live_sibling(bool lastThreadExits)
+    {
+        using var proc = new ProcInventoryFixture();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        int child = proc.Root.Id + 1;
+        proc.AddProcess(proc.Root.Id, 1, child);
+        string stat = Path.Combine(proc.AddProcess(child, proc.Root.Id), "stat");
+        await File.WriteAllTextAsync(
+            stat,
+            ProcInventoryFixture.Stat(child, proc.Root.Id, 'Z', 2),
+            deadline.Token
+        );
+        var hiddenProbe = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        int directAttempts = 0;
+        Task termination = CdcWorkerProcessTree.TerminateAsync(
+            proc.Root,
+            deadline.Token,
+            proc.Capture,
+            _ => proc.StopRoot(),
+            new(
+                (_, signal) =>
+                {
+                    if (signal == 9)
+                    {
+                        directAttempts++;
+                        proc.Root.HasExited.Should().BeTrue();
+                        File.Delete(stat);
+                    }
+                    else
+                    {
+                        signal.Should().Be(0);
+                        hiddenProbe.TrySetResult();
+                    }
+                    return LinuxSignalResult.PermissionDenied;
+                },
+                _ => throw new AssertionException("The live sibling is visible to the bound probe.")
+            )
+        );
+
+        try
+        {
+            await hiddenProbe.Task.WaitAsync(deadline.Token);
+            termination.IsCompleted.Should().BeFalse();
+            directAttempts.Should().Be(1);
+            if (lastThreadExits)
+            {
+                await File.WriteAllTextAsync(
+                    stat + ".new",
+                    ProcInventoryFixture.Stat(child, proc.Root.Id, 'Z', 1),
+                    deadline.Token
+                );
+                File.Move(stat + ".new", stat);
+                await termination.WaitAsync(deadline.Token);
+                return;
+            }
+        }
+        finally
+        {
+            await deadline.CancelAsync();
+        }
+        Func<Task> wait = () => termination.WaitAsync(TimeSpan.FromSeconds(5));
+        (await wait.Should().ThrowAsync<IOException>())
+            .Which.HResult.Should()
+            .Be((int)LinuxSignalResult.PermissionDenied);
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task It_preserves_a_definite_cleanup_failure_when_another_exit_reaches_the_deadline(
+        bool failRoot
+    )
+    {
+        using var proc = new ProcInventoryFixture();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        int child = proc.Root.Id + 1;
+        proc.AddProcess(proc.Root.Id, 1, child);
+        string stat = Path.Combine(proc.AddProcess(child, proc.Root.Id), "stat");
+        Exception failure = failRoot
+            ? new InvalidOperationException("Tree termination failed.")
+            : new IOException("Observation failed.");
+        var probed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var signaled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Task termination = CdcWorkerProcessTree.TerminateAsync(
+            proc.Root,
+            deadline.Token,
+            (root, descendants, token) =>
+            {
+                proc.Capture(root, descendants, token);
+                File.Delete(stat);
+            },
+            _ =>
+            {
+                if (failRoot)
+                {
+                    throw failure;
+                }
+            },
+            new(
+                (_, signal) =>
+                {
+                    if (signal == 0)
+                    {
+                        probed.TrySetResult();
+                        if (!failRoot)
+                        {
+                            throw failure;
+                        }
+                    }
+                    else
+                    {
+                        signal.Should().Be(9);
+                        signaled.TrySetResult();
+                    }
+                    return LinuxSignalResult.Success;
+                },
+                _ => throw new AssertionException("The observer uses the bound descriptor.")
+            )
+        );
+
+        try
+        {
+            await Task.WhenAll(probed.Task, signaled.Task).WaitAsync(deadline.Token);
+            termination.IsCompleted.Should().BeFalse();
+        }
+        finally
+        {
+            await deadline.CancelAsync();
+        }
+        Func<Task> wait = () => termination.WaitAsync(TimeSpan.FromSeconds(5));
+        (await wait.Should().ThrowAsync<Exception>()).Which.Should().BeSameAs(failure);
+        proc.Root.HasExited.Should().BeFalse();
+    }
+
+    [Test]
     public async Task It_releases_bound_directories_after_partial_capture_fails()
     {
         using var proc = new ProcInventoryFixture();
@@ -653,6 +956,9 @@ public sealed class Given_CdcWorkerProcessTree
             Process.Start(new ProcessStartInfo("/bin/sleep", "300") { UseShellExecute = false })!;
         public List<int> Opened { get; } = [];
         public List<CapturedDescendant> Descendants { get; } = [];
+
+        public void Capture(Process root, List<CapturedDescendant> descendants, CancellationToken token) =>
+            CdcWorkerProcessTree.CaptureDescendants(root, descendants, token, CurrentNamespaceStatus, Open);
 
         public LinuxProcDirectory? Open(int id)
         {
