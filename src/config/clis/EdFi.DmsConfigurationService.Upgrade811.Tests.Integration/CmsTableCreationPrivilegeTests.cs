@@ -17,150 +17,257 @@ internal class Given_a_cms_before_table_creation(DatabaseProvider provider) : Ms
 {
     private bool Postgres => provider == DatabaseProvider.Postgresql;
 
-    [Test]
-    public void It_requires_table_creation_for_pending_0041_before_replacing_the_0040_key()
+    private readonly CmsTestDatabase _cms = new(provider);
+    private string? _role;
+    private UpgradeSelection _selection = null!;
+    private const string KeyColumns = """
+        SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE
+        WHERE CONSTRAINT_SCHEMA = 'dmscs' AND CONSTRAINT_NAME = 'UX_DataStore_TenantId_Name'
+        ORDER BY ORDINAL_POSITION
+        """;
+
+    [SetUp]
+    public void CreateSelection()
     {
         CreateCache();
-        using var cms = new CmsTestDatabase(provider);
-        cms.Create(Postgres ? "" : "COLLATE Latin1_General_100_CS_AS");
-        cms.DeployThrough(CmsJournal.ProjectionClaim);
-        var db = cms.Connection;
+        _cms.Create(Postgres ? "" : "COLLATE Latin1_General_100_CS_AS");
+        _cms.DeployThrough(CmsJournal.ProjectionClaim);
+        _cms.Connection.Query<string>(KeyColumns).Should().Equal("TenantId", "Name");
         var role = $"manage_{Guid.NewGuid():N}";
         var password = $"T4!{Guid.NewGuid():N}";
-        db.Execute(
+        _cms.Connection.Execute(
             Postgres
                 ? $"CREATE ROLE {role} IN ROLE pg_read_all_data"
                 : $"CREATE LOGIN {role} WITH PASSWORD = '{password}'"
         );
+        _role = role;
+        var writer = new DatabaseSelection("cms", provider, ConfigureWriter(password));
+        _selection = new UpgradeSelection(writer, [Primary]);
+    }
+
+    [TearDown]
+    public void DropCms()
+    {
         try
         {
-            var writer = new DatabaseSelection("cms", provider, ConfigureWriter(cms, role, password));
-            var selection = new UpgradeSelection(writer, [Primary]);
-            var journal = $"SELECT ScriptName FROM {cms.JournalTable} ORDER BY ScriptName";
-            var before = db.Query<string>(journal).ToArray();
-            const string keyColumns = """
-                SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.KEY_COLUMN_USAGE
-                WHERE CONSTRAINT_SCHEMA = 'dmscs' AND CONSTRAINT_NAME = 'UX_DataStore_TenantId_Name'
-                ORDER BY ORDINAL_POSITION
-                """;
-            void AssertBlockedWithout(string privilege)
+            if (_role is not null)
             {
-                foreach (var mode in new[] { UpgradeMode.DryRun, UpgradeMode.Apply })
-                {
-                    Run(selection, mode, 1)
-                        .Should()
-                        .Contain("cms [Blocked]")
-                        .And.Contain("0041")
-                        .And.Contain(privilege)
-                        .And.Contain("district [Pending]");
-                    db.Query<string>(journal).Should().Equal(before);
-                    db.Query<string>(keyColumns).Should().Equal("TenantId", "Name");
-                    Connection
-                        .ExecuteScalar<string>(
-                            """
-                            SELECT TYPE_NAME(user_type_id) FROM sys.columns
-                            WHERE object_id = OBJECT_ID(N'dms.DocumentCache') AND name = 'DocumentJson'
-                            """
-                        )
-                        .Should()
-                        .Be("nvarchar");
-                }
-            }
-
-            AssertBlockedWithout(Postgres ? "CREATE on schema dmscs" : "CREATE TABLE");
-            if (Postgres)
-            {
-                db.Execute($"GRANT CREATE ON SCHEMA dmscs TO {role}");
-            }
-            else
-            {
-                db.Execute(
-                    $"""
-                    GRANT CREATE TABLE TO {role};
-                    REVOKE ALTER ON SCHEMA::dmscs FROM {role};
-                    GRANT ALTER ON OBJECT::dmscs.DataStore TO {role};
-                    """
+                _cms.Connection.Execute(
+                    Postgres
+                        ? $"REASSIGN OWNED BY {_role} TO CURRENT_USER; DROP OWNED BY {_role}; DROP ROLE {_role}"
+                        : $"DROP LOGIN {_role}"
                 );
-                AssertBlockedWithout("ALTER on schema dmscs");
-                db.Execute($"GRANT ALTER ON SCHEMA::dmscs TO {role}");
+                _role = null;
             }
-
-            Run(selection, UpgradeMode.DryRun, 0)
-                .Should()
-                .Contain("cms [Pending]")
-                .And.Contain(CmsJournal.Manage);
-            Run(selection, UpgradeMode.Apply, 0)
-                .Should()
-                .Contain("cms [Target]")
-                .And.Contain("district [Target]");
-            db.Query<string>(keyColumns).Should().Equal("TenantId", "NameComparisonKey");
-
-            db.Execute(
-                Postgres
-                    ? $"REASSIGN OWNED BY {role} TO CURRENT_USER; DROP OWNED BY {role};"
-                    : $"""
-                    REVOKE CREATE TABLE FROM {role};
-                    REVOKE ALTER, REFERENCES ON SCHEMA::dmscs FROM {role};
-                    REVOKE ALTER ON OBJECT::dmscs.DataStore FROM {role};
-                    REVOKE INSERT ON {cms.JournalTable} FROM {role};
-                    """
-            );
-            Run(selection, UpgradeMode.DryRun, 0).Should().Contain("cms [Target]");
         }
         finally
         {
-            db.Execute(
-                Postgres
-                    ? $"REASSIGN OWNED BY {role} TO CURRENT_USER; DROP OWNED BY {role}; DROP ROLE {role}"
-                    : $"DROP LOGIN {role}"
-            );
+            _cms.Dispose();
         }
     }
 
-    private string ConfigureWriter(CmsTestDatabase cms, string role, string password)
+    [Test]
+    public void It_requires_table_creation_for_pending_0041_before_replacing_the_0040_key()
+    {
+        var db = _cms.Connection;
+        if (Postgres)
+        {
+            db.Execute(
+                $"""
+                ALTER TABLE dmscs."DataStore" OWNER TO {_role};
+                GRANT REFERENCES ON dmscs."Tenant" TO {_role};
+                """
+            );
+        }
+        AssertBlockedWithoutWrites("0041", Postgres ? "CREATE on schema dmscs" : "CREATE TABLE");
+        if (Postgres)
+        {
+            db.Execute($"GRANT CREATE ON SCHEMA dmscs TO {_role}");
+        }
+        else
+        {
+            db.Execute(
+                $"""
+                GRANT CREATE TABLE TO {_role};
+                REVOKE ALTER ON SCHEMA::dmscs FROM {_role};
+                GRANT ALTER ON OBJECT::dmscs.DataStore TO {_role};
+                """
+            );
+            AssertBlockedWithoutWrites("0041", "ALTER on schema dmscs");
+            db.Execute($"GRANT ALTER ON SCHEMA::dmscs TO {_role}");
+        }
+
+        AssertPendingAndApply(CmsJournal.Manage);
+        db.Query<string>(KeyColumns).Should().Equal("TenantId", "NameComparisonKey");
+
+        db.Execute(
+            Postgres
+                ? $"REASSIGN OWNED BY {_role} TO CURRENT_USER; DROP OWNED BY {_role};"
+                : $"""
+                REVOKE CREATE TABLE FROM {_role};
+                REVOKE ALTER, REFERENCES ON SCHEMA::dmscs FROM {_role};
+                REVOKE ALTER ON OBJECT::dmscs.DataStore FROM {_role};
+                REVOKE INSERT ON {_cms.JournalTable} FROM {_role};
+                """
+        );
+        Run(UpgradeMode.DryRun, 0).Should().Contain("cms [Target]");
+    }
+
+    [TestCase(CmsJournal.Manage, "Tenant", false)]
+    [TestCase(CmsJournal.Manage, "DataStore", true)]
+    [TestCase(CmsJournal.Snapshots, "DataStore", false)]
+    public void It_requires_references_on_the_parent_id_when_a_script_creates_foreign_keys(
+        string pending,
+        string parent,
+        bool replayManage
+    )
+    {
+        var db = _cms.Connection;
+        if (pending == CmsJournal.Snapshots || replayManage)
+        {
+            _cms.DeployThrough(CmsJournal.Manage);
+        }
+        if (replayManage)
+        {
+            _cms.DeleteJournal(CmsJournal.Manage);
+            if (Postgres)
+            {
+                // The 0041 comparison also locks the existing table in ACCESS EXCLUSIVE mode.
+                db.Execute($"""ALTER TABLE dmscs."DataStoreManage" OWNER TO {_role}""");
+            }
+        }
+        if (Postgres)
+        {
+            db.Execute($"GRANT CREATE ON SCHEMA dmscs TO {_role}");
+            db.Execute(
+                parent == "Tenant"
+                    ? $"""ALTER TABLE dmscs."DataStore" OWNER TO {_role}"""
+                    : $"""GRANT REFERENCES ("Id") ON dmscs."Tenant" TO {_role}"""
+            );
+        }
+        else
+        {
+            // Keep schema REFERENCES for the new snapshot-to-target foreign key.
+            db.Execute(
+                $"GRANT CREATE TABLE TO {_role}; DENY REFERENCES ON OBJECT::dmscs.{parent} TO {_role};"
+            );
+        }
+
+        AssertBlockedWithoutWrites(pending, $"REFERENCES on dmscs.{parent}(Id)");
+        db.Execute(
+            Postgres
+                ? $"""GRANT REFERENCES ("Id") ON dmscs."{parent}" TO {_role}"""
+                : $"GRANT REFERENCES ON OBJECT::dmscs.{parent} (Id) TO {_role}"
+        );
+        AssertPendingAndApply(pending);
+    }
+
+    [Test]
+    public void It_replays_0042_without_parent_references_when_the_foreign_keys_already_exist()
+    {
+        _cms.DeployThrough(CmsJournal.Snapshots);
+        _cms.DeleteJournal(CmsJournal.Snapshots);
+        _cms.Connection.Execute(
+            Postgres
+                ? $"""
+                GRANT CREATE ON SCHEMA dmscs TO {_role};
+                ALTER TABLE dmscs."EducationOrganizationSnapshotTarget" OWNER TO {_role};
+                ALTER TABLE dmscs."EducationOrganizationSnapshot" OWNER TO {_role};
+                """
+                : $"""
+                GRANT CREATE TABLE TO {_role};
+                REVOKE REFERENCES ON SCHEMA::dmscs FROM {_role};
+                """
+        );
+        AssertPendingAndApply(CmsJournal.Snapshots);
+        Run(UpgradeMode.DryRun, 0).Should().Contain("cms [Target]");
+    }
+
+    private void AssertBlockedWithoutWrites(string script, string privilege)
+    {
+        var db = _cms.Connection;
+        var id = Postgres ? "schemaversionsid" : "Id";
+        var journal = $"SELECT {id}, ScriptName, Applied FROM {_cms.JournalTable} ORDER BY {id}";
+        var before = db.Query<(int, string, DateTime)>(journal).ToArray();
+        var key = db.Query<string>(KeyColumns).ToArray();
+        const string tables = """
+            SELECT TABLE_NAME FROM INFORMATION_SCHEMA.TABLES
+            WHERE TABLE_SCHEMA = 'dmscs' AND TABLE_NAME IN ('DataStoreManage', 'DataStoreManage_0041_Expected',
+                'EducationOrganizationSnapshotTarget', 'EducationOrganizationSnapshot')
+            ORDER BY TABLE_NAME
+            """;
+        var beforeTables = db.Query<string>(tables).ToArray();
+        foreach (var mode in new[] { UpgradeMode.DryRun, UpgradeMode.Apply })
+        {
+            Run(mode, 1)
+                .Should()
+                .Contain("cms [Blocked]")
+                .And.Contain(script)
+                .And.Contain(privilege)
+                .And.Contain("district [Pending]");
+            db.Query<(int, string, DateTime)>(journal).Should().Equal(before);
+            db.Query<string>(KeyColumns).Should().Equal(key);
+            db.Query<string>(tables).Should().Equal(beforeTables);
+            Connection
+                .ExecuteScalar<string>(
+                    """
+                    SELECT TYPE_NAME(user_type_id) FROM sys.columns
+                    WHERE object_id = OBJECT_ID(N'dms.DocumentCache') AND name = 'DocumentJson'
+                    """
+                )
+                .Should()
+                .Be("nvarchar");
+        }
+    }
+
+    private void AssertPendingAndApply(string script)
+    {
+        Run(UpgradeMode.DryRun, 0).Should().Contain("cms [Pending]").And.Contain(script);
+        Run(UpgradeMode.Apply, 0).Should().Contain("cms [Target]").And.Contain("district [Target]");
+    }
+
+    private string ConfigureWriter(string password)
     {
         if (Postgres)
         {
-            var sequence = cms.Connection.QuerySingle<string>(
+            var sequence = _cms.Connection.QuerySingle<string>(
                 """SELECT pg_get_serial_sequence('public."dmscs_SchemaVersions"', 'schemaversionsid')"""
             );
-            cms.Connection.Execute(
+            _cms.Connection.Execute(
                 $"""
-                ALTER TABLE dmscs."DataStore" OWNER TO {role};
-                GRANT REFERENCES ON dmscs."Tenant" TO {role};
-                GRANT INSERT ON {cms.JournalTable} TO {role};
-                GRANT USAGE ON SEQUENCE {sequence} TO {role};
+                GRANT INSERT ON {_cms.JournalTable} TO {_role};
+                GRANT USAGE ON SEQUENCE {sequence} TO {_role};
                 """
             );
-            return new NpgsqlConnectionStringBuilder(cms.Selection.ConnectionString)
+            return new NpgsqlConnectionStringBuilder(_cms.Selection.ConnectionString)
             {
-                Options = $"-c role={role}",
+                Options = $"-c role={_role}",
             }.ConnectionString;
         }
 
-        cms.Connection.Execute(
+        _cms.Connection.Execute(
             $"""
-            CREATE USER {role} FOR LOGIN {role};
-            GRANT SELECT, VIEW DEFINITION TO {role};
-            GRANT ALTER, REFERENCES ON SCHEMA::dmscs TO {role};
-            GRANT INSERT ON {cms.JournalTable} TO {role};
+            CREATE USER {_role} FOR LOGIN {_role};
+            GRANT SELECT, VIEW DEFINITION TO {_role};
+            GRANT ALTER, REFERENCES ON SCHEMA::dmscs TO {_role};
+            GRANT INSERT ON {_cms.JournalTable} TO {_role};
             """
         );
-        return new SqlConnectionStringBuilder(cms.Selection.ConnectionString)
+        return new SqlConnectionStringBuilder(_cms.Selection.ConnectionString)
         {
             IntegratedSecurity = false,
-            UserID = role,
+            UserID = _role,
             Password = password,
         }.ConnectionString;
     }
 
-    private static string Run(UpgradeSelection selection, UpgradeMode mode, int expectedExit)
+    private string Run(UpgradeMode mode, int expectedExit)
     {
         using var output = new StringWriter();
         using var error = new StringWriter();
         var schema = new DmsSchemaIdentity(DmsTestDatabase.CacheInventory());
         var command = UpgradeCommand.CreatePreflight(output, error, schema, new(schema));
-        command.Run(mode, selection).Should().Be(expectedExit, "{0}\n{1}", output, error);
+        command.Run(mode, _selection).Should().Be(expectedExit, "{0}\n{1}", output, error);
         error.ToString().Should().BeEmpty();
         return output.ToString();
     }

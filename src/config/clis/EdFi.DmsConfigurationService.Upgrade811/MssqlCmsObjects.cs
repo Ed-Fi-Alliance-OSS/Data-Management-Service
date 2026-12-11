@@ -124,7 +124,8 @@ internal static class MssqlCmsObjects
                   SELECT 1 FROM sys.index_columns more
                   WHERE more.object_id = i.object_id AND more.index_id = i.index_id AND more.key_ordinal > 1
               )
-        ) THEN 1 ELSE 0 END AS bit)
+        ) THEN 1 ELSE 0 END AS bit),
+        ISNULL(HAS_PERMS_BY_NAME(@Table, 'OBJECT', 'REFERENCES', N'Id', 'COLUMN'), 0)
         """;
 
     internal static string? Inspect(DbConnection connection, CmsJournal journal, JsonElement catalog)
@@ -160,14 +161,20 @@ internal static class MssqlCmsObjects
             }
             foreach (var (table, type) in new[] { ("Tenant", "bigint"), ("DataStore", "int") })
             {
-                if (
-                    !connection.ExecuteScalar<bool>(
-                        EligibleParentKey,
-                        new { Table = $"dmscs.{table}", Type = type }
-                    )
-                )
+                var (eligible, canReference) = connection.QuerySingle<(bool, bool)>(
+                    EligibleParentKey,
+                    new { Table = $"dmscs.{table}", Type = type }
+                );
+                if (!eligible)
                 {
                     return $"Pending CMS foreign keys require dmscs.{table}(Id) to resolve to an FK-compatible column backed by an eligible single-column unique key.";
+                }
+                if (!canReference)
+                {
+                    var script = journal.IsPending(CmsJournal.Manage)
+                        ? CmsJournal.Manage
+                        : CmsJournal.Snapshots;
+                    return $"The pending CMS script {script} requires REFERENCES on dmscs.{table}(Id).";
                 }
             }
         }

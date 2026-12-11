@@ -134,6 +134,9 @@ internal static class PostgresqlCmsObjects
                                       AND c.casttarget = amop.amoprighttype
                                       AND c.castcontext = 'i'))
               )
+        ), EXISTS (
+            SELECT FROM parent_col p
+            WHERE pg_catalog.has_column_privilege(p.table_oid, p.attnum, 'REFERENCES')
         )
         """;
 
@@ -166,14 +169,20 @@ internal static class PostgresqlCmsObjects
                 }
             )
             {
-                if (
-                    !connection.ExecuteScalar<bool>(
-                        EligibleParentKey,
-                        new { Table = table, ChildType = childType }
-                    )
-                )
+                var (eligible, canReference) = connection.QuerySingle<(bool, bool)>(
+                    EligibleParentKey,
+                    new { Table = table, ChildType = childType }
+                );
+                if (!eligible)
                 {
                     return $"Pending CMS foreign keys require dmscs.{table}(Id) to resolve to an FK-compatible column backed by an eligible single-column unique key.";
+                }
+                if (!canReference)
+                {
+                    var script = journal.IsPending(CmsJournal.Manage)
+                        ? CmsJournal.Manage
+                        : CmsJournal.Snapshots;
+                    return $"The pending CMS script {script} requires REFERENCES on dmscs.{table}(Id).";
                 }
             }
         }
