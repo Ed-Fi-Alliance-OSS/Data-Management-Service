@@ -430,7 +430,15 @@ hashes cause fingerprint validation to return HTTP 503 for requests routed to th
 instance while service startup continues, and older `v3` physical layouts can require
 [reprovisioning](#reprovisioning-and-legacy-data-carry-forward) even when the hash matches.
 The emitted DDL creates each index by name, so rerunning provisioning against a compatible existing
-database creates the new index next to the old one and drops nothing. Choose one path:
+database creates the new index next to the old one and drops nothing.
+
+Before manually replacing any index on a populated 8.1.0 primary, check whether the
+deployment qualifies for the offline upgrade pilot. The utility expects either the
+complete source set or the complete target set of affected indexes on each primary.
+A mix of old and new indexes blocks preflight for the whole selection. Eligible
+operators should run the utility's `dry-run` before changing indexes. [Pilot eligibility](UPGRADE-8.1.1.md#pilot-eligibility)
+
+For deployments outside the pilot, choose one of the following paths.
 
 1. **Fresh database or rebuilt template (preferred).** Provision a new database from the 8.1.1
    DDL, or restore a Minimal or Populated template built for 8.1.1. Do not reuse an 8.1.0
@@ -646,9 +654,15 @@ The SQL Server `v2` baseline provisions `dms.DocumentCache.DocumentJson` as buil
 `json NOT NULL` with an object-only check. The marker row `(1, 'v2')` in
 `dms.MssqlPhysicalSchema` and the catalog type together identify the baseline. The
 same `EffectiveSchemaHash` can identify a legacy `v1` database with `nvarchar(max)`.
-Moving a legacy target to `v2` requires fresh provisioning on SQL Server 2025 or
-later. For an in-use datastore, plan the data carry-forward and the cache/CDC
-cutover before replacing it.
+For the **8.1.0 to 8.1.1 prerelease pilot**, the offline utility validates the
+legacy cache rows and converts each eligible SQL Server `v1` cache to native
+`v2` in place on SQL Server 2025 or later. The offline utility also applies
+the shipped DMS-1722 index changes and inserts missing Ed-Fi `SchoolYearType`
+resources for `2038`–`2050` on both engines. PostgreSQL retains its `jsonb`
+cache. SQL Server applies any pending index, school-year and cache changes
+in the same transaction. Both engines retain the physical source. Follow the
+[8.1.1 offline upgrade runbook](UPGRADE-8.1.1.md#pilot-eligibility), including its publication
+hold for established or uncertain CDC.
 
 Cache rollout requires a qualified native-v2 runtime. CDC rollout also requires a
 compatible, qualified worker. Managed CDC enablement rejects native SQL Server targets
@@ -736,12 +750,11 @@ ephemeral attestations establish package compatibility, not release-producer tru
 Coordinate the restore-job package and
 allowlist updates with deployment of the matching DMS, SchemaTools and CMS consumers.
 Review scheduled and deployment jobs for legacy-pinned template packages or restore-tool
-images that only support format 1. Existing SQL Server databases require
-fresh provisioning on SQL Server 2025 or later and a deliberate, separately planned data
-carry-forward; do not convert `nvarchar(max)` in place or infer physical compatibility from the
-unchanged effective schema hash. Existing CDC bindings have no automatic migration or cutover:
-plan their handling against the CDC deployment and state-continuity guidance before replacing an
-in-use database.
+images that only support format 1. Outside the qualified 8.1.0 to 8.1.1 upgrade
+above, moving a legacy SQL Server database to `v2` requires fresh provisioning
+on SQL Server 2025 or later. Plan the data carry-forward and verify the physical
+catalog. Moving an established CDC feed to that replacement requires a separate
+cutover under the CDC state-continuity procedure.
 
 ### Cache-backed read acceleration
 

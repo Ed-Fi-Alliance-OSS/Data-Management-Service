@@ -1,0 +1,45 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <TargetFramework>net10.0</TargetFramework>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <Nullable>enable</Nullable>
+    </PropertyGroup>
+    <Import Project="PilotCms.props" />
+    <ItemGroup>
+        <PackageReference Include="Dapper" />
+        <PackageReference Include="dbup-core" />
+        <PackageReference Include="dbup-postgresql" />
+        <PackageReference Include="dbup-sqlserver" />
+        <PackageReference Include="FastGuid" />
+        <PackageReference Include="Microsoft.Data.SqlClient" />
+        <PackageReference Include="Microsoft.SqlServer.TransactSql.ScriptDom" />
+        <PackageReference Include="Npgsql" />
+        <!-- Preserve the CMS release's ASP.NET Core framework and SQL client identity dependencies. -->
+        <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" />
+        <PackageReference Include="Microsoft.IdentityModel.Protocols" />
+        <PackageReference Include="System.IdentityModel.Tokens.Jwt" />
+        <InternalsVisibleTo Include="EdFi.DmsConfigurationService.Upgrade811.Tests.Integration" />
+        <None
+            Include="../../../../docs/UPGRADE-8.1.1.md"
+            Link="UPGRADE-8.1.1.md"
+            CopyToPublishDirectory="PreserveNewest"
+        />
+        <None Update="settings.example.json" CopyToOutputDirectory="PreserveNewest" />
+        <EmbeddedResource
+            Include="ReleaseData/Dms/MssqlDocumentCacheCatalog.sql"
+            LogicalName="MssqlDocumentCacheCatalog.sql"
+        />
+        <EmbeddedResource
+            Include="ReleaseData/Dms/inventory.json"
+            LogicalName="Upgrade811.DmsReleaseInventory.json"
+        />
+        <EmbeddedResource
+            Include="ReleaseData/Dms/Indexes/*.json"
+            LogicalName="Upgrade811.Indexes.%(Filename)%(Extension)"
+        />
+        <None Update="ReleaseData/Dms/Indexes/*.json" CopyToOutputDirectory="PreserveNewest" />
+        <None Update="ReleaseData/Dms/*" CopyToOutputDirectory="PreserveNewest" />
+        <None Update="ReleaseData/Cms/*" CopyToOutputDirectory="PreserveNewest" />
+    </ItemGroup>
+</Project>

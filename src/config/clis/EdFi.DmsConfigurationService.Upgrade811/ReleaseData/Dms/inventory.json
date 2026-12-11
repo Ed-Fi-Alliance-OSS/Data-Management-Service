@@ -1,0 +1,76 @@
+{
+  "relationalMappingVersion": "v3",
+  "mssqlCacheTarget": "v2",
+  "cdcWorker": {
+    "image": "edfialliance/ed-fi-kafka-connect@sha256:bfabcabfd28868d32ab0271b42b7d147b9566c89bfe1747716368208e8291921",
+    "mssqlNativeDocumentCache": false
+  },
+  "schoolYears": {
+    "start": 2038,
+    "end": 2050
+  },
+  "schemaSets": {
+    "ds-5.2-tpdm-sample-homograph": {
+      "indexInventory": "ds-5.2-tpdm-sample-homograph",
+      "sourceEffectiveSchemaHash": "fd0c20a48db4f695dcb40d9fa67bdfc6fb87a2ec8ac6cbaf3ded20fa038751f1",
+      "targetEffectiveSchemaHash": "fd0c20a48db4f695dcb40d9fa67bdfc6fb87a2ec8ac6cbaf3ded20fa038751f1",
+      "apiSchemaFormatVersion": "1.0.0",
+      "resourceKeyCount": 398,
+      "resourceKeySeedHash": "f529cb6d901b693f23930fe1f289b06142cb0af511d0ab28069e3d98ecc58f9d",
+      "schemaComponents": [
+        {
+          "projectEndpointName": "ed-fi",
+          "projectName": "Ed-Fi",
+          "projectVersion": "5.2.0",
+          "isExtensionProject": false
+        },
+        {
+          "projectEndpointName": "homograph",
+          "projectName": "Homograph",
+          "projectVersion": "1.0.0",
+          "isExtensionProject": true
+        },
+        {
+          "projectEndpointName": "sample",
+          "projectName": "Sample",
+          "projectVersion": "1.0.0",
+          "isExtensionProject": true
+        },
+        {
+          "projectEndpointName": "tpdm",
+          "projectName": "TPDM",
+          "projectVersion": "1.1.0",
+          "isExtensionProject": true
+        }
+      ]
+    },
+    "ds-6.1-sample-homograph": {
+      "indexInventory": "ds-6.1-sample-homograph",
+      "sourceEffectiveSchemaHash": "bb9270317c2ea6eb30e1399dcae310d07c1934969792a380547276a1d8161112",
+      "targetEffectiveSchemaHash": "bb9270317c2ea6eb30e1399dcae310d07c1934969792a380547276a1d8161112",
+      "apiSchemaFormatVersion": "1.0.0",
+      "resourceKeyCount": 488,
+      "resourceKeySeedHash": "2542420fdfa557a3482cdb54f9de9ad689a923bbed69b3bb6748e7938d807713",
+      "schemaComponents": [
+        {
+          "projectEndpointName": "ed-fi",
+          "projectName": "Ed-Fi",
+          "projectVersion": "6.1.0",
+          "isExtensionProject": false
+        },
+        {
+          "projectEndpointName": "homograph",
+          "projectName": "Homograph",
+          "projectVersion": "1.0.0",
+          "isExtensionProject": true
+        },
+        {
+          "projectEndpointName": "sample",
+          "projectName": "Sample",
+          "projectVersion": "1.0.0",
+          "isExtensionProject": true
+        }
+      ]
+    }
+  }
+}

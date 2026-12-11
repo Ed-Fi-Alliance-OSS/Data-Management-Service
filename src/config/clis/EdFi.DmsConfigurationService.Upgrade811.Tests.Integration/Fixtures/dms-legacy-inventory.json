@@ -1,0 +1,46 @@
+{
+  "relationalMappingVersion": "v3",
+  "mssqlCacheTarget": "v1",
+  "cdcWorker": {
+    "image": "edfialliance/ed-fi-kafka-connect@sha256:bfabcabfd28868d32ab0271b42b7d147b9566c89bfe1747716368208e8291921",
+    "mssqlNativeDocumentCache": false
+  },
+  "schemaSets": {
+    "ds-5.2": {
+      "sourceEffectiveSchemaHash": "a0d39468ef30d3e99273065256bfffa42b799404ca5fbc09a8648f349d9217e1",
+      "targetEffectiveSchemaHash": "a0d39468ef30d3e99273065256bfffa42b799404ca5fbc09a8648f349d9217e1",
+      "apiSchemaFormatVersion": "1.0.0",
+      "resourceKeyCount": 351,
+      "resourceKeySeedHash": "fae376b7b81722efe1878226a49200d74ae68febac7d21f5121a0824236e981b",
+      "schemaComponents": [
+        {
+          "projectEndpointName": "ed-fi",
+          "projectName": "Ed-Fi",
+          "projectVersion": "5.2.0",
+          "isExtensionProject": false
+        }
+      ]
+    },
+    "ds-5.2-sample": {
+      "sourceEffectiveSchemaHash": "503320012a2bca91fc6c2aab1006ecb1ca004a108fd3d8fdefe5280fff9cf4ed",
+      "targetEffectiveSchemaHash": "503320012a2bca91fc6c2aab1006ecb1ca004a108fd3d8fdefe5280fff9cf4ed",
+      "apiSchemaFormatVersion": "1.0.0",
+      "resourceKeyCount": 358,
+      "resourceKeySeedHash": "b2bc1f88c9075a93585e3abfdc25c5c6018c09f18fae7221816b1826eb4190c4",
+      "schemaComponents": [
+        {
+          "projectEndpointName": "ed-fi",
+          "projectName": "Ed-Fi",
+          "projectVersion": "5.2.0",
+          "isExtensionProject": false
+        },
+        {
+          "projectEndpointName": "sample",
+          "projectName": "Sample",
+          "projectVersion": "1.0.0",
+          "isExtensionProject": true
+        }
+      ]
+    }
+  }
+}

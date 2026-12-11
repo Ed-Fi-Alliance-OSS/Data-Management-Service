@@ -345,6 +345,7 @@ public partial class BackendProjectBoundaryTests
     /// DMS table, the DMS schema or <c>EffectiveSchema</c>. The data store provisioner's <c>DataStoreProvisioning</c>
     /// folders are left out: acceptance criterion 15 keeps that administrative database access with the provisioner,
     /// which creates and verifies DMS databases, and the projection reader's types use none of it.
+    /// The standalone Upgrade811 CLI also accesses DMS tables directly to inspect and upgrade offline databases.
     /// </summary>
     [TestFixture]
     public partial class Given_the_configuration_service_product_sources
@@ -361,14 +362,15 @@ public partial class BackendProjectBoundaryTests
                         || file.EndsWith(".sql", StringComparison.Ordinal)
                     )
                     .Where(file =>
-                        !Array.Exists(
-                            Path.GetRelativePath(ConfigurationServiceRoot, file)
-                                .Split(Path.DirectorySeparatorChar),
-                            segment =>
+                    {
+                        var segments = Path.GetRelativePath(ConfigurationServiceRoot, file)
+                            .Split(Path.DirectorySeparatorChar);
+                        return segments is not ["clis", "EdFi.DmsConfigurationService.Upgrade811", ..]
+                            && !Array.Exists(segments, segment =>
                                 segment is "bin" or "obj" or "tests" or "DataStoreProvisioning"
                                 || segment.Contains(".Tests", StringComparison.Ordinal)
-                        )
-                    ),
+                            );
+                    }),
             ];
 
         [Test]
@@ -377,6 +379,18 @@ public partial class BackendProjectBoundaryTests
                 .Select(Path.GetFileName)
                 .Should()
                 .Contain(["EducationOrganizationProjectionReader.cs", "0000_Create_CMS_Schema.sql"]);
+
+        [Test]
+        public void It_scans_the_security_metadata_cli_and_excludes_the_offline_upgrade_cli() =>
+            _files
+                .Select(file => Path.GetRelativePath(ConfigurationServiceRoot, file))
+                .Should()
+                .Contain(
+                    Path.Combine("clis", "EdFi.DmsConfigurationService.SecurityMetadataTools", "Program.cs")
+                )
+                .And.NotContain(
+                    Path.Combine("clis", "EdFi.DmsConfigurationService.Upgrade811", "MssqlCacheDocuments.cs")
+                );
 
         [Test]
         public void It_names_no_dms_table_or_effective_schema() =>
