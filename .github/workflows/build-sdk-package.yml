@@ -50,16 +50,13 @@ on:
         type: boolean
         default: true
     secrets:
-      # The Azure Artifacts publishing credentials. Only publish-sdk-package and
-      # promote-azure-package read them, in the push and promote steps alone, after entering the
-      # 'publishing' environment; the build restores from the feed anonymously. They must exist
-      # ONLY as secrets of the 'publishing' environment, never as repository or organization
-      # secrets: GitHub requires the caller to pass an environment secret by name, but the caller's
-      # own job has no environment, so what it passes resolves only inside these jobs.
+      # The Azure Artifacts publishing token. Only publish-sdk-package reads it, in the push step
+      # alone, after entering the 'publishing' environment; the build restores from the feed
+      # anonymously. It must exist ONLY as a secret of the 'publishing' environment, never as a
+      # repository or organization secret: GitHub requires the caller to pass an environment
+      # secret by name, but the caller's own job has no environment, so what it passes resolves
+      # only inside this job.
       AZURE_ARTIFACTS_PERSONAL_ACCESS_TOKEN:
-        required: false
-      AZURE_ARTIFACTS_USER_NAME:
-        # Consumed only on the release-promotion path.
         required: false
     outputs:
       hash-code:
@@ -74,7 +71,6 @@ on:
 
 env:
   ARTIFACTS_FEED_URL: ${{ vars.AZURE_ARTIFACTS_FEED_URL }}
-  ARTIFACTS_PACKAGES_URL: ${{ vars.ARTIFACTS_PACKAGES_URL }}
 
 permissions:
   contents: write
@@ -84,7 +80,6 @@ permissions:
 jobs:
   build-sdk:
     name: Build ${{ inputs.sdk_display_name }} Package
-    if: ${{ github.event_name != 'release' }}
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -349,44 +344,6 @@ jobs:
              $arguments.PackageFile = $_
              ./build-sdk.ps1 Push @arguments
           }
-
-  promote-azure-package:
-    name: Promote Azure Package
-    # Only a publishing call promotes, and only a release event on its v* tag.
-    if: ${{ inputs.publish_package && github.event_name == 'release' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v') }}
-    environment: publishing
-    runs-on: ubuntu-latest
-    defaults:
-      run:
-        shell: pwsh
-    env:
-      RELEASE_REF: ${{ github.ref_name }}
-    steps:
-      - name: Checkout the repo
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      # A stable release promotes by its tag name, so the name must be a v version first.
-      - name: Validate the release tag
-        run: |
-          Import-Module ./eng/ci/release-classification.psm1
-          Assert-ReleaseRef -ReleaseRef $env:RELEASE_REF -Prefix v
-
-      - name: Promote SDK Azure Package
-        env:
-          ARTIFACTS_USERNAME: ${{ secrets.AZURE_ARTIFACTS_USER_NAME }}
-          ARTIFACTS_API_KEY: ${{ secrets.AZURE_ARTIFACTS_PERSONAL_ACCESS_TOKEN }}
-        run: |
-          $arguments = @{
-            PackagesURL = "${{ env.ARTIFACTS_PACKAGES_URL }}"
-            Username    = $env:ARTIFACTS_USERNAME
-            ViewId      = "release"
-            ReleaseRef  = $env:RELEASE_REF
-            Password    = (ConvertTo-SecureString -String $env:ARTIFACTS_API_KEY -AsPlainText -Force)
-            PackageName = "${{ inputs.sdk_package_name }}"
-          }
-
-          Import-Module ./package-helpers.psm1
-          Invoke-Promote @arguments
 
   attach-sbom-and-provenance-to-release:
     name: Attach ${{ inputs.sdk_display_name }} SBOM and Provenance to GitHub Release

@@ -58,13 +58,8 @@ on:
       - "src/dms/backend/EdFi.DataManagementService.Backend.RelationalModel/**"
       - "src/dms/clis/EdFi.DataManagementService.SchemaTools/**"
       - "src/dms/run.sh"
-  # Stable releases promote packages previously built and published by the v-tag run.
-  # GitHub prerelease events are excluded; prerelease packages are produced by main pushes.
-  release:
-    types:
-      - released
   # Main publishes the latest MinVer prerelease packages for cross-ticket testing. Version tags
-  # publish tagged packages; the later stable release event promotes them to the release view.
+  # publish tagged packages; on-release.yml promotes them to the release view.
   push:
     branches:
       - main
@@ -89,7 +84,7 @@ concurrency:
 jobs:
   build-minimal-template:
     name: Build Minimal Template ${{ matrix.standard_version }}
-    # Push and release runs only in Ed-Fi-Alliance-OSS: a fork syncing main would otherwise
+    # Push runs only in Ed-Fi-Alliance-OSS: a fork syncing main would otherwise
     # try to build, attest and publish packages it cannot. workflow_dispatch still runs anywhere.
     # Pull requests, build-only dispatches, and pushes during the cutover hold still verify
     # packages without Azure Artifacts publishing credentials.
@@ -135,14 +130,13 @@ jobs:
 
   publish-minimal-template:
     name: Build and Publish Minimal Template ${{ matrix.standard_version }}
-    # Push and release runs only in Ed-Fi-Alliance-OSS: a fork syncing main would otherwise
+    # Push runs only in Ed-Fi-Alliance-OSS: a fork syncing main would otherwise
     # try to build, attest and publish packages it cannot. workflow_dispatch still runs anywhere.
     # The only call that passes the Azure Artifacts publishing secrets: main and v* tag pushes,
-    # release promotion, and manual runs on main or a v* tag with publish_package on. The
-    # reusable workflow reads them only in its 'publishing' environment jobs.
-    # Open the first-publication hold after the four native-v2 legs are qualified. A release
-    # promotes the already published, attested tag version independently of that hold.
-    if: ${{ ((github.event_name != 'push' && github.event_name != 'release') || github.repository_owner == 'Ed-Fi-Alliance-OSS') && github.event_name != 'pull_request' && ((github.ref_type == 'branch' && github.ref == 'refs/heads/main') || (github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v'))) && (github.event_name != 'workflow_dispatch' || inputs.publish_package == true) && (github.event_name == 'release' || (vars.MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED == 'true' && vars.TEMPLATE_ATTESTATION_SIGNING_ENABLED == 'true')) }}
+    # and manual runs on main or a v* tag with publish_package on. The reusable workflow reads
+    # them only in its 'publishing' environment jobs.
+    # Open the first-publication hold after the four native-v2 legs are qualified.
+    if: ${{ (github.event_name != 'push' || github.repository_owner == 'Ed-Fi-Alliance-OSS') && github.event_name != 'pull_request' && ((github.ref_type == 'branch' && github.ref == 'refs/heads/main') || (github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v'))) && (github.event_name != 'workflow_dispatch' || inputs.publish_package == true) && (vars.MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED == 'true' && vars.TEMPLATE_ATTESTATION_SIGNING_ENABLED == 'true') }}
     # The same Data Standard legs as build-minimal-template.
     strategy: *template-legs
     uses: ./.github/workflows/build-minimal-template.yml
@@ -156,5 +150,4 @@ jobs:
       database_engine: mssql
     secrets:
       AZURE_ARTIFACTS_PERSONAL_ACCESS_TOKEN: ${{ secrets.AZURE_ARTIFACTS_PERSONAL_ACCESS_TOKEN }}
-      AZURE_ARTIFACTS_USER_NAME: ${{ secrets.AZURE_ARTIFACTS_USER_NAME }}
       TEMPLATE_ATTESTATION_PRIVATE_KEY: ${{ secrets.TEMPLATE_ATTESTATION_PRIVATE_KEY }}

@@ -12,7 +12,7 @@ the merge, and the findings stay open until it is done.
 | Name | Kind | Where it lives | Used by |
 | --- | --- | --- | --- |
 | `AZURE_ARTIFACTS_PERSONAL_ACCESS_TOKEN` | secret | `publishing` environment only | push and promote steps for the EdFi Azure Artifacts feed |
-| `AZURE_ARTIFACTS_USER_NAME` | secret | `publishing` environment only | promote steps |
+| `AZURE_ARTIFACTS_USER_NAME` | secret | `publishing` environment only | the promote steps of `on-release.yml` and of the manual `Pkg EdFi.Api.SecurityMetadataTools.yml` run |
 | `DOCKER_HUB_TOKEN` | secret | `publishing` environment only | Docker Hub login in the jobs that push `edfialliance` images |
 | `EDFI_BUILD_AGENT_PAT` | secret | `release-automation` environment only | creating `dms-pre-*` and `cs-pre-*` prereleases and their tags, and the scheduled merge-queue enqueue |
 | `DOCKER_SCOUT_USERNAME` | variable | repository | Docker Hub login for Docker Scout and pulls |
@@ -28,16 +28,30 @@ token unless a read actually fails without one.
 ## What the workflows do
 
 - Pull request runs never receive a publishing token. The template package workflows split into a
-  build job, which passes no Azure secret, and a publish job that runs only for `main`, `v*` tags
-  and releases. The smoke test passes no Azure secret.
+  build job, which passes no Azure secret, and a publish job that runs only for `main` and `v*`
+  tags. The smoke test passes no Azure secret.
 - The Dockerfile pull request workflow and the scheduled image analysis log in with the Scout
   identity, never with `DOCKER_HUB_TOKEN`.
 - Every job that pushes or promotes a package, or pushes an image, runs in the `publishing`
-  environment. Its `if:` also limits it to the refs that may publish: `main` or a `v*` tag for the
-  template, SDK and SecurityMetadataTools packages; only a `v*` tag for stable-release promotion and
-  image tagging; and the release's own `dms-pre-*` or `cs-pre-*` tag for prerelease publishing.
+  environment. Its `if:` also limits it to the refs that may publish: `main` or a `v*` tag for
+  pushing the template and SDK packages, and for the manual SecurityMetadataTools publish and
+  promote; only a `v*` tag for stable-release promotion and image tagging; and the release's own
+  `dms-pre-*` or `cs-pre-*` tag for prerelease publishing.
+- Every stable-release promotion runs in `on-release.yml`, when the GitHub Release `vX.Y.Z` is
+  flipped from pre-release to full release. Its `Promote Azure Artifact` job promotes every
+  package of the release manifest into the feed's Release view in one step, and its two image jobs
+  tag the release images. All three run in the `publishing` environment. See
+  [RELEASING.md](../RELEASING.md) for the sequence.
+- The six SDK and template workflows, and the reusable workflows they call, only build and push:
+  the templates on `main` and on the push of a `v*` tag, the SDKs on the push of a `v*` tag. They
+  do not react to the `release` event, promote nothing, and are not given
+  `AZURE_ARTIFACTS_USER_NAME`. Only the manual `Pkg EdFi.Api.SecurityMetadataTools.yml` run, started
+  with `publish_package` on, still has its own promote job, and it is not part of a release.
+- The `Verify Release` job of `on-release.yml` runs after every promotion, has no environment,
+  holds read-only permissions and reads no publishing credential. It reads the feed and the
+  registry without logging in, and uses only the Slack webhook, for the announcement.
 - The `EdFi.Api.DocumentCacheAdmin` tool is published by `on-prerelease.yml` on the release's own
-  `dms-pre-*` tag and promoted by `on-release.yml` on a `v*` tag, in the same `publishing` jobs.
+  `dms-pre-*` tag, and promoted by `on-release.yml` on a `v*` tag along with the other packages.
 - Inside those jobs, only the step that pushes, promotes or logs in reads the token. No workflow
   puts a publishing token in workflow-wide or job-wide `env`.
 - `EDFI_BUILD_AGENT_PAT` creates the prerelease tags, and the tag ruleset will let its identity
@@ -45,8 +59,8 @@ token unless a read actually fails without one.
   scheduled merge-queue enqueue run in the `release-automation` environment, which has no
   reviewers but releases the token only to runs on `main` and `v*` tags. Only the step that calls
   the GitHub API reads it.
-- Reusable workflows still name the Azure secrets under `workflow_call.secrets`, and their callers
-  pass them by name. GitHub requires this even for a secret that exists only in an environment.
+- Reusable workflows still name the Azure Artifacts token under `workflow_call.secrets`, and their
+  callers pass it by name. GitHub requires this even for a secret that exists only in an environment.
   The caller job has no environment, so what it passes resolves to nothing outside the reusable
   workflow's `publishing` jobs. See
   [Reuse workflows](https://docs.github.com/en/actions/how-tos/reuse-automations/reuse-workflows).
@@ -190,6 +204,11 @@ keeps the original commit. What to do depends on whether that commit includes th
 - **The commit includes this change.** Retry the failed jobs (**Re-run failed jobs**). The retry
   still runs in the `publishing` environment, still waits for its approval, and reuses the
   packages, SBOMs and provenance the run already produced, while GitHub still retains them.
+  - **A failed `On Release` run.** Retry its failed jobs the same way. The step that promotes the
+    packages names each package it could not promote, and the jobs that depend on a failed job run
+    after it. [RELEASING.md](../RELEASING.md) says what a rerun does to what already succeeded.
+  - **A failed SDK or template run.** These only push, so a retry pushes again and promotes
+    nothing. The promotion happens later, in `On Release`.
 - **The commit is from before this change.** Its jobs name no environment, so after setup step 3
   they cannot read any token, and no retry or new run from that commit or its tag can publish. Do
   not move the tag. Publish from a commit that includes this change instead:

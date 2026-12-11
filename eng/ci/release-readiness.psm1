@@ -20,6 +20,10 @@
 # is checked like any other, because the flip promotes it whether or not the hold is still on: it
 # is ready only if it was published. A failed row of a held package names the hold.
 #
+# Invoke-ReleaseOutcome is the same check after the flip, over the same manifest and the same
+# held packages: the released images must carry the digest of the pre-release images they were
+# promoted from, and every package must be in the feed's Release view.
+#
 # The release facts, such as the version each contract package declares, come from SourceRoot. In
 # the Verify Release Readiness workflow SourceRoot is the tree this code runs from, the tag's, so
 # the tag's own rules judge the tag. A local run from a branch with -SourceRoot pointing at a tag's
@@ -31,9 +35,16 @@ $ErrorActionPreference = 'Stop'
 # instance other modules already hold.
 Import-Module (Join-Path $PSScriptRoot '../../package-helpers.psm1')
 Import-Module (Join-Path $PSScriptRoot 'release-manifest.psm1')
+Import-Module (Join-Path $PSScriptRoot 'release-classification.psm1')
+
+# The repository this module checks when the caller names none.
+$script:DefaultRepository = 'Ed-Fi-Alliance-OSS/Data-Management-Service'
 
 # Where every pushed package version is visible, whether or not it has been released.
 $script:FeedViewName = 'Local'
+
+# Where a package version is visible once it has been promoted.
+$script:ReleaseViewName = 'Release'
 
 # The feed index the release workflows publish to.
 $script:DefaultServiceIndexUrl = 'https://pkgs.dev.azure.com/ed-fi-alliance/Ed-Fi-Alliance-OSS/_packaging/EdFi/nuget/v3/index.json'
@@ -267,6 +278,122 @@ function Test-ReleaseBuilder {
     }
 }
 
+function Get-FloatingTag {
+    # The X.Y tag that floats over the X.Y.Z releases, for example 8.1 for 8.1.0 and 8.2 for 8.2.0-preview.1.
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)] [string] $ReleaseVersion
+    )
+
+    return ($ReleaseVersion -split '-', 2)[0] -replace '^([0-9]+\.[0-9]+)\..*$', '$1'
+}
+
+function Get-FullReleaseVersion {
+    <#
+    .SYNOPSIS
+        Returns the versions, without the v, of the repository's published full GitHub Releases.
+    .DESCRIPTION
+        A full release is neither a pre-release nor a draft, and its tag starts with v. A v tag
+        cannot decide this: it exists from the moment a release is published as a pre-release, and
+        it outlives a deleted release. The releases are read a page at a time until a page has none.
+        An API failure is not caught, so an unreadable list is never read as an empty one.
+    .PARAMETER Repository
+        The GitHub repository that owns the releases, for example owner/name.
+    .PARAMETER InvokeGitHubApi
+        Seam: param($Path) returns the parsed GitHub REST response. Default: Invoke-GitHubApiGet.
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param(
+        [Parameter(Mandatory)] [string] $Repository,
+        [scriptblock] $InvokeGitHubApi
+    )
+
+    if ($null -eq $InvokeGitHubApi) {
+        $InvokeGitHubApi = { param($Path) Invoke-GitHubApiGet -Path $Path }
+    }
+
+    $versions = [System.Collections.Generic.List[string]]::new()
+    $pageNumber = 1
+    do {
+        # Invoke-RestMethod returns a JSON array as one object, so it is assigned before it is enumerated.
+        $page = & $InvokeGitHubApi "/repos/$Repository/releases?per_page=100&page=$pageNumber"
+        $releases = @($page)
+        foreach ($release in $releases) {
+            if ($release.prerelease -or $release.draft) { continue }
+            if (-not ([string] $release.tag_name).StartsWith('v', [System.StringComparison]::Ordinal)) { continue }
+            $versions.Add(([string] $release.tag_name).Substring(1))
+        }
+        $pageNumber++
+    } while ($releases.Count -gt 0)
+
+    return [string[]] $versions
+}
+
+function Get-NewerReleaseVersion {
+    <#
+    .SYNOPSIS
+        Returns the newest stable released version on the release's X.Y line that is greater than the
+        release, or nothing when there is none.
+    .DESCRIPTION
+        Versions are compared as semantic versions, so 8.2.10 is newer than 8.2.9 and 8.1.0 is newer
+        than 8.1.0-beta2. A prerelease version never counts as newer. A released version that does
+        not parse, or is on another major.minor line, is ignored, as is the release's own version.
+    .PARAMETER ReleasedVersion
+        The versions Get-FullReleaseVersion returned, without the v.
+    #>
+    [CmdletBinding()]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)] [string] $ReleaseVersion,
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [string[]] $ReleasedVersion
+    )
+
+    $release = $null
+    if (-not [System.Management.Automation.SemanticVersion]::TryParse($ReleaseVersion, [ref] $release)) {
+        return
+    }
+
+    $newest = $null
+    foreach ($released in $ReleasedVersion) {
+        $version = $null
+        if (-not [System.Management.Automation.SemanticVersion]::TryParse($released, [ref] $version)) { continue }
+        if ($version.PreReleaseLabel) { continue }
+        if ($version.Major -ne $release.Major -or $version.Minor -ne $release.Minor) { continue }
+        if ($version -le $release) { continue }
+        if ($null -eq $newest -or $version -gt $newest) { $newest = $version }
+    }
+
+    if ($null -ne $newest) { return $newest.ToString() }
+}
+
+function Get-ReleaseImageTag {
+    <#
+    .SYNOPSIS
+        Returns the image tags a release writes: X.Y.Z always, and the floating X.Y only while no
+        newer full release is on its line.
+    .DESCRIPTION
+        X.Y points at the newest full release of its line, so a release that an X.Y.(Z+1) already
+        followed leaves it alone. Get-NewerReleaseVersion names that newer release.
+    .PARAMETER ReleasedVersion
+        The versions Get-FullReleaseVersion returned, without the v.
+    #>
+    [CmdletBinding()]
+    [OutputType([string[]])]
+    param(
+        [Parameter(Mandatory)] [string] $ReleaseVersion,
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [string[]] $ReleasedVersion
+    )
+
+    $tags = @($ReleaseVersion)
+    if ($null -eq (Get-NewerReleaseVersion -ReleaseVersion $ReleaseVersion -ReleasedVersion $ReleasedVersion)) {
+        $tags += Get-FloatingTag -ReleaseVersion $ReleaseVersion
+    }
+
+    return [string[]] $tags
+}
+
 function Test-ReleaseImage {
     <#
     .SYNOPSIS
@@ -287,7 +414,7 @@ function Test-ReleaseImage {
         [Parameter(Mandatory)] [scriptblock] $InspectImage
     )
 
-    $floating = ($ReleaseVersion -split '-', 2)[0] -replace '^([0-9]+\.[0-9]+)\..*$', '$1'
+    $floating = Get-FloatingTag -ReleaseVersion $ReleaseVersion
 
     foreach ($image in $Image) {
         $patchRef = "$($image.Repository):$($image.PrereleasePrefix)$ReleaseVersion"
@@ -319,6 +446,77 @@ function Test-ReleaseImage {
         }
         catch {
             New-ReadinessRow -Category Image -Item $floatingRef -Expected 'resolves' -Actual "could not be read: $($_.Exception.Message)" -Passed $false
+        }
+    }
+}
+
+function Test-ReleaseImageOutcome {
+    <#
+    .SYNOPSIS
+        Returns rows for the released images: the X.Y.Z tag, and the X.Y tag while this is the newest
+        full release of its line, point at the same digest as the pre-release tag they were
+        promoted from.
+    .DESCRIPTION
+        The pre-release tag is the source of the promotion, so its row fails when it cannot be
+        read, and the release rows then fail too, because without it nothing can be compared. A
+        release tag that does not resolve, or resolves to another digest, fails its own row.
+
+        X.Y is written only for the newest full release of its line, as Get-ReleaseImageTag
+        decides. When a newer release is published, the X.Y row passes without reading the tag and
+        names that release, because X.Y belongs to it.
+    .PARAMETER ReleasedVersion
+        The versions Get-FullReleaseVersion returned, without the v.
+    .PARAMETER InspectImage
+        Returns the top-level digest of an image reference, $null when it does not exist, or throws.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject[]])]
+    param(
+        [Parameter(Mandatory)] [object[]] $Image,
+        [Parameter(Mandatory)] [string] $ReleaseVersion,
+        [Parameter(Mandatory)] [AllowEmptyCollection()] [string[]] $ReleasedVersion,
+        [Parameter(Mandatory)] [scriptblock] $InspectImage
+    )
+
+    $floating = Get-FloatingTag -ReleaseVersion $ReleaseVersion
+    $newer = Get-NewerReleaseVersion -ReleaseVersion $ReleaseVersion -ReleasedVersion $ReleasedVersion
+
+    foreach ($image in $Image) {
+        $sourceRef = "$($image.Repository):$($image.PrereleasePrefix)$ReleaseVersion"
+
+        $sourceDigest = $null
+        try {
+            $sourceDigest = & $InspectImage $sourceRef
+            if ($sourceDigest) {
+                New-ReadinessRow -Category Image -Item $sourceRef -Expected 'resolves' -Actual $sourceDigest -Passed $true
+            }
+            else {
+                New-ReadinessRow -Category Image -Item $sourceRef -Expected 'resolves' -Actual 'not found' -Passed $false
+            }
+        }
+        catch {
+            New-ReadinessRow -Category Image -Item $sourceRef -Expected 'resolves' -Actual "could not be read: $($_.Exception.Message)" -Passed $false
+        }
+
+        foreach ($tag in Get-ReleaseImageTag -ReleaseVersion $ReleaseVersion -ReleasedVersion $ReleasedVersion) {
+            $ref = "$($image.Repository):$tag"
+            $expected = if ($sourceDigest) { "resolves to $sourceDigest, the digest of $sourceRef" } else { "resolves to the digest of $sourceRef, which could not be read" }
+            try {
+                $digest = & $InspectImage $ref
+                if (-not $digest) {
+                    New-ReadinessRow -Category Image -Item $ref -Expected $expected -Actual 'not found' -Passed $false
+                }
+                else {
+                    New-ReadinessRow -Category Image -Item $ref -Expected $expected -Actual $digest -Passed ([bool] $sourceDigest -and ($digest -ceq $sourceDigest))
+                }
+            }
+            catch {
+                New-ReadinessRow -Category Image -Item $ref -Expected $expected -Actual "could not be read: $($_.Exception.Message)" -Passed $false
+            }
+        }
+
+        if ($null -ne $newer) {
+            New-ReadinessRow -Category Image -Item "$($image.Repository):$floating" -Expected "not written, and not checked, because v$newer is newer on the $floating line" -Actual "not read, v$newer owns $floating" -Passed $true
         }
     }
 }
@@ -376,21 +574,25 @@ function Test-ReleaseAsset {
 function Test-ReleaseFeed {
     <#
     .SYNOPSIS
-        Returns one row per package: whether the feed's Local view has it at its expected version.
+        Returns one row per package: whether the feed's view has it at its expected version.
     .PARAMETER Package
         Objects with Name and Version.
     .PARAMETER TestPackageInView
         Returns whether a package version is in the feed view, or throws.
+    .PARAMETER ViewName
+        The view the rows name as the one expected to hold each package. The seam is what reads the
+        view, so this must be the view it reads. Default: Local.
     #>
     [CmdletBinding()]
     [OutputType([pscustomobject[]])]
     param(
         [AllowEmptyCollection()] [object[]] $Package = @(),
-        [Parameter(Mandatory)] [scriptblock] $TestPackageInView
+        [Parameter(Mandatory)] [scriptblock] $TestPackageInView,
+        [string] $ViewName = $script:FeedViewName
     )
 
     foreach ($package in $Package) {
-        $expected = "$($package.Version) in the $($script:FeedViewName) view"
+        $expected = "$($package.Version) in the $ViewName view"
         try {
             $found = [bool] (& $TestPackageInView $package.Name $package.Version)
             New-ReadinessRow -Category Feed -Item $package.Name -Expected $expected -Actual $(if ($found) { 'present' } else { 'missing' }) -Passed $found
@@ -398,6 +600,121 @@ function Test-ReleaseFeed {
         catch {
             New-ReadinessRow -Category Feed -Item $package.Name -Expected $expected -Actual "could not be read: $($_.Exception.Message)" -Passed $false
         }
+    }
+}
+
+function Get-DefaultVersionLookup {
+    # The default for the GetPackageVersion seam: each package's version from the release source.
+    # Not a closure, for the reason Get-DefaultFeedLookup gives.
+    [CmdletBinding()]
+    [OutputType([scriptblock])]
+    param(
+        [Parameter(Mandatory)] [string] $SourceRoot
+    )
+
+    $script:ActiveSourceRoot = $SourceRoot
+    return {
+        param($Package, $ReleaseVersion)
+        Get-ReleasePackageVersion -Package $Package -ReleaseVersion $ReleaseVersion -SourceRoot $script:ActiveSourceRoot
+    }
+}
+
+function Get-DefaultFeedLookup {
+    # The default for the TestPackageInView seam: the named view of the feed, read with no API key,
+    # because the feed is anonymously readable. Not a closure: a closure would lose this module's
+    # session state, and with it the package-helpers functions. The values it needs live in script
+    # scope.
+    [CmdletBinding()]
+    [OutputType([scriptblock])]
+    param(
+        [Parameter(Mandatory)] [string] $ServiceIndexUrl,
+        [Parameter(Mandatory)] [string] $ViewName
+    )
+
+    $script:ActiveServiceIndexUrl = $ServiceIndexUrl
+    $script:ActiveViewName = $ViewName
+    return {
+        param($PackageName, $Version)
+        $bounded = {
+            param($ViewIndexUrl, $Name, $ApiKey)
+            Get-FeedViewVersion -ViewIndexUrl $ViewIndexUrl -PackageName $Name -ApiKey $ApiKey -TimeoutSec $script:RequestTimeoutSeconds
+        }
+        Test-PackageInView -ServiceIndexUrl $script:ActiveServiceIndexUrl -ViewName $script:ActiveViewName -PackageName $PackageName -Version $Version -ApiKey '' -GetViewVersions $bounded
+    }
+}
+
+function Get-HoldNote {
+    # Maps each item a held package produces, its feed names and its assets, to the sentence that
+    # says why it is likely absent.
+    [CmdletBinding()]
+    [OutputType([hashtable])]
+    param(
+        [Parameter(Mandatory)] [object[]] $Package,
+        [hashtable] $RepositoryVariables = @{}
+    )
+
+    $holdNote = @{}
+    foreach ($package in @(Get-HeldPackage -Package $Package -RepositoryVariables $RepositoryVariables)) {
+        $note = "publication held until $($package.PublicationHold -join ' and ') are 'true'"
+        foreach ($item in $package.Name, "$($package.Name).Attestation", $package.Sbom, $package.Provenance) {
+            if ($item) { $holdNote[$item] = $note }
+        }
+    }
+    return $holdNote
+}
+
+function Add-HoldNote {
+    # Appends the hold to a failed Asset or Feed row of a held package, and returns the row.
+    [CmdletBinding()]
+    [OutputType([pscustomobject])]
+    param(
+        [Parameter(Mandatory)] [pscustomobject] $Row,
+        [Parameter(Mandatory)] [hashtable] $HoldNote
+    )
+
+    if (-not $Row.Passed -and $Row.Category -cin 'Asset', 'Feed' -and $HoldNote.ContainsKey($Row.Item)) {
+        $Row.Actual = "$($Row.Actual); $($HoldNote[$Row.Item])"
+    }
+    $Row
+}
+
+function Test-ManifestPackageFeed {
+    <#
+    .SYNOPSIS
+        Returns the Feed rows for every manifest package, and each attestation companion the
+        manifest requires, in one view of the feed.
+    .DESCRIPTION
+        A package whose expected version cannot be derived has a failed row of its own and the
+        others are still checked. A failed row of a held package names the hold.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject[]])]
+    param(
+        [Parameter(Mandatory)] [object[]] $Package,
+        [Parameter(Mandatory)] [string] $ReleaseVersion,
+        [Parameter(Mandatory)] [string] $ViewName,
+        [Parameter(Mandatory)] [hashtable] $HoldNote,
+        [Parameter(Mandatory)] [scriptblock] $TestPackageInView,
+        [Parameter(Mandatory)] [scriptblock] $GetPackageVersion
+    )
+
+    $versioned = foreach ($package in $Package) {
+        try {
+            $version = [string] (& $GetPackageVersion $package $ReleaseVersion)
+            [pscustomobject]@{ Name = $package.Name; Version = $version; Error = $null }
+            if ($package.AttestationCompanion -ceq 'Required') {
+                [pscustomobject]@{ Name = "$($package.Name).Attestation"; Version = $version; Error = $null }
+            }
+        }
+        catch {
+            [pscustomobject]@{ Name = $package.Name; Version = $null; Error = $_.Exception.Message }
+        }
+    }
+    # Piped, not looped over, because a foreach statement waits for every lookup before its first row.
+    Test-ReleaseFeed -Package @($versioned | Where-Object { $null -eq $_.Error }) -TestPackageInView $TestPackageInView -ViewName $ViewName |
+        ForEach-Object { Add-HoldNote -Row $_ -HoldNote $HoldNote }
+    foreach ($failure in @($versioned | Where-Object { $null -ne $_.Error })) {
+        Add-HoldNote -Row (New-ReadinessRow -Category Feed -Item $failure.Name -Expected 'expected version can be derived' -Actual "could not be derived: $($failure.Error)" -Passed $false) -HoldNote $HoldNote
     }
 }
 
@@ -445,7 +762,7 @@ function Invoke-ReleaseReadiness {
         [Parameter(Mandatory)] [string] $Tag,
         [Parameter(Mandatory)] [string] $Commit,
         [Parameter(Mandatory)] [string] $SourceRoot,
-        [string] $Repository = 'Ed-Fi-Alliance-OSS/Data-Management-Service',
+        [string] $Repository = $script:DefaultRepository,
         [string] $ServiceIndexUrl = $script:DefaultServiceIndexUrl,
         [string] $DmsImage,
         [hashtable] $RepositoryVariables = @{},
@@ -464,24 +781,10 @@ function Invoke-ReleaseReadiness {
         $InspectImage = { param($Reference) Get-ImageIndexDigest -Reference $Reference }
     }
     if ($null -eq $TestPackageInView) {
-        # Not a closure: a closure would lose this module's session state, and with it the
-        # package-helpers functions. The values it needs live in script scope.
-        $script:ActiveServiceIndexUrl = $ServiceIndexUrl
-        $TestPackageInView = {
-            param($PackageName, $Version)
-            $bounded = {
-                param($ViewIndexUrl, $Name, $ApiKey)
-                Get-FeedViewVersion -ViewIndexUrl $ViewIndexUrl -PackageName $Name -ApiKey $ApiKey -TimeoutSec $script:RequestTimeoutSeconds
-            }
-            Test-PackageInView -ServiceIndexUrl $script:ActiveServiceIndexUrl -ViewName $script:FeedViewName -PackageName $PackageName -Version $Version -ApiKey '' -GetViewVersions $bounded
-        }
+        $TestPackageInView = Get-DefaultFeedLookup -ServiceIndexUrl $ServiceIndexUrl -ViewName $script:FeedViewName
     }
     if ($null -eq $GetPackageVersion) {
-        $script:ActiveSourceRoot = $SourceRoot
-        $GetPackageVersion = {
-            param($Package, $ReleaseVersion)
-            Get-ReleasePackageVersion -Package $Package -ReleaseVersion $ReleaseVersion -SourceRoot $script:ActiveSourceRoot
-        }
+        $GetPackageVersion = Get-DefaultVersionLookup -SourceRoot $SourceRoot
     }
 
     # The manifest owns the DMS image default.
@@ -493,54 +796,107 @@ function Invoke-ReleaseReadiness {
     Test-ReleaseImage -Image $manifest.Images -ReleaseVersion $releaseVersion -InspectImage $InspectImage
 
     # A failed row of a held package says why it is likely absent.
-    $holdNote = @{}
-    foreach ($package in @(Get-HeldPackage -Package $manifest.Packages -RepositoryVariables $RepositoryVariables)) {
-        $note = "publication held until $($package.PublicationHold -join ' and ') are 'true'"
-        foreach ($item in $package.Name, "$($package.Name).Attestation", $package.Sbom, $package.Provenance) {
-            if ($item) { $holdNote[$item] = $note }
-        }
-    }
+    $holdNote = Get-HoldNote -Package $manifest.Packages -RepositoryVariables $RepositoryVariables
 
     $expectedAssets = @(@($manifest.Packages | ForEach-Object { $_.Sbom; $_.Provenance } | Where-Object { $_ }) + @($manifest.ExtraAssets))
 
     # Rows leave this function as each check produces them, so a caller that prints them as they
     # come keeps the checked rows visible when a later check stalls.
-    $addHoldNote = {
-        param($row)
-        if (-not $row.Passed -and $row.Category -cin 'Asset', 'Feed' -and $holdNote.ContainsKey($row.Item)) {
-            $row.Actual = "$($row.Actual); $($holdNote[$row.Item])"
-        }
-        $row
-    }
-
     foreach ($row in @(Test-ReleaseAsset -Tag $Tag -Repository $Repository -ExpectedAsset $expectedAssets -InvokeGitHubApi $InvokeGitHubApi)) {
-        & $addHoldNote $row
+        Add-HoldNote -Row $row -HoldNote $holdNote
     }
 
-    $versioned = foreach ($package in $manifest.Packages) {
-        try {
-            $version = [string] (& $GetPackageVersion $package $releaseVersion)
-            [pscustomobject]@{ Name = $package.Name; Version = $version; Error = $null }
-            if ($package.AttestationCompanion -ceq 'Required') {
-                [pscustomobject]@{ Name = "$($package.Name).Attestation"; Version = $version; Error = $null }
-            }
-        }
-        catch {
-            [pscustomobject]@{ Name = $package.Name; Version = $null; Error = $_.Exception.Message }
+    Test-ManifestPackageFeed -Package $manifest.Packages -ReleaseVersion $releaseVersion -ViewName $script:FeedViewName -HoldNote $holdNote -TestPackageInView $TestPackageInView -GetPackageVersion $GetPackageVersion
+}
+
+function Invoke-ReleaseOutcome {
+    <#
+    .SYNOPSIS
+        Runs every outcome check for a release tag after it was promoted and returns the result rows.
+    .DESCRIPTION
+        The counterpart of Invoke-ReleaseReadiness for the end of a release. The image X.Y.Z, and X.Y
+        while this is the newest full release of its line, must point at the digest of the
+        pre-release image they were promoted from, and every manifest package, with each attestation
+        companion the manifest requires, must be in the feed's Release view at the version it is
+        promoted at.
+
+        A package whose publication is held under RepositoryVariables is expected like any other,
+        exactly as in Invoke-ReleaseReadiness, so the two never disagree about the same release.
+        Its failed rows name the variables that hold it.
+    .PARAMETER Tag
+        The release tag, for example v8.1.0.
+    .PARAMETER SourceRoot
+        The root of the tag's source tree, where each package's declared version is read.
+    .PARAMETER ServiceIndexUrl
+        The feed's NuGet v3 service index. Default: the one feed this module reads, held in
+        DefaultServiceIndexUrl.
+    .PARAMETER DmsImage
+        The DMS image repository. Default: the release manifest's.
+    .PARAMETER RepositoryVariables
+        Repository variable names and values, used to name the hold of a package that is missing.
+    .PARAMETER InspectImage
+        Seam: param($Reference) returns an image's top-level digest or $null. Default: Get-ImageIndexDigest.
+    .PARAMETER TestPackageInView
+        Seam: param($PackageName, $Version) returns whether the Release view has the version.
+        Default: Test-PackageInView with no API key, because the feed is anonymously readable.
+    .PARAMETER GetPackageVersion
+        Seam: param($Package, $ReleaseVersion) returns the expected version of a package.
+        Default: Get-ReleasePackageVersion over SourceRoot.
+    .PARAMETER GetReleasedVersion
+        Seam: returns the versions of every published full release, without the v, which decide
+        whether a newer release owns X.Y. Default: Get-FullReleaseVersion for the repository this
+        runs in, GITHUB_REPOSITORY when set.
+    #>
+    [CmdletBinding()]
+    [OutputType([pscustomobject[]])]
+    param(
+        [Parameter(Mandatory)] [string] $Tag,
+        [Parameter(Mandatory)] [string] $SourceRoot,
+        [string] $ServiceIndexUrl = $script:DefaultServiceIndexUrl,
+        [string] $DmsImage,
+        [hashtable] $RepositoryVariables = @{},
+        [scriptblock] $InspectImage,
+        [scriptblock] $TestPackageInView,
+        [scriptblock] $GetPackageVersion,
+        [scriptblock] $GetReleasedVersion
+    )
+
+    $releaseVersion = $Tag.Substring(1)
+
+    if ($null -eq $GetReleasedVersion) {
+        $GetReleasedVersion = {
+            $repository = if ([string]::IsNullOrWhiteSpace($env:GITHUB_REPOSITORY)) { $script:DefaultRepository } else { $env:GITHUB_REPOSITORY }
+            Get-FullReleaseVersion -Repository $repository
         }
     }
-    # Piped, not looped over, because a foreach statement waits for every lookup before its first row.
-    Test-ReleaseFeed -Package @($versioned | Where-Object { $null -eq $_.Error }) -TestPackageInView $TestPackageInView |
-        ForEach-Object { & $addHoldNote $_ }
-    foreach ($failure in @($versioned | Where-Object { $null -ne $_.Error })) {
-        & $addHoldNote (New-ReadinessRow -Category Feed -Item $failure.Name -Expected 'expected version can be derived' -Actual "could not be derived: $($failure.Error)" -Passed $false)
+    if ($null -eq $InspectImage) {
+        $InspectImage = { param($Reference) Get-ImageIndexDigest -Reference $Reference }
     }
+    if ($null -eq $TestPackageInView) {
+        $TestPackageInView = Get-DefaultFeedLookup -ServiceIndexUrl $ServiceIndexUrl -ViewName $script:ReleaseViewName
+    }
+    if ($null -eq $GetPackageVersion) {
+        $GetPackageVersion = Get-DefaultVersionLookup -SourceRoot $SourceRoot
+    }
+
+    # The manifest owns the DMS image default.
+    $manifestArguments = @{}
+    if ($PSBoundParameters.ContainsKey('DmsImage')) { $manifestArguments.DmsImageRepository = $DmsImage }
+    $manifest = Get-ReleaseManifest @manifestArguments
+
+    $releasedVersion = [string[]] @(& $GetReleasedVersion)
+    Test-ReleaseImageOutcome -Image $manifest.Images -ReleaseVersion $releaseVersion -ReleasedVersion $releasedVersion -InspectImage $InspectImage
+
+    $holdNote = Get-HoldNote -Package $manifest.Packages -RepositoryVariables $RepositoryVariables
+    Test-ManifestPackageFeed -Package $manifest.Packages -ReleaseVersion $releaseVersion -ViewName $script:ReleaseViewName -HoldNote $holdNote -TestPackageInView $TestPackageInView -GetPackageVersion $GetPackageVersion
 }
 
 function ConvertTo-ReadinessChecklist {
     <#
     .SYNOPSIS
         Renders result rows as a markdown checklist for the job summary.
+    .PARAMETER Title
+        The heading's text before the tag. Default: Release readiness.
     .DESCRIPTION
         A passed row is a checked item and a failed row an unchecked one. Every value is reduced to
         one line of plain text with pipes escaped, because rows can carry text from an API.
@@ -549,13 +905,14 @@ function ConvertTo-ReadinessChecklist {
     [OutputType([string])]
     param(
         [Parameter(Mandatory)] [AllowEmptyCollection()] [object[]] $Row,
-        [Parameter(Mandatory)] [string] $Tag
+        [Parameter(Mandatory)] [string] $Tag,
+        [string] $Title = 'Release readiness'
     )
 
     $escape = { param($Value) (ConvertTo-PlainText $Value) -replace '\|', '\|' }
     $failed = @($Row | Where-Object { -not $_.Passed }).Count
     $lines = [System.Collections.Generic.List[string]]::new()
-    $lines.Add("## Release readiness for $(& $escape $Tag)")
+    $lines.Add("## $(& $escape $Title) for $(& $escape $Tag)")
     $lines.Add('')
     $lines.Add($(if ($failed -eq 0) { "All $($Row.Count) checks passed." } else { "$failed of $($Row.Count) checks failed." }))
     $lines.Add('')
@@ -567,4 +924,4 @@ function ConvertTo-ReadinessChecklist {
     return ($lines -join "`n") + "`n"
 }
 
-Export-ModuleMember -Function Invoke-ReleaseReadiness, Test-ReleaseBuilder, Test-ReleaseImage, Test-ReleaseAsset, Test-ReleaseFeed, Get-HeldPackage, ConvertTo-ReadinessChecklist, Invoke-GitHubApiGet, Get-ImageIndexDigest
+Export-ModuleMember -Function Invoke-ReleaseReadiness, Invoke-ReleaseOutcome, Test-ReleaseImageOutcome, Get-FullReleaseVersion, Get-NewerReleaseVersion, Get-ReleaseImageTag, Test-ReleaseBuilder, Test-ReleaseImage, Test-ReleaseAsset, Test-ReleaseFeed, Get-HeldPackage, ConvertTo-ReadinessChecklist, Invoke-GitHubApiGet, Get-ImageIndexDigest

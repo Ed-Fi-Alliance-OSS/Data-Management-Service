@@ -209,10 +209,9 @@ Describe 'on-release.yml publishing credentials' {
         $script:jobs['delete-pre-releases'] | Should -Not -Match '(?m)^\s*environment:'
     }
 
-    It 'reads the Azure publishing credentials only in the promote steps' {
-        # Nine promote steps, each binding the user name and the token.
-        Assert-SecretReferenceInStep -Jobs $script:jobs -Secret 'AZURE_ARTIFACTS_PERSONAL_ACCESS_TOKEN' -StepPattern '^Promote .+ Package$' -ExpectedCount 9
-        Assert-SecretReferenceInStep -Jobs $script:jobs -Secret 'AZURE_ARTIFACTS_USER_NAME' -StepPattern '^Promote .+ Package$' -ExpectedCount 9
+    It 'reads the Azure publishing credentials only in the one step that promotes the packages' {
+        Assert-SecretReferenceInStep -Jobs $script:jobs -Secret 'AZURE_ARTIFACTS_PERSONAL_ACCESS_TOKEN' -StepPattern '^Promote Release Packages$' -ExpectedCount 1
+        Assert-SecretReferenceInStep -Jobs $script:jobs -Secret 'AZURE_ARTIFACTS_USER_NAME' -StepPattern '^Promote Release Packages$' -ExpectedCount 1
     }
 
     It 'reads the Docker Hub publishing token only in the Docker Hub logins' {
@@ -247,11 +246,17 @@ Describe 'build-sdk-package.yml publishing credentials' {
         $script:content | Should -Match '(?m)^      AZURE_ARTIFACTS_PERSONAL_ACCESS_TOKEN:\r?\n        required: false\r?$'
     }
 
-    It 'binds only the push and promote jobs to the publishing environment, and reads the token only in their steps' {
+    It 'binds only the push job to the publishing environment, and reads the token only in its step' {
         $bound = @($script:jobs.Keys | Where-Object { $script:jobs[$_] -match '(?m)^    environment: publishing\r?$' })
-        $bound | Sort-Object | Should -Be @('promote-azure-package', 'publish-sdk-package')
-        Assert-SecretReferenceInStep -Jobs $script:jobs -Secret 'AZURE_ARTIFACTS_PERSONAL_ACCESS_TOKEN' -StepPattern '^(Push SDK Package to Azure Artifacts|Promote SDK Azure Package)$' -ExpectedCount 3
-        Assert-SecretReferenceInStep -Jobs $script:jobs -Secret 'AZURE_ARTIFACTS_USER_NAME' -StepPattern '^Promote SDK Azure Package$' -ExpectedCount 1
+        $bound | Should -Be @('publish-sdk-package')
+        # The step binds it twice: the NuGet API key and the credential provider's endpoint.
+        Assert-SecretReferenceInStep -Jobs $script:jobs -Secret 'AZURE_ARTIFACTS_PERSONAL_ACCESS_TOKEN' -StepPattern '^Push SDK Package to Azure Artifacts$' -ExpectedCount 2
+    }
+
+    It 'leaves the release promotion to on-release.yml: no feed user name, no job for a release event' {
+        $script:content | Should -Not -Match 'AZURE_ARTIFACTS_USER_NAME'
+        $script:content | Should -Not -Match "github\.event_name\s*(==|!=)\s*'release'"
+        $script:jobs.Keys | Should -Not -Contain 'promote-azure-package'
     }
 
     It 'pushes only from <Case>: <Publishes>' -ForEach @(
