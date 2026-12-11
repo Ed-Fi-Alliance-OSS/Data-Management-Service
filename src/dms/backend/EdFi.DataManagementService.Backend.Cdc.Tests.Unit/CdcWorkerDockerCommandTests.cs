@@ -54,7 +54,10 @@ public sealed class Given_CdcWorkerDockerCommand
         await WithDockerAsync("failure", async (run, guard, directory) =>
         {
             Func<Task> act = async () => await run;
-            await act.Should().ThrowAsync<IOException>().WithMessage("Docker worker inspection failed.");
+            var thrown = await act.Should()
+                .ThrowAsync<IOException>()
+                .WithMessage("Docker worker inspection failed.");
+            thrown.Which.Data.Contains("CdcWorkerProcessCleanup").Should().BeFalse();
             guard.IsCancellationRequested.Should().BeFalse();
             AssertTerminated(directory);
         });

@@ -30,10 +30,10 @@ public sealed class Given_CdcWorkerProcessTree
             termination = CdcWorkerProcessTree.TerminateAsync(
                 root,
                 cleanup.Token,
-                (rootId, descendants, token) =>
+                (startedRoot, descendants, token) =>
                 {
-                    CdcWorkerProcessTree.CaptureDescendants(rootId, descendants, token);
-                    descendants.Should().Contain(child => child.Id == tree.GrandchildId);
+                    CdcWorkerProcessTree.CaptureDescendants(startedRoot, descendants, token);
+                    descendants.Should().Contain(child => child.Id == tree.GrandchildId && child.IsVerified);
                 },
                 process =>
                 {
@@ -77,6 +77,210 @@ public sealed class Given_CdcWorkerProcessTree
         }
     }
 
+    [TestCase("nested")]
+    [TestCase("different")]
+    [TestCase("missing directory")]
+    public async Task It_attempts_tree_termination_after_failing_to_bind_a_live_root(string condition)
+    {
+        using var proc = new ProcInventoryFixture();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        string status = condition switch
+        {
+            "nested" => $"NStgid:\t{Environment.ProcessId}\t{Environment.ProcessId}",
+            "different" => $"NStgid:\t{Environment.ProcessId + 1}",
+            _ => CurrentNamespaceStatus,
+        };
+        int attempts = 0;
+        Func<Task> terminate = () =>
+            CdcWorkerProcessTree.TerminateAsync(
+                proc.Root,
+                deadline.Token,
+                (root, descendants, token) =>
+                    CdcWorkerProcessTree.CaptureDescendants(root, descendants, token, status, proc.Open),
+                root =>
+                {
+                    attempts++;
+                    root.Kill(entireProcessTree: true);
+                }
+            );
+
+        await terminate.Should().ThrowAsync<IOException>();
+        attempts.Should().Be(1);
+        proc.Root.HasExited.Should().BeTrue();
+        proc.Opened.Should().Equal(condition == "missing directory" ? [proc.Root.Id] : Array.Empty<int>());
+        deadline.IsCancellationRequested.Should().BeFalse();
+    }
+
+    [Test]
+    public async Task It_skips_inventory_for_an_already_exited_root()
+    {
+        using var proc = new ProcInventoryFixture();
+        proc.StopRoot();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+
+        await CdcWorkerProcessTree.TerminateAsync(
+            proc.Root,
+            deadline.Token,
+            (_, _, _) => throw new AssertionException("Inventory ran after the started root had exited."),
+            root => root.Kill(entireProcessTree: true)
+        );
+    }
+
+    [Test]
+    public async Task It_never_enumerates_a_replacement_root_if_the_started_root_exits_during_binding()
+    {
+        using var proc = new ProcInventoryFixture();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        proc.AddProcess(proc.Root.Id, 1, proc.Root.Id + 1);
+        LinuxProcDirectory? replacement = null;
+
+        await CdcWorkerProcessTree.TerminateAsync(
+            proc.Root,
+            deadline.Token,
+            (root, descendants, token) =>
+                CdcWorkerProcessTree.CaptureDescendants(
+                    root,
+                    descendants,
+                    token,
+                    CurrentNamespaceStatus,
+                    id =>
+                    {
+                        proc.StopRoot();
+                        replacement = proc.Open(id);
+                        return replacement;
+                    }
+                ),
+            root => root.Kill(entireProcessTree: true)
+        );
+
+        proc.Opened.Should().Equal(proc.Root.Id);
+        replacement.Should().NotBeNull();
+        replacement!.IsClosed.Should().BeTrue();
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public void It_requires_a_matching_child_ppid_and_a_still_bound_parent_before_traversal(
+        bool replaceParent
+    )
+    {
+        using var proc = new ProcInventoryFixture();
+        int parent = proc.Root.Id + 1;
+        int child = parent + 1;
+        int unverifiedGrandchild = child + 1;
+        proc.AddProcess(proc.Root.Id, 1, parent);
+        string parentDirectory = proc.AddProcess(parent, proc.Root.Id, child);
+        proc.AddProcess(child, replaceParent ? parent : 1, unverifiedGrandchild);
+        CdcWorkerProcessTree.CaptureDescendants(
+            proc.Root,
+            proc.Descendants,
+            CancellationToken.None,
+            CurrentNamespaceStatus,
+            proc.Open,
+            path =>
+            {
+                string record = File.ReadAllText(path);
+                if (replaceParent && record.StartsWith($"{child} ", StringComparison.Ordinal))
+                {
+                    // A fresh lookup of the parent's PID would still find a valid stat with that PID.
+                    Directory.Move(parentDirectory, parentDirectory + ".reaped");
+                    File.Delete(Path.Combine(parentDirectory + ".reaped", "stat"));
+                    proc.AddProcess(parent, 1, child);
+                }
+                return record;
+            }
+        );
+
+        proc.Opened.Should().Equal(proc.Root.Id, parent, child);
+        proc.Descendants.Select(entry => (entry.Id, entry.IsVerified))
+            .Should()
+            .Equal((parent, true), (child, false));
+        proc.Descendants.Select(entry => entry.Directory?.IsClosed).Should().Equal(false, false);
+    }
+
+    [Test]
+    public async Task It_keeps_a_listed_child_for_bounded_observation_if_its_first_open_returns_ENOENT()
+    {
+        using var proc = new ProcInventoryFixture();
+        int missing = Environment.ProcessId;
+        proc.AddProcess(proc.Root.Id, 1, missing);
+
+        CdcWorkerProcessTree.CaptureDescendants(
+            proc.Root,
+            proc.Descendants,
+            CancellationToken.None,
+            CurrentNamespaceStatus,
+            proc.Open
+        );
+
+        proc.Opened.Should().Equal(proc.Root.Id, missing);
+        var descendant = proc.Descendants.Should().ContainSingle().Which;
+        descendant.Id.Should().Be(missing);
+        descendant.IsVerified.Should().BeFalse();
+        descendant.Directory.Should().BeNull();
+        using var deadline = new CancellationTokenSource();
+        Task observation = CdcWorkerProcessTree.WaitForDescendantExitAsync(
+            descendant,
+            deadline.Token,
+            File.ReadAllTextAsync
+        );
+        observation.IsCompleted.Should().BeFalse();
+        await deadline.CancelAsync();
+        Func<Task> wait = () => observation.WaitAsync(TimeSpan.FromSeconds(5));
+        await wait.Should().ThrowAsync<OperationCanceledException>();
+    }
+
+    [Test]
+    public async Task It_releases_bound_directories_after_partial_capture_fails()
+    {
+        using var proc = new ProcInventoryFixture();
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        int child = proc.Root.Id + 1;
+        int next = child + 1;
+        proc.AddProcess(proc.Root.Id, 1, child, next);
+        string childPath = proc.AddProcess(child, proc.Root.Id);
+        var failure = new IOException("next directory unavailable");
+        LinuxProcDirectory? retainedChild = null;
+
+        Func<Task> terminate = () =>
+            CdcWorkerProcessTree.TerminateAsync(
+                proc.Root,
+                deadline.Token,
+                (root, descendants, token) =>
+                    CdcWorkerProcessTree.CaptureDescendants(
+                        root,
+                        descendants,
+                        token,
+                        CurrentNamespaceStatus,
+                        id =>
+                        {
+                            if (id == next)
+                            {
+                                throw failure;
+                            }
+                            var directory = proc.Open(id);
+                            if (id == child)
+                            {
+                                retainedChild = directory;
+                            }
+                            return directory;
+                        }
+                    ),
+                root =>
+                {
+                    retainedChild!.IsClosed.Should().BeFalse();
+                    File.WriteAllText(
+                        Path.Combine(childPath, "stat"),
+                        ProcInventoryFixture.Stat(child, root.Id, 'Z')
+                    );
+                    root.Kill();
+                }
+            );
+
+        (await terminate.Should().ThrowAsync<IOException>()).Which.Should().BeSameAs(failure);
+        retainedChild!.IsClosed.Should().BeTrue();
+    }
+
     [Test]
     public async Task It_recognizes_exit_between_opening_and_reading_descendant_stat()
     {
@@ -84,11 +288,12 @@ public sealed class Given_CdcWorkerProcessTree
             new ProcessStartInfo("/bin/sleep", "300") { UseShellExecute = false }
         )!;
         using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        using var directory = LinuxProcDirectory.Open($"/proc/{process.Id}")!;
         IOException? readFailure = null;
         try
         {
             await CdcWorkerProcessTree.WaitForDescendantExitAsync(
-                process,
+                new CapturedDescendant(process.Id, directory),
                 cleanup.Token,
                 async (path, token) =>
                 {
@@ -124,11 +329,13 @@ public sealed class Given_CdcWorkerProcessTree
     public async Task It_preserves_other_descendant_stat_read_failures(bool permissionDenied)
     {
         using var process = Process.GetCurrentProcess();
+        using var directory = LinuxProcDirectory.Open($"/proc/{process.Id}")!;
+        var descendant = new CapturedDescendant(process.Id, directory);
         Exception readFailure = permissionDenied
             ? new UnauthorizedAccessException("stat access denied")
             : new IOException("stat I/O failure", 5); // Linux EIO, not ESRCH.
         Func<Task> act = () =>
-            CdcWorkerProcessTree.WaitForDescendantExitAsync(process, CancellationToken.None, (_, _) =>
+            CdcWorkerProcessTree.WaitForDescendantExitAsync(descendant, CancellationToken.None, (_, _) =>
                 Task.FromException<string>(readFailure)
             );
 
@@ -184,7 +391,10 @@ public sealed class Given_CdcWorkerProcessTree
             termination = CdcWorkerProcessTree.TerminateAsync(
                 root,
                 cleanup.Token,
-                (_, descendants, _) => descendants.Add(Process.GetProcessById(childId)),
+                (_, descendants, _) =>
+                    descendants.Add(
+                        new(childId, LinuxProcDirectory.Open($"/proc/{childId}")) { IsVerified = true }
+                    ),
                 process =>
                 {
                     process.Kill();
@@ -275,6 +485,57 @@ public sealed class Given_CdcWorkerProcessTree
             catch (IOException)
             { /* Expected inventory failure, already asserted. */
             }
+        }
+    }
+
+    private static string CurrentNamespaceStatus => $"NStgid:\t{Environment.ProcessId}\n";
+
+    // Use real directory descriptors and change the simulated proc entries between kernel operations.
+    private sealed class ProcInventoryFixture : IDisposable
+    {
+        private readonly DirectoryInfo _proc = Directory.CreateTempSubdirectory("cdc-proc-");
+        public Process Root { get; } =
+            Process.Start(new ProcessStartInfo("/bin/sleep", "300") { UseShellExecute = false })!;
+        public List<int> Opened { get; } = [];
+        public List<CapturedDescendant> Descendants { get; } = [];
+
+        public LinuxProcDirectory? Open(int id)
+        {
+            Opened.Add(id);
+            return LinuxProcDirectory.Open(
+                Path.Combine(_proc.FullName, id.ToString(CultureInfo.InvariantCulture))
+            );
+        }
+
+        public static string Stat(int id, int parent, char state) =>
+            $"{id} (worker ) name) {state} {parent} 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 1 0";
+
+        public string AddProcess(int id, int parent, params int[] children)
+        {
+            string path = Path.Combine(_proc.FullName, id.ToString(CultureInfo.InvariantCulture));
+            var task = Directory.CreateDirectory(
+                Path.Combine(path, "task", id.ToString(CultureInfo.InvariantCulture))
+            );
+            File.WriteAllText(Path.Combine(path, "stat"), Stat(id, parent, 'S'));
+            File.WriteAllText(Path.Combine(task.FullName, "children"), string.Join(' ', children));
+            return path;
+        }
+
+        public void StopRoot()
+        {
+            Root.Kill();
+            Root.WaitForExit(TimeSpan.FromSeconds(5)).Should().BeTrue();
+        }
+
+        public void Dispose()
+        {
+            foreach (var descendant in Descendants)
+            {
+                descendant.Directory?.Dispose();
+            }
+            StopRoot();
+            Root.Dispose();
+            _proc.Delete(recursive: true);
         }
     }
 }
