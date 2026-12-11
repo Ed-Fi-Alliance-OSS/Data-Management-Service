@@ -15,6 +15,69 @@ namespace EdFi.DataManagementService.Backend.Cdc.Tests.Unit;
 public sealed class Given_CdcWorkerProcessTree
 {
     [Test]
+    public async Task It_terminates_a_captured_grandchild_after_reparenting()
+    {
+        using var tree = new ReparentingProcessTree();
+        using var root = Process.Start(tree.CreateDockerStartInfo())!;
+        using var cleanup = new CancellationTokenSource();
+        Task termination = Task.CompletedTask;
+        try
+        {
+            using var setup = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            tree.BindGrandchild(setup.Token);
+            tree.RootId.Should().Be(root.Id);
+            cleanup.CancelAfter(TimeSpan.FromSeconds(5));
+            termination = CdcWorkerProcessTree.TerminateAsync(
+                root,
+                cleanup.Token,
+                (rootId, descendants, token) =>
+                {
+                    CdcWorkerProcessTree.CaptureDescendants(rootId, descendants, token);
+                    descendants.Should().Contain(child => child.Id == tree.GrandchildId);
+                },
+                process =>
+                {
+                    tree.ReparentGrandchild(cleanup.Token);
+                    process.Kill(entireProcessTree: true);
+                }
+            );
+            try
+            {
+                await termination.WaitAsync(TimeSpan.FromSeconds(10));
+            }
+            catch (OperationCanceledException) when (cleanup.IsCancellationRequested)
+            {
+                Assert.Fail(
+                    $"Cleanup expired after capture and reparenting. Root exited = {root.HasExited}, "
+                        + $"original grandchild alive = {tree.GrandchildIsAlive}."
+                );
+            }
+            root.HasExited.Should().BeTrue();
+            tree.GrandchildIsAlive.Should()
+                .BeFalse("cleanup must terminate the grandchild before its shutdown pipe closes");
+        }
+        finally
+        {
+            using var teardown = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            await cleanup.CancelAsync();
+            try
+            {
+                await Task.WhenAll(
+                        tree.ShutDownAsync(teardown.Token),
+                        root.WaitForExitAsync(teardown.Token),
+                        termination
+                    )
+                    .WaitAsync(teardown.Token);
+            }
+            catch (OperationCanceledException)
+                when (termination.IsCanceled && !teardown.IsCancellationRequested)
+            {
+                // The cleanup deadline was reported above. Both tasks have finished.
+            }
+        }
+    }
+
+    [Test]
     public async Task It_recognizes_exit_between_opening_and_reading_descendant_stat()
     {
         using var process = Process.Start(
@@ -65,10 +128,8 @@ public sealed class Given_CdcWorkerProcessTree
             ? new UnauthorizedAccessException("stat access denied")
             : new IOException("stat I/O failure", 5); // Linux EIO, not ESRCH.
         Func<Task> act = () =>
-            CdcWorkerProcessTree.WaitForDescendantExitAsync(
-                process,
-                CancellationToken.None,
-                (_, _) => Task.FromException<string>(readFailure)
+            CdcWorkerProcessTree.WaitForDescendantExitAsync(process, CancellationToken.None, (_, _) =>
+                Task.FromException<string>(readFailure)
             );
 
         var thrown = await act.Should().ThrowAsync<Exception>();
