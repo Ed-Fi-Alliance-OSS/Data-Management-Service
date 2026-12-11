@@ -100,6 +100,20 @@ internal sealed record DmsIndexChanges(DmsReleaseIndex[] SourceOnly, DmsReleaseI
             AND HAS_PERMS_BY_NAME(N'sys.sql_expression_dependencies', 'OBJECT', 'SELECT') = 1 THEN 1 ELSE 0 END
         """;
 
+    // Narrower permissions on this principal or one of its roles can filter the dependency catalogs.
+    private const string MssqlHasRestrictedMetadata = """
+        SELECT CASE WHEN EXISTS (
+            SELECT 1 FROM sys.database_permissions p
+            JOIN sys.user_token u ON u.principal_id = p.grantee_principal_id
+            WHERE p.state = 'D' AND p.permission_name IN ('VIEW DEFINITION', 'CONTROL')
+              AND ((p.class = 1 AND ISNULL(HAS_PERMS_BY_NAME(
+                       QUOTENAME(OBJECT_SCHEMA_NAME(p.major_id)) + '.' + QUOTENAME(OBJECT_NAME(p.major_id)),
+                       'OBJECT', 'VIEW DEFINITION'), 0) <> 1)
+                   OR (p.class = 3 AND ISNULL(HAS_PERMS_BY_NAME(
+                       QUOTENAME(SCHEMA_NAME(p.major_id)), 'SCHEMA', 'VIEW DEFINITION'), 0) <> 1))
+        ) THEN 1 ELSE 0 END
+        """;
+
     private const string MssqlIndexDependencies = """
         , affected AS (
             SELECT e.pos, i.object_id, i.index_id, i.name, s.name AS schema_name, t.name AS table_name FROM expected e
@@ -274,6 +288,13 @@ internal sealed record DmsIndexChanges(DmsReleaseIndex[] SourceOnly, DmsReleaseI
                 return new(
                     UpgradeState.Blocked,
                     $"Cannot rule out an object dependency on source index {expected[used.Value].QualifiedName}."
+                );
+            }
+            if (connection.ExecuteScalar<bool>(MssqlHasRestrictedMetadata, transaction: transaction))
+            {
+                return new(
+                    UpgradeState.Blocked,
+                    "Cannot verify all source index dependencies with the current catalog permissions."
                 );
             }
         }

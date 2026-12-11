@@ -77,6 +77,27 @@ internal class Given_the_pilot_index_changes(DatabaseProvider provider, string s
             if (!Postgres)
             {
                 LogRecords().Should().Be(before);
+                if (state is UpgradeState.Target)
+                {
+                    db.Connection.Execute(
+                        """
+                        CREATE USER target_reader WITHOUT LOGIN;
+                        GRANT VIEW DEFINITION TO target_reader;
+                        CREATE TABLE dbo.operator_settings (id int);
+                        DENY VIEW DEFINITION ON OBJECT::dbo.operator_settings TO target_reader;
+                        EXECUTE AS USER = 'target_reader';
+                        """,
+                        transaction: tx
+                    );
+                    try
+                    {
+                        _changes.Inspect(db.Connection, provider, tx).State.Should().Be(UpgradeState.Target);
+                    }
+                    finally
+                    {
+                        db.Connection.Execute("REVERT", transaction: tx);
+                    }
+                }
             }
         }
     }
@@ -303,7 +324,7 @@ internal class Given_a_sql_server_index_dependency_reader(string schemaSet)
     public void TearDown() => _source.Dispose();
 
     [Test]
-    public void It_reports_pending_indexes_with_a_native_cache_as_a_non_dbo_login_without_writes()
+    public void It_checks_index_dependencies_with_a_native_cache_as_a_non_dbo_login_without_writes()
     {
         const DatabaseProvider provider = DatabaseProvider.Mssql;
         using var cms = new CmsTestDatabase(provider);
@@ -381,18 +402,78 @@ internal class Given_a_sql_server_index_dependency_reader(string schemaSet)
             var identity = new DmsSchemaIdentity(DmsReleaseInventory.Load());
             using var output = new StringWriter();
             var command = UpgradeCommand.CreatePreflight(output, output, identity, new(identity));
-            int exit = command.Run(UpgradeMode.DryRun, selection);
-
-            Journal().Should().Equal(baseline);
-            ReleaseIndexes().Should().Equal(sourceIndexes);
-            exit.Should().Be(0, "{0}", output);
-            output
-                .ToString()
+            string DryRun(int expectedExit)
+            {
+                output.GetStringBuilder().Clear();
+                int exit = command.Run(UpgradeMode.DryRun, selection);
+                string diagnostic = output.ToString();
+                TestContext.Out.Write(diagnostic);
+                Journal().Should().Equal(baseline);
+                ReleaseIndexes().Should().Equal(sourceIndexes);
+                exit.Should().Be(expectedExit, "{0}", diagnostic);
+                diagnostic.Should().Contain("cms [Pending]");
+                return diagnostic;
+            }
+            DryRun(0)
                 .Should()
-                .Contain("cms [Pending]")
-                .And.Contain("district [Pending]")
+                .Contain("district [Pending]")
                 .And.Contain("v2 marker match the target")
                 .And.Contain("complete source index set requires migration");
+
+            db.Execute("CREATE SCHEMA reporting AUTHORIZATION dbo");
+            db.Execute(
+                $"""
+                CREATE ROLE reporting_readers;
+                ALTER ROLE reporting_readers ADD MEMBER {login};
+                CREATE TABLE reporting.settings (id int);
+                DENY VIEW DEFINITION ON OBJECT::reporting.settings TO {login};
+                """
+            );
+            const string restricted =
+                "Cannot verify all source index dependencies with the current catalog permissions.";
+            DryRun(1).Should().Contain("district [Blocked]").And.Contain(restricted);
+            db.Execute(
+                $"""
+                REVOKE VIEW DEFINITION ON OBJECT::reporting.settings FROM {login};
+                DENY VIEW DEFINITION ON SCHEMA::reporting TO reporting_readers;
+                """
+            );
+            // Check the schema restriction before any index-dependent reporting object exists.
+            DryRun(1).Should().Contain("district [Blocked]").And.Contain(restricted);
+
+            db.Execute($"CREATE SYNONYM reporting.operator_synonym FOR [{_index.Schema}].[{_index.Table}]");
+            db.Execute(
+                $"""
+                CREATE VIEW reporting.operator_view AS
+                SELECT [{_index.FirstKey}] FROM reporting.operator_synonym WITH (INDEX([{_index.Name}]))
+                """
+            );
+            db.Execute(
+                """
+                CREATE USER operator_reader WITHOUT LOGIN;
+                GRANT SELECT ON OBJECT::reporting.operator_view TO operator_reader;
+                """
+            );
+            using (var migrationReader = new SqlConnection(options.ConnectionString))
+            {
+                migrationReader
+                    .QuerySingle<int>(
+                        "SELECT COUNT(*) FROM sys.synonyms WHERE name = 'operator_synonym' AND schema_id = SCHEMA_ID('reporting')"
+                    )
+                    .Should()
+                    .Be(0);
+            }
+            using var operatorReader = new SqlConnection(primary.Primary.ConnectionString);
+            operatorReader.Open();
+            operatorReader.Execute("EXECUTE AS USER = 'operator_reader'");
+            operatorReader.QuerySingle<string>("SELECT USER_NAME()").Should().Be("operator_reader");
+            const string readView = "SELECT COUNT_BIG(*) FROM reporting.operator_view";
+            operatorReader.QuerySingle<long>(readView).Should().Be(0);
+
+            DryRun(1).Should().Contain("district [Blocked]").And.Contain(restricted);
+            operatorReader.QuerySingle<long>(readView).Should().Be(0);
+            db.Execute("REVOKE VIEW DEFINITION ON SCHEMA::reporting FROM reporting_readers");
+            DryRun(1).Should().Contain("district [Blocked]").And.Contain(_index.QualifiedName);
         }
         finally
         {
