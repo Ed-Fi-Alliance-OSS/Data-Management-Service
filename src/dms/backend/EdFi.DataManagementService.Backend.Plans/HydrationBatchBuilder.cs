@@ -1021,10 +1021,11 @@ public static class HydrationBatchBuilder
     /// so the carrier is cleared rather than left holding an earlier page's ids.
     /// </summary>
     /// <remarks>
-    /// The aggregate has exactly one input row, so <c>set_config</c> runs once, before any later
-    /// statement reads the carrier. The selected keys are read from the aggregate's own value rather than
-    /// from the carrier, and the anchors are aggregated in the same <c>DocumentId</c> order, so the two
-    /// arrays line up.
+    /// The aggregate has no <c>GROUP BY</c>, so it emits exactly one output row for any number of input
+    /// rows, zero included: <c>set_config</c> runs once, before any later statement reads the carrier,
+    /// and an empty page still clears it. The selected keys are read from the aggregate's own value
+    /// rather than from the carrier, and the anchors are aggregated in the same <c>DocumentId</c> order,
+    /// so the two arrays line up.
     /// </remarks>
     private static void AppendPgsqlQueryKeysetSelection(
         SqlWriter writer,

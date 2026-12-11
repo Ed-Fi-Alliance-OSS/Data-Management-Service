@@ -16,15 +16,15 @@ namespace EdFi.DataManagementService.Tests.Integration.Tests.Postgresql;
 
 /// <summary>
 /// Reads routed to a PostgreSQL read replica whose database refuses every write, as a hot standby or a
-/// read-only deployment does (DMS-1687).
+/// read-only deployment does.
 /// </summary>
 /// <remarks>
 /// The replica is seeded while it is still writable, then made read-only at the database level, so
 /// every session opened afterwards starts its transactions read-only. Every session that predates the
 /// setting, including one the setup holds open for the purpose, is terminated and its termination is
-/// verified, so no request can reach the replica through a writable session. Before DMS-1694 the
-/// PostgreSQL GET-many staged its page keyset in a temporary table, and this request failed with
-/// <c>25006: cannot execute DROP TABLE in a read-only transaction</c>.
+/// verified, so no request can reach the replica through a writable session. The PostgreSQL GET-many
+/// therefore has to select its page keyset without DDL: a GET-many that staged the keyset in a
+/// temporary table fails here with <c>25006: cannot execute DROP TABLE in a read-only transaction</c>.
 /// </remarks>
 public sealed class Given_Postgresql_DerivativeRouting_With_A_ReadOnly_Replica
     : PostgresqlApiIntegrationTestBase
@@ -247,8 +247,8 @@ public sealed class Given_Postgresql_DerivativeRouting_With_A_ReadOnly_Replica
     }
 
     /// <summary>
-    /// A new session on the replica starts read-only and refuses the temporary-table DDL that the
-    /// pre-DMS-1694 GET-many issued, with the same SQLSTATE that request failed with.
+    /// A new session on the replica starts read-only and refuses the temporary-table DDL that a GET-many
+    /// staging its page keyset in a temporary table would issue, with SQLSTATE 25006.
     /// </summary>
     private static async Task AssertNewSessionsAreReadOnlyAsync(string replicaConnectionString)
     {

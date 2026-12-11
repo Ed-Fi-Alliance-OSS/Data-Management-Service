@@ -24,11 +24,11 @@ namespace EdFi.DataManagementService.Backend.Plans.Tests.Unit;
 /// executor. A wrapped command must bind exactly what the command it wraps binds.
 /// </summary>
 /// <remarks>
-/// The wrapped SQL Server query-keyset case is the DMS-1694 regression: the binder chose the PostgreSQL
-/// keyset binding for any command that was not a <see cref="SqlCommand"/>, so a wrapped SQL Server command
-/// threw. The selected-page cases are compatibility hardening: selected-page binding already chose its
-/// provider by command type before DMS-1694, so a wrapped command was not bound like its provider then
-/// either. The single-document cases pin the provider-independent scalar binding, which is unchanged.
+/// The wrapped SQL Server query-keyset case guards the failure this fixture was written for: a binder that
+/// chooses the PostgreSQL keyset binding for any command that is not a <see cref="SqlCommand"/> throws on a
+/// wrapped SQL Server command. The selected-page cases are compatibility hardening: a binder that chooses
+/// the provider by command type binds a wrapped command unlike the command it wraps. The single-document
+/// cases pin the provider-independent scalar binding.
 /// </remarks>
 [TestFixture(SqlDialect.Mssql, false)]
 [TestFixture(SqlDialect.Mssql, true)]

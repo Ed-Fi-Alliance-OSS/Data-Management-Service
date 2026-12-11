@@ -884,7 +884,9 @@ FROM (SELECT set_config('dms.page_keyset', COALESCE(string_agg(CAST(p."DocumentI
 CROSS JOIN LATERAL unnest(CAST(string_to_array(c.keyset, ',') AS bigint[])) AS u("DocumentId");
 ```
 
-Every later PostgreSQL statement joins this relation as `<page keyset>` (emitted on one line):
+Every later PostgreSQL keyset reader joins this relation as `<page keyset>` (emitted on one line). The
+optional total-count query, emitted after the selecting statement when a total count is requested, runs
+its own count SQL independently of the carrier: it neither reads nor sets it.
 
 ```sql
 (SELECT u."DocumentId",
@@ -903,9 +905,10 @@ Every later PostgreSQL statement joins this relation as `<page keyset>` (emitted
   transaction read it: an explicit transaction, or the implicit transaction of one Npgsql batch.
   `set_config(…, true)` reverts at commit or rollback, so a pooled connection carries no ids into
   another request. A carrier never set reads as NULL and a reverted one as `''`; both yield zero rows.
-- **Zero-size page**: only the `page_ids` body changes, to
-  `SELECT CAST(NULL AS bigint) AS "DocumentId" WHERE 1 = 0`. The statement still runs, clears the
-  carrier to `''`, and returns an empty first result set.
+- **Zero-size page**: only the `page_ids` body changes. For an unanchored page it becomes
+  `SELECT CAST(NULL AS bigint) AS "DocumentId" WHERE 1 = 0`; an anchored page also selects
+  `CAST(NULL AS bigint) AS "ContentVersion"`, so the typed `ContentVersion` column is preserved. The
+  statement still runs, clears the carrier to `''`, and returns an empty first result set.
 - **No DDL**: no statement creates, fills, or drops a table, so all three batches can run in a
   read-only transaction. Production routing is narrower: a GET-many routed to a read replica or
   snapshot bypasses read acceleration, so only resource GET-many runs there.

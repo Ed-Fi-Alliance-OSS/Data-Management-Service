@@ -367,10 +367,9 @@ public class Given_A_Compiled_Pgsql_Resource_Query_Batch
         parameters.Where(PgsqlReplaySamples.IsKeyset).Should().NotBeEmpty();
         parameters
             .Where(PgsqlReplaySamples.IsKeyset)
+            .Select(parameter => (parameter.Value, IsTyped: parameter.ConfigureParameter is not null))
             .Should()
-            .OnlyContain(parameter =>
-                parameter.Value == DBNull.Value && parameter.ConfigureParameter != null
-            );
+            .OnlyContain(binding => binding.Value == DBNull.Value && binding.IsTyped);
     }
 
     [Test]
@@ -388,12 +387,13 @@ public class Given_A_Compiled_Pgsql_Resource_Query_Batch
 
         plan.SelectMany(replay => replay.Parameters)
             .Where(PgsqlReplaySamples.IsKeyset)
+            .Select(parameter =>
+                (parameter.Name, parameter.Value, IsTyped: parameter.ConfigureParameter is not null)
+            )
             .Should()
             .NotBeEmpty()
-            .And.OnlyContain(parameter =>
-                parameter.Name == "page_document_ids"
-                && Equals(parameter.Value, 7L)
-                && parameter.ConfigureParameter == null
+            .And.OnlyContain(binding =>
+                binding.Name == "page_document_ids" && Equals(binding.Value, 7L) && !binding.IsTyped
             );
     }
 }
@@ -985,8 +985,9 @@ public class Given_A_Pgsql_Partition_Boundary_Replay
                 options.WithStrictOrdering()
             );
         plan.SelectMany(replay => replay.Parameters)
+            .Select(parameter => parameter.ConfigureParameter is null)
             .Should()
-            .OnlyContain(parameter => parameter.ConfigureParameter == null, "no typed keyset is injected");
+            .OnlyContain(isUntyped => isUntyped, "no typed keyset is injected");
     }
 
     [Test]

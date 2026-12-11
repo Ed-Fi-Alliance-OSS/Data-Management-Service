@@ -116,9 +116,6 @@ public static partial class PlanSqlWriterExtensions
         var documentId = writer.Dialect.QuoteIdentifier(KeysetDocumentIdColumnName);
         var ordinal = writer.Dialect.QuoteIdentifier(HydrationSqlConventions.SelectedPageOrdinalColumnName);
 
-        // A one-row derived table rather than an array: the composite statement rewriter's lexer reads a
-        // '[' as the start of a bracketed identifier, so a parameter inside ARRAY[...] would be hidden
-        // from the rewrite that substitutes it.
         writer.Append(
             $"(SELECT CAST(@{relation.DocumentIdParameterName} AS bigint) AS {documentId}, CAST(NULL AS int) AS {ordinal}"
         );
