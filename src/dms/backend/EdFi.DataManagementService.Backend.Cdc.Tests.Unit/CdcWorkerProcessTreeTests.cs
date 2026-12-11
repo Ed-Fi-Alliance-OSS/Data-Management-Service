@@ -1038,7 +1038,7 @@ public sealed class Given_CdcWorkerProcessTree
                     exit = HoldKilledObserverAsync(id, exit);
                 }
                 observers.Add(id, exit);
-                return id == lastConfirmed.Id ? publishExit.Task : exit;
+                return id == lastConfirmed.Id ? Task.WhenAll(exit, publishExit.Task) : exit;
             }
         );
         try
@@ -1100,6 +1100,10 @@ public sealed class Given_CdcWorkerProcessTree
 
         LinuxSignalResult SendSignal(LinuxProcDirectory directory, int signal)
         {
+            if (signal == 0)
+            {
+                return directory.SendSignal(0);
+            }
             signal.Should().Be(9);
             var target = targets[directory];
             lock (attempts)
