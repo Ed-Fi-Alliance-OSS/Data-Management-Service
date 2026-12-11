@@ -35,6 +35,7 @@ internal static class RelationalWriteRowStatements
     /// <paramref name="omittedBindingIndexes"/> that a reduced statement never references.
     /// </summary>
     public static RelationalCommand BuildRowCommand(
+        SqlDialect dialect,
         TableWritePlan tableWritePlan,
         string sql,
         RelationalWriteMergedTableRow row,
@@ -47,7 +48,7 @@ internal static class RelationalWriteRowStatements
         ArgumentNullException.ThrowIfNull(row);
 
         List<RelationalParameter> parameters = new(tableWritePlan.ColumnBindings.Length);
-        InlinedValueSubstitutions substitutions = new(tableWritePlan, rootDocumentId);
+        InlinedValueSubstitutions substitutions = new(dialect, tableWritePlan, rootDocumentId);
 
         for (var bindingIndex = 0; bindingIndex < tableWritePlan.ColumnBindings.Length; bindingIndex++)
         {
@@ -83,6 +84,7 @@ internal static class RelationalWriteRowStatements
     }
 
     public static RelationalCommand BuildBatchCommand(
+        SqlDialect dialect,
         string sql,
         TableWritePlan tableWritePlan,
         IReadOnlyList<RelationalWriteMergedTableRow> rows,
@@ -96,7 +98,7 @@ internal static class RelationalWriteRowStatements
         ArgumentNullException.ThrowIfNull(rows);
 
         List<RelationalParameter> parameters = new(rowCount * tableWritePlan.ColumnBindings.Length);
-        InlinedValueSubstitutions substitutions = new(tableWritePlan, rootDocumentId);
+        InlinedValueSubstitutions substitutions = new(dialect, tableWritePlan, rootDocumentId);
 
         for (var rowIndex = 0; rowIndex < rowCount; rowIndex++)
         {
@@ -187,6 +189,7 @@ internal static class RelationalWriteRowStatements
     /// the sequence, or the root document id derived from an earlier statement of the same command.
     /// </summary>
     private sealed class InlinedValueSubstitutions(
+        SqlDialect dialect,
         TableWritePlan tableWritePlan,
         RelationalWriteRootDocumentIdSource rootDocumentId
     )
@@ -257,7 +260,7 @@ internal static class RelationalWriteRowStatements
         /// </summary>
         public string Apply(string sql) =>
             _hasInlinedParameter
-                ? RelationalParameterTokenRewriter.Rewrite(sql, _replacementsByBareName)
+                ? RelationalParameterTokenRewriter.Rewrite(sql, dialect, _replacementsByBareName)
                 : sql;
     }
 }

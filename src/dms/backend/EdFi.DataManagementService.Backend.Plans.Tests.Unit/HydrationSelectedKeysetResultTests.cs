@@ -14,13 +14,24 @@ using static EdFi.DataManagementService.Backend.Plans.Tests.Unit.HydrationBatchB
 namespace EdFi.DataManagementService.Backend.Plans.Tests.Unit;
 
 /// <summary>
-/// A query keyset materialization returns the ids it inserted, which is how a page's selected-keyset
-/// boundary leaves hydration without a second candidate query. GET-by-id keysets select nothing and
-/// keep their existing batch shape.
+/// A query keyset materialization returns the ids it inserted (SQL Server) or selected (PostgreSQL),
+/// which is how a page's selected-keyset boundary leaves hydration without a second candidate query.
+/// GET-by-id keysets select nothing and keep their existing batch shape.
 /// </summary>
 [TestFixture]
 public class Given_HydrationBatchBuilder_With_A_Query_Keyset_Materialization
 {
+    /// <summary>
+    /// The end of the PostgreSQL selecting statement for a page that carries no anchor: the selected ids
+    /// are read back from the value <c>set_config</c> stored, not from the carrier or from hydration.
+    /// </summary>
+    internal const string PgsqlSelectedIdsTail = """
+        )
+        SELECT u."DocumentId"
+        FROM (SELECT set_config('dms.page_keyset', COALESCE(string_agg(CAST(p."DocumentId" AS text), ',' ORDER BY p."DocumentId"), ''), true) AS keyset FROM page_ids p) c
+        CROSS JOIN LATERAL unnest(CAST(string_to_array(c.keyset, ',') AS bigint[])) AS u("DocumentId");
+        """;
+
     private string _pgsqlBatch = null!;
     private string _mssqlBatch = null!;
 
@@ -32,16 +43,12 @@ public class Given_HydrationBatchBuilder_With_A_Query_Keyset_Materialization
     }
 
     [Test]
-    public void It_returns_the_inserted_ids_from_a_pgsql_returning_clause()
+    public void It_returns_the_selected_ids_from_the_pgsql_selecting_statement()
     {
-        _pgsqlBatch
-            .Should()
-            .Contain(
-                """
-                INSERT INTO "page" ("DocumentId")
-                SELECT "DocumentId" FROM page_ids RETURNING "DocumentId";
-                """
-            );
+        _pgsqlBatch.Should().StartWith("WITH page_ids AS (\n");
+        _pgsqlBatch.Should().Contain(PgsqlSelectedIdsTail);
+        _pgsqlBatch.Should().NotContain("INSERT INTO");
+        _pgsqlBatch.Should().NotContain("RETURNING");
     }
 
     [Test]
@@ -70,7 +77,7 @@ public class Given_HydrationBatchBuilder_With_A_Query_Keyset_Materialization
     {
         AssertSelectedIdsPrecedeDocumentMetadata(
             _pgsqlBatch,
-            "RETURNING \"DocumentId\";",
+            "AS u(\"DocumentId\");",
             "\"dms\".\"Document\""
         );
         AssertSelectedIdsPrecedeDocumentMetadata(
@@ -96,7 +103,7 @@ public class Given_HydrationBatchBuilder_With_A_Query_Keyset_Materialization
 
         AssertSelectedIdsPrecedeDocumentMetadata(
             pgsqlBatchWithTotalCount,
-            "RETURNING \"DocumentId\";",
+            "AS u(\"DocumentId\");",
             "SELECT COUNT(1)"
         );
         AssertSelectedIdsPrecedeDocumentMetadata(
@@ -225,14 +232,9 @@ public class Given_HydrationBatchBuilder_With_A_Content_Version_Anchored_Query_K
         );
 
     [Test]
-    public void It_adds_a_nullable_anchor_column_to_the_pgsql_keyset_table()
+    public void It_creates_no_pgsql_keyset_table_for_the_anchor()
     {
-        BuildAnchoredBatch(SqlDialect.Pgsql)
-            .Should()
-            .Contain(
-                "CREATE TEMP TABLE \"page\" (\"DocumentId\" bigint PRIMARY KEY, \"Ordinal\" int NULL, "
-                    + "\"ContentVersion\" bigint NULL) ON COMMIT DROP;"
-            );
+        BuildAnchoredBatch(SqlDialect.Pgsql).Should().NotContain("CREATE");
     }
 
     [Test]
@@ -247,14 +249,16 @@ public class Given_HydrationBatchBuilder_With_A_Content_Version_Anchored_Query_K
     }
 
     [Test]
-    public void It_inserts_and_returns_both_columns_on_pgsql()
+    public void It_returns_both_columns_on_pgsql_with_the_anchors_aggregated_in_document_id_order()
     {
         BuildAnchoredBatch(SqlDialect.Pgsql)
             .Should()
             .Contain(
                 """
-                INSERT INTO "page" ("DocumentId", "ContentVersion")
-                SELECT "DocumentId", "ContentVersion" FROM page_ids RETURNING "DocumentId", "ContentVersion";
+                )
+                SELECT u."DocumentId", u."ContentVersion"
+                FROM (SELECT set_config('dms.page_keyset', COALESCE(string_agg(CAST(p."DocumentId" AS text), ',' ORDER BY p."DocumentId"), ''), true) AS keyset, array_agg(p."ContentVersion" ORDER BY p."DocumentId") AS anchors FROM page_ids p) c
+                CROSS JOIN LATERAL unnest(CAST(string_to_array(c.keyset, ',') AS bigint[]), c.anchors) AS u("DocumentId", "ContentVersion");
                 """
             );
     }
@@ -297,10 +301,14 @@ public class Given_HydrationBatchBuilder_With_A_Content_Version_Anchored_Query_K
         // column count as any other anchored page or the reader takes an ordinal that is not there.
         BuildAnchoredBatch(SqlDialect.Pgsql, pageSize: 0L)
             .Should()
-            .Contain(
+            .StartWith(
                 """
-                INSERT INTO "page" ("DocumentId", "ContentVersion")
-                SELECT CAST(NULL AS bigint) AS "DocumentId", CAST(NULL AS bigint) AS "ContentVersion" WHERE 1 = 0 RETURNING "DocumentId", "ContentVersion";
+                WITH page_ids AS (
+                SELECT CAST(NULL AS bigint) AS "DocumentId", CAST(NULL AS bigint) AS "ContentVersion" WHERE 1 = 0
+                )
+                SELECT u."DocumentId", u."ContentVersion"
+                FROM (SELECT set_config('dms.page_keyset', COALESCE(string_agg(CAST(p."DocumentId" AS text), ',' ORDER BY p."DocumentId"), ''), true) AS keyset, array_agg(p."ContentVersion" ORDER BY p."DocumentId") AS anchors FROM page_ids p) c
+                CROSS JOIN LATERAL unnest(CAST(string_to_array(c.keyset, ',') AS bigint[]), c.anchors) AS u("DocumentId", "ContentVersion");
                 """
             );
         BuildAnchoredBatch(SqlDialect.Mssql, pageSize: 0L)
@@ -354,29 +362,38 @@ public class Given_HydrationBatchBuilder_With_A_Content_Version_Anchored_Query_K
 public class Given_A_Keyset_That_Carries_No_Anchor
 {
     [Test]
-    public void It_creates_the_pgsql_keyset_table_with_no_anchor_column()
+    public void It_selects_no_pgsql_anchor_column()
     {
-        var expected =
-            "CREATE TEMP TABLE \"page\" (\"DocumentId\" bigint PRIMARY KEY, \"Ordinal\" int NULL) "
-            + "ON COMMIT DROP;";
+        foreach (
+            var batch in new[]
+            {
+                Given_HydrationBatchBuilder_With_A_Query_Keyset_Materialization.BuildCursorQueryBatch(
+                    SqlDialect.Pgsql,
+                    25L
+                ),
+                Given_HydrationBatchBuilder_With_A_Query_Keyset_Materialization.BuildTraditionalQueryBatch(
+                    SqlDialect.Pgsql,
+                    25L
+                ),
+            }
+        )
+        {
+            batch
+                .Should()
+                .Contain(
+                    Given_HydrationBatchBuilder_With_A_Query_Keyset_Materialization.PgsqlSelectedIdsTail
+                );
+            batch.Should().NotContain("anchors");
+        }
 
-        Given_HydrationBatchBuilder_With_A_Query_Keyset_Materialization
-            .BuildCursorQueryBatch(SqlDialect.Pgsql, 25L)
-            .Should()
-            .Contain(expected);
-        Given_HydrationBatchBuilder_With_A_Query_Keyset_Materialization
-            .BuildTraditionalQueryBatch(SqlDialect.Pgsql, 25L)
-            .Should()
-            .Contain(expected);
-        HydrationBatchBuilder
-            .Build(
-                BuildTestReadPlan(SqlDialect.Pgsql),
-                new PageKeysetSpec.Single(42L),
-                SqlDialect.Pgsql,
-                new HydrationExecutionOptions(UseSingleDocumentFastPath: false)
-            )
-            .Should()
-            .Contain(expected);
+        var singleDocumentBatch = HydrationBatchBuilder.Build(
+            BuildTestReadPlan(SqlDialect.Pgsql),
+            new PageKeysetSpec.Single(42L),
+            SqlDialect.Pgsql,
+            new HydrationExecutionOptions(UseSingleDocumentFastPath: false)
+        );
+        singleDocumentBatch.Should().NotContain("CREATE");
+        singleDocumentBatch.Should().NotContain("set_config");
     }
 
     [Test]
@@ -408,7 +425,8 @@ public class Given_A_Keyset_That_Carries_No_Anchor
 /// A zero-size page selects nothing, so it materializes the empty keyset instead of running the
 /// candidate query for zero rows — the behavior traditional paging already had, now reached by a
 /// cursor page size as well. The selected-id result set is still emitted, with no rows, so the
-/// positions of every later result set are independent of selection size.
+/// positions of every later result set are independent of selection size. On PostgreSQL the same
+/// selecting statement runs over an empty selection, so the carrier is cleared.
 /// </summary>
 [TestFixture]
 public class Given_HydrationBatchBuilder_With_A_Zero_Size_Query_Keyset
@@ -423,11 +441,9 @@ public class Given_HydrationBatchBuilder_With_A_Zero_Size_Query_Keyset
 
         batch
             .Should()
-            .Contain(
-                """
-                INSERT INTO "page" ("DocumentId")
-                SELECT CAST(NULL AS bigint) AS "DocumentId" WHERE 1 = 0 RETURNING "DocumentId";
-                """
+            .StartWith(
+                "WITH page_ids AS (\nSELECT CAST(NULL AS bigint) AS \"DocumentId\" WHERE 1 = 0\n"
+                    + Given_HydrationBatchBuilder_With_A_Query_Keyset_Materialization.PgsqlSelectedIdsTail
             );
     }
 
@@ -464,7 +480,12 @@ public class Given_HydrationBatchBuilder_With_A_Zero_Size_Query_Keyset
                 limit: 0L
             );
 
-        pgsqlBatch.Should().Contain("WHERE 1 = 0 RETURNING \"DocumentId\";");
+        pgsqlBatch
+            .Should()
+            .StartWith(
+                "WITH page_ids AS (\nSELECT CAST(NULL AS bigint) AS \"DocumentId\" WHERE 1 = 0\n"
+                    + Given_HydrationBatchBuilder_With_A_Query_Keyset_Materialization.PgsqlSelectedIdsTail
+            );
         mssqlBatch.Should().Contain("OUTPUT INSERTED.[DocumentId]");
         mssqlBatch.Should().Contain("WHERE 1 = 0;");
     }
@@ -478,7 +499,18 @@ public class Given_HydrationBatchBuilder_With_A_Zero_Size_Query_Keyset
             pageSize: 0L
         );
 
-        batch.Should().NotContain("WITH page_ids AS (");
+        // PostgreSQL keeps the selecting statement over an empty selection, so it still clears the carrier.
+        if (dialect == SqlDialect.Mssql)
+        {
+            batch.Should().NotContain("WITH page_ids AS (");
+        }
+        else
+        {
+            batch
+                .Should()
+                .Contain("WITH page_ids AS (\nSELECT CAST(NULL AS bigint) AS \"DocumentId\" WHERE 1 = 0\n)");
+        }
+
         batch.Should().NotContain("@cursorMin");
         batch.Should().NotContain("@pageSize");
     }

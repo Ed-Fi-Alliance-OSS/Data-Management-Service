@@ -418,7 +418,7 @@ public class Given_NormalizedPlanContractCodec : WritePlanCompilerTestBase
         decodedTablePlan.SelectByKeysetSql.Should().Be(sourceTablePlan.SelectByKeysetSql);
         decodedTablePlan.SelectBySingleDocumentSql.Should().Be(sourceTablePlan.SelectBySingleDocumentSql);
 
-        decoded.KeysetTable.Table.Name.Should().Be(_readPlan.KeysetTable.Table.Name);
+        decoded.KeysetTable.Table.Should().Be(_readPlan.KeysetTable.Table);
         decoded.KeysetTable.DocumentIdColumnName.Should().Be(_readPlan.KeysetTable.DocumentIdColumnName);
 
         var sourceReferenceBinding = _readPlan
@@ -1598,15 +1598,20 @@ public class Given_NormalizedPlanContractCodec : WritePlanCompilerTestBase
     public void It_should_fail_fast_when_keyset_temp_table_name_is_not_supported()
     {
         var encoded = NormalizedPlanContractCodec.Encode(_readPlan);
-        var pgsqlKeysetTempTableName = KeysetTableConventions
-            .GetKeysetTableContract(SqlDialect.Pgsql)
-            .Table.Name;
         var mssqlKeysetTempTableName = KeysetTableConventions
             .GetKeysetTableContract(SqlDialect.Mssql)
-            .Table.Name;
+            .Table.Should()
+            .BeOfType<SqlRelationRef.TempTable>()
+            .Subject.Name;
         var mutated = encoded with
         {
-            KeysetTable = encoded.KeysetTable with { TempTableName = "KeysetPage" },
+            // The fixture plan is PostgreSQL, so its page keyset fields are cleared to name only a temp table.
+            KeysetTable = encoded.KeysetTable with
+            {
+                TempTableName = "KeysetPage",
+                PgsqlDocumentIdsParameterName = null,
+                PgsqlCarrierSettingName = null,
+            },
         };
 
         var act = () => NormalizedPlanContractCodec.Decode(mutated, _model);
@@ -1614,8 +1619,92 @@ public class Given_NormalizedPlanContractCodec : WritePlanCompilerTestBase
         var exception = act.Should().Throw<ArgumentException>().Which;
         exception.ParamName.Should().Contain(nameof(KeysetTableContractDto.TempTableName));
         exception.Message.Should().Contain("Unsupported keyset temp table name");
-        exception.Message.Should().Contain(pgsqlKeysetTempTableName);
         exception.Message.Should().Contain(mssqlKeysetTempTableName);
+        exception.Message.Should().NotContain("'page'");
+    }
+
+    [Test]
+    public void It_should_round_trip_a_pgsql_page_keyset_relation()
+    {
+        var readPlan = _readPlan with
+        {
+            KeysetTable = new KeysetTableContract(
+                new SqlRelationRef.PgsqlPageKeyset(
+                    KeysetTableConventions.PgsqlDocumentIdsParameterName,
+                    KeysetTableConventions.PgsqlCarrierSettingName
+                ),
+                new DbColumnName("DocumentId")
+            ),
+        };
+
+        var encoded = NormalizedPlanContractCodec.Encode(readPlan);
+        var decoded = NormalizedPlanContractCodec.Decode(encoded, _model);
+
+        encoded
+            .KeysetTable.Should()
+            .Be(new KeysetTableContractDto(null, "DocumentId", "page_document_ids", "dms.page_keyset"));
+        NormalizedPlanDtoJson
+            .EmitCanonicalJson(encoded)
+            .Should()
+            .Contain("\"relation_kind\": \"pgsql_page_keyset\"")
+            .And.Contain("\"document_ids_parameter_name\": \"page_document_ids\"")
+            .And.Contain("\"carrier_setting_name\": \"dms.page_keyset\"")
+            .And.NotContain("temp_table_name");
+        decoded.KeysetTable.Should().Be(readPlan.KeysetTable);
+    }
+
+    [Test]
+    public void It_should_fail_fast_when_a_pgsql_page_keyset_relation_is_not_supported()
+    {
+        var encoded = NormalizedPlanContractCodec.Encode(_readPlan);
+        var mutated = encoded with
+        {
+            KeysetTable = new KeysetTableContractDto(
+                null,
+                "DocumentId",
+                "page_document_ids",
+                "dms.other_keyset"
+            ),
+        };
+
+        var act = () => NormalizedPlanContractCodec.Decode(mutated, _model);
+
+        act.Should().Throw<ArgumentException>().WithMessage("*Unsupported PostgreSQL page keyset relation*");
+    }
+
+    [Test]
+    public void It_should_fail_fast_when_a_keyset_names_both_a_temp_table_and_a_pgsql_page_keyset()
+    {
+        var encoded = NormalizedPlanContractCodec.Encode(_readPlan);
+        var mutated = encoded with
+        {
+            KeysetTable = new KeysetTableContractDto(
+                "page",
+                "DocumentId",
+                "page_document_ids",
+                "dms.page_keyset"
+            ),
+        };
+
+        var act = () => NormalizedPlanContractCodec.Decode(mutated, _model);
+
+        act.Should().Throw<ArgumentException>().WithMessage("*not both*");
+    }
+
+    [Test]
+    public void It_should_refuse_to_encode_a_keyset_relation_that_no_read_plan_compiles()
+    {
+        var readPlan = _readPlan with
+        {
+            KeysetTable = new KeysetTableContract(
+                new SqlRelationRef.MssqlJsonPageKeyset(KeysetTableConventions.MssqlCarrierVariableName),
+                new DbColumnName("DocumentId")
+            ),
+        };
+
+        var act = () => NormalizedPlanContractCodec.Encode(readPlan);
+
+        act.Should().Throw<ArgumentException>().WithMessage("*not a compiled read-plan keyset*");
     }
 
     [Test]

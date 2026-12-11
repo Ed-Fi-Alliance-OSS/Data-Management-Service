@@ -118,6 +118,8 @@ public sealed class ReplayTarget : IAsyncDisposable
 /// measured executions over that phase's wall time. An optional window (a counter window) wraps the
 /// measured phase only. Every result set is read to the end, as the
 /// production reader does. A failed execution is counted, not retried.
+/// When <c>measuredBackendPids</c> is given, each measured execution adds the backend pid of the
+/// PostgreSQL connection it leased, read from the connection rather than queried.
 /// </summary>
 public static class KeysetReplay
 {
@@ -127,7 +129,8 @@ public static class KeysetReplay
         int concurrency,
         int warmupPerWorker,
         int iterationsPerWorker,
-        Func<Func<Task>, Task>? measuredPhaseWindow = null
+        Func<Func<Task>, Task>? measuredPhaseWindow = null,
+        ICollection<int>? measuredBackendPids = null
     )
     {
         ArgumentOutOfRangeException.ThrowIfLessThan(concurrency, 1);
@@ -136,12 +139,20 @@ public static class KeysetReplay
         List<string> errorSamples = [];
         int errors = 0;
 
-        async Task<double?> ExecuteOnceAsync()
+        async Task<double?> ExecuteOnceAsync(bool measured)
         {
             long start = Stopwatch.GetTimestamp();
             try
             {
                 await using DbConnection connection = await target.OpenAsync();
+                if (measured && measuredBackendPids is not null && connection is NpgsqlConnection leased)
+                {
+                    lock (measuredBackendPids)
+                    {
+                        measuredBackendPids.Add(leased.ProcessID);
+                    }
+                }
+
                 IReadOnlyList<long> firstResultIds = await ExecuteAsync(connection, batch);
                 if (batch.SecondPhase is not null)
                 {
@@ -172,7 +183,7 @@ public static class KeysetReplay
                 {
                     for (int iteration = 0; iteration < warmupPerWorker; iteration++)
                     {
-                        await ExecuteOnceAsync();
+                        await ExecuteOnceAsync(measured: false);
                     }
                 })
         );
@@ -191,7 +202,7 @@ public static class KeysetReplay
                     {
                         for (int iteration = 0; iteration < iterationsPerWorker; iteration++)
                         {
-                            double? elapsed = await ExecuteOnceAsync();
+                            double? elapsed = await ExecuteOnceAsync(measured: true);
                             if (elapsed is double value)
                             {
                                 lock (samples)

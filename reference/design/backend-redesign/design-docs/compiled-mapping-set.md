@@ -730,13 +730,14 @@ For a read request targeting resource `R`:
      - return `DocumentId` only (optionally also compile/execute a `TotalCountSql` for `totalCount=true`).
 
 3. **Hydrate relational rows (page-sized, batched)**
-   - Materialize the page keyset in a dialect-appropriate structure (temp table / table variable) with a single `BIGINT` `DocumentId` column:
-     - GET by id: insert the single resolved `DocumentId`.
-     - Query: insert the output of the compiled “page DocumentId SQL” (which already applies filters + ordering + paging).
+   - Select the page keyset, a relation with a `BIGINT` `DocumentId` column (and a nullable `Ordinal`), in a per-dialect form (see [flattening-reconstitution.md](flattening-reconstitution.md) §6.1):
+     - GET by id: select no keyset; the single-document fast path filters each statement on the resolved `DocumentId` directly.
+     - Query: run the compiled “page DocumentId SQL” (which already applies filters + ordering + paging) once. PostgreSQL stores the selected ids in the transaction-local carrier `dms.page_keyset` and issues no DDL; SQL Server inserts them into the `#page` temp table.
    - Execute one batched DB command that yields multiple result sets by concatenating:
-     1) **keyset materialization SQL** (create/clear + insert `DocumentId`s),
-     2) a `SELECT` of `dms.Document` joined to the keyset and the compiled resource root by `DocumentId` (document UUID, document `ContentVersion`, authoritative root `ContentLastModifiedAt`, and resource key id used to compose response metadata), and
-     3) one `SELECT` per `DbTableModel` in `ResourceReadPlan.Model.TablesInDependencyOrder`, using each table’s compiled `TableReadPlan.SelectByKeysetSql` (each `SELECT` joins the table to the keyset to return all rows for the page).
+     1) for a query keyset only, **keyset selection SQL**, which returns the selected keys as the first result set (PostgreSQL: the statement that sets the carrier; SQL Server: create/clear `#page` + insert `DocumentId`s), followed by the `TotalCountSql` result when `totalCount=true`; GET by id selects no keyset and returns neither,
+     2) a `SELECT` of `dms.Document` joined to the keyset (GET by id: filtered on the resolved `DocumentId`) and the compiled resource root by `DocumentId` (document UUID, document `ContentVersion`, authoritative root `ContentLastModifiedAt`, and resource key id used to compose response metadata), and
+     3) one `SELECT` per `DbTableModel` in `ResourceReadPlan.Model.TablesInDependencyOrder`, using each table’s compiled `TableReadPlan.SelectByKeysetSql` (each `SELECT` joins the table to the keyset to return all rows for the page; GET by id uses `TableReadPlan.SelectBySingleDocumentSql`).
+   - Standalone hydration (outside a write session) also adds two document-version fences: a leading fence immediately before the `dms.Document` `SELECT`, after the selected keys and count when present, and a trailing fence after the last representation query. So GET by id returns the leading fence first and the `dms.Document` `SELECT` second; single-document hydration inside a write session has no fences and starts at the `dms.Document` `SELECT`.
    - Read result sets in order using `DbDataReader.NextResult()` / `QueryMultiple`, mapping each result set to the corresponding table model in the same order used to build the batch.
    - Each `SelectByKeysetSql` must emit rows ordered by root document scope, then immediate parent scope where applicable, then `Ordinal`, so reconstitution can assemble arrays deterministically.
    - Each `SelectByKeysetSql` must emit its select-list in a stable order consistent with the table model (so readers can consume by ordinal without name-based mapping).

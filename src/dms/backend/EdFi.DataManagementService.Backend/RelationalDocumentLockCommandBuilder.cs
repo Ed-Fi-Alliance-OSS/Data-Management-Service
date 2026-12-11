@@ -49,6 +49,7 @@ internal static class RelationalDocumentLockCommandBuilder
         return new RelationalCommand(
             RelationalParameterTokenRewriter.Rewrite(
                 BuildContentVersionWithDocumentCacheEnqueueOutcomeSql(dialect),
+                dialect,
                 new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 {
                     [RelationalParameterTokenRewriter.BareName(DocumentIdParameterName)] = documentIdSql,

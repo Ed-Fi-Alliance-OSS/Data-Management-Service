@@ -438,7 +438,7 @@ public class Given_The_Natural_Key_Capture_Predicate_Builder
             NaturalKeyCaptureTestIdentities.Grade,
             NaturalKeyCaptureTestIdentities.GradeIdentity()
         );
-        var allocator = new RelationalCompositeParameterAllocator();
+        var allocator = new RelationalCompositeParameterAllocator(dialect);
 
         (lookupSource is null).Should().Be(dialect == SqlDialect.Pgsql);
 

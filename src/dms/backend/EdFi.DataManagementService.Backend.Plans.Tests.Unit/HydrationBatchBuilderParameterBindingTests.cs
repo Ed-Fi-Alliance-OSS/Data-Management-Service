@@ -34,7 +34,7 @@ public class Given_HydrationBatchBuilder_Query_Parameter_Binding
     [Test]
     public void It_should_bind_scalar_parameters_once_when_shared_by_page_and_total_count_sql()
     {
-        var command = new RecordingDbCommand(new DataTable().CreateDataReader());
+        using var command = new NpgsqlCommand();
         var keyset = new PageKeysetSpec.Query(
             CreateQueryPlan(
                 pageParametersInOrder:
@@ -59,10 +59,11 @@ public class Given_HydrationBatchBuilder_Query_Parameter_Binding
 
         HydrationBatchBuilder.AddParameters(command, keyset);
 
-        command.Parameters.Count.Should().Be(3);
+        command.Parameters.Count.Should().Be(4);
         command.Parameters.Contains("@schoolYear").Should().BeTrue();
         command.Parameters.Contains("@offset").Should().BeTrue();
         command.Parameters.Contains("@limit").Should().BeTrue();
+        AssertPgsqlQueryKeysetArrayParameter(command);
         command.Parameters["@schoolYear"].Value.Should().Be(DBNull.Value);
         command.Parameters["@offset"].Value.Should().Be(0L);
         command.Parameters["@limit"].Value.Should().Be(25L);
@@ -91,8 +92,8 @@ public class Given_HydrationBatchBuilder_Query_Parameter_Binding
             ["pageSize"] = 25L,
         };
 
-        var anchoredCommand = new RecordingDbCommand(new DataTable().CreateDataReader());
-        var unanchoredCommand = new RecordingDbCommand(new DataTable().CreateDataReader());
+        using var anchoredCommand = new NpgsqlCommand();
+        using var unanchoredCommand = new NpgsqlCommand();
 
         HydrationBatchBuilder.AddParameters(
             anchoredCommand,
@@ -151,12 +152,13 @@ public class Given_HydrationBatchBuilder_Query_Parameter_Binding
 
         HydrationBatchBuilder.AddParameters(command, keyset);
 
-        command.Parameters.Count.Should().Be(3);
+        command.Parameters.Count.Should().Be(4);
         command.Parameters.Contains("@ClaimEducationOrganizationIds").Should().BeTrue();
         command
             .Parameters["@ClaimEducationOrganizationIds"]
             .Value.Should()
             .BeEquivalentTo(new long[] { 10L, 20L, 30L });
+        AssertPgsqlQueryKeysetArrayParameter(command);
     }
 
     [Test]
@@ -188,7 +190,8 @@ public class Given_HydrationBatchBuilder_Query_Parameter_Binding
 
         HydrationBatchBuilder.AddParameters(command, keyset);
 
-        command.Parameters.Count.Should().Be(3);
+        command.Parameters.Count.Should().Be(4);
+        AssertPgsqlQueryKeysetArrayParameter(command);
         command.Parameters.Contains("@namespacePrefixes").Should().BeTrue();
         command
             .Parameters["@namespacePrefixes"]
@@ -231,7 +234,8 @@ public class Given_HydrationBatchBuilder_Query_Parameter_Binding
 
         HydrationBatchBuilder.AddParameters(command, keyset);
 
-        command.Parameters.Count.Should().Be(3);
+        command.Parameters.Count.Should().Be(4);
+        AssertPgsqlQueryKeysetArrayParameter(command);
         command.Parameters.Contains("@ownershipTokenIds").Should().BeTrue();
         command
             .Parameters["@ownershipTokenIds"]
@@ -471,6 +475,18 @@ public class Given_HydrationBatchBuilder_Query_Parameter_Binding
                 "Hydration query keyset parameter 'ClaimEducationOrganizationIds' requires an IReadOnlyList<long> runtime value."
             );
         command.Parameters.Count.Should().Be(0);
+    }
+
+    /// <summary>
+    /// A PostgreSQL query keyset binds its planned parameters plus one typed <c>NULL</c> page keyset
+    /// array, last, so its readers read the carrier the selecting statement set.
+    /// </summary>
+    private static void AssertPgsqlQueryKeysetArrayParameter(NpgsqlCommand command)
+    {
+        var parameter = command.Parameters[^1];
+        parameter.ParameterName.Should().Be("@page_document_ids");
+        parameter.NpgsqlDbType.Should().Be(HydrationBatchBuilderTestHelper.PgsqlBigintArrayDbType);
+        parameter.Value.Should().Be(DBNull.Value);
     }
 
     private static PageDocumentIdSqlPlan CreateQueryPlan(

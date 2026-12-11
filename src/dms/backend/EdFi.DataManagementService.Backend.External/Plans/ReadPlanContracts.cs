@@ -138,11 +138,12 @@ public sealed record TableReadPlan
 }
 
 /// <summary>
-/// Names the materialized keyset table and its <c>DocumentId</c> column used by hydration SQL.
+/// Names the page keyset relation, and its <c>DocumentId</c> column, that hydration SQL joins. The relation
+/// is per dialect: a keyset temporary table, or a derived relation that issues no DDL.
 /// </summary>
-/// <param name="Table">Keyset temporary table relation.</param>
-/// <param name="DocumentIdColumnName">Keyset table <c>DocumentId</c> column name.</param>
-public sealed record KeysetTableContract(SqlRelationRef.TempTable Table, DbColumnName DocumentIdColumnName);
+/// <param name="Table">Page keyset relation.</param>
+/// <param name="DocumentIdColumnName">Keyset relation <c>DocumentId</c> column name.</param>
+public sealed record KeysetTableContract(SqlRelationRef Table, DbColumnName DocumentIdColumnName);
 
 /// <summary>
 /// Page-batched document-reference auxiliary lookup plan. Emits a single result set of

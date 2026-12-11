@@ -33,6 +33,14 @@ internal sealed class RelationalQueryPageKeysetPlanner(SqlDialect dialect)
 
     private readonly PageDocumentIdSqlCompiler _sqlCompiler = new(dialect);
 
+    /// <summary>
+    /// Names the hydration batches that embed a paged plan bind beside the plan's own parameters. Only
+    /// PostgreSQL binds one: the page keyset array its compiled keyset readers read. Partition-boundary
+    /// planning embeds in no hydration batch and reserves none.
+    /// </summary>
+    private IReadOnlyList<string> HydrationKeysetParameterNames { get; } =
+        dialect is SqlDialect.Pgsql ? [KeysetTableConventions.PgsqlDocumentIdsParameterName] : [];
+
     public PageKeysetSpec.Query Plan(
         DbTableModel rootTable,
         RelationalQueryPreprocessingResult preprocessingResult,
@@ -54,7 +62,8 @@ internal sealed class RelationalQueryPageKeysetPlanner(SqlDialect dialect)
             out var emptyPageReason,
             comparisonOperatorResolver,
             changeVersionRange,
-            resourceTables
+            resourceTables,
+            HydrationKeysetParameterNames
         );
 
         return plannedCandidates is null
@@ -87,7 +96,8 @@ internal sealed class RelationalQueryPageKeysetPlanner(SqlDialect dialect)
             out emptyPageReason,
             comparisonOperatorResolver,
             changeVersionRange,
-            resourceTables
+            resourceTables,
+            HydrationKeysetParameterNames
         );
 
         plannedQuery = plannedCandidates is null ? null : ToPageKeysetSpec(plannedCandidates);
@@ -152,7 +162,8 @@ internal sealed class RelationalQueryPageKeysetPlanner(SqlDialect dialect)
         out string? emptyPageReason,
         Func<PreprocessedRelationalQueryElement, QueryComparisonOperator>? comparisonOperatorResolver = null,
         ChangeVersionRange? changeVersionRange = null,
-        IReadOnlyList<DbTableModel>? resourceTables = null
+        IReadOnlyList<DbTableModel>? resourceTables = null,
+        IReadOnlyList<string>? hydrationKeysetParameterNames = null
     )
     {
         ArgumentNullException.ThrowIfNull(rootTable);
@@ -183,7 +194,7 @@ internal sealed class RelationalQueryPageKeysetPlanner(SqlDialect dialect)
         var parameterNamesByIndex = DeriveParameterNames(
             preprocessingResult.QueryElementsInOrder,
             authorization,
-            foldedMode.OwnedParameterNames
+            [.. foldedMode.OwnedParameterNames, .. hydrationKeysetParameterNames ?? []]
         );
         var predicates = new List<QueryValuePredicate>(preprocessingResult.QueryElementsInOrder.Count + 2);
         // Every predicate on one collection table goes into that table's single EXISTS, so all of them
@@ -670,8 +681,9 @@ internal sealed class RelationalQueryPageKeysetPlanner(SqlDialect dialect)
 
     /// <summary>
     /// Allocates filter parameter names, reserving only the names the active candidate mode actually
-    /// emits. Reserving another mode's names would suffix a filter parameter over a collision this
-    /// query does not have, which would move the SQL of a mode that has no stake in the name.
+    /// emits, together with any name the hydration batch embedding a paged plan binds beside it.
+    /// Reserving another mode's names would suffix a filter parameter over a collision this query does
+    /// not have, which would move the SQL of a mode that has no stake in the name.
     /// </summary>
     private static IReadOnlyList<string> DeriveParameterNames(
         IReadOnlyList<PreprocessedRelationalQueryElement> queryElementsInOrder,

@@ -6,14 +6,34 @@
 namespace EdFi.DataManagementService.Backend.External.Plans;
 
 /// <summary>
-/// Deterministic conventions for read-plan keyset table contracts.
+/// Deterministic conventions for read-plan keyset relation contracts.
 /// </summary>
 public static class KeysetTableConventions
 {
-    private static readonly DbColumnName DocumentIdColumnName = new("DocumentId");
+    /// <summary>
+    /// Bare name of the PostgreSQL <c>bigint[]</c> parameter that a page keyset relation reads.
+    /// </summary>
+    public const string PgsqlDocumentIdsParameterName = "page_document_ids";
+
+    /// <summary>
+    /// Name of the PostgreSQL transaction-local setting that carries a query keyset's selected ids.
+    /// </summary>
+    public const string PgsqlCarrierSettingName = "dms.page_keyset";
+
+    /// <summary>
+    /// Bare name of the SQL Server batch variable that carries the candidate-metadata page as JSON.
+    /// </summary>
+    public const string MssqlCarrierVariableName = "page_keyset";
+
+    /// <summary>
+    /// Name of the document-id column every keyset relation exposes, for every dialect.
+    /// </summary>
+    public const string DocumentIdColumnNameValue = "DocumentId";
+
+    private static readonly DbColumnName DocumentIdColumnName = new(DocumentIdColumnNameValue);
 
     private static readonly KeysetTableContract PgsqlKeysetTableContract = new(
-        Table: new SqlRelationRef.TempTable("page"),
+        Table: new SqlRelationRef.PgsqlPageKeyset(PgsqlDocumentIdsParameterName, PgsqlCarrierSettingName),
         DocumentIdColumnName: DocumentIdColumnName
     );
 
@@ -23,7 +43,7 @@ public static class KeysetTableConventions
     );
 
     /// <summary>
-    /// Returns the dialect-specific keyset table contract used by hydration executors.
+    /// Returns the dialect-specific keyset relation contract used by hydration executors.
     /// </summary>
     /// <param name="dialect">SQL dialect.</param>
     public static KeysetTableContract GetKeysetTableContract(SqlDialect dialect)

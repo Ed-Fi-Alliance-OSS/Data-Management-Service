@@ -192,7 +192,19 @@ internal static class NormalizedPlanDtoJson
 
         writer.WritePropertyName("keyset_table");
         writer.WriteStartObject();
-        writer.WriteString("temp_table_name", value.KeysetTable.TempTableName);
+        if (value.KeysetTable.TempTableName is { } tempTableName)
+        {
+            writer.WriteString("temp_table_name", tempTableName);
+        }
+        else
+        {
+            writer.WriteString("relation_kind", "pgsql_page_keyset");
+            writer.WriteString(
+                "document_ids_parameter_name",
+                value.KeysetTable.PgsqlDocumentIdsParameterName
+            );
+            writer.WriteString("carrier_setting_name", value.KeysetTable.PgsqlCarrierSettingName);
+        }
         writer.WriteString("document_id_column_name", value.KeysetTable.DocumentIdColumnName);
         writer.WriteEndObject();
 

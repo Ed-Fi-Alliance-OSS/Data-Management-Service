@@ -39,7 +39,7 @@ public class Given_MssqlPlanDialect
     [Test]
     public void It_should_emit_canonical_keyset_temp_table_ddl()
     {
-        _dialect.AppendCreateKeysetTempTable(_writer, _keyset);
+        MssqlPlanDialect.AppendCreateKeysetTempTable(_writer, _keyset);
 
         _writer
             .ToString()
@@ -52,6 +52,21 @@ public class Given_MssqlPlanDialect
 
                 """
             );
+    }
+
+    [Test]
+    public void It_should_refuse_a_keyset_whose_relation_is_not_the_page_temp_table()
+    {
+        // A physical table named #page is still the wrong relation: the type must match as well as the name.
+        var physicalKeyset = _keyset with
+        {
+            Table = new SqlRelationRef.PhysicalTable(new DbTableName(new DbSchemaName("dbo"), "#page")),
+        };
+
+        var act = () => MssqlPlanDialect.AppendCreateKeysetTempTable(_writer, physicalKeyset);
+
+        act.Should().Throw<InvalidOperationException>().WithMessage("*TempTable { Name = #page }*");
+        _writer.ToString().Should().BeEmpty();
     }
 
     [Test]

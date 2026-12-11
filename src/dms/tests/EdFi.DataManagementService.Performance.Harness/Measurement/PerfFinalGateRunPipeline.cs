@@ -472,7 +472,8 @@ public static class PerfFinalGateRunPipeline
                 provider,
                 $"plans/{providerName}.{cell.ScenarioId}.{cellKey}",
                 measured.HydrationBatchSql,
-                measured.PageSelection.ParameterValues
+                measured.PageSelection.ParameterValues,
+                PgsqlReplayMode.ForReplaySource(PerfFinalGateReplaySources.HydrationKeyset)
             );
         files.AddRange(
             SqlFiles(
@@ -538,7 +539,8 @@ public static class PerfFinalGateRunPipeline
                 provider,
                 $"plans/{providerName}.{cell.ScenarioId}.{cellKey}",
                 measured.HydrationBatchSql,
-                measured.PageSelection.ParameterValues
+                measured.PageSelection.ParameterValues,
+                PgsqlReplayMode.ForReplaySource(replaySource)
             );
         files.AddRange(
             SqlFiles(
@@ -599,7 +601,8 @@ public static class PerfFinalGateRunPipeline
                 provider,
                 $"plans/{providerName}.{cell.ScenarioId}.{cellKey}",
                 measured.BoundarySql,
-                measured.BoundaryParameterValues
+                measured.BoundaryParameterValues,
+                PgsqlReplayMode.ForReplaySource(PerfFinalGateReplaySources.RelationalCommand)
             );
         files.AddRange(
             SqlFiles(
@@ -650,7 +653,8 @@ public static class PerfFinalGateRunPipeline
         PerfProvider provider,
         string baseName,
         string sql,
-        IReadOnlyDictionary<string, object?> parameterValues
+        IReadOnlyDictionary<string, object?> parameterValues,
+        PgsqlReplayMode pgsqlReplayMode
     )
     {
         if (provider == PerfProvider.Postgresql)
@@ -658,7 +662,8 @@ public static class PerfFinalGateRunPipeline
             PgsqlPlanCaptureResult capture = await PgsqlPlanCapture.CaptureAsync(
                 replayConnection,
                 sql,
-                parameterValues
+                parameterValues,
+                pgsqlReplayMode
             );
             string planFile = $"{baseName}.explain.json";
             return (capture.Metrics, planFile, [new PerfArtifactFile(planFile, capture.PlanArtifactJson)]);

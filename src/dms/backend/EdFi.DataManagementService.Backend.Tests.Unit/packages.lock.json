@@ -586,6 +586,7 @@
           "Microsoft.Data.SqlClient": "[6.1.5, )",
           "Microsoft.Extensions.Logging.Abstractions": "[10.0.1, )",
           "Microsoft.Extensions.Options": "[10.0.1, )",
+          "Npgsql": "[8.0.4, )",
           "System.Security.Cryptography.Pkcs": "[9.0.21, )"
         }
       },

@@ -646,7 +646,7 @@ lookup select document identity/version only; they do not join or query an owner
 shared timestamp contract.
 
 Ordinary hydration obtains owner timestamps in the existing metadata SELECT for the full keyset.
-Standalone hydration captures document-only baseline versions after keyset materialization and before
+Standalone hydration captures document-only baseline versions after keyset selection and before
 any owner metadata or content SELECT, then captures document-only versions again after all representation
 queries. Baseline, joined metadata, and final versions must agree for every returned document; missing
 boundary versions or drift retry the whole acquisition, up to three attempts. Both checks stay inside
@@ -657,6 +657,13 @@ document version across a committed write. A matching joined and final version d
 acquisition of the owner timestamp. RCSI remains optional for relational-only reads. GET-by-id uses the hydrated metadata, not stale pre-hydration lookup stamps.
 These rules apply to meaningful writes and representation restamps. Session-scoped write
 hydration retains its existing transactional locking contract.
+
+On PostgreSQL, resource GET-many and the read-acceleration batches (candidate metadata and the
+selected-page fallback) issue no DDL: their page keyset is a transaction-local carrier or a bound
+`bigint[]`, not a temp table, so all three can run in a read-only transaction. Production routing is
+narrower: a GET-many routed to a read replica or snapshot bypasses read acceleration, so only resource
+GET-many runs there. SQL Server resource GET-many and the selected-page fallback still create `#page`.
+Descriptor GET-many is not covered by this paragraph.
 
 Descriptor GET-by-id, query pages, cache candidate selection, and selected-page fallback use the
 same three-attempt acquisition policy: document-only versions precede the joined descriptor

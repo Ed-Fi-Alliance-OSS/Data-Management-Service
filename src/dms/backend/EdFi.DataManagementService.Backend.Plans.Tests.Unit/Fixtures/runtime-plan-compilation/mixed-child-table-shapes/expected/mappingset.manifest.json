@@ -412,7 +412,9 @@
           },
           "read_plan": {
             "keyset_table": {
-              "temp_table_name": "page",
+              "relation_kind": "pgsql_page_keyset",
+              "document_ids_parameter_name": "page_document_ids",
+              "carrier_setting_name": "dms.page_keyset",
               "document_id_column_name": "DocumentId"
             },
             "table_plans_in_dependency_order": [
@@ -421,7 +423,7 @@
                   "schema": "edfi",
                   "name": "School"
                 },
-                "select_by_keyset_sql_sha256": "36223892da5c8525807c546734af1747dd20caf8a6491d358b6cdb5cc8a6b989",
+                "select_by_keyset_sql_sha256": "79a8eae6c3d464a50b9a26cf2e0f9b09a47a0b7c300c9cdff8570ceb01b16abc",
                 "select_by_single_document_sql_sha256": "fa4562f0d5a1410bd98427de623e0945e5bc385fb2fa23a6d7dfa5386db50d83",
                 "select_list_columns_in_order": [
                   "DocumentId",
@@ -437,7 +439,7 @@
                   "schema": "sample",
                   "name": "SchoolExtension"
                 },
-                "select_by_keyset_sql_sha256": "052bc8ea6ce4a1bc660f28b46728dab281da03b5876e1fa738fad180eca973aa",
+                "select_by_keyset_sql_sha256": "c7cb39ddbc5640a4a292f3c4924bfebae89f69626b2a1e3d9aa33a1c9ac463d1",
                 "select_by_single_document_sql_sha256": "fdf80f2b0fdeb44d57a1af5203ada38de0ee37b2acff4bf30db881b5cb0228a2",
                 "select_list_columns_in_order": [
                   "DocumentId",
@@ -452,7 +454,7 @@
                   "schema": "edfi",
                   "name": "SchoolAddress"
                 },
-                "select_by_keyset_sql_sha256": "a2b834672562b9bcb68322a01e0fc732f4134febe1617fc42c9d56e8501d87ef",
+                "select_by_keyset_sql_sha256": "4c4740a5ad7f4960aa4c862976c5106fc96a4a6e7be6e17854c6c03d46801569",
                 "select_by_single_document_sql_sha256": "090c2cf7fddca3465221bd64abcfffcf91dc3f32f2f8742368ca8c972cf485da",
                 "select_list_columns_in_order": [
                   "CollectionItemId",

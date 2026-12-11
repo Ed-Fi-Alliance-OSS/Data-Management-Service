@@ -1732,10 +1732,26 @@ public class Given_MappingSetManifestJsonEmitter
     private static ReadPlanDiagnosticSummary ReadCompiledReadPlanDiagnosticSummary(ResourceReadPlan readPlan)
     {
         return new ReadPlanDiagnosticSummary(
-            KeysetTable: new KeysetTableSummary(
-                TempTableName: readPlan.KeysetTable.Table.Name,
-                DocumentIdColumnName: readPlan.KeysetTable.DocumentIdColumnName.Value
-            ),
+            KeysetTable: readPlan.KeysetTable.Table switch
+            {
+                SqlRelationRef.TempTable tempTable => new KeysetTableSummary(
+                    TempTableName: tempTable.Name,
+                    RelationKind: null,
+                    DocumentIdsParameterName: null,
+                    CarrierSettingName: null,
+                    DocumentIdColumnName: readPlan.KeysetTable.DocumentIdColumnName.Value
+                ),
+                SqlRelationRef.PgsqlPageKeyset pageKeyset => new KeysetTableSummary(
+                    TempTableName: null,
+                    RelationKind: "pgsql_page_keyset",
+                    DocumentIdsParameterName: pageKeyset.DocumentIdsParameterName,
+                    CarrierSettingName: pageKeyset.CarrierSettingName,
+                    DocumentIdColumnName: readPlan.KeysetTable.DocumentIdColumnName.Value
+                ),
+                _ => throw new InvalidOperationException(
+                    "Expected a keyset temp table or page keyset relation."
+                ),
+            },
             TablePlans: readPlan
                 .TablePlansInDependencyOrder.Select(ReadCompiledReadTablePlanDiagnosticSummary)
                 .ToArray(),
@@ -2295,8 +2311,22 @@ public class Given_MappingSetManifestJsonEmitter
 
     private static KeysetTableSummary ReadKeysetTableSummary(JsonObject keysetTable)
     {
+        if (ReadOptionalString(keysetTable, "relation_kind") is { } relationKind)
+        {
+            return new KeysetTableSummary(
+                TempTableName: ReadOptionalString(keysetTable, "temp_table_name"),
+                RelationKind: relationKind,
+                DocumentIdsParameterName: RequireString(keysetTable, "document_ids_parameter_name"),
+                CarrierSettingName: RequireString(keysetTable, "carrier_setting_name"),
+                DocumentIdColumnName: RequireString(keysetTable, "document_id_column_name")
+            );
+        }
+
         return new KeysetTableSummary(
             TempTableName: RequireString(keysetTable, "temp_table_name"),
+            RelationKind: null,
+            DocumentIdsParameterName: null,
+            CarrierSettingName: null,
             DocumentIdColumnName: RequireString(keysetTable, "document_id_column_name")
         );
     }
@@ -2377,7 +2407,13 @@ public class Given_MappingSetManifestJsonEmitter
         int BindingIndex
     );
 
-    private sealed record KeysetTableSummary(string TempTableName, string DocumentIdColumnName);
+    private sealed record KeysetTableSummary(
+        string? TempTableName,
+        string? RelationKind,
+        string? DocumentIdsParameterName,
+        string? CarrierSettingName,
+        string DocumentIdColumnName
+    );
 
     private sealed record ReadPlanDiagnosticSummary(
         KeysetTableSummary KeysetTable,

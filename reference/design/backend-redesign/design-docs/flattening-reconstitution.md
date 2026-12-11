@@ -785,7 +785,7 @@ The page case must not become “GET by id repeated N times”.
 ### 6.1 Fetch strategy (keyset-first, batched hydration)
 
 - **GET by id**: resolve `DocumentUuid → DocumentId`, then the keyset is a single `DocumentId`.
-  A single-document keyset is **not** materialized; see [Single-document fast path](#single-document-fast-path-no-keyset-materialization).
+  A single-document keyset is **not** materialized; see [Single-document fast path](#single-document-fast-path-no-page-keyset).
 - **GET by query**: compile a parameterized SQL over the **resource root table** that selects the `DocumentId`s in the requested page (filters + `ORDER BY r.DocumentId` + paging).
 
 Authorization integration:
@@ -847,27 +847,130 @@ OFFSET @Offset
 LIMIT @Limit;
 ```
 
-#### Single round-trip: materialize a `page` keyset, then hydrate by join
+#### Single round-trip: select the page keyset, then hydrate by join
 
 Build one command that:
-1) materializes the page keyset server-side, then
-2) returns multiple result sets by joining each table to that keyset.
+1) for a query keyset (resource GET-many and read-acceleration candidate metadata), runs page selection
+   once and returns the selected keys as the batch's **first** result set, then
+2) returns the remaining result sets by joining each table to the page keyset relation.
+
+The read-acceleration selected-page fallback receives its ids from the caller. It has no selecting
+statement and returns no selected-key result set and no count. In standalone hydration its first result
+set is the leading version fence; the examples below omit both fences and start at the metadata SELECT.
+
+Every path below is one command and one round trip. The page keyset relation exposes a `bigint`
+`DocumentId` column and a nullable `int` `Ordinal` column. Its form depends on the dialect and the
+path, and `KeysetTableContract.Table` (a `SqlRelationRef`) names it:
+
+| Path | PostgreSQL | SQL Server |
+| --- | --- | --- |
+| Resource GET-many (`PageKeysetSpec.Query`) | Transaction-local carrier `dms.page_keyset`, read through a derived table; no DDL | `#page` temp table |
+| Read-acceleration candidate metadata | The same selecting statement and relation as resource GET-many | JSON batch variable `@page_keyset`; no temp table and no table variable |
+| Read-acceleration selected-page fallback (`PageKeysetSpec.SelectedPage`) | One bound `bigint[]` parameter, `@page_document_ids`, in caller order; no DDL | `#page` temp table, filled from `@selectedDocumentIdsJson` |
+
+Descriptor GET-many builds its own page keyset and is not covered by this section.
+
+PostgreSQL, `PageKeysetSpec.Query`: the selecting statement is the batch's first statement.
 
 ```sql
--- Materialize the page keyset (engine-specific DDL, same logical outcome):
--- PostgreSQL: CREATE TEMP TABLE page (DocumentId bigint PRIMARY KEY) ON COMMIT DROP;
--- SQL Server: CREATE TABLE #page (DocumentId bigint PRIMARY KEY);
--- Note: in SQL Server, use #page in place of page in the statements below.
-
 WITH page_ids AS (
   -- Provided by DMS query compilation (ApiSchema-driven):
   -- GET by query: SELECT r.DocumentId FROM <schema>.<ResourceRoot> r WHERE ... ORDER BY r.DocumentId OFFSET/FETCH ...
   -- A single known DocumentId does not come through here; see "Single-document fast path" below.
   <PageDocumentIdSql>
 )
-INSERT INTO page (DocumentId)
-SELECT DocumentId FROM page_ids;
+SELECT u."DocumentId"
+FROM (SELECT set_config('dms.page_keyset', COALESCE(string_agg(CAST(p."DocumentId" AS text), ',' ORDER BY p."DocumentId"), ''), true) AS keyset FROM page_ids p) c
+CROSS JOIN LATERAL unnest(CAST(string_to_array(c.keyset, ',') AS bigint[])) AS u("DocumentId");
+```
 
+Every later PostgreSQL keyset reader joins this relation as `<page keyset>` (emitted on one line). The
+optional total-count query, emitted after the selecting statement when a total count is requested, runs
+its own count SQL independently of the carrier: it neither reads nor sets it.
+
+```sql
+(SELECT u."DocumentId",
+        CASE WHEN CAST(@page_document_ids AS bigint[]) IS NULL THEN NULL ELSE CAST(u."Ordinal" - 1 AS int) END AS "Ordinal"
+ FROM unnest(COALESCE(CAST(@page_document_ids AS bigint[]),
+                      CAST(string_to_array(current_setting('dms.page_keyset', true), ',') AS bigint[])))
+      WITH ORDINALITY AS u("DocumentId", "Ordinal"))
+```
+
+- **Query keyset**: `@page_document_ids` is bound as a typed `bigint[]` NULL, so the relation reads the
+  carrier and its `Ordinal` is NULL; the metadata SELECT then orders by `DocumentId`.
+- **Selected page**: `@page_document_ids` holds the candidate ids in caller order and `Ordinal` is their
+  0-based position. The batch has no selecting statement and never reads the carrier. An empty array
+  yields zero rows.
+- **Carrier lifetime**: the first statement sets the carrier, and only later statements of the same
+  transaction read it: an explicit transaction, or the implicit transaction of one Npgsql batch.
+  `set_config(…, true)` reverts at commit or rollback, so a pooled connection carries no ids into
+  another request. A carrier never set reads as NULL and a reverted one as `''`; both yield zero rows.
+- **Zero-size page**: only the `page_ids` body changes. For an unanchored page it becomes
+  `SELECT CAST(NULL AS bigint) AS "DocumentId" WHERE 1 = 0`; an anchored page also selects
+  `CAST(NULL AS bigint) AS "ContentVersion"`, so the typed `ContentVersion` column is preserved. The
+  statement still runs, clears the carrier to `''`, and returns an empty first result set.
+- **No DDL**: no statement creates, fills, or drops a table, so all three batches can run in a
+  read-only transaction. Production routing is narrower: a GET-many routed to a read replica or
+  snapshot bypasses read acceleration, so only resource GET-many runs there.
+
+SQL Server, resource GET-many and the selected-page fallback: `#page` is kept, unchanged. The only
+measured replacement that kept these paths' single-session latency and their throughput at every
+concurrency level, `memtablevar`, is unvalidated and needs provisioning (see
+[Retained fallback](../../../spikes/DMS-1521/keyset-temp-table-findings.md#retained-fallback)).
+For production paging, `#page` is created only when all three hold: the dialect is SQL Server; the
+batch hydrates a page through `HydrationBatchBuilder` with `PageKeysetSpec.Query` or
+`PageKeysetSpec.SelectedPage`; and the request is not single-document (every production
+single-document caller takes the fast path below). It does not depend on page size, offset, cursor
+mode, filters, or authorization strategy. Outside paging, the guarded single-document fallback, used
+only when the fast path is declined or disabled, also creates `#page`; see
+[Single-document fast path](#single-document-fast-path-no-page-keyset).
+
+```sql
+IF OBJECT_ID('tempdb..[#page]') IS NOT NULL
+    DROP TABLE [#page];
+CREATE TABLE [#page] ([DocumentId] bigint PRIMARY KEY, [Ordinal] int NULL);
+
+-- Resource GET-many: the insert returns the selected keys as the first result set.
+WITH page_ids AS (
+  <PageDocumentIdSql>
+)
+INSERT INTO [#page] ([DocumentId])
+OUTPUT INSERTED.[DocumentId]
+SELECT [DocumentId] FROM page_ids;
+
+-- Selected-page fallback: inserts ([DocumentId], [Ordinal]) from OPENJSON(@selectedDocumentIdsJson)
+-- instead, and returns no selected-key result set.
+```
+
+SQL Server, read-acceleration candidate metadata: selection is stored in a JSON batch variable. The
+`DECLARE` and the assignment return no result set, so the keys read back from the variable are still the
+first result set.
+
+```sql
+DECLARE @page_keyset nvarchar(max);
+WITH page_ids AS (
+  <PageDocumentIdSql>
+)
+SELECT @page_keyset = (SELECT [DocumentId] FROM page_ids FOR JSON PATH);
+SELECT k.[DocumentId] FROM OPENJSON(@page_keyset) WITH ([DocumentId] bigint '$.DocumentId') k;
+
+-- The metadata SELECT joins this relation as <page keyset>:
+-- (SELECT kj.[DocumentId], CAST(NULL AS int) AS [Ordinal] FROM OPENJSON(@page_keyset) WITH ([DocumentId] bigint '$.DocumentId') kj)
+```
+
+For this batch shape, the SQL Server integration tests observed that `FOR JSON PATH` over an empty or
+zero-size page left `@page_keyset` NULL. That is an observation for the tested shape, not a documented
+`FOR JSON` guarantee. The batch does not depend on it: `OPENJSON` returns zero rows for both NULL and
+`'[]'`.
+
+Under a `ContentVersion` anchor, every selecting statement also returns the anchor beside the ids; see
+[partitioned-cursor-paging.md](partitioned-cursor-paging.md#carrying-the-selected-keyset-boundary).
+
+The remaining result sets are the same on both engines. Read-acceleration candidate metadata ends after
+the metadata SELECT; the root and child table result sets belong to full hydration (resource GET-many
+and the selected-page fallback):
+
+```sql
 -- Optional (if totalCount=true): add a result set that uses the same filters without paging.
 -- SELECT COUNT(*) AS TotalCount FROM ... WHERE ...;
 
@@ -879,35 +982,39 @@ SELECT
   d.ResourceKeyId
 FROM dms.Document d
 JOIN <schema>.<ResourceRoot> r ON r.DocumentId = d.DocumentId
-JOIN page p ON p.DocumentId = d.DocumentId
-ORDER BY d.DocumentId;
+JOIN <page keyset> k ON k.DocumentId = d.DocumentId
+ORDER BY COALESCE(k.Ordinal, d.DocumentId), d.DocumentId;
 
--- Root table rows
+-- Full hydration only: root table rows
 SELECT r.*
 FROM <schema>.<ResourceRoot> r
-JOIN page p ON p.DocumentId = r.DocumentId
+JOIN <page keyset> k ON k.DocumentId = r.DocumentId
 ORDER BY r.DocumentId;
 
--- Child table rows (one result set per child table)
+-- Full hydration only: child table rows (one result set per child table)
 SELECT c.*
 FROM <schema>.<ChildTable> c
-JOIN page p ON p.DocumentId = c.<RootDocumentIdColumn>
+JOIN <page keyset> k ON k.DocumentId = c.<RootDocumentIdColumn>
 ORDER BY c.<RootDocumentIdColumn>, c.<ParentScopeColumn>, c.Ordinal;
 ```
 
 The metadata SELECT joins the compiled root once for the whole page; there is no timestamp
-query per document. Standalone provider hydration appends a final document-only version SELECT
-to this batch and retries the complete acquisition on version drift or disappearance (at most
-three attempts). This prevents serving old metadata with newly acquired content under concurrent
-writes/restamps. Session-scoped write hydration retains its existing transaction contract.
-Descriptor reads acquire body and owner timestamp together; candidate-based rereads return the
-selected row's current metadata with its representation. The SQL examples show the hydration
-result sets; the standalone version fence follows all representation queries.
+query per document. Standalone provider hydration adds a document-only version SELECT (a version
+fence) twice: a leading fence after the selected keys and count when present, before the metadata
+SELECT, and a trailing fence after the last representation query. It retries the complete
+acquisition on version drift or disappearance (at most three attempts). This prevents serving old
+metadata with newly acquired content under concurrent writes/restamps. Session-scoped write
+hydration retains its existing transaction contract. Descriptor reads acquire body and owner
+timestamp together; candidate-based rereads return the selected row's current metadata with its
+representation. The SQL examples show the hydration result sets and omit both fences.
 
-#### Single-document fast path: no keyset materialization
+#### Single-document fast path: no page keyset
 
-The shape above materializes a keyset because a page is a set of ids the database has to compute or receive.
-When the caller already knows the one `DocumentId` it wants, there is nothing to materialize, and the keyset table is pure overhead: it costs a `CREATE`, an `INSERT`, and a `DROP` against catalog tables on every request, plus a join per result set.
+The shape above selects a page keyset because a page is a set of ids the database has to compute or receive.
+When the caller already knows the one `DocumentId` it wants, there is nothing to select, and the keyset is pure overhead.
+On SQL Server it is the `#page` temp table, which costs a `CREATE`, an `INSERT`, and a `DROP` against catalog tables on every request.
+PostgreSQL creates no keyset table; there the fast path saves the keyset relation.
+On both engines it also saves a join per result set.
 
 So a single-document hydration skips it and filters each result set directly on the id:
 
@@ -938,22 +1045,39 @@ ORDER BY c.<RootDocumentIdColumn>, c.<ParentScopeColumn>, c.Ordinal;
 ```
 
 The result-set order, column order, and ordering guarantees are identical to the keyset shape, so the reader consuming them does not branch.
-The batch is pure `SELECT`s, which has a second consequence the keyset shape does not have: it can be co-batched into a composite write command, where the write path substitutes its captured-target id for `@DocumentId`.
-An absent captured target compares as `= NULL` and yields zero rows from every statement, which is the same outcome an empty keyset table produced.
+The batch is pure `SELECT`s, so it can be co-batched into a composite write command, where the write path substitutes its captured-target id for `@DocumentId`; of the keyset shapes, only the guarded single-document fallback below is built for that.
+An absent captured target compares as `= NULL` and yields zero rows from every statement, which is the same outcome as an empty page keyset.
 
 This applies to both engines and to every caller that hydrates one known document: GET by id, current-state loads during a write, and document-cache materialization.
-It is a per-dialect capability rather than an assumption, because a dialect could exist that cannot express it; dialects that decline it fall back to the keyset shape above with a guard predicate.
+It is a per-dialect capability rather than an assumption, because a dialect could exist that cannot express it.
+A dialect that declines it, or a caller that disables it (`UseSingleDocumentFastPath: false`), gets the guarded single-document fallback (`HydrationBatchBuilder.BuildGuardedSingleDocumentBatch`): the keyset shape above with a guard predicate, so a composite write can still co-batch it and substitute its captured-target id for `@DocumentId`.
+It has no selecting statement and no selected-key result set, so its result sets match the fast path's. No production caller uses it today.
+
+- **SQL Server** keeps `#page` for this batch, as for resource GET-many and the selected-page fallback. It inserts the id only when the guard holds (`INSERT INTO [#page] ([DocumentId]) SELECT @DocumentId WHERE <guard>;`), so an absent captured target inserts no row.
+- **PostgreSQL** creates no table, sets no carrier, and binds no array. Every page keyset relation in the batch is replaced by a guarded one-row relation over the substituted `DocumentId`: `(SELECT CAST(@DocumentId AS bigint) AS "DocumentId", CAST(NULL AS int) AS "Ordinal" WHERE <guard>)`. A false guard yields no row. The guard is written as supplied, including line breaks.
 
 #### Example: what the multi-result response looks like
 
-Conceptual example for `GET /ed-fi/schools?offset=0&limit=2&totalCount=true`, where the page keyset is `DocumentId IN (2001, 2002)` and the derived model has:
+Conceptual example for `GET /ed-fi/schools?offset=0&limit=2&totalCount=true`, where page selection selects `DocumentId` 2001 and 2002 and the derived model has:
 - root table: `edfi.School`
 - child table: `edfi.SchoolAddress`
 - nested child: `edfi.SchoolAddressPeriod`
 
 The single DB command returns *multiple result sets* (read sequentially via `NextResult()`):
 
-**Result set 1 (optional `totalCount`)**
+**Result set 1 (selected keys, from the selecting statement)**
+
+```text
+DocumentId
+----------
+2001
+2002
+```
+
+This is always the first result set of a query keyset, including for an empty or zero-size page, where it has no rows.
+When the keyset is `ContentVersion`-anchored, it carries the anchor as a second column, `ContentVersion`.
+
+**Result set 2 (optional `totalCount`)**
 
 ```text
 TotalCount
@@ -961,7 +1085,7 @@ TotalCount
 57
 ```
 
-**Result set 2 (`dms.Document` joined to the `page` keyset)**
+**Result set 3 (`dms.Document` joined to the page keyset relation)**
 
 ```text
 DocumentId | DocumentUuid                           | ContentVersion | ContentLastModifiedAt       | ResourceKeyId
@@ -970,7 +1094,7 @@ DocumentId | DocumentUuid                           | ContentVersion | ContentLa
 2002       | 1a2b3c4d-5e6f-7081-9201-aabbccddeeff   |  2             | 2026-01-05T09:10:00Z        | 12
 ```
 
-**Result set 3 (root rows: `edfi.School`)**
+**Result set 4 (root rows: `edfi.School`)**
 
 ```text
 DocumentId | SchoolId | NameOfInstitution | SchoolTypeDescriptor_DescriptorId
@@ -979,7 +1103,7 @@ DocumentId | SchoolId | NameOfInstitution | SchoolTypeDescriptor_DescriptorId
 2002       | 255902   | Roosevelt MS      | 90012
 ```
 
-**Result set 4 (child rows: `edfi.SchoolAddress`)**
+**Result set 5 (child rows: `edfi.SchoolAddress`)**
 
 ```text
 CollectionItemId | School_DocumentId | Ordinal | AddressTypeDescriptor_DescriptorId | StreetNumberName | City
@@ -989,7 +1113,7 @@ CollectionItemId | School_DocumentId | Ordinal | AddressTypeDescriptor_Descripto
 3003             | 2002              | 0       | 91001                             | 9 Pine Rd        | Centerville
 ```
 
-**Result set 5 (nested child rows: `edfi.SchoolAddressPeriod`)**
+**Result set 6 (nested child rows: `edfi.SchoolAddressPeriod`)**
 
 ```text
 CollectionItemId | School_DocumentId | ParentCollectionItemId | Ordinal | BeginDate   | EndDate
@@ -998,6 +1122,10 @@ CollectionItemId | School_DocumentId | ParentCollectionItemId | Ordinal | BeginD
 4002             | 2001              | 3001                   | 1       | 2026-01-10  | NULL
 4003             | 2002              | 3003                   | 0       | 2024-08-15  | 2025-06-30
 ```
+
+Simplified: descriptor-projection and reference-lookup result sets, when requested, follow the table
+rows. Standalone hydration also returns its leading version fence between result sets 2 and 3 and its
+trailing fence last.
 
 ### 6.2 Assembly strategy (in-memory)
 
@@ -1816,9 +1944,10 @@ public sealed record ResourceReadPlan(
 /// Compiled hydration SQL for a single table, in both hydration shapes.
 /// </summary>
 /// <param name="SelectByKeysetSql">
-/// A SELECT statement that returns all rows needed for the page, by joining to a materialized keyset table
-/// containing a BIGINT column named "DocumentId".
-/// The reconstituter is responsible for materializing this keyset (temp table / table variable) before running table SELECTs.
+/// A SELECT statement that returns all rows needed for the page, by joining to the page keyset relation
+/// (KeysetTableContract.Table), which has a BIGINT column named "DocumentId".
+/// The reconstituter is responsible for selecting the page keyset before running table SELECTs: on PostgreSQL
+/// by setting the transaction-local carrier or binding the bigint[] parameter, on SQL Server by filling #page.
 /// </param>
 /// <param name="SelectBySingleDocumentSql">
 /// A SELECT statement that returns the rows for one document by filtering on the document id directly,
@@ -1826,15 +1955,18 @@ public sealed record ResourceReadPlan(
 /// </param>
 public sealed record TableReadPlan(
     DbTableModel TableModel,
-    string SelectByKeysetSql,           // expects a keyset table with a BIGINT `DocumentId` column
+    string SelectByKeysetSql,           // joins the page keyset relation (BIGINT `DocumentId` column)
     string? SelectBySingleDocumentSql   // expects a BIGINT `@DocumentId` parameter, no keyset
 );
 
 /// <summary>
-/// Keyset-table contract consumed by hydration SQL.
+/// Page keyset contract consumed by hydration SQL. The relation is per dialect: PostgreSQL uses
+/// SqlRelationRef.PgsqlPageKeyset (carrier setting dms.page_keyset, bigint[] parameter page_document_ids);
+/// SQL Server uses SqlRelationRef.TempTable ("#page"). SQL Server candidate metadata builds its own
+/// JSON-variable relation per command.
 /// </summary>
 public sealed record KeysetTableContract(
-    SqlRelationRef.TempTable Table,
+    SqlRelationRef Table,
     DbColumnName DocumentIdColumnName
 );
 ```
@@ -2576,8 +2708,9 @@ public async Task<ReconstitutedPage> QueryAsync(IQueryRequest request, Cancellat
 Notes:
 - The query compiler is responsible for emitting stable ordering by the resource root table `DocumentId` (ascending).
 - The reconstituter is responsible, for a page keyset such as this one, for:
-  1) materializing the `page` keyset from `PageDocumentIdSql`
-  2) running all `TableReadPlan.SelectByKeysetSql` statements (multi-resultset)
+  1) selecting the page keyset from `PageDocumentIdSql` and returning the selected keys as the first result set
+     (PostgreSQL: the statement that sets the transaction-local carrier; SQL Server: the `#page` insert)
+  2) running all `TableReadPlan.SelectByKeysetSql` statements (multi-resultset), each joined to the page keyset relation
   3) performing descriptor expansion in batched follow-ups (or as additional result sets)
 
   A single-document keyset skips steps 1 and 2 in favor of `TableReadPlan.SelectBySingleDocumentSql`.
@@ -2594,20 +2727,43 @@ public async Task<ReconstitutedPage> ReconstituteAsync(
     await using var cmd = connection.CreateCommand();
 
     // One command text contains, for a page keyset:
-    // - "materialize page keyset" SQL (from keyset spec)
-    // - a SELECT for dms.Document joined to page
+    // - for a query keyset, "select the page keyset" SQL that returns the selected keys, plus the
+    //   ContentVersion anchor when the keyset is anchored, as the first result set
+    // - for a query keyset with totalCount, the total count
+    // - a SELECT for dms.Document joined to the page keyset relation
     // - one SELECT per TableReadPlan.SelectByKeysetSql
     //
-    // For a single-document keyset on a dialect that supports the fast path, no keyset is
-    // materialized and each SELECT filters on the document id directly
-    // (one SELECT per TableReadPlan.SelectBySingleDocumentSql). Result-set order is the same
-    // either way, so the reader below does not branch.
+    // Simplified: standalone hydration also adds a leading document-version fence before the
+    // dms.Document SELECT and a trailing one after the last reader; neither is shown here.
+    //
+    // A single-document keyset returns no selected keys and no count. With the fast path, each
+    // SELECT filters on the document id directly (one SELECT per
+    // TableReadPlan.SelectBySingleDocumentSql); the guarded fallback joins a one-document keyset
+    // instead. Both single-document forms return the same result sets, starting at dms.Document.
+    // A query keyset starts with its selected keys and optional count, so the reader branches
+    // only on PageKeysetSpec.Query.
     cmd.CommandText = SqlBatchBuilder.Build(plan, keyset);
     SqlBatchBuilder.AddParameters(cmd, keyset);
 
     await using var reader = await cmd.ExecuteReaderAsync(ct);
 
-    var documentMetadata = ReadDocumentRows(reader); // dms.Document JOIN page
+    long? highestSelectedAnchor = null;
+    long? totalCount = null;
+
+    if (keyset is PageKeysetSpec.Query query)
+    {
+        // From selection, not hydration: continuation holds even if every selected row is deleted.
+        highestSelectedAnchor = ReadSelectedAnchorMaximum(reader); // DocumentId [, ContentVersion]
+        await reader.NextResultAsync(ct);
+
+        if (query.Plan.TotalCountSql is not null)
+        {
+            totalCount = ReadTotalCount(reader);
+            await reader.NextResultAsync(ct);
+        }
+    }
+
+    var documentMetadata = ReadDocumentRows(reader); // dms.Document JOIN page keyset relation
 
     foreach (var table in plan.Model.TablesInDependencyOrder)
     {
@@ -2618,6 +2774,10 @@ public async Task<ReconstitutedPage> ReconstituteAsync(
     // descriptor projection follow-ups can either be:
     // - additional result sets in this same command, or
     // - a second command (still batched, page-sized)
-    return AssembleJson(plan, documentMetadata /* + tables + lookups */);
+    return AssembleJson(
+        plan,
+        documentMetadata /* + tables + lookups */,
+        totalCount,
+        highestSelectedAnchor);
 }
 ```

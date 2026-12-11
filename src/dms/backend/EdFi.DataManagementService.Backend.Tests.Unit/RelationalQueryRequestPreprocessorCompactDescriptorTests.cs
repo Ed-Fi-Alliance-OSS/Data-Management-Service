@@ -254,7 +254,8 @@ public partial class Given_RelationalQueryRequestPreprocessor
                 using DbCommand command =
                     dialect is SqlDialect.Pgsql ? connection.CreateCommand() : new SqlCommand();
                 HydrationBatchBuilder.AddParameters(command, _keysets[index]);
-                command.Parameters.Count.Should().Be(3);
+                // PostgreSQL also binds the page keyset array its keyset readers read.
+                command.Parameters.Count.Should().Be(dialect is SqlDialect.Pgsql ? 4 : 3);
                 var parameter = command.Parameters[$"@descriptor{index}"];
                 parameter.Value.Should().BeOfType<int>().Which.Should().Be(ExpectedIds[index]);
                 parameter.DbType.Should().Be(DbType.Int32);

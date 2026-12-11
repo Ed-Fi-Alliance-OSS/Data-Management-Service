@@ -9,8 +9,20 @@ using EdFi.DataManagementService.Backend.External.Plans;
 using FluentAssertions;
 using NUnit.Framework;
 using static EdFi.DataManagementService.Backend.Plans.Tests.Unit.HydrationBatchBuilderTestHelper;
+using static EdFi.DataManagementService.Backend.Plans.Tests.Unit.HydrationDocumentReferenceLookupTestSql;
 
 namespace EdFi.DataManagementService.Backend.Plans.Tests.Unit;
+
+internal static class HydrationDocumentReferenceLookupTestSql
+{
+    /// <summary>
+    /// The lookup stub reads one source table, so on PostgreSQL it joins the page keyset relation once.
+    /// </summary>
+    internal static readonly string PgsqlLookupKeysetSql =
+        "SELECT lookup rows FROM lookup l INNER JOIN "
+        + HydrationBatchBuilderTestHelper.PgsqlPageKeysetRelationSql
+        + " k ON l.\"School_DocumentId\" = k.\"DocumentId\";";
+}
 
 [TestFixture]
 public class Given_HydrationReader_With_Document_Reference_Lookup_Result_Sets
@@ -71,7 +83,7 @@ public class Given_HydrationReader_With_Document_Reference_Lookup_Result_Sets
 
     internal static DocumentReferenceLookupPlan BuildLookupPlan() =>
         new(
-            SelectByKeysetSql: "SELECT lookup rows FROM lookup;",
+            SelectByKeysetSql: PgsqlLookupKeysetSql,
             ResultShape: new DocumentReferenceLookupResultShape(
                 DocumentIdOrdinal: 0,
                 DocumentUuidOrdinal: 1,
@@ -119,7 +131,7 @@ public class Given_HydrationBatchBuilder_With_Document_Reference_Lookup
             ),
         };
         var lookupPlan = new DocumentReferenceLookupPlan(
-            SelectByKeysetSql: "SELECT lookup rows FROM lookup;",
+            SelectByKeysetSql: PgsqlLookupKeysetSql,
             ResultShape: new DocumentReferenceLookupResultShape(0, 1, 2),
             SourcesInOrder:
             [
@@ -140,7 +152,7 @@ public class Given_HydrationBatchBuilder_With_Document_Reference_Lookup
             "SELECT descriptor rows FROM root_descriptor;",
             StringComparison.Ordinal
         );
-        var lookupIndex = batch.IndexOf("SELECT lookup rows FROM lookup;", StringComparison.Ordinal);
+        var lookupIndex = batch.IndexOf("SELECT lookup rows FROM lookup", StringComparison.Ordinal);
 
         descriptorIndex.Should().BePositive();
         lookupIndex.Should().BeGreaterThan(descriptorIndex);
@@ -155,7 +167,7 @@ public class Given_HydrationBatchBuilder_With_Document_Reference_Lookup
             SqlDialect.Pgsql
         );
 
-        batch.Should().NotContain("SELECT lookup rows FROM lookup;");
+        batch.Should().NotContain("SELECT lookup rows FROM lookup");
     }
 
     [Test]
@@ -170,7 +182,7 @@ public class Given_HydrationBatchBuilder_With_Document_Reference_Lookup
             ),
         };
         var lookupPlan = new DocumentReferenceLookupPlan(
-            SelectByKeysetSql: "SELECT lookup rows FROM lookup;",
+            SelectByKeysetSql: PgsqlLookupKeysetSql,
             ResultShape: new DocumentReferenceLookupResultShape(0, 1, 2),
             SourcesInOrder:
             [
@@ -189,7 +201,7 @@ public class Given_HydrationBatchBuilder_With_Document_Reference_Lookup
         );
 
         batch.Should().NotContain("SELECT descriptor rows FROM root_descriptor;");
-        batch.Should().Contain("SELECT lookup rows FROM lookup;");
+        batch.Should().Contain("SELECT lookup rows FROM lookup");
     }
 }
 

@@ -41,7 +41,8 @@ internal static class ObserverProbeScenario
         JsonNode.Parse(body)!.AsArray().Should().HaveCount(1);
 
         // Driver observer: the request must have executed exactly one database command, and
-        // its text must be the hydration batch (recognizable by the keyset temp table).
+        // its text must be the hydration batch: on PostgreSQL its selecting statement's
+        // page_ids CTE, on SQL Server the #page keyset temp table.
         List<ObservedDbCommand> observed = [.. observer.Commands.Skip(observerBaseline)];
         observed.Should().ContainSingle("a traditional GET-many must execute exactly one database command");
         string expectedBatchMarker = provider == PerfProvider.Postgresql ? "page_ids" : "[#page]";

@@ -145,3 +145,170 @@ public class Given_PlanSqlWriterExtensions
         writer.ToString().Should().Be($"FROM {expectedSql}");
     }
 }
+
+[TestFixture]
+public class Given_PlanSqlWriterExtensions_Keyset_Relations
+{
+    private const string PgsqlPageKeysetSql =
+        "(SELECT u.\"DocumentId\", CASE WHEN CAST(@page_document_ids AS bigint[]) IS NULL THEN NULL "
+        + "ELSE CAST(u.\"Ordinal\" - 1 AS int) END AS \"Ordinal\" "
+        + "FROM unnest(COALESCE(CAST(@page_document_ids AS bigint[]), "
+        + "CAST(string_to_array(current_setting('dms.page_keyset', true), ',') AS bigint[]))) "
+        + "WITH ORDINALITY AS u(\"DocumentId\", \"Ordinal\"))";
+
+    private const string PgsqlSingleDocumentKeysetSql =
+        "(SELECT CAST(@DocumentId AS bigint) AS \"DocumentId\", CAST(NULL AS int) AS \"Ordinal\")";
+
+    private const string CompositeGuardPredicateSql =
+        "COALESCE(current_setting('dms.composite_target_documentid', true), '') <> ''";
+
+    private const string PgsqlGuardedSingleDocumentKeysetSql =
+        "(SELECT CAST(@DocumentId AS bigint) AS \"DocumentId\", CAST(NULL AS int) AS \"Ordinal\" WHERE "
+        + CompositeGuardPredicateSql
+        + ")";
+
+    private const string MssqlJsonPageKeysetSql =
+        "(SELECT kj.[DocumentId], CAST(NULL AS int) AS [Ordinal] FROM OPENJSON(@page_keyset) "
+        + "WITH ([DocumentId] bigint '$.DocumentId') kj)";
+
+    private static readonly SqlRelationRef.PgsqlPageKeyset _pgsqlPageKeyset = new(
+        KeysetTableConventions.PgsqlDocumentIdsParameterName,
+        KeysetTableConventions.PgsqlCarrierSettingName
+    );
+
+    private static readonly SqlRelationRef.PgsqlSingleDocumentKeyset _pgsqlSingleDocumentKeyset = new(
+        "DocumentId",
+        GuardPredicateSql: null
+    );
+
+    private static readonly SqlRelationRef.PgsqlSingleDocumentKeyset _pgsqlGuardedSingleDocumentKeyset = new(
+        "DocumentId",
+        CompositeGuardPredicateSql
+    );
+
+    private static readonly SqlRelationRef.MssqlJsonPageKeyset _mssqlJsonPageKeyset = new(
+        KeysetTableConventions.MssqlCarrierVariableName
+    );
+
+    [Test]
+    public void It_should_render_the_pgsql_page_keyset_as_a_derived_relation_over_the_array_or_the_carrier()
+    {
+        Render(SqlDialect.Pgsql, _pgsqlPageKeyset).Should().Be(PgsqlPageKeysetSql);
+    }
+
+    [Test]
+    public void It_should_render_the_pgsql_single_document_keyset_from_the_document_id_parameter()
+    {
+        Render(SqlDialect.Pgsql, _pgsqlSingleDocumentKeyset).Should().Be(PgsqlSingleDocumentKeysetSql);
+    }
+
+    [Test]
+    public void It_should_read_the_pgsql_single_document_id_only_under_the_guard_predicate()
+    {
+        Render(SqlDialect.Pgsql, _pgsqlGuardedSingleDocumentKeyset)
+            .Should()
+            .Be(PgsqlGuardedSingleDocumentKeysetSql);
+    }
+
+    [Test]
+    public void It_should_render_the_mssql_json_page_keyset_over_the_carrier_variable()
+    {
+        Render(SqlDialect.Mssql, _mssqlJsonPageKeyset).Should().Be(MssqlJsonPageKeysetSql);
+    }
+
+    [Test]
+    public void It_should_keep_the_pgsql_relations_parseable_by_line_oriented_and_replay_tooling()
+    {
+        foreach (
+            var sql in new[]
+            {
+                Render(SqlDialect.Pgsql, _pgsqlPageKeyset),
+                Render(SqlDialect.Pgsql, _pgsqlSingleDocumentKeyset),
+                Render(SqlDialect.Pgsql, _pgsqlGuardedSingleDocumentKeyset),
+            }
+        )
+        {
+            sql.Should().NotContain("\n").And.NotContain("\r");
+            sql.Should().NotContain(" ON ");
+            sql.Should().NotContain("--").And.NotContain("/*").And.NotContain("$");
+            sql.Should().NotContain("SELECT d.").And.NotContain("ContentLastModifiedAt");
+        }
+
+        Render(SqlDialect.Mssql, _mssqlJsonPageKeyset).Should().NotContain("\n").And.NotContain(" ON ");
+    }
+
+    [Test]
+    public void It_should_refuse_to_render_a_keyset_relation_for_the_other_dialect()
+    {
+        Action pgsqlPageKeysetOnMssql = () => Render(SqlDialect.Mssql, _pgsqlPageKeyset);
+        Action pgsqlSingleDocumentKeysetOnMssql = () => Render(SqlDialect.Mssql, _pgsqlSingleDocumentKeyset);
+        Action mssqlJsonPageKeysetOnPgsql = () => Render(SqlDialect.Pgsql, _mssqlJsonPageKeyset);
+
+        pgsqlPageKeysetOnMssql.Should().Throw<InvalidOperationException>().WithMessage("*PgsqlPageKeyset*");
+        pgsqlSingleDocumentKeysetOnMssql
+            .Should()
+            .Throw<InvalidOperationException>()
+            .WithMessage("*PgsqlSingleDocumentKeyset*");
+        mssqlJsonPageKeysetOnPgsql
+            .Should()
+            .Throw<InvalidOperationException>()
+            .WithMessage("*MssqlJsonPageKeyset*");
+    }
+
+    [TestCase("page document ids", "dms.page_keyset")]
+    [TestCase("page_document_ids", "dms.page_keyset'")]
+    [TestCase("page_document_ids", "page_keyset")]
+    public void It_should_reject_unsafe_pgsql_page_keyset_names(
+        string parameterName,
+        string carrierSettingName
+    )
+    {
+        var act = () =>
+            Render(SqlDialect.Pgsql, new SqlRelationRef.PgsqlPageKeyset(parameterName, carrierSettingName));
+
+        act.Should().Throw<ArgumentException>();
+    }
+
+    [TestCase(" ")]
+    [TestCase("\n")]
+    [TestCase("\r\n")]
+    public void It_should_reject_a_blank_guard_predicate(string guardPredicateSql)
+    {
+        var act = () =>
+            Render(
+                SqlDialect.Pgsql,
+                new SqlRelationRef.PgsqlSingleDocumentKeyset("DocumentId", guardPredicateSql)
+            );
+
+        act.Should().Throw<ArgumentException>();
+    }
+
+    [Test]
+    public void It_should_keep_a_multi_line_guard_predicate_verbatim()
+    {
+        const string MultiLineGuard = "a = 1\n    OR b = 1";
+
+        Render(SqlDialect.Pgsql, new SqlRelationRef.PgsqlSingleDocumentKeyset("DocumentId", MultiLineGuard))
+            .Should()
+            .Be(
+                "(SELECT CAST(@DocumentId AS bigint) AS \"DocumentId\", CAST(NULL AS int) AS \"Ordinal\" WHERE "
+                    + MultiLineGuard
+                    + ")"
+            );
+    }
+
+    [Test]
+    public void It_should_reject_an_unsafe_mssql_carrier_variable_name()
+    {
+        var act = () => Render(SqlDialect.Mssql, new SqlRelationRef.MssqlJsonPageKeyset("@page_keyset"));
+
+        act.Should().Throw<ArgumentException>();
+    }
+
+    private static string Render(SqlDialect dialect, SqlRelationRef relation)
+    {
+        var writer = new SqlWriter(SqlDialectFactory.Create(dialect));
+        writer.AppendRelation(relation);
+        return writer.ToString();
+    }
+}

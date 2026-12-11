@@ -256,7 +256,21 @@ internal static class MappingSetManifestJsonEmitter
         // The manifest is diagnostic-only; the normalized plan codec remains authoritative.
         writer.WritePropertyName("keyset_table");
         writer.WriteStartObject();
-        writer.WriteString("temp_table_name", readPlan.KeysetTable.Table.Name);
+        switch (readPlan.KeysetTable.Table)
+        {
+            case SqlRelationRef.TempTable tempTable:
+                writer.WriteString("temp_table_name", tempTable.Name);
+                break;
+            case SqlRelationRef.PgsqlPageKeyset pageKeyset:
+                writer.WriteString("relation_kind", "pgsql_page_keyset");
+                writer.WriteString("document_ids_parameter_name", pageKeyset.DocumentIdsParameterName);
+                writer.WriteString("carrier_setting_name", pageKeyset.CarrierSettingName);
+                break;
+            default:
+                throw new InvalidOperationException(
+                    $"Keyset relation '{readPlan.KeysetTable.Table.GetType().Name}' is not a compiled read-plan keyset."
+                );
+        }
         writer.WriteString("document_id_column_name", readPlan.KeysetTable.DocumentIdColumnName.Value);
         writer.WriteEndObject();
 

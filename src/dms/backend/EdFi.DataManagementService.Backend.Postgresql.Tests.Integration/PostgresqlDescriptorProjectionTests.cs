@@ -52,41 +52,6 @@ internal static class DescriptorProjectionFixture
 
     internal static readonly DbColumnName FkColumnName = new("GradeLevelDescriptor_DescriptorId");
 
-    /// <summary>
-    /// Builds the descriptor projection plan SQL for the test schema.
-    /// The SQL uses the "page" keyset temp table (Postgresql dialect).
-    /// </summary>
-    internal static DescriptorProjectionPlan BuildDescriptorProjectionPlan() =>
-        new(
-            SelectByKeysetSql: $"""
-            SELECT
-                p."DescriptorId",
-                (d."Namespace" || '#' || d."CodeValue") AS "Uri"
-            FROM
-                (
-                    SELECT DISTINCT t0."{FkColumnName.Value}" AS "DescriptorId"
-                    FROM "{TestSchema}"."StudentSchoolAssociation" t0
-                    INNER JOIN "page" k ON t0."DocumentId" = k."DocumentId"
-                    WHERE t0."{FkColumnName.Value}" IS NOT NULL
-                ) p
-            INNER JOIN "dms"."Descriptor" d ON d."DescriptorId" = p."DescriptorId"
-            ORDER BY
-                p."DescriptorId" ASC
-            ;
-
-            """,
-            ResultShape: new DescriptorProjectionResultShape(DescriptorIdOrdinal: 0, UriOrdinal: 1),
-            SourcesInOrder:
-            [
-                new DescriptorProjectionSource(
-                    DescriptorValuePath: GradeLevelDescriptorPath,
-                    Table: TableName,
-                    DescriptorResource: GradeLevelDescriptorResource,
-                    DescriptorIdColumnOrdinal: 1
-                ),
-            ]
-        );
-
     internal static DbTableModel BuildTableModel() =>
         new(
             Table: TableName,
@@ -126,9 +91,13 @@ internal static class DescriptorProjectionFixture
             ),
         };
 
+    /// <summary>
+    /// Compiles the read plan, so its keyset readers carry the PostgreSQL page keyset relation exactly as
+    /// production plans do.
+    /// </summary>
     internal static ResourceReadPlan BuildReadPlan(DbTableModel tableModel) =>
-        new(
-            Model: new RelationalResourceModel(
+        new ReadPlanCompiler(SqlDialect.Pgsql).Compile(
+            new RelationalResourceModel(
                 Resource: new QualifiedResourceName("Ed-Fi", "StudentSchoolAssociation"),
                 PhysicalSchema: Schema,
                 StorageKind: ResourceStorageKind.RelationalTables,
@@ -145,27 +114,7 @@ internal static class DescriptorProjectionFixture
                         DescriptorResource: GradeLevelDescriptorResource
                     ),
                 ]
-            ),
-            KeysetTable: KeysetTableConventions.GetKeysetTableContract(SqlDialect.Pgsql),
-            TablePlansInDependencyOrder:
-            [
-                new TableReadPlan(
-                    TableModel: tableModel,
-                    SelectByKeysetSql: $"""
-                    SELECT
-                        r."DocumentId",
-                        r."{FkColumnName.Value}"
-                    FROM "{TestSchema}"."StudentSchoolAssociation" r
-                    INNER JOIN "page" k ON r."DocumentId" = k."DocumentId"
-                    ORDER BY
-                        r."DocumentId" ASC
-                    ;
-
-                    """
-                ),
-            ],
-            ReferenceIdentityProjectionPlansInDependencyOrder: [],
-            DescriptorProjectionPlansInOrder: [BuildDescriptorProjectionPlan()]
+            )
         );
 
     internal static async Task ProvisionSchemaAsync(NpgsqlConnection connection)

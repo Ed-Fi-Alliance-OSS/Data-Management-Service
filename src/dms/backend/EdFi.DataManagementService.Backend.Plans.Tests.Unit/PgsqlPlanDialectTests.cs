@@ -37,23 +37,6 @@ public class Given_PgsqlPlanDialect
     }
 
     [Test]
-    public void It_should_emit_canonical_keyset_temp_table_ddl()
-    {
-        _dialect.AppendCreateKeysetTempTable(_writer, _keyset);
-
-        _writer
-            .ToString()
-            .Should()
-            .Be(
-                """
-                DROP TABLE IF EXISTS "page";
-                CREATE TEMP TABLE "page" ("DocumentId" bigint PRIMARY KEY, "Ordinal" int NULL) ON COMMIT DROP;
-
-                """
-            );
-    }
-
-    [Test]
     public void It_should_emit_canonical_document_metadata_select()
     {
         _dialect.AppendDocumentMetadataSelect(_writer, _keyset, RootTable);
@@ -71,7 +54,7 @@ public class Given_PgsqlPlanDialect
                     d."ResourceKeyId"
                 FROM "dms"."Document" d
                 INNER JOIN "edfi"."School" r ON r."DocumentId" = d."DocumentId"
-                INNER JOIN "page" k ON d."DocumentId" = k."DocumentId"
+                INNER JOIN (SELECT u."DocumentId", CASE WHEN CAST(@page_document_ids AS bigint[]) IS NULL THEN NULL ELSE CAST(u."Ordinal" - 1 AS int) END AS "Ordinal" FROM unnest(COALESCE(CAST(@page_document_ids AS bigint[]), CAST(string_to_array(current_setting('dms.page_keyset', true), ',') AS bigint[]))) WITH ORDINALITY AS u("DocumentId", "Ordinal")) k ON d."DocumentId" = k."DocumentId"
                 ORDER BY COALESCE(k."Ordinal", d."DocumentId"), d."DocumentId";
 
                 """

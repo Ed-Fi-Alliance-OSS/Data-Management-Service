@@ -651,7 +651,7 @@ bounds into one index condition on its own, so the intersection changes nothing 
 
 **The candidate projection is asymmetric, and deliberately so.** A `DocumentId`-anchored page
 projects `DocumentId` alone, byte-for-byte as before. A `ContentVersion`-anchored *page* projects
-both columns: `DocumentId` feeds the keyset insert and every downstream hydration join, while
+both columns: `DocumentId` feeds the page keyset and every downstream hydration join, while
 `ContentVersion` is the continuation anchor, and hydration can only read columns this embedded SQL
 projects. A `ContentVersion`-anchored *unpaged candidate relation* — the one partition planning
 consumes — projects the anchor alone, because its consumer ranks and cuts boundaries on that column
@@ -675,21 +675,32 @@ Traditional response behavior is unchanged in both cases.
 
 ### Carrying the selected-keyset boundary
 
-A regular-resource collection page materializes its keyset once, as the current hydration batch
-already does (see [flattening-reconstitution.md](flattening-reconstitution.md) §7.10). For
-`PageKeysetSpec.Query`, surface the inserted keys as the **first** batch result set:
+A regular-resource collection page selects its keyset once, as the current hydration batch
+already does (see [flattening-reconstitution.md](flattening-reconstitution.md) §6.1 and §7.10). For
+`PageKeysetSpec.Query`, the selecting statement returns the selected keys as the **first** batch
+result set:
 
-- PostgreSQL: `RETURNING "DocumentId"`
-- SQL Server: `OUTPUT INSERTED.[DocumentId]`
+- PostgreSQL: the statement that sets the transaction-local carrier `dms.page_keyset` returns
+  `"DocumentId"` from its own aggregate, not from the carrier and not from hydration.
+- SQL Server resource GET-many: `OUTPUT INSERTED.[DocumentId]` on the `#page` insert.
+- SQL Server candidate metadata: an `OPENJSON` read of the JSON variable `@page_keyset`.
 
-When the keyset is `ContentVersion`-anchored, and only then, the keyset temp table gains a nullable
-`ContentVersion` column, the `page_ids` selection and the insert column list carry it, and the
-returning clause names it as a second column. The conditional is keyed on the anchor, so it leaves
-every `DocumentId`-anchored batch, whichever paging shape, byte-identical to its pre-cursor form,
-and widens the batch of every `ContentVersion`-anchored request — a max-bearing window on any
-source, or any windowed request served from a frozen snapshot — whether it is paged traditionally or
-by cursor. A zero-size page and the candidate-metadata batch take the same treatment, so an empty
-page keeps the same result-set shape as any other.
+When the keyset is `ContentVersion`-anchored, and only then, the `page_ids` selection carries
+`ContentVersion` and the selected-key result set names it as a second column. Where the anchor is
+kept differs by dialect:
+
+- PostgreSQL: the selecting statement aggregates the anchors beside the ids, in the same `DocumentId`
+  order, and returns them with the ids. The carrier holds the ids only.
+- SQL Server resource GET-many: `#page` gains a nullable `ContentVersion` column, and the insert column
+  list and the `OUTPUT` clause name it.
+- SQL Server candidate metadata: the JSON variable holds both columns, and the `OPENJSON` read returns
+  both.
+
+The conditional is keyed on the anchor, so a `DocumentId`-anchored batch carries no anchor column in
+any paging shape, and the batch of every `ContentVersion`-anchored request — a max-bearing window on
+any source, or any windowed request served from a frozen snapshot — is widened whether it is paged
+traditionally or by cursor. A zero-size page and the candidate-metadata batch take the same treatment,
+so an empty page keeps the same result-set shape as any other.
 
 `HydrationExecutor` calculates the anchor maximum from that result set without depending on row
 order, reading the anchor ordinal when the keyset carries one and the `DocumentId` ordinal when it

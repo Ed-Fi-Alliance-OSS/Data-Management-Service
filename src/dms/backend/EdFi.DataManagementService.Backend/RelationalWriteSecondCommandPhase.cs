@@ -1201,7 +1201,12 @@ internal sealed class CompositeRelationalWriteSecondCommand(
                     new RelationalCompositePackUnit(
                         statement.Label,
                         statement.Rows.Count,
-                        MaxParametersPerRow(statement, targetContext, preparation.CollectionItemIdBindings),
+                        MaxParametersPerRow(
+                            request.MappingSet.Key.Dialect,
+                            statement,
+                            targetContext,
+                            preparation.CollectionItemIdBindings
+                        ),
                         derivedDocumentIdParameterCount
                     ),
                     (context, rowOffset, rowCount) =>
@@ -1248,6 +1253,7 @@ internal sealed class CompositeRelationalWriteSecondCommand(
     /// and reserved keys is charged for the wider shape without building every row.
     /// </remarks>
     private static int MaxParametersPerRow(
+        SqlDialect dialect,
         RelationalWriteDmlStatement statement,
         RelationalWriteTargetContext targetContext,
         RelationalWriteCollectionItemIdBindings collectionItemIdBindings
@@ -1258,7 +1264,9 @@ internal sealed class CompositeRelationalWriteSecondCommand(
             ? new RelationalWriteRootDocumentIdSource.Bound(existing.DocumentId)
             : new RelationalWriteRootDocumentIdSource.Derived(ProbeDocumentIdExpression);
         var parametersPerRow = DropUnreferencedParameters(
+            dialect,
             RelationalWriteRowStatements.BuildRowCommand(
+                dialect,
                 statement.TableWritePlan,
                 statement.SingleRowSql,
                 statement.Rows[0],
@@ -1344,9 +1352,11 @@ internal sealed class CompositeRelationalWriteSecondCommand(
     )
     {
         var statementDocumentId = documentId.ForStatement(builder);
+        var dialect = builder.Allocator.Dialect;
         var command =
             rowCount == 1
                 ? RelationalWriteRowStatements.BuildRowCommand(
+                    dialect,
                     statement.TableWritePlan,
                     statement.SingleRowSql,
                     statement.Rows[rowOffset],
@@ -1355,6 +1365,7 @@ internal sealed class CompositeRelationalWriteSecondCommand(
                     statement.SingleRowOmittedBindingIndexes
                 )
                 : RelationalWriteRowStatements.BuildBatchCommand(
+                    dialect,
                     statement.EmitBatchSql(rowCount),
                     statement.TableWritePlan,
                     statement.Rows,
@@ -1364,7 +1375,7 @@ internal sealed class CompositeRelationalWriteSecondCommand(
                     collectionItemIdBindings
                 );
         var rewritten = RelationalCompositeStatementRewriter.Rewrite(
-            DropUnreferencedParameters(command),
+            DropUnreferencedParameters(dialect, command),
             builder.Allocator,
             builder.NextOrdinal,
             statementDocumentId.Substitutions
@@ -1389,9 +1400,12 @@ internal sealed class CompositeRelationalWriteSecondCommand(
     /// that simply narrows. Dropping them here keeps that guard strict and stops a delete from spending
     /// another table's worth of the command's parameter budget.
     /// </remarks>
-    private static RelationalCommand DropUnreferencedParameters(RelationalCommand command)
+    private static RelationalCommand DropUnreferencedParameters(SqlDialect dialect, RelationalCommand command)
     {
-        var referencedNames = RelationalParameterTokenRewriter.CollectParameterNames(command.CommandText);
+        var referencedNames = RelationalParameterTokenRewriter.CollectParameterNames(
+            command.CommandText,
+            dialect
+        );
         var referencedParameters = command
             .Parameters.Where(parameter =>
                 referencedNames.Contains(RelationalParameterTokenRewriter.BareName(parameter.Name))

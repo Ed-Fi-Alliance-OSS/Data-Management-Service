@@ -5,6 +5,7 @@
 
 using System.Text.RegularExpressions;
 using EdFi.DataManagementService.Backend.Ddl;
+using EdFi.DataManagementService.Backend.External;
 using EdFi.DataManagementService.Backend.External.Plans;
 
 namespace EdFi.DataManagementService.Backend.Plans;
@@ -15,6 +16,12 @@ namespace EdFi.DataManagementService.Backend.Plans;
 public static partial class PlanSqlWriterExtensions
 {
     private const string BareParameterNamePattern = "^[a-zA-Z_][a-zA-Z0-9_]*$";
+
+    // A dotted custom setting name; it is embedded in a string literal, so it must not contain a quote.
+    private const string CarrierSettingNamePattern = "^[a-z_][a-z0-9_]*(\\.[a-z_][a-z0-9_]*)+$";
+
+    // The keyset relations expose the document-id column the keyset contract names for every dialect.
+    private const string KeysetDocumentIdColumnName = KeysetTableConventions.DocumentIdColumnNameValue;
 
     /// <summary>
     /// Appends a parameter placeholder (<c>@name</c>) from a bare parameter name.
@@ -45,12 +52,126 @@ public static partial class PlanSqlWriterExtensions
         {
             SqlRelationRef.PhysicalTable physicalTable => writer.AppendTable(physicalTable.Table),
             SqlRelationRef.TempTable tempTable => writer.AppendQuoted(tempTable.Name),
+            SqlRelationRef.PgsqlPageKeyset pageKeyset => AppendPgsqlPageKeyset(writer, pageKeyset),
+            SqlRelationRef.PgsqlSingleDocumentKeyset singleDocumentKeyset => AppendPgsqlSingleDocumentKeyset(
+                writer,
+                singleDocumentKeyset
+            ),
+            SqlRelationRef.MssqlJsonPageKeyset jsonPageKeyset => AppendMssqlJsonPageKeyset(
+                writer,
+                jsonPageKeyset
+            ),
             _ => throw new ArgumentOutOfRangeException(
                 nameof(relation),
                 relation,
                 "Unsupported relation reference."
             ),
         };
+    }
+
+    /// <summary>
+    /// Renders the PostgreSQL page keyset as a one-line derived table with the keyset table's columns.
+    /// A bound array supplies the ids in its order, with a 0-based ordinal; a <c>NULL</c> array reads the
+    /// transaction-local carrier instead, with a <c>NULL</c> ordinal. The text stays on one line and holds
+    /// no comment, no dollar quote, and no prefixed literal, because plan-shape and replay tooling parse
+    /// the statements that embed it.
+    /// </summary>
+    private static SqlWriter AppendPgsqlPageKeyset(SqlWriter writer, SqlRelationRef.PgsqlPageKeyset relation)
+    {
+        RequireRelationDialect(writer, relation, SqlDialect.Pgsql);
+        ValidateBareParameterName(relation.DocumentIdsParameterName, nameof(relation));
+        ValidateCarrierSettingName(relation.CarrierSettingName, nameof(relation));
+
+        var documentId = writer.Dialect.QuoteIdentifier(KeysetDocumentIdColumnName);
+        var ordinal = writer.Dialect.QuoteIdentifier(HydrationSqlConventions.SelectedPageOrdinalColumnName);
+        var ids = $"CAST(@{relation.DocumentIdsParameterName} AS bigint[])";
+
+        return writer.Append(
+            $"(SELECT u.{documentId}, CASE WHEN {ids} IS NULL THEN NULL ELSE CAST(u.{ordinal} - 1 AS int) END AS {ordinal} "
+                + $"FROM unnest(COALESCE({ids}, CAST(string_to_array(current_setting('{relation.CarrierSettingName}', true), ',') AS bigint[]))) "
+                + $"WITH ORDINALITY AS u({documentId}, {ordinal}))"
+        );
+    }
+
+    /// <summary>
+    /// Renders a PostgreSQL single-document keyset as a one-row derived table with the keyset table's
+    /// columns. The row is filtered by the guard predicate when one is supplied, so a false guard yields
+    /// no row; no array parameter and no carrier are read. The relation is one line unless the guard
+    /// spans lines: the guard is written as supplied, as it was before this relation replaced the
+    /// guarded keyset-table insert.
+    /// </summary>
+    private static SqlWriter AppendPgsqlSingleDocumentKeyset(
+        SqlWriter writer,
+        SqlRelationRef.PgsqlSingleDocumentKeyset relation
+    )
+    {
+        RequireRelationDialect(writer, relation, SqlDialect.Pgsql);
+        ValidateBareParameterName(relation.DocumentIdParameterName, nameof(relation));
+
+        if (relation.GuardPredicateSql is { } guard && string.IsNullOrWhiteSpace(guard))
+        {
+            throw new ArgumentException("Guard predicate cannot be empty or whitespace.", nameof(relation));
+        }
+
+        var documentId = writer.Dialect.QuoteIdentifier(KeysetDocumentIdColumnName);
+        var ordinal = writer.Dialect.QuoteIdentifier(HydrationSqlConventions.SelectedPageOrdinalColumnName);
+
+        writer.Append(
+            $"(SELECT CAST(@{relation.DocumentIdParameterName} AS bigint) AS {documentId}, CAST(NULL AS int) AS {ordinal}"
+        );
+
+        if (relation.GuardPredicateSql is { } guardPredicate)
+        {
+            writer.Append($" WHERE {guardPredicate}");
+        }
+
+        return writer.Append(")");
+    }
+
+    /// <summary>
+    /// Renders the SQL Server candidate-metadata page keyset as a one-line derived table with the keyset
+    /// table's columns, read from the JSON batch variable with <c>OPENJSON</c>, with a <c>NULL</c> ordinal.
+    /// </summary>
+    private static SqlWriter AppendMssqlJsonPageKeyset(
+        SqlWriter writer,
+        SqlRelationRef.MssqlJsonPageKeyset relation
+    )
+    {
+        RequireRelationDialect(writer, relation, SqlDialect.Mssql);
+        ValidateBareParameterName(relation.CarrierVariableName, nameof(relation));
+
+        var documentId = writer.Dialect.QuoteIdentifier(KeysetDocumentIdColumnName);
+        var ordinal = writer.Dialect.QuoteIdentifier(HydrationSqlConventions.SelectedPageOrdinalColumnName);
+
+        return writer.Append(
+            $"(SELECT kj.{documentId}, CAST(NULL AS int) AS {ordinal} FROM OPENJSON(@{relation.CarrierVariableName}) "
+                + $"WITH ({documentId} bigint '$.{KeysetDocumentIdColumnName}') kj)"
+        );
+    }
+
+    /// <summary>
+    /// Validates a dotted custom setting name before it is embedded in a string literal.
+    /// </summary>
+    internal static void ValidateCarrierSettingName(string carrierSettingName, string paramName)
+    {
+        if (!CarrierSettingNameRegex().IsMatch(carrierSettingName))
+        {
+            throw new ArgumentException(
+                $"Carrier setting name must match pattern '{CarrierSettingNamePattern}'.",
+                paramName
+            );
+        }
+    }
+
+    private static void RequireRelationDialect(SqlWriter writer, SqlRelationRef relation, SqlDialect dialect)
+    {
+        if (writer.Dialect.Rules.Dialect != dialect)
+        {
+            throw new InvalidOperationException(
+                $"Relation '{relation.GetType().Name}' renders only for {dialect}, not for "
+                    + $"{writer.Dialect.Rules.Dialect}."
+            );
+        }
     }
 
     /// <summary>
@@ -172,4 +293,7 @@ public static partial class PlanSqlWriterExtensions
     /// </summary>
     [GeneratedRegex(BareParameterNamePattern, RegexOptions.CultureInvariant)]
     private static partial Regex BareParameterNameRegex();
+
+    [GeneratedRegex(CarrierSettingNamePattern, RegexOptions.CultureInvariant)]
+    private static partial Regex CarrierSettingNameRegex();
 }

@@ -814,39 +814,97 @@ public static class KeysetSpikeRunner
         await AutoExplainWindow.CaptureAsync(context.OpenConnectionAsync, run, label, async () =>
         {
             await using ReplayTarget fresh = new(context.Provider, context.LeasedConnectionString);
-            ReplayResult result = await KeysetReplay.RunAsync(fresh, batch, 1, 0, AutoExplainWindow.Requests);
+            List<int> replayPids = [];
+            ReplayResult result = await KeysetReplay.RunAsync(
+                fresh,
+                batch,
+                1,
+                0,
+                AutoExplainWindow.Requests,
+                measuredBackendPids: replayPids
+            );
             run.WriteJson($"autoexplain/{label}.replay.json", result.ToJson());
             Require(result.Errors == 0 && result.WarmupErrors == 0, $"auto_explain {label}: replay errors");
 
-            // The fresh pool served one sequential client, so this is the replay's physical
-            // connection and its session-local prepared statements. Recorded, not required: on
-            // main the recreated temp table invalidates them.
-            run.WriteJson($"autoexplain/{label}.prepared.json", await PreparedStatementsAsync(fresh));
+            // The fresh pool served one sequential client, so the inspection should lease the replay's
+            // physical connection and read its session-local prepared statements; the verdict checks
+            // that every measured replay ran on the inspecting backend. Recorded, not required: on
+            // main the recreated temp table invalidates them. On the story branch the DMS-1694
+            // §7.3 rule decides whether the window counts; its verdict is written beside them.
+            (JsonArray prepared, IReadOnlyList<PreparedEntry> entries, int inspectingPid) =
+                await PreparedStatementsAsync(fresh);
+            run.WriteJson($"autoexplain/{label}.prepared.json", prepared);
+            run.WriteJson(
+                $"autoexplain/{label}.prepared-coverage.json",
+                PreparedStatementCoverage
+                    .Evaluate(
+                        batch.Text,
+                        batch.Parameters,
+                        entries,
+                        inspectingPid,
+                        replayPids,
+                        result.Executions
+                    )
+                    .ToJson()
+            );
         });
     }
 
-    private static async Task<JsonArray> PreparedStatementsAsync(ReplayTarget target)
+    /// <summary>
+    /// The inspecting connection's prepared statements: full text and its SHA-256, parameter types,
+    /// plan counts, and the backend pid, with a 220-character preview kept for reading.
+    /// </summary>
+    internal static async Task<(
+        JsonArray Json,
+        IReadOnlyList<PreparedEntry> Entries,
+        int InspectingBackendPid
+    )> PreparedStatementsAsync(ReplayTarget target)
     {
         await using DbConnection connection = await target.OpenAsync();
+        int inspectingPid;
+        await using (DbCommand pidCommand = connection.CreateCommand())
+        {
+            pidCommand.CommandText = "SELECT pg_backend_pid();";
+            inspectingPid = Convert.ToInt32(
+                await pidCommand.ExecuteScalarAsync(),
+                CultureInfo.InvariantCulture
+            );
+        }
+
         await using DbCommand command = connection.CreateCommand();
         command.CommandText =
-            "SELECT statement, generic_plans, custom_plans FROM pg_prepared_statements WHERE NOT from_sql ORDER BY prepare_time;";
+            "SELECT statement, parameter_types::text[], generic_plans, custom_plans, pg_backend_pid() "
+            + "FROM pg_prepared_statements WHERE NOT from_sql ORDER BY prepare_time;";
         JsonArray statements = [];
+        List<PreparedEntry> entries = [];
         await using DbDataReader reader = await command.ExecuteReaderAsync();
         while (await reader.ReadAsync())
         {
             string text = reader.GetString(0);
+            string[] types = reader.IsDBNull(1) ? [] : reader.GetFieldValue<string[]>(1);
+            PreparedEntry entry = new(
+                text,
+                types,
+                reader.GetInt64(2),
+                reader.GetInt64(3),
+                reader.GetInt32(4)
+            );
+            entries.Add(entry);
             statements.Add(
                 new JsonObject
                 {
-                    ["genericPlans"] = reader.GetInt64(1),
-                    ["customPlans"] = reader.GetInt64(2),
+                    ["genericPlans"] = entry.GenericPlans,
+                    ["customPlans"] = entry.CustomPlans,
                     ["statement"] = text.Length > 220 ? text[..220] : text,
+                    ["sha256"] = Sha256(text),
+                    ["parameterTypes"] = new JsonArray([.. types.Select(type => (JsonNode)type)]),
+                    ["backendPid"] = entry.BackendPid,
+                    ["fullText"] = text,
                 }
             );
         }
 
-        return statements;
+        return (statements, entries, inspectingPid);
     }
 
     internal static void Guard(KeysetSpikeSettings settings, RunArtifacts run)
@@ -1265,7 +1323,7 @@ public static class ParityCheck
     /// The PostgreSQL type the production-bound parameter declares, as <c>regtype::text</c> prints it.
     /// An untyped parameter declares nothing, so the server's inference is accepted ("*").
     /// </summary>
-    private static string ExpectedType(SpikeParameterSpec parameter)
+    internal static string ExpectedType(SpikeParameterSpec parameter)
     {
         NpgsqlDbType type = (NpgsqlDbType)parameter.ProviderTypeCode;
         if (type == NpgsqlDbType.Unknown)

@@ -12,10 +12,14 @@ namespace EdFi.DataManagementService.Backend.Plans.Tests.Unit;
 
 internal static class NormalizedPlanContractCodec
 {
+    // The keyset temp-table names the dialect conventions use, PostgreSQL first.
     private static readonly string[] SupportedKeysetTempTableNamesInDeterministicOrder =
     [
-        ExternalPlans.KeysetTableConventions.GetKeysetTableContract(SqlDialect.Pgsql).Table.Name,
-        ExternalPlans.KeysetTableConventions.GetKeysetTableContract(SqlDialect.Mssql).Table.Name,
+        .. new[] { SqlDialect.Pgsql, SqlDialect.Mssql }
+            .Select(ExternalPlans.KeysetTableConventions.GetKeysetTableContract)
+            .Select(static contract => contract.Table)
+            .OfType<ExternalPlans.SqlRelationRef.TempTable>()
+            .Select(static table => table.Name),
     ];
 
     public static ResourceWritePlanDto Encode(ExternalPlans.ResourceWritePlan plan)
@@ -67,10 +71,7 @@ internal static class NormalizedPlanContractCodec
 
         return new ResourceReadPlanDto(
             Resource: EncodeQualifiedResourceName(plan.Model.Resource),
-            KeysetTable: new KeysetTableContractDto(
-                plan.KeysetTable.Table.Name,
-                plan.KeysetTable.DocumentIdColumnName.Value
-            ),
+            KeysetTable: EncodeKeysetTable(plan.KeysetTable),
             TablePlansInDependencyOrder: plan.TablePlansInDependencyOrder.Select(
                 tablePlan => new TableReadPlanDto(
                     Table: EncodeTableName(tablePlan.TableModel.Table),
@@ -413,10 +414,7 @@ internal static class NormalizedPlanContractCodec
         var documentIdColumnNameArgument =
             $"{nameof(ResourceReadPlanDto.KeysetTable)}.{nameof(KeysetTableContractDto.DocumentIdColumnName)}";
 
-        var keysetTempTableName = ValidateSupportedKeysetTempTableName(
-            dto.KeysetTable.TempTableName,
-            tempTableNameArgument
-        );
+        var keysetRelation = DecodeKeysetRelation(dto.KeysetTable, tempTableNameArgument);
 
         var keysetDocumentIdColumnName = ValidateSupportedKeysetDocumentIdColumnName(
             dto.KeysetTable.DocumentIdColumnName,
@@ -426,7 +424,7 @@ internal static class NormalizedPlanContractCodec
         var readPlan = new ExternalPlans.ResourceReadPlan(
             Model: model,
             KeysetTable: new ExternalPlans.KeysetTableContract(
-                Table: new ExternalPlans.SqlRelationRef.TempTable(keysetTempTableName),
+                Table: keysetRelation,
                 DocumentIdColumnName: new DbColumnName(keysetDocumentIdColumnName)
             ),
             TablePlansInDependencyOrder: tablePlans,
@@ -1998,13 +1996,88 @@ internal static class NormalizedPlanContractCodec
             }
         }
 
-        var pgsqlKeysetTableName = SupportedKeysetTempTableNamesInDeterministicOrder[0];
-        var mssqlKeysetTableName = SupportedKeysetTempTableNamesInDeterministicOrder[1];
+        var supportedNames = string.Join(
+            " and ",
+            SupportedKeysetTempTableNamesInDeterministicOrder.Select(static name => $"'{name}'")
+        );
 
         throw new ArgumentException(
             $"Unsupported keyset temp table name '{keysetTempTableName}'. "
-                + $"Supported names are '{pgsqlKeysetTableName}' and '{mssqlKeysetTableName}'.",
+                + $"Supported names are {supportedNames}.",
             argumentName
+        );
+    }
+
+    private static KeysetTableContractDto EncodeKeysetTable(ExternalPlans.KeysetTableContract keysetTable)
+    {
+        return keysetTable.Table switch
+        {
+            ExternalPlans.SqlRelationRef.TempTable tempTable => new KeysetTableContractDto(
+                tempTable.Name,
+                keysetTable.DocumentIdColumnName.Value
+            ),
+            ExternalPlans.SqlRelationRef.PgsqlPageKeyset pageKeyset => new KeysetTableContractDto(
+                TempTableName: null,
+                keysetTable.DocumentIdColumnName.Value,
+                pageKeyset.DocumentIdsParameterName,
+                pageKeyset.CarrierSettingName
+            ),
+            _ => throw new ArgumentException(
+                $"Keyset relation '{keysetTable.Table.GetType().Name}' is not a compiled read-plan keyset.",
+                nameof(keysetTable)
+            ),
+        };
+    }
+
+    /// <summary>
+    /// Decodes the keyset relation: a supported keyset temp table, or the PostgreSQL page keyset relation
+    /// with exactly the conventional array parameter and carrier setting names.
+    /// </summary>
+    private static ExternalPlans.SqlRelationRef DecodeKeysetRelation(
+        KeysetTableContractDto dto,
+        string tempTableNameArgument
+    )
+    {
+        if (dto.PgsqlDocumentIdsParameterName is null && dto.PgsqlCarrierSettingName is null)
+        {
+            return new ExternalPlans.SqlRelationRef.TempTable(
+                ValidateSupportedKeysetTempTableName(dto.TempTableName!, tempTableNameArgument)
+            );
+        }
+
+        if (dto.TempTableName is not null)
+        {
+            throw new ArgumentException(
+                "A keyset relation names either a keyset temp table or a PostgreSQL page keyset, not both.",
+                tempTableNameArgument
+            );
+        }
+
+        if (
+            !string.Equals(
+                dto.PgsqlDocumentIdsParameterName,
+                ExternalPlans.KeysetTableConventions.PgsqlDocumentIdsParameterName,
+                StringComparison.Ordinal
+            )
+            || !string.Equals(
+                dto.PgsqlCarrierSettingName,
+                ExternalPlans.KeysetTableConventions.PgsqlCarrierSettingName,
+                StringComparison.Ordinal
+            )
+        )
+        {
+            throw new ArgumentException(
+                $"Unsupported PostgreSQL page keyset relation (parameter '{dto.PgsqlDocumentIdsParameterName}', "
+                    + $"carrier setting '{dto.PgsqlCarrierSettingName}'). Supported is parameter "
+                    + $"'{ExternalPlans.KeysetTableConventions.PgsqlDocumentIdsParameterName}' with carrier setting "
+                    + $"'{ExternalPlans.KeysetTableConventions.PgsqlCarrierSettingName}'.",
+                nameof(dto)
+            );
+        }
+
+        return new ExternalPlans.SqlRelationRef.PgsqlPageKeyset(
+            dto.PgsqlDocumentIdsParameterName!,
+            dto.PgsqlCarrierSettingName!
         );
     }
 

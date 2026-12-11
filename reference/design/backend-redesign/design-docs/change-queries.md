@@ -2317,14 +2317,14 @@ For live resource endpoints, with the mirror on the concrete tables, the runtime
 The generated SQL used to fulfill a `GET /data/v3/ed-fi/grades?minChangeVersion=123&maxChangeVersion=987` request is:
 
 ```sql
-DROP TABLE IF EXISTS "page";
--- "Ordinal" is unconditional and is emitted on every keyset table, anchored or not.
+-- PostgreSQL selects the page keyset without DDL. This one statement runs page selection, stores the
+-- selected ids in the transaction-local carrier dms.page_keyset, and returns the keys as the batch's
+-- first result set.
 -- "ContentVersion" is conditional: it appears under a ContentVersion anchor, which this max-bearing
--- window resolves, and the page_ids selection and the insert column list below then name it as well.
--- Under a DocumentId anchor all three lines drop back to "DocumentId" alone plus "Ordinal".
+-- window resolves. The page_ids selection names it, the anchors aggregate collects it in the same
+-- "DocumentId" order as the ids, and the result returns it beside "DocumentId". The carrier holds the
+-- ids only. Under a DocumentId anchor all three drop back to "DocumentId" alone.
 -- See "Page-selection ordering" below.
-CREATE TEMP TABLE "page" ("DocumentId" bigint PRIMARY KEY, "Ordinal" int NULL, "ContentVersion" bigint NULL) ON COMMIT DROP;
-
 WITH page_ids AS (
     SELECT r."DocumentId", r."ContentVersion" -- Conditional: the anchor column, see below
     FROM "edfi"."Grade" r
@@ -2332,11 +2332,13 @@ WITH page_ids AS (
     ORDER BY r."ContentVersion" ASC -- Conditional: see "Page-selection ordering" below
     LIMIT @limit OFFSET @offset
 )
-INSERT INTO "page" ("DocumentId", "ContentVersion")
-SELECT "DocumentId", "ContentVersion"
-FROM page_ids;
+SELECT u."DocumentId", u."ContentVersion"
+FROM (SELECT set_config('dms.page_keyset', COALESCE(string_agg(CAST(p."DocumentId" AS text), ',' ORDER BY p."DocumentId"), ''), true) AS keyset, array_agg(p."ContentVersion" ORDER BY p."DocumentId") AS anchors FROM page_ids p) c
+CROSS JOIN LATERAL unnest(CAST(string_to_array(c.keyset, ',') AS bigint[]), c.anchors) AS u("DocumentId", "ContentVersion");
 
--- The rest of the reconstitution queries are omitted for brevity.
+-- Later statements join the page keyset relation. For this query keyset, @page_document_ids is bound
+-- as NULL, so the relation reads the carrier and its "Ordinal" is NULL; the metadata select then
+-- orders by "DocumentId". The rest of the reconstitution queries are omitted for brevity.
 ```
 
 Descriptor GET-many page selection starts from `dms.Descriptor`. For a request that resolves the

@@ -13,16 +13,23 @@ namespace EdFi.DataManagementService.Backend.Plans.Tests.Unit;
 [TestFixture]
 public class Given_KeysetTableConventions
 {
-    [TestCase(SqlDialect.Pgsql, "page")]
-    [TestCase(SqlDialect.Mssql, "#page")]
-    public void It_should_return_expected_dialect_specific_keyset_table_names(
-        SqlDialect dialect,
-        string expectedTableName
-    )
+    [Test]
+    public void It_should_return_the_sql_server_keyset_temp_table()
     {
-        var keysetContract = KeysetTableConventions.GetKeysetTableContract(dialect);
+        var keysetContract = KeysetTableConventions.GetKeysetTableContract(SqlDialect.Mssql);
 
-        keysetContract.Table.Name.Should().Be(expectedTableName);
+        keysetContract.Table.Should().Be(new SqlRelationRef.TempTable("#page"));
+        keysetContract.DocumentIdColumnName.Should().Be(new DbColumnName("DocumentId"));
+    }
+
+    [Test]
+    public void It_should_return_the_postgresql_page_keyset_relation_over_the_array_and_carrier()
+    {
+        var keysetContract = KeysetTableConventions.GetKeysetTableContract(SqlDialect.Pgsql);
+
+        keysetContract
+            .Table.Should()
+            .Be(new SqlRelationRef.PgsqlPageKeyset("page_document_ids", "dms.page_keyset"));
         keysetContract.DocumentIdColumnName.Should().Be(new DbColumnName("DocumentId"));
     }
 

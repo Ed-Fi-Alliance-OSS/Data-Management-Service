@@ -70,7 +70,7 @@ public static class ConsistentHydrationExecutor
         {
             ct.ThrowIfCancellationRequested();
             await using DbCommand command = createCommand(sql);
-            HydrationBatchBuilder.AddParameters(command, keyset);
+            HydrationBatchBuilder.AddParameters(command, keyset, dialect);
             await using DbDataReader reader = await command.ExecuteReaderAsync(ct);
             Dictionary<long, long> leadingVersions = [];
             HydratedPage page = await HydrationExecutor.ReadPageAsync(

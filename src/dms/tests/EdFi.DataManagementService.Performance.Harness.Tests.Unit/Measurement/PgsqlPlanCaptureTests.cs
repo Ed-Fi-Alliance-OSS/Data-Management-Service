@@ -12,25 +12,33 @@ namespace EdFi.DataManagementService.Performance.Harness.Tests.Unit.Measurement;
 
 internal static class PgsqlCaptureSamples
 {
-    // The generated hydration batch's shape: temp-table setup, the parameterized
-    // page-selection INSERT, then hydration SELECTs.
+    // The generated PostgreSQL hydration batch's shape: the selecting statement, which sets the
+    // transaction-local page keyset carrier, then a reader joined to the page keyset relation.
     public const string HydrationBatchSql = """
-        DROP TABLE IF EXISTS "page";
-        CREATE TEMP TABLE "page" ("DocumentId" bigint PRIMARY KEY) ON COMMIT DROP;
-
         WITH page_ids AS (
         SELECT r."DocumentId"
         FROM "edfi"."Student" r
         ORDER BY r."DocumentId" ASC
         LIMIT @limit OFFSET @offset
         )
-        INSERT INTO "page" ("DocumentId")
-        SELECT "DocumentId" FROM page_ids;
+        SELECT u."DocumentId"
+        FROM (SELECT set_config('dms.page_keyset', COALESCE(string_agg(CAST(p."DocumentId" AS text), ',' ORDER BY p."DocumentId"), ''), true) AS keyset FROM page_ids p) c
+        CROSS JOIN LATERAL unnest(CAST(string_to_array(c.keyset, ',') AS bigint[])) AS u("DocumentId");
 
         SELECT d."DocumentId"
         FROM "dms"."Document" d
-        INNER JOIN "page" k ON d."DocumentId" = k."DocumentId"
+        INNER JOIN (SELECT u."DocumentId", CASE WHEN @page_document_ids IS NULL THEN NULL ELSE CAST(u."Ordinal" - 1 AS int) END AS "Ordinal" FROM unnest(COALESCE(@page_document_ids, CAST(string_to_array(current_setting('dms.page_keyset', true), ',') AS bigint[]))) WITH ORDINALITY AS u("DocumentId", "Ordinal")) k ON d."DocumentId" = k."DocumentId"
         ORDER BY d."DocumentId";
+        """;
+
+    // A batch mixing setup DDL with explained statements. No current PostgreSQL hydration batch
+    // emits DDL; the splitter keeps the narrow setup classification, and assembly keeps setup
+    // statements in the artifact without EXPLAIN evidence.
+    public const string SetupAndExplainedBatchSql = """
+        DROP TABLE IF EXISTS "scratch";
+        CREATE TEMP TABLE "scratch" ("DocumentId" bigint PRIMARY KEY) ON COMMIT DROP;
+        SELECT 1;
+        SELECT 2;
         """;
 
     public static string ExplainJson(long buffersHit, long buffersRead, double executionMs) => $$"""
@@ -69,14 +77,24 @@ public class Given_The_Hydration_Batch_Splitter
     [Test]
     public void It_splits_the_batch_into_numbered_statements()
     {
-        _statements.Should().HaveCount(4);
-        _statements.Select(statement => statement.StatementNumber).Should().Equal(1, 2, 3, 4);
+        _statements.Should().HaveCount(2);
+        _statements.Select(statement => statement.StatementNumber).Should().Equal(1, 2);
     }
 
     [Test]
-    public void It_classifies_temp_table_ddl_as_setup_and_dml_selects_as_explained()
+    public void It_classifies_the_selecting_statement_and_the_reader_as_explained()
     {
         _statements
+            .Select(statement => statement.Kind)
+            .Should()
+            .Equal(PgsqlStatementKind.Explained, PgsqlStatementKind.Explained);
+    }
+
+    [Test]
+    public void It_still_classifies_drop_table_and_create_temp_table_as_setup()
+    {
+        PgsqlPlanCapture
+            .SplitHydrationBatch(PgsqlCaptureSamples.SetupAndExplainedBatchSql)
             .Select(statement => statement.Kind)
             .Should()
             .Equal(
@@ -90,9 +108,12 @@ public class Given_The_Hydration_Batch_Splitter
     [Test]
     public void It_keeps_each_statement_text_without_the_terminator()
     {
-        _statements[0].Sql.Should().Be("DROP TABLE IF EXISTS \"page\"");
-        _statements[2].Sql.Should().StartWith("WITH page_ids AS (");
-        _statements[2].Sql.Should().Contain("LIMIT @limit OFFSET @offset");
+        _statements[0].Sql.Should().StartWith("WITH page_ids AS (");
+        _statements[0].Sql.Should().Contain("LIMIT @limit OFFSET @offset");
+        _statements[0].Sql.Should().Contain("string_agg(CAST(p.\"DocumentId\" AS text), ',' ORDER BY");
+        _statements[0].Sql.Should().Contain(", ''), true) AS keyset");
+        _statements[1].Sql.Should().StartWith("SELECT d.\"DocumentId\"");
+        _statements[1].Sql.Should().EndWith("ORDER BY d.\"DocumentId\"");
         _statements.Should().OnlyContain(statement => !statement.Sql.Contains(';'));
     }
 
@@ -174,7 +195,7 @@ public class Given_Assembled_Batch_Replay_Evidence
     [SetUp]
     public void Setup()
     {
-        _statements = PgsqlPlanCapture.SplitHydrationBatch(PgsqlCaptureSamples.HydrationBatchSql);
+        _statements = PgsqlPlanCapture.SplitHydrationBatch(PgsqlCaptureSamples.SetupAndExplainedBatchSql);
         _result = PgsqlPlanCapture.AssembleResult(
             _statements,
             [

@@ -149,6 +149,7 @@ public class Given_WritePlanCompiler_CompactDescriptorBindings(SqlDialect dialec
         );
         var rootId = new RelationalWriteRootDocumentIdSource.Bound(RootDocumentId);
         _rowCommand = RelationalWriteRowStatements.BuildRowCommand(
+            dialect,
             _tablePlan,
             _tablePlan.InsertSql,
             row,
@@ -156,6 +157,7 @@ public class Given_WritePlanCompiler_CompactDescriptorBindings(SqlDialect dialec
             itemIds
         );
         _batchCommand = RelationalWriteRowStatements.BuildBatchCommand(
+            dialect,
             new WritePlanBatchSqlEmitter(dialect).EmitInsertBatch(_tablePlan, 2),
             _tablePlan,
             [row, row],

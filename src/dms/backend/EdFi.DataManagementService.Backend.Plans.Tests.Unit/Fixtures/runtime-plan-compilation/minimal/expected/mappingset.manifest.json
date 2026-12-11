@@ -851,7 +851,9 @@
           },
           "read_plan": {
             "keyset_table": {
-              "temp_table_name": "page",
+              "relation_kind": "pgsql_page_keyset",
+              "document_ids_parameter_name": "page_document_ids",
+              "carrier_setting_name": "dms.page_keyset",
               "document_id_column_name": "DocumentId"
             },
             "table_plans_in_dependency_order": [
@@ -860,7 +862,7 @@
                   "schema": "edfi",
                   "name": "Program"
                 },
-                "select_by_keyset_sql_sha256": "b1328a8f36bed7b07828671bad6cb563e72b7cb9cac689ec869576d7028505e1",
+                "select_by_keyset_sql_sha256": "2c44e034982d899855e0e2beb865598e17c194163dfcb88b2a3fe0ce8a418e15",
                 "select_by_single_document_sql_sha256": "9d9fe987b6e173ff286951294cbb608824cb348f5dced98a6b8cedffb8dfbb49",
                 "select_list_columns_in_order": [
                   "DocumentId",
@@ -947,7 +949,9 @@
           },
           "read_plan": {
             "keyset_table": {
-              "temp_table_name": "page",
+              "relation_kind": "pgsql_page_keyset",
+              "document_ids_parameter_name": "page_document_ids",
+              "carrier_setting_name": "dms.page_keyset",
               "document_id_column_name": "DocumentId"
             },
             "table_plans_in_dependency_order": [
@@ -956,7 +960,7 @@
                   "schema": "edfi",
                   "name": "School"
                 },
-                "select_by_keyset_sql_sha256": "36223892da5c8525807c546734af1747dd20caf8a6491d358b6cdb5cc8a6b989",
+                "select_by_keyset_sql_sha256": "79a8eae6c3d464a50b9a26cf2e0f9b09a47a0b7c300c9cdff8570ceb01b16abc",
                 "select_by_single_document_sql_sha256": "fa4562f0d5a1410bd98427de623e0945e5bc385fb2fa23a6d7dfa5386db50d83",
                 "select_list_columns_in_order": [
                   "DocumentId",
@@ -1076,7 +1080,9 @@
           },
           "read_plan": {
             "keyset_table": {
-              "temp_table_name": "page",
+              "relation_kind": "pgsql_page_keyset",
+              "document_ids_parameter_name": "page_document_ids",
+              "carrier_setting_name": "dms.page_keyset",
               "document_id_column_name": "DocumentId"
             },
             "table_plans_in_dependency_order": [
@@ -1085,7 +1091,7 @@
                   "schema": "edfi",
                   "name": "Student"
                 },
-                "select_by_keyset_sql_sha256": "07d451d741b8560344dd52a89bef0826ea6849406222b7fe47a3006ac1185cc3",
+                "select_by_keyset_sql_sha256": "33af4f969a56d4122168979d3e4f9c20bef0981e98e3c497695ad1b09ed514f9",
                 "select_by_single_document_sql_sha256": "10eadc13a7d9dd7fcb290bdd2641a0dc9a2c8f59efb0b3a7869ff8f48c7b2830",
                 "select_list_columns_in_order": [
                   "DocumentId",
@@ -1128,7 +1134,7 @@
             ],
             "descriptor_projection_plans_in_order": [
               {
-                "select_by_keyset_sql_sha256": "4262c065f321f380e5cf7714aa6c6eba41a91ad9bf296b9892d825669496b8e7",
+                "select_by_keyset_sql_sha256": "27b97d61e6de5fdf53c539a39a728096d209ec72cd941cf636c0228eec3382a4",
                 "select_by_single_document_sql_sha256": "e2b664d62f27223f0f4f640957c5e5b4fafa4b5d263f844e2aefe33601955a6f",
                 "result_shape": {
                   "descriptor_id_ordinal": 0,
@@ -1291,7 +1297,9 @@
           },
           "read_plan": {
             "keyset_table": {
-              "temp_table_name": "page",
+              "relation_kind": "pgsql_page_keyset",
+              "document_ids_parameter_name": "page_document_ids",
+              "carrier_setting_name": "dms.page_keyset",
               "document_id_column_name": "DocumentId"
             },
             "table_plans_in_dependency_order": [
@@ -1300,7 +1308,7 @@
                   "schema": "edfi",
                   "name": "StudentAddressCollection"
                 },
-                "select_by_keyset_sql_sha256": "4906ea98791e308825c5802a9765d6ee1559f828f781ba27fa57695ee3621577",
+                "select_by_keyset_sql_sha256": "e687ce57976e3e916a60e755ca37189c24e16852610f042abef1bc437c537eca",
                 "select_by_single_document_sql_sha256": "90d954235035ec5c0bf62a2c464662eedd692ab74bd6c0210259baddee174382",
                 "select_list_columns_in_order": [
                   "DocumentId",
@@ -1315,7 +1323,7 @@
                   "schema": "edfi",
                   "name": "StudentAddressCollectionAddress"
                 },
-                "select_by_keyset_sql_sha256": "ce0d3fa214d211e9c6c56af170ea04ea26f71009bcfdb7d898291677d0508baa",
+                "select_by_keyset_sql_sha256": "1d5fe9c84abda6787812203eab299ee77dfdbff508b958219bd3ec5a0748fc3a",
                 "select_by_single_document_sql_sha256": "58a402e054cd0f1ba15a3d032ad7b2e352c03c522b277079de4178433f1ace05",
                 "select_list_columns_in_order": [
                   "CollectionItemId",

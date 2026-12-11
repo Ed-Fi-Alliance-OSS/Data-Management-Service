@@ -97,6 +97,7 @@ internal static class RelationalCompositeStatementRewriter
 
         var rewrittenSql = RelationalParameterTokenRewriter.Rewrite(
             command.CommandText,
+            allocator.Dialect,
             replacementsByBareName,
             referencedBareNames
         );

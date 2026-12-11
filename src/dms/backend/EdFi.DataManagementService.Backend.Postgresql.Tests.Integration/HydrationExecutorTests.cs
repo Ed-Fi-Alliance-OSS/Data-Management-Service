@@ -3,6 +3,7 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
+using EdFi.DataManagementService.Backend.Composite;
 using EdFi.DataManagementService.Backend.External;
 using EdFi.DataManagementService.Backend.External.Plans;
 using EdFi.DataManagementService.Backend.Plans;
@@ -704,17 +705,106 @@ public class Given_HydrationExecutor_Single_Document_Fast_Path_With_DescriptorPr
     }
 
     [Test]
-    public void It_generates_a_batch_without_the_page_temp_table()
+    public void It_generates_a_batch_that_starts_with_the_direct_metadata_select()
     {
-        _fastPathBatchSql.Should().NotContain("\"page\"");
-        _fastPathBatchSql.Should().NotContain("CREATE TEMP TABLE");
-        _fastPathBatchSql.Should().NotContain("DROP TABLE");
+        var firstStatement = _fastPathBatchSql[
+            ..(_fastPathBatchSql.IndexOf(';', StringComparison.Ordinal) + 1)
+        ];
+
+        firstStatement.Should().StartWith("SELECT\n    d.\"DocumentId\",");
+        firstStatement.Should().Contain("WHERE d.\"DocumentId\" = @DocumentId");
+        _fastPathBatchSql.Should().NotContain("page_document_ids");
     }
 
     [Test]
     public void It_matches_the_existing_keyset_hydration_result()
     {
         AssertHydratedPagesMatch(_keysetResult, _fastPathResult);
+    }
+
+    /// <summary>
+    /// A composite write hydrates the captured target through the guarded batch. With the fast path off
+    /// on PostgreSQL that batch reads the single-document relation in place of the page keyset in every
+    /// reader, including descriptor projections and the document-reference lookup over both tables, so it
+    /// must return exactly the target's rows when the carrier is set and nothing when it is not.
+    /// </summary>
+    /// <remarks>
+    /// The batch runs in a read-only transaction. A guarded batch that still created, filled, or dropped a
+    /// keyset temp table returns the same rows on a writable transaction, so only a read-only one tells the
+    /// two apart: there it fails with <c>25006</c>.
+    /// </remarks>
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task It_hydrates_only_the_captured_target_through_the_guarded_batch(bool carrierSet)
+    {
+        var carrier = PgsqlCompositeTargetCarrier.Instance;
+        var batch = HydrationBatchBuilder.BuildGuardedSingleDocumentBatch(
+            _plan,
+            SqlDialect.Pgsql,
+            _keysetOptions,
+            carrier.CapturedTargetPresentPredicate
+        );
+        var rewritten = RelationalCompositeStatementRewriter.Rewrite(
+            new RelationalCommand(batch),
+            new RelationalCompositeCommandBuilder(
+                IRelationalCompositeCommandDialect.Create(SqlDialect.Pgsql)
+            ).Allocator,
+            0,
+            RelationalCompositeStoredAuthorization.BuildCarrierSubstitutions(
+                carrier,
+                "DocumentId",
+                carrier.CapturedTargetIdExpression
+            )
+        );
+        rewritten.Parameters.Should().BeEmpty();
+
+        // A dedicated connection, so the session's read-only default never returns to the pool.
+        var dedicated = new NpgsqlConnectionStringBuilder(Configuration.DatabaseConnectionString)
+        {
+            Pooling = false,
+        }.ConnectionString;
+        await using var connection = new NpgsqlConnection(dedicated);
+        await connection.OpenAsync();
+        await ExecuteSql(connection, "SET SESSION default_transaction_read_only = on;");
+        await using var transaction = await connection.BeginTransactionAsync();
+
+        await using (var show = new NpgsqlCommand("SHOW transaction_read_only;", connection, transaction))
+        {
+            ((string?)await show.ExecuteScalarAsync()).Should().Be("on");
+        }
+
+        if (carrierSet)
+        {
+            await using var capture = new NpgsqlCommand(
+                $"SELECT set_config('dms.composite_target_documentid', '{ResourceDocumentId}', true);",
+                connection,
+                transaction
+            );
+            await capture.ExecuteScalarAsync();
+        }
+
+        var result = await HydrationExecutor.ExecuteAsync(
+            _ => new NpgsqlCommand(rewritten.Sql, connection, transaction),
+            _plan,
+            _keyset,
+            SqlDialect.Pgsql,
+            _keysetOptions,
+            CancellationToken.None
+        );
+        await transaction.RollbackAsync();
+
+        if (carrierSet)
+        {
+            AssertHydratedPagesMatch(_keysetResult, result);
+            result.DocumentMetadata.Should().ContainSingle().Which.DocumentId.Should().Be(ResourceDocumentId);
+        }
+        else
+        {
+            result.DocumentMetadata.Should().BeEmpty();
+            result.TableRowsInDependencyOrder.Should().OnlyContain(rows => rows.Rows.Count == 0);
+            result.DescriptorRowsInPlanOrder.Should().OnlyContain(rows => rows.Rows.Count == 0);
+            result.DocumentReferenceLookup!.Rows.Should().BeEmpty();
+        }
     }
 
     [Test]
@@ -1386,7 +1476,6 @@ public class Given_Two_Postgresql_Hydration_Batches_On_The_Same_Transaction
     private NpgsqlDataSource _dataSource = null!;
     private HydratedPage _firstResult = null!;
     private HydratedPage _secondResult = null!;
-    private bool _tempTableExistsBeforeSecondHydration;
 
     private const string TestSchema = "hydreuse";
 
@@ -1470,8 +1559,6 @@ public class Given_Two_Postgresql_Hydration_Batches_On_The_Same_Transaction
             CancellationToken.None
         );
 
-        _tempTableExistsBeforeSecondHydration = await TempTableExistsAsync(hydrationConnection, transaction);
-
         _secondResult = await HydrationExecutor.ExecuteAsync(
             hydrationConnection,
             plan,
@@ -1502,12 +1589,6 @@ public class Given_Two_Postgresql_Hydration_Batches_On_The_Same_Transaction
     }
 
     [Test]
-    public void It_keeps_the_pgsql_temp_table_alive_until_commit_between_hydration_calls()
-    {
-        _tempTableExistsBeforeSecondHydration.Should().BeTrue();
-    }
-
-    [Test]
     public void It_allows_the_second_hydration_batch_to_reuse_the_same_transaction()
     {
         _firstResult.DocumentMetadata.Should().ContainSingle();
@@ -1524,35 +1605,12 @@ public class Given_Two_Postgresql_Hydration_Batches_On_The_Same_Transaction
         await using var cmd = new NpgsqlCommand(sql, connection);
         await cmd.ExecuteNonQueryAsync();
     }
-
-    private static async Task<bool> TempTableExistsAsync(
-        NpgsqlConnection connection,
-        NpgsqlTransaction transaction
-    )
-    {
-        await using var command = new NpgsqlCommand(
-            """
-            SELECT EXISTS (
-                SELECT 1
-                FROM pg_catalog.pg_class c
-                JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-                WHERE n.oid = pg_my_temp_schema()
-                  AND c.relname = 'page'
-            );
-            """,
-            connection,
-            transaction
-        );
-
-        var result = await command.ExecuteScalarAsync();
-        return result is true;
-    }
 }
 
 /// <summary>
-/// The keyset materialization's <c>RETURNING</c> clause carries the selected page keyset out of
-/// hydration on the same command that hydrates it. These cases run the real batch against PostgreSQL,
-/// because the clause is only valid if the server accepts it.
+/// The selecting statement carries the selected page keyset out of hydration on the same command that
+/// hydrates it, from the value it stored in the transaction-local carrier. These cases run the real batch
+/// against PostgreSQL, because the statement is only valid if the server accepts it.
 /// </summary>
 [TestFixture]
 [NonParallelizable]
@@ -1728,7 +1786,7 @@ public class Given_A_Pgsql_Query_Keyset_That_Returns_Its_Selected_Ids
     [Test]
     public async Task It_returns_the_maximum_when_every_selected_row_was_deleted_before_hydration()
     {
-        const string SpliceAfter = "SELECT \"DocumentId\" FROM page_ids RETURNING \"DocumentId\";";
+        const string SpliceAfter = "AS u(\"DocumentId\");";
         const string DeleteEverySelectedRow = """
 
             DELETE FROM hydselected."SchoolAddressPeriod";
@@ -1745,10 +1803,7 @@ public class Given_A_Pgsql_Query_Keyset_That_Returns_Its_Selected_Ids
             {
                 CountOccurrences(batchSql, SpliceAfter)
                     .Should()
-                    .Be(
-                        1,
-                        "the materialization statement is the splice point, so it must appear exactly once"
-                    );
+                    .Be(1, "the selecting statement is the splice point, so it must appear exactly once");
 
                 var splicedBatch = batchSql.Replace(
                     SpliceAfter,
@@ -1809,8 +1864,7 @@ public class Given_A_Pgsql_Query_Keyset_That_Returns_Its_Selected_Ids
     [Test]
     public async Task It_returns_the_content_version_maximum_when_every_selected_row_was_deleted_before_hydration()
     {
-        const string SpliceAfter =
-            "SELECT \"DocumentId\", \"ContentVersion\" FROM page_ids RETURNING \"DocumentId\", \"ContentVersion\";";
+        const string SpliceAfter = "AS u(\"DocumentId\", \"ContentVersion\");";
         const string DeleteEverySelectedRow = """
 
             DELETE FROM hydselected."SchoolAddressPeriod";
@@ -1835,7 +1889,7 @@ public class Given_A_Pgsql_Query_Keyset_That_Returns_Its_Selected_Ids
                     .Should()
                     .Be(
                         1,
-                        "the anchored materialization statement is the splice point, so it must appear exactly once"
+                        "the anchored selecting statement is the splice point, so it must appear exactly once"
                     );
 
                 var splicedBatch = batchSql.Replace(

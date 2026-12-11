@@ -101,6 +101,7 @@ internal sealed class RelationalWriteNoProfilePersister(
         foreach (var statement in plan.StatementsInOrder)
         {
             await ExecuteStatementAsync(
+                    dialect,
                     statement,
                     rootDocumentIdSource,
                     collectionItemIdBindings,
@@ -171,6 +172,7 @@ internal sealed class RelationalWriteNoProfilePersister(
     }
 
     private static async Task ExecuteStatementAsync(
+        SqlDialect dialect,
         RelationalWriteDmlStatement statement,
         RelationalWriteRootDocumentIdSource rootDocumentId,
         RelationalWriteCollectionItemIdBindings collectionItemIdBindings,
@@ -186,6 +188,7 @@ internal sealed class RelationalWriteNoProfilePersister(
             var command =
                 batchCount == 1
                     ? RelationalWriteRowStatements.BuildRowCommand(
+                        dialect,
                         statement.TableWritePlan,
                         statement.SingleRowSql,
                         statement.Rows[batchStart],
@@ -194,6 +197,7 @@ internal sealed class RelationalWriteNoProfilePersister(
                         statement.SingleRowOmittedBindingIndexes
                     )
                     : RelationalWriteRowStatements.BuildBatchCommand(
+                        dialect,
                         statement.EmitBatchSql(batchCount),
                         statement.TableWritePlan,
                         statement.Rows,

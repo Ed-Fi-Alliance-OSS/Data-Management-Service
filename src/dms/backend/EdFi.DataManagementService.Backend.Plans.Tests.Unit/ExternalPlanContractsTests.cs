@@ -529,7 +529,9 @@ public class Given_ExternalPlanContracts
             []
         );
 
-        readPlan.KeysetTable.Table.Name.Should().Be("page");
+        readPlan
+            .KeysetTable.Table.Should()
+            .Be(new ExternalPlans.SqlRelationRef.PgsqlPageKeyset("page_document_ids", "dms.page_keyset"));
         readPlan.KeysetTable.DocumentIdColumnName.Should().Be(new DbColumnName("DocumentId"));
         readPlan.TablePlansInDependencyOrder.Should().ContainSingle();
         readPlan.ReferenceIdentityProjectionPlansInDependencyOrder.Should().BeEmpty();
