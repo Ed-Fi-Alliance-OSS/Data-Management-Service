@@ -746,6 +746,47 @@ lacks, so the export shows whether the grant took effect. The claim set and cred
 Configuration Service needs are described under
 [Provisioning the Configuration Service credential](./EDUCATION-ORGANIZATION-PROJECTION.md#provisioning-the-configuration-service-credential).
 
+### Upgrading an Existing Deployment: API Publisher Reader Survey Access
+
+The embedded DS 6.1 claims grant the shipped `EdFiAPIPublisherReader` claim set `Read` and
+`ReadChanges` on `http://ed-fi.org/identity/claims/domains/surveyDomain`, with no strategy
+overrides. The domain's `NamespaceBased` defaults therefore apply to all nine survey resources, so
+the Reader can read them and their changes only inside its namespaces, and still cannot create,
+update or delete. DS 5.2 is unchanged: its survey domain is nested under `relationshipBasedData`,
+from which the Reader already inherits `Read` and `ReadChanges`.
+
+The database upgrade (`0043_Add_APIPublisherReader_Survey_Reads` on PostgreSQL and SQL Server)
+adds the missing actions to compatible root survey-domain policies in existing catalogs. It preserves
+other grants and existing Reader action objects, and leaves already-correct policies unchanged.
+Empty catalogs use the configured source on first load. Catalogs without the survey domain or Reader
+identity, and DS 5.2 nested survey domains, are left unchanged with a diagnostic.
+
+Conflicting root policies stop deployment without changing the hierarchy or journaling the script.
+The error identifies the hierarchy location and conflict, such as a Reader write grant, override, or
+incompatible namespace default. Review and correct that policy before retrying deployment; the upgrade
+never strips existing permissions or rewrites custom strategies. A changed hierarchy advances its
+concurrency token so a stale writer cannot overwrite the grant.
+
+**Run the database deployment.** With `DeployDatabaseOnStartup` enabled, starting the new
+Configuration Service version runs it. With it disabled, run the installer yourself, supplying the
+connection string from your own secret store (do not paste credentials into scripts or tickets):
+
+```
+EdFi.DmsConfigurationService.Backend.Installer --engine postgresql|mssql --connectionString <value>
+```
+
+**Keep the claims source current.** `POST /management/reload-claims` and
+`POST /management/upload-claims` replace the whole stored hierarchy with their source, and this
+one-time upgrade does not run again (its journal entry exists). A Filesystem or uploaded source
+that predates this change removes the Reader's survey grant when applied. Update it to carry the
+two-action assignment (and, for DS 6.1, the namespace defaults) before replacing; Hybrid mode
+starts from the corrected embedded base.
+
+**Activation.** The Configuration Service reads the stored policy on every request, but the Data
+Management Service caches it per process and tenant. A changed Reader policy takes effect when that
+cache expires (600 seconds by default), when the process restarts, or after the role-protected
+`POST /management/reload-claimsets` on each relevant process and tenant.
+
 ### Upgrading an Existing Deployment: Fragment Grant Names
 
 Earlier releases converted every non-parent fragment entry's name to its singular form before matching it, so an entry naming a claim that ends in `s`, such as `domains/educationOrganizations` or `ed-fi/candidateDemographics`, matched nothing and was skipped without a warning.

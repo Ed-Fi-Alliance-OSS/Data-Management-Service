@@ -1,0 +1,478 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Licensed to the Ed-Fi Alliance under one or more agreements.
+-- The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
+-- See the LICENSE and NOTICES files in the project root for more information.
+
+-- DMS-1677: grants the shipped EdFiAPIPublisherReader claim set Read and ReadChanges on the survey
+-- domain of a catalog that was loaded before the DS 6.1 embedded claims carried that assignment.
+--
+-- A catalog loads the embedded claims only while its claims tables are empty, so an existing
+-- catalog keeps its stored hierarchy; this script patches that one stored hierarchy in place.
+--
+--   * Both claims tables empty: nothing to do. The first load uses the configured source.
+--   * A populated catalog without the survey domain or Reader catalog identity is not applicable
+--     and is left unchanged with a diagnostic. An applicable catalog must hold exactly one survey
+--     domain, either at the root (DS 6.1) or directly under relationshipBasedData (DS 5.2), and
+--     exactly one catalog claim set equivalent to the Reader.
+--   * Root domain: only the missing Read / ReadChanges action objects are appended, in that order,
+--     to the Reader assignment, which is created only when absent. A compatible assignment keeps its
+--     spelling, action objects and order.
+--   * Nested domain (DS 5.2): diagnostic no-op; existing policy is not audited or changed.
+--   * For a root domain, the resulting effective Reader policy of every survey leaf must be
+--     exactly Read and ReadChanges, each NamespaceBased, using the resolver's leaf-to-root union and
+--     nearest-default rules. Any other state is a conflict: the script raises an exception naming a
+--     stable reason and the JSON location, writes nothing and is not journaled.
+--
+-- Claim-set names match as CMS matches them: exact, then OrdinalIgnoreCase. For all-ASCII names
+-- that is "equal after ASCII upper-casing"; the "C" collation keeps upper() ASCII-only and
+-- independent of the database collation, and a name with any non-ASCII character never matches.
+-- Action and strategy names are exact and case-sensitive.
+--
+-- The hierarchy is locked EXCLUSIVE and the catalog SHARE before anything is read, so a concurrent
+-- writer is serialized and its committed change is what this script classifies. A changed hierarchy
+-- advances LastModifiedDate (the optimistic concurrency token) strictly above its previous value,
+-- so a writer holding the pre-upgrade hierarchy fails with a conflict instead of removing the grant.
+-- A no-op touches no row.
+BEGIN;
+LOCK TABLE "dmscs"."ClaimsHierarchy" IN EXCLUSIVE MODE;
+LOCK TABLE "dmscs"."ClaimSet" IN SHARE MODE;
+DO $migration$
+DECLARE
+    c_script constant text := '0043_Add_APIPublisherReader_Survey_Reads';
+    c_domain constant text := 'http://ed-fi.org/identity/claims/domains/surveyDomain';
+    c_parent constant text := 'http://ed-fi.org/identity/claims/domains/relationshipBasedData';
+    c_reader constant text := 'EdFiAPIPublisherReader';
+    load_sql constant text := $load$
+        INSERT INTO pg_temp."dms1677_nodes" (path, parent_path, depth, node, child_count)
+        WITH RECURSIVE n AS (
+            SELECT ARRAY[(e.o - 1)::text] AS path, NULL::text[] AS parent_path, 0 AS depth, e.value AS node
+            FROM jsonb_array_elements($1) WITH ORDINALITY e(value, o)
+            UNION ALL
+            SELECT n.path || 'claims'::text || (e.o - 1)::text, n.path, n.depth + 1, e.value
+            FROM n
+            CROSS JOIN LATERAL jsonb_array_elements(n.node -> 'claims') WITH ORDINALITY e(value, o)
+            WHERE jsonb_typeof(n.node -> 'claims') = 'array'
+        )
+        SELECT path, parent_path, depth, node,
+               CASE WHEN jsonb_typeof(node -> 'claims') = 'array' THEN jsonb_array_length(node -> 'claims') ELSE 0 END
+        FROM n
+    $load$;
+
+    claim_set_rows bigint;
+    hierarchy_rows bigint;
+    hierarchy_id bigint;
+    old_token timestamp;
+    doc jsonb;
+    patched jsonb;
+    reader_name text;
+    reader_rows bigint;
+    domain_rows bigint;
+    domain_path text[];
+    domain_node jsonb;
+    placement text;
+    reader_index int;
+    reader_actions jsonb;
+    missing jsonb;
+    rec record;
+    leaf record;
+    cur record;
+    cs record;
+    act record;
+    strat record;
+    granted jsonb;
+    defaults jsonb;
+    included boolean;
+    cur_path text[];
+    loc text;
+    names text[];
+    expected_name text;
+BEGIN
+    SELECT count(*) INTO claim_set_rows FROM "dmscs"."ClaimSet";
+    SELECT count(*) INTO hierarchy_rows FROM "dmscs"."ClaimsHierarchy";
+
+    IF claim_set_rows = 0 AND hierarchy_rows = 0 THEN
+        RAISE NOTICE '%: claims tables are empty; the first claims load supplies the Reader policy.', c_script;
+        RETURN;
+    END IF;
+
+    IF hierarchy_rows = 0 THEN
+        RAISE EXCEPTION '%: hierarchy-missing (a populated catalog has no stored claims hierarchy)', c_script;
+    END IF;
+    IF hierarchy_rows > 1 THEN
+        RAISE EXCEPTION '%: multiple-hierarchies (% stored claims hierarchies)', c_script, hierarchy_rows;
+    END IF;
+
+    SELECT "Id", "Hierarchy", "LastModifiedDate" INTO hierarchy_id, doc, old_token
+    FROM "dmscs"."ClaimsHierarchy";
+
+    IF jsonb_typeof(doc) IS DISTINCT FROM 'array' THEN
+        RAISE EXCEPTION '%: hierarchy-not-array (hierarchy %, location root)', c_script, hierarchy_id;
+    END IF;
+    IF jsonb_array_length(doc) = 0 THEN
+        RAISE EXCEPTION '%: hierarchy-empty (hierarchy %, location root)', c_script, hierarchy_id;
+    END IF;
+
+    DROP TABLE IF EXISTS pg_temp."dms1677_nodes";
+    CREATE TEMP TABLE "dms1677_nodes" (
+        path text[] PRIMARY KEY,
+        parent_path text[],
+        depth int NOT NULL,
+        node jsonb NOT NULL,
+        child_count int NOT NULL
+    ) ON COMMIT DROP;
+    EXECUTE load_sql USING doc;
+
+    -- Structure that every classification relies on, wherever the node is.
+    SELECT n.path::text INTO loc FROM pg_temp."dms1677_nodes" n
+    WHERE jsonb_typeof(n.node) IS DISTINCT FROM 'object' ORDER BY n.path::text LIMIT 1;
+    IF loc IS NOT NULL THEN
+        RAISE EXCEPTION '%: claim-not-object (hierarchy %, location %)', c_script, hierarchy_id, loc;
+    END IF;
+
+    SELECT n.path::text INTO loc FROM pg_temp."dms1677_nodes" n
+    WHERE n.node -> 'claims' IS NOT NULL AND jsonb_typeof(n.node -> 'claims') <> 'array'
+    ORDER BY n.path::text LIMIT 1;
+    IF loc IS NOT NULL THEN
+        RAISE EXCEPTION '%: claims-not-array (hierarchy %, location %)', c_script, hierarchy_id, loc;
+    END IF;
+
+    SELECT n.path::text INTO loc FROM pg_temp."dms1677_nodes" n
+    WHERE n.node -> 'name' IS NOT NULL AND jsonb_typeof(n.node -> 'name') <> 'string'
+    ORDER BY n.path::text LIMIT 1;
+    IF loc IS NOT NULL THEN
+        RAISE EXCEPTION '%: malformed-policy (hierarchy %, location %, claim name is not a string)',
+            c_script, hierarchy_id, loc;
+    END IF;
+
+    -- Exactly one survey domain.
+    SELECT count(*) INTO domain_rows
+    FROM pg_temp."dms1677_nodes" n
+    WHERE ((n.node ->> 'name') COLLATE "C") ~ '^[ -~]*$'
+      AND upper((n.node ->> 'name') COLLATE "C") = upper(c_domain COLLATE "C");
+    IF domain_rows = 0 THEN
+        RAISE NOTICE '%: survey-domain-missing; not applicable, catalog unchanged.', c_script;
+        RETURN;
+    END IF;
+
+    -- Exactly one catalog identity for the Reader; its spelling is the one a new assignment uses.
+    SELECT count(*), min("ClaimSetName") INTO reader_rows, reader_name
+    FROM "dmscs"."ClaimSet"
+    WHERE ("ClaimSetName" COLLATE "C") ~ '^[ -~]*$'
+      AND upper("ClaimSetName" COLLATE "C") = upper(c_reader COLLATE "C");
+    IF reader_rows = 0 THEN
+        RAISE NOTICE '%: reader-catalog-missing; not applicable, catalog unchanged.', c_script;
+        RETURN;
+    END IF;
+    IF reader_rows > 1 THEN
+        RAISE EXCEPTION '%: reader-catalog-duplicate (% equivalent claim sets)', c_script, reader_rows;
+    END IF;
+
+    IF domain_rows > 1 THEN
+        RAISE EXCEPTION '%: survey-domain-duplicate (hierarchy %, % matches)', c_script, hierarchy_id, domain_rows;
+    END IF;
+
+    SELECT n.path, n.node INTO domain_path, domain_node
+    FROM pg_temp."dms1677_nodes" n
+    WHERE ((n.node ->> 'name') COLLATE "C") ~ '^[ -~]*$'
+      AND upper((n.node ->> 'name') COLLATE "C") = upper(c_domain COLLATE "C");
+    loc := domain_path::text;
+
+    -- Placement: the DS 6.1 root, or directly beneath a root relationshipBasedData (DS 5.2).
+    IF cardinality(domain_path) = 1 THEN
+        placement := 'root';
+    ELSIF cardinality(domain_path) = 3 AND EXISTS (
+        SELECT 1 FROM pg_temp."dms1677_nodes" p
+        WHERE p.path = domain_path[1:1]
+          AND ((p.node ->> 'name') COLLATE "C") ~ '^[ -~]*$'
+          AND upper((p.node ->> 'name') COLLATE "C") = upper(c_parent COLLATE "C")
+    ) THEN
+        placement := 'nested';
+    ELSE
+        RAISE EXCEPTION '%: survey-domain-placement (hierarchy %, location %)', c_script, hierarchy_id, loc;
+    END IF;
+
+    IF placement = 'nested' THEN
+        RAISE NOTICE '%: DS 5.2 survey domain; not applicable, catalog unchanged.', c_script;
+        RETURN;
+    END IF;
+
+    -- Shape and ambiguity of every node that takes part in the Reader's effective policy: the
+    -- root domain and its descendants.
+    FOR rec IN
+        SELECT n.path, n.node FROM pg_temp."dms1677_nodes" n
+        WHERE n.path[1:cardinality(domain_path)] = domain_path
+        ORDER BY n.path::text
+    LOOP
+        IF rec.node -> 'defaultAuthorization' IS NOT NULL THEN
+            -- The model's defaultAuthorization is nullable and stored as JSON null when absent.
+            IF jsonb_typeof(rec.node -> 'defaultAuthorization') NOT IN ('object', 'null') THEN
+                RAISE EXCEPTION '%: malformed-policy (hierarchy %, location %, defaultAuthorization)',
+                    c_script, hierarchy_id, rec.path::text;
+            END IF;
+            IF rec.node -> 'defaultAuthorization' -> 'actions' IS NOT NULL THEN
+                IF jsonb_typeof(rec.node -> 'defaultAuthorization' -> 'actions') <> 'array' THEN
+                    RAISE EXCEPTION '%: malformed-policy (hierarchy %, location %, default actions)',
+                        c_script, hierarchy_id, rec.path::text;
+                END IF;
+                FOR act IN SELECT value FROM jsonb_array_elements(rec.node -> 'defaultAuthorization' -> 'actions') LOOP
+                    IF jsonb_typeof(act.value) <> 'object' OR jsonb_typeof(act.value -> 'name') IS DISTINCT FROM 'string' THEN
+                        RAISE EXCEPTION '%: malformed-policy (hierarchy %, location %, default action)',
+                            c_script, hierarchy_id, rec.path::text;
+                    END IF;
+                    IF act.value -> 'authorizationStrategies' IS NOT NULL THEN
+                        IF jsonb_typeof(act.value -> 'authorizationStrategies') <> 'array' THEN
+                            RAISE EXCEPTION '%: malformed-policy (hierarchy %, location %, default strategies)',
+                                c_script, hierarchy_id, rec.path::text;
+                        END IF;
+                        FOR strat IN SELECT value FROM jsonb_array_elements(act.value -> 'authorizationStrategies') LOOP
+                            IF jsonb_typeof(strat.value) <> 'object' OR jsonb_typeof(strat.value -> 'name') IS DISTINCT FROM 'string' THEN
+                                RAISE EXCEPTION '%: malformed-policy (hierarchy %, location %, default strategy)',
+                                    c_script, hierarchy_id, rec.path::text;
+                            END IF;
+                        END LOOP;
+                    END IF;
+                END LOOP;
+            END IF;
+        END IF;
+
+        IF rec.node -> 'claimSets' IS NOT NULL THEN
+            IF jsonb_typeof(rec.node -> 'claimSets') <> 'array' THEN
+                RAISE EXCEPTION '%: malformed-policy (hierarchy %, location %, claimSets)',
+                    c_script, hierarchy_id, rec.path::text;
+            END IF;
+            FOR cs IN SELECT value FROM jsonb_array_elements(rec.node -> 'claimSets') LOOP
+                IF jsonb_typeof(cs.value) <> 'object' OR jsonb_typeof(cs.value -> 'name') IS DISTINCT FROM 'string' THEN
+                    RAISE EXCEPTION '%: malformed-policy (hierarchy %, location %, claim set grant)',
+                        c_script, hierarchy_id, rec.path::text;
+                END IF;
+                IF cs.value -> 'actions' IS NOT NULL THEN
+                    IF jsonb_typeof(cs.value -> 'actions') <> 'array' THEN
+                        RAISE EXCEPTION '%: malformed-policy (hierarchy %, location %, actions)',
+                            c_script, hierarchy_id, rec.path::text;
+                    END IF;
+                    FOR act IN SELECT value FROM jsonb_array_elements(cs.value -> 'actions') LOOP
+                        IF jsonb_typeof(act.value) <> 'object' OR jsonb_typeof(act.value -> 'name') IS DISTINCT FROM 'string' THEN
+                            RAISE EXCEPTION '%: malformed-policy (hierarchy %, location %, action)',
+                                c_script, hierarchy_id, rec.path::text;
+                        END IF;
+                        IF act.value -> 'authorizationStrategyOverrides' IS NOT NULL THEN
+                            IF jsonb_typeof(act.value -> 'authorizationStrategyOverrides') <> 'array' THEN
+                                RAISE EXCEPTION '%: malformed-policy (hierarchy %, location %, overrides)',
+                                    c_script, hierarchy_id, rec.path::text;
+                            END IF;
+                            FOR strat IN SELECT value FROM jsonb_array_elements(act.value -> 'authorizationStrategyOverrides') LOOP
+                                IF jsonb_typeof(strat.value) <> 'object' OR jsonb_typeof(strat.value -> 'name') IS DISTINCT FROM 'string' THEN
+                                    RAISE EXCEPTION '%: malformed-policy (hierarchy %, location %, override)',
+                                        c_script, hierarchy_id, rec.path::text;
+                                END IF;
+                            END LOOP;
+                        END IF;
+                    END LOOP;
+                END IF;
+            END LOOP;
+
+            -- More than one equivalent Reader assignment on a claim is ambiguous.
+            IF (
+                SELECT count(*) FROM jsonb_array_elements(rec.node -> 'claimSets') g(value)
+                WHERE ((g.value ->> 'name') COLLATE "C") ~ '^[ -~]*$'
+                  AND upper((g.value ->> 'name') COLLATE "C") = upper(c_reader COLLATE "C")
+            ) > 1 THEN
+                RAISE EXCEPTION '%: reader-assignment-duplicate (hierarchy %, location %)',
+                    c_script, hierarchy_id, rec.path::text;
+            END IF;
+
+            -- So is a repeated action name inside one Reader assignment.
+            FOR cs IN
+                SELECT g.value FROM jsonb_array_elements(rec.node -> 'claimSets') g(value)
+                WHERE ((g.value ->> 'name') COLLATE "C") ~ '^[ -~]*$'
+                  AND upper((g.value ->> 'name') COLLATE "C") = upper(c_reader COLLATE "C")
+            LOOP
+                IF cs.value -> 'actions' IS NOT NULL AND EXISTS (
+                    SELECT 1 FROM jsonb_array_elements(cs.value -> 'actions') a(value)
+                    GROUP BY a.value ->> 'name' HAVING count(*) > 1
+                ) THEN
+                    RAISE EXCEPTION '%: reader-action-duplicate (hierarchy %, location %)',
+                        c_script, hierarchy_id, rec.path::text;
+                END IF;
+            END LOOP;
+        END IF;
+    END LOOP;
+
+    patched := doc;
+
+    -- The domain defaults for the two required actions must each be exactly NamespaceBased.
+    FOREACH expected_name IN ARRAY ARRAY['Read', 'ReadChanges'] LOOP
+        IF (
+            SELECT count(*) FROM jsonb_array_elements(
+                CASE WHEN jsonb_typeof(domain_node -> 'defaultAuthorization' -> 'actions') = 'array'
+                     THEN domain_node -> 'defaultAuthorization' -> 'actions' ELSE '[]'::jsonb END) a(value)
+            WHERE a.value ->> 'name' = expected_name
+        ) <> 1 OR NOT EXISTS (
+            SELECT 1 FROM jsonb_array_elements(
+                CASE WHEN jsonb_typeof(domain_node -> 'defaultAuthorization' -> 'actions') = 'array'
+                     THEN domain_node -> 'defaultAuthorization' -> 'actions' ELSE '[]'::jsonb END) a(value)
+            WHERE a.value ->> 'name' = expected_name
+              AND jsonb_typeof(a.value -> 'authorizationStrategies') = 'array'
+              AND jsonb_array_length(a.value -> 'authorizationStrategies') = 1
+              AND a.value -> 'authorizationStrategies' -> 0 ->> 'name' = 'NamespaceBased'
+        ) THEN
+            RAISE EXCEPTION '%: domain-default-incompatible (hierarchy %, location %, action %)',
+                c_script, hierarchy_id, loc, expected_name;
+        END IF;
+    END LOOP;
+
+    -- The existing Reader assignment, if any.
+    SELECT (g.o - 1)::int, g.value -> 'actions' INTO reader_index, reader_actions
+    FROM jsonb_array_elements(
+        CASE WHEN jsonb_typeof(domain_node -> 'claimSets') = 'array' THEN domain_node -> 'claimSets' ELSE '[]'::jsonb END
+    ) WITH ORDINALITY g(value, o)
+    WHERE ((g.value ->> 'name') COLLATE "C") ~ '^[ -~]*$'
+      AND upper((g.value ->> 'name') COLLATE "C") = upper(c_reader COLLATE "C");
+
+    IF FOUND THEN
+        IF reader_actions IS NULL THEN
+            reader_actions := '[]'::jsonb;
+        END IF;
+
+        FOR act IN SELECT a.value FROM jsonb_array_elements(reader_actions) a(value) LOOP
+            IF act.value ->> 'name' NOT IN ('Read', 'ReadChanges') THEN
+                RAISE EXCEPTION '%: reader-action-unsupported (hierarchy %, location %, action %)',
+                    c_script, hierarchy_id, loc, act.value ->> 'name';
+            END IF;
+            IF jsonb_typeof(act.value -> 'authorizationStrategyOverrides') = 'array'
+               AND jsonb_array_length(act.value -> 'authorizationStrategyOverrides') > 0 THEN
+                RAISE EXCEPTION '%: reader-override (hierarchy %, location %, action %)',
+                    c_script, hierarchy_id, loc, act.value ->> 'name';
+            END IF;
+        END LOOP;
+
+        SELECT COALESCE(jsonb_agg(jsonb_build_object('name', r.name) ORDER BY r.ord), '[]'::jsonb)
+        INTO missing
+        FROM (VALUES (1, 'Read'), (2, 'ReadChanges')) r(ord, name)
+        WHERE NOT EXISTS (
+            SELECT 1 FROM jsonb_array_elements(reader_actions) a(value) WHERE a.value ->> 'name' = r.name
+        );
+
+        IF jsonb_array_length(missing) > 0 THEN
+            patched := jsonb_set(
+                doc,
+                domain_path || 'claimSets'::text || reader_index::text || 'actions'::text,
+                reader_actions || missing
+            );
+        END IF;
+    ELSE
+        patched := jsonb_set(
+            doc,
+            domain_path || 'claimSets'::text,
+            (CASE WHEN jsonb_typeof(domain_node -> 'claimSets') = 'array' THEN domain_node -> 'claimSets' ELSE '[]'::jsonb END)
+            || jsonb_build_array(jsonb_build_object(
+                'name', reader_name,
+                'actions', '[{"name":"Read"},{"name":"ReadChanges"}]'::jsonb
+            ))
+        );
+    END IF;
+
+    TRUNCATE pg_temp."dms1677_nodes";
+    EXECUTE load_sql USING patched;
+
+    -- The resulting effective Reader policy of every survey leaf, as the resolver computes it.
+    FOR leaf IN
+        SELECT n.path FROM pg_temp."dms1677_nodes" n
+        WHERE n.path[1:cardinality(domain_path)] = domain_path AND n.child_count = 0
+        ORDER BY n.path::text
+    LOOP
+        granted := '{}'::jsonb;
+        defaults := '{}'::jsonb;
+        included := false;
+        cur_path := leaf.path;
+
+        LOOP
+            SELECT * INTO cur FROM pg_temp."dms1677_nodes" WHERE path = cur_path;
+
+            IF jsonb_typeof(cur.node -> 'defaultAuthorization' -> 'actions') = 'array' THEN
+                FOR act IN
+                    SELECT a.value FROM jsonb_array_elements(cur.node -> 'defaultAuthorization' -> 'actions')
+                        WITH ORDINALITY a(value, o) ORDER BY a.o
+                LOOP
+                    IF NOT jsonb_exists(defaults, act.value ->> 'name') THEN
+                        defaults := defaults || jsonb_build_object(
+                            act.value ->> 'name',
+                            CASE WHEN jsonb_typeof(act.value -> 'authorizationStrategies') = 'array'
+                                 THEN act.value -> 'authorizationStrategies' ELSE '[]'::jsonb END
+                        );
+                    END IF;
+                END LOOP;
+            END IF;
+
+            IF jsonb_typeof(cur.node -> 'claimSets') = 'array' THEN
+                SELECT g.value INTO cs
+                FROM jsonb_array_elements(cur.node -> 'claimSets') WITH ORDINALITY g(value, o)
+                WHERE ((g.value ->> 'name') COLLATE "C") ~ '^[ -~]*$'
+                  AND upper((g.value ->> 'name') COLLATE "C") = upper(c_reader COLLATE "C")
+                ORDER BY g.o LIMIT 1;
+
+                IF FOUND THEN
+                    included := true;
+                    IF jsonb_typeof(cs.value -> 'actions') = 'array' THEN
+                        FOR act IN
+                            SELECT a.value FROM jsonb_array_elements(cs.value -> 'actions')
+                                WITH ORDINALITY a(value, o) ORDER BY a.o
+                        LOOP
+                            IF NOT jsonb_exists(granted, act.value ->> 'name') THEN
+                                granted := granted || jsonb_build_object(
+                                    act.value ->> 'name',
+                                    CASE WHEN jsonb_typeof(act.value -> 'authorizationStrategyOverrides') = 'array'
+                                         THEN act.value -> 'authorizationStrategyOverrides' ELSE '[]'::jsonb END
+                                );
+                            END IF;
+                        END LOOP;
+                    END IF;
+                END IF;
+            END IF;
+
+            EXIT WHEN cur.parent_path IS NULL;
+            cur_path := cur.parent_path;
+        END LOOP;
+
+        IF NOT included THEN
+            RAISE EXCEPTION '%: reader-leaf-not-granted (hierarchy %, location %)',
+                c_script, hierarchy_id, leaf.path::text;
+        END IF;
+
+        -- Apply the defaults to actions without overrides, then require exactly Read/ReadChanges
+        -- with exactly NamespaceBased.
+        SELECT array_agg(k ORDER BY k) INTO names FROM jsonb_object_keys(granted) k;
+        IF names IS DISTINCT FROM ARRAY['Read', 'ReadChanges'] THEN
+            RAISE EXCEPTION '%: reader-effective-policy (hierarchy %, location %, actions %)',
+                c_script, hierarchy_id, leaf.path::text, COALESCE(array_to_string(names, ','), '');
+        END IF;
+
+        FOREACH expected_name IN ARRAY names LOOP
+            IF jsonb_array_length(granted -> expected_name) = 0
+               AND jsonb_exists(defaults, expected_name)
+               AND jsonb_array_length(defaults -> expected_name) > 0 THEN
+                granted := jsonb_set(granted, ARRAY[expected_name], defaults -> expected_name);
+            END IF;
+
+            IF jsonb_array_length(granted -> expected_name) <> 1
+               OR granted -> expected_name -> 0 ->> 'name' IS DISTINCT FROM 'NamespaceBased' THEN
+                RAISE EXCEPTION '%: reader-effective-policy (hierarchy %, location %, action %)',
+                    c_script, hierarchy_id, leaf.path::text, expected_name;
+            END IF;
+        END LOOP;
+    END LOOP;
+
+    IF patched IS DISTINCT FROM doc THEN
+        UPDATE "dmscs"."ClaimsHierarchy"
+        SET "Hierarchy" = patched,
+            "LastModifiedDate" = greatest(
+                clock_timestamp() AT TIME ZONE 'UTC',
+                old_token + interval '1 microsecond'
+            ),
+            "LastModifiedAt" = clock_timestamp() AT TIME ZONE 'UTC',
+            "ModifiedBy" = c_script
+        WHERE "Id" = hierarchy_id;
+    END IF;
+END
+$migration$;
+COMMIT;

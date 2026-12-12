@@ -479,6 +479,189 @@ public class Given_Embedded_Claims_Json
         AssertSeedLoaderGrant(LoadEmbeddedClaims("ds61")["claimsHierarchy"]!, resourceClaimUri, actionName);
     }
 
+    private const string SurveyDomainClaim = "http://ed-fi.org/identity/claims/domains/surveyDomain";
+    private const string RelationshipBasedDataClaim =
+        "http://ed-fi.org/identity/claims/domains/relationshipBasedData";
+    private const string PublisherReader = "EdFiAPIPublisherReader";
+
+    private static readonly string[] SurveyEdFiLeafNames =
+    [
+        "survey",
+        "surveyQuestion",
+        "surveyQuestionResponse",
+        "surveyResponse",
+        "surveySection",
+        "surveySectionResponse",
+    ];
+
+    private static string[] SurveyLeafClaims(string standardFolder) =>
+        standardFolder == "ds61"
+            ?
+            [
+                .. SurveyEdFiLeafNames.Select(EdFiClaim),
+                EdFiClaim("surveyResponsePersonTargetAssociation"),
+                EdFiClaim("surveySectionResponsePersonTargetAssociation"),
+                EdFiClaim("surveySectionAggregateResponse"),
+            ]
+            :
+            [
+                .. SurveyEdFiLeafNames.Select(EdFiClaim),
+                "http://ed-fi.org/identity/claims/tpdm/surveyResponsePersonTargetAssociation",
+                "http://ed-fi.org/identity/claims/tpdm/surveySectionResponsePersonTargetAssociation",
+            ];
+
+    private static JsonObject FindUniqueClaimNode(JsonObject claims, string claimName) =>
+        ClaimNodes(claims["claimsHierarchy"]!).Single(node => node["name"]?.GetValue<string>() == claimName);
+
+    private static JsonObject? FindClaimSetGrant(JsonObject claimNode, string claimSetName) =>
+        (claimNode["claimSets"] as JsonArray ?? [])
+            .OfType<JsonObject>()
+            .SingleOrDefault(claimSet => claimSet["name"]!.GetValue<string>() == claimSetName);
+
+    private static string[] ActionNames(JsonObject claimSetGrant) =>
+        [
+            .. (claimSetGrant["actions"] as JsonArray ?? [])
+                .OfType<JsonObject>()
+                .Select(action => action["name"]!.GetValue<string>()),
+        ];
+
+    private static string[] EffectiveActionNames(ClaimSetMetadata metadata, string claimName)
+    {
+        var claim = metadata.Claims.Should().ContainSingle(c => c.Name == claimName).Which;
+        var authorization = metadata
+            .Authorizations.Should()
+            .ContainSingle(a => a.Id == claim.AuthorizationId)
+            .Which;
+        return [.. authorization.Actions.Select(action => action.Name)];
+    }
+
+    [Test]
+    public void It_grants_Reader_exactly_two_survey_domain_actions_on_ds61()
+    {
+        JsonObject domain = FindUniqueClaimNode(LoadEmbeddedClaims("ds61"), SurveyDomainClaim);
+
+        JsonObject reader = FindClaimSetGrant(domain, PublisherReader)!;
+
+        reader.Should().NotBeNull("Reader must be assigned directly to the DS 6.1 survey domain");
+        ActionNames(reader).Should().Equal("Read", "ReadChanges");
+        (reader["actions"] as JsonArray)!
+            .OfType<JsonObject>()
+            .Should()
+            .OnlyContain(action => !action.ContainsKey("authorizationStrategyOverrides"));
+    }
+
+    [TestCase("ds52")]
+    [TestCase("ds61")]
+    public async Task It_grants_only_Reader_survey_reads_with_namespace_authorization(string standardFolder)
+    {
+        _claims = LoadEmbeddedClaims(standardFolder);
+        var metadata = await CreateClaimSetMetadata(PublisherReader);
+
+        foreach (string leaf in SurveyLeafClaims(standardFolder))
+        {
+            EffectiveActionNames(metadata, leaf).Should().BeEquivalentTo(["Read", "ReadChanges"], leaf);
+            AssertActionStrategies(metadata, leaf, "Read", "NamespaceBased");
+            AssertActionStrategies(metadata, leaf, "ReadChanges", "NamespaceBased");
+        }
+    }
+
+    [TestCase("ds52")]
+    [TestCase("ds61")]
+    public async Task It_preserves_the_named_survey_domain_permissions(string standardFolder)
+    {
+        JsonObject claims = LoadEmbeddedClaims(standardFolder);
+        JsonObject domain = FindUniqueClaimNode(claims, SurveyDomainClaim);
+
+        // Direct domain-level grants and overrides of the four named claim sets.
+        Dictionary<string, string[]> expectedDirect = new()
+        {
+            ["EdFiSandbox"] = ["Create", "Read", "Update", "Delete", "ReadChanges"],
+            ["EdFiAPIPublisherWriter"] = ["Create", "Read", "Update", "Delete"],
+            ["EducationPreparationProgram"] = ["Create", "Read", "Update", "Delete"],
+            ["SeedLoader"] = ["Create", "Update"],
+        };
+
+        foreach ((string claimSetName, string[] expectedActions) in expectedDirect)
+        {
+            JsonObject grant = FindClaimSetGrant(domain, claimSetName)!;
+            grant.Should().NotBeNull(claimSetName);
+            ActionNames(grant).Should().Equal(expectedActions, claimSetName);
+
+            bool expectsOverride = claimSetName == "EdFiAPIPublisherWriter";
+            foreach (JsonObject action in (grant["actions"] as JsonArray)!.OfType<JsonObject>())
+            {
+                if (expectsOverride)
+                {
+                    action["authorizationStrategyOverrides"]!
+                        .AsArray()
+                        .Select(o => o!["name"]!.GetValue<string>())
+                        .Should()
+                        .ContainSingle()
+                        .Which.Should()
+                        .Be("NoFurtherAuthorizationRequired");
+                }
+                else
+                {
+                    action.ContainsKey("authorizationStrategyOverrides").Should().BeFalse(claimSetName);
+                }
+            }
+        }
+
+        // The domain defaults remain NamespaceBased for all five actions.
+        (domain["defaultAuthorization"]!["actions"] as JsonArray)!
+            .OfType<JsonObject>()
+            .Select(a =>
+                (a["name"]!.GetValue<string>(), a["authorizationStrategies"]![0]!["name"]!.GetValue<string>())
+            )
+            .Should()
+            .Equal(
+                ("Create", "NamespaceBased"),
+                ("Read", "NamespaceBased"),
+                ("Update", "NamespaceBased"),
+                ("Delete", "NamespaceBased"),
+                ("ReadChanges", "NamespaceBased")
+            );
+
+        // Effective policy on every leaf, compared by claim/action/strategy rather than response-local IDs.
+        _claims = claims;
+        foreach ((string claimSetName, string[] expectedActions) in expectedDirect)
+        {
+            var metadata = await CreateClaimSetMetadata(claimSetName);
+            string expectedStrategy =
+                claimSetName == "EdFiAPIPublisherWriter"
+                    ? "NoFurtherAuthorizationRequired"
+                    : "NamespaceBased";
+
+            foreach (string leaf in SurveyLeafClaims(standardFolder))
+            {
+                EffectiveActionNames(metadata, leaf)
+                    .Should()
+                    .BeEquivalentTo(expectedActions, $"{claimSetName} {leaf}");
+                foreach (string action in expectedActions)
+                {
+                    AssertActionStrategies(metadata, leaf, action, expectedStrategy);
+                }
+            }
+        }
+    }
+
+    [Test]
+    public void It_inherits_ds52_Reader_survey_actions_without_a_direct_grant()
+    {
+        JsonObject claims = LoadEmbeddedClaims("ds52");
+        JsonObject domain = FindUniqueClaimNode(claims, SurveyDomainClaim);
+        JsonObject parent = FindUniqueClaimNode(claims, RelationshipBasedDataClaim);
+
+        FindClaimSetGrant(domain, PublisherReader)
+            .Should()
+            .BeNull("DS 5.2 Reader inherits survey access from relationshipBasedData");
+        (parent["claims"] as JsonArray)!
+            .OfType<JsonObject>()
+            .Should()
+            .Contain(c => ReferenceEquals(c, domain));
+        ActionNames(FindClaimSetGrant(parent, PublisherReader)!).Should().Equal("Read", "ReadChanges");
+    }
+
     private static void AssertSeedLoaderGrant(
         JsonNode claimsHierarchy,
         string resourceClaimUri,

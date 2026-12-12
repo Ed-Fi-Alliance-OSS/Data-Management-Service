@@ -149,6 +149,33 @@ pwsh ./build-dms.ps1 E2ETest -Configuration Release -SkipDockerBuild -IdentityPr
 pwsh ./build-dms.ps1 E2ETest -Configuration Release -SkipDockerBuild -DatabaseEngine mssql -IdentityProvider self-contained -EnvironmentFile './.env.e2e' -DataStandardVersion 6.1 -TestFilter '(Category=@StandardVersion-6_1)&(Category!=@PostgresqlOnly)'
 ```
 
+### DMS-1677 API Publisher Reader survey access (DS 6.1)
+
+`Features/Authorization/PublisherReaderSurveys61.feature` verifies the shipped Reader's namespace-filtered
+reads and changes, plus write denial, across all nine DS 6.1 survey routes. Rebuild images after changing
+containerized code and use a fresh CMS catalog or upgrade its persisted policy with migration `0043`.
+
+```pwsh
+# PostgreSQL, DS 6.1:
+pwsh ./build-dms.ps1 E2ETest -Configuration Release -DatabaseEngine postgresql -IdentityProvider self-contained -EnvironmentFile './.env.e2e' -DataStandardVersion 6.1 -TestFilter '(Category=@DMS1677)&(Category=@StandardVersion-6_1)&(Category!=@MssqlOnly)'
+
+# SQL Server, DS 6.1:
+pwsh ./build-dms.ps1 E2ETest -Configuration Release -DatabaseEngine mssql -IdentityProvider self-contained -EnvironmentFile './.env.e2e' -DataStandardVersion 6.1 -TestFilter '(Category=@DMS1677)&(Category=@StandardVersion-6_1)&(Category!=@PostgresqlOnly)'
+```
+
+For existing-catalog upgrade behavior, see the Configuration Service backend integration tests and
+[claims upgrade guidance](../../../../docs/CLAIMS-LOADING-GUIDE.md).
+
+#### DS 5.2 inheritance
+
+`Features/Authorization/PublisherReaderSurveys52.feature` verifies Reader inheritance through the real API
+on the six core DS 5.2 survey routes and two TPDM association routes. It runs on either database engine.
+
+```pwsh
+pwsh ./build-dms.ps1 E2ETest -Configuration Release -DatabaseEngine postgresql -IdentityProvider self-contained -EnvironmentFile './.env.e2e' -TestFilter '(Category=@DMS1677Ds52)&(Category!=@StandardVersion-6_1)&(Category!=@MssqlOnly)'
+pwsh ./build-dms.ps1 E2ETest -Configuration Release -DatabaseEngine mssql -IdentityProvider self-contained -EnvironmentFile './.env.e2e' -TestFilter '(Category=@DMS1677Ds52)&(Category!=@StandardVersion-6_1)&(Category!=@PostgresqlOnly)'
+```
+
 The hosted DocumentCache fixture has an explicit environment overlay so ordinary E2E runs retain
 the production default of disabled read acceleration:
 
