@@ -58,13 +58,8 @@ on:
       - "src/dms/backend/EdFi.DataManagementService.Backend.RelationalModel/**"
       - "src/dms/clis/EdFi.DataManagementService.SchemaTools/**"
       - "src/dms/run.sh"
-  # Stable releases promote packages previously built and published by the v-tag run.
-  # GitHub prerelease events are excluded; prerelease packages are produced by main pushes.
-  release:
-    types:
-      - released
   # Main publishes the latest MinVer prerelease packages for cross-ticket testing. Version tags
-  # publish tagged packages; the later stable release event promotes them to the release view.
+  # publish tagged packages; on-release.yml promotes them to the release view.
   push:
     branches:
       - main
@@ -93,14 +88,14 @@ concurrency:
 jobs:
   # Builds the version matrix once so a manual dispatch can narrow the run to a single Data
   # Standard version (standard_version input) without spending compute on the other legs.
-  # Release/tag runs carry no inputs and build every leg. To add or drop a version, edit the
+  # Tag runs carry no inputs and build every leg. To add or drop a version, edit the
   # `legs` array below (and its matching schema artifacts / template env file); see
   # docs/DATA-STANDARD-VERSIONS.md. DS 5.2 is the default.
   configure-matrix:
     name: Configure matrix
-    # Push and release runs only in Ed-Fi-Alliance-OSS: a fork syncing main would otherwise
+    # Push runs only in Ed-Fi-Alliance-OSS: a fork syncing main would otherwise
     # try to build, attest and publish packages it cannot. workflow_dispatch still runs anywhere.
-    if: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.fork == false && github.event.pull_request.draft == false)) && ((github.event_name != 'push' && github.event_name != 'release') || github.repository_owner == 'Ed-Fi-Alliance-OSS') }}
+    if: ${{ (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.fork == false && github.event.pull_request.draft == false)) && (github.event_name != 'push' || github.repository_owner == 'Ed-Fi-Alliance-OSS') }}
     runs-on: ubuntu-latest
     outputs:
       include: ${{ steps.build-matrix.outputs.include }}
@@ -170,11 +165,10 @@ jobs:
     name: Build and Publish Populated Template ${{ matrix.standard_version }}
     needs: configure-matrix
     # The only call that passes the Azure Artifacts publishing secrets: main and v* tag pushes,
-    # release promotion, and manual runs on main or a v* tag with publish_package on. The
-    # reusable workflow reads them only in its 'publishing' environment jobs.
-    # Open the first-publication hold after the four native-v2 legs are qualified. A release
-    # promotes the already published, attested tag version independently of that hold.
-    if: ${{ ((github.event_name != 'push' && github.event_name != 'release') || github.repository_owner == 'Ed-Fi-Alliance-OSS') && github.event_name != 'pull_request' && ((github.ref_type == 'branch' && github.ref == 'refs/heads/main') || (github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v'))) && (github.event_name != 'workflow_dispatch' || inputs.publish_package == true) && (github.event_name == 'release' || (vars.MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED == 'true' && vars.TEMPLATE_ATTESTATION_SIGNING_ENABLED == 'true')) }}
+    # and manual runs on main or a v* tag with publish_package on. The reusable workflow reads
+    # them only in its 'publishing' environment jobs.
+    # Open the first-publication hold after the four native-v2 legs are qualified.
+    if: ${{ (github.event_name != 'push' || github.repository_owner == 'Ed-Fi-Alliance-OSS') && github.event_name != 'pull_request' && ((github.ref_type == 'branch' && github.ref == 'refs/heads/main') || (github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v'))) && (github.event_name != 'workflow_dispatch' || inputs.publish_package == true) && (vars.MSSQL_TEMPLATE_V2_PUBLICATION_ENABLED == 'true' && vars.TEMPLATE_ATTESTATION_SIGNING_ENABLED == 'true') }}
     # Each leg invokes the whole reusable build/SBOM/provenance pipeline, so per-version outputs
     # stay correlated. The matrix is computed by configure-matrix (filterable on dispatch).
     strategy:
@@ -194,6 +188,5 @@ jobs:
       database_engine: mssql
     secrets:
       AZURE_ARTIFACTS_PERSONAL_ACCESS_TOKEN: ${{ secrets.AZURE_ARTIFACTS_PERSONAL_ACCESS_TOKEN }}
-      AZURE_ARTIFACTS_USER_NAME: ${{ secrets.AZURE_ARTIFACTS_USER_NAME }}
       SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
       TEMPLATE_ATTESTATION_PRIVATE_KEY: ${{ secrets.TEMPLATE_ATTESTATION_PRIVATE_KEY }}

@@ -155,10 +155,10 @@ Describe "EdFi.Api.Secrets contract versioning (DMS-1552)" {
             $script:sbomSecrets = Get-WorkflowJob -Workflow $prerelease -Name "sbom-create-secrets"
             $script:provenanceSecrets = Get-WorkflowJob -Workflow $prerelease -Name "provenance-create-secrets"
             $script:prereleaseWorkflow = $prerelease
-            $script:promoteSecrets = [regex]::Match(
-                $release,
-                "(?ms)^      - name: Promote EdFi\.Api\.Secrets Package\r?\n.*?(?=^      - name: |^  \S|\z)"
-            ).Value
+            # No -Force, for the reason package-helpers.psm1 gives.
+            Import-Module (Join-Path $PSScriptRoot 'ReleasePromotionStep.psm1') -ErrorAction Stop
+            Import-Module (Join-Path $PSScriptRoot '../release-manifest.psm1') -ErrorAction Stop
+            $script:releaseWorkflow = $release
             $script:promoteJob = [regex]::Match($release, "(?ms)^  promote-azure-artifact:\r?\n.*?(?=^  \S|\z)").Value
         }
 
@@ -170,7 +170,24 @@ Describe "EdFi.Api.Secrets contract versioning (DMS-1552)" {
             $script:packSecrets | Should -Match '\$contractVersion = Get-SecretsContractVersion'
             $script:checkSecrets | Should -Match '-PackageVersion "\$\{\{ needs\.pack-secrets\.outputs\.contract-version \}\}"'
             $script:publishSecrets | Should -Match '-PackageVersion "\$\{\{ needs\.pack-secrets\.outputs\.contract-version \}\}"'
-            $script:promoteSecrets | Should -Match '-Version \(Get-SecretsContractVersion\)'
+        }
+
+        # The step runs for real in a child process against a scratch source whose secrets project
+        # declares a version no other file does and a release tag that is not it.
+        It "promotes EdFi.Api.Secrets, a contract, at the version its csproj declares and not at the release tag's" {
+            $entry = @((Get-ReleaseManifest).Packages | Where-Object Name -ceq "EdFi.Api.Secrets")
+            $entry | Should -HaveCount 1
+            $entry[0].Kind | Should -BeExactly "Contract"
+            $source = Join-Path $TestDrive "secrets-source"
+            New-ReleasePromotionSource -Root $source -Secrets "4.2.0"
+
+            $result = Invoke-ReleasePromotionStep -Workflow $script:releaseWorkflow -SourceRoot $source -ReleaseRef "v8.3.1"
+
+            $result.ExitCode | Should -Be 0 -Because $result.Printed
+            $promoted = @($result.Promoted | Where-Object Name -ceq "EdFi.Api.Secrets")
+            $promoted | Should -HaveCount 1
+            $promoted[0].Promotion | Should -BeExactly "Contract"
+            $promoted[0].Version | Should -BeExactly "4.2.0"
         }
 
         It "packs what a release build with explicit versions produced, without rebuilding it" {
@@ -231,9 +248,8 @@ Describe "EdFi.Api.Secrets contract versioning (DMS-1552)" {
         }
 
         It "promotes only on a final release tag" {
-            $script:promoteSecrets | Should -Match '-PackageName "EdFi\.Api\.Secrets"'
             # The promote job admits only a v tag, so the step needs no condition of its own.
-            $script:promoteSecrets | Should -Not -Match '(?m)^        if:'
+            (Get-ReleasePromotionStep -Workflow $script:releaseWorkflow) | Should -Not -Match '(?m)^        if:'
             $script:promoteJob | Should -Match "(?m)^    if: \$\{\{ github\.ref_type == 'tag' && startsWith\(github\.ref, 'refs/tags/v'\) \}\}\r?$"
         }
     }

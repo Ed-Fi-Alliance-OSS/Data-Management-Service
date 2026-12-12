@@ -56,6 +56,8 @@ for detailed information on how to contribute source code.
 - [Docker](./docs/DOCKER.md)
 - [CI Publishing Credentials](./docs/CI-PUBLISHING-CREDENTIALS.md) — how the workflows hold the
   package and image publishing tokens, and the GitHub environment setup they require
+- [Releasing](./RELEASING.md) - the release runbook: publish the pre-release, check readiness,
+  flip to a full release
 - [Removing reference validation](./docs/REFERENCE-VALIDATION.md)
 - [Setting Up Development Environment](./docs/SETUP-DEV-ENVIRONMENT.md)
 - [School Year Loader](./docs/SCHOOL-YEAR-LOADER.md)

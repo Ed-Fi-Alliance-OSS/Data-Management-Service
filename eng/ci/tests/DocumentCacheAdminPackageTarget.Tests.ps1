@@ -237,6 +237,8 @@ Describe "DocumentCacheAdmin release workflow wiring" {
 
         # No -Force, for the reason package-helpers.psm1 gives.
         Import-Module (Join-Path $PSScriptRoot 'WorkflowText.psm1') -ErrorAction Stop
+        Import-Module (Join-Path $PSScriptRoot 'ReleasePromotionStep.psm1') -ErrorAction Stop
+        Import-Module (Join-Path $PSScriptRoot '../release-manifest.psm1') -ErrorAction Stop
 
         function Get-WorkflowStep {
             param([Parameter(Mandatory)][string] $Workflow, [Parameter(Mandatory)][string] $Name)
@@ -449,30 +451,53 @@ Describe "DocumentCacheAdmin release workflow wiring" {
             }
         }
 
-        It "promotes EdFi.Api.DocumentCacheAdmin with Invoke-ContractPromotion at the release version" {
-            $step = Get-WorkflowStep -Workflow $script:release -Name "Promote EdFi.Api.DocumentCacheAdmin Package"
+        # The promotion runs for real in a child process, so what is read is the version the step
+        # asked the contract promotion to promote, not the text of a step.
+        It "promotes EdFi.Api.DocumentCacheAdmin at the release version, a package of the manifest's ReleaseVersion kind" {
+            $entry = @((Get-ReleaseManifest).Packages | Where-Object Name -ceq "EdFi.Api.DocumentCacheAdmin")
+            $entry | Should -HaveCount 1
+            $entry[0].Kind | Should -BeExactly "ReleaseVersion"
+            $source = Join-Path $TestDrive "promotion-source"
+            New-ReleasePromotionSource -Root $source
 
-            $step | Should -Match 'Invoke-ContractPromotion'
-            $step | Should -Not -Match 'Invoke-Promote\b'
-            $step | Should -Match '-PackageName "EdFi\.Api\.DocumentCacheAdmin"'
-            $step | Should -Match '-Version \(\$env:RELEASE_REF -replace ''\^v'', ''''\)'
-            $step | Should -Match '-ServiceIndexUrl "\$\{\{ env\.ARTIFACTS_FEED_URL \}\}"'
-            $step | Should -Match '-ApiKey \$env:ARTIFACTS_API_KEY'
-            ([regex]::Matches($step, '(?m)^\s+ARTIFACTS_USERNAME:')).Count | Should -Be 1
-            ([regex]::Matches($step, '(?m)^\s+ARTIFACTS_API_KEY:')).Count | Should -Be 1
+            $result = Invoke-ReleasePromotionStep -Workflow $script:release -SourceRoot $source -ReleaseRef "v8.3.1"
+
+            $result.ExitCode | Should -Be 0 -Because $result.Printed
+            $promoted = @($result.Promoted | Where-Object Name -ceq "EdFi.Api.DocumentCacheAdmin")
+            $promoted | Should -HaveCount 1
+            $promoted[0].Promotion | Should -BeExactly "Contract"
+            $promoted[0].Version | Should -BeExactly "8.3.1"
         }
 
-        It "promotes DocumentCacheAdmin last among the promote steps" {
-            $promoteJob = Get-WorkflowJobText -Workflow $script:release -Id "promote-azure-artifact"
-            $ours = $promoteJob.IndexOf("- name: Promote EdFi.Api.DocumentCacheAdmin Package")
-            $others = @(
-                [regex]::Matches($promoteJob, '(?m)^      - name: Promote (?!EdFi\.Api\.DocumentCacheAdmin Package\s*$).+$') |
-                    ForEach-Object { $_.Index }
-            )
+        It "promotes EdFi.Api.DocumentCacheAdmin with the feed credentials the job's env gives the step" {
+            $step = Get-ReleasePromotionStep -Workflow $script:release
+            ([regex]::Matches($step, '(?m)^\s+ARTIFACTS_USERNAME:')).Count | Should -Be 1
+            ([regex]::Matches($step, '(?m)^\s+ARTIFACTS_API_KEY:')).Count | Should -Be 1
+            $source = Join-Path $TestDrive "credentials-source"
+            New-ReleasePromotionSource -Root $source
 
-            $ours | Should -BeGreaterThan -1
-            $others | Should -Not -BeNullOrEmpty
-            $ours | Should -BeGreaterThan ($others | Measure-Object -Maximum).Maximum
+            $result = Invoke-ReleasePromotionStep -Workflow $script:release -SourceRoot $source
+
+            $promoted = @($result.Promoted | Where-Object Name -ceq "EdFi.Api.DocumentCacheAdmin")
+            $promoted | Should -HaveCount 1
+            $promoted[0].Username | Should -BeExactly "feed-user"
+            $promoted[0].ApiKey | Should -BeExactly "feed-key"
+            $promoted[0].Password | Should -BeTrue
+            $promoted[0].PackagesURL | Should -BeExactly "https://packages.invalid"
+            $promoted[0].ServiceIndexUrl | Should -BeExactly "https://feed.invalid/index.json"
+        }
+
+        # The package once sat last in the job so that a failure in it could not stop the others. The
+        # step now continues past a refused package, so it no longer matters where the package is.
+        It "promotes EdFi.Api.DocumentCacheAdmin although the feed refuses the packages before it" {
+            $source = Join-Path $TestDrive "refused-source"
+            New-ReleasePromotionSource -Root $source
+
+            $result = Invoke-ReleasePromotionStep -Workflow $script:release -SourceRoot $source -Refuse @("EdFi.Api", "EdFi.Api.Plugins")
+
+            $result.ExitCode | Should -Not -Be 0
+            @($result.Promoted.Name) | Should -Contain "EdFi.Api.DocumentCacheAdmin"
+            @($result.Promoted.Name) | Should -Not -Contain "EdFi.Api"
         }
     }
 }

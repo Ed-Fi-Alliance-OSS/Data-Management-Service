@@ -12,8 +12,10 @@
 # elsewhere drifts as packages are added. Every check that needs the set reads it from here.
 #
 # This module holds data and the derivation of each package's expected version from the release
-# source. It reads no repository variable, calls no network service and decides nothing: a caller
-# that needs to know whether a package is on hold, or whether a builder ran, answers that itself.
+# source, plus Invoke-ReleasePackagePromotion, the release's one promotion function, which writes to
+# the feed. Nothing else here calls a network service, and nothing reads a repository variable: a
+# caller that needs to know whether a package is on hold, or whether a builder ran, answers that
+# itself.
 
 $ErrorActionPreference = 'Stop'
 
@@ -249,4 +251,111 @@ function Get-ReleasePackageVersion {
     }
 }
 
-Export-ModuleMember -Function Get-ReleaseManifest, Get-ReleasePackageVersion
+function Invoke-ReleasePackagePromotion {
+    <#
+    .SYNOPSIS
+        Promotes one package of a release into the release view, by the kind of the package.
+    .DESCRIPTION
+        A Template is promoted with its attestation companion, by the rule its manifest entry
+        carries. Every other package is promoted by Invoke-ContractPromotion at the version
+        Get-ReleasePackageVersion derives: the release version for ReleaseVersion and Sdk packages,
+        and a version that does not move with the release for the Security Metadata Tools package
+        and the contracts. That promotion leaves a version already in the release view alone and
+        refuses one that is on no view, so a rerun after a partial promotion promotes only the rest.
+    .PARAMETER Package
+        A package entry from Get-ReleaseManifest.
+    .PARAMETER ReleaseVersion
+        The release version as a semantic version, without the v prefix, for example 8.1.0.
+    .PARAMETER SourceRoot
+        The root of the release source tree.
+    .PARAMETER PackagesURL
+        The feed's NuGet Packages API URL.
+    .PARAMETER ServiceIndexUrl
+        The feed's unscoped NuGet v3 service index, which a contract promotion scopes to each view.
+    .PARAMETER Probe
+        Asks the feed whether a package version exists, for a template's companion. Injectable.
+    .PARAMETER GetViewVersions
+        Lists the versions of a package in a view, for a contract. Injectable.
+    .PARAMETER Promote
+        Performs one promotion. Receives the arguments for Invoke-Promote. Injectable.
+    #>
+    [Diagnostics.CodeAnalysis.SuppressMessageAttribute('PSReviewUnusedParameter', '', Justification = 'Passed through to the promotion functions in splats the rule does not follow.')]
+    [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Medium')]
+    [OutputType([string])]
+    param(
+        [Parameter(Mandatory)]
+        [object]
+        $Package,
+
+        [Parameter(Mandatory)]
+        [string]
+        $ReleaseVersion,
+
+        [Parameter(Mandatory)]
+        [string]
+        $SourceRoot,
+
+        [Parameter(Mandatory)]
+        [string]
+        $PackagesURL,
+
+        [Parameter(Mandatory)]
+        [string]
+        $ServiceIndexUrl,
+
+        [Parameter(Mandatory)]
+        [string]
+        $Username,
+
+        [Parameter(Mandatory)]
+        [securestring]
+        $Password,
+
+        [string]
+        $ApiKey = '',
+
+        [scriptblock]
+        $Probe,
+
+        [scriptblock]
+        $GetViewVersions,
+
+        [scriptblock]
+        $Promote
+    )
+
+    # Derived first for every kind, so a malformed release version fails before anything is promoted.
+    $version = Get-ReleasePackageVersion -Package $Package -ReleaseVersion $ReleaseVersion -SourceRoot $SourceRoot
+
+    $promotion = @{
+        PackagesURL = $PackagesURL
+        Username    = $Username
+        Password    = $Password
+        PackageName = $Package.Name
+    }
+    if ($null -ne $Promote) { $promotion.Promote = $Promote }
+
+    # Asked here, not left to the promotion: both promotions live in package-helpers.psm1, and a
+    # -WhatIf given to this function does not reach a function in another module.
+    if (-not $PSCmdlet.ShouldProcess("$($Package.Name) $version", 'Promote to the release view')) {
+        return
+    }
+
+    switch ($Package.Kind) {
+        'Template' {
+            if ($null -ne $Probe) { $promotion.Probe = $Probe }
+
+            Invoke-TemplatePromotion @promotion -ReleaseVersion $ReleaseVersion -AttestationCompanion $Package.AttestationCompanion
+        }
+        { $_ -in 'ReleaseVersion', 'Sdk', 'SecurityMetadataTools', 'Contract' } {
+            if ($null -ne $GetViewVersions) { $promotion.GetViewVersions = $GetViewVersions }
+
+            Invoke-ContractPromotion @promotion -ServiceIndexUrl $ServiceIndexUrl -ApiKey $ApiKey -Version $version
+        }
+        default {
+            throw "Cannot promote $($Package.Name): no promotion is known for kind '$($Package.Kind)'."
+        }
+    }
+}
+
+Export-ModuleMember -Function Get-ReleaseManifest, Get-ReleasePackageVersion, Invoke-ReleasePackagePromotion

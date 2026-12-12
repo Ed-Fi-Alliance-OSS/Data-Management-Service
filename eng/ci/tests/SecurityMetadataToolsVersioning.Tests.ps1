@@ -486,6 +486,8 @@ Describe 'Security Metadata Tools normal release workflow wiring and source hand
     BeforeAll {
         $script:repoRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
         Import-Module (Join-Path $script:repoRoot 'package-helpers.psm1')
+        Import-Module (Join-Path $PSScriptRoot 'ReleasePromotionStep.psm1') -ErrorAction Stop
+        Import-Module (Join-Path $script:repoRoot 'eng/ci/release-manifest.psm1')
         $script:workflow = Get-Content (Join-Path $script:repoRoot '.github/workflows/on-prerelease.yml') -Raw
         $script:release = Get-Content (Join-Path $script:repoRoot '.github/workflows/on-release.yml') -Raw
         function Get-ReleaseJob([string] $Name) {
@@ -586,19 +588,43 @@ Describe 'Security Metadata Tools normal release workflow wiring and source hand
         $attach | Should -Match 'edfiApiSecurityMetadataTools.intoto.jsonl'
     }
 
-    It 'promotes from the release source checkout with full history and the calculated exact tool version' {
+    It 'promotes from the release source checkout' {
         $promotionJob = [regex]::Match($script:release, '(?ms)^  promote-azure-artifact:.*?(?=^  [\w-]+:|\z)').Value
         $promotionJob | Should -Match 'ref: \$\{\{ github.ref \}\}'
-        $promotionJob | Should -Match 'fetch-depth: 0'
-        $step = [regex]::Match($promotionJob, '(?ms)^      - name: Promote EdFi.Api.SecurityMetadataTools Package.*?(?=^      - name:|\z)').Value
         # The job admits only a v tag, so the step needs no condition of its own.
         $promotionJob | Should -Match "(?m)^    if: \$\{\{ github\.ref_type == 'tag' && startsWith\(github\.ref, 'refs/tags/v'\) \}\}\r?$"
+        $step = Get-ReleasePromotionStep -Workflow $script:release
         $step | Should -Not -Match '(?m)^        if:'
-        $step | Should -Match 'Get-SecurityMetadataToolsVersion -AppVersion "\$\{\{ steps.tool-release-source.outputs.dms-v \}\}" -StableRelease'
-        $step | Should -Match 'Invoke-ContractPromotion'
-        $step | Should -Match '-PackageName "EdFi.Api.SecurityMetadataTools"'
-        $step | Should -Match '-Version \$version'
         $step | Should -Not -Match 'Publish-SecurityMetadataToolsPackage'
+    }
+
+    # The step runs for real in a child process against a scratch source whose tool project commits
+    # a patch version, for a release tag whose own patch is not it. The tool promotes at the tag's
+    # major and minor with the committed patch.
+    It 'promotes the tool at the release tag''s major and minor with the patch its project commits' {
+        $entry = @((Get-ReleaseManifest).Packages | Where-Object Name -ceq 'EdFi.Api.SecurityMetadataTools')
+        $entry | Should -HaveCount 1
+        $entry[0].Kind | Should -BeExactly 'SecurityMetadataTools'
+        $source = Join-Path $TestDrive 'tool-source'
+        New-ReleasePromotionSource -Root $source -ToolPatch '7'
+
+        $result = Invoke-ReleasePromotionStep -Workflow $script:release -SourceRoot $source -ReleaseRef 'v8.2.5'
+
+        $result.ExitCode | Should -Be 0 -Because $result.Printed
+        $promoted = @($result.Promoted | Where-Object Name -ceq 'EdFi.Api.SecurityMetadataTools')
+        $promoted | Should -HaveCount 1
+        $promoted[0].Promotion | Should -BeExactly 'Contract'
+        $promoted[0].Version | Should -BeExactly '8.2.7'
+    }
+
+    It 'promotes the tool without its prerelease label for a release tag that carries one' {
+        $source = Join-Path $TestDrive 'tool-label-source'
+        New-ReleasePromotionSource -Root $source -ToolPatch '3'
+
+        $result = Invoke-ReleasePromotionStep -Workflow $script:release -SourceRoot $source -ReleaseRef 'v8.2.0-beta.1'
+
+        $result.ExitCode | Should -Be 0 -Because $result.Printed
+        @($result.Promoted | Where-Object Name -ceq 'EdFi.Api.SecurityMetadataTools').Version | Should -BeExactly '8.2.3'
     }
 }
 

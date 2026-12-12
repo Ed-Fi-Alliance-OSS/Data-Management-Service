@@ -118,6 +118,378 @@ Describe 'Test-DeletablePrerelease' {
     }
 }
 
+Describe 'Prerelease cleanup' {
+    BeforeAll {
+        $script:repository = 'example/repo'
+        $script:taggedVersion = @('0.2.0', '8.0.0', '8.1.0-beta.0.1')
+
+        # A GitHub that pages releases newest first, so deleting a release moves every later one up a
+        # page. Each delete is recorded; Gone404 names are removed and then answered with the 404
+        # that Invoke-RestMethod throws, as when another run got there first, Fail500 names are
+        # refused once, and Fail422 tag names are refused once as a rule violation, a 422 that is not an
+        # already-deleted tag.
+        function script:New-FakeGitHub {
+            $keptCycle = @(
+                @{ Tag = 'dms-pre-8.0.0'; Prerelease = $true }
+                @{ Tag = 'cs-pre-8.0.0'; Prerelease = $true }
+                @{ Tag = 'dms-pre-8.1.0-beta.0.1'; Prerelease = $true }
+                @{ Tag = 'cs-pre-8.1.0-beta.0.1'; Prerelease = $true }
+                @{ Tag = 'v8.0.0'; Prerelease = $false }
+            )
+            $deletableCycle = @('dms-pre-8.0.1-alpha.0.{0}', 'cs-pre-8.0.1-alpha.0.{0}', 'dms-pre-8.1.0-beta.0.1.{0}')
+
+            $releases = [System.Collections.Generic.List[object]]::new()
+            $tags = [System.Collections.Generic.List[string]]::new()
+            $keptReleases = [System.Collections.Generic.List[string]]::new()
+            $deletableReleases = [System.Collections.Generic.List[string]]::new()
+            for ($i = 1; $i -le 250; $i++) {
+                if ($i % 10 -eq 0) {
+                    $kept = $keptCycle[($i / 10) % $keptCycle.Count]
+                    $name = $kept.Tag
+                    $prerelease = $kept.Prerelease
+                    # A tag names one release, so a repeat of a kept shape is a main build not marked as a prerelease.
+                    if ($keptReleases -contains $name) { $name = "dms-pre-8.0.1-alpha.0.kept$i"; $prerelease = $false }
+                    $keptReleases.Add($name)
+                } else {
+                    $name = $deletableCycle[$i % $deletableCycle.Count] -f $i
+                    $prerelease = $true
+                    $deletableReleases.Add($name)
+                }
+                $releases.Add([pscustomobject]@{ tag_name = $name; prerelease = $prerelease; url = "https://api.github.com/repos/example/repo/releases/$i" })
+                if ($name -match '^(dms|cs)-pre-') { $tags.Add($name) }
+            }
+
+            $deletableOrphans = 1..60 | ForEach-Object { "dms-pre-8.0.1-alpha.0.9{0:000}" -f $_ }
+            $keptOrphans = @('dms-pre-0.2.0', 'cs-pre-0.2.0')
+            foreach ($t in @($deletableOrphans) + $keptOrphans) { $tags.Add($t) }
+
+            $state = @{
+                Releases = $releases
+                Tags = $tags
+                Deleted = [System.Collections.Generic.List[string]]::new()
+                Gone404 = [System.Collections.Generic.HashSet[string]]::new()
+                Fail500 = [System.Collections.Generic.HashSet[string]]::new()
+                Fail422 = [System.Collections.Generic.HashSet[string]]::new()
+                DeletableReleases = $deletableReleases
+                KeptReleases = $keptReleases
+                DeletableOrphans = @($deletableOrphans)
+                KeptOrphans = $keptOrphans
+            }
+
+            # The error Invoke-RestMethod throws: an ErrorRecord around an HttpResponseException, with the
+            # response body in ErrorDetails.Message and nothing of it in the exception message.
+            $apiError = {
+                param([int]$Status, [string]$Message)
+                $response = [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]$Status)
+                $exception = [Microsoft.PowerShell.Commands.HttpResponseException]::new("Response status code does not indicate success: $Status.", $response)
+                $record = [System.Management.Automation.ErrorRecord]::new($exception, 'WebCmdletWebResponseException', [System.Management.Automation.ErrorCategory]::InvalidOperation, $null)
+                $record.ErrorDetails = [System.Management.Automation.ErrorDetails]::new((@{ message = $Message; documentation_url = 'https://docs.github.com/rest' } | ConvertTo-Json -Compress))
+                $record
+            }
+
+            $state.ListReleases = {
+                param($Repository, $Page)
+                if ($Repository -cne 'example/repo') { throw "Unexpected repository $Repository" }
+                @($state.Releases | Select-Object -Skip (($Page - 1) * 100) -First 100)
+            }.GetNewClosure()
+            $state.ListTags = {
+                param($Remote)
+                if ($Remote -cne 'origin') { throw "Unexpected remote $Remote" }
+                [string[]]@($state.Tags)
+            }.GetNewClosure()
+            $state.DeleteRelease = {
+                param($Url)
+                $release = $state.Releases | Where-Object { $_.url -ceq $Url } | Select-Object -First 1
+                $name = if ($release) { $release.tag_name } else { $Url }
+                if ($state.Fail500.Remove($name)) { throw "Server Error deleting release $name" }
+                $state.Deleted.Add("release:$name")
+                if ($release) { [void]$state.Releases.Remove($release) }
+                if (-not $release -or $state.Gone404.Contains($name)) { throw (& $apiError 404 'Not Found') }
+            }.GetNewClosure()
+            $state.DeleteTag = {
+                param($Repository, $Name)
+                if ($Repository -cne 'example/repo') { throw "Unexpected repository $Repository" }
+                if ($state.Fail500.Remove("tag:$Name")) { throw "Server Error deleting tag $Name" }
+                if ($state.Fail422.Remove("tag:$Name")) { throw (& $apiError 422 'Repository rule violations found') }
+                $state.Deleted.Add("tag:$Name")
+                $existed = $state.Tags.Remove($Name)
+                # A tag that is already gone is a 422 with this message; the API sometimes answers 404 instead.
+                if (-not $existed) { throw (& $apiError 422 'Reference does not exist') }
+                if ($state.Gone404.Contains("tag:$Name")) { throw (& $apiError 404 'Not Found') }
+            }.GetNewClosure()
+            return $state
+        }
+
+        function script:Invoke-CleanupAgainst($Gh, [string[]]$TaggedVersion = $script:taggedVersion) {
+            Invoke-PrereleaseCleanup -Repository $script:repository -Remote origin -TaggedVersion $TaggedVersion `
+                -ListReleases $Gh.ListReleases -ListTags $Gh.ListTags -DeleteRelease $Gh.DeleteRelease -DeleteTag $Gh.DeleteTag `
+                -InformationAction SilentlyContinue
+        }
+    }
+
+    Context 'Get-PrereleaseCleanupPlan' {
+        BeforeAll {
+            $script:gh = script:New-FakeGitHub
+            $script:plan = Get-PrereleaseCleanupPlan -Repository $script:repository -Remote origin -TaggedVersion $script:taggedVersion `
+                -ListReleases $script:gh.ListReleases -ListTags $script:gh.ListTags
+        }
+
+        It 'reads more than two pages of releases' {
+            $script:gh.Releases.Count | Should -BeGreaterThan 200
+        }
+
+        It 'plans every deletable release across every page and no kept one' {
+            @($script:plan.Release.Tag) | Sort-Object | Should -Be @($script:gh.DeletableReleases | Sort-Object)
+        }
+
+        It 'plans the deletable orphan tags, those with no release, and no kept one' {
+            @($script:plan.OrphanTag) | Sort-Object | Should -Be @($script:gh.DeletableOrphans | Sort-Object)
+        }
+
+        It 'deletes nothing while it plans' {
+            $script:gh.Deleted.Count | Should -Be 0
+        }
+
+        It 'refuses to plan when no v tags were read' {
+            { Get-PrereleaseCleanupPlan -Repository $script:repository -Remote origin -TaggedVersion @() `
+                    -ListReleases $script:gh.ListReleases -ListTags $script:gh.ListTags } | Should -Throw '*No v tags*'
+        }
+    }
+
+    Context 'Get-PrereleaseCleanupPlan reading releases from the GitHub API' {
+        BeforeAll {
+            # Invoke-RestMethod writes a JSON array as one object, not one object per release. GitHub
+            # answers a page past the last one with an empty array, and any page past the 10000th
+            # release with a 422. The mock answers the same way, over the fake's releases.
+            $script:apiGh = script:New-FakeGitHub
+            $script:pagesRead = [System.Collections.Generic.List[int]]::new()
+            Mock -ModuleName release-classification Invoke-RestMethod {
+                $page = [int][regex]::Match($Uri, '[?&]page=(\d+)').Groups[1].Value
+                $script:pagesRead.Add($page)
+                if ($page -gt 100) {
+                    throw 'Response status code does not indicate success: 422 (Only the first 10000 results are available.).'
+                }
+                Write-Output -NoEnumerate -InputObject ([object[]]@($script:apiGh.Releases | Select-Object -Skip (($page - 1) * 100) -First 100))
+            } -ParameterFilter { $Method -eq 'Get' -and $Uri -like 'https://api.github.com/repos/example/repo/releases?per_page=100&page=*' }
+
+            $script:apiPlan = Get-PrereleaseCleanupPlan -Repository $script:repository -Remote origin -TaggedVersion $script:taggedVersion `
+                -ListTags $script:apiGh.ListTags
+        }
+
+        It 'plans each deletable release by its own tag' {
+            @($script:apiPlan.Release.Tag) | Sort-Object | Should -Be @($script:apiGh.DeletableReleases | Sort-Object)
+        }
+
+        It 'stops at the first empty page' {
+            @($script:pagesRead) | Should -Be @(1, 2, 3, 4)
+        }
+    }
+
+    Context 'Invoke-PrereleaseCleanup' {
+        It 'deletes every deletable release, its tag and every deletable orphan tag, and touches nothing else' {
+            $gh = script:New-FakeGitHub
+
+            script:Invoke-CleanupAgainst $gh | Out-Null
+
+            $expected = @(
+                $gh.DeletableReleases | ForEach-Object { "release:$_"; "tag:$_" }
+                $gh.DeletableOrphans | ForEach-Object { "tag:$_" }
+            )
+            @($gh.Deleted | Sort-Object) | Should -Be @($expected | Sort-Object)
+            @($gh.Releases.tag_name | Where-Object { $gh.DeletableReleases -contains $_ }) | Should -BeNullOrEmpty
+            @($gh.Tags | Where-Object { ($gh.DeletableReleases + $gh.DeletableOrphans) -contains $_ }) | Should -BeNullOrEmpty
+            foreach ($kept in $gh.KeptReleases) { $gh.Releases.tag_name | Should -Contain $kept }
+            foreach ($kept in $gh.KeptOrphans) { $gh.Tags | Should -Contain $kept }
+        }
+
+        It 'deletes a release before its tag' {
+            $gh = script:New-FakeGitHub
+
+            script:Invoke-CleanupAgainst $gh | Out-Null
+
+            $first = $gh.DeletableReleases[0]
+            $gh.Deleted.IndexOf("release:$first") | Should -BeLessThan $gh.Deleted.IndexOf("tag:$first")
+        }
+
+        It 'deletes nothing on a second run' {
+            $gh = script:New-FakeGitHub
+            script:Invoke-CleanupAgainst $gh | Out-Null
+            $gh.Deleted.Clear()
+
+            script:Invoke-CleanupAgainst $gh | Out-Null
+
+            $gh.Deleted.Count | Should -Be 0
+        }
+
+        It 'logs a Deleting record for every release, release tag and orphan tag it deletes' {
+            $gh = script:New-FakeGitHub
+
+            Invoke-PrereleaseCleanup -Repository $script:repository -Remote origin -TaggedVersion $script:taggedVersion `
+                -ListReleases $gh.ListReleases -ListTags $gh.ListTags -DeleteRelease $gh.DeleteRelease -DeleteTag $gh.DeleteTag `
+                -InformationAction SilentlyContinue -InformationVariable log | Out-Null
+
+            $messages = @($log | ForEach-Object { "$($_.MessageData)" })
+            $messages.Count | Should -Be $gh.Deleted.Count
+            foreach ($name in $gh.DeletableReleases) {
+                $messages | Should -Contain "Deleting pre-release $name"
+                $messages | Should -Contain "Deleting pre-release tag $name"
+            }
+            foreach ($name in $gh.DeletableOrphans) { $messages | Should -Contain "Deleting orphan tag $name" }
+        }
+
+        It 'logs an Already deleted record for an item that was already gone' {
+            $gh = script:New-FakeGitHub
+            $release = $gh.DeletableReleases[0]
+            $orphan = $gh.DeletableOrphans[0]
+            [void]$gh.Gone404.Add($release)
+            [void]$gh.Gone404.Add("tag:$orphan")
+
+            Invoke-PrereleaseCleanup -Repository $script:repository -Remote origin -TaggedVersion $script:taggedVersion `
+                -ListReleases $gh.ListReleases -ListTags $gh.ListTags -DeleteRelease $gh.DeleteRelease -DeleteTag $gh.DeleteTag `
+                -InformationAction SilentlyContinue -InformationVariable log | Out-Null
+
+            $messages = @($log | ForEach-Object { "$($_.MessageData)" })
+            $messages | Should -Contain "Already deleted pre-release $release"
+            $messages | Should -Contain "Already deleted orphan tag $orphan"
+            @($messages | Where-Object { $_ -like 'Already deleted*' }).Count | Should -Be 2
+        }
+
+        It 'treats a tag that no longer exists, a 422 Reference does not exist, as already deleted' {
+            $gh = script:New-FakeGitHub
+            $first = $gh.DeletableReleases[0]
+            $orphan = $gh.DeletableOrphans[0]
+            $listThenRace = {
+                param($Remote)
+                $snapshot = @(& $gh.ListTags $Remote)
+                [void]$gh.Tags.Remove($first)
+                [void]$gh.Tags.Remove($orphan)
+                $snapshot
+            }.GetNewClosure()
+
+            Invoke-PrereleaseCleanup -Repository $script:repository -Remote origin -TaggedVersion $script:taggedVersion `
+                -ListReleases $gh.ListReleases -ListTags $listThenRace -DeleteRelease $gh.DeleteRelease -DeleteTag $gh.DeleteTag `
+                -InformationAction SilentlyContinue -InformationVariable log | Out-Null
+
+            $messages = @($log | ForEach-Object { "$($_.MessageData)" })
+            $messages | Should -Contain "Already deleted pre-release tag $first"
+            $messages | Should -Contain "Already deleted orphan tag $orphan"
+            @($gh.Tags | Where-Object { ($gh.DeletableReleases + $gh.DeletableOrphans) -contains $_ }) | Should -BeNullOrEmpty
+        }
+
+        It 'stops at a 422 that is not Reference does not exist, names the tag, and finishes on a rerun' {
+            $gh = script:New-FakeGitHub
+            $victim = $gh.DeletableOrphans[3]
+            [void]$gh.Fail422.Add("tag:$victim")
+
+            { script:Invoke-CleanupAgainst $gh | Out-Null } | Should -Throw "*$victim*"
+            $gh.Tags | Should -Contain $victim
+
+            { script:Invoke-CleanupAgainst $gh | Out-Null } | Should -Not -Throw
+            $gh.Tags | Should -Not -Contain $victim
+        }
+
+        It 'succeeds when some deletes answer 404 because the item is already gone' {
+            $gh = script:New-FakeGitHub
+            [void]$gh.Gone404.Add($gh.DeletableReleases[0])
+            [void]$gh.Gone404.Add("tag:$($gh.DeletableReleases[1])")
+            [void]$gh.Gone404.Add("tag:$($gh.DeletableOrphans[0])")
+
+            { script:Invoke-CleanupAgainst $gh | Out-Null } | Should -Not -Throw
+
+            @($gh.Releases.tag_name | Where-Object { $gh.DeletableReleases -contains $_ }) | Should -BeNullOrEmpty
+            @($gh.Tags | Where-Object { ($gh.DeletableReleases + $gh.DeletableOrphans) -contains $_ }) | Should -BeNullOrEmpty
+        }
+
+        It 'treats a release or tag that another run deleted after the snapshot as done' {
+            $gh = script:New-FakeGitHub
+            $first = $gh.DeletableReleases[0]
+            $orphan = $gh.DeletableOrphans[0]
+            # The listing is the snapshot; once it ends, another run removes one release and one orphan tag.
+            $listThenRace = {
+                param($Repository, $Page)
+                $items = @(& $gh.ListReleases $Repository $Page)
+                if ($items.Count -eq 0) {
+                    [void]$gh.Releases.RemoveAll([Predicate[object]] { param($r) $r.tag_name -ceq $first })
+                    [void]$gh.Tags.Remove($orphan)
+                }
+                $items
+            }.GetNewClosure()
+
+            { Invoke-PrereleaseCleanup -Repository $script:repository -Remote origin -TaggedVersion $script:taggedVersion `
+                    -ListReleases $listThenRace -ListTags $gh.ListTags -DeleteRelease $gh.DeleteRelease -DeleteTag $gh.DeleteTag `
+                    -InformationAction SilentlyContinue | Out-Null } | Should -Not -Throw
+
+            @($gh.Releases.tag_name | Where-Object { $gh.DeletableReleases -contains $_ }) | Should -BeNullOrEmpty
+            @($gh.Tags | Where-Object { ($gh.DeletableReleases + $gh.DeletableOrphans) -contains $_ }) | Should -BeNullOrEmpty
+        }
+
+        It 'never takes the tag of a release created during the plan for an orphan' {
+            $gh = script:New-FakeGitHub
+            $created = 'dms-pre-8.0.1-alpha.0.5001'
+            # A merge creates the pre-release and its tag in one call, here as the release listing ends.
+            $listThenMerge = {
+                param($Repository, $Page)
+                $items = @(& $gh.ListReleases $Repository $Page)
+                if ($items.Count -eq 0) {
+                    $gh.Releases.Add([pscustomobject]@{ tag_name = $created; prerelease = $true; url = 'https://api.github.com/repos/example/repo/releases/5001' })
+                    $gh.Tags.Add($created)
+                }
+                $items
+            }.GetNewClosure()
+
+            $plan = Get-PrereleaseCleanupPlan -Repository $script:repository -Remote origin -TaggedVersion $script:taggedVersion `
+                -ListReleases $listThenMerge -ListTags $gh.ListTags
+
+            $plan.OrphanTag | Should -Not -Contain $created
+        }
+
+        It 'stops at a failure other than 404, names the item, and finishes on a rerun' {
+            $gh = script:New-FakeGitHub
+            $victim = $gh.DeletableReleases[5]
+            [void]$gh.Fail500.Add($victim)
+
+            { script:Invoke-CleanupAgainst $gh | Out-Null } | Should -Throw "*$victim*"
+            @($gh.Releases.tag_name) | Should -Contain $victim
+
+            { script:Invoke-CleanupAgainst $gh | Out-Null } | Should -Not -Throw
+            @($gh.Releases.tag_name | Where-Object { $gh.DeletableReleases -contains $_ }) | Should -BeNullOrEmpty
+            @($gh.Tags | Where-Object { ($gh.DeletableReleases + $gh.DeletableOrphans) -contains $_ }) | Should -BeNullOrEmpty
+        }
+
+        It 'deletes nothing when no v tags were read' {
+            $gh = script:New-FakeGitHub
+
+            { script:Invoke-CleanupAgainst $gh -TaggedVersion @() | Out-Null } | Should -Throw '*No v tags*'
+
+            $gh.Deleted.Count | Should -Be 0
+        }
+    }
+
+    Context 'the delete loop in on-release.yml before the snapshot' {
+        It 'leaves deletable releases and tags behind against the same fake' {
+            $gh = script:New-FakeGitHub
+
+            # The loop as on-release.yml ran it: delete while paging, never look at tags without a release.
+            $page = 1
+            do {
+                $list = @(& $gh.ListReleases $script:repository $page)
+                foreach ($release in $list) {
+                    if (Test-DeletablePrerelease -ReleaseRef $release.tag_name -Prerelease $release.prerelease -TaggedVersion $script:taggedVersion) {
+                        & $gh.DeleteRelease $release.url
+                        & $gh.DeleteTag $script:repository $release.tag_name
+                    }
+                }
+                $page += 1
+            } while ($list.Count -gt 0)
+
+            $leftReleases = @($gh.Releases.tag_name | Where-Object { $gh.DeletableReleases -contains $_ })
+            $leftOrphans = @($gh.Tags | Where-Object { $gh.DeletableOrphans -contains $_ })
+            $leftReleases.Count | Should -BeGreaterThan 0
+            $leftOrphans.Count | Should -Be $gh.DeletableOrphans.Count
+        }
+    }
+}
+
 Describe 'Write-PrereleaseClassification' {
     It 'appends tagged-release=<expected> for <ref> to the output file' -ForEach @(
         @{ Ref = 'dms-pre-8.1.0-beta.0.1'; Expected = 'true' }
@@ -195,13 +567,26 @@ Describe 'Prerelease classification workflow wiring' {
 
     It 'deletes ordinary main-build prereleases at a final release by the same rule' {
         $cleanup = script:Get-Job $script:release 'delete-pre-releases'
+        $step = [regex]::Match($cleanup, '(?ms)      - name: Delete other pre-releases and their tags.*?(?=\r?\n\r?\n|\z)').Value
 
-        $cleanup | Should -Match "Import-Module \./eng/ci/release-classification\.psm1"
-        $cleanup | Should -Match 'Get-ReleaseTagVersion -Remote origin'
-        # The decision is the module's, which the cases above test; the workflow only asks.
-        $cleanup | Should -Match 'if \(Test-DeletablePrerelease -ReleaseRef \$_\.tag_name -Prerelease \$_\.prerelease -TaggedVersion \$taggedVersion\) \{'
-        $cleanup | Should -Not -Match '\$_\.prerelease -and'
-        $cleanup | Should -Not -Match "-pre-\*-alpha\*"
+        $step | Should -Not -BeNullOrEmpty
+        $step | Should -Match 'shell: pwsh'
+        $step | Should -Match "Import-Module \./eng/ci/release-classification\.psm1"
+        $step | Should -Match '\$taggedVersion = @\(Get-ReleaseTagVersion -Remote origin\)'
+        # The decision and the order (read everything, then delete) are the module's, which the cases
+        # above test; the workflow only asks, and asks for each deletion to reach the log.
+        $step | Should -Match '(?m)^\s+Invoke-PrereleaseCleanup -Repository \$env:GITHUB_REPOSITORY -Remote origin -TaggedVersion \$taggedVersion -InformationAction Continue\s*$'
+        $step | Should -Not -Match 'Invoke-RestMethod|Test-DeletablePrerelease|\$page|\$_\.prerelease|-pre-\*-alpha\*'
+    }
+
+    It 'gives the cleanup step the token only through env and no expression in the script' {
+        $cleanup = script:Get-Job $script:release 'delete-pre-releases'
+        $step = [regex]::Match($cleanup, '(?ms)      - name: Delete other pre-releases and their tags.*?(?=\r?\n\r?\n|\z)').Value
+
+        $step | Should -Match '(?ms)        env:\r?\n          GITHUB_TOKEN: \$\{\{ secrets\.GITHUB_TOKEN \}\}\r?\n        run: \|'
+        $runBody = $step.Substring($step.IndexOf('run: |'))
+        $runBody | Should -Not -Match '\$\{\{'
+        $runBody | Should -Not -Match '\$token|GITHUB_TOKEN'
     }
 
     It 'runs these tests in the DMS pull request Pester lane' {

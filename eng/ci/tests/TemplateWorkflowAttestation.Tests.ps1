@@ -249,9 +249,9 @@ Describe "template build workflow attestation wiring (<WorkflowFile>)" -ForEach 
     It "binds only sign-template-package, gated on eligibility and the signing-enabled variable, to the protected environment" {
         $script:content | Should -Match '(?m)^      attest_and_attach_release_assets:\n        description: [^\n]+\n        required: false\n        type: boolean\n        default: true$'
         $environmentLines = @($script:content -split "`n" | Where-Object { $_ -match '^\s*environment:' })
-        # The other two are the publishing environment of the publish and promote jobs, pinned by
-        # the publishing-token test below.
-        $environmentLines | Should -Be @("    environment: template-attestation-signing", "    environment: publishing", "    environment: publishing")
+        # The other is the publishing environment of the publish job, pinned by the
+        # publishing-token test below.
+        $environmentLines | Should -Be @("    environment: template-attestation-signing", "    environment: publishing")
         $script:signJob.Contains($environmentLines[0]) | Should -BeTrue
 
         $script:signJob.Contains("`n    needs: build-template`n") | Should -BeTrue
@@ -494,35 +494,31 @@ Describe "template build workflow attestation wiring (<WorkflowFile>)" -ForEach 
         Test-PublishCondition -Expression $condition -PublishPackage $true -Engine mssql -Results $results | Should -BeTrue
     }
 
-    It "gives the Azure publishing token only to the push and promote steps, inside the publishing environment" {
+    It "gives the Azure publishing token only to the push step, inside the publishing environment" {
         $script:content | Should -Not -Match '(?m)^  (ARTIFACTS_API_KEY|ARTIFACTS_USERNAME|VSS_NUGET_EXTERNAL_FEED_ENDPOINTS):' -Because "no workflow-wide env may carry a publishing credential"
         $declaration = [regex]::Match($script:content, '(?m)^      AZURE_ARTIFACTS_PERSONAL_ACCESS_TOKEN:\r?\n        required: (?<required>\w+)$')
         $declaration.Groups["required"].Value | Should -Be "false" -Because "non-publishing callers pass no Azure secret"
 
-        $promoteJob = Get-WorkflowJobBlock -Content $script:content -JobName "promote-azure-package"
         $pushStep = Get-WorkflowStepBlock -Content $script:content -StepName $PushStepName
-        $promoteStep = Get-WorkflowStepBlock -Content $script:content -StepName "Promote $Kind Template Azure Package"
         $script:publishJob.Contains("`n    environment: publishing`n") | Should -BeTrue
-        $promoteJob.Contains("`n    environment: publishing`n") | Should -BeTrue
         $script:publishJob.Contains($pushStep) | Should -BeTrue
-        $promoteJob.Contains($promoteStep) | Should -BeTrue
 
-        $references = [regex]::Matches($script:content, 'secrets\.AZURE_ARTIFACTS_(PERSONAL_ACCESS_TOKEN|USER_NAME)')
-        $references.Count | Should -Be 4
+        $references = [regex]::Matches($script:content, 'secrets\.AZURE_ARTIFACTS_[A-Z_]+')
+        $references.Count | Should -Be 2
         foreach ($reference in $references) {
+            $reference.Value | Should -Be 'secrets.AZURE_ARTIFACTS_PERSONAL_ACCESS_TOKEN'
             $inPush = $script:content.IndexOf($pushStep) -le $reference.Index -and $reference.Index -lt $script:content.IndexOf($pushStep) + $pushStep.Length
-            $inPromote = $script:content.IndexOf($promoteStep) -le $reference.Index -and $reference.Index -lt $script:content.IndexOf($promoteStep) + $promoteStep.Length
-            ($inPush -or $inPromote) | Should -BeTrue -Because "$($reference.Value) belongs only to the push or promote step"
+            $inPush | Should -BeTrue -Because "$($reference.Value) belongs only to the push step"
         }
         $pushStep.Contains("ARTIFACTS_API_KEY: `${{ secrets.AZURE_ARTIFACTS_PERSONAL_ACCESS_TOKEN }}") | Should -BeTrue
         $pushStep.Contains("VSS_NUGET_EXTERNAL_FEED_ENDPOINTS:") | Should -BeTrue
-        $promoteStep.Contains("ARTIFACTS_USERNAME: `${{ secrets.AZURE_ARTIFACTS_USER_NAME }}") | Should -BeTrue
-        $promoteStep.Contains("ARTIFACTS_API_KEY: `${{ secrets.AZURE_ARTIFACTS_PERSONAL_ACCESS_TOKEN }}") | Should -BeTrue
     }
 
-    It "promotes only a released version tag" {
-        $promoteJob = Get-WorkflowJobBlock -Content $script:content -JobName "promote-azure-package"
-        $promoteJob.Contains("`n    if: `${{ inputs.publish_package && github.event_name == 'release' && github.event.action == 'released' && github.ref_type == 'tag' && startsWith(github.ref, 'refs/tags/v') }}`n") | Should -BeTrue
+    It "leaves the promotion of the template to on-release.yml: no job here reacts to a release or promotes" {
+        $script:content | Should -Not -Match "github\.event_name\s*(==|!=)\s*'release'"
+        $script:content | Should -Not -Match 'Invoke-Promote\b|promote-azure-package'
+        $script:content | Should -Not -Match 'AZURE_ARTIFACTS_USER_NAME|ARTIFACTS_USERNAME' -Because "only the release promotion reads the feed user name"
+        $script:content | Should -Not -Match 'ARTIFACTS_PACKAGES_URL' -Because "only the release promotion reads the packages URL"
     }
 
     It "couples publication: refuses inconsistent artifacts and publishes companions before templates with failure-visible pushes" {
@@ -541,29 +537,6 @@ Describe "template build workflow attestation wiring (<WorkflowFile>)" -ForEach 
         # publication Describe below, which runs this step's script.
         $pushStep.Contains("Package push failed for") | Should -BeTrue
         $pushStep.Contains("--skip-duplicate") | Should -BeTrue
-    }
-
-    It "requires the companion on SQL Server promotion and promotes it before the template on either engine" {
-        $promoteIndex = $script:content.IndexOf("Template Azure Package")
-        $promoteIndex | Should -BeGreaterThan 0
-        $promoteStep = $script:content.Substring($promoteIndex)
-
-        # Existence probe with strict outcome classification: 200 promotes the companion,
-        # 404 is the unattested-era notice, anything else is fatal.
-        $promoteStep.Contains("/nuget/packages/") | Should -BeTrue
-        $promoteStep.Contains("Companion attestation package probe failed with HTTP") | Should -BeTrue
-        $promoteStep.Contains("Unattested-era release") | Should -BeTrue
-        $promoteStep | Should -Match '(?s)if \(-not \$promoteCompanion\) \{\s+if \(\$env:DATABASE_ENGINE -eq "mssql"\) \{\s+throw "Cannot promote SQL Server template'
-
-        # Companion promotion comes before the template promotion.
-        $companionPromoteIndex = $promoteStep.IndexOf('$arguments.PackageName = $companionPackageName')
-        $templatePromoteToken = '$arguments.PackageName = "' + '${{ inputs.package_name }}' + '"'
-        $templatePromoteIndex = $promoteStep.IndexOf($templatePromoteToken)
-        $companionPromoteIndex | Should -BeGreaterThan 0
-        $templatePromoteIndex | Should -BeGreaterThan $companionPromoteIndex
-
-        # Both promotions go through Invoke-Promote.
-        ([regex]::Matches($promoteStep, [regex]::Escape("Invoke-Promote @arguments"))).Count | Should -Be 2
     }
 }
 
@@ -801,8 +774,8 @@ Describe "template caller workflows pass the attestation secret through (<Caller
         $script:buildCall | Should -Not -BeLike "*AZURE_ARTIFACTS*"
         $script:publishCall.Contains("`n      publish_package: true`n") | Should -BeTrue
         $script:publishCall.Contains('AZURE_ARTIFACTS_PERSONAL_ACCESS_TOKEN: ${{ secrets.AZURE_ARTIFACTS_PERSONAL_ACCESS_TOKEN }}') | Should -BeTrue
-        $script:publishCall.Contains('AZURE_ARTIFACTS_USER_NAME: ${{ secrets.AZURE_ARTIFACTS_USER_NAME }}') | Should -BeTrue
-        ([regex]::Matches($script:callerContent, 'secrets\.AZURE_ARTIFACTS_')).Count | Should -Be 2
+        ([regex]::Matches($script:callerContent, 'secrets\.AZURE_ARTIFACTS_')).Count | Should -Be 1
+        $script:callerContent | Should -Not -Match 'AZURE_ARTIFACTS_USER_NAME' -Because "only the release promotion reads the feed user name"
     }
 
     It "runs exactly the <Expected> call for <Case>" -ForEach @(
@@ -814,7 +787,6 @@ Describe "template caller workflows pass the attestation secret through (<Caller
         @{ Case = "a manual run on main asking to publish"; Expected = "publish"; Run = @{ "github.event_name" = "workflow_dispatch"; "github.ref" = "refs/heads/main"; "github.ref_type" = "branch"; "inputs.publish_package" = $true } }
         @{ Case = "a push to main"; Expected = "publish"; Run = @{ "github.event_name" = "push"; "github.ref" = "refs/heads/main"; "github.ref_type" = "branch" } }
         @{ Case = "a version tag push"; Expected = "publish"; Run = @{ "github.event_name" = "push"; "github.ref" = "refs/tags/v8.1.0"; "github.ref_type" = "tag" } }
-        @{ Case = "a stable release (promotion)"; Expected = "publish"; Run = @{ "github.event_name" = "release"; "github.ref" = "refs/tags/v8.1.0"; "github.ref_type" = "tag" } }
     ) {
         $Run["github.event.pull_request.head.repo.fork"] = $(if ($Run["github.event_name"] -eq "pull_request") { $false } else { $null })
         $Run["github.event.pull_request.draft"] = $(if ($Run["github.event_name"] -eq "pull_request") { $false } else { $null })
@@ -833,7 +805,6 @@ Describe "template caller workflows pass the attestation secret through (<Caller
         @{ Case = "a manual tag publication request without signing"; EventName = "workflow_dispatch"; IsTag = $true; Enabled = "true"; Signing = ""; Expected = "blocked" }
         @{ Case = "an eligible manual publication request after cutover"; EventName = "workflow_dispatch"; IsTag = $true; Enabled = "true"; Signing = "true"; Expected = "publish" }
         @{ Case = "main without signing"; EventName = "push"; IsTag = $false; Enabled = "true"; Signing = ""; Expected = "build" }
-        @{ Case = "the later release of a published tag"; EventName = "release"; IsTag = $true; Enabled = ""; Signing = ""; Expected = "publish" }
     ) -Skip:($CallerFile -notlike "*.MsSql.yml") {
         $run = @{
             "github.event_name" = $EventName
