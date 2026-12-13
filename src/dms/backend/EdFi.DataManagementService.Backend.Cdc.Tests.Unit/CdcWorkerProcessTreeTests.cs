@@ -289,6 +289,104 @@ public sealed class Given_CdcWorkerProcessTree
         }
     }
 
+    [TestCase(false, false)]
+    [TestCase(false, true)]
+    [TestCase(true, false)]
+    [TestCase(true, true)]
+    public async Task It_requires_confirmed_thread_exit_to_ignore_a_missing_children_file(
+        bool leader,
+        bool threadExits
+    )
+    {
+        using var tree = new ReparentingProcessTree();
+        // A pipe reader stands in for a second TID whose lifetime we control independently of the leader.
+        using var sibling = leader ? null : StartPipeReader();
+        using var input = sibling?.StandardInput;
+        using var root = Process.Start(tree.CreateDockerStartInfo())!;
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var tasks = Directory.CreateTempSubdirectory("cdc-task-");
+        Task shutdown = Task.CompletedTask;
+        try
+        {
+            tree.BindGrandchild(deadline.Token);
+            string? missingThread = null;
+            bool capturedGrandchild = false;
+            int enumerations = 0;
+            Task termination = CdcWorkerProcessTree.TerminateAsync(
+                root,
+                deadline.Token,
+                (startedRoot, descendants, token) =>
+                {
+                    CdcWorkerProcessTree.CaptureDescendants(
+                        startedRoot,
+                        descendants,
+                        token,
+                        File.ReadAllText("/proc/self/status"),
+                        id => LinuxProcDirectory.Open($"/proc/{id}"),
+                        enumerateThreads: path => EnumerateThreads(path, descendants)
+                    );
+                    capturedGrandchild = descendants.Exists(d => d.Id == tree.GrandchildId && d.IsVerified);
+                },
+                _ => shutdown = tree.ShutDownAsync(deadline.Token)
+            );
+
+            await shutdown;
+            if (threadExits)
+            {
+                await termination;
+                capturedGrandchild.Should().Be(!leader, "capture must continue if the leader is still alive");
+            }
+            else
+            {
+                Func<Task> wait = () => termination;
+                var failure = await wait.Should().ThrowAsync<FileNotFoundException>();
+                failure.Which.FileName.Should().Be(Path.Combine(missingThread!, "children"));
+            }
+            enumerations.Should().Be(1);
+            root.HasExited.Should().BeTrue();
+            tree.GrandchildIsAlive.Should().BeFalse();
+            deadline.IsCancellationRequested.Should().BeFalse();
+
+            string[] EnumerateThreads(string path, List<CapturedDescendant> descendants)
+            {
+                if (descendants.Count != 1)
+                {
+                    return Directory.GetDirectories(path);
+                }
+                enumerations++;
+                var intermediate = descendants.Single();
+                intermediate.IsVerified.Should().BeTrue();
+                int tid = sibling?.Id ?? intermediate.Id;
+                missingThread = tasks.CreateSubdirectory(tid.ToString(CultureInfo.InvariantCulture)).FullName;
+                if (sibling is null)
+                {
+                    if (threadExits)
+                    {
+                        tree.ReparentGrandchild(deadline.Token);
+                    }
+                    return [missingThread];
+                }
+                if (threadExits)
+                {
+                    input!.Close();
+                    sibling.WaitForExit(TimeSpan.FromSeconds(5)).Should().BeTrue();
+                }
+                return [missingThread, .. Directory.GetDirectories(path)];
+            }
+        }
+        finally
+        {
+            using var teardown = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            input?.Close();
+            tasks.Delete(recursive: true);
+            await Task.WhenAll(
+                sibling?.WaitForExitAsync(teardown.Token) ?? Task.CompletedTask,
+                tree.ShutDownAsync(teardown.Token),
+                root.WaitForExitAsync(teardown.Token)
+            );
+        }
+    }
+
     [Test]
     public async Task It_keeps_a_listed_child_for_bounded_observation_if_its_first_open_returns_ENOENT()
     {

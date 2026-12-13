@@ -300,15 +300,7 @@ internal static class CdcWorkerProcessTree
         {
             threads = enumerateThreads(Path.Combine(parent.Directory.DescriptorPath, "task"));
         }
-        // A hidden task directory on a live parent leaves the inventory incomplete.
-        catch (IOException exception)
-            when (exception.HResult == (int)LinuxSignalResult.NoSuchProcess
-                || (
-                    IsMissingProcess(exception)
-                    && ProbeExistence(parent.Id, parent.Directory, LinuxProcessSignals.Native)
-                        == LinuxSignalResult.NoSuchProcess
-                )
-            )
+        catch (IOException exception) when (HasExitedDuringInventory(exception, parent))
         {
             yield break;
         }
@@ -321,15 +313,44 @@ internal static class CdcWorkerProcessTree
             {
                 children = File.ReadAllText(Path.Combine(thread, "children"));
             }
-            catch (IOException exception) when (IsMissingProcess(exception))
+            catch (IOException exception) when (HasExitedDuringInventory(exception, parent, thread))
             {
-                continue; // The thread disappeared during inventory.
+                continue;
             }
             foreach (string child in children.Split(' ', StringSplitOptions.RemoveEmptyEntries))
             {
                 yield return int.Parse(child, NumberStyles.None, CultureInfo.InvariantCulture);
             }
         }
+    }
+
+    private static bool HasExitedDuringInventory(
+        IOException exception,
+        (int Id, LinuxProcDirectory Directory) parent,
+        string? threadPath = null
+    )
+    {
+        if (exception.HResult == (int)LinuxSignalResult.NoSuchProcess)
+        {
+            return true;
+        }
+        if (!IsMissingProcess(exception))
+        {
+            return false;
+        }
+
+        // Procfs can hide a live task. Only the leader is bound to the parent's descriptor.
+        int id = parent.Id;
+        if (threadPath is not null)
+        {
+            string tid = Path.GetFileName(threadPath);
+            if (!int.TryParse(tid, NumberStyles.None, CultureInfo.InvariantCulture, out id) || id <= 0)
+            {
+                return false;
+            }
+        }
+        return ProbeExistence(id, id == parent.Id ? parent.Directory : null, LinuxProcessSignals.Native)
+            == LinuxSignalResult.NoSuchProcess;
     }
 
     private static int? ReadParentId(LinuxProcDirectory directory, Func<string, string> readStat)
