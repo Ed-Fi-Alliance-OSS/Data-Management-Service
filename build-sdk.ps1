@@ -89,7 +89,9 @@ $codeGenJar = "openApi-codegen-cli-$OpenApiGeneratorVersion.jar"
 
 function DownloadCodeGen {
     if (-not (Test-Path -Path $codeGenJar)) {
-        Invoke-WebRequest -OutFile $codeGenJar "https://repo1.maven.org/maven2/org/openapitools/openapi-generator-cli/$OpenApiGeneratorVersion/openapi-generator-cli-$OpenApiGeneratorVersion.jar"
+        # Maven Central can rate-limit the smoke test runners (HTTP 429).
+        Invoke-WebRequest -OutFile $codeGenJar -MaximumRetryCount 3 -RetryIntervalSec 20 `
+            -Uri "https://repo1.maven.org/maven2/org/openapitools/openapi-generator-cli/$OpenApiGeneratorVersion/openapi-generator-cli-$OpenApiGeneratorVersion.jar"
     }
 }
 

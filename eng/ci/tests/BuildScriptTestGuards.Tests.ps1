@@ -5,6 +5,32 @@
 
 #Requires -Version 7
 
+Describe "SDK generator download" {
+    It "requests retries with a delay when downloading the generator from Maven Central" {
+        # Exercise the download without running the build script's process-level entry point.
+        $tokens = $null
+        $errors = $null
+        $ast = [System.Management.Automation.Language.Parser]::ParseFile(
+            (Join-Path $PSScriptRoot "../../../build-sdk.ps1"), [ref]$tokens, [ref]$errors
+        )
+        $errors | Should -BeNullOrEmpty
+        $download = $ast.Find({
+            param($node)
+            $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
+                $node.Name -eq "DownloadCodeGen"
+        }, $false)
+        $script:OpenApiGeneratorVersion = "test"
+        $script:codeGenJar = Join-Path $TestDrive "generator.jar"
+        Mock Invoke-WebRequest { }
+
+        & $download.Body.GetScriptBlock()
+
+        Should -Invoke Invoke-WebRequest -Times 1 -Exactly -ParameterFilter {
+            $OutFile -eq $script:codeGenJar -and $MaximumRetryCount -gt 0 -and $RetryIntervalSec -gt 0
+        }
+    }
+}
+
 # DMS-1301: a test target whose assembly glob matches nothing must not report success. The empty
 # match used to be informational, so the run loop executed nothing and the target still exited 0,
 # leaving no signal that separated "everything passed" from "nothing ran". The guard lives in
