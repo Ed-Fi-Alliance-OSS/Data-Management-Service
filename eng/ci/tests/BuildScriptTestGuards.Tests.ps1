@@ -6,12 +6,13 @@
 #Requires -Version 7
 
 Describe "SDK generator download" {
-    It "requests retries with a delay when downloading the generator from Maven Central" {
+    BeforeAll {
         # Exercise the download without running the build script's process-level entry point.
         $tokens = $null
         $errors = $null
+        $script:buildSdk = Join-Path $PSScriptRoot "../../../build-sdk.ps1"
         $ast = [System.Management.Automation.Language.Parser]::ParseFile(
-            (Join-Path $PSScriptRoot "../../../build-sdk.ps1"), [ref]$tokens, [ref]$errors
+            $script:buildSdk, [ref]$tokens, [ref]$errors
         )
         $errors | Should -BeNullOrEmpty
         $download = $ast.Find({
@@ -19,15 +20,87 @@ Describe "SDK generator download" {
             $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and
                 $node.Name -eq "DownloadCodeGen"
         }, $false)
+        $script:downloadGenerator = $download.Body.GetScriptBlock()
+    }
+
+    BeforeEach {
         $script:OpenApiGeneratorVersion = "test"
-        $script:codeGenJar = Join-Path $TestDrive "generator.jar"
-        Mock Invoke-WebRequest { }
+        $script:codeGenJar = Join-Path $TestDrive "$([guid]::NewGuid()).jar"
+        $script:RequireLocalGenerator = $false
+        $script:OpenApiGeneratorSha256 = [Convert]::ToHexString(
+            [Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes("generator"))
+        )
+        Mock Invoke-WebRequest { Set-Content -LiteralPath $OutFile -Value "generator" -NoNewline }
+    }
 
-        & $download.Body.GetScriptBlock()
+    It "returns a single versioned cache filename without downloading the JAR" {
+        $name = & $script:buildSdk GetCodeGenJarName
+        @($name).Count | Should -Be 1
+        $name | Should -Match '^openApi-codegen-cli-\d+\.\d+\.\d+\.jar$'
+        Should -Invoke Invoke-WebRequest -Times 0 -Exactly
+    }
 
+    It "downloads once with retries and reuses the verified JAR on a warm cache and in a smoke job" {
+        & $script:downloadGenerator
+        & $script:downloadGenerator
+        $script:RequireLocalGenerator = $true
+        & $script:downloadGenerator
+
+        Should -Invoke Invoke-WebRequest -Times 1 -Exactly
         Should -Invoke Invoke-WebRequest -Times 1 -Exactly -ParameterFilter {
-            $OutFile -eq $script:codeGenJar -and $MaximumRetryCount -gt 0 -and $RetryIntervalSec -gt 0
+            $Uri -like "*/test/openapi-generator-cli-test.jar" -and
+                $MaximumRetryCount -gt 0 -and $RetryIntervalSec -gt 0
         }
+        (Get-FileHash -LiteralPath $script:codeGenJar).Hash | Should -Be $script:OpenApiGeneratorSha256
+    }
+
+    It "does not let a smoke leg fall back to Maven when the artifact is missing" {
+        $script:RequireLocalGenerator = $true
+        { & $script:downloadGenerator } | Should -Throw "*missing*"
+        Should -Invoke Invoke-WebRequest -Times 0 -Exactly
+    }
+
+    It "rejects a corrupt cached or shared generator before use" {
+        Set-Content -LiteralPath $script:codeGenJar -Value "invalid"
+        { & $script:downloadGenerator } | Should -Throw "*SHA-256*"
+        Should -Invoke Invoke-WebRequest -Times 0 -Exactly
+    }
+
+    It "does not cache a download that fails verification" {
+        Mock Invoke-WebRequest { Set-Content -LiteralPath $OutFile -Value "invalid" }
+        { & $script:downloadGenerator } | Should -Throw "*SHA-256*"
+        $script:codeGenJar | Should -Not -Exist
+    }
+}
+
+Describe "Smoke workflow generator sharing" {
+    BeforeAll {
+        $path = Join-Path $PSScriptRoot "../../../.github/workflows/scheduled-smoke-test.yml"
+        $workflow = Get-Content -LiteralPath $path -Raw
+        $script:prepare = [regex]::Match($workflow, '(?ms)^  prepare-generator:.*?(?=^  [\w-]+:|\z)').Value
+        $script:smoke = [regex]::Match($workflow, '(?ms)^  smoke-test:.*?(?=^  [\w-]+:|\z)').Value
+    }
+
+    It "restores the versioned JAR and verifies it before uploading a single artifact outside the matrix" {
+        $script:prepare | Should -Not -Match '(?m)^    strategy:'
+        $script:prepare | Should -BeLike (
+            '*GetCodeGenJarName*actions/cache@*build-sdk.ps1 DownloadCodeGen*' +
+            'actions/upload-artifact@*name: smoke-openapi-generator*'
+        )
+        $script:prepare | Should -BeLike '*key: ${{ steps.generator.outputs.jar }}*'
+        $script:prepare | Should -Not -Match 'restore-keys:'
+        $script:prepare | Should -BeLike (
+            '*actions/cache@*path: ${{ steps.generator.outputs.jar }}*' +
+            'actions/upload-artifact@*path: ${{ steps.generator.outputs.jar }}*'
+        )
+    }
+
+    It "requires every smoke leg to download the shared JAR before generating its SDK" {
+        $script:smoke | Should -Match '(?m)^    needs: .*\bprepare-generator\b'
+        $script:smoke | Should -BeLike (
+            '*actions/download-artifact@*name: smoke-openapi-generator*' +
+            'build-sdk.ps1 BuildAndGenerateSdk -RequireLocalGenerator*'
+        )
     }
 }
 
