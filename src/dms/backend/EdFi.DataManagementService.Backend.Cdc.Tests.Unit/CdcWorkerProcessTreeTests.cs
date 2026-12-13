@@ -865,6 +865,7 @@ public sealed class Given_CdcWorkerProcessTree
         string childPath = proc.AddProcess(child, proc.Root.Id);
         var failure = new IOException("next directory unavailable");
         LinuxProcDirectory? retainedChild = null;
+        bool wasOpen = false;
 
         Func<Task> terminate = () =>
             CdcWorkerProcessTree.TerminateAsync(
@@ -892,7 +893,7 @@ public sealed class Given_CdcWorkerProcessTree
                     ),
                 root =>
                 {
-                    retainedChild!.IsClosed.Should().BeFalse();
+                    wasOpen = retainedChild is { IsClosed: false };
                     File.WriteAllText(
                         Path.Combine(childPath, "stat"),
                         ProcInventoryFixture.Stat(child, root.Id, 'Z')
@@ -902,6 +903,7 @@ public sealed class Given_CdcWorkerProcessTree
             );
 
         (await terminate.Should().ThrowAsync<IOException>()).Which.Should().BeSameAs(failure);
+        wasOpen.Should().BeTrue();
         retainedChild!.IsClosed.Should().BeTrue();
     }
 
