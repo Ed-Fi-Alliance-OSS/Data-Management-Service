@@ -62,6 +62,7 @@ public sealed class TimingAnalyzer : DiagnosticAnalyzer
         private const string Sleep = "Thread.Sleep";
         private readonly bool _isUnitProject;
         private readonly INamedTypeSymbol? _timeProvider;
+        private readonly TimerProviderAnalysis _providers;
         private readonly INamedTypeSymbol? _timeSpan;
         private readonly IFieldSymbol? _infiniteTimeSpan;
         private readonly ImmutableDictionary<IMethodSymbol, string> _operations;
@@ -70,6 +71,7 @@ public sealed class TimingAnalyzer : DiagnosticAnalyzer
         {
             _isUnitProject = isUnitProject;
             _timeProvider = compilation.GetTypeByMetadataName("System.TimeProvider");
+            _providers = new TimerProviderAnalysis(_timeProvider);
             _timeSpan = compilation.GetTypeByMetadataName("System.TimeSpan");
             _infiniteTimeSpan = compilation
                 .GetTypeByMetadataName("System.Threading.Timeout")
@@ -100,12 +102,18 @@ public sealed class TimingAnalyzer : DiagnosticAnalyzer
 
                 foreach (var method in type.GetMembers(memberName).OfType<IMethodSymbol>())
                 {
-                    // Implicit timers take a duration, optionally followed by a cancellation token.
+                    // A duration can be followed by a provider, a cancellation token or both.
                     var parameters = method.Parameters;
-                    bool withToken =
-                        parameters.Length == 2
-                        && SymbolEqualityComparer.Default.Equals(parameters[1].Type, token);
-                    if (parameters.Length != 1 && !withToken)
+                    int count = parameters.Length;
+                    if (count > 1 && SymbolEqualityComparer.Default.Equals(parameters[count - 1].Type, token))
+                    {
+                        count--;
+                    }
+
+                    bool withProvider =
+                        count == 2
+                        && SymbolEqualityComparer.Default.Equals(parameters[1].Type, _timeProvider);
+                    if (count != 1 && !withProvider)
                     {
                         continue;
                     }
@@ -141,16 +149,37 @@ public sealed class TimingAnalyzer : DiagnosticAnalyzer
                 return;
             }
 
-            var rule =
-                operation != Sleep && ClockScope.HasClock(context, _timeProvider) ? _bypassedClock
-                : _isUnitProject ? _realTime
-                : null;
+            var provider = arguments
+                .FirstOrDefault(a => SymbolEqualityComparer.Default.Equals(a.Parameter?.Type, _timeProvider))
+                ?.Value;
+            var rule = GetRule(context, operation, provider);
             if (rule is not null)
             {
                 context.ReportDiagnostic(
                     Diagnostic.Create(rule, context.Operation.Syntax.GetLocation(), operation)
                 );
             }
+        }
+
+        private DiagnosticDescriptor? GetRule(
+            OperationAnalysisContext context,
+            string operation,
+            IOperation? provider
+        )
+        {
+            if (provider is not null)
+            {
+                return _isUnitProject && _providers.UsesSystemTimer(provider, context.CancellationToken)
+                    ? _realTime
+                    : null;
+            }
+
+            if (operation != Sleep && ClockScope.HasClock(context, _timeProvider))
+            {
+                return _bypassedClock;
+            }
+
+            return _isUnitProject ? _realTime : null;
         }
 
         private bool IsInfinite(IOperation duration)
