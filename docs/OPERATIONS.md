@@ -73,14 +73,15 @@ PostgreSQL cannot change the encoding of an existing database. A database that
 is not UTF-8 must be re-created as UTF-8 and its data moved into it, for example
 with `pg_dump` and `pg_restore`, before DMS is upgraded.
 
-**Existing PostgreSQL Docker volumes.** The local and Azure VM Compose files now
-default to PostgreSQL 19. Since PostgreSQL 18, the official image stores each
-cluster under `/var/lib/postgresql/<major>/docker`. Older images mounted the volume
-at `/var/lib/postgresql/data` and kept the cluster at the volume root.
-Changing the image does not upgrade an existing cluster. Before starting 19,
-back up any data you need and migrate it with `pg_upgrade` or dump and restore.
-For a disposable developer database, you can instead start with a fresh volume.
-The security-review VM's `update.sh` stops if the volume requires migration. See
+**Docker volumes created before PostgreSQL 18.** From PostgreSQL 18 the official
+`postgres` image keeps its cluster in a versioned directory below a volume mounted
+at `/var/lib/postgresql`, where earlier images mounted the volume at
+`/var/lib/postgresql/data`. A PostgreSQL 16 volume mounted at the new location is
+not read: PostgreSQL 18 initializes a new, empty cluster beside the old files.
+Before the first start on 18, either remove the old volume (its data is lost) or
+upgrade it with `pg_upgrade`. This applies to developer volumes from
+`eng/docker-compose/postgresql.compose.yml`. The security-review VM's `update.sh` refuses
+to update such a volume; see
 [its update runbook](../eng/azure-vm/provision/UPDATE.md#part-b-update-to-a-newer-build--bash).
 
 A later PostgreSQL major upgrade can change how `pg_c_utf8` folds case. Follow

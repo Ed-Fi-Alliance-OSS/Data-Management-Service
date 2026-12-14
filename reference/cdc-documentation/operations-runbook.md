@@ -152,7 +152,7 @@ checks. Reserve the `dms` network, selected project and container names exclusiv
 no unrelated containers on the Configuration Service/database network and no DMS/IDE writers are allowed.
 
 Use the pinned PostgreSQL image in [postgresql.compose.yml](../../eng/docker-compose/postgresql.compose.yml)
-(`postgres:19.0-alpine`, including its digest), the broker in
+(`postgres:18.6-alpine`, including its digest), the broker in
 [kafka-broker.compose.yml](../../eng/docker-compose/kafka-broker.compose.yml), and the qualified worker
 in [kafka-cdc.compose.yml](../../eng/docker-compose/kafka-cdc.compose.yml). The worker digest is checked
 against shipped qualification; an arbitrary `CDC_CONNECT_IMAGE` is not supported.

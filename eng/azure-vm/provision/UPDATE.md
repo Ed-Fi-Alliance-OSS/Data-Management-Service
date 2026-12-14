@@ -209,16 +209,15 @@ If a Configuration Service stays unhealthy, `./logs.sh st-config` (or `mt-config
 `keycloak.compose.yml` pins Keycloak by tag and digest (`26.8.2-4@sha256:…`), the same image as `eng/docker-compose/keycloak.compose.yml`.
 To protect the persisted H2 realm volume, `update.sh` refuses any change to that reference, including a new digest under the same tag; such an update follows [`REDEPLOY.md`](REDEPLOY.md), which issues new API keys.
 An `update.sh` from before `keycloak.yml` was renamed to `keycloak.compose.yml` keeps running after its own `git pull`, cannot find `keycloak.yml`, and stops with `cannot read the layout of the PostgreSQL volume`; nothing is changed.
-Run it again so the pulled copy can check the PostgreSQL volume and Keycloak image.
+Run it again: the pulled `update.sh` then reports the Keycloak image change, and the deployment follows [`REDEPLOY.md`](REDEPLOY.md).
 Later versions of `update.sh` rerun the pulled copy of themselves after `git pull`.
 
-This build runs PostgreSQL 19 and expects the cluster in `19/docker` inside the `dms-security-review_dms-sec-postgres` volume.
-PostgreSQL 18 used `18/docker` and earlier deployments stored the cluster at the volume root.
-Part B cannot upgrade a cluster across major versions.
-Before refreshing deployment images or recreating containers, `update.sh` checks the volume's `PG_VERSION` files through a read-only helper container.
-The helper may download the configured PostgreSQL image. The update stops if the volume needs migration or cannot be read.
-Back up every database and the Keycloak volume as in Part A step 4. To keep the PostgreSQL data, migrate the cluster to 19 with `pg_upgrade` or restore a dump into a new cluster.
-If the Keycloak image has also changed, follow [`REDEPLOY.md`](REDEPLOY.md) as described above. A clean redeploy issues new API keys.
+PostgreSQL: builds from October 2026 run PostgreSQL 18, which keeps its cluster in a versioned directory inside the `dms-security-review_dms-sec-postgres` volume.
+A deployment created before that holds a PostgreSQL 16 cluster at the volume root, which PostgreSQL 18 does not read: it would start an empty cluster beside it, and the databases and API keys would not carry over.
+Part B cannot upgrade that layout in place.
+Before it refreshes the deployment images or recreates any container, `update.sh` reads the volume's root `PG_VERSION` through a read-only helper container, and stops when it finds the old layout or cannot read the volume; the volume is left unchanged.
+The helper container may download the configured PostgreSQL image.
+To move such a deployment to this build, back up every database (`edfi_st_config`, `edfi_mt_config`, `edfi_st`, `edfi_mt`, `edfi_mt_t2`) and the Keycloak volume as in Part A step 4, then either migrate the cluster to PostgreSQL 18 deliberately (`pg_upgrade`, or a dump restored into the new layout) or follow [`REDEPLOY.md`](REDEPLOY.md), which issues new API keys.
 Deleting the volume does not keep the keys.
 See [Database versions](../../../docs/OPERATIONS.md#database-versions) for the PostgreSQL requirements.
 Only `update.sh` makes this check: running `up.sh` or `docker compose up` directly against an old volume skips it.
