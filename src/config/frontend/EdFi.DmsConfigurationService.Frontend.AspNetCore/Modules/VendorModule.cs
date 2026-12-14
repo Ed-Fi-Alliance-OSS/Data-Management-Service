@@ -917,7 +917,7 @@ public class VendorModule : IEndpointModule
     /// Those locks do not cover an application created under the vendor, or a client added to
     /// one of its applications that had none, so the vendor row is deleted only when every client
     /// the cascade would remove is one this request deleted from the provider. Otherwise, or when
-    /// SQL Server chooses the vendor transaction as a deadlock victim, that transaction rolls back
+    /// either database engine chooses the vendor transaction as a deadlock victim, it rolls back
     /// and the request answers a retriable conflict; the provider clients this request already
     /// deleted stay deleted, and a retry reads the current clients and deletes them too.
     ///

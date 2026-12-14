@@ -472,22 +472,55 @@ namespace EdFi.DmsConfigurationService.Backend.Postgresql.Repositories
                     return new VendorDeleteResult.FailureClientsChanged();
                 }
 
-                var deleteSql = $"""
+                // Only after the guard. Restores and pg_upgrade can reverse the cascade order
+                // assumed by script 0038, so the restrictive client references are removed before
+                // the parent. This cleanup rolls back with everything else if a later step fails.
+                await connection.ExecuteAsync(
+                    """
+                    DELETE FROM "dmscs"."ApiClientEducationOrganization"
+                    WHERE "ApplicationId" IN (
+                        SELECT "Id" FROM "dmscs"."Application" WHERE "VendorId" = @Id
+                    );
+                    """,
+                    new { Id = id },
+                    transaction
+                );
+
+                await connection.ExecuteAsync(
+                    $"""
                     DELETE FROM "dmscs"."VendorNamespacePrefix" WHERE "VendorId" IN (
                         SELECT "Id" FROM "dmscs"."Vendor" WHERE "Id" = @Id AND {TenantContext.TenantWhereClause()}
                     );
-                    DELETE FROM "dmscs"."Vendor" WHERE "Id" = @Id AND {TenantContext.TenantWhereClause()};
-                    """;
-
-                var affectedRows = await connection.ExecuteAsync(
-                    deleteSql,
+                    """,
                     new { Id = id, TenantId },
                     transaction
                 );
+
+                // Only the vendor row decides the outcome; a missing parent row undoes the cleanup.
+                var affectedRows = await connection.ExecuteAsync(
+                    $"""
+                    DELETE FROM "dmscs"."Vendor" WHERE "Id" = @Id AND {TenantContext.TenantWhereClause()};
+                    """,
+                    new { Id = id, TenantId },
+                    transaction
+                );
+                if (affectedRows == 0)
+                {
+                    await RollbackSafelyAsync(transaction);
+                    return new VendorDeleteResult.FailureNotExists();
+                }
+
                 await transaction.CommitAsync();
-                return affectedRows > 0
-                    ? new VendorDeleteResult.Success()
-                    : new VendorDeleteResult.FailureNotExists();
+                return new VendorDeleteResult.Success();
+            }
+            catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.DeadlockDetected)
+            {
+                // Either participant of a deadlock can be the victim, for example a client write that
+                // holds its client row while the delete holds the application rows. The transaction
+                // rolled back, so the delete can be retried.
+                logger.LogWarning(ex, "Delete vendor transaction was chosen as a deadlock victim");
+                await RollbackSafelyAsync(transaction);
+                return new VendorDeleteResult.FailureClientsChanged();
             }
             catch (Exception ex)
             {

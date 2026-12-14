@@ -970,21 +970,57 @@ public class ApplicationRepository(
     public async Task<ApplicationDeleteResult> DeleteApplication(int id)
     {
         await using var connection = new NpgsqlConnection(databaseOptions.Value.DatabaseConnection);
+        NpgsqlTransaction? transaction = null;
         try
         {
-            string sql = $"""
-                DELETE FROM "dmscs"."Application" where "Id" = @Id AND {TenantScopedVendorCondition()};
-                """;
+            await connection.OpenAsync();
+            transaction = await connection.BeginTransactionAsync();
 
-            int affectedRows = await connection.ExecuteAsync(sql, new { Id = id, TenantId });
-            return affectedRows > 0
-                ? new ApplicationDeleteResult.Success()
-                : new ApplicationDeleteResult.FailureNotExists();
+            // Restores and pg_upgrade can reverse the cascade order assumed by script 0038.
+            // Remove the restrictive client references explicitly before deleting the parent.
+            // The handler holds the aggregate lock across provider cleanup and this transaction.
+            await connection.ExecuteAsync(
+                $"""
+                DELETE FROM "dmscs"."ApiClientEducationOrganization"
+                WHERE "ApplicationId" IN (
+                    SELECT "Id" FROM "dmscs"."Application"
+                    WHERE "Id" = @ApplicationId AND {TenantScopedVendorCondition()}
+                );
+                """,
+                new { ApplicationId = id, TenantId },
+                transaction
+            );
+
+            string deleteSql = $"""
+                DELETE FROM "dmscs"."Application" WHERE "Id" = @ApplicationId AND {TenantScopedVendorCondition()};
+                """;
+            int affectedRows = await connection.ExecuteAsync(
+                deleteSql,
+                new { ApplicationId = id, TenantId },
+                transaction
+            );
+
+            if (affectedRows == 0)
+            {
+                await RollbackSafelyAsync(transaction);
+                return new ApplicationDeleteResult.FailureNotExists();
+            }
+
+            await transaction.CommitAsync();
+            return new ApplicationDeleteResult.Success();
         }
         catch (Exception ex)
         {
+            await RollbackSafelyAsync(transaction);
             logger.LogError(ex, "Delete application failure");
             return new ApplicationDeleteResult.FailureUnknown(ex.Message);
+        }
+        finally
+        {
+            if (transaction is not null)
+            {
+                await transaction.DisposeAsync();
+            }
         }
     }
 
@@ -1016,8 +1052,13 @@ public class ApplicationRepository(
     /// Rolls the transaction back without letting a rollback failure replace the intended
     /// failure result; the disposal of the transaction remains the backstop.
     /// </summary>
-    private async Task RollbackSafelyAsync(NpgsqlTransaction transaction)
+    private async Task RollbackSafelyAsync(NpgsqlTransaction? transaction)
     {
+        if (transaction is null)
+        {
+            return;
+        }
+
         try
         {
             await transaction.RollbackAsync();
