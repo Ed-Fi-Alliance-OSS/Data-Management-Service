@@ -122,7 +122,7 @@ internal static class SharedTemplateCatalog
     }
 
     /// <summary>
-    /// A new catalog of the same kind in a workspace of its own, for a fixture that changes the trust policy file;
+    /// A new catalog of the same kind in a workspace of its own, for a fixture that changes the catalog's files;
     /// the caller disposes its workspace. <paramref name="engineVersion"/>, when given, replaces the manifest's
     /// <c>engineVersion</c>.
     /// </summary>
@@ -132,7 +132,7 @@ internal static class SharedTemplateCatalog
         RestoreManifest described = TargetFactsSample.ManifestFor(TargetFactsSample.PostgresqlFacts());
         string inventoryJson = CanonicalInventoryJson.Serialize(described.Inventory);
         workspace.Build(
-            workspace
+            CatalogWorkspace
                 .MinimalBuilder()
                 .WithManifest(manifest =>
                 {

@@ -7,7 +7,6 @@ using System.Net;
 using System.Net.Http.Json;
 using Dapper;
 using EdFi.DmsConfigurationService.Backend.DataStoreProvisioning;
-using EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Catalog;
 using EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Manifest;
 using EdFi.DmsConfigurationService.Backend.Jobs;
 using EdFi.DmsConfigurationService.Backend.Postgresql.Tests.Integration.DataStoreProvisioning;
@@ -245,7 +244,7 @@ public partial class Given_data_store_namespace_reservations
         TestCase(
             true,
             false,
-            TestName = "It_retries_a_withheld_attestation_on_an_owned_target_and_reconciles_once"
+            TestName = "It_retries_a_withheld_package_on_an_owned_target_and_reconciles_once"
         ),
         TestCase(false, true, TestName = "It_exhausts_a_package_that_stays_withheld_and_does_not_revive")
     ]
@@ -267,9 +266,7 @@ public partial class Given_data_store_namespace_reservations
         string login = await CreateLiveRuntimeLogin();
         string runtime = LiveRuntimeConnection(login);
         // Only this lane's private allowlisted copy is withheld, never a shared package directory.
-        string artifact = afterPhysicalCreate
-            ? lane.PackagePath + TemplateArtifactCatalog.AttestationExtension
-            : lane.PackagePath;
+        string artifact = lane.PackagePath;
         string withheld = artifact + ".withheld";
         TestDatabase? targetCleanup = null;
         try

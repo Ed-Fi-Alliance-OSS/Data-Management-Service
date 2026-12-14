@@ -3,10 +3,10 @@
 // The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
 // See the LICENSE and NOTICES files in the project root for more information.
 
+using System.Text;
 using EdFi.DmsConfigurationService.Backend.DataStoreProvisioning;
 using EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Catalog;
 using EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Packaging;
-using EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Trust;
 using EdFi.DmsConfigurationService.Backend.Tests.Unit.DataStoreProvisioning.Packaging;
 using FluentAssertions;
 using FluentAssertions.Execution;
@@ -79,11 +79,7 @@ public class TrustedTemplateArtifactTests
         public void It_carries_the_pin_resolution_returns() => _artifact.Pin.Should().Be(_resolvedPin);
 
         [Test]
-        public void It_names_the_operation_and_the_producer()
-        {
-            _artifact.OperationId.Should().Be(_operationId);
-            _artifact.Producer.Should().Be(_package.ProducerName);
-        }
+        public void It_names_the_operation() => _artifact.OperationId.Should().Be(_operationId);
 
         [Test]
         public void It_holds_the_operation_directory_until_released()
@@ -133,9 +129,11 @@ public class TrustedTemplateArtifactTests
         {
             _workspace = new CatalogWorkspace();
             _workspace.Build(
-                _workspace.MinimalBuilder().WithManifest(manifest => manifest["artifactSha256"] = _otherHash)
+                CatalogWorkspace
+                    .MinimalBuilder()
+                    .WithManifest(manifest => manifest["artifactSha256"] = _otherHash)
             );
-            _workspace.Build(_workspace.SampleBuilder());
+            _workspace.Build(CatalogWorkspace.SampleBuilder());
             _operationId = DmsOperationId.New();
             _artifact = StagedOf(
                 await _workspace
@@ -301,7 +299,9 @@ public class TrustedTemplateArtifactTests
         public async Task Setup()
         {
             _workspace = new CatalogWorkspace();
-            _workspace.Build(_workspace.MinimalBuilder().WithPolicyListingAnotherKey());
+            _workspace.Build(
+                CatalogWorkspace.MinimalBuilder().WithRawPackageBytes(Encoding.UTF8.GetBytes("not a zip"))
+            );
             TemplateArtifactCatalog catalog = _workspace.Catalog();
             catalog.BeforeRelease = directory => _trap = new DeletionTrap(directory.Path);
             _resolution = await catalog.ResolveAsync(DmsDatabaseTemplate.Minimal, CancellationToken.None);
@@ -329,7 +329,7 @@ public class TrustedTemplateArtifactTests
         }
 
         [Test]
-        public void It_still_refuses_the_package_as_untrusted()
+        public void It_still_refuses_the_package_as_unreadable()
         {
             DmsProvisioningFailure failure = _resolution
                 .Should()
@@ -337,12 +337,7 @@ public class TrustedTemplateArtifactTests
                 .Subject.Detail;
             (failure.Code, failure.Diagnostic.Operation)
                 .Should()
-                .Be(
-                    (
-                        DmsProvisioningFailureCode.ArtifactUntrusted,
-                        $"{TemplateArtifactCatalog.VerifyAttestationStep}.{TrustRefusalReason.UnknownKey}"
-                    )
-                );
+                .Be((DmsProvisioningFailureCode.ManifestInvalid, TemplateArtifactCatalog.ReadPackageStep));
         }
 
         [Test]

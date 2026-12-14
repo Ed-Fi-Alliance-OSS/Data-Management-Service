@@ -5,7 +5,6 @@
 
 using EdFi.DmsConfigurationService.Backend.DataStoreProvisioning;
 using EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Packaging;
-using EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Trust;
 
 namespace EdFi.DmsConfigurationService.Backend.Tests.Unit.DataStoreProvisioning.Packaging;
 
@@ -41,16 +40,14 @@ internal sealed class StagerWorkspace : IDisposable
     public TestTemplatePackage Build() => Build(new TestTemplatePackageBuilder());
 
     /// <summary>
-    /// Claims the operation directory and stages <paramref name="package"/> into it with its own attestation and
-    /// policy unless overridden. As the directory's owner, the workspace deletes it when staging fails or is
+    /// Claims the operation directory and stages <paramref name="package"/> into it under its own identity
+    /// unless overridden. As the directory's owner, the workspace deletes it when staging fails or is
     /// cancelled; on success the returned package owns it.
     /// </summary>
     public async Task<StagedTemplatePackage> StageAsync(
         TestTemplatePackage package,
-        string? attestationJson = null,
         string? expectedPackageId = null,
         string? expectedPackageVersion = null,
-        TemplateTrustPolicy? policy = null,
         CancellationToken cancellationToken = default
     )
     {
@@ -60,10 +57,8 @@ internal sealed class StagerWorkspace : IDisposable
             return await TemplatePackageStager.StageAsync(
                 directory,
                 package.PackagePath,
-                attestationJson ?? package.AttestationJson,
                 expectedPackageId ?? package.PackageId,
                 expectedPackageVersion ?? package.PackageVersion,
-                policy ?? package.Policy,
                 cancellationToken
             );
         }
@@ -77,7 +72,6 @@ internal sealed class StagerWorkspace : IDisposable
     /// <summary>The exception staging <paramref name="package"/> throws.</summary>
     public async Task<Exception> StagingFailureOf(
         TestTemplatePackage package,
-        string? attestationJson = null,
         string? expectedPackageVersion = null
     )
     {
@@ -85,7 +79,6 @@ internal sealed class StagerWorkspace : IDisposable
         {
             using StagedTemplatePackage staged = await StageAsync(
                 package,
-                attestationJson,
                 expectedPackageVersion: expectedPackageVersion
             );
             throw new InvalidOperationException("Staging was expected to fail but succeeded.");

@@ -35,7 +35,6 @@ public class DmsDataStoreProvisioningOptionsValidatorTests
             Provider = PostgresqlProvider,
             AdminConnectionString = "Host=db.internal;Port=5432;Username=cms_admin;Password=pw;Pooling=false",
             AdditionalProtectedDatabaseNames = ["EdFi_Admin"],
-            TrustPolicyPath = LocalPath("template-trust-policy.json"),
             ArtifactDirectory = LocalPath("templates"),
             Postgresql = new() { PsqlPath = LocalPath("psql") },
             Templates = new(StringComparer.Ordinal)
@@ -162,6 +161,10 @@ public class DmsDataStoreProvisioningOptionsValidatorTests
         public void It_accepts_mssql() => _mssql.Succeeded.Should().BeTrue();
 
         [Test]
+        public void It_needs_only_an_artifact_directory_for_the_packages() =>
+            _postgresql.Succeeded.Should().BeTrue();
+
+        [Test]
         public void It_accepts_secret_references_when_a_resolver_is_registered() =>
             _withSecrets.Succeeded.Should().BeTrue();
     }
@@ -213,7 +216,6 @@ public class DmsDataStoreProvisioningOptionsValidatorTests
             Dictionary<string, Action<DmsDataStoreProvisioningOptions>> removals = new()
             {
                 ["AdminConnectionString"] = options => options.AdminConnectionString = " ",
-                ["TrustPolicyPath"] = options => options.TrustPolicyPath = null,
                 ["ArtifactDirectory"] = options => options.ArtifactDirectory = "",
                 ["Templates:Minimal:PackageId"] = options => options.Templates!["Minimal"]!.PackageId = null,
                 ["Templates:Minimal:PackageVersion"] = options =>
@@ -962,7 +964,6 @@ public class DmsDataStoreProvisioningOptionsValidatorTests
                 : @"C:\dms\templates";
             Dictionary<string, Action<DmsDataStoreProvisioningOptions>> cases = new()
             {
-                ["relative trust policy"] = o => o.TrustPolicyPath = "config/trust.json",
                 ["relative artifact directory"] = o => o.ArtifactDirectory = "templates",
                 ["relative psql"] = o => o.Postgresql!.PsqlPath = "psql",
                 ["other convention artifact directory"] = o => o.ArtifactDirectory = otherConventionLocal,
@@ -1005,13 +1006,6 @@ public class DmsDataStoreProvisioningOptionsValidatorTests
         public void It_requires_local_paths_to_be_fully_qualified_on_the_host()
         {
             using AssertionScope scope = new();
-            _failures["relative trust policy"]
-                .Should()
-                .ContainSingle()
-                .Which.Should()
-                .Be(
-                    $"{Section}:TrustPolicyPath must be a fully qualified path on the Configuration Service host."
-                );
             _failures["relative artifact directory"]
                 .Should()
                 .ContainSingle()
@@ -1223,7 +1217,6 @@ public class DmsDataStoreProvisioningOptionsValidatorTests
             DmsDataStoreProvisioningOptions options = ValidMssql();
             options.AdminConnectionString = $"Server={Host};Password={Password};Passfile={Password}";
             options.Provider = PostgresqlProvider;
-            options.TrustPolicyPath = PathValue;
             options.ArtifactDirectory = PathValue;
             options.OperationDirectory = PathValue;
             options.Postgresql!.PsqlPath = PathValue;

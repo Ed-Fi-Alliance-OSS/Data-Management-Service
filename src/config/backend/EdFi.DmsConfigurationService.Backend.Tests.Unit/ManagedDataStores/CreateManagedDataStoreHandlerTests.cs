@@ -171,10 +171,7 @@ public class Given_a_managed_create_handler
 
     private Task Run() => _handler.ExecuteAsync(_execution, new(1), default);
 
-    [
-        TestCase(DmsProvisioningFailureCode.ArtifactUntrusted),
-        TestCase(DmsProvisioningFailureCode.StagingFailed)
-    ]
+    [TestCase(DmsProvisioningFailureCode.ManifestInvalid), TestCase(DmsProvisioningFailureCode.StagingFailed)]
     public async Task It_stops_before_pinning_or_physical_work_when_resolution_fails(
         DmsProvisioningFailureCode code
     )
@@ -307,7 +304,6 @@ public class Given_a_managed_create_handler
     [
         TestCase(DmsProvisioningFailureCode.LockTimeout),
         TestCase(DmsProvisioningFailureCode.ArtifactChangedSinceCreate),
-        TestCase(DmsProvisioningFailureCode.ArtifactUntrusted),
         TestCase(DmsProvisioningFailureCode.ArtifactTampered),
         TestCase(DmsProvisioningFailureCode.TargetUnowned),
         TestCase(DmsProvisioningFailureCode.StartupValidationFailed),

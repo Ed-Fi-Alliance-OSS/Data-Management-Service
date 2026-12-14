@@ -28,7 +28,7 @@ This startup fixture is partial DMS-1439 step 6.1 evidence. It does not cover en
 
 ## Enabled lifecycle
 
-`Given_external_managed_data_store_lifecycle` adds two explicit cases, one per same-provider CMS/target pair. It uses real startup readiness and the shipped worker settings, without replacing services, claiming jobs manually or editing retry/lease fields. It provisions a genuine Minimal target and deletes it through external HTTP. Both Minimal and Sample packages are signed with an ephemeral test key and allowlisted for the real startup contract; the source downloads are unchanged. Sample provisioning through this external fixture is not covered.
+`Given_external_managed_data_store_lifecycle` adds two explicit cases, one per same-provider CMS/target pair. It uses real startup readiness and the shipped worker settings, without replacing services, claiming jobs manually or editing retry/lease fields. It provisions a genuine Minimal target and deletes it through external HTTP. Both Minimal and Sample packages are copied into the fixture's catalog directory and allowlisted for the real startup contract; the source downloads are unchanged. Sample provisioning through this external fixture is not covered.
 
 In addition to the settings above, configure:
 
@@ -47,7 +47,7 @@ Cleanup stops only the owned CMS child, then drops its generated catalog and run
 
 ## Closed readiness and restart
 
-`Given_external_managed_data_store_readiness` adds two explicit cases with the same configuration prerequisites. Each creates a genuine Minimal target, waits for its job to complete, and stops only the owned CMS process while keeping the catalog, certificate and physical target. It withholds its signed Minimal package copy before starting a second process; the real startup probe must report `ArtifactMissing` and NotReady.
+`Given_external_managed_data_store_readiness` adds two explicit cases with the same configuration prerequisites. Each creates a genuine Minimal target, waits for its job to complete, and stops only the owned CMS process while keeping the catalog, certificate and physical target. It withholds its Minimal package copy before starting a second process; the real startup probe must report `ArtifactMissing` and NotReady.
 
 Valid managed POST and eligible DELETE both return 503 without Location. Complete aggregate/job/catalog row hashes and public responses must remain unchanged; the original physical identity remains readable and the refused target is absent. Restoring the package file while that process lives must still yield the same refusals and unchanged state. A third process must report Ready, delete the original target, then create and delete the exact name previously refused. All four jobs must complete on their first attempt, with no manual claim or state updates.
 

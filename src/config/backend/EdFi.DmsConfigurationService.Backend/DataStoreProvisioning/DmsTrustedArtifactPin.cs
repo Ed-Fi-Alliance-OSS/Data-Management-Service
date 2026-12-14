@@ -25,7 +25,7 @@ public sealed record DmsTrustedArtifactPin
 
     public required string PackageVersion { get; init; }
 
-    /// <summary>Lowercase hex SHA-256 of the nupkg bytes the attestation was verified against.</summary>
+    /// <summary>Lowercase hex SHA-256 of the private copy of the nupkg, hashed as it was copied.</summary>
     public required string PackageSha256 { get; init; }
 
     /// <summary>The manifest's <c>artifactSha256</c>, re-verified while extracting.</summary>

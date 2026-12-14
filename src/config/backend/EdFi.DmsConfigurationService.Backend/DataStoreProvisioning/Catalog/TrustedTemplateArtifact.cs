@@ -46,9 +46,6 @@ public sealed class TrustedTemplateArtifact : IDisposable
 
     public RestoreManifest Manifest => _staged.Manifest;
 
-    /// <summary>The trust policy producer whose key verified the attestation, in the policy's spelling.</summary>
-    public string Producer => _staged.Producer;
-
     /// <summary>The absolute path of the operation directory; for the engine adapters, never for a result or a log.</summary>
     public string OperationDirectoryPath => _staged.Directory.Path;
 

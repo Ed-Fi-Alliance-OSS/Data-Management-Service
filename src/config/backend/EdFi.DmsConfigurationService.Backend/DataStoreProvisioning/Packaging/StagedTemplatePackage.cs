@@ -10,8 +10,8 @@ using EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Manifest;
 namespace EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Packaging;
 
 /// <summary>
-/// An authenticated template package staged in its operation's private directory (D-5): the private copy of
-/// the nupkg (<see cref="PackageCopyFileName"/>) whose SHA-256 the attestation was verified against, held open
+/// An allowlisted template package staged in its operation's private directory (D-5): the private copy of
+/// the nupkg (<see cref="PackageCopyFileName"/>), whose SHA-256 the pin records, held open
 /// through one handle that nothing else can share, with the archive's entry rules enforced and its manifest
 /// read from that same handle. The catalog file is never touched again. <see cref="ExtractArtifactAsync"/>
 /// streams the single declared artifact from the held archive into a generated file name
@@ -40,7 +40,6 @@ public sealed class StagedTemplatePackage : IDisposable
         ZipArchive archive,
         ZipArchiveEntry artifactEntry,
         string packageSha256,
-        string producer,
         RestoreManifest manifest
     )
     {
@@ -48,7 +47,6 @@ public sealed class StagedTemplatePackage : IDisposable
         _archive = archive;
         _artifactEntry = artifactEntry;
         PackageSha256 = packageSha256;
-        Producer = producer;
         Manifest = manifest;
     }
 
@@ -58,11 +56,8 @@ public sealed class StagedTemplatePackage : IDisposable
     /// <summary>The absolute path of the private package copy.</summary>
     public string PackageCopyPath => Directory.PathOf(PackageCopyFileName);
 
-    /// <summary>Lowercase hex SHA-256 of the private copy, the hash the attestation was verified against.</summary>
+    /// <summary>Lowercase hex SHA-256 of the private copy, hashed as it was copied; the pin records it.</summary>
     public string PackageSha256 { get; }
-
-    /// <summary>The trust policy producer whose key verified the attestation, in the policy's spelling.</summary>
-    public string Producer { get; }
 
     public RestoreManifest Manifest { get; }
 

@@ -7,10 +7,10 @@ using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 
-namespace EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Trust;
+namespace EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Manifest;
 
 /// <summary>
-/// The strict document reads the trust policy reader and the attestation parser share. Documents are parsed
+/// The strict JSON document reads shared by the restore manifest reader and its validators. Documents are parsed
 /// with duplicate member names rejected and without comments or trailing commas, and every member name and
 /// string value is decoded once at parse time: <see cref="JsonDocument"/> accepts an unpaired surrogate escape
 /// (<c>\uD800</c>) and invalid UTF-8 bytes inside strings and only fails when the text is later read, from
@@ -21,7 +21,7 @@ namespace EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Trust;
 /// expected JSON kind, so a string <c>"1"</c> never passes an integer gate and a number or null never passes a
 /// string gate (the delivered <c>Test-TrustJsonInteger</c> rule). Unknown members are ignored.
 /// </summary>
-internal static partial class TrustContract
+internal static partial class ManifestJsonContract
 {
     private static readonly JsonDocumentOptions _documentOptions = new() { AllowDuplicateProperties = false };
 

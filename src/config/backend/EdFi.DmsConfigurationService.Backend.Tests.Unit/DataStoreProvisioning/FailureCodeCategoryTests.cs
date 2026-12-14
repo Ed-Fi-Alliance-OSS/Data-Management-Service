@@ -43,7 +43,6 @@ public class FailureCodeCategoryTests
         [LockLost] = [Transient, OperatorInspectionRequired],
         // An accepted managed create retries a temporary artifact outage.
         [ArtifactMissing] = [OperatorInspectionRequired, Transient],
-        [ArtifactUntrusted] = [OperatorInspectionRequired],
         [ArtifactTampered] = [OperatorInspectionRequired],
         [ManifestInvalid] = [OperatorInspectionRequired],
         [ManifestMismatch] = [OperatorInspectionRequired],
@@ -66,7 +65,6 @@ public class FailureCodeCategoryTests
         [OutcomeUnknown] = [OperatorInspectionRequired],
         [CompensationFailed] = [OperatorInspectionRequired],
         [DropFailed] = [Transient, OperatorInspectionRequired],
-        [TrustPolicyUnavailable] = [OperatorInspectionRequired, Transient],
     };
 
     private static readonly DmsProvisioningDiagnostic _diagnostic = DmsProvisioningDiagnostic.ForOperation(
@@ -132,7 +130,7 @@ public class FailureCodeCategoryTests
         }
 
         [Test]
-        public void It_gives_exactly_eight_codes_a_context_dependent_category() =>
+        public void It_gives_exactly_seven_codes_a_context_dependent_category() =>
             _codes
                 .Where(code => DmsProvisioningFailure.CategoriesOf(code).Count > 1)
                 .Should()
@@ -144,7 +142,6 @@ public class FailureCodeCategoryTests
                     ArtifactMissing,
                     RestoreFailed,
                     DropFailed,
-                    TrustPolicyUnavailable,
                 ]);
     }
 

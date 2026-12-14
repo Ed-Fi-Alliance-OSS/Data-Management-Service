@@ -7,7 +7,6 @@ using System.Diagnostics;
 using EdFi.DmsConfigurationService.Backend.DataStoreProvisioning;
 using EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Catalog;
 using EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Manifest;
-using EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Trust;
 using EdFi.DmsConfigurationService.Backend.Postgresql.DataStoreProvisioning;
 using EdFi.DmsConfigurationService.Backend.Tests.Unit.DataStoreProvisioning.Packaging;
 using FluentAssertions;
@@ -18,8 +17,8 @@ using static EdFi.DmsConfigurationService.Backend.Postgresql.Tests.Integration.D
 namespace EdFi.DmsConfigurationService.Backend.Postgresql.Tests.Integration.DataStoreProvisioning;
 
 /// <summary>
-/// Step 5.1 on PostgreSQL: the real feed packages in <c>DMS_TEMPLATE_PACKAGE_DIRECTORY</c>, signed with an ephemeral
-/// key and allowlisted through the real catalog, replayed by a real <c>psql</c>. Minimal and Sample each create a target
+/// Step 5.1 on PostgreSQL: the real feed packages in <c>DMS_TEMPLATE_PACKAGE_DIRECTORY</c>, copied into a catalog directory
+/// and allowlisted through the real catalog, replayed by a real <c>psql</c>. Minimal and Sample each create a target
 /// that carries the expected identity, the manifest's effective schema and canonical inventory, and passes every
 /// validation gate including security; a second create reconciles without mutating; a delete drops it. A database cloned
 /// from the operation's own staging database (the same artifact, another identity) takes the name before the rename and
@@ -837,17 +836,15 @@ public class PostgresqlRealPackageTests
         }
 
         [Test]
-        public void It_refuses_the_package_as_untrusted()
+        public void It_refuses_the_package_as_no_longer_the_one_pinned()
         {
             DmsProvisioningFailure failure = FailureOf(_result);
             (failure.Code, failure.Diagnostic.Operation)
                 .Should()
                 .Be(
                     (
-                        DmsProvisioningFailureCode.ArtifactUntrusted,
-                        TemplateArtifactCatalog.VerifyAttestationStep
-                            + "."
-                            + nameof(TrustRefusalReason.PackageHashMismatch)
+                        DmsProvisioningFailureCode.ArtifactChangedSinceCreate,
+                        DmsDataStoreProvisioningService.ResolveArtifactStep
                     )
                 );
         }

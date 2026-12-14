@@ -48,7 +48,6 @@ public enum DmsProvisioningFailureCode
 
     // OperatorInspectionRequired (artifact)
     ArtifactMissing,
-    ArtifactUntrusted,
     ArtifactTampered,
     ManifestInvalid,
     ManifestMismatch,
@@ -75,9 +74,6 @@ public enum DmsProvisioningFailureCode
     // Transient (lock / connection) or OperatorInspectionRequired
     DropFailed,
 
-    // OperatorInspectionRequired; Transient for temporary file contention. Operation-time only: at
-    // startup a policy defect is StartupValidationFailed.
-    TrustPolicyUnavailable,
     TargetEndpointChanged,
     TargetEndpointUnverifiable,
 }

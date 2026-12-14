@@ -9,7 +9,6 @@ using EdFi.DmsConfigurationService.Backend.DataStoreProvisioning;
 using EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Catalog;
 using EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Manifest;
 using EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Packaging;
-using EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Trust;
 using EdFi.DmsConfigurationService.Backend.Tests.Unit.DataStoreProvisioning.Manifest;
 using EdFi.DmsConfigurationService.Backend.Tests.Unit.DataStoreProvisioning.Packaging;
 using FluentAssertions;
@@ -23,11 +22,10 @@ namespace EdFi.DmsConfigurationService.Backend.Tests.Unit.DataStoreProvisioning.
 
 /// <summary>
 /// Spec 6.2 through the catalog over builder packages: file names derive from the allowlist alone; a missing
-/// package or attestation is <c>ArtifactMissing</c> before anything is staged or verified; every untrusted,
-/// malformed, and mismatching package is one failure code with the fixed operation that names the failed
-/// check; each configuration comparison of step 6, including every <c>Compatibility:*</c> expectation and the
-/// Minimal-under-Sample case, is refused in the delivered order; the readiness probe reports a bad policy and
-/// a catalog that agrees with itself but not with the deployment; and the pin changes with the artifact bytes
+/// package is <c>ArtifactMissing</c> before anything is staged; every malformed and mismatching package is one
+/// failure code with the fixed operation that names the failed check; each configuration comparison of
+/// step 6, including every <c>Compatibility:*</c> expectation and the Minimal-under-Sample case, is refused
+/// in the delivered order; the readiness probe reports a catalog that agrees with itself but not with the deployment; and the pin changes with the artifact bytes
 /// under an otherwise identical manifest, which the orchestrator refuses before any engine call. Every
 /// resolution releases its private directory.
 /// </summary>
@@ -71,57 +69,6 @@ public class TemplateArtifactCatalogTests
         options.OperationDirectory = Path.Combine(workspace.OperationsRoot, "missing");
         return options;
     }
-
-    /// <summary>Startup validation in its own workspace: the readiness reasons it reports.</summary>
-    private static async Task<IReadOnlyList<DmsReadinessReason>> ValidateInOwnWorkspace(
-        Action<CatalogWorkspace> arrange
-    )
-    {
-        using CatalogWorkspace workspace = new();
-        arrange(workspace);
-        return (await workspace.Catalog().ValidateAsync(CancellationToken.None)).Reasons;
-    }
-
-    /// <summary>F-06: the <c>HResult</c> values pinned on .NET 10 for a policy another handle holds.</summary>
-    private static readonly int[] _pinnedContention =
-    [
-        unchecked((int)0x80070020), // Windows ERROR_SHARING_VIOLATION
-        unchecked((int)0x80070021), // Windows ERROR_LOCK_VIOLATION
-        11, // Linux EWOULDBLOCK from the FileShare emulation
-    ];
-
-    private static readonly (
-        DmsProvisioningFailureCode,
-        DmsProvisioningFailureCategory,
-        string
-    ) _unavailableForInspection = (
-        DmsProvisioningFailureCode.TrustPolicyUnavailable,
-        DmsProvisioningFailureCategory.OperatorInspectionRequired,
-        TemplateArtifactCatalog.TrustPolicyStep
-    );
-
-    private static readonly (
-        DmsProvisioningFailureCode,
-        DmsProvisioningFailureCategory,
-        string
-    ) _unavailableForNow = (
-        DmsProvisioningFailureCode.TrustPolicyUnavailable,
-        DmsProvisioningFailureCategory.Transient,
-        TemplateArtifactCatalog.TrustPolicyStep
-    );
-
-    private static (DmsProvisioningFailureCode, DmsProvisioningFailureCategory, string) VerdictOf(
-        DmsProvisioningFailure failure
-    ) => (failure.Code, failure.Category, failure.Diagnostic.Operation);
-
-    /// <summary>A trust-policy reader that throws <paramref name="exception"/>.</summary>
-    private static TemplateArtifactCatalog.BoundedTextReader Throwing(Exception exception) =>
-        (_, _, _) => Task.FromException<(string?, TemplateArtifactCatalog.BoundedTextDefect)>(exception);
-
-    /// <summary>A trust-policy reader that reports <paramref name="defect"/> and no text.</summary>
-    private static TemplateArtifactCatalog.BoundedTextReader Returning(
-        TemplateArtifactCatalog.BoundedTextDefect defect
-    ) => (_, _, _) => Task.FromResult<(string?, TemplateArtifactCatalog.BoundedTextDefect)>((null, defect));
 
     [TestFixture]
     public class Given_a_valid_catalog
@@ -217,7 +164,7 @@ public class TemplateArtifactCatalogTests
         [SetUp]
         public async Task Setup() =>
             _outcome = await ResolveInOwnWorkspace(
-                workspace => workspace.Build(workspace.MinimalBuilder()),
+                workspace => workspace.Build(CatalogWorkspace.MinimalBuilder()),
                 workspace =>
                 {
                     DmsDataStoreProvisioningOptions options = WithoutOperationsRoot(workspace);
@@ -265,38 +212,16 @@ public class TemplateArtifactCatalogTests
     }
 
     [TestFixture]
-    public class Given_the_package_or_its_attestation_is_absent
+    public class Given_the_package_is_absent
     {
-        private Outcome _attestationAbsent = null!;
         private Outcome _packageAbsent = null!;
 
         [SetUp]
-        public async Task Setup()
-        {
-            // The policy does not know the signing key, so verification, had it run, would say UnknownKey.
-            _attestationAbsent = await ResolveInOwnWorkspace(
-                workspace =>
-                    File.Delete(
-                        workspace
-                            .Build(workspace.MinimalBuilder().WithPolicyListingAnotherKey())
-                            .AttestationPath
-                    ),
-                WithoutOperationsRoot
-            );
+        public async Task Setup() =>
             _packageAbsent = await ResolveInOwnWorkspace(
-                workspace => File.Delete(workspace.Build(workspace.MinimalBuilder()).PackagePath),
+                workspace => File.Delete(workspace.Build(CatalogWorkspace.MinimalBuilder()).PackagePath),
                 WithoutOperationsRoot
             );
-        }
-
-        [Test]
-        public void It_reports_a_missing_attestation_before_verifying_anything()
-        {
-            DmsProvisioningFailure failure = FailureOf(_attestationAbsent.Resolution);
-            (failure.Code, failure.Diagnostic.Operation)
-                .Should()
-                .Be((DmsProvisioningFailureCode.ArtifactMissing, TemplateArtifactCatalog.LocateArtifactStep));
-        }
 
         [Test]
         public void It_reports_a_missing_package()
@@ -309,6 +234,79 @@ public class TemplateArtifactCatalogTests
     }
 
     [TestFixture]
+    public class Given_a_directory_holding_only_the_package
+    {
+        private CatalogWorkspace _workspace = null!;
+        private TestTemplatePackage _minimal = null!;
+        private string[] _directoryEntries = [];
+        private DmsArtifactResolution _resolution = null!;
+        private IReadOnlyList<DmsReadinessReason> _reasons = [];
+
+        [SetUp]
+        public async Task Setup()
+        {
+            _workspace = new CatalogWorkspace();
+            _minimal = _workspace.Build(CatalogWorkspace.MinimalBuilder());
+            _directoryEntries = Directory.GetFileSystemEntries(_workspace.ArtifactDirectory);
+            TemplateArtifactCatalog catalog = _workspace.Catalog();
+            _resolution = await catalog.ResolveAsync(DmsDatabaseTemplate.Minimal, CancellationToken.None);
+            _reasons = (await catalog.ValidateAsync(CancellationToken.None)).Reasons;
+        }
+
+        [TearDown]
+        public void TearDown() => _workspace.Dispose();
+
+        [Test]
+        public void It_holds_no_attestation_and_no_trust_policy() =>
+            _directoryEntries.Should().Equal(_minimal.PackagePath);
+
+        [Test]
+        public void It_resolves_the_package() =>
+            PinOf(_resolution).PackageSha256.Should().Be(_minimal.PackageSha256);
+
+        [Test]
+        public void It_reports_the_missing_template_as_the_only_readiness_reason() =>
+            _reasons
+                .Should()
+                .ContainSingle()
+                .Which.Should()
+                .Match<DmsReadinessReason>(reason =>
+                    reason.Code == DmsProvisioningFailureCode.ArtifactMissing
+                    && reason.Probe == TemplateArtifactCatalog.CatalogProbeFor(DmsDatabaseTemplate.Sample)
+                );
+    }
+
+    [TestFixture]
+    public class Given_packages_for_both_templates_and_no_trust_policy
+    {
+        private CatalogWorkspace _workspace = null!;
+        private IReadOnlyList<DmsReadinessReason> _reasons = [];
+        private IReadOnlyList<TemplateEngineRequirement> _requirements = [];
+
+        [SetUp]
+        public async Task Setup()
+        {
+            _workspace = new CatalogWorkspace();
+            _workspace.BuildBoth();
+            TemplateCatalogValidation validation = await _workspace
+                .Catalog()
+                .ValidateAsync(CancellationToken.None);
+            _reasons = validation.Reasons;
+            _requirements = validation.EngineRequirements;
+        }
+
+        [TearDown]
+        public void TearDown() => _workspace.Dispose();
+
+        [Test]
+        public void It_is_ready() => _reasons.Should().BeEmpty();
+
+        [Test]
+        public void It_reports_an_engine_requirement_for_each_template() =>
+            _requirements.Should().HaveCount(DmsDatabaseTemplate.All.Count);
+    }
+
+    [TestFixture]
     public class Given_the_package_disappears_after_it_was_located
     {
         private CatalogWorkspace _workspace = null!;
@@ -318,9 +316,9 @@ public class TemplateArtifactCatalogTests
         public async Task Setup()
         {
             _workspace = new CatalogWorkspace();
-            string packagePath = _workspace.Build(_workspace.MinimalBuilder()).PackagePath;
+            string packagePath = _workspace.Build(CatalogWorkspace.MinimalBuilder()).PackagePath;
             TemplateArtifactCatalog catalog = _workspace.Catalog();
-            // After the existence checks and the attestation read, before the package is opened.
+            // After the existence check, before the package is opened.
             catalog.BeforeClaim = () => File.Delete(packagePath);
             _staging = await catalog.StageAsync(
                 DmsDatabaseTemplate.Minimal,
@@ -352,208 +350,7 @@ public class TemplateArtifactCatalogTests
     }
 
     [TestFixture]
-    public class Given_packages_the_trust_policy_does_not_vouch_for
-    {
-        private Outcome _unknownKey = null!;
-        private Outcome _alteredAfterSigning = null!;
-        private Outcome _oversizedAttestation = null!;
-
-        [SetUp]
-        public async Task Setup()
-        {
-            _unknownKey = await ResolveInOwnWorkspace(workspace =>
-                workspace.Build(workspace.MinimalBuilder().WithPolicyListingAnotherKey())
-            );
-            _alteredAfterSigning = await ResolveInOwnWorkspace(workspace =>
-            {
-                TestTemplatePackage package = workspace.Build(workspace.MinimalBuilder());
-                byte[] bytes = File.ReadAllBytes(package.PackagePath);
-                bytes[^1] ^= 0x01;
-                File.WriteAllBytes(package.PackagePath, bytes);
-            });
-            _oversizedAttestation = await ResolveInOwnWorkspace(
-                workspace =>
-                {
-                    TestTemplatePackage package = workspace.Build(workspace.MinimalBuilder());
-                    File.WriteAllBytes(
-                        package.AttestationPath,
-                        new byte[TemplateArtifactCatalog.MaxAttestationBytes + 1]
-                    );
-                },
-                WithoutOperationsRoot
-            );
-        }
-
-        [Test]
-        public void It_refuses_an_unknown_key_as_untrusted_naming_the_reason()
-        {
-            DmsProvisioningFailure failure = FailureOf(_unknownKey.Resolution);
-            (failure.Code, failure.Category, failure.Diagnostic.Operation)
-                .Should()
-                .Be(
-                    (
-                        DmsProvisioningFailureCode.ArtifactUntrusted,
-                        DmsProvisioningFailureCategory.OperatorInspectionRequired,
-                        $"{TemplateArtifactCatalog.VerifyAttestationStep}.{TrustRefusalReason.UnknownKey}"
-                    )
-                );
-        }
-
-        [Test]
-        public void It_refuses_a_package_altered_after_signing_as_a_hash_mismatch() =>
-            FailureOf(_alteredAfterSigning.Resolution)
-                .Diagnostic.Operation.Should()
-                .Be(
-                    $"{TemplateArtifactCatalog.VerifyAttestationStep}.{TrustRefusalReason.PackageHashMismatch}"
-                );
-
-        [Test]
-        public void It_refuses_an_oversized_attestation_as_malformed_without_staging()
-        {
-            DmsProvisioningFailure failure = FailureOf(_oversizedAttestation.Resolution);
-            (failure.Code, failure.Diagnostic.Operation)
-                .Should()
-                .Be(
-                    (
-                        DmsProvisioningFailureCode.ArtifactUntrusted,
-                        $"{TemplateArtifactCatalog.VerifyAttestationStep}.{TrustRefusalReason.Malformed}"
-                    )
-                );
-        }
-
-        [Test]
-        public void It_releases_the_operation_directory_on_every_refusal()
-        {
-            _unknownKey.OperationEntries.Should().BeEmpty();
-            _alteredAfterSigning.OperationEntries.Should().BeEmpty();
-        }
-    }
-
-    [TestFixture]
-    public class Given_a_trust_policy_that_cannot_anchor_trust
-    {
-        private CatalogWorkspace _noProducers = null!;
-        private CatalogWorkspace _malformed = null!;
-        private CatalogWorkspace _missing = null!;
-        private DmsArtifactResolution _noProducersResolution = null!;
-        private IReadOnlyList<DmsReadinessReason> _noProducersReasons = [];
-        private DmsArtifactResolution _malformedResolution = null!;
-        private IReadOnlyList<DmsReadinessReason> _malformedReasons = [];
-        private DmsArtifactResolution _missingResolution = null!;
-        private IReadOnlyList<DmsReadinessReason> _missingReasons = [];
-
-        [SetUp]
-        public async Task Setup()
-        {
-            _noProducers = new CatalogWorkspace();
-            _noProducers.BuildBoth();
-            _noProducers.WriteTrustPolicy("""{ "version": 1, "producers": [] }""");
-            TemplateArtifactCatalog noProducers = _noProducers.Catalog();
-            _noProducersResolution = await noProducers.ResolveAsync(
-                DmsDatabaseTemplate.Minimal,
-                CancellationToken.None
-            );
-            _noProducersReasons = (await noProducers.ValidateAsync(CancellationToken.None)).Reasons;
-
-            _malformed = new CatalogWorkspace();
-            _malformed.BuildBoth();
-            _malformed.WriteTrustPolicy("{");
-            TemplateArtifactCatalog malformed = _malformed.Catalog(WithoutOperationsRoot(_malformed));
-            _malformedResolution = await malformed.ResolveAsync(
-                DmsDatabaseTemplate.Minimal,
-                CancellationToken.None
-            );
-            _malformedReasons = (await malformed.ValidateAsync(CancellationToken.None)).Reasons;
-
-            _missing = new CatalogWorkspace();
-            _missing.BuildBoth();
-            File.Delete(_missing.TrustPolicyPath);
-            TemplateArtifactCatalog missing = _missing.Catalog(WithoutOperationsRoot(_missing));
-            _missingResolution = await missing.ResolveAsync(
-                DmsDatabaseTemplate.Minimal,
-                CancellationToken.None
-            );
-            _missingReasons = (await missing.ValidateAsync(CancellationToken.None)).Reasons;
-        }
-
-        [TearDown]
-        public void TearDown()
-        {
-            _noProducers.Dispose();
-            _malformed.Dispose();
-            _missing.Dispose();
-        }
-
-        [Test]
-        public void It_fails_closed_on_zero_producers_at_resolution()
-        {
-            DmsProvisioningFailure failure = FailureOf(_noProducersResolution);
-            (failure.Code, failure.Diagnostic.Operation)
-                .Should()
-                .Be(
-                    (
-                        DmsProvisioningFailureCode.ArtifactUntrusted,
-                        $"{TemplateArtifactCatalog.VerifyAttestationStep}.{TrustRefusalReason.NoProducers}"
-                    )
-                );
-        }
-
-        [Test]
-        public void It_reports_zero_producers_as_the_policy_probe_at_startup() =>
-            _noProducersReasons
-                .Should()
-                .ContainSingle()
-                .Which.Should()
-                .Be(
-                    new DmsReadinessReason(
-                        DmsProvisioningFailureCode.StartupValidationFailed,
-                        TemplateArtifactCatalog.TrustPolicyProbe,
-                        DmsProvisioningDiagnostic.ForOperation(
-                            $"{TemplateArtifactCatalog.TrustPolicyStep}.{TemplateArtifactCatalog.NoProducersCheck}"
-                        )
-                    )
-                );
-
-        [Test]
-        public void It_reports_a_malformed_policy_for_inspection_before_staging()
-        {
-            DmsProvisioningFailure failure = FailureOf(_malformedResolution);
-            using AssertionScope scope = new();
-            VerdictOf(failure).Should().Be(_unavailableForInspection);
-            failure.Diagnostic.ExceptionTypeChain.Should().Be(typeof(TemplateTrustPolicyException).FullName);
-        }
-
-        [Test]
-        public void It_reports_a_missing_policy_for_inspection_before_staging()
-        {
-            DmsProvisioningFailure failure = FailureOf(_missingResolution);
-            using AssertionScope scope = new();
-            VerdictOf(failure).Should().Be(_unavailableForInspection);
-            failure.Diagnostic.ExceptionTypeChain.Should().Be(typeof(FileNotFoundException).FullName);
-        }
-
-        [Test]
-        public void It_reports_the_policy_probe_alone_at_startup_when_the_policy_cannot_load()
-        {
-            using AssertionScope scope = new();
-            _malformedReasons
-                .Should()
-                .ContainSingle()
-                .Which.Should()
-                .Match<DmsReadinessReason>(reason =>
-                    reason.Code == DmsProvisioningFailureCode.StartupValidationFailed
-                    && reason.Probe == TemplateArtifactCatalog.TrustPolicyProbe
-                );
-            _missingReasons
-                .Should()
-                .ContainSingle()
-                .Which.Probe.Should()
-                .Be(TemplateArtifactCatalog.TrustPolicyProbe);
-        }
-    }
-
-    [TestFixture]
-    public class Given_a_signed_malformed_native_mssql_manifest
+    public class Given_a_malformed_native_mssql_manifest
     {
         [TestCase(
             "\"mssqlPhysicalSchemaVersion\": \"v2\"",
@@ -580,7 +377,7 @@ public class TemplateArtifactCatalogTests
             Outcome outcome = await ResolveInOwnWorkspace(
                 workspace =>
                     workspace.Build(
-                        workspace
+                        CatalogWorkspace
                             .MinimalBuilder(mssql: true)
                             .WithManifestText(valid.Replace(original, malformed, StringComparison.Ordinal))
                     ),
@@ -611,13 +408,13 @@ public class TemplateArtifactCatalogTests
         {
             _notAZip = await ResolveInOwnWorkspace(workspace =>
                 workspace.Build(
-                    workspace.MinimalBuilder().WithRawPackageBytes(Encoding.UTF8.GetBytes("not a zip"))
+                    CatalogWorkspace.MinimalBuilder().WithRawPackageBytes(Encoding.UTF8.GetBytes("not a zip"))
                 )
             );
             _legacyMssql = await ResolveInOwnWorkspace(
                 workspace =>
                     workspace.Build(
-                        workspace
+                        CatalogWorkspace
                             .MinimalBuilder(mssql: true)
                             .WithManifest(manifest =>
                             {
@@ -633,17 +430,19 @@ public class TemplateArtifactCatalogTests
                     )
             );
             _invalidManifest = await ResolveInOwnWorkspace(workspace =>
-                workspace.Build(workspace.MinimalBuilder().WithManifestText("{}"))
+                workspace.Build(CatalogWorkspace.MinimalBuilder().WithManifestText("{}"))
             );
             _manifestNamesAnotherVersion = await ResolveInOwnWorkspace(workspace =>
                 workspace.Build(
-                    workspace.MinimalBuilder().WithManifest(manifest => manifest["packageVersion"] = "9.9.9")
+                    CatalogWorkspace
+                        .MinimalBuilder()
+                        .WithManifest(manifest => manifest["packageVersion"] = "9.9.9")
                 )
             );
         }
 
         [Test]
-        public void It_refuses_a_trusted_package_that_is_not_a_zip_as_manifest_invalid()
+        public void It_refuses_a_package_that_is_not_a_zip_as_manifest_invalid()
         {
             DmsProvisioningFailure failure = FailureOf(_notAZip.Resolution);
             (failure.Code, failure.Diagnostic.Operation)
@@ -663,7 +462,7 @@ public class TemplateArtifactCatalogTests
         }
 
         [Test]
-        public void It_refuses_a_signed_legacy_mssql_template_during_package_read()
+        public void It_refuses_a_legacy_mssql_template_during_package_read()
         {
             DmsProvisioningFailure failure = FailureOf(_legacyMssql.Resolution);
             (failure.Code, failure.Diagnostic.Operation)
@@ -714,78 +513,72 @@ public class TemplateArtifactCatalogTests
         > _refused = new()
         {
             ["engine"] = (
-                workspace => workspace.Build(workspace.MinimalBuilder(mssql: true)),
+                workspace => workspace.Build(CatalogWorkspace.MinimalBuilder(mssql: true)),
                 workspace => workspace.Options(minimalPackageId: RestoreManifestSample.MssqlPackageId),
                 DmsDatabaseTemplate.Minimal
             ),
             ["kind: the Minimal package allowlisted under Sample"] = (
-                workspace => workspace.Build(workspace.MinimalBuilder()),
+                workspace => workspace.Build(CatalogWorkspace.MinimalBuilder()),
                 workspace => workspace.Options(samplePackageId: CatalogWorkspace.MinimalPackageId),
                 DmsDatabaseTemplate.Sample
             ),
             ["data standard declared by the manifest"] = (
-                workspace =>
-                    workspace.Build(
-                        Mutated(workspace, manifest => manifest["dataStandardVersion"] = "5.3.0")
-                    ),
+                workspace => workspace.Build(Mutated(manifest => manifest["dataStandardVersion"] = "5.3.0")),
                 null,
                 DmsDatabaseTemplate.Minimal
             ),
             ["data standard expected by the deployment"] = (
-                workspace => workspace.Build(workspace.MinimalBuilder()),
+                workspace => workspace.Build(CatalogWorkspace.MinimalBuilder()),
                 workspace =>
                     Expecting(workspace, compatibility => compatibility.DataStandardVersion = "6.1.0"),
                 DmsDatabaseTemplate.Minimal
             ),
             ["effective schema hash"] = (
                 workspace =>
-                    workspace.Build(
-                        Mutated(workspace, manifest => manifest["effectiveSchemaHash"] = _otherHash)
-                    ),
+                    workspace.Build(Mutated(manifest => manifest["effectiveSchemaHash"] = _otherHash)),
                 null,
                 DmsDatabaseTemplate.Minimal
             ),
             ["projects: the deployment serves fewer"] = (
-                workspace => workspace.Build(workspace.MinimalBuilder()),
+                workspace => workspace.Build(CatalogWorkspace.MinimalBuilder()),
                 workspace => Expecting(workspace, compatibility => compatibility.Projects = ["edfi"]),
                 DmsDatabaseTemplate.Minimal
             ),
             ["projects: the manifest declares more"] = (
                 workspace =>
                     workspace.Build(
-                        Mutated(workspace, manifest =>
-                            manifest["projects"] = new JsonArray("edfi", "tpdm", "sample")
-                        )
+                        Mutated(manifest => manifest["projects"] = new JsonArray("edfi", "tpdm", "sample"))
                     ),
                 null,
                 DmsDatabaseTemplate.Minimal
             ),
             ["api schema format version expected"] = (
-                workspace => workspace.Build(workspace.MinimalBuilder()),
+                workspace => workspace.Build(CatalogWorkspace.MinimalBuilder()),
                 workspace =>
                     Expecting(workspace, compatibility => compatibility.ApiSchemaFormatVersion = "2.0.0"),
                 DmsDatabaseTemplate.Minimal
             ),
             ["relational mapping version expected"] = (
-                workspace => workspace.Build(workspace.MinimalBuilder()),
+                workspace => workspace.Build(CatalogWorkspace.MinimalBuilder()),
                 workspace =>
                     Expecting(workspace, compatibility => compatibility.RelationalMappingVersion = "v3"),
                 DmsDatabaseTemplate.Minimal
             ),
             ["document json column type"] = (
                 workspace =>
-                    workspace.Build(
-                        Mutated(workspace, manifest => manifest["documentJsonColumnType"] = "json")
-                    ),
+                    workspace.Build(Mutated(manifest => manifest["documentJsonColumnType"] = "json")),
                 null,
                 DmsDatabaseTemplate.Minimal
             ),
             ["order: data standard before the hash"] = (
-                workspace => workspace.Build(Mutated(workspace, manifest =>
+                workspace =>
+                    workspace.Build(
+                        Mutated(manifest =>
                         {
                             manifest["dataStandardVersion"] = "5.3.0";
                             manifest["effectiveSchemaHash"] = _otherHash;
-                        })),
+                        })
+                    ),
                 null,
                 DmsDatabaseTemplate.Minimal
             ),
@@ -810,10 +603,8 @@ public class TemplateArtifactCatalogTests
         private Outcome _projectsInAnotherCaseAndOrder = null!;
         private Outcome _optionalExpectationsMet = null!;
 
-        private static TestTemplatePackageBuilder Mutated(
-            CatalogWorkspace workspace,
-            Action<JsonObject> mutate
-        ) => workspace.MinimalBuilder().WithManifest(mutate);
+        private static TestTemplatePackageBuilder Mutated(Action<JsonObject> mutate) =>
+            CatalogWorkspace.MinimalBuilder().WithManifest(mutate);
 
         private static DmsDataStoreProvisioningOptions Expecting(
             CatalogWorkspace workspace,
@@ -839,11 +630,11 @@ public class TemplateArtifactCatalogTests
             }
 
             _projectsInAnotherCaseAndOrder = await ResolveInOwnWorkspace(
-                workspace => workspace.Build(workspace.MinimalBuilder()),
+                workspace => workspace.Build(CatalogWorkspace.MinimalBuilder()),
                 workspace => Expecting(workspace, compatibility => compatibility.Projects = ["TPDM", "edfi"])
             );
             _optionalExpectationsMet = await ResolveInOwnWorkspace(
-                workspace => workspace.Build(workspace.MinimalBuilder()),
+                workspace => workspace.Build(CatalogWorkspace.MinimalBuilder()),
                 workspace => Expecting(workspace, compatibility =>
                     {
                         compatibility.ApiSchemaFormatVersion = "1.0.0";
@@ -1004,7 +795,7 @@ public class TemplateArtifactCatalogTests
 
             // The same package rebuilt from different artifact bytes: same schema, inventory, and identity.
             _workspace.Build(
-                _workspace.MinimalBuilder().WithArtifact(Encoding.UTF8.GetBytes("-- another dump\n"))
+                CatalogWorkspace.MinimalBuilder().WithArtifact(Encoding.UTF8.GetBytes("-- another dump\n"))
             );
             _secondPin = PinOf(
                 await catalog.ResolveAsync(DmsDatabaseTemplate.Minimal, CancellationToken.None)
@@ -1400,225 +1191,6 @@ public class TemplateArtifactCatalogTests
     }
 
     [TestFixture]
-    public class Given_a_trust_policy_larger_than_the_catalog_reads
-    {
-        private Outcome _outcome = null!;
-        private IReadOnlyList<DmsReadinessReason> _startupReasons = [];
-
-        private static void Oversized(CatalogWorkspace workspace)
-        {
-            workspace.BuildBoth();
-            File.WriteAllBytes(
-                workspace.TrustPolicyPath,
-                new byte[TemplateArtifactCatalog.MaxTrustPolicyBytes + 1]
-            );
-        }
-
-        [SetUp]
-        public async Task Setup()
-        {
-            _outcome = await ResolveInOwnWorkspace(Oversized, WithoutOperationsRoot);
-            _startupReasons = await ValidateInOwnWorkspace(Oversized);
-        }
-
-        [Test]
-        public void It_reports_the_policy_for_inspection_before_staging()
-        {
-            DmsProvisioningFailure failure = FailureOf(_outcome.Resolution);
-            using AssertionScope scope = new();
-            VerdictOf(failure).Should().Be(_unavailableForInspection);
-            failure.Diagnostic.ExceptionTypeChain.Should().Be(typeof(TemplateTrustPolicyException).FullName);
-        }
-
-        [Test]
-        public void It_still_fails_startup_validation_on_the_policy_probe() =>
-            _startupReasons
-                .Should()
-                .Equal(
-                    new DmsReadinessReason(
-                        DmsProvisioningFailureCode.StartupValidationFailed,
-                        TemplateArtifactCatalog.TrustPolicyProbe,
-                        DmsProvisioningDiagnostic.From(
-                            new TemplateTrustPolicyException("x"),
-                            TemplateArtifactCatalog.TrustPolicyStep
-                        )
-                    )
-                );
-    }
-
-    [TestFixture]
-    public class Given_a_text_source_whose_reported_length_understates_its_content
-    {
-        private const int Limit = 64;
-        private (string? Text, TemplateArtifactCatalog.BoundedTextDefect Defect) _overLimit;
-        private (string? Text, TemplateArtifactCatalog.BoundedTextDefect Defect) _atLimit;
-        private (string? Text, TemplateArtifactCatalog.BoundedTextDefect Defect) _withByteOrderMark;
-        private (string? Text, TemplateArtifactCatalog.BoundedTextDefect Defect) _nonAscii;
-        private (string? Text, TemplateArtifactCatalog.BoundedTextDefect Defect) _invalidUtf8;
-
-        /// <summary>A source that reports one byte however many it yields, the way a file replaced after it was measured would.</summary>
-        private sealed class UnderstatingStream(byte[] bytes) : MemoryStream(bytes)
-        {
-            public override long Length => 1;
-        }
-
-        private static async Task<(string? Text, TemplateArtifactCatalog.BoundedTextDefect Defect)> ReadAsync(
-            byte[] bytes
-        )
-        {
-            await using UnderstatingStream source = new(bytes);
-            return await TemplateArtifactCatalog.ReadBoundedTextAsync(source, Limit, CancellationToken.None);
-        }
-
-        [SetUp]
-        public async Task Setup()
-        {
-            _overLimit = await ReadAsync(new byte[Limit + 1]);
-            _atLimit = await ReadAsync(Encoding.ASCII.GetBytes(new string('x', Limit)));
-            _withByteOrderMark = await ReadAsync([0xEF, 0xBB, 0xBF, (byte)'{', (byte)'}']);
-            _nonAscii = await ReadAsync([0xC3, 0xA9, (byte)'{', (byte)'}']);
-            _invalidUtf8 = await ReadAsync([(byte)'{', 0xFF, (byte)'}']);
-        }
-
-        [Test]
-        public void It_refuses_content_beyond_the_limit_whatever_the_length_says() =>
-            _overLimit.Should().Be((null, TemplateArtifactCatalog.BoundedTextDefect.TooLarge));
-
-        [Test]
-        public void It_accepts_content_at_the_limit() =>
-            _atLimit.Should().Be((new string('x', Limit), TemplateArtifactCatalog.BoundedTextDefect.None));
-
-        [Test]
-        public void It_skips_a_utf8_byte_order_mark() =>
-            _withByteOrderMark.Should().Be(("{}", TemplateArtifactCatalog.BoundedTextDefect.None));
-
-        [Test]
-        public void It_decodes_valid_non_ascii_text() =>
-            _nonAscii.Should().Be(("\u00e9{}", TemplateArtifactCatalog.BoundedTextDefect.None));
-
-        [Test]
-        public void It_refuses_an_invalid_byte_sequence_instead_of_repairing_it() =>
-            _invalidUtf8.Should().Be((null, TemplateArtifactCatalog.BoundedTextDefect.MalformedUtf8));
-    }
-
-    [TestFixture]
-    public class Given_raw_bytes_outside_utf8_inside_an_ignored_member
-    {
-        private static readonly byte[] _invalidUtf8 = [0xFF];
-        private static readonly byte[] _acuteE = [0xC3, 0xA9];
-
-        private Outcome _attestationInvalid = null!;
-        private Outcome _attestationNonAscii = null!;
-        private Outcome _policyInvalid = null!;
-        private Outcome _policyNonAscii = null!;
-        private IReadOnlyList<DmsReadinessReason> _policyInvalidAtStartup = [];
-
-        /// <summary>The package's attestation document with one extra string member the verifier ignores, holding the raw bytes.</summary>
-        private static byte[] AttestationWith(TestTemplatePackage package, byte[] rawValueBytes)
-        {
-            string json = package.AttestationJson.TrimEnd();
-            json = json[..^1];
-            return
-            [
-                .. Encoding.UTF8.GetBytes(json + ",\"comment\":\""),
-                .. rawValueBytes,
-                .. Encoding.UTF8.GetBytes("\"}"),
-            ];
-        }
-
-        /// <summary>The workspace's policy with the tracked policy's comment member holding the raw bytes.</summary>
-        private static byte[] PolicyWith(CatalogWorkspace workspace, byte[] rawValueBytes)
-        {
-            string json = workspace.Signer.PolicyJson();
-            int afterOpening = json.IndexOf('{') + 1;
-            return
-            [
-                .. Encoding.UTF8.GetBytes(json[..afterOpening] + " \"_comment\": \""),
-                .. rawValueBytes,
-                .. Encoding.UTF8.GetBytes("\"," + json[afterOpening..]),
-            ];
-        }
-
-        [SetUp]
-        public async Task Setup()
-        {
-            _attestationInvalid = await ResolveInOwnWorkspace(
-                workspace =>
-                {
-                    TestTemplatePackage package = workspace.Build(workspace.MinimalBuilder());
-                    File.WriteAllBytes(package.AttestationPath, AttestationWith(package, _invalidUtf8));
-                },
-                WithoutOperationsRoot
-            );
-            _attestationNonAscii = await ResolveInOwnWorkspace(workspace =>
-            {
-                TestTemplatePackage package = workspace.Build(workspace.MinimalBuilder());
-                File.WriteAllBytes(package.AttestationPath, AttestationWith(package, _acuteE));
-            });
-            _policyInvalid = await ResolveInOwnWorkspace(
-                workspace =>
-                {
-                    workspace.Build(workspace.MinimalBuilder());
-                    File.WriteAllBytes(workspace.TrustPolicyPath, PolicyWith(workspace, _invalidUtf8));
-                },
-                WithoutOperationsRoot
-            );
-            _policyNonAscii = await ResolveInOwnWorkspace(workspace =>
-            {
-                workspace.Build(workspace.MinimalBuilder());
-                File.WriteAllBytes(workspace.TrustPolicyPath, PolicyWith(workspace, _acuteE));
-            });
-            _policyInvalidAtStartup = await ValidateInOwnWorkspace(workspace =>
-            {
-                workspace.BuildBoth();
-                File.WriteAllBytes(workspace.TrustPolicyPath, PolicyWith(workspace, _invalidUtf8));
-            });
-        }
-
-        [Test]
-        public void It_refuses_an_attestation_with_an_invalid_byte_as_malformed_before_staging()
-        {
-            DmsProvisioningFailure failure = FailureOf(_attestationInvalid.Resolution);
-            (failure.Code, failure.Diagnostic.Operation)
-                .Should()
-                .Be(
-                    (
-                        DmsProvisioningFailureCode.ArtifactUntrusted,
-                        $"{TemplateArtifactCatalog.VerifyAttestationStep}.{TrustRefusalReason.Malformed}"
-                    )
-                );
-        }
-
-        [Test]
-        public void It_accepts_the_same_attestation_with_valid_non_ascii_text() =>
-            _attestationNonAscii.Resolution.Should().BeOfType<DmsArtifactResolution.Resolved>();
-
-        [Test]
-        public void It_reports_a_policy_with_an_invalid_byte_for_inspection_before_staging()
-        {
-            DmsProvisioningFailure failure = FailureOf(_policyInvalid.Resolution);
-            using AssertionScope scope = new();
-            VerdictOf(failure).Should().Be(_unavailableForInspection);
-            failure.Diagnostic.ExceptionTypeChain.Should().Be(typeof(TemplateTrustPolicyException).FullName);
-        }
-
-        [Test]
-        public void It_still_fails_startup_validation_for_a_policy_with_an_invalid_byte() =>
-            _policyInvalidAtStartup
-                .Should()
-                .ContainSingle()
-                .Which.Should()
-                .Match<DmsReadinessReason>(reason =>
-                    reason.Code == DmsProvisioningFailureCode.StartupValidationFailed
-                    && reason.Probe == TemplateArtifactCatalog.TrustPolicyProbe
-                );
-
-        [Test]
-        public void It_accepts_the_same_policy_with_valid_non_ascii_text() =>
-            _policyNonAscii.Resolution.Should().BeOfType<DmsArtifactResolution.Resolved>();
-    }
-
-    [TestFixture]
     public class Given_the_operation_root_setting
     {
         private string _defaultRoot = null!;
@@ -1648,37 +1220,30 @@ public class TemplateArtifactCatalogTests
     }
 
     /// <summary>
-    /// Step 4.9 review: the startup validation reports the <c>engineVersion</c> of each manifest it authenticated,
-    /// per template, and nothing for a template that did not resolve or when the policy cannot load.
+    /// Step 4.9 review: the startup validation reports the <c>engineVersion</c> of each manifest it read,
+    /// per template, and nothing for a template that did not resolve.
     /// </summary>
     [TestFixture]
     public class Given_templates_whose_manifests_declare_engine_versions
     {
         private CatalogWorkspace _both = null!;
         private CatalogWorkspace _minimalOnly = null!;
-        private CatalogWorkspace _noPolicy = null!;
         private TemplateCatalogValidation _bothValidation = null!;
         private TemplateCatalogValidation _minimalOnlyValidation = null!;
-        private TemplateCatalogValidation _noPolicyValidation = null!;
 
         [SetUp]
         public async Task Setup()
         {
             _both = new CatalogWorkspace();
-            _both.Build(_both.MinimalBuilder());
-            _both.Build(_both.SampleBuilder().WithManifest(manifest => manifest["engineVersion"] = "17.1"));
+            _both.Build(CatalogWorkspace.MinimalBuilder());
+            _both.Build(
+                CatalogWorkspace.SampleBuilder().WithManifest(manifest => manifest["engineVersion"] = "17.1")
+            );
             _bothValidation = await _both.Catalog().ValidateAsync(CancellationToken.None);
 
             _minimalOnly = new CatalogWorkspace();
-            _minimalOnly.Build(_minimalOnly.MinimalBuilder());
+            _minimalOnly.Build(CatalogWorkspace.MinimalBuilder());
             _minimalOnlyValidation = await _minimalOnly.Catalog().ValidateAsync(CancellationToken.None);
-
-            _noPolicy = new CatalogWorkspace();
-            _noPolicy.BuildBoth();
-            File.Delete(_noPolicy.TrustPolicyPath);
-            _noPolicyValidation = await _noPolicy
-                .Catalog(WithoutOperationsRoot(_noPolicy))
-                .ValidateAsync(CancellationToken.None);
         }
 
         [TearDown]
@@ -1686,7 +1251,6 @@ public class TemplateArtifactCatalogTests
         {
             _both.Dispose();
             _minimalOnly.Dispose();
-            _noPolicy.Dispose();
         }
 
         [Test]
@@ -1713,16 +1277,12 @@ public class TemplateArtifactCatalogTests
                 .Which.Probe.Should()
                 .Be(TemplateArtifactCatalog.CatalogProbeFor(DmsDatabaseTemplate.Sample));
         }
-
-        [Test]
-        public void It_reports_no_engine_version_when_the_policy_cannot_load() =>
-            _noPolicyValidation.EngineRequirements.Should().BeEmpty();
     }
 
     /// <summary>
-    /// R001: both templates authenticate, but the release of each probe's private directory fails. Startup
+    /// R001: both templates resolve, but the release of each probe's private directory fails. Startup
     /// reports each template's catalog probe as <c>StagingFailed</c> at the fixed release step, with nothing taken
-    /// from the residue, and keeps the engine requirement of each authenticated manifest.
+    /// from the residue, and keeps the engine requirement of each resolved manifest.
     /// </summary>
     [TestFixture]
     public class Given_startup_validation_whose_probe_directories_cannot_be_released
@@ -1763,7 +1323,7 @@ public class TemplateArtifactCatalogTests
                 );
 
         [Test]
-        public void It_keeps_the_engine_requirement_of_each_authenticated_manifest() =>
+        public void It_keeps_the_engine_requirement_of_each_resolved_manifest() =>
             _validation
                 .EngineRequirements.Should()
                 .Equal(
@@ -1774,338 +1334,5 @@ public class TemplateArtifactCatalogTests
         [Test]
         public void It_left_both_probe_directories_for_the_operator() =>
             _workspace.OperationEntries.Should().HaveCount(2);
-    }
-
-    /// <summary>
-    /// F-06 (D-6b): temporary file contention is recognised only by the <c>HResult</c> values pinned on .NET 10 for a
-    /// policy another handle holds; every other I/O failure, including a missing file, is not.
-    /// </summary>
-    [TestFixture]
-    public class Given_io_failures_to_classify
-    {
-        [Test]
-        public void It_recognizes_each_pinned_contention_value() =>
-            _pinnedContention
-                .Select(hresult =>
-                    TemplateArtifactCatalog.IsTemporaryFileContention(new IOException("x", hresult))
-                )
-                .Should()
-                .Equal(true, true, true);
-
-        [Test]
-        public void It_recognizes_no_other_value()
-        {
-            IOException[] others =
-            [
-                new("x", unchecked((int)0x80070005)), // access denied
-                new("x", unchecked((int)0x8007001F)), // general failure
-                new("x", unchecked((int)0x80070070)), // disk full
-                new("x", 5), // Linux EIO
-                new("x", 0),
-                new(),
-                new FileNotFoundException("x"),
-                new DirectoryNotFoundException("x"),
-            ];
-            others
-                .Select(TemplateArtifactCatalog.IsTemporaryFileContention)
-                .Should()
-                .Equal(Enumerable.Repeat(false, others.Length));
-        }
-    }
-
-    /// <summary>
-    /// F-06: a trust-policy defect met by an operation (the public resolve and stage) is
-    /// <c>TrustPolicyUnavailable</c> at <c>TrustPolicy</c>, before staging: transient only for a pinned contention
-    /// value, and for inspection for any other I/O failure, a missing or denied file, an oversized policy, or one
-    /// that is not UTF-8. The diagnostic holds the type chain only, never the path the exception names.
-    /// </summary>
-    [TestFixture]
-    public class Given_the_trust_policy_read_fails_during_an_operation
-    {
-        private CatalogWorkspace _workspace = null!;
-        private string _path = string.Empty;
-        private DmsProvisioningFailure[] _contention = [];
-        private DmsProvisioningFailure _generalFailure = null!;
-        private DmsProvisioningFailure _notFound = null!;
-        private DmsProvisioningFailure _denied = null!;
-        private DmsProvisioningFailure _tooLarge = null!;
-        private DmsProvisioningFailure _malformed = null!;
-        private DmsProvisioningFailure _stagedContention = null!;
-
-        private async Task<DmsProvisioningFailure> ResolveThroughAsync(
-            TemplateArtifactCatalog.BoundedTextReader reader
-        ) =>
-            FailureOf(
-                await _workspace
-                    .CatalogReadingPolicyThrough(reader, WithoutOperationsRoot(_workspace))
-                    .ResolveAsync(DmsDatabaseTemplate.Minimal, CancellationToken.None)
-            );
-
-        [OneTimeSetUp]
-        public async Task Setup()
-        {
-            _workspace = new CatalogWorkspace();
-            _workspace.BuildBoth();
-            _path = _workspace.TrustPolicyPath;
-            List<DmsProvisioningFailure> contention = [];
-            foreach (int hresult in _pinnedContention)
-            {
-                contention.Add(
-                    await ResolveThroughAsync(Throwing(new IOException($"{_path} is in use.", hresult)))
-                );
-            }
-
-            _contention = [.. contention];
-            _generalFailure = await ResolveThroughAsync(
-                Throwing(new IOException($"{_path} failed.", unchecked((int)0x8007001F)))
-            );
-            _notFound = await ResolveThroughAsync(Throwing(new FileNotFoundException("Not found.", _path)));
-            _denied = await ResolveThroughAsync(
-                Throwing(new UnauthorizedAccessException($"Access to {_path} is denied."))
-            );
-            _tooLarge = await ResolveThroughAsync(
-                Returning(TemplateArtifactCatalog.BoundedTextDefect.TooLarge)
-            );
-            _malformed = await ResolveThroughAsync(
-                Returning(TemplateArtifactCatalog.BoundedTextDefect.MalformedUtf8)
-            );
-            TemplateArtifactStaging staged = await _workspace
-                .CatalogReadingPolicyThrough(
-                    Throwing(new IOException($"{_path} is in use.", _pinnedContention[0])),
-                    WithoutOperationsRoot(_workspace)
-                )
-                .StageAsync(DmsDatabaseTemplate.Minimal, DmsOperationId.New(), CancellationToken.None);
-            _stagedContention = staged.Should().BeOfType<TemplateArtifactStaging.Failure>().Subject.Detail;
-        }
-
-        [OneTimeTearDown]
-        public void TearDown() => _workspace.Dispose();
-
-        [Test]
-        public void It_reports_each_pinned_contention_value_as_transient() =>
-            _contention
-                .Select(VerdictOf)
-                .Should()
-                .Equal(Enumerable.Repeat(_unavailableForNow, _pinnedContention.Length));
-
-        [Test]
-        public void It_does_not_assume_any_other_io_failure_is_transient() =>
-            VerdictOf(_generalFailure).Should().Be(_unavailableForInspection);
-
-        [Test]
-        public void It_reports_a_missing_or_denied_policy_for_inspection() =>
-            new[] { _notFound, _denied }
-                .Select(VerdictOf)
-                .Should()
-                .Equal(_unavailableForInspection, _unavailableForInspection);
-
-        [Test]
-        public void It_reports_an_oversized_or_malformed_policy_for_inspection() =>
-            new[] { _tooLarge, _malformed }
-                .Select(VerdictOf)
-                .Should()
-                .Equal(_unavailableForInspection, _unavailableForInspection);
-
-        [Test]
-        public void It_treats_the_public_stage_as_an_operation() =>
-            VerdictOf(_stagedContention).Should().Be(_unavailableForNow);
-
-        [Test]
-        public void It_keeps_only_the_type_chain_and_never_the_path()
-        {
-            using AssertionScope scope = new();
-            _generalFailure.Diagnostic.ExceptionTypeChain.Should().Be(typeof(IOException).FullName);
-            _denied.Diagnostic.ExceptionTypeChain.Should().Be(typeof(UnauthorizedAccessException).FullName);
-            foreach (
-                DmsProvisioningFailure failure in new[] { _generalFailure, _notFound, _denied }.Concat(
-                    _contention
-                )
-            )
-            {
-                failure.Diagnostic.ProviderErrorCode.Should().BeNull();
-                new[] { failure.Diagnostic.ExceptionTypeChain, failure.Diagnostic.Operation, failure.Summary }
-                    .Should()
-                    .NotContain(text => text.Contains(_path, StringComparison.Ordinal));
-            }
-        }
-    }
-
-    /// <summary>
-    /// F-06 on a real file: a policy another handle holds with <c>FileShare.None</c> is transient for an operation
-    /// (Windows sharing violation, Linux <c>EWOULDBLOCK</c>) and still a startup validation failure for readiness.
-    /// </summary>
-    [TestFixture]
-    public class Given_the_trust_policy_file_is_held_exclusively
-    {
-        private DmsProvisioningFailure _operation = null!;
-        private IReadOnlyList<DmsReadinessReason> _startup = [];
-
-        [SetUp]
-        public async Task Setup()
-        {
-            using CatalogWorkspace workspace = new();
-            workspace.BuildBoth();
-            using FileStream holder = new(
-                workspace.TrustPolicyPath,
-                FileMode.Open,
-                FileAccess.Read,
-                FileShare.None
-            );
-            _operation = FailureOf(
-                await workspace
-                    .Catalog(WithoutOperationsRoot(workspace))
-                    .ResolveAsync(DmsDatabaseTemplate.Minimal, CancellationToken.None)
-            );
-            _startup = (await workspace.Catalog().ValidateAsync(CancellationToken.None)).Reasons;
-        }
-
-        [Test]
-        public void It_reports_the_held_policy_as_transient_for_an_operation()
-        {
-            using AssertionScope scope = new();
-            VerdictOf(_operation).Should().Be(_unavailableForNow);
-            _operation.Diagnostic.ExceptionTypeChain.Should().Be(typeof(IOException).FullName);
-        }
-
-        [Test]
-        public void It_still_fails_startup_validation_on_the_policy_probe() =>
-            _startup
-                .Should()
-                .Equal(
-                    new DmsReadinessReason(
-                        DmsProvisioningFailureCode.StartupValidationFailed,
-                        TemplateArtifactCatalog.TrustPolicyProbe,
-                        DmsProvisioningDiagnostic.From(
-                            new IOException(),
-                            TemplateArtifactCatalog.TrustPolicyStep
-                        )
-                    )
-                );
-    }
-
-    /// <summary>
-    /// F-06, supplementary on Unix: a real policy file the service may not read (mode <c>000</c>) is for inspection.
-    /// Windows covers the denial mapping through the seam in
-    /// <see cref="Given_the_trust_policy_read_fails_during_an_operation"/>. Root ignores the mode, so this runs as
-    /// any non-root user. .NET reports the denial with the <c>EACCES</c> as an inner <see cref="IOException"/>.
-    /// </summary>
-    [TestFixture]
-    [Platform(Exclude = "Win")]
-    public class Given_the_trust_policy_file_may_not_be_read
-    {
-        private DmsProvisioningFailure? _operation;
-
-        [SetUp]
-        public async Task Setup()
-        {
-            if (OperatingSystem.IsWindows())
-            {
-                return;
-            }
-
-            using CatalogWorkspace workspace = new();
-            workspace.BuildBoth();
-            File.SetUnixFileMode(workspace.TrustPolicyPath, UnixFileMode.None);
-            try
-            {
-                _operation = FailureOf(
-                    await workspace
-                        .Catalog(WithoutOperationsRoot(workspace))
-                        .ResolveAsync(DmsDatabaseTemplate.Minimal, CancellationToken.None)
-                );
-            }
-            finally
-            {
-                File.SetUnixFileMode(
-                    workspace.TrustPolicyPath,
-                    UnixFileMode.UserRead | UnixFileMode.UserWrite
-                );
-            }
-        }
-
-        [Test]
-        public void It_reports_the_denied_policy_for_inspection()
-        {
-            using AssertionScope scope = new();
-            VerdictOf(_operation!).Should().Be(_unavailableForInspection);
-            _operation!
-                .Diagnostic.ExceptionTypeChain.Should()
-                .Be($"{typeof(UnauthorizedAccessException).FullName}/{typeof(IOException).FullName}");
-        }
-    }
-
-    /// <summary>
-    /// F-06, nested startup context: startup validation loads the policy itself (call 1, passed through to the real
-    /// reader) and again inside each template's resolution (calls 2 and 3). A defect on call 2, the first template's
-    /// load, is that template's catalog probe failing as <c>StartupValidationFailed</c>, never
-    /// <c>TrustPolicyUnavailable</c>, for an unrecognised I/O failure, a pinned contention value, and malformed UTF-8
-    /// alike. The other template still resolves.
-    /// </summary>
-    [TestFixture]
-    public class Given_the_policy_fails_inside_a_templates_startup_resolution
-    {
-        private readonly Dictionary<
-            string,
-            (IReadOnlyList<DmsReadinessReason> Reasons, int Calls)
-        > _variants = [];
-
-        private static async Task<(IReadOnlyList<DmsReadinessReason>, int)> ValidateFailingCallTwoAsync(
-            TemplateArtifactCatalog.BoundedTextReader onCallTwo
-        )
-        {
-            using CatalogWorkspace workspace = new();
-            workspace.BuildBoth();
-            TemplateArtifactCatalog.BoundedTextReader real = workspace.Catalog().ReadTrustPolicyText;
-            int calls = 0;
-            TemplateArtifactCatalog catalog = workspace.CatalogReadingPolicyThrough(
-                (path, maxBytes, cancellationToken) =>
-                    ++calls == 2
-                        ? onCallTwo(path, maxBytes, cancellationToken)
-                        : real(path, maxBytes, cancellationToken)
-            );
-            IReadOnlyList<DmsReadinessReason> reasons = (
-                await catalog.ValidateAsync(CancellationToken.None)
-            ).Reasons;
-            return (reasons, calls);
-        }
-
-        [OneTimeSetUp]
-        public async Task Setup()
-        {
-            _variants["unrecognised"] = await ValidateFailingCallTwoAsync(
-                Throwing(new IOException("x", unchecked((int)0x8007001F)))
-            );
-            _variants["contention"] = await ValidateFailingCallTwoAsync(
-                Throwing(new IOException("x", _pinnedContention[0]))
-            );
-            _variants["malformed"] = await ValidateFailingCallTwoAsync(
-                Returning(TemplateArtifactCatalog.BoundedTextDefect.MalformedUtf8)
-            );
-        }
-
-        [Test]
-        public void It_loads_the_policy_once_for_startup_and_once_per_template() =>
-            _variants.Values.Select(variant => variant.Calls).Should().Equal(3, 3, 3);
-
-        [Test]
-        public void It_fails_the_first_templates_catalog_probe_as_a_startup_failure() =>
-            _variants
-                .Values.Select(variant =>
-                    variant
-                        .Reasons.Select(reason => (reason.Code, reason.Probe, reason.Diagnostic?.Operation))
-                        .ToArray()
-                )
-                .Should()
-                .AllSatisfy(reasons =>
-                    reasons
-                        .Should()
-                        .Equal(
-                            (
-                                DmsProvisioningFailureCode.StartupValidationFailed,
-                                TemplateArtifactCatalog.CatalogProbeFor(DmsDatabaseTemplate.All[0]),
-                                TemplateArtifactCatalog.TrustPolicyStep
-                            )
-                        )
-                );
     }
 }

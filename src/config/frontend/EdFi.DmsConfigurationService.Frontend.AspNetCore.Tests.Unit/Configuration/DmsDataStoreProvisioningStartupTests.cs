@@ -4,7 +4,6 @@
 // See the LICENSE and NOTICES files in the project root for more information.
 
 using System.Collections.Generic;
-using System.Security.Cryptography;
 using EdFi.DmsConfigurationService.Backend.DataStoreProvisioning;
 using EdFi.DmsConfigurationService.Backend.DataStoreProvisioning.Catalog;
 using EdFi.DmsConfigurationService.Backend.Mssql.DataStoreProvisioning;
@@ -93,7 +92,6 @@ public partial class DmsDataStoreProvisioningStartupTests
                 provider == "postgresql"
                     ? "Host=127.0.0.1;Port=1;Username=none;Password=none"
                     : "Server=127.0.0.1,1;User Id=none;Password=none",
-            [$"{Section}:TrustPolicyPath"] = LocalPath("template-trust-policy.json"),
             [$"{Section}:ArtifactDirectory"] = LocalPath("templates"),
             [$"{Section}:Templates:Minimal:PackageId"] = $"EdFi.Api.Minimal.Template.{engine}.5.2.0",
             [$"{Section}:Templates:Minimal:PackageVersion"] = "1.0.335",
@@ -603,39 +601,23 @@ public partial class DmsDataStoreProvisioningStartupTests
     }
 
     [TestFixture]
-    public class Given_a_valid_trust_policy_over_an_empty_artifact_directory_with_a_ready_engine
+    public class Given_an_empty_artifact_directory_with_a_ready_engine
     {
         private string _root = null!;
         private WebApplicationFactory<Program> _factory = null!;
         private Exception? _exception;
         private DmsProvisionerReadiness _readiness = null!;
 
-        /// <summary>A policy in the delivered schema listing one ephemeral P-256 producer.</summary>
-        private static string PolicyJson()
-        {
-            using ECDsa key = ECDsa.Create(ECCurve.NamedCurves.nistP256);
-            byte[] subjectPublicKeyInfo = key.ExportSubjectPublicKeyInfo();
-            string keyId = Convert.ToHexStringLower(SHA256.HashData(subjectPublicKeyInfo));
-            string spki = Convert.ToBase64String(subjectPublicKeyInfo);
-            return $$"""
-                { "version": 1, "producers": [ { "name": "startup-test", "provider": "detached-attestation",
-                  "publicKeys": [ { "keyId": "{{keyId}}", "algorithm": "ECDSA_P256_SHA256", "publicKeySpkiB64": "{{spki}}" } ] } ] }
-                """;
-        }
-
         [SetUp]
         public void Act()
         {
             _root = LocalPath(Guid.NewGuid().ToString("N"));
             string artifactDirectory = Path.Combine(_root, "templates");
-            string policyPath = Path.Combine(_root, "template-trust-policy.json");
             Directory.CreateDirectory(artifactDirectory);
-            File.WriteAllText(policyPath, PolicyJson());
 
             IDmsTargetEngine engine = ReadyEngine();
 
             Dictionary<string, string> settings = EnabledSettings("postgresql", "postgresql");
-            settings[$"{Section}:TrustPolicyPath"] = policyPath;
             settings[$"{Section}:ArtifactDirectory"] = artifactDirectory;
             _factory = CreateFactory(settings, configureServices: services =>
             {
