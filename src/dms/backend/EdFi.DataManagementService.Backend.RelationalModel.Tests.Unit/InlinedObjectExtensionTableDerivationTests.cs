@@ -10,8 +10,9 @@ using NUnit.Framework;
 namespace EdFi.DataManagementService.Backend.RelationalModel.Tests.Unit;
 
 /// <summary>
-/// Test fixture for an extension of an object inlined into the root row, next to the resource's own
-/// extension, in the shape MetaEd emits (common-extension sites at the top level of the extension schema).
+/// Test fixture for extensions of objects inlined into the root row and an address, next to the resource's
+/// and the address's own extensions, in the shape MetaEd emits (common-extension sites at the top level of
+/// the extension schema).
 /// </summary>
 [TestFixture]
 public class Given_An_Extension_Of_An_Inlined_Object_Next_To_The_Resource_Extension
@@ -20,6 +21,7 @@ public class Given_An_Extension_Of_An_Inlined_Object_Next_To_The_Resource_Extens
     private DbTableModel _extension = default!;
     private DbTableModel _classRankingExtension = default!;
     private DbTableModel _classRankingItemExtension = default!;
+    private DbTableModel _addressExtension = default!;
     private DbTableModel _addressPeriodExtension = default!;
 
     [SetUp]
@@ -72,6 +74,17 @@ public class Given_An_Extension_Of_An_Inlined_Object_Next_To_The_Resource_Extens
                   "items": {
                     "type": "object",
                     "properties": {
+                      "_ext": {
+                        "type": "object",
+                        "properties": {
+                          "sample": {
+                            "type": "object",
+                            "properties": {
+                              "addressNote": { "type": "string", "maxLength": 20 }
+                            }
+                          }
+                        }
+                      },
                       "period": {
                         "type": "object",
                         "properties": {
@@ -108,6 +121,7 @@ public class Given_An_Extension_Of_An_Inlined_Object_Next_To_The_Resource_Extens
         _extension = SampleTable("SchoolExtension");
         _classRankingExtension = SampleTable("SchoolExtensionClassRanking");
         _classRankingItemExtension = SampleTable("SchoolExtensionClassRankingItem");
+        _addressExtension = SampleTable("SchoolExtensionAddress");
         _addressPeriodExtension = SampleTable("SchoolExtensionAddressPeriod");
     }
 
@@ -122,6 +136,7 @@ public class Given_An_Extension_Of_An_Inlined_Object_Next_To_The_Resource_Extens
                 ("SchoolExtension", "$._ext.sample"),
                 ("SchoolExtensionClassRanking", "$.classRanking._ext.sample"),
                 ("SchoolExtensionClassRankingItem", "$.classRanking._ext.sample.items[*]"),
+                ("SchoolExtensionAddress", "$.addresses[*]._ext.sample"),
                 ("SchoolExtensionAddressPeriod", "$.addresses[*].period._ext.sample"),
             ]);
     }
@@ -184,20 +199,32 @@ public class Given_An_Extension_Of_An_Inlined_Object_Next_To_The_Resource_Extens
     }
 
     [Test]
-    public void It_should_align_an_inlined_site_in_a_collection_to_the_collection_item()
+    public void It_should_align_an_inlined_site_in_a_collection_to_the_collection_item_like_its_extension()
     {
-        _addressPeriodExtension
-            .Key.Columns.Select(column => column.ColumnName.Value)
+        foreach (var table in new[] { _addressExtension, _addressPeriodExtension })
+        {
+            table
+                .Key.Columns.Select(column => column.ColumnName.Value)
+                .Should()
+                .Equal("BaseCollectionItemId");
+            table.IdentityMetadata.TableKind.Should().Be(DbTableKind.CollectionExtensionScope);
+
+            var addressFk = table
+                .Constraints.OfType<TableConstraint.ForeignKey>()
+                .Single(constraint => constraint.TargetTable.Name == "SchoolAddress");
+
+            addressFk.TargetTable.Schema.Value.Should().Be("edfi");
+            addressFk.OnDelete.Should().Be(ReferentialAction.Cascade);
+        }
+
+        _addressExtension
+            .Columns.Select(column => column.ColumnName.Value)
             .Should()
-            .Equal("BaseCollectionItemId");
-        _addressPeriodExtension.IdentityMetadata.TableKind.Should().Be(DbTableKind.CollectionExtensionScope);
-
-        var addressFk = _addressPeriodExtension
-            .Constraints.OfType<TableConstraint.ForeignKey>()
-            .Single(constraint => constraint.TargetTable.Name == "SchoolAddress");
-
-        addressFk.TargetTable.Schema.Value.Should().Be("edfi");
-        addressFk.OnDelete.Should().Be(ReferentialAction.Cascade);
+            .Equal("BaseCollectionItemId", "School_DocumentId", "AddressNote");
+        _addressPeriodExtension
+            .Columns.Select(column => column.ColumnName.Value)
+            .Should()
+            .Equal("BaseCollectionItemId", "School_DocumentId", "PeriodNote");
     }
 
     private DbTableModel SampleTable(string name) =>
@@ -282,6 +309,359 @@ public class Given_An_Extension_Of_An_Inlined_Object_Inside_An_Otherwise_Empty_R
                     "$._ext.sample.classRanking._ext.sample",
                     "DocumentId,RankingNote"
                 ),
+            ]);
+    }
+}
+
+/// <summary>
+/// Test fixture for lone extensions of objects inlined into the root row and an address, each the only
+/// extension site of its table scope, which keep the table names that scope's extension had before
+/// sites could share a scope.
+/// </summary>
+[TestFixture]
+public class Given_Lone_Extensions_Of_Inlined_Objects
+{
+    private RelationalResourceModel _schoolModel = default!;
+
+    [SetUp]
+    public void Setup()
+    {
+        var extensionSchema = InlinedObjectExtensionTestSchemas.BuildSchoolExtensionSchema(
+            """
+            {
+              "type": "object",
+              "properties": {
+                "classRanking": {
+                  "type": "object",
+                  "properties": {
+                    "_ext": {
+                      "type": "object",
+                      "properties": {
+                        "sample": {
+                          "type": "object",
+                          "properties": {
+                            "rankingDescriptor": { "type": "string", "maxLength": 306 },
+                            "items": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "itemCode": { "type": "string", "maxLength": 20 }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "addresses": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "period": {
+                        "type": "object",
+                        "properties": {
+                          "_ext": {
+                            "type": "object",
+                            "properties": {
+                              "sample": {
+                                "type": "object",
+                                "properties": {
+                                  "periodNote": { "type": "string", "maxLength": 20 },
+                                  "notes": {
+                                    "type": "array",
+                                    "items": {
+                                      "type": "object",
+                                      "properties": {
+                                        "noteText": { "type": "string", "maxLength": 20 }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+            """,
+            descriptorPath: "$.classRanking._ext.sample.rankingDescriptor"
+        );
+
+        _schoolModel = InlinedObjectExtensionTestSchemas
+            .BuildDefault(extensionSchema)
+            .ConcreteResourcesInNameOrder.Single(model =>
+                model.ResourceKey.Resource.ProjectName == "Ed-Fi"
+                && model.ResourceKey.Resource.ResourceName == "School"
+            )
+            .RelationalModel;
+    }
+
+    [Test]
+    public void It_should_keep_the_scope_names_for_each_site_and_its_child_table()
+    {
+        _schoolModel
+            .TablesInDependencyOrder.Where(table => table.Table.Schema.Value == "sample")
+            .Select(table =>
+                (
+                    table.Table.Name,
+                    table.JsonScope.Canonical,
+                    table.IdentityMetadata.TableKind,
+                    string.Join(",", table.Columns.Select(column => column.ColumnName.Value))
+                )
+            )
+            .Should()
+            .BeEquivalentTo([
+                (
+                    "SchoolExtension",
+                    "$.classRanking._ext.sample",
+                    DbTableKind.RootExtension,
+                    "DocumentId,RankingDescriptor_DescriptorId"
+                ),
+                (
+                    "SchoolExtensionItem",
+                    "$.classRanking._ext.sample.items[*]",
+                    DbTableKind.ExtensionCollection,
+                    "CollectionItemId,Ordinal,School_DocumentId,ItemCode"
+                ),
+                (
+                    "SchoolExtensionAddress",
+                    "$.addresses[*].period._ext.sample",
+                    DbTableKind.CollectionExtensionScope,
+                    "BaseCollectionItemId,School_DocumentId,PeriodNote"
+                ),
+                (
+                    "SchoolExtensionAddressNote",
+                    "$.addresses[*].period._ext.sample.notes[*]",
+                    DbTableKind.ExtensionCollection,
+                    "CollectionItemId,BaseCollectionItemId,Ordinal,School_DocumentId,NoteText"
+                ),
+            ]);
+    }
+
+    [Test]
+    public void It_should_bind_the_descriptor_to_the_scope_named_table()
+    {
+        _schoolModel
+            .DescriptorEdgeSources.Should()
+            .ContainSingle(edge =>
+                edge.DescriptorValuePath.Canonical == "$.classRanking._ext.sample.rankingDescriptor"
+                && edge.Table.Name == "SchoolExtension"
+            );
+    }
+}
+
+/// <summary>
+/// Test fixture for extensions of two objects inlined into the root row without a resource extension.
+/// </summary>
+[TestFixture]
+public class Given_Extensions_Of_Two_Inlined_Objects_Without_A_Resource_Extension
+{
+    private RelationalResourceModel _schoolModel = default!;
+
+    [SetUp]
+    public void Setup()
+    {
+        var extensionSchema = InlinedObjectExtensionTestSchemas.BuildSchoolExtensionSchema(
+            """
+            {
+              "type": "object",
+              "properties": {
+                "accreditation": {
+                  "type": "object",
+                  "properties": {
+                    "_ext": {
+                      "type": "object",
+                      "properties": {
+                        "sample": {
+                          "type": "object",
+                          "properties": {
+                            "accreditationNote": { "type": "string", "maxLength": 20 }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "classRanking": {
+                  "type": "object",
+                  "properties": {
+                    "_ext": {
+                      "type": "object",
+                      "properties": {
+                        "sample": {
+                          "type": "object",
+                          "properties": {
+                            "rankingNote": { "type": "string", "maxLength": 20 }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+            """
+        );
+
+        _schoolModel = InlinedObjectExtensionTestSchemas
+            .BuildDefault(extensionSchema)
+            .ConcreteResourcesInNameOrder.Single(model =>
+                model.ResourceKey.Resource.ProjectName == "Ed-Fi"
+                && model.ResourceKey.Resource.ResourceName == "School"
+            )
+            .RelationalModel;
+    }
+
+    [Test]
+    public void It_should_name_each_site_table_after_its_object()
+    {
+        _schoolModel
+            .TablesInDependencyOrder.Where(table => table.Table.Schema.Value == "sample")
+            .Select(table =>
+                (
+                    table.Table.Name,
+                    table.JsonScope.Canonical,
+                    table.IdentityMetadata.TableKind,
+                    string.Join(",", table.Columns.Select(column => column.ColumnName.Value))
+                )
+            )
+            .Should()
+            .BeEquivalentTo([
+                (
+                    "SchoolExtensionAccreditation",
+                    "$.accreditation._ext.sample",
+                    DbTableKind.RootExtension,
+                    "DocumentId,AccreditationNote"
+                ),
+                (
+                    "SchoolExtensionClassRanking",
+                    "$.classRanking._ext.sample",
+                    DbTableKind.RootExtension,
+                    "DocumentId,RankingNote"
+                ),
+            ]);
+    }
+}
+
+/// <summary>
+/// Test fixture for extension sites beside schema keywords that their declared type makes irrelevant: an
+/// object with <c>items</c> and a string with <c>properties</c> holding an <c>_ext</c> that is never mapped.
+/// </summary>
+[TestFixture]
+public class Given_Extension_Sites_Beside_Keywords_Their_Schema_Type_Ignores
+{
+    private RelationalResourceModel _schoolModel = default!;
+
+    [SetUp]
+    public void Setup()
+    {
+        var extensionSchema = InlinedObjectExtensionTestSchemas.BuildSchoolExtensionSchema(
+            """
+            {
+              "type": "object",
+              "properties": {
+                "_ext": {
+                  "type": "object",
+                  "properties": {
+                    "sample": {
+                      "type": "object",
+                      "properties": {
+                        "favoriteColor": { "type": "string", "maxLength": 20 }
+                      }
+                    }
+                  }
+                },
+                "classRanking": {
+                  "type": "object",
+                  "items": {},
+                  "properties": {
+                    "_ext": {
+                      "type": "object",
+                      "properties": {
+                        "sample": {
+                          "type": "object",
+                          "properties": {
+                            "rankingNote": { "type": "string", "maxLength": 20 }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "addresses": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "addressNote": {
+                        "type": "string",
+                        "maxLength": 20,
+                        "properties": {
+                          "_ext": {
+                            "type": "object",
+                            "properties": {
+                              "sample": {
+                                "type": "object",
+                                "properties": {
+                                  "unmappedNote": { "type": "string", "maxLength": 20 }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "period": {
+                        "type": "object",
+                        "properties": {
+                          "_ext": {
+                            "type": "object",
+                            "properties": {
+                              "sample": {
+                                "type": "object",
+                                "properties": {
+                                  "periodNote": { "type": "string", "maxLength": 20 }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+            """
+        );
+
+        _schoolModel = InlinedObjectExtensionTestSchemas
+            .BuildDefault(extensionSchema)
+            .ConcreteResourcesInNameOrder.Single(model =>
+                model.ResourceKey.Resource.ProjectName == "Ed-Fi"
+                && model.ResourceKey.Resource.ResourceName == "School"
+            )
+            .RelationalModel;
+    }
+
+    [Test]
+    public void It_should_count_only_the_sites_the_schema_types_map()
+    {
+        _schoolModel
+            .TablesInDependencyOrder.Where(table => table.Table.Schema.Value == "sample")
+            .Select(table => (table.Table.Name, table.JsonScope.Canonical))
+            .Should()
+            .BeEquivalentTo([
+                ("SchoolExtension", "$._ext.sample"),
+                ("SchoolExtensionClassRanking", "$.classRanking._ext.sample"),
+                ("SchoolExtensionAddress", "$.addresses[*].period._ext.sample"),
             ]);
     }
 }

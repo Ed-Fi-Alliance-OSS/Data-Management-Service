@@ -30,6 +30,7 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
         string BaseRootBaseName,
         string ExtensionRootBaseName,
         IReadOnlyDictionary<string, DbTableModel> BaseTablesByScope,
+        IReadOnlySet<string> SharedBaseTableScopes,
         Dictionary<string, ExtensionTableBuilder> ExtensionTablesByScope,
         HashSet<string> IdentityPaths,
         IReadOnlySet<string> ReferenceIdentityPaths,
@@ -195,6 +196,7 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
             StringComparer.Ordinal
         );
         var extensionTablesByScope = new Dictionary<string, ExtensionTableBuilder>(StringComparer.Ordinal);
+        var sharedBaseTableScopes = FindSharedBaseTableScopes(rootSchema, extensionProject);
 
         var identityPaths = new HashSet<string>(
             extensionContext.IdentityJsonPaths.Select(path => path.Canonical),
@@ -215,6 +217,7 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
             baseRootBaseName,
             extensionRootBaseName,
             baseTablesByScope,
+            sharedBaseTableScopes,
             extensionTablesByScope,
             identityPaths,
             referenceIdentityPaths,
@@ -274,6 +277,110 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
                 + string.Join("; ", duplicates)
                 + "."
         );
+    }
+
+    /// <summary>
+    /// Finds the base table scopes that more than one extension site of the project maps to, such as
+    /// <c>$</c> for <c>$._ext.{project}</c> and <c>$.classRanking._ext.{project}</c>. Site names must be known
+    /// before the walk creates their tables, so this scan only locates sites, reading node kinds and project
+    /// keys as the walk does: it skips nodes the walk would reject and leaves their diagnostics to the walk.
+    /// </summary>
+    private static HashSet<string> FindSharedBaseTableScopes(
+        JsonObject rootSchema,
+        ProjectSchemaInfo extensionProject
+    )
+    {
+        Dictionary<string, int> siteCountsByBaseTableScope = new(StringComparer.Ordinal);
+
+        CountExtensionSites(rootSchema, [], extensionProject, siteCountsByBaseTableScope);
+
+        return siteCountsByBaseTableScope
+            .Where(entry => entry.Value > 1)
+            .Select(entry => entry.Key)
+            .ToHashSet(StringComparer.Ordinal);
+    }
+
+    /// <summary>
+    /// Counts the project's extension sites under a schema node by the base table scope each maps to,
+    /// following the same object properties, object array items and project subtrees as the walk, with
+    /// node kinds resolved by the same convention.
+    /// </summary>
+    private static void CountExtensionSites(
+        JsonObject schema,
+        List<JsonPathSegment> pathSegments,
+        ProjectSchemaInfo extensionProject,
+        Dictionary<string, int> siteCountsByBaseTableScope
+    )
+    {
+        var schemaKind = JsonSchemaTraversalConventions.DetermineSchemaKind(schema);
+
+        if (schemaKind == SchemaKind.Array)
+        {
+            if (
+                schema["items"] is JsonObject itemsSchema
+                && JsonSchemaTraversalConventions.DetermineSchemaKind(itemsSchema) == SchemaKind.Object
+            )
+            {
+                CountExtensionSites(
+                    itemsSchema,
+                    [.. pathSegments, new JsonPathSegment.AnyArrayElement()],
+                    extensionProject,
+                    siteCountsByBaseTableScope
+                );
+            }
+
+            return;
+        }
+
+        if (schemaKind != SchemaKind.Object || schema["properties"] is not JsonObject propertiesObject)
+        {
+            return;
+        }
+
+        foreach (var property in propertiesObject)
+        {
+            if (property.Value is not JsonObject propertySchema)
+            {
+                continue;
+            }
+
+            if (!string.Equals(property.Key, ExtensionPropertyName, StringComparison.Ordinal))
+            {
+                CountExtensionSites(
+                    propertySchema,
+                    BuildPropertySegments(pathSegments, property.Key),
+                    extensionProject,
+                    siteCountsByBaseTableScope
+                );
+                continue;
+            }
+
+            if (propertySchema["properties"] is not JsonObject projectKeysObject)
+            {
+                continue;
+            }
+
+            var projectKey = FindExtensionProjectKey(projectKeysObject, extensionProject);
+
+            if (projectKey is null || projectKeysObject[projectKey] is not JsonObject projectSchema)
+            {
+                continue;
+            }
+
+            var baseTableScope = JsonPathExpressionCompiler
+                .FromSegments(TrimToTableScope(StripExtensionRootPrefix(pathSegments, projectKey)))
+                .Canonical;
+
+            siteCountsByBaseTableScope[baseTableScope] =
+                siteCountsByBaseTableScope.GetValueOrDefault(baseTableScope) + 1;
+
+            CountExtensionSites(
+                projectSchema,
+                BuildPropertySegments(BuildPropertySegments(pathSegments, ExtensionPropertyName), projectKey),
+                extensionProject,
+                siteCountsByBaseTableScope
+            );
+        }
     }
 
     /// <summary>
@@ -539,6 +646,7 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
             ctx.BaseRootBaseName,
             ctx.ExtensionRootBaseName,
             ctx.BaseTablesByScope,
+            ctx.SharedBaseTableScopes,
             ctx.ExtensionTablesByScope,
             ctx.ExtensionProject,
             ctx.OverrideProvider,
@@ -726,6 +834,7 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
         string baseRootBaseName,
         string extensionRootBaseName,
         IReadOnlyDictionary<string, DbTableModel> baseTablesByScope,
+        IReadOnlySet<string> sharedBaseTableScopes,
         Dictionary<string, ExtensionTableBuilder> extensionTablesByScope,
         ProjectSchemaInfo extensionProject,
         INameOverrideProvider overrideProvider,
@@ -759,12 +868,12 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
             extensionRootBaseName,
             superclassBaseName
         );
-        // A site inside an object inlined into its table scope, such as $.classRanking._ext.p, shares that
-        // scope's key but needs a table name distinct from the scope's own _ext table.
-        var inlinedObjectBaseNames = BuildInlinedObjectBaseNames(
-            baseScopeSegments,
-            baseTableScopeSegments.Count
-        );
+        // Sites that share a table scope's key, such as $._ext.p and $.classRanking._ext.p, each add the
+        // names of the objects they are inlined in. A lone site keeps the scope's name, as before such
+        // sites could share a scope, so existing databases keep their tables.
+        string[] inlinedObjectBaseNames = sharedBaseTableScopes.Contains(baseTableScope)
+            ? BuildInlinedObjectBaseNames(baseScopeSegments, baseTableScopeSegments.Count)
+            : [];
         string[] collectionBaseNames = [.. scopeCollectionBaseNames, .. inlinedObjectBaseNames];
         string[] defaultCollectionBaseNames = [.. scopeDefaultCollectionBaseNames, .. inlinedObjectBaseNames];
         var tableName = new DbTableName(
@@ -1022,7 +1131,8 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
 
     /// <summary>
     /// Builds PascalCase name segments for the object properties between an owning table scope and an
-    /// <c>_ext</c> site inlined into it, such as <c>ClassRanking</c> for <c>$.classRanking._ext.{project}</c>.
+    /// <c>_ext</c> site inlined into it, such as <c>ClassRanking</c> for <c>$.classRanking._ext.{project}</c>,
+    /// that distinguish sites sharing that scope.
     /// </summary>
     private static string[] BuildInlinedObjectBaseNames(
         IReadOnlyList<JsonPathSegment> baseScopeSegments,
@@ -1068,27 +1178,23 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
         JsonObject projectKeysObject,
         ProjectSchemaInfo extensionProject,
         string schemaPath
-    )
-    {
-        var endpointKey = FindMatchingProjectKey(projectKeysObject, extensionProject.ProjectEndpointName);
-
-        if (endpointKey is not null)
-        {
-            return endpointKey;
-        }
-
-        var nameKey = FindMatchingProjectKey(projectKeysObject, extensionProject.ProjectName);
-
-        if (nameKey is not null)
-        {
-            return nameKey;
-        }
-
-        throw new InvalidOperationException(
+    ) =>
+        FindExtensionProjectKey(projectKeysObject, extensionProject)
+        ?? throw new InvalidOperationException(
             $"Extension project key '{extensionProject.ProjectEndpointName}' not found at "
                 + $"{schemaPath}.properties.{ExtensionPropertyName}."
         );
-    }
+
+    /// <summary>
+    /// Finds the extension project's key under an <c>_ext</c> object, matching the endpoint name before the
+    /// project name. Returns null when neither is present.
+    /// </summary>
+    private static string? FindExtensionProjectKey(
+        JsonObject projectKeysObject,
+        ProjectSchemaInfo extensionProject
+    ) =>
+        FindMatchingProjectKey(projectKeysObject, extensionProject.ProjectEndpointName)
+        ?? FindMatchingProjectKey(projectKeysObject, extensionProject.ProjectName);
 
     /// <summary>
     /// Finds a matching project key in a <c>_ext</c> object using case-insensitive comparison.
