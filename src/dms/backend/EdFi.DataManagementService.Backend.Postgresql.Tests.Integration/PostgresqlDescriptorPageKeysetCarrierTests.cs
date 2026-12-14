@@ -34,6 +34,28 @@ public class Given_A_Postgresql_Descriptor_Page_On_The_Transaction_Local_Carrier
     private const string BoundaryMarker = "-- Descriptor page selection boundary";
     private const string CarrierSql = "SELECT current_setting('dms.page_keyset', true);";
 
+    private static readonly string[] FenceColumns = ["DocumentId", "ContentVersion"];
+
+    private static readonly string[] CandidateOwnerColumns =
+    [
+        "DocumentId",
+        "DocumentUuid",
+        "ContentVersion",
+        "ContentLastModifiedAt",
+        "ResourceKeyId",
+        "Namespace",
+        "CodeValue",
+    ];
+
+    private static readonly string[] FullRowOwnerColumns =
+    [
+        .. CandidateOwnerColumns,
+        "ShortDescription",
+        "Description",
+        "EffectiveBeginDate",
+        "EffectiveEndDate",
+    ];
+
     /// <summary>
     /// The page table prelude the descriptor batch ran before this change, kept as the control that the
     /// catalog and read-only assertions below can detect what they claim to rule out.
@@ -353,8 +375,9 @@ public class Given_A_Postgresql_Descriptor_Page_On_The_Transaction_Local_Carrier
     );
 
     /// <summary>
-    /// Runs the production descriptor page command, binding its parameters the way the provider executor
-    /// does, and reads every result set it returns.
+    /// Runs the production descriptor page command, bound by the session command factory the backend
+    /// uses, and reads every result set it returns. Each result set's columns are checked against its
+    /// position, empty sets included, so a fence and the owner rows cannot trade places unnoticed.
     /// </summary>
     private static async Task<DescriptorPageBatch> ExecuteAsync(
         NpgsqlConnection connection,
@@ -364,43 +387,38 @@ public class Given_A_Postgresql_Descriptor_Page_On_The_Transaction_Local_Carrier
         Func<string, string>? rewriteCommandText = null
     )
     {
+        bool fullRow = projection == "full-row";
         var command = BuildQueryCommand(
             SqlDialect.Pgsql,
             plannedQuery,
-            projection == "full-row"
-                ? DescriptorRowProjection.FullRow
-                : DescriptorRowProjection.CandidateMetadata
+            fullRow ? DescriptorRowProjection.FullRow : DescriptorRowProjection.CandidateMetadata
         );
-        await using var dbCommand = new NpgsqlCommand(
-            rewriteCommandText is null ? command.CommandText : rewriteCommandText(command.CommandText),
+        await using var dbCommand = SessionRelationalCommandFactory.CreateCommand(
             connection,
-            transaction
+            transaction,
+            command
         );
-        foreach (var parameter in command.Parameters)
+        if (rewriteCommandText is not null)
         {
-            var dbParameter = dbCommand.CreateParameter();
-            dbParameter.ParameterName = parameter.Name;
-            dbParameter.Value = parameter.Value ?? DBNull.Value;
-            parameter.ConfigureParameter?.Invoke(dbParameter);
-            dbCommand.Parameters.Add(dbParameter);
+            dbCommand.CommandText = rewriteCommandText(command.CommandText);
         }
 
-        List<List<long?>> resultSets = [];
+        List<(string[] Columns, List<long?> Values)> resultSets = [];
         await using (var reader = await dbCommand.ExecuteReaderAsync())
         {
             do
             {
+                string[] columns = [.. Enumerable.Range(0, reader.FieldCount).Select(reader.GetName)];
                 List<long?> values = [];
-                var column = reader.FieldCount == 1 ? 0 : reader.GetOrdinal("DocumentId");
                 while (await reader.ReadAsync())
                 {
                     values.Add(
-                        await reader.IsDBNullAsync(column)
+                        await reader.IsDBNullAsync(0)
                             ? null
-                            : Convert.ToInt64(reader.GetValue(column), CultureInfo.InvariantCulture)
+                            : Convert.ToInt64(reader.GetValue(0), CultureInfo.InvariantCulture)
                     );
                 }
-                resultSets.Add(values);
+                resultSets.Add((columns, values));
             } while (await reader.NextResultAsync());
         }
 
@@ -408,15 +426,24 @@ public class Given_A_Postgresql_Descriptor_Page_On_The_Transaction_Local_Carrier
         resultSets
             .Should()
             .HaveCount(counted ? 5 : 4, "count (if planned), boundary, leading, owner, trailing");
+        if (counted)
+        {
+            resultSets[0].Columns.Should().ContainSingle("the count is one column");
+            resultSets[0].Values.Should().ContainSingle("the count is one row");
+        }
         var sets = counted ? resultSets[1..] : resultSets;
-        sets[0].Should().ContainSingle("the boundary is one row for any selection");
+        sets[0].Columns.Should().Equal("HighestSelectedAnchor");
+        sets[0].Values.Should().ContainSingle("the boundary is one row for any selection");
+        sets[1].Columns.Should().Equal(FenceColumns, "the leading fence reads document versions");
+        sets[2].Columns.Should().Equal(fullRow ? FullRowOwnerColumns : CandidateOwnerColumns);
+        sets[3].Columns.Should().Equal(FenceColumns, "the trailing fence reads document versions");
 
         return new DescriptorPageBatch(
-            counted ? resultSets[0].Single() : null,
-            sets[0][0],
-            [.. sets[1].Select(static id => id!.Value)],
-            [.. sets[2].Select(static id => id!.Value)],
-            [.. sets[3].Select(static id => id!.Value)]
+            counted ? resultSets[0].Values[0] : null,
+            sets[0].Values[0],
+            [.. sets[1].Values.Select(static id => id!.Value)],
+            [.. sets[2].Values.Select(static id => id!.Value)],
+            [.. sets[3].Values.Select(static id => id!.Value)]
         );
     }
 
