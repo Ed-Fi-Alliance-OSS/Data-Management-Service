@@ -531,13 +531,12 @@ public sealed class Given_CdcConnectorTelemetry(CdcProvider provider)
         }
         try
         {
-            using var watchdog = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-            var pending = _adapter.CollectAsync(_request, _pass, watchdog.Token);
+            var pending = CollectWithWatchdogAsync();
             entered.Should().BeTrue();
+            _clock.Advance(_request.Timing.CallTimeout - TimeSpan.FromTicks(1));
             pending.IsCompleted.Should().BeFalse();
-            _clock.Advance(_request.Timing.CallTimeout);
+            _clock.Advance(TimeSpan.FromTicks(1));
             var result = await pending;
-            watchdog.IsCancellationRequested.Should().BeFalse();
             result.State.Should().Be(CdcTransportEvidenceState.Unavailable);
             result.Diagnostics.Single().Failure.Should().Be(CdcDeploymentFailure.Timeout);
         }
@@ -643,33 +642,32 @@ public sealed class Given_CdcConnectorTelemetry(CdcProvider provider)
         ReplaceTiming(
             new(TimeSpan.FromMilliseconds(100), TimeSpan.FromSeconds(1), TimeSpan.FromMilliseconds(1))
         );
-        using var cancellation = new CancellationTokenSource();
-        using var watchdog = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        using var caller = CancellationTokenSource.CreateLinkedTokenSource(
-            cancellation.Token,
-            watchdog.Token
-        );
+        using var caller = new CancellationTokenSource();
         bool entered = false;
         _handler.Response = () =>
         {
             var content = new StreamContent(
-                new HangingStream(() =>
+                new HangingStream(token =>
                 {
                     entered = true;
+                    token.IsCancellationRequested.Should().BeFalse();
                     if (cancelCaller)
                     {
-                        cancellation.Cancel();
+                        caller.Cancel();
                     }
                     else
                     {
-                        _clock.Advance(_request.Timing.CallTimeout);
+                        _clock.Advance(_request.Timing.CallTimeout - TimeSpan.FromTicks(1));
+                        token.IsCancellationRequested.Should().BeFalse();
+                        _clock.Advance(TimeSpan.FromTicks(1));
                     }
+                    token.IsCancellationRequested.Should().BeTrue();
                 })
             );
             content.Headers.ContentType = new("text/plain");
             return new(HttpStatusCode.OK) { Content = content };
         };
-        var pending = _adapter.CollectAsync(_request, _pass, caller.Token);
+        var pending = CollectWithWatchdogAsync(caller.Token);
         if (cancelCaller)
         {
             Func<Task> act = async () => await pending;
@@ -682,7 +680,7 @@ public sealed class Given_CdcConnectorTelemetry(CdcProvider provider)
             result.Diagnostics.Single().Failure.Should().Be(CdcDeploymentFailure.Timeout);
         }
         entered.Should().BeTrue();
-        watchdog.IsCancellationRequested.Should().BeFalse();
+        caller.IsCancellationRequested.Should().Be(cancelCaller);
     }
 
     [Test]
@@ -759,14 +757,14 @@ public sealed class Given_CdcConnectorTelemetry(CdcProvider provider)
         act.Should().Throw<ArgumentException>();
     }
 
-    private sealed class HangingStream(Action onRead) : MemoryStream
+    private sealed class HangingStream(Action<CancellationToken> onRead) : MemoryStream
     {
         public override async ValueTask<int> ReadAsync(
             Memory<byte> buffer,
             CancellationToken cancellationToken = default
         )
         {
-            onRead();
+            onRead(cancellationToken);
             await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
             return 0;
         }
@@ -865,11 +863,14 @@ public sealed class Given_CdcConnectorTelemetry(CdcProvider provider)
         return observation;
     }
 
+    // Fail a hung collection without letting a real timer cancel the transport under test.
+    private Task<CdcTransportResult<CdcConnectorTelemetryObservation>> CollectWithWatchdogAsync(
+        CancellationToken token = default
+    ) => _adapter.CollectAsync(_request, _pass, token).WaitAsync(TimeSpan.FromSeconds(30));
+
     private async Task<CdcTransportResult<CdcConnectorTelemetryObservation>> AssertUnavailable()
     {
-        using var watchdog = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        var result = await _adapter.CollectAsync(_request, _pass, watchdog.Token);
-        watchdog.IsCancellationRequested.Should().BeFalse();
+        var result = await CollectWithWatchdogAsync();
         result.State.Should().Be(CdcTransportEvidenceState.Unavailable);
         JsonSerializer.Serialize(result).Should().NotContain("private-secret-host");
         return result;

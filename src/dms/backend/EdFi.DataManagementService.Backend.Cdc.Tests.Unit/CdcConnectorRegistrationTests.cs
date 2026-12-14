@@ -141,7 +141,10 @@ internal class Given_CdcConnectorRegistration(Ddl.CdcProvider provider) : CdcReg
                     if (++reads == 1)
                     {
                         AssertRegistrationPending();
-                        clock.AdvanceDeadline(_request.Timing.CallTimeout);
+                        clock.AdvanceDeadline(_request.Timing.CallTimeout - TimeSpan.FromTicks(1));
+                        token.IsCancellationRequested.Should().BeFalse();
+                        clock.AdvanceDeadline(TimeSpan.FromTicks(1));
+                        token.IsCancellationRequested.Should().BeTrue();
                         await Task.Delay(Timeout.InfiniteTimeSpan, token);
                     }
                     return Observed<IReadOnlyDictionary<string, string>>(_live);
@@ -569,13 +572,9 @@ internal class Given_CdcConnectorRegistration(Ddl.CdcProvider provider) : CdcReg
         AssertEstablishmentPending();
     }
 
-    private async Task<CdcTransportResult<CdcConnectorRegistrationReceipt>> RunWithWatchdogAsync()
-    {
-        using var watchdog = new CancellationTokenSource(TimeSpan.FromSeconds(30));
-        var result = await RunAsync(watchdog.Token);
-        watchdog.IsCancellationRequested.Should().BeFalse();
-        return result;
-    }
+    // A hung registration fails the test independently of the fake call and poll deadlines.
+    private Task<CdcTransportResult<CdcConnectorRegistrationReceipt>> RunWithWatchdogAsync() =>
+        RunAsync().WaitAsync(TimeSpan.FromSeconds(30));
 
     private async Task<RegistrationClock> UseRegistrationClockAsync()
     {

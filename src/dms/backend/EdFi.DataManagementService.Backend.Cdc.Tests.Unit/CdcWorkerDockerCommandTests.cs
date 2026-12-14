@@ -15,6 +15,10 @@ namespace EdFi.DataManagementService.Backend.Cdc.Tests.Unit;
 [Platform("Linux")]
 public sealed class Given_CdcWorkerDockerCommand
 {
+    // A hung subprocess or cleanup fails the test independently of explicit caller cancellation.
+    private static readonly TimeSpan CommandHangGuard = TimeSpan.FromSeconds(8);
+    private static readonly TimeSpan CleanupHangGuard = TimeSpan.FromSeconds(5);
+
     private CdcWorkerDockerCommand _command = null!;
     private string? _originalPath;
 
@@ -32,15 +36,12 @@ public sealed class Given_CdcWorkerDockerCommand
     [TestCase("stderr")]
     public async Task It_terminates_continuous_overflow_before_caller_cancellation(string stream)
     {
-        await WithDockerAsync(stream, async (run, guard, directory) =>
+        await WithDockerAsync(stream, async (run, _, directory) =>
         {
-            Func<Task> act = async () => await run;
+            Func<Task> act = () => run.WaitAsync(CommandHangGuard);
             await act.Should()
                 .ThrowAsync<IOException>()
                 .WithMessage("Docker inspection output exceeded its bound.");
-            guard
-                .IsCancellationRequested.Should()
-                .BeFalse("overflow must terminate the child before the outer guard");
             AssertTerminated(directory);
         });
     }
@@ -48,10 +49,9 @@ public sealed class Given_CdcWorkerDockerCommand
     [Test]
     public async Task It_returns_small_successful_output()
     {
-        await WithDockerAsync("success", async (run, guard, directory) =>
+        await WithDockerAsync("success", async (run, _, directory) =>
         {
-            (await run).Should().Be("worker output\n");
-            guard.IsCancellationRequested.Should().BeFalse();
+            (await run.WaitAsync(CommandHangGuard)).Should().Be("worker output\n");
             AssertTerminated(directory);
         });
     }
@@ -59,29 +59,28 @@ public sealed class Given_CdcWorkerDockerCommand
     [Test]
     public async Task It_sanitizes_nonzero_exit_output()
     {
-        await WithDockerAsync("failure", async (run, guard, directory) =>
+        await WithDockerAsync("failure", async (run, _, directory) =>
         {
-            Func<Task> act = async () => await run;
+            Func<Task> act = () => run.WaitAsync(CommandHangGuard);
             var thrown = await act.Should()
                 .ThrowAsync<IOException>()
                 .WithMessage("Docker worker inspection failed.");
             thrown.Which.Data.Contains("CdcWorkerProcessCleanup").Should().BeFalse();
-            guard.IsCancellationRequested.Should().BeFalse();
             AssertTerminated(directory);
         });
     }
 
-    [TestCase("cancel", "child.pid")]
-    [TestCase("nested", "grandchild.pid")]
-    public async Task It_preserves_caller_cancellation_and_terminates_the_child(string mode, string readyFile)
+    [TestCase("cancel")]
+    [TestCase("nested")]
+    public async Task It_preserves_caller_cancellation_and_terminates_the_child(string mode)
     {
-        await WithDockerAsync(mode, async (run, guard, directory) =>
+        await WithDockerAsync(mode, async (run, caller, directory) =>
         {
-            await WaitForPidAsync(directory, readyFile, guard.Token);
-            await guard.CancelAsync();
-            Func<Task> act = async () => await run;
+            await WaitForStartupAsync(run, directory, nested: mode == "nested");
+            await caller.CancelAsync();
+            Func<Task> act = () => run.WaitAsync(CommandHangGuard);
             var thrown = await act.Should().ThrowAsync<OperationCanceledException>();
-            thrown.Which.CancellationToken.Should().Be(guard.Token);
+            thrown.Which.CancellationToken.Should().Be(caller.Token);
             thrown.Which.Data.Contains("CdcWorkerProcessCleanup").Should().BeFalse();
             AssertTerminated(directory);
         });
@@ -107,36 +106,38 @@ public sealed class Given_CdcWorkerDockerCommand
                 await cleanupFinished.Task.WaitAsync(token);
             }
         );
-        await WithDockerAsync(mode, async (run, guard, directory) =>
+        await WithDockerAsync(mode, async (run, caller, directory) =>
         {
             try
             {
                 if (mode == "cancel")
                 {
-                    await WaitForPidAsync(directory, "child.pid", guard.Token);
-                    await guard.CancelAsync();
+                    await WaitForStartupAsync(run, directory);
+                    await caller.CancelAsync();
                 }
-                await Task.WhenAny(cleanupStarted.Task, run).WaitAsync(TimeSpan.FromSeconds(5));
+                await Task.WhenAny(cleanupStarted.Task, run).WaitAsync(CleanupHangGuard);
                 run.IsCompleted.Should().BeFalse("parent exit alone must not complete the command");
                 cleanupToken.CanBeCanceled.Should().BeTrue();
                 cleanupToken.IsCancellationRequested.Should().BeFalse();
-                cleanupToken.Should().NotBe(guard.Token);
+                cleanupToken.Should().NotBe(caller.Token);
             }
             finally
             {
                 cleanupFinished.TrySetResult();
             }
-            Func<Task> act = async () => await run;
+            Func<Task> act = () => run.WaitAsync(CommandHangGuard);
             if (mode == "cancel")
             {
                 var thrown = await act.Should().ThrowAsync<OperationCanceledException>();
-                thrown.Which.CancellationToken.Should().Be(guard.Token);
+                thrown.Which.CancellationToken.Should().Be(caller.Token);
+                thrown.Which.Data.Contains("CdcWorkerProcessCleanup").Should().BeFalse();
             }
             else
             {
-                await act.Should()
+                var thrown = await act.Should()
                     .ThrowAsync<IOException>()
                     .WithMessage("Docker inspection output exceeded its bound.");
+                thrown.Which.Data.Contains("CdcWorkerProcessCleanup").Should().BeFalse();
             }
             calls.Should().Be(1);
             AssertTerminated(directory);
@@ -158,13 +159,13 @@ public sealed class Given_CdcWorkerDockerCommand
                 throw new IOException("private cleanup details");
             }
         );
-        await WithDockerAsync("cancel", async (run, guard, directory) =>
+        await WithDockerAsync("cancel", async (run, caller, directory) =>
         {
-            await WaitForPidAsync(directory, "child.pid", guard.Token);
-            await guard.CancelAsync();
-            Func<Task> act = async () => await run;
+            await WaitForStartupAsync(run, directory);
+            await caller.CancelAsync();
+            Func<Task> act = () => run.WaitAsync(CommandHangGuard);
             var thrown = await act.Should().ThrowAsync<OperationCanceledException>();
-            thrown.Which.CancellationToken.Should().Be(guard.Token);
+            thrown.Which.CancellationToken.Should().Be(caller.Token);
             thrown.Which.Data["CdcWorkerProcessCleanup"].Should().Be(timeout ? "TimedOut" : "Failed");
             thrown.Which.ToString().Should().NotContain("private cleanup details");
             AssertTerminated(directory);
@@ -182,7 +183,7 @@ public sealed class Given_CdcWorkerDockerCommand
     {
         using var tree = new ReparentingProcessTree();
         using var caller = new CancellationTokenSource();
-        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        using var guard = ReparentingProcessTree.CreateHangGuard(TimeSpan.FromSeconds(15));
         int cleanupCalls = 0;
         CancellationToken cleanupToken = default;
         CapturedDescendant? grandchild = null;
@@ -246,7 +247,7 @@ public sealed class Given_CdcWorkerDockerCommand
         }
         finally
         {
-            using var teardown = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            using var teardown = ReparentingProcessTree.CreateHangGuard(TimeSpan.FromSeconds(10));
             await caller.CancelAsync();
             await tree.ShutDownAsync(teardown.Token);
             try
@@ -316,14 +317,15 @@ public sealed class Given_CdcWorkerDockerCommand
                 }
             }
         );
-        await WithDockerAsync("stdout", async (run, guard, directory) =>
+        await WithDockerAsync("stdout", async (run, _, directory) =>
         {
-            Func<Task> act = () => run.WaitAsync(guard.Token);
+            Func<Task> act = () => run.WaitAsync(CommandHangGuard);
             var thrown = await act.Should()
                 .ThrowAsync<IOException>()
                 .WithMessage("Docker inspection output exceeded its bound.");
             thrown.Which.Data["CdcWorkerProcessCleanup"].Should().Be("Failed");
-            probedChild.Should().Be(await WaitForPidAsync(directory, "child.pid", guard.Token));
+            // The writer records its PID before it starts writing the overflowing output.
+            probedChild.Should().Be(ReadPid(directory, "child.pid"));
             rootStillRunning.Should().BeTrue();
             cleanupToken.IsCancellationRequested.Should().BeTrue();
         });
@@ -358,16 +360,15 @@ public sealed class Given_CdcWorkerDockerCommand
                     process => process.Kill(entireProcessTree: true)
                 )
         );
-        await WithDockerAsync("nested", async (run, guard, directory) =>
+        await WithDockerAsync("nested", async (run, caller, directory) =>
         {
-            grandchildPid = await WaitForPidAsync(directory, "grandchild.pid", guard.Token);
-            using var writer = Process.GetProcessById(
-                await WaitForPidAsync(directory, "child.pid", guard.Token)
-            );
-            await guard.CancelAsync();
-            Func<Task> act = () => run.WaitAsync(TimeSpan.FromSeconds(8));
+            await WaitForStartupAsync(run, directory, nested: true);
+            grandchildPid = ReadPid(directory, "grandchild.pid");
+            using var writer = Process.GetProcessById(ReadPid(directory, "child.pid"));
+            await caller.CancelAsync();
+            Func<Task> act = () => run.WaitAsync(CommandHangGuard);
             var thrown = await act.Should().ThrowAsync<OperationCanceledException>();
-            thrown.Which.CancellationToken.Should().Be(guard.Token);
+            thrown.Which.CancellationToken.Should().Be(caller.Token);
             thrown.Which.Data["CdcWorkerProcessCleanup"].Should().Be("Failed");
             capturedChild.Should().Be(writer.Id);
             HasTerminated(writer).Should().BeTrue("the worker captured the writer before inventory failed");
@@ -377,24 +378,24 @@ public sealed class Given_CdcWorkerDockerCommand
     private void UseDockerFrom(string directory) =>
         Environment.SetEnvironmentVariable("PATH", directory + Path.PathSeparator + _originalPath);
 
-    private static async Task<int> WaitForPidAsync(string directory, string name, CancellationToken token)
+    private static int ReadPid(string directory, string name) =>
+        int.Parse(File.ReadAllText(Path.Combine(directory, name)), CultureInfo.InvariantCulture);
+
+    private static async Task WaitForStartupAsync(Task run, string directory, bool nested = false)
     {
-        string path = Path.Combine(directory, name);
-        while (true)
+        // The writer closes every PID file before signalling. Check after arming the watch
+        // so a fast startup cannot slip between the file check and subscription.
+        using var watcher = new FileSystemWatcher(directory, "ready");
+        TaskCompletionSource ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        watcher.Created += (_, _) => ready.TrySetResult();
+        watcher.Error += (_, args) => ready.TrySetException(args.GetException());
+        watcher.EnableRaisingEvents = true;
+        if (!File.Exists(Path.Combine(directory, "ready")))
         {
-            if (
-                File.Exists(path)
-                && int.TryParse(
-                    await File.ReadAllTextAsync(path, token),
-                    CultureInfo.InvariantCulture,
-                    out int pid
-                )
-            )
-            {
-                return pid;
-            }
-            await Task.Delay(10, token);
+            await ready.Task.WaitAsync(CommandHangGuard);
         }
+        run.IsCompleted.Should().BeFalse();
+        Directory.GetFiles(directory, "*.pid").Should().HaveCount(nested ? 3 : 2);
     }
 
     private async Task WithDockerAsync(
@@ -403,7 +404,7 @@ public sealed class Given_CdcWorkerDockerCommand
     )
     {
         string directory = Path.Combine(Path.GetTempPath(), $"cdc-docker-{Guid.NewGuid():N}");
-        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(8));
+        using var caller = new CancellationTokenSource();
         Task<string> run = Task.FromResult("");
         try
         {
@@ -418,12 +419,12 @@ public sealed class Given_CdcWorkerDockerCommand
                 );
             }
             UseDockerFrom(directory);
-            run = _command.RunAsync([mode, directory], guard.Token);
-            await verify(run, guard, directory);
+            run = _command.RunAsync([mode, directory], caller.Token);
+            await verify(run, caller, directory);
         }
         finally
         {
-            await guard.CancelAsync();
+            await caller.CancelAsync();
             if (Directory.Exists(directory))
             {
                 foreach (string file in Directory.GetFiles(directory, "*.pid"))
@@ -433,11 +434,10 @@ public sealed class Given_CdcWorkerDockerCommand
                         using var process = Process.GetProcessById(
                             int.Parse(await File.ReadAllTextAsync(file), CultureInfo.InvariantCulture)
                         );
-                        process.Kill(entireProcessTree: true);
-                        using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-                        while (!HasTerminated(process))
+                        if (!HasTerminated(process))
                         {
-                            await Task.Delay(10, cleanup.Token);
+                            process.Kill(entireProcessTree: true);
+                            await WaitForCleanupAsync(process);
                         }
                     }
                     catch (ArgumentException)
@@ -450,7 +450,7 @@ public sealed class Given_CdcWorkerDockerCommand
             }
             try
             {
-                await run.WaitAsync(TimeSpan.FromSeconds(5));
+                await run.WaitAsync(CleanupHangGuard);
             }
             catch (IOException)
             { /* Expected command failure, already asserted. */
@@ -459,6 +459,31 @@ public sealed class Given_CdcWorkerDockerCommand
             { /* Expected cancellation, already asserted. */
             }
             Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    private static async Task WaitForCleanupAsync(Process process)
+    {
+        // Non-child zombies can remain visible to Process.WaitForExitAsync until their parent reaps them.
+        using var directory = LinuxProcDirectory.Open($"/proc/{process.Id}");
+        if (directory is null)
+        {
+            return; // Already reaped.
+        }
+        using var cleanup = new CancellationTokenSource();
+        try
+        {
+            await CdcWorkerProcessTree
+                .WaitForDescendantExitAsync(
+                    new CapturedDescendant(process.Id, directory),
+                    cleanup.Token,
+                    File.ReadAllTextAsync
+                )
+                .WaitAsync(CleanupHangGuard);
+        }
+        finally
+        {
+            await cleanup.CancelAsync();
         }
     }
 
@@ -515,12 +540,15 @@ public sealed class Given_CdcWorkerDockerCommand
     private const string FakeDocker = """
         #!/bin/bash
         if [[ "$1" == writer ]]; then
+            printf '%s' "$$" > "$2/child.pid"
             if [[ "$3" == cancel ]]; then
+                : > "$2/ready"
                 exec /bin/sleep 300
             fi
             if [[ "$3" == nested ]]; then
                 /bin/sleep 300 &
                 printf '%s' "$!" > "$2/grandchild.pid"
+                : > "$2/ready"
                 wait
                 exit
             fi
@@ -536,7 +564,6 @@ public sealed class Given_CdcWorkerDockerCommand
             failure) printf 'private stdout\n'; printf 'private stderr\n' >&2; exit 17 ;;
         esac
         /bin/bash "$0" writer "$2" "$1" &
-        printf '%s' "$!" > "$2/child.pid"
         wait
         """;
 }
