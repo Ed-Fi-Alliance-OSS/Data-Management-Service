@@ -1895,8 +1895,9 @@ internal sealed class DescriptorReadHandler(
     /// continues from.
     /// </summary>
     /// <remarks>
-    /// Both page-selection paths read the boundary from the selected page's carrier before the version
-    /// fences. The selected-page fallback reuses that boundary because its retrieval statement ranges
+    /// Both engines derive the boundary from the selected page before the version fences: PostgreSQL
+    /// computes the MAX while setting the carrier, and SQL Server computes it from the populated
+    /// carrier. The selected-page fallback reuses that boundary because its retrieval statement ranges
     /// over selected document ids, not the original page-selection relation. A canonical delete can
     /// remove selected documents before acquisition, so surviving rows cannot define the boundary.
     /// </remarks>
