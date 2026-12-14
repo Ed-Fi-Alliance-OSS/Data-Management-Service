@@ -138,29 +138,21 @@ public class Given_PostgresqlCdcSourcePositionAdapterTests
         CoreCdc.CdcArtifactInventory inventory = BuildInventory();
         string connectionString = BuildSingleConnectionPoolConnectionString();
 
-        // The lease is held for as long as the connection is, because releasing it at the end of this
-        // statement could dispose the single-connection pool the rest of the test depends on.
-        // Released at the exact point below where the WAL query must be unblocked, so it is not scoped
-        // to this method. The fixture's cache disposal is the backstop if the test fails first.
-        LeasedNpgsqlConnection heldConnection = await _dataSourceCache.OpenLeasedConnectionAsync(
-            connectionString
-        );
-
         DateTimeOffset captureStartedAt = ProjectionCaughtUpObservedAt.AddMilliseconds(100);
         DateTimeOffset projectionCaughtUpDuringCapture = captureStartedAt.AddSeconds(1);
         DateTimeOffset barrierAcceptedAt = projectionCaughtUpDuringCapture.AddSeconds(1);
 
-        _timeProvider.Set(captureStartedAt);
-        Task<CoreCdc.CdcProviderBarrierCaptureResult> captureTask = _adapter.CaptureBarrierAsync(
-            new(connectionString, binding)
-        );
+        Task<CoreCdc.CdcProviderBarrierCaptureResult> captureTask;
+        // Capture reaches OpenConnectionAsync before yielding. Hold the pool's only connection
+        // and its lease until the clock has moved past the projection observation.
+        await using (await _dataSourceCache.OpenLeasedConnectionAsync(connectionString))
+        {
+            _timeProvider.Set(captureStartedAt);
+            captureTask = _adapter.CaptureBarrierAsync(new(connectionString, binding));
+            captureTask.IsCompleted.Should().BeFalse("the held connection blocks the WAL query");
+            _timeProvider.Set(barrierAcceptedAt);
+        }
 
-        (await Task.WhenAny(captureTask, Task.Delay(TimeSpan.FromMilliseconds(100))))
-            .Should()
-            .NotBe(captureTask, "the held single-connection pool should block the WAL query");
-
-        _timeProvider.Set(barrierAcceptedAt);
-        await heldConnection.DisposeAsync();
         CoreCdc.CdcProviderBarrierCaptureResult capture = await captureTask.WaitAsync(
             TimeSpan.FromSeconds(10)
         );

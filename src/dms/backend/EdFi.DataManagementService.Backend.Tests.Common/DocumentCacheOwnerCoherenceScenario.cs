@@ -87,7 +87,11 @@ internal static class DocumentCacheOwnerCoherenceScenario
             new UnreachableMaterializer(),
             new ServedEtagComposer()
         );
+        // Arrived and Release order the reread. This independent guard cancels hung database work
+        // and fails the scenario even if the provider finishes after cancellation.
+#pragma warning disable EDFI1001
         using var watchdog = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+#pragma warning restore EDFI1001
         var request = new DocumentCacheMaterializationRequest(
             new DocumentCacheMaterializationTargetContext(
                 new DocumentCacheProjectionTargetKey("tenant-a", new DataStoreId(7)),
@@ -164,8 +168,10 @@ internal static class DocumentCacheOwnerCoherenceScenario
             await using var command = connection.CreateCommand();
             command.CommandText =
                 $"SELECT {Q("CodeValue")} FROM {owner} WHERE {Q("DescriptorId")} = 18 AND {Q("ContentLastModifiedAt")} = '2020-01-01T00:00:00+00:00';";
-            (await command.ExecuteScalarAsync()).Should().Be("Neighbor");
+            (await command.ExecuteScalarAsync(watchdog.Token)).Should().Be("Neighbor");
         }
+
+        watchdog.Token.ThrowIfCancellationRequested();
     }
 
     private sealed class RereadGate(
