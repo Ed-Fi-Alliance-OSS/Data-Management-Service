@@ -1,0 +1,253 @@
+// SPDX-License-Identifier: Apache-2.0
+// Licensed to the Ed-Fi Alliance under one or more agreements.
+// The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
+// See the LICENSE and NOTICES files in the project root for more information.
+
+namespace EdFi.TimingAnalyzers.Tests.Unit;
+
+[TestFixture]
+public class Given_a_linked_timing_helper
+{
+    [TestCase("EdFi.DataManagementService.Backend.Cdc.Tests.Unit", true)]
+    [TestCase("EdFi.DmsConfigurationService.Backend.Tests.Unit", true)]
+    [TestCase("Future.Component.Tests.Unit", true)]
+    [TestCase("EdFi.DataManagementService.Backend.Tests.Common", true)]
+    [TestCase("Other.Backend.Tests.Common", false)]
+    [TestCase("EdFi.DataManagementService.Backend.Cdc", false)]
+    [TestCase("EdFi.DmsConfigurationService.Backend", false)]
+    [TestCase("EdFi.DataManagementService.Backend.Cdc.Tests.Integration", false)]
+    [TestCase("EdFi.DmsConfigurationService.Tests.E2E", false)]
+    [TestCase("Future.Component.Tests.Unit.Support", false)]
+    public async Task It_applies_the_rules_of_the_compiling_project(string project, bool isUnit)
+    {
+        const string Source = """
+            using System;
+            using System.Threading;
+            using System.Threading.Tasks;
+
+            static class Coordinator
+            {
+                public static void Start(int budget)
+                {
+                    _ = Task.Delay(budget);
+                    using var deadline = new CancellationTokenSource(budget);
+                }
+
+                public static void Resume(TimeProvider clock, CancellationToken token)
+                {
+                    _ = Task.Delay(1, token);
+                    using CancellationTokenSource deadline = new(TimeSpan.Zero);
+                    Thread.Sleep(1);
+                }
+            }
+            """;
+
+        await TimingAnalyzerTest.VerifyAsync(
+            project,
+            Source,
+            isUnit
+                ?
+                [
+                    ("EDFI1001", "Task.Delay", "Task.Delay(budget)"),
+                    ("EDFI1001", "CancellationTokenSource", "new CancellationTokenSource(budget)"),
+                    ("EDFI1002", "Task.Delay", "Task.Delay(1, token)"),
+                    ("EDFI1002", "CancellationTokenSource", "new(TimeSpan.Zero)"),
+                    ("EDFI1001", "Thread.Sleep", "Thread.Sleep(1)"),
+                ]
+                :
+                [
+                    ("EDFI1002", "Task.Delay", "Task.Delay(1, token)"),
+                    ("EDFI1002", "CancellationTokenSource", "new(TimeSpan.Zero)"),
+                ]
+        );
+    }
+}
+
+[TestFixture]
+public class Given_direct_waits_and_deadlines
+{
+    [TestCase("Helper", "Wait")]
+    [TestCase("Renamed", "Refresh")]
+    public async Task It_checks_bound_overloads_and_durations_inside_any_helper(string type, string method)
+    {
+        var source = $$"""
+            using System;
+            using System.Threading;
+            using Work = System.Threading.Tasks.Task;
+            using Deadline = System.Threading.CancellationTokenSource;
+            using static System.Threading.Thread;
+
+            class {{type}}
+            {
+                private readonly TimeSpan _interval = TimeSpan.FromSeconds(2);
+
+                public void {{method}}(int count, CancellationToken token)
+                {
+                    _ = Work.Delay(0);
+                    _ = Work.Delay(cancellationToken: token, millisecondsDelay: count + 1);
+                    _ = global::System.Threading.Tasks.Task.Delay(_interval);
+                    _ = Work.Delay(cancellationToken: token, delay: TimeSpan.Zero);
+                    _ = Work.Delay(TimeSpan.FromMilliseconds(1));
+                    _ = Work.Delay(TimeSpan.FromMilliseconds(-1, 1000));
+                    using Deadline first = new(millisecondsDelay: count);
+                    using var second = new Deadline(_interval + TimeSpan.FromTicks(count));
+                    Sleep(0);
+                    System.Threading.Thread.Sleep(_interval);
+                }
+            }
+            """;
+
+        await TimingAnalyzerTest.VerifyAsync(
+            "Future.Tests.Unit",
+            source,
+            ("EDFI1001", "Task.Delay", "Work.Delay(0)"),
+            ("EDFI1001", "Task.Delay", "Work.Delay(cancellationToken: token, millisecondsDelay: count + 1)"),
+            ("EDFI1001", "Task.Delay", "global::System.Threading.Tasks.Task.Delay(_interval)"),
+            ("EDFI1001", "Task.Delay", "Work.Delay(cancellationToken: token, delay: TimeSpan.Zero)"),
+            ("EDFI1001", "Task.Delay", "Work.Delay(TimeSpan.FromMilliseconds(1))"),
+            ("EDFI1001", "Task.Delay", "Work.Delay(TimeSpan.FromMilliseconds(-1, 1000))"),
+            ("EDFI1001", "CancellationTokenSource", "new(millisecondsDelay: count)"),
+            ("EDFI1001", "CancellationTokenSource", "new Deadline(_interval + TimeSpan.FromTicks(count))"),
+            ("EDFI1001", "Thread.Sleep", "Sleep(0)"),
+            ("EDFI1001", "Thread.Sleep", "System.Threading.Thread.Sleep(_interval)")
+        );
+    }
+
+    [TestCase("EdFi.DataManagementService.Core")]
+    [TestCase("EdFi.DmsConfigurationService.Backend.Tests.Unit")]
+    public async Task It_reports_only_the_bypassed_clock_for_implicit_timers(string project)
+    {
+        const string Source = """
+            using System;
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Clock = System.TimeProvider;
+
+            class Worker
+            {
+                void Schedule(CancellationToken token, Clock clock, TimeSpan interval)
+                {
+                    _ = Task.Delay(0);
+                    _ = Task.Delay(cancellationToken: token, millisecondsDelay: 3);
+                    _ = Task.Delay(interval);
+                    _ = Task.Delay(cancellationToken: token, delay: interval);
+                    using var first = new CancellationTokenSource(0);
+                    using CancellationTokenSource second = new(delay: interval);
+                }
+            }
+            """;
+
+        await TimingAnalyzerTest.VerifyAsync(
+            project,
+            Source,
+            ("EDFI1002", "Task.Delay", "Task.Delay(0)"),
+            ("EDFI1002", "Task.Delay", "Task.Delay(cancellationToken: token, millisecondsDelay: 3)"),
+            ("EDFI1002", "Task.Delay", "Task.Delay(interval)"),
+            ("EDFI1002", "Task.Delay", "Task.Delay(cancellationToken: token, delay: interval)"),
+            ("EDFI1002", "CancellationTokenSource", "new CancellationTokenSource(0)"),
+            ("EDFI1002", "CancellationTokenSource", "new(delay: interval)")
+        );
+    }
+
+    [Test]
+    public async Task It_skips_infinite_durations_even_with_a_token_and_clock()
+    {
+        const string Source = """
+            using System;
+            using System.Threading;
+            using System.Threading.Tasks;
+            using static System.Threading.Timeout;
+
+            class Listener
+            {
+                public void Run(TimeProvider clock, CancellationToken token)
+                {
+                    const int Forever = 2 - 3;
+                    _ = Task.Delay(Timeout.Infinite, token);
+                    _ = Task.Delay(cancellationToken: token, millisecondsDelay: Forever);
+                    _ = Task.Delay(cancellationToken: token, delay: InfiniteTimeSpan);
+                    _ = Task.Delay(TimeSpan.FromMilliseconds(-1));
+                    _ = Task.Delay(TimeSpan.FromMilliseconds(-1d));
+                    _ = Task.Delay(TimeSpan.FromMilliseconds(microseconds: 0, milliseconds: -1));
+                    using var first = new CancellationTokenSource(-1);
+                    using CancellationTokenSource second = new(Timeout.InfiniteTimeSpan);
+                    Thread.Sleep(Forever);
+                    Thread.Sleep(Timeout.InfiniteTimeSpan);
+                }
+            }
+            """;
+
+        await TimingAnalyzerTest.VerifyAsync("Future.Tests.Unit", Source);
+    }
+
+    [Test]
+    public async Task It_allows_signals_controlled_timers_and_configuration_without_suppression()
+    {
+        const string Source = """
+            using System;
+            using System.Threading;
+            using System.Threading.Tasks;
+            using Microsoft.Extensions.Time.Testing;
+
+            class Consumer
+            {
+                private TimeProvider _clock = TimeProvider.System;
+                private void Configure(TimeSpan timeout) { }
+
+                public async Task Run(TimeProvider clock, TaskCompletionSource signal, CancellationToken token)
+                {
+                    _clock = clock;
+                    _ = clock.GetTimestamp();
+                    _ = _clock.GetUtcNow();
+                    Configure(TimeSpan.FromMilliseconds(2));
+                    await signal.Task;
+                    await signal.Task.WaitAsync(TimeSpan.FromSeconds(1), token);
+                    using var stop = new CancellationTokenSource();
+                    using var deadline = new CancellationTokenSource(TimeSpan.Zero, clock);
+                    await Task.Delay(TimeSpan.Zero, clock, token);
+                    var fake = new FakeTimeProvider();
+                    using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(1), fake);
+                    var pending = Task.Delay(TimeSpan.FromSeconds(1), fake);
+                    fake.Advance(TimeSpan.FromSeconds(1));
+                    await pending;
+                }
+            }
+            """;
+
+        await TimingAnalyzerTest.VerifyAsync("Future.Tests.Unit", Source);
+    }
+
+    [Test]
+    public async Task It_distinguishes_unrelated_symbols_from_framework_types_and_infinite_values()
+    {
+        const string Source = """
+            using System;
+            class Task { public static void Delay(int delay) { } }
+            class Thread { public static void Sleep(int delay) { } }
+            class CancellationTokenSource { public CancellationTokenSource(int delay) { } }
+            class TimeProvider { }
+            class Timeout { public static readonly TimeSpan InfiniteTimeSpan = TimeSpan.Zero; }
+
+            class Scheduler
+            {
+                void Run(TimeProvider clock, System.TimeProvider real)
+                {
+                    Task.Delay(1);
+                    Thread.Sleep(1);
+                    _ = new CancellationTokenSource(1);
+                }
+
+                void Queue(TimeProvider clock)
+                {
+                    _ = System.Threading.Tasks.Task.Delay(Timeout.InfiniteTimeSpan);
+                }
+            }
+            """;
+
+        await TimingAnalyzerTest.VerifyAsync(
+            "Future.Tests.Unit",
+            Source,
+            ("EDFI1001", "Task.Delay", "System.Threading.Tasks.Task.Delay(Timeout.InfiniteTimeSpan)")
+        );
+    }
+}

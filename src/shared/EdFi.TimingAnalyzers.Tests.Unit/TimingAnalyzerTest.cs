@@ -1,0 +1,98 @@
+// SPDX-License-Identifier: Apache-2.0
+// Licensed to the Ed-Fi Alliance under one or more agreements.
+// The Ed-Fi Alliance licenses this file to you under the Apache License, Version 2.0.
+// See the LICENSE and NOTICES files in the project root for more information.
+
+using System.Diagnostics.CodeAnalysis;
+using FluentAssertions;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Microsoft.CodeAnalysis.Diagnostics;
+using Microsoft.CodeAnalysis.Text;
+using Microsoft.Extensions.Time.Testing;
+
+namespace EdFi.TimingAnalyzers.Tests.Unit;
+
+internal static class TimingAnalyzerTest
+{
+    private static readonly MetadataReference[] _references = (
+        (string)AppContext.GetData("TRUSTED_PLATFORM_ASSEMBLIES")!
+    )
+        .Split(Path.PathSeparator)
+        .Append(typeof(FakeTimeProvider).Assembly.Location)
+        .DistinctBy(Path.GetFileName)
+        .Select(path => MetadataReference.CreateFromFile(path))
+        .ToArray();
+
+    public static async Task VerifyAsync(
+        string projectName,
+        string source,
+        params (string Id, string Operation, string Expression)[] expected
+    )
+    {
+        // Keep the assembly name and linked file path independent of the compiling project.
+        var tree = CSharpSyntaxTree.ParseText(source, path: "Shared/Helper.cs");
+        var compilation = CSharpCompilation.Create(
+            "LinkedSource",
+            [tree],
+            _references,
+            new CSharpCompilationOptions(OutputKind.DynamicallyLinkedLibrary)
+        );
+        compilation.GetDiagnostics().Should().NotContain(d => d.Severity == DiagnosticSeverity.Error);
+
+        var options = new AnalyzerOptions([], new ProjectOptions(projectName));
+        var diagnostics = await compilation
+            .WithAnalyzers([new TimingAnalyzer()], options)
+            .GetAnalyzerDiagnosticsAsync();
+        diagnostics.Should().NotContain(d => d.Id == "AD0001" || d.Id == "AD0002");
+        diagnostics.Should().HaveCount(expected.Length);
+
+        var ordered = diagnostics.OrderBy(d => d.Location.SourceSpan.Start).ToArray();
+        for (int i = 0; i < expected.Length; i++)
+        {
+            var (id, operation, expression) = expected[i];
+            var diagnostic = ordered[i];
+            diagnostic.Id.Should().Be(id);
+            diagnostic.Descriptor.IsEnabledByDefault.Should().BeTrue();
+            diagnostic.Severity.Should().Be(DiagnosticSeverity.Warning);
+            diagnostic.Location.SourceTree.Should().BeSameAs(tree);
+            diagnostic
+                .Location.SourceSpan.Should()
+                .Be(new TextSpan(source.IndexOf(expression, StringComparison.Ordinal), expression.Length));
+            var message = diagnostic.GetMessage();
+            message.Should().Contain(operation);
+            if (id == "EDFI1001")
+            {
+                message
+                    .Should()
+                    .Contain("scheduling")
+                    .And.Contain("explicit signal")
+                    .And.Contain("controlled time");
+            }
+            else
+            {
+                message.Should().Contain("expire independently").And.Contain("Use the injected clock");
+            }
+        }
+    }
+
+    private sealed class ProjectOptions(string projectName) : AnalyzerConfigOptionsProvider
+    {
+        public override AnalyzerConfigOptions GlobalOptions { get; } = new Options(projectName);
+
+        public override AnalyzerConfigOptions GetOptions(SyntaxTree tree) => Options.Empty;
+
+        public override AnalyzerConfigOptions GetOptions(AdditionalText textFile) => Options.Empty;
+    }
+
+    private sealed class Options(string? projectName) : AnalyzerConfigOptions
+    {
+        public static Options Empty { get; } = new(null);
+
+        public override bool TryGetValue(string key, [NotNullWhen(true)] out string? value)
+        {
+            value = key == "build_property.MSBuildProjectName" ? projectName : null;
+            return value is not null;
+        }
+    }
+}
