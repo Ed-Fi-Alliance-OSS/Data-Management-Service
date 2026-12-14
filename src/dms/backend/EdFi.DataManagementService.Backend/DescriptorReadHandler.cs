@@ -46,7 +46,7 @@ internal sealed class DescriptorReadHandler(
     private const string ResourceKeyIdParameterName = "@resourceKeyId";
     private const string SelectedDocumentIdParameterPrefix = "@selectedDocumentId";
 
-    private enum DescriptorRowProjection
+    internal enum DescriptorRowProjection
     {
         DocumentVersions,
         CandidateMetadata,
@@ -2038,7 +2038,7 @@ internal sealed class DescriptorReadHandler(
             request.ResponseContentCoding
         );
 
-    private static RelationalCommand BuildQueryCommand(
+    internal static RelationalCommand BuildQueryCommand(
         SqlDialect dialect,
         PageKeysetSpec.Query plannedQuery,
         DescriptorRowProjection projection
