@@ -387,6 +387,7 @@ internal static class AggregateDeleteSeed
         (string Table, string Filter)[] tables =
         [
             ("Vendor", "t.\"Id\" <> ALL(@VendorIds)"),
+            ("VendorNamespacePrefix", "t.\"VendorId\" <> ALL(@VendorIds)"),
             ("DataStore", "TRUE"),
             ("Profile", "TRUE"),
             ("Application", "t.\"Id\" <> ALL(@ApplicationIds)"),

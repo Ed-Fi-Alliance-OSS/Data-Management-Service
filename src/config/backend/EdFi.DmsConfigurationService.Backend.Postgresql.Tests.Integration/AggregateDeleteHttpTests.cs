@@ -197,6 +197,7 @@ public class Given_aggregate_deletion_over_HTTP(bool multitenant)
             .Should()
             .Be(vendorBefore);
         (await AggregateDeleteSeed.CountOwnedRowsAsync(connection, vendor.Unrelated)).Should().BePositive();
+        await _database.AssertOrderAsync(adverseOrder: true);
     }
 
     [TestCase(false)]
@@ -223,6 +224,7 @@ public class Given_aggregate_deletion_over_HTTP(bool multitenant)
 
         HttpResponseMessage repeatedResponse = await client.DeleteAsync(route);
         repeatedResponse.StatusCode.Should().Be(HttpStatusCode.NotFound);
+        await _database.AssertOrderAsync(adverseOrder: true);
     }
 
     [TestCase(false, "identity-provider", HttpStatusCode.BadGateway)]

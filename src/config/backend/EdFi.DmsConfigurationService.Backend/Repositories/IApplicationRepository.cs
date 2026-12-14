@@ -50,10 +50,9 @@ public interface IApplicationRepository
     Task<ApplicationSyncStateResult> GetApplicationSyncState(int applicationId);
 
     /// <summary>
-    /// Deletes the Application and, in the same transaction, the education organization rows of
-    /// its API clients, which would otherwise block the parent delete when the database's cascade
-    /// order is reversed. A PostgreSQL transaction chosen as a deadlock victim rolls back and
-    /// returns <see cref="ApplicationDeleteResult.FailureRetriable"/>.
+    /// Deletes the Application and its dependent rows. PostgreSQL explicitly removes its clients'
+    /// education organization rows in the same transaction before the parent, so a reversed
+    /// cascade order cannot block the delete.
     /// </summary>
     Task<ApplicationDeleteResult> DeleteApplication(int id);
     Task<ApplicationApiClientsResult> GetApplicationApiClients(int id);
@@ -225,11 +224,6 @@ public record ApplicationDeleteResult
     /// Application id does not exist in the datastore
     /// </summary>
     public record FailureNotExists() : ApplicationDeleteResult();
-
-    /// <summary>
-    /// The delete lost a deadlock and rolled back; nothing changed and it can be retried
-    /// </summary>
-    public record FailureRetriable() : ApplicationDeleteResult();
 
     /// <summary>
     /// Unexpected exception thrown and caught

@@ -191,11 +191,10 @@ public class Given_vendor_aggregate_delete(bool adverseOrder, bool multitenant)
             [graph.VendorId],
             graph.Applications
         );
-        string unrelatedBefore = await AggregateDeleteSeed.SnapshotAsync(connection, graph.Unrelated);
-
         VendorDeleteResult result = await CreateRepository(_context).DeleteVendor(graph.VendorId, cleaned);
 
         result.Should().BeOfType<VendorDeleteResult.Success>();
+        await _database.AssertOrderAsync(adverseOrder);
         (await VendorCountAsync(connection, graph.VendorId)).Should().Be(0);
         (await PrefixCountAsync(connection, graph.VendorId)).Should().Be(0);
         foreach (SeededApplication application in graph.Applications)
@@ -209,9 +208,6 @@ public class Given_vendor_aggregate_delete(bool adverseOrder, bool multitenant)
         (await AggregateDeleteSeed.CountOwnedRowsAsync(connection, graph.Unrelated)).Should().BePositive();
         (await PrefixCountAsync(connection, graph.UnrelatedVendorId)).Should().Be(2);
         (await PrefixCountAsync(connection, graph.OtherPartitionVendorId)).Should().Be(2);
-        (await AggregateDeleteSeed.SnapshotAsync(connection, graph.Unrelated))
-            .Should()
-            .NotBe(unrelatedBefore, "the target's rows are part of the unrelated-excluded view");
     }
 
     [Test]

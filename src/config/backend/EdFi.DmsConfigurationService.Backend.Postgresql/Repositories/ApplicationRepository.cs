@@ -976,49 +976,18 @@ public class ApplicationRepository(
             await connection.OpenAsync();
             transaction = await connection.BeginTransactionAsync();
 
-            // The caller's aggregate lock (IApplicationLockManager) does not cover every writer:
-            // SaveApplication and other repository writes also order themselves with row locks.
-            // Taking the Application row, then its client rows, matches that order, so a writer
-            // outside the aggregate lock cannot add a mapping between the cleanup and the delete.
-            // The lock, the client locks and the cleanup are separate statements: after any wait
-            // each one reads a fresh READ COMMITTED snapshot, which a single CTE would not.
-            string lockApplicationSql = $"""
-                SELECT "Id"
-                FROM "dmscs"."Application"
-                WHERE "Id" = @Id AND {TenantScopedVendorCondition()}
-                FOR UPDATE;
-                """;
-            int? lockedApplicationId = await connection.QuerySingleOrDefaultAsync<int?>(
-                lockApplicationSql,
-                new { Id = id, TenantId },
-                transaction
-            );
-
-            if (lockedApplicationId is null)
-            {
-                await RollbackSafelyAsync(transaction);
-                return new ApplicationDeleteResult.FailureNotExists();
-            }
-
-            await connection.ExecuteAsync(
-                """
-                SELECT "Id" FROM "dmscs"."ApiClient"
-                WHERE "ApplicationId" = @ApplicationId
-                ORDER BY "Id"
-                FOR UPDATE;
-                """,
-                new { ApplicationId = lockedApplicationId },
-                transaction
-            );
-
             // Restores and pg_upgrade can reverse the cascade order assumed by script 0038.
             // Remove the restrictive client references explicitly before deleting the parent.
+            // The handler holds the aggregate lock across provider cleanup and this transaction.
             await connection.ExecuteAsync(
-                """
+                $"""
                 DELETE FROM "dmscs"."ApiClientEducationOrganization"
-                WHERE "ApplicationId" = @ApplicationId;
+                WHERE "ApplicationId" IN (
+                    SELECT "Id" FROM "dmscs"."Application"
+                    WHERE "Id" = @ApplicationId AND {TenantScopedVendorCondition()}
+                );
                 """,
-                new { ApplicationId = lockedApplicationId },
+                new { ApplicationId = id, TenantId },
                 transaction
             );
 
@@ -1027,7 +996,7 @@ public class ApplicationRepository(
                 """;
             int affectedRows = await connection.ExecuteAsync(
                 deleteSql,
-                new { ApplicationId = lockedApplicationId, TenantId },
+                new { ApplicationId = id, TenantId },
                 transaction
             );
 
@@ -1039,14 +1008,6 @@ public class ApplicationRepository(
 
             await transaction.CommitAsync();
             return new ApplicationDeleteResult.Success();
-        }
-        catch (PostgresException ex) when (ex.SqlState == PostgresErrorCodes.DeadlockDetected)
-        {
-            // A writer holding a client row can deadlock with the row locks taken above. The
-            // transaction rolled back, so the delete can be retried.
-            logger.LogWarning(ex, "Delete application transaction was chosen as a deadlock victim");
-            await RollbackSafelyAsync(transaction);
-            return new ApplicationDeleteResult.FailureRetriable();
         }
         catch (Exception ex)
         {

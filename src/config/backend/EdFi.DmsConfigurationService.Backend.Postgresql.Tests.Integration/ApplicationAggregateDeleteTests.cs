@@ -104,6 +104,7 @@ public class Given_application_aggregate_delete(bool adverseOrder, bool multiten
             .DeleteApplication(graph.Target.ApplicationId);
 
         result.Should().BeOfType<ApplicationDeleteResult.Success>();
+        await _database.AssertOrderAsync(adverseOrder);
         (await AggregateDeleteSeed.CountOwnedRowsAsync(connection, graph.Target)).Should().Be(0);
         (await AggregateDeleteSeed.SnapshotAsync(connection, graph.Target)).Should().Be(before);
         (await AggregateDeleteSeed.CountOwnedRowsAsync(connection, graph.Sibling)).Should().BePositive();
@@ -155,22 +156,54 @@ public class Given_application_aggregate_delete(bool adverseOrder, bool multiten
     }
 
     [Test]
-    public async Task It_does_not_mutate_a_missing_or_foreign_partition_target()
+    public async Task It_does_not_attempt_cleanup_for_a_missing_or_foreign_partition_target()
     {
         await using NpgsqlConnection connection = await _database.OpenAsync();
         Graph graph = await SeedAsync(connection);
         string before = await AggregateDeleteSeed.SnapshotAsync(connection);
 
-        ApplicationDeleteResult missing = await CreateRepository(_context).DeleteApplication(int.MaxValue);
-        ApplicationDeleteResult foreign = await CreateRepository(_context)
-            .DeleteApplication(graph.OtherPartition.ApplicationId);
-        ApplicationDeleteResult targetFromOtherTenant = await CreateRepository(_otherContext)
-            .DeleteApplication(graph.Target.ApplicationId);
+        // Snapshot equality alone would also pass if an unscoped cleanup were rolled back after
+        // the parent DELETE returned zero. Reject any attempted child deletion to pin partition
+        // scoping at the cleanup statement itself.
+        await using NpgsqlCommand installTrigger = new(
+            """
+            CREATE FUNCTION dmscs.reject_partition_cleanup() RETURNS trigger LANGUAGE plpgsql AS $f$
+            BEGIN
+                RAISE EXCEPTION 'foreign_partition_cleanup_attempted';
+            END;
+            $f$;
+            CREATE TRIGGER reject_partition_cleanup
+                BEFORE DELETE ON dmscs."ApiClientEducationOrganization"
+                FOR EACH ROW EXECUTE FUNCTION dmscs.reject_partition_cleanup();
+            """,
+            connection
+        );
+        await installTrigger.ExecuteNonQueryAsync();
+        try
+        {
+            ApplicationDeleteResult missing = await CreateRepository(_context)
+                .DeleteApplication(int.MaxValue);
+            ApplicationDeleteResult foreign = await CreateRepository(_context)
+                .DeleteApplication(graph.OtherPartition.ApplicationId);
+            ApplicationDeleteResult targetFromOtherTenant = await CreateRepository(_otherContext)
+                .DeleteApplication(graph.Target.ApplicationId);
 
-        missing.Should().BeOfType<ApplicationDeleteResult.FailureNotExists>();
-        foreign.Should().BeOfType<ApplicationDeleteResult.FailureNotExists>();
-        targetFromOtherTenant.Should().BeOfType<ApplicationDeleteResult.FailureNotExists>();
-        (await AggregateDeleteSeed.SnapshotAsync(connection)).Should().Be(before);
+            missing.Should().BeOfType<ApplicationDeleteResult.FailureNotExists>();
+            foreign.Should().BeOfType<ApplicationDeleteResult.FailureNotExists>();
+            targetFromOtherTenant.Should().BeOfType<ApplicationDeleteResult.FailureNotExists>();
+            (await AggregateDeleteSeed.SnapshotAsync(connection)).Should().Be(before);
+        }
+        finally
+        {
+            await using NpgsqlCommand removeTrigger = new(
+                """
+                DROP TRIGGER IF EXISTS reject_partition_cleanup ON dmscs."ApiClientEducationOrganization";
+                DROP FUNCTION IF EXISTS dmscs.reject_partition_cleanup();
+                """,
+                connection
+            );
+            await removeTrigger.ExecuteNonQueryAsync();
+        }
     }
 
     [Test]

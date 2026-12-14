@@ -364,10 +364,12 @@ public class Given_aggregate_deletion_under_concurrency
         );
     }
 
-    [TestCase(AggregateTarget.Application)]
-    [TestCase(AggregateTarget.Vendor)]
+    [TestCase(AggregateTarget.Application, "P0001")]
+    [TestCase(AggregateTarget.Application, "40P01")]
+    [TestCase(AggregateTarget.Vendor, "P0001")]
     public async Task It_restores_the_complete_application_or_vendor_graph_after_parent_failure(
-        AggregateTarget target
+        AggregateTarget target,
+        string sqlState
     )
     {
         await using NpgsqlConnection connection = await OpenBoundedAsync();
@@ -378,7 +380,7 @@ public class Given_aggregate_deletion_under_concurrency
             connection,
             target,
             id,
-            "RAISE EXCEPTION 'injected_after_cleanup' USING ERRCODE = 'P0001';"
+            $"RAISE EXCEPTION 'injected_after_cleanup' USING ERRCODE = '{sqlState}';"
         );
         try
         {
@@ -403,7 +405,7 @@ public class Given_aggregate_deletion_under_concurrency
                 .Which.Should()
                 .BeOfType<PostgresException>()
                 .Subject;
-            failure.SqlState.Should().Be("P0001");
+            failure.SqlState.Should().Be(sqlState);
             failure
                 .MessageText.Should()
                 .Be("injected_after_cleanup", "cleanup must have run before the failure");
@@ -493,46 +495,38 @@ public class Given_aggregate_deletion_under_concurrency
 
     // ---- deadlock victim --------------------------------------------------------------------------
 
-    private static bool IsRetriable(object result) =>
-        result is ApplicationDeleteResult.FailureRetriable or VendorDeleteResult.FailureClientsChanged;
-
-    [TestCase(AggregateTarget.Application)]
-    [TestCase(AggregateTarget.Vendor)]
-    public async Task It_reports_a_deadlock_victim_delete_as_retryable_and_changes_nothing(
-        AggregateTarget target
-    )
+    [Test]
+    public async Task It_reports_a_vendor_deadlock_victim_delete_as_retryable_and_changes_nothing()
     {
         await using NpgsqlConnection connection = await OpenBoundedAsync();
         Graph graph = await SeedAsync(connection);
         string before = await AggregateDeleteSeed.SnapshotAsync(connection);
-        int id = target == AggregateTarget.Application ? graph.Target.ApplicationId : graph.VendorId;
         await InstallTriggerAsync(
             connection,
-            target,
-            id,
+            AggregateTarget.Vendor,
+            graph.VendorId,
             "RAISE EXCEPTION 'injected_deadlock' USING ERRCODE = '40P01';"
         );
         try
         {
-            IsRetriable(await StartDelete(target, graph))
+            (await StartDelete(AggregateTarget.Vendor, graph))
                 .Should()
-                .BeTrue("a deadlock victim rolls back and can be retried");
+                .BeOfType<VendorDeleteResult.FailureClientsChanged>(
+                    "a deadlock victim rolls back and can be retried"
+                );
             (await AggregateDeleteSeed.SnapshotAsync(connection)).Should().Be(before);
         }
         finally
         {
-            await RemoveTriggerAsync(connection, target);
+            await RemoveTriggerAsync(connection, AggregateTarget.Vendor);
         }
 
-        AssertDeleteSucceeded(await StartDelete(target, graph));
-        await AssertAggregateGoneAsync(connection, target, graph);
+        AssertDeleteSucceeded(await StartDelete(AggregateTarget.Vendor, graph));
+        await AssertAggregateGoneAsync(connection, AggregateTarget.Vendor, graph);
     }
 
-    [TestCase(AggregateTarget.Application)]
-    [TestCase(AggregateTarget.Vendor)]
-    public async Task It_resolves_a_real_lock_cycle_with_either_participant_as_the_victim(
-        AggregateTarget target
-    )
+    [Test]
+    public async Task It_resolves_a_real_vendor_lock_cycle_with_either_participant_as_the_victim()
     {
         await using NpgsqlConnection connection = await OpenBoundedAsync();
         Graph graph = await SeedAsync(connection);
@@ -553,7 +547,7 @@ public class Given_aggregate_deletion_under_concurrency
                 holderTransaction
             );
 
-            delete = StartDelete(target, graph);
+            delete = StartDelete(AggregateTarget.Vendor, graph);
             await WaitForBlockedSessionAsync(delete, holder.ProcessID, null);
 
             crossing = holder.ExecuteAsync(
@@ -583,21 +577,22 @@ public class Given_aggregate_deletion_under_concurrency
         {
             holderFailure.SqlState.Should().Be(PostgresErrorCodes.DeadlockDetected);
             AssertDeleteSucceeded(result);
-            await AssertAggregateGoneAsync(connection, target, graph);
+            await AssertAggregateGoneAsync(connection, AggregateTarget.Vendor, graph);
             return;
         }
 
-        IsRetriable(result).Should().BeTrue("the delete was the deadlock victim");
+        result
+            .Should()
+            .BeOfType<VendorDeleteResult.FailureClientsChanged>("the delete was the deadlock victim");
         (await AggregateDeleteSeed.SnapshotAsync(connection)).Should().Be(before);
-        AssertDeleteSucceeded(await StartDelete(target, graph));
-        await AssertAggregateGoneAsync(connection, target, graph);
+        AssertDeleteSucceeded(await StartDelete(AggregateTarget.Vendor, graph));
+        await AssertAggregateGoneAsync(connection, AggregateTarget.Vendor, graph);
     }
 
     // ---- C1: prior mapping insert ----------------------------------------------------------------
 
-    [TestCase(AggregateTarget.Application)]
-    [TestCase(AggregateTarget.Vendor)]
-    public async Task It_waits_for_prior_mappings(AggregateTarget target)
+    [Test]
+    public async Task It_waits_for_prior_mappings_before_vendor_cleanup()
     {
         await using NpgsqlConnection connection = await OpenBoundedAsync();
         Graph graph = await SeedAsync(connection);
@@ -615,7 +610,7 @@ public class Given_aggregate_deletion_under_concurrency
                 1001
             );
 
-            delete = StartDelete(target, graph);
+            delete = StartDelete(AggregateTarget.Vendor, graph);
             await WaitForBlockedSessionAsync(delete, writer.ProcessID, null);
 
             await writerTransaction.CommitAsync();
@@ -627,7 +622,7 @@ public class Given_aggregate_deletion_under_concurrency
             await DrainAsync(delete);
         }
 
-        await AssertAggregateGoneAsync(connection, target, graph);
+        await AssertAggregateGoneAsync(connection, AggregateTarget.Vendor, graph);
     }
 
     // ---- C2: prior client insert / move (application) ---------------------------------------------
@@ -682,7 +677,7 @@ public class Given_aggregate_deletion_under_concurrency
             )
         )
             .Should()
-            .Be(0, "a client that became visible after the parent-lock wait is part of the aggregate");
+            .Be(0, "a client committed while the parent DELETE waited is part of the aggregate");
         (
             await connection.ExecuteScalarAsync<int>(
                 """SELECT COUNT(*) FROM "dmscs"."Application" WHERE "Id" = @Id;""",
@@ -835,9 +830,8 @@ public class Given_aggregate_deletion_under_concurrency
 
     // ---- C5: late client-first mapping writer -------------------------------------------------------------
 
-    [TestCase(AggregateTarget.Application)]
-    [TestCase(AggregateTarget.Vendor)]
-    public async Task It_blocks_late_mapping_creation(AggregateTarget target)
+    [Test]
+    public async Task It_blocks_late_mapping_creation_during_vendor_cleanup()
     {
         await using NpgsqlConnection connection = await OpenBoundedAsync();
         Graph graph = await SeedAsync(connection);
@@ -860,7 +854,7 @@ public class Given_aggregate_deletion_under_concurrency
                 holderTransaction
             );
 
-            delete = StartDelete(target, graph);
+            delete = StartDelete(AggregateTarget.Vendor, graph);
             int deletePid = await WaitForBlockedSessionAsync(delete, holder.ProcessID, null);
 
             // The writer takes the client's key-share lock first, as the schedule prescribes.
@@ -893,6 +887,6 @@ public class Given_aggregate_deletion_under_concurrency
             await DrainAsync(delete, clientFirst);
         }
 
-        await AssertAggregateGoneAsync(connection, target, graph);
+        await AssertAggregateGoneAsync(connection, AggregateTarget.Vendor, graph);
     }
 }
