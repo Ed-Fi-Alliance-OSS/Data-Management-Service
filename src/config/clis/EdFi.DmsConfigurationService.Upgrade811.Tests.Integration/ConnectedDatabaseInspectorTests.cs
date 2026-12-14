@@ -30,21 +30,15 @@ internal class Given_a_connected_database_preflight(DatabaseProvider provider, b
     [OneTimeSetUp]
     public void CreateDatabase()
     {
-        var variable = Postgres ? "ConnectionStrings__PostgresAdmin" : "ConnectionStrings__MssqlAdmin";
-        var configured = Environment.GetEnvironmentVariable(variable);
-        if (string.IsNullOrWhiteSpace(configured))
-        {
-            Assert.Ignore($"Set {variable} for disposable upgrade databases.");
-        }
-
-        _adminConnection = ConnectionString(configured!, Postgres ? "postgres" : "master");
+        var configured = TestDatabaseConfiguration.AdminConnectionString(provider);
+        _adminConnection = ConnectionString(configured, Postgres ? "postgres" : "master");
         using var admin = Open(_adminConnection);
         admin.Execute($"CREATE DATABASE {_databaseName}");
         _created = true;
         _database = new(
             "district",
             provider,
-            ConnectionString(configured!, _databaseName),
+            ConnectionString(configured, _databaseName),
             cms ? null : "ds-5.2"
         );
 

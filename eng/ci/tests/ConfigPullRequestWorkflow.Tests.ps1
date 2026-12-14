@@ -195,6 +195,15 @@ bash "$CLASSIFIER"
         (Get-JobBlock 'config-ci-gate') | Should -Match "(?m)^      - $Job$"
     }
 
+    It 'supplies both Upgrade811 admin connections to the general integration step' {
+        $job = Get-JobBlock 'run-integration-tests'
+        $step = [regex]::Match($job, '(?ms)^      - name: Run Integration Tests\r?\n.*?(?=^      - name:|\z)').Value
+        ($step -cmatch '(?m)^          ConnectionStrings__PostgresAdmin: "Host=localhost;Port=5432;Username=postgres;Database=postgres"\r?$') |
+            Should -BeTrue -Because 'PostgreSQL fixtures use the trust-authenticated service on localhost'
+        ($step -cmatch '(?m)^          ConnectionStrings__MssqlAdmin: "Server=localhost,1433;.+') |
+            Should -BeTrue -Because 'SQL Server fixtures use the SQL Server service on localhost'
+    }
+
     It 'runs the DmsProvisioning category only in dedicated provisioning lanes' {
         (Get-JobBlock 'run-integration-tests') | Should -Match "build-config\.ps1 IntegrationTest .*-IntegrationTestFilter 'Category!=DmsProvisioning'"
         $postgres = Get-JobBlock 'run-dms-provisioning-integration-tests'

@@ -385,6 +385,7 @@ jobs:
         if: success()
         run: ./build-config.ps1 IntegrationTest -Configuration ${{ env.CONFIGURATION }} -IntegrationTestFilter 'Category!=DmsProvisioning'
         env:
+          ConnectionStrings__PostgresAdmin: "Host=localhost;Port=5432;Username=postgres;Database=postgres"
           ConnectionStrings__MssqlAdmin: "Server=localhost,1433;User Id=sa;Password=IntegrationTest1!;TrustServerCertificate=true"
 
       - name: Upload Integration Test Results

@@ -30,16 +30,11 @@ internal sealed class CmsTestDatabase(DatabaseProvider provider) : IDisposable
 
     internal void Create(string databaseOptions = "", string nameSuffix = "")
     {
-        var variable = Postgres ? "ConnectionStrings__PostgresAdmin" : "ConnectionStrings__MssqlAdmin";
-        var settings = Environment.GetEnvironmentVariable(variable);
-        if (string.IsNullOrWhiteSpace(settings))
-        {
-            Assert.Ignore($"Set {variable} for disposable upgrade databases.");
-        }
+        var settings = TestDatabaseConfiguration.AdminConnectionString(provider);
         _databaseName = $"upgrade811_{Guid.NewGuid():N}{nameSuffix}";
-        _admin = Open(ConnectionString(settings!, Postgres ? "postgres" : "master"));
+        _admin = Open(ConnectionString(settings, Postgres ? "postgres" : "master"));
         _admin.Execute($"CREATE DATABASE {QuotedDatabaseName} {databaseOptions}");
-        _connectionString = ConnectionString(settings!, _databaseName);
+        _connectionString = ConnectionString(settings, _databaseName);
         Connection = Open(_connectionString);
     }
 

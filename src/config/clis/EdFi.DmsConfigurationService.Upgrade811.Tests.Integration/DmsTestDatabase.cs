@@ -36,12 +36,7 @@ internal sealed class DmsTestDatabase(DatabaseProvider provider) : IDisposable
     internal void CreateEmpty(string label, string schemaSet, string databaseOptions = "")
     {
         bool postgres = provider == DatabaseProvider.Postgresql;
-        var variable = postgres ? "ConnectionStrings__PostgresAdmin" : "ConnectionStrings__MssqlAdmin";
-        var settings = Environment.GetEnvironmentVariable(variable);
-        if (string.IsNullOrWhiteSpace(settings))
-        {
-            Assert.Ignore($"Set {variable} for disposable upgrade databases.");
-        }
+        var settings = TestDatabaseConfiguration.AdminConnectionString(provider);
 
         DbConnection CreateConnection(string database) =>
             postgres
