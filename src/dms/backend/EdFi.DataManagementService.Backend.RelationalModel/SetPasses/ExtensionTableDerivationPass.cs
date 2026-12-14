@@ -233,7 +233,47 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
             .ThenBy(table => table.JsonScope.Canonical, StringComparer.Ordinal)
             .ToArray();
 
+        ThrowIfDuplicateExtensionTableNames(orderedTables, resourceLabel);
+
         return new ExtensionDerivationResult(orderedTables, descriptorEdgeSources.ToArray());
+    }
+
+    /// <summary>
+    /// Fails when two extension scopes of one resource extension derive the same physical table name, before
+    /// later passes index the resource's tables by name.
+    /// </summary>
+    private static void ThrowIfDuplicateExtensionTableNames(
+        IReadOnlyList<DbTableModel> tables,
+        string resourceLabel
+    )
+    {
+        var duplicates = tables
+            .GroupBy(table => table.Table)
+            .Where(group => group.Count() > 1)
+            .OrderBy(group => group.Key.Schema.Value, StringComparer.Ordinal)
+            .ThenBy(group => group.Key.Name, StringComparer.Ordinal)
+            .Select(group =>
+                $"table '{group.Key.Schema.Value}.{group.Key.Name}' for scopes "
+                + string.Join(
+                    ", ",
+                    group
+                        .Select(table => table.JsonScope.Canonical)
+                        .Order(StringComparer.Ordinal)
+                        .Select(scope => $"'{scope}'")
+                )
+            )
+            .ToArray();
+
+        if (duplicates.Length == 0)
+        {
+            return;
+        }
+
+        throw new InvalidOperationException(
+            $"Resource extension '{resourceLabel}' derives duplicate extension table names: "
+                + string.Join("; ", duplicates)
+                + "."
+        );
     }
 
     /// <summary>
@@ -711,7 +751,7 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
             );
         }
 
-        var (collectionBaseNames, defaultCollectionBaseNames) = BuildCollectionBaseNames(
+        var (scopeCollectionBaseNames, scopeDefaultCollectionBaseNames) = BuildCollectionBaseNames(
             baseTableScopeSegments,
             overrideProvider,
             resourceLabel,
@@ -719,11 +759,19 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
             extensionRootBaseName,
             superclassBaseName
         );
+        // A site inside an object inlined into its table scope, such as $.classRanking._ext.p, shares that
+        // scope's key but needs a table name distinct from the scope's own _ext table.
+        var inlinedObjectBaseNames = BuildInlinedObjectBaseNames(
+            baseScopeSegments,
+            baseTableScopeSegments.Count
+        );
+        string[] collectionBaseNames = [.. scopeCollectionBaseNames, .. inlinedObjectBaseNames];
+        string[] defaultCollectionBaseNames = [.. scopeDefaultCollectionBaseNames, .. inlinedObjectBaseNames];
         var tableName = new DbTableName(
             extensionProject.PhysicalSchema,
             extensionRootBaseName + string.Concat(collectionBaseNames)
         );
-        var isRootExtensionScope = collectionBaseNames.Count == 0;
+        var isRootExtensionScope = baseTableScopeSegments.Count == 0;
         var tableKey = isRootExtensionScope
             ? BuildRootTableKey(tableName)
             : BuildCollectionAlignedScopeTableKey(tableName);
@@ -970,6 +1018,22 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
         }
 
         return segments;
+    }
+
+    /// <summary>
+    /// Builds PascalCase name segments for the object properties between an owning table scope and an
+    /// <c>_ext</c> site inlined into it, such as <c>ClassRanking</c> for <c>$.classRanking._ext.{project}</c>.
+    /// </summary>
+    private static string[] BuildInlinedObjectBaseNames(
+        IReadOnlyList<JsonPathSegment> baseScopeSegments,
+        int tableScopeSegmentCount
+    )
+    {
+        return baseScopeSegments
+            .Skip(tableScopeSegmentCount)
+            .OfType<JsonPathSegment.Property>()
+            .Select(property => RelationalNameConventions.ToPascalCase(property.Name))
+            .ToArray();
     }
 
     /// <summary>
@@ -1601,12 +1665,13 @@ public sealed class ExtensionTableDerivationPass : IRelationalModelSetPass
         public DbTableModel Definition => _accumulator.Definition;
 
         /// <summary>
-        /// The collection base name chain used when constructing nested extension table names.
+        /// The name chain (collection base names, then any inlined object names) used when constructing nested
+        /// extension table names.
         /// </summary>
         public IReadOnlyList<string> CollectionBaseNames { get; }
 
         /// <summary>
-        /// The default collection base name chain used for pre-override collision detection.
+        /// The default name chain used for pre-override collision detection.
         /// </summary>
         public IReadOnlyList<string> DefaultCollectionBaseNames { get; }
 
