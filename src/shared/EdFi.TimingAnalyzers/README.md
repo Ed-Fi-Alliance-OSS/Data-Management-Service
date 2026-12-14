@@ -1,0 +1,92 @@
+# Timing rules for DMS and CMS
+
+After normal package restore, an ordinary build compiles the Roslyn analyzer from this checkout.
+No separate installation is required. Both services import [TimingAnalyzers.targets](TimingAnalyzers.targets)
+from `Directory.Build.targets`. The [EditorConfig settings](../../.editorconfig) enable both warnings.
+`TreatWarningsAsErrors` makes either diagnostic fail `Build` and the compilation step of `BuildAndPublish`.
+
+## Which rule applies?
+
+- **EDFI1002** applies to all projects under `src/dms` and `src/config`, including tests. It reports an
+  implicit system timer that can expire independently of an accessible `TimeProvider`.
+- **EDFI1001** applies to `*.Tests.Unit` and `EdFi.DataManagementService.Backend.Tests.Common` in those
+  services. It reports a real timer or `Thread.Sleep` that makes a test depend on scheduling.
+
+Both rules check `Task.Delay`, timed `CancellationTokenSource` construction and `CancelAfter`.
+Only EDFI1001 checks `Thread.Sleep`. When both rules match an operation, only **EDFI1002** is reported.
+An explicit provider satisfies EDFI1002, but `TimeProvider.System` still triggers EDFI1001 in unit tests.
+
+The analyzer uses the `MSBuildProjectName` of each compiling project. For example, a clock-free helper that
+returns `Task.Delay(1)` in a linked file triggers EDFI1001 in both CDC and SchemaTools unit projects.
+The CDC integration project can compile that same file without EDFI1001. Integration and E2E projects
+still enforce EDFI1002. Neither rule is attached to projects under `src/plugins`.
+
+## Fix the timing dependency
+
+**For ordering**, replace a sleep or polling delay with a signal from the operation under test.
+For example, complete a `TaskCompletionSource` created with `RunContinuationsAsynchronously` when the
+worker enters the dependency. Await that signal before checking contention or cancelling the caller.
+Release any gate in `finally`. A longer delay still leaves the order up to the scheduler.
+
+**For a delay**, pass the injected clock and preserve caller cancellation. With `clock` in scope,
+`await Task.Delay(interval, token)` triggers EDFI1002 even though it takes a token. Use
+`await Task.Delay(interval, clock, token)`.
+
+**For a deadline**, create the timer on the clock used to measure elapsed time, then link its token
+to the caller. A finite `CancelAfter` on a linked source starts a system timer even when one of its
+input tokens comes from a fake clock.
+
+```csharp
+using var deadline = new CancellationTokenSource(budget, clock);
+using var linked = CancellationTokenSource.CreateLinkedTokenSource(caller, deadline.Token);
+await RunAsync(linked.Token);
+```
+
+In an expiry test, inject a `FakeTimeProvider` and wait for timer registration. Advance to one tick
+before the deadline and assert that work is still pending. Advance the last tick and verify the timeout
+and its effects. Test caller cancellation separately with time frozen.
+
+## What the analyzer can infer
+
+- It checks .NET symbols and bound arguments, including aliases, named arguments, target-typed `new`
+  and calls inside helpers. Zero, parameters, fields and computed durations are checked. Recognizable
+  infinite waits such as `Timeout.Infinite`, constant `-1` milliseconds and `Timeout.InfiniteTimeSpan`
+  are skipped. For example, `Task.Delay(Timeout.Infinite, token)` can wait for cancellation.
+- A clock can be a `TimeProvider` or subtype available through a method or primary constructor parameter,
+  a readable instance field or property (including inherited members), a legal capture, or a readable
+  property directly on a parameter. Static functions cannot capture an outer clock.
+- EDFI1001 follows simple unchanged provider locals. A known concrete provider that inherits the real
+  `CreateTimer` still uses system timers even if it overrides timestamp reads. The analyzer skips providers
+  known only by their base type and providers that override `CreateTimer`, including fake timers.
+  In `clock ?? TimeProvider.System` it reports the fallback only when it can prove `clock` is null.
+- `CancelAfter` checks the new duration independently of construction. A timed source retains its
+  provider. An ordinary or linked source uses system time. The analyzer follows direct creation or one
+  unambiguous local definition, including an unchanged capture in a callback. It skips conflicting
+  writes, ref escapes and unknown origins.
+- Analysis is local. It does not trace arbitrary calls across methods or detect general races.
+  Timestamp reads, assignments, `WaitAsync`, unrelated APIs and calls that only configure a duration
+  are outside the rules. An indirect deadline can therefore go undetected.
+
+## Exceptions
+
+Reserve exceptions for independent hang guards or tests that intentionally exercise real timers or
+external systems. A guard must fail the test on expiry and must never establish the expected order
+or timeout. Explain the need at the call site. If suppression is necessary, disable only the affected
+ID around that operation and restore it immediately. For a false positive, fix the analyzer and add
+a regression test.
+
+## Run locally
+
+Run these commands from the repository root.
+
+```sh
+dotnet test src/shared/EdFi.TimingAnalyzers.Tests.Unit -c Release
+pwsh -File ./build-dms.ps1 Build -Configuration Release -LockedMode
+pwsh -File ./build-config.ps1 Build -Configuration Release -LockedMode
+```
+
+The [DMS workflow](../../../.github/workflows/on-dms-pullrequest.yml) runs the shared suite once in
+`build-dms-solution` after compilation and before staging. It requires a successful exit and a fresh
+TRX report with at least one test and every test passing. The
+[CMS workflow](../../../.github/workflows/on-config-pullrequest.yml) compiles the analyzer in
+`run-unit-tests`. An analyzer compilation error blocks both builds.
