@@ -193,6 +193,18 @@ public static class PublisherReaderSurveyPolicy
                 "reader-leaf-not-granted"
             ),
             new(
+                "ds61_domain_nested_without_a_parent_grant",
+                roots =>
+                {
+                    JsonObject domain = Domain(roots);
+                    roots.Remove(domain);
+                    JsonObject parent = Claim(roots, RelationshipBasedData);
+                    ClaimSetsOf(parent).Remove(ReaderOf(parent));
+                    parent["claims"]!.AsArray().Add(domain);
+                },
+                "reader-leaf-not-granted"
+            ),
+            new(
                 "survey_resource_long_s_alias_without_a_grant",
                 roots => roots.Add(new JsonObject { ["name"] = Leaf("\u017Furvey") }),
                 "reader-leaf-not-granted"
@@ -344,8 +356,15 @@ public static class PublisherReaderSurveyPolicy
                 {
                     JsonObject domain = Domain(roots);
                     roots.Remove(domain);
-                    JsonObject host = Claim(roots, Leaf("student"));
-                    host["claims"] = new JsonArray(domain);
+                    // A custom parent that grants the Reader nothing; the shipped student claim
+                    // would let the domain inherit the Reader's student grant.
+                    roots.Add(
+                        new JsonObject
+                        {
+                            ["name"] = "http://example.org/identity/claims/custom/container",
+                            ["claims"] = new JsonArray(domain),
+                        }
+                    );
                 },
                 "reader-leaf-not-granted"
             ),

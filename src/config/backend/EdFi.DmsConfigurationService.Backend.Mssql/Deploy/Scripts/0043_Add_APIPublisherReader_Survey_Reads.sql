@@ -12,7 +12,8 @@
 --   * A populated catalog without a stored hierarchy, with an empty hierarchy, without the survey
 --     domain or without the Reader catalog identity is not applicable and is left unchanged with a
 --     diagnostic. An applicable catalog must hold exactly one survey domain: at the root (DS 6.1),
---     directly under relationshipBasedData (DS 5.2) or at a custom placement.
+--     directly under relationshipBasedData (DS 5.2) or at a custom placement. A nested domain is
+--     DS 5.2 only when the catalog holds a tpdm survey resource and no DS 6.1-only ed-fi one.
 --     Only root-domain catalogs require exactly one catalog claim set equivalent to the Reader.
 --   * Root domain: only the missing Read / ReadChanges action objects are appended, in that order;
 --     the assignment is created only when absent.
@@ -185,17 +186,27 @@ BEGIN TRY
     END;
 
     -- DMS matches resource claims with InvariantCultureIgnoreCase, which SQL cannot reproduce. The
-    -- skeleton drops non-ASCII characters (ignorable characters) after folding the long s and the
-    -- Kelvin sign to s and k, so a name that DMS could treat as a survey resource is also selected
-    -- as one. That can only over-select; it never hides a claim that DMS would apply.
+    -- skeleton folds the long s and the Kelvin sign to s and k and drops only the characters a
+    -- culture-aware comparison ignores (control and default-ignorable code points). A name with any
+    -- other non-ASCII character, such as an accented letter, is therefore never a survey resource.
+    -- The fold can over-select a name that is exactly a survey claim plus ignorable characters, never
+    -- under-select one that DMS would apply. Supplementary tag characters are removed as UTF-16
+    -- code units: the DB40 high surrogate and every low surrogate.
+    DECLARE @ignorable NVARCHAR(200) = CONCAT(
+        N'%[', NCHAR(1), N'-', NCHAR(31), NCHAR(127), N'-', NCHAR(159), NCHAR(173), NCHAR(847), NCHAR(1564),
+        NCHAR(4447), NCHAR(4448), NCHAR(6068), NCHAR(6069), NCHAR(6155), N'-', NCHAR(6159),
+        NCHAR(8203), N'-', NCHAR(8207), NCHAR(8234), N'-', NCHAR(8238), NCHAR(8288), N'-', NCHAR(8303),
+        NCHAR(12644), NCHAR(65024), N'-', NCHAR(65039), NCHAR(65279), NCHAR(65440), NCHAR(65520), N'-',
+        NCHAR(65528), NCHAR(56128), NCHAR(56320), N'-', NCHAR(57343), N']%');
+
     UPDATE #Nodes
     SET NameSkeleton = REPLACE(REPLACE(NameValue COLLATE Latin1_General_100_BIN2, NCHAR(383), N's'), NCHAR(8490), N'k')
     WHERE NameType = 1;
 
-    WHILE EXISTS (SELECT 1 FROM #Nodes WHERE PATINDEX(N'%[^ -~]%' COLLATE Latin1_General_100_BIN2, NameSkeleton) > 0)
+    WHILE EXISTS (SELECT 1 FROM #Nodes WHERE PATINDEX(@ignorable COLLATE Latin1_General_100_BIN2, NameSkeleton) > 0)
         UPDATE #Nodes
-        SET NameSkeleton = STUFF(NameSkeleton, PATINDEX(N'%[^ -~]%' COLLATE Latin1_General_100_BIN2, NameSkeleton), 1, N'')
-        WHERE PATINDEX(N'%[^ -~]%' COLLATE Latin1_General_100_BIN2, NameSkeleton) > 0;
+        SET NameSkeleton = STUFF(NameSkeleton, PATINDEX(@ignorable COLLATE Latin1_General_100_BIN2, NameSkeleton), 1, N'')
+        WHERE PATINDEX(@ignorable COLLATE Latin1_General_100_BIN2, NameSkeleton) > 0;
 
     -- Structure that every classification relies on, wherever the node is.
     SELECT TOP (1) @loc = Path FROM #Nodes WHERE NodeType <> 5 ORDER BY Path;
@@ -277,11 +288,31 @@ BEGIN TRY
     ELSE
         SET @placement = N'custom';
 
+    -- DS 5.2 is recognized by its tpdm survey resources and the absence of the DS 6.1 ed-fi ones. A
+    -- nested domain without that evidence is a customized DS 6.1 catalog and is validated.
     IF @placement = N'nested'
     BEGIN
-        PRINT CONCAT(@script, N': DS 5.2 survey domain; not applicable, catalog unchanged.');
-        COMMIT TRANSACTION;
-        RETURN;
+        IF EXISTS (
+                SELECT 1 FROM #Nodes n
+                WHERE UPPER(n.NameSkeleton) IN (
+                    N'HTTP://ED-FI.ORG/IDENTITY/CLAIMS/ED-FI/SURVEYRESPONSEPERSONTARGETASSOCIATION',
+                    N'HTTP://ED-FI.ORG/IDENTITY/CLAIMS/ED-FI/SURVEYSECTIONRESPONSEPERSONTARGETASSOCIATION',
+                    N'HTTP://ED-FI.ORG/IDENTITY/CLAIMS/ED-FI/SURVEYSECTIONAGGREGATERESPONSE')
+            )
+           OR NOT EXISTS (
+                SELECT 1 FROM #Nodes n
+                WHERE DATALENGTH(n.NameSkeleton) = DATALENGTH(RTRIM(n.NameSkeleton))
+                  AND UPPER(n.NameSkeleton) IN (
+                    N'HTTP://ED-FI.ORG/IDENTITY/CLAIMS/TPDM/SURVEYRESPONSEPERSONTARGETASSOCIATION',
+                    N'HTTP://ED-FI.ORG/IDENTITY/CLAIMS/TPDM/SURVEYSECTIONRESPONSEPERSONTARGETASSOCIATION')
+            )
+            SET @placement = N'custom';
+        ELSE
+        BEGIN
+            PRINT CONCAT(@script, N': DS 5.2 survey domain; not applicable, catalog unchanged.');
+            COMMIT TRANSACTION;
+            RETURN;
+        END;
     END;
 
     -- A root-domain upgrade needs an unambiguous catalog identity for its new grant.

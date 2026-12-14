@@ -924,6 +924,64 @@ public class Given_PublisherReaderSurvey_a_compatible_custom_catalog
             await catalog.Database.DropAsync();
         }
     }
+
+    [Test]
+    public async Task It_validates_a_ds61_domain_nested_under_relationshipBasedData_that_keeps_its_grant()
+    {
+        SurveyCatalog catalog = new();
+        try
+        {
+            await catalog.PrepareAsync("6.1", oldCatalog: false);
+            await catalog.MutateAsync(roots =>
+            {
+                JsonObject domain = Domain(roots);
+                roots.Remove(domain);
+                Claim(roots, RelationshipBasedData)["claims"]!.AsArray().Add(domain);
+            });
+            SurveyCatalog.State before = await catalog.SnapshotAsync();
+
+            catalog.DeployOk();
+
+            SurveyCatalog.State after = await catalog.SnapshotAsync();
+            after.Hierarchy.Should().Equal(before.Hierarchy, "token and audits included");
+            after.Journal.Should().Equal(before.Journal.Append(SurveyCatalog.ScriptName));
+            SortedDictionary<string, string> reader = await catalog.EffectiveAsync(Reader);
+            foreach (string resource in Leaves("6.1"))
+            {
+                reader[resource].Should().Be("Read=NamespaceBased;ReadChanges=NamespaceBased", resource);
+            }
+        }
+        finally
+        {
+            await catalog.Database.DropAsync();
+        }
+    }
+
+    [Test]
+    public async Task It_does_not_treat_a_distinct_unicode_custom_claim_as_a_survey_resource()
+    {
+        SurveyCatalog catalog = new();
+        try
+        {
+            const string Custom = "http://ed-fi.org/identity/claims/ed-fi/survey\u00E9";
+            await catalog.PrepareAsync("6.1", oldCatalog: true);
+            await catalog.MutateAsync(roots => roots.Add(new JsonObject { ["name"] = Custom }));
+            JsonArray before = await catalog.RootsAsync();
+            SurveyCatalog.State stateBefore = await catalog.SnapshotAsync();
+
+            catalog.DeployOk();
+
+            JsonNode.DeepEquals(WithoutReader(await catalog.RootsAsync()), before).Should().BeTrue();
+            (await catalog.EffectiveAsync(Reader)).Should().NotContainKey(Custom);
+            (await catalog.SnapshotAsync())
+                .Journal.Should()
+                .Equal(stateBefore.Journal.Append(SurveyCatalog.ScriptName));
+        }
+        finally
+        {
+            await catalog.Database.DropAsync();
+        }
+    }
 }
 
 internal sealed record SurveyConflictCase(

@@ -18,7 +18,10 @@
 --   * Root domain: only the missing Read / ReadChanges action objects are appended, in that order,
 --     to the Reader assignment, which is created only when absent. A compatible assignment keeps its
 --     spelling, action objects and order.
---   * Nested domain (DS 5.2): diagnostic no-op; existing policy is not audited or changed.
+--   * Nested domain (DS 5.2): diagnostic no-op; existing policy is not audited or changed. A nested
+--     domain is DS 5.2 only when the catalog holds a tpdm survey resource and no DS 6.1-only ed-fi
+--     one; otherwise it is a custom placement.
+--   * Skips are reported as a result set ("Migration0043Skipped") so the DbUp log shows the reason.
 --   * Custom placement: nothing is patched; the existing policy must already pass the check below.
 --   * For a root or custom domain, the resulting effective Reader policy of every domain leaf and
 --     every shipped survey resource that exists (including custom placements; an omitted resource
@@ -42,6 +45,9 @@
 BEGIN;
 LOCK TABLE "dmscs"."ClaimSet" IN SHARE MODE;
 LOCK TABLE "dmscs"."ClaimsHierarchy" IN EXCLUSIVE MODE;
+-- A skip reason is returned as a result set after the block: DbUp logs result sets, not notices.
+DROP TABLE IF EXISTS pg_temp."dms1677_outcome";
+CREATE TEMP TABLE "dms1677_outcome" (reason text NOT NULL) ON COMMIT DROP;
 DO $migration$
 DECLARE
     c_script constant text := '0043_Add_APIPublisherReader_Survey_Reads';
@@ -58,6 +64,16 @@ DECLARE
         'http://ed-fi.org/identity/claims/ed-fi/surveyResponsePersonTargetAssociation',
         'http://ed-fi.org/identity/claims/ed-fi/surveySectionResponsePersonTargetAssociation',
         'http://ed-fi.org/identity/claims/ed-fi/surveySectionAggregateResponse'
+    ];
+    -- Resources that only the DS 6.1 standard ships under ed-fi, and the DS 5.2 tpdm counterparts.
+    c_ds61_only constant text[] := ARRAY[
+        'http://ed-fi.org/identity/claims/ed-fi/surveyResponsePersonTargetAssociation',
+        'http://ed-fi.org/identity/claims/ed-fi/surveySectionResponsePersonTargetAssociation',
+        'http://ed-fi.org/identity/claims/ed-fi/surveySectionAggregateResponse'
+    ];
+    c_ds52_marks constant text[] := ARRAY[
+        'http://ed-fi.org/identity/claims/tpdm/surveyResponsePersonTargetAssociation',
+        'http://ed-fi.org/identity/claims/tpdm/surveySectionResponsePersonTargetAssociation'
     ];
     load_sql constant text := $load$
         INSERT INTO pg_temp."dms1677_nodes" (path, parent_path, depth, node, child_count)
@@ -108,14 +124,14 @@ BEGIN
     SELECT count(*) INTO hierarchy_rows FROM "dmscs"."ClaimsHierarchy";
 
     IF claim_set_rows = 0 AND hierarchy_rows = 0 THEN
-        RAISE NOTICE '%: claims tables are empty; the first claims load supplies the Reader policy.', c_script;
+        INSERT INTO pg_temp."dms1677_outcome" (reason) VALUES (format('%s: claims tables are empty; the first claims load supplies the Reader policy.', c_script));
         RETURN;
     END IF;
 
     -- CMS starts without a stored hierarchy (authorization metadata answers 404 until one is
     -- loaded), so a populated catalog without one has no survey policy to migrate.
     IF hierarchy_rows = 0 THEN
-        RAISE NOTICE '%: hierarchy-missing; no stored claims hierarchy to migrate, catalog unchanged.', c_script;
+        INSERT INTO pg_temp."dms1677_outcome" (reason) VALUES (format('%s: hierarchy-missing; no stored claims hierarchy to migrate, catalog unchanged.', c_script));
         RETURN;
     END IF;
     IF hierarchy_rows > 1 THEN
@@ -129,7 +145,7 @@ BEGIN
         RAISE EXCEPTION '%: hierarchy-not-array (hierarchy %, location root)', c_script, hierarchy_id;
     END IF;
     IF jsonb_array_length(doc) = 0 THEN
-        RAISE NOTICE '%: hierarchy-empty; no claims to migrate, catalog unchanged.', c_script;
+        INSERT INTO pg_temp."dms1677_outcome" (reason) VALUES (format('%s: hierarchy-empty; no claims to migrate, catalog unchanged.', c_script));
         RETURN;
     END IF;
 
@@ -171,7 +187,7 @@ BEGIN
     WHERE ((n.node ->> 'name') COLLATE "C") ~ '^[ -~]*$'
       AND upper((n.node ->> 'name') COLLATE "C") = upper(c_domain COLLATE "C");
     IF domain_rows = 0 THEN
-        RAISE NOTICE '%: survey-domain-missing; not applicable, catalog unchanged.', c_script;
+        INSERT INTO pg_temp."dms1677_outcome" (reason) VALUES (format('%s: survey-domain-missing; not applicable, catalog unchanged.', c_script));
         RETURN;
     END IF;
 
@@ -181,7 +197,7 @@ BEGIN
     WHERE ("ClaimSetName" COLLATE "C") ~ '^[ -~]*$'
       AND upper("ClaimSetName" COLLATE "C") = upper(c_reader COLLATE "C");
     IF reader_rows = 0 THEN
-        RAISE NOTICE '%: reader-catalog-missing; not applicable, catalog unchanged.', c_script;
+        INSERT INTO pg_temp."dms1677_outcome" (reason) VALUES (format('%s: reader-catalog-missing; not applicable, catalog unchanged.', c_script));
         RETURN;
     END IF;
     IF domain_rows > 1 THEN
@@ -192,7 +208,6 @@ BEGIN
     FROM pg_temp."dms1677_nodes" n
     WHERE ((n.node ->> 'name') COLLATE "C") ~ '^[ -~]*$'
       AND upper((n.node ->> 'name') COLLATE "C") = upper(c_domain COLLATE "C");
-    loc := domain_path::text;
 
     -- Placement: the DS 6.1 root, directly beneath a root relationshipBasedData (DS 5.2), or a
     -- custom placement whose existing policy is validated but never changed.
@@ -209,9 +224,40 @@ BEGIN
         placement := 'custom';
     END IF;
 
+    -- DMS matches resource claims with InvariantCultureIgnoreCase, which SQL cannot reproduce. The
+    -- skeleton folds the long s and the Kelvin sign to s and k and drops only the characters a
+    -- culture-aware comparison ignores (control and default-ignorable code points). A name with any
+    -- other non-ASCII character, such as an accented letter, is therefore never a survey resource.
+    -- The fold can over-select a name that is exactly a survey claim plus ignorable characters, never
+    -- under-select one that DMS would apply.
+    DROP TABLE IF EXISTS pg_temp."dms1677_names";
+    CREATE TEMP TABLE "dms1677_names" ON COMMIT DROP AS
+    SELECT n.path,
+           upper(regexp_replace(
+               replace(replace(n.node ->> 'name', chr(383), 's'), chr(8490), 'k'),
+               '[\u0001-\u001F\u007F-\u009F\u00AD\u034F\u061C\u115F\u1160\u17B4\u17B5\u180B-\u180F'
+               || '\u200B-\u200F\u202A-\u202E\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\uFFA0\uFFF0-\uFFF8'
+               || '\U000E0000-\U000E0FFF]',
+               '', 'g') COLLATE "C") AS skeleton
+    FROM pg_temp."dms1677_nodes" n
+    WHERE jsonb_typeof(n.node -> 'name') = 'string';
+
+    -- DS 5.2 is recognized by its tpdm survey resources and the absence of the DS 6.1 ed-fi ones. A
+    -- nested domain without that evidence is a customized DS 6.1 catalog and is validated.
     IF placement = 'nested' THEN
-        RAISE NOTICE '%: DS 5.2 survey domain; not applicable, catalog unchanged.', c_script;
-        RETURN;
+        IF EXISTS (
+            SELECT 1 FROM pg_temp."dms1677_names" s
+            WHERE s.skeleton IN (SELECT upper(r COLLATE "C") FROM unnest(c_ds61_only) r)
+        ) OR NOT EXISTS (
+            SELECT 1 FROM pg_temp."dms1677_names" s
+            WHERE s.skeleton IN (SELECT upper(r COLLATE "C") FROM unnest(c_ds52_marks) r)
+        ) THEN
+            placement := 'custom';
+        ELSE
+            INSERT INTO pg_temp."dms1677_outcome" (reason)
+            VALUES (format('%s: DS 5.2 survey domain; not applicable, catalog unchanged.', c_script));
+            RETURN;
+        END IF;
     END IF;
 
     -- A root-domain upgrade needs an unambiguous catalog identity for its new grant.
@@ -220,21 +266,16 @@ BEGIN
     END IF;
 
     -- Validate every domain leaf and every shipped survey resource that exists, even when a custom
-    -- hierarchy places it elsewhere; an intentionally omitted resource is left alone. DMS matches
-    -- resource claims with InvariantCultureIgnoreCase, which SQL cannot reproduce, so a name is also
-    -- treated as a match when it equals a survey resource once non-ASCII characters are dropped
-    -- (ignorable characters) and the long s and Kelvin sign are folded to s and k. That can only
-    -- over-select, so it never hides a claim that DMS would apply. Ancestors supply grants and
-    -- defaults to the resolver.
+    -- hierarchy places it elsewhere; an intentionally omitted resource is left alone. Ancestors
+    -- supply grants and defaults to the resolver.
     DROP TABLE IF EXISTS pg_temp."dms1677_targets";
     CREATE TEMP TABLE "dms1677_targets" ON COMMIT DROP AS
     SELECT n.path FROM pg_temp."dms1677_nodes" n
     WHERE (n.path[1:cardinality(domain_path)] = domain_path AND n.child_count = 0)
-       OR upper(regexp_replace(
-              replace(replace(n.node ->> 'name', chr(383), 's'), chr(8490), 'k'),
-              '[^ -~]', '', 'g') COLLATE "C") IN (
-              SELECT upper(r COLLATE "C") FROM unnest(c_resources) r
-          );
+       OR n.path IN (
+           SELECT s.path FROM pg_temp."dms1677_names" s
+           WHERE s.skeleton IN (SELECT upper(r COLLATE "C") FROM unnest(c_resources) r)
+       );
 
     SELECT t.path::text INTO loc FROM pg_temp."dms1677_targets" t
     JOIN pg_temp."dms1677_nodes" n ON n.path = t.path
@@ -369,7 +410,7 @@ BEGIN
                   AND a.value -> 'authorizationStrategies' -> 0 ->> 'name' = 'NamespaceBased'
             ) THEN
                 RAISE EXCEPTION '%: domain-default-incompatible (hierarchy %, location %, action %)',
-                    c_script, hierarchy_id, loc, expected_name;
+                    c_script, hierarchy_id, domain_path::text, expected_name;
             END IF;
         END LOOP;
 
@@ -389,12 +430,12 @@ BEGIN
             FOR act IN SELECT a.value FROM jsonb_array_elements(reader_actions) a(value) LOOP
                 IF act.value ->> 'name' NOT IN ('Read', 'ReadChanges') THEN
                     RAISE EXCEPTION '%: reader-action-unsupported (hierarchy %, location %)',
-                        c_script, hierarchy_id, loc;
+                        c_script, hierarchy_id, domain_path::text;
                 END IF;
                 IF jsonb_typeof(act.value -> 'authorizationStrategyOverrides') = 'array'
                    AND jsonb_array_length(act.value -> 'authorizationStrategyOverrides') > 0 THEN
                     RAISE EXCEPTION '%: reader-override (hierarchy %, location %, action %)',
-                        c_script, hierarchy_id, loc, act.value ->> 'name';
+                        c_script, hierarchy_id, domain_path::text, act.value ->> 'name';
                 END IF;
             END LOOP;
 
@@ -526,4 +567,5 @@ BEGIN
     END IF;
 END
 $migration$;
+SELECT reason AS "Migration0043Skipped" FROM pg_temp."dms1677_outcome";
 COMMIT;

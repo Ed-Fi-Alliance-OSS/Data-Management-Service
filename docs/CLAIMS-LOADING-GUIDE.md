@@ -773,7 +773,10 @@ under a custom parent is never changed; it is accepted only when its effective R
 passes that check. The upgrade does not move resources or add grants outside the root survey domain.
 Empty catalogs use the configured source on first load. Catalogs without a stored hierarchy, with an
 empty hierarchy, without the survey domain or without the Reader identity, and DS 5.2 nested survey
-domains, are left unchanged with a diagnostic.
+domains, are left unchanged with a diagnostic. A nested domain counts as DS 5.2 only when the catalog
+holds the `tpdm` survey association claims and none of the DS 6.1 `ed-fi` ones; any other nested
+domain is validated like a custom placement. On PostgreSQL the skip reason is returned as a result
+set (`Migration0043Skipped`), which the deployment log records.
 
 Conflicting root policies stop deployment without changing the hierarchy or journaling the script.
 The error identifies the hierarchy location and conflict, such as a Reader write grant, override, or
@@ -797,10 +800,13 @@ two-action assignment (and, for DS 6.1, the namespace defaults) before replacing
 starts from the corrected embedded base, subject to its custom fragments. `GET /management/current-claims`
 returns the document held by the serving process, which may predate the database correction or differ
 from the configured source after an upload. Verify the persisted Reader policy with
-`GET /v3/authorizationMetadata?claimSetName=EdFiAPIPublisherReader`. On DS 6.1, all nine shipped
-survey leaves should have exactly `Read` and `ReadChanges`, each with `NamespaceBased` authorization,
-granted directly on the survey domain. On DS 5.2 the same two actions are inherited from
-`relationshipBasedData` and the eight survey leaves keep that inherited policy.
+`GET /v3/authorizationMetadata?claimSetName=EdFiAPIPublisherReader`. That endpoint lists leaf
+resources with their effective actions and strategies, and those are what to verify: every shipped
+survey leaf present (nine on DS 6.1, eight on DS 5.2) should have exactly `Read` and `ReadChanges`,
+each with `NamespaceBased` authorization. Where the grant sits is a separate matter. In the shipped
+DS 6.1 claims it is assigned directly on the survey domain; in the shipped DS 5.2 claims it is
+inherited from `relationshipBasedData`. A compatible custom catalog may place grants elsewhere, and
+the endpoint does not show where.
 Reconcile any downloaded document before uploading it; a database upgrade does not update it.
 
 **Activation.** The Configuration Service reads the stored policy on every request, but the Data
