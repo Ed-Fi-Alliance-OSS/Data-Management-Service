@@ -130,7 +130,7 @@ public class MssqlAdminConnectionTests
     /// before disposal, so only the driver ending its login can close the socket.
     /// </summary>
     [TestFixture]
-    public class Given_an_open_abandoned_while_its_login_never_answers
+    public class Given_cancellation_on_accept_while_the_login_never_answers
     {
         // Guards a hang only: on the fixed code the driver ends the login one second after it starts.
         private static readonly TimeSpan _hangGuard = TimeSpan.FromMinutes(2);
@@ -144,7 +144,9 @@ public class MssqlAdminConnectionTests
             // Cancel on accept, without waiting for the test thread to resume during the real login.
             _server = new(_caller.CancelAsync);
 
-            // The wait's own bound never expires on this clock, so the caller's cancellation abandons the open.
+            // Freeze the application deadline. SqlClient's physical login still runs on real time and
+            // can time out before the cancellation is processed. DmsBoundedConnectionOpenTests exercises
+            // caller cancellation with a driver that stays pending.
             MssqlAdminConnection connection = new(
                 $"Server=127.0.0.1,{_server.Port};User Id=dms_admin;Password=x;Connect Timeout=0;Encrypt=false;TrustServerCertificate=true",
                 TimeSpan.FromSeconds(1),
@@ -162,12 +164,20 @@ public class MssqlAdminConnectionTests
         }
 
         [Test]
-        public void It_ends_the_callers_wait() =>
+        public void It_ends_the_wait_with_caller_cancellation_or_a_SqlClient_login_timeout()
+        {
+            if (_outcome is SqlException loginFailure)
+            {
+                loginFailure.Number.Should().Be(MssqlErrorClassifier.ClientTimeout);
+                return;
+            }
+
             _outcome
                 .Should()
                 .BeAssignableTo<OperationCanceledException>()
                 .Which.CancellationToken.Should()
                 .Be(_caller.Token);
+        }
 
         [Test]
         public async Task It_ends_the_physical_login_and_closes_its_socket()
