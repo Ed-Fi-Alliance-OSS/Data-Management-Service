@@ -47,7 +47,7 @@ internal sealed class ConfigurableClaimSetProvider(
                     .Select(action => (Action: action, StrategyNames: resolveStrategyNames(resource, action)))
                     .Where(static grant => grant.StrategyNames is not null)
                     .Select(grant => new ResourceClaim(
-                        Name: $"{Conventions.EdFiOdsResourceClaimBaseUri}/{resource.ProjectName.ToLowerInvariant()}/{resource.ResourceName.ToLowerInvariant()}",
+                        Name: $"{Conventions.EdFiOdsResourceClaimBaseUri}/{resource.ProjectEndpointName}/{resource.ResourceName.ToLowerInvariant()}",
                         Action: grant.Action,
                         AuthorizationStrategies:
                         [

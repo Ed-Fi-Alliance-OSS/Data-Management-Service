@@ -844,6 +844,31 @@ public static partial class ParityScenarioCatalog
             "PUT and a POST that updates, omitting one of two descriptor-keyed addresses that differ only by descriptor, delete it with its Sample extension and keep the other's.",
             "It_deletes_an_omitted_address_and_its_extension_beside_a_kept_address"
         ),
+        InlinedCommonExtension(
+            "RoundTrip",
+            "POST then GET of a StudentAcademicRecord returns both its resource extension and the ClassRanking common extension, each stored in its own extension table.",
+            "It_round_trips_the_resource_and_class_ranking_extensions"
+        ),
+        InlinedCommonExtension(
+            "ResourceExtensionRemoved",
+            "A PUT that omits the resource extension deletes its row and keeps the ClassRanking common extension.",
+            "It_keeps_the_class_ranking_extension_when_an_update_removes_the_resource_extension"
+        ),
+        InlinedCommonExtension(
+            "ClassRankingExtensionRemoved",
+            "A PUT that omits the ClassRanking common extension deletes its row and keeps the resource extension and the ClassRanking values.",
+            "It_keeps_the_resource_extension_when_an_update_removes_the_class_ranking_extension"
+        ),
+        InlinedCommonExtension(
+            "ClassRankingRemoved",
+            "A PUT that omits ClassRanking deletes its common extension row and keeps the resource extension.",
+            "It_removes_the_class_ranking_extension_with_the_class_ranking"
+        ),
+        InlinedCommonExtension(
+            "RequiredDescriptorMissing",
+            "A POST whose ClassRanking common extension omits its required descriptor is rejected with 400 and stores no extension row.",
+            "It_rejects_a_class_ranking_extension_without_its_required_descriptor"
+        ),
         Api(
             "Api/RejectedProfile/NamedRejectedProfileRefused",
             "GET, PUT and POST requests naming a rejected profile return 406 invalid-profile-usage. The stored school keeps its name after the refused PUT, and the refused POST stores nothing.",
@@ -903,6 +928,20 @@ public static partial class ParityScenarioCatalog
             $"AlignedExtensionUnderDescriptorKeyedItemProfileScenario.{method}",
             method,
             fixtureSuffix: "AlignedExtensionUnderDescriptorKeyedItemProfile"
+        );
+
+    /// <summary>
+    /// A row for a StudentAcademicRecord with both its resource extension and a ClassRanking common
+    /// extension, covered by mirrored fixtures declared in the
+    /// <c>Given_{Engine}_InlinedCommonExtension.cs</c> wrapper files.
+    /// </summary>
+    private static ParityScenario InlinedCommonExtension(string name, string contract, string method) =>
+        Api(
+            $"Api/InlinedCommonExtension/{name}",
+            contract,
+            $"InlinedCommonExtensionScenario.{method}",
+            method,
+            fixtureSuffix: "InlinedCommonExtension"
         );
 
     private static ParityScenario Api(
