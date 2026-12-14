@@ -535,6 +535,35 @@ Complete the following against the final release revision:
    PostgreSQL-only and cross-engine provisioning CI lanes to pass with the new version/checksum
    selections. A matching schema hash alone does not verify this physical layout.
 
+### Extension tables for inlined objects and required extension members (8.1.1)
+
+Release 8.1.1 changes two extension mappings
+([DMS-1726](https://edfi.atlassian.net/browse/DMS-1726)).
+
+When several extension sites of one project share a base table, each site inside an inlined
+object gets its own table that adds the object's name. Student Transcript, for example, stores
+`$.classRanking._ext.samplestudenttranscript` in
+`samplestudenttranscript.StudentAcademicRecordExtensionClassRanking`, beside
+`StudentAcademicRecordExtension`. A site that is alone at its base table keeps its 8.1.0 table and
+child table names.
+
+An extension column's requiredness now comes from `jsonSchemaForInsert` within its extension row,
+as reference columns already did. A required scalar or descriptor member is `NOT NULL`, and an
+optional `_ext`, project object or enclosing object only decides whether the row exists. Optional
+and `x-nullable` members, and members of an optional or `x-nullable` object inside the row, stay
+nullable. In the Sample extension, `OnBusRoute` becomes `NOT NULL` in
+`sample.ContactExtensionAddress` and
+`sample.StudentEducationOrganizationAssociationExtensionAddress`. Required members of custom
+extensions change the same way.
+
+Neither change bumps `RelationalMappingVersion` (`v3`) or changes `EffectiveSchemaHash` for the
+same inputs. Provisioning is [create-only](#create-only-guardrails-and-reruns), so an existing
+database keeps its nullable columns. To find affected columns, run `ddl emit` for the database's
+exact core and extension schema set with the 8.1.1 tool and with the build that provisioned it,
+and compare the extension tables. Check those columns for NULLs before carrying data forward.
+Then, to enforce the constraints, provision a fresh database or restore a compatible template
+rebuilt for 8.1.1 (see [reprovisioning](#reprovisioning-and-legacy-data-carry-forward)).
+
 ### Descriptor catalog checks and template handoff
 
 Use the reusable [compact descriptor catalog assertions](../eng/DatabaseTemplates/Compact-Descriptor.md)
