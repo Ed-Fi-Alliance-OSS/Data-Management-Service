@@ -1,0 +1,178 @@
+{
+  "packageId": "EdFi.Api.ConfigurationService",
+  "builds": {
+    "source": {
+      "tag": "v8.1.0",
+      "commit": "59937bba526a39526649b0071ceb3342ab359387",
+      "version": "8.1.0",
+      "packageSha256": "8ee1e792615cb4b0e37dd2c1c9365b40da48a634f53589cf54787cda23b265db"
+    },
+    "target": {
+      "tag": "cs-pre-8.1.1-alpha.0.43",
+      "commit": "5d6481323551fb992c73cfc4206e6a5639edb0e3",
+      "version": "8.1.1-alpha.0.43",
+      "packageSha256": "74473c26566e7d6b80896d76f321f018315d9e3341c5f6f346974bf74306d4d6"
+    }
+  },
+  "providers": {
+    "Postgresql": {
+      "journalTable": "public.\"dmscs_SchemaVersions\"",
+      "referenceEngine": {
+        "version": "PostgreSQL 18.6 on x86_64-pc-linux-musl, compiled by gcc (Alpine 15.2.0) 15.2.0, 64-bit",
+        "image": "postgres@sha256:9ba53c7d41ea093baf5c1ba635ba5434c4f979880527d49bb7d9237d3193085b",
+        "encoding": "UTF8",
+        "collation": "en_US.utf8"
+      },
+      "source": {
+        "assembly": "EdFi.DmsConfigurationService.Backend.Postgresql, Version=8.1.0.0, Culture=neutral, PublicKeyToken=null",
+        "informationalVersion": "8.1.0+59937bba526a39526649b0071ceb3342ab359387",
+        "sha256": "6dc885dae162100fbb1e1a1b79e55aa5c5298ecc04e04456c30d5f6b7a479f8f",
+        "gitObjects": {
+          "Deploy": "148cfbcee584441cb4ba8669cdf89871ebf70e05",
+          "EdFi.DmsConfigurationService.Backend.Postgresql.csproj": "9bf79ee6c481bc30eb3215f847b3cb83f02d8bf6",
+          "packages.lock.json": "df9c78a14c24e3c1ab85241f5737b81a4773724e"
+        }
+      },
+      "baselineScripts": {
+        "EdFi.DmsConfigurationService.Backend.Postgresql.Deploy.Scripts.0000_Create_CMS_Schema.sql": "1028282117a3b6a39a8087fe066c0a5783c9be79c1657dce7921c36ee77acd01",
+        "EdFi.DmsConfigurationService.Backend.Postgresql.Deploy.Scripts.0001_Create_Vendor_Table.sql": "70e47e7f93dd24dc40d10dfbe1095e6d77355cba22e68eb65c2762d5dd07435e",
+        "EdFi.DmsConfigurationService.Backend.Postgresql.Deploy.Scripts.0002_Create_Application_Table.sql": "d7d38122a365054169dc19348b4d945071d8beecb38a9f4ac15f9ac5e0c09db5",
+        "EdFi.DmsConfigurationService.Backend.Postgresql.Deploy.Scripts.0003_Create_ApiClient_Table.sql": "8fd9cb6d35eeb6056e682336d286f73abb92925f6759bbcf3d4a14fbba18710f",
+        "EdFi.DmsConfigurationService.Backend.Postgresql.Deploy.Scripts.0004_Create_ClaimSet_Table.sql": "37b275f3f6747e176e9d8b9b949ea5d6d514a5d65ed5a25daf6b1e2659a19912",
+        "EdFi.DmsConfigurationService.Backend.Postgresql.Deploy.Scripts.0005_Create_AuthorizationStrategy_Table.sql": "5fb6d0a99f96d675d719a447a60f541674580d335cd91bee6210f43c28cdbac4",
+        "EdFi.DmsConfigurationService.Backend.Postgresql.Deploy.Scripts.0006_Create_ResourceClaim_Table.sql": "88a2bcbbb8262477cad27451ff05fd30fb4c31c297f754e244f2af9d2518589b",
+        "EdFi.DmsConfigurationService.Backend.Postgresql.Deploy.Scripts.0007_Create_ClaimsHierarchy_Table.sql": "1f904bc4ccc77e7567a5b033f6f4972f045b3353637a7f4ede9417f82928fd6b",
+        "EdFi.DmsConfigurationService.Backend.Postgresql.Deploy.Scripts.0008_Insert_AuthorizationStrategy.sql": "6903a82e154d5186bf56f813645373d3e7f68ce1d7159632b7b2cf497b29943f",
+        "EdFi.DmsConfigurationService.Backend.Postgresql.Deploy.Scripts.0009_Insert_ResourceClaim.sql": "a6106d47aa2d88cb0c094ae7825270a5b739dd88f553150d33cd8c85e069f43e",
+        "EdFi.DmsConfigurationService.Backend.Postgresql.Deploy.Scripts.0012_Create_openiddict_Application_Table.sql": "8c973dde90e69e2b76c5d1ef4f2d7d3d51760790a30b3364304d5e050bb4763f",
+        "EdFi.DmsConfigurationService.Backend.Postgresql.Deploy.Scripts.0013_Create_openiddict_Authorization_Table.sql": "bb107d2d28090ff084d1365ac0ecb3b7b9f9b2ed5440ad02a9f1072703c870cd",
+        "EdFi.DmsConfigurationService.Backend.Postgresql.Deploy.Scripts.0014_Create_openiddict_Scope_Table.sql": "51aa3e95f7d68ead50bc50b19cf06e00183d4dde6be739a11bb82a146ef2e406",
+        "EdFi.DmsConfigurationService.Backend.Postgresql.Deploy.Scripts.0015_Create_openiddict_Application_Scope_Table.sql": "81d2ffd8dfe46661529e475a03e23aa4255f19c4d7dabe19f5412582774ebac9",
+        "EdFi.DmsConfigurationService.Backend.Postgresql.Deploy.Scripts.0016_Create_openiddict_Token_Table.sql": "5d914a3b117bc3564faf40a9ccfa6d761fee62a243ad95c4d7011f9cedc41dfc",
+        "EdFi.DmsConfigurationService.Backend.Postgresql.Deploy.Scripts.0017_Create_openiddict_Role_Table.sql": "426722ef7ba2953ecce87d806808fbf9f0793c655aec09e74408e7e7524b07e6",
+        "EdFi.DmsConfigurationService.Backend.Postgresql.Deploy.Scripts.0018_Create_openiddict_Client_Rol_and_Claims.sql": "948a735768e58d3944304d910e07aad801aa95c69aafb4ca2a623e9f61ea2e05",
+        "EdFi.DmsConfigurationService.Backend.Postgresql.Deploy.Scripts.0019_Create_OpenIdKeys_Table.sql": "a0b938e9034c812bd60cc76fdb9a9eb00165efccc254fff3f63e011bedf55f1e",
+        "EdFi.DmsConfigurationService.Backend.Postgresql.Deploy.Scripts.0020_Create_PgCrypto_Extension.sql": "184c25229d808969a73b668212561ef5ccf6c9503860d6653c73dc6cb4c2a828",
+        "EdFi.DmsConfigurationService.Backend.Postgresql.Deploy.Scripts.0021_Create_DataStore_Table.sql": "c3efaa569760e243343fbecdc31cf2b34b4d52306b2a8a7507367760a82793c0",
+        "EdFi.DmsConfigurationService.Backend.Postgresql.Deploy.Scripts.0022_Create_ApiClientDataStore_Table.sql": "5dd56a526a25693c9c0da54fbbeb53d4855bf6c404c5870a6099064ee965ab3b",
+        "EdFi.DmsConfigurationService.Backend.Postgresql.Deploy.Scripts.0022_Create_DataStoreContext_Table.sql": "434d44e8dc0fdd0fd7c950cd4d333a403b56f8d6c1d9f9074200724553b83a17",
+        "EdFi.DmsConfigurationService.Backend.Postgresql.Deploy.Scripts.0023_Create_DataStoreDerivative_Table.sql": "32b0577c920d21f329b111ea990366a0d005610313e59b0611e70b85eb82afc0",
+        "EdFi.DmsConfigurationService.Backend.Postgresql.Deploy.Scripts.0024_Create_Tenant_Table.sql": "a4d658b91edf496cd821c39a9a64f9c0295f70f5d783596eae1aad4db52da519",
+        "EdFi.DmsConfigurationService.Backend.Postgresql.Deploy.Scripts.0025_Add_TenantId_To_Tables.sql": "124b38093dea12f44cd0745ec1afad7404f92dbdcc2805896b033cb93c63119d",
+        "EdFi.DmsConfigurationService.Backend.Postgresql.Deploy.Scripts.0026_Create_Profile_Table.sql": "6722b41290246fcc6a006681831ef93973a3a1718a5a0b24c13904ced0fa82ec",
+        "EdFi.DmsConfigurationService.Backend.Postgresql.Deploy.Scripts.0027_Create_ProfileApplication_Table.sql": "a1ce4624523ddf837a43c9aa3b1a08859b19eb601d81d0f389ab2d63bedf5498",
+        "EdFi.DmsConfigurationService.Backend.Postgresql.Deploy.Scripts.0028_Add_DataStoreDerivative_Invariants.sql": "6d7203899a8cb1c00403a988dab86f9ee254c80fdaf157951f5a684f768433e0",
+        "EdFi.DmsConfigurationService.Backend.Postgresql.Deploy.Scripts.0028_Create_OwnershipToken_Tables.sql": "e0ad8563a7af114c4ebcec7bb858b1bf0bff9aaf5446fb7026076f11a806090d",
+        "EdFi.DmsConfigurationService.Backend.Postgresql.Deploy.Scripts.0029_Restrict_OwnershipToken_Tenant_FK.sql": "edf4039596871869c7d6afa4d7deb8e3125526332e007bde40f6ada01d668b5a",
+        "EdFi.DmsConfigurationService.Backend.Postgresql.Deploy.Scripts.0030_Restrict_OwnershipToken_Description.sql": "6f91fe064c8ca579c8f083f6ed658ceafc3056b50a404d0a05e0a1d077fb9c5a",
+        "EdFi.DmsConfigurationService.Backend.Postgresql.Deploy.Scripts.0031_Add_DataStore_Provider.sql": "defc8f38031680ba12fd32371f27412a4c6b47285c6fda509bdaac48bfe825ca",
+        "EdFi.DmsConfigurationService.Backend.Postgresql.Deploy.Scripts.0032_Alter_OpenIddictToken_ExpirationDate_TimeZone.sql": "a8f2d2deed2f70700a656607ffa8097ee3f139a708839ccbda969284b66b816b",
+        "EdFi.DmsConfigurationService.Backend.Postgresql.Deploy.Scripts.0032_Scope_Vendor_And_Profile_Names_By_Tenant.sql": "38c8a9ca5f33cb7861ac04a93c6f6284c25f76e4183bf8bceea4b1fe512d180a",
+        "EdFi.DmsConfigurationService.Backend.Postgresql.Deploy.Scripts.0033_Create_JobSchedule_Table.sql": "7cb9700888fc1929343a48e513c0c40a0320be312fed0daa28e7654c28e5ee33",
+        "EdFi.DmsConfigurationService.Backend.Postgresql.Deploy.Scripts.0034_Create_Job_Table.sql": "e1705c196a09d4c29c070865ee260533f97a216384e255a643caa0679c5807bb",
+        "EdFi.DmsConfigurationService.Backend.Postgresql.Deploy.Scripts.0035_Add_DataStore_And_ApiClient_Name_Uniqueness.sql": "5204d28fb1dfda11978cc3082c159aba7a6612977fb9e2f2fd92cc3240c0658c",
+        "EdFi.DmsConfigurationService.Backend.Postgresql.Deploy.Scripts.0036_Add_ApiClient_Identifier_Uniqueness.sql": "d0640c2cc656df642fc423f436140d4c9681914610a5cb68d01074640f117910",
+        "EdFi.DmsConfigurationService.Backend.Postgresql.Deploy.Scripts.0037_Widen_VendorNamespacePrefix.sql": "efbb5d48c12f9362360d977ce2942fe0933b4e41e8b21900038bbfb8cb991c22",
+        "EdFi.DmsConfigurationService.Backend.Postgresql.Deploy.Scripts.0038_Create_ApiClientEducationOrganization_Table.sql": "6c2477eb4f1563fafea992896d1cdb4aa9fe2f6964617c03aa8c2f05238678d1"
+      },
+      "target": {
+        "assembly": "EdFi.DmsConfigurationService.Backend.Postgresql, Version=8.1.1.43, Culture=neutral, PublicKeyToken=null",
+        "informationalVersion": "8.1.1-alpha.0.43+5d6481323551fb992c73cfc4206e6a5639edb0e3",
+        "sha256": "fe5561255ef030c820092f3b9698e17308855a4e814e82bd5f4f988976cac4ba",
+        "gitObjects": {
+          "Deploy": "c81417db89db084da083d021b0c17184168c9902",
+          "EdFi.DmsConfigurationService.Backend.Postgresql.csproj": "9bf79ee6c481bc30eb3215f847b3cb83f02d8bf6",
+          "packages.lock.json": "695a7b0e0a62986fdc53fb9a8412783543237a30"
+        }
+      },
+      "additionalScripts": {
+        "EdFi.DmsConfigurationService.Backend.Postgresql.Deploy.Scripts.0039_Add_DataStore_NameComparisonKey.sql": "298789dc3ce564a6d279abfc4e2bd13d83eb2facf1435c6c530ee9976ac9b819",
+        "EdFi.DmsConfigurationService.Backend.Postgresql.Deploy.Scripts.0039_Add_EducationOrganizationProjection_Claim.sql": "79fc15c7cb5f6e0dc9ffed8d71abb660f3cf3452e9a969af0a334febe5420623",
+        "EdFi.DmsConfigurationService.Backend.Postgresql.Deploy.Scripts.0040_Replace_DataStore_Name_Uniqueness.sql": "e020d83b534b9dc865b818d6e954a974598003747d6fa99bd5511a9a2b73dc79",
+        "EdFi.DmsConfigurationService.Backend.Postgresql.Deploy.Scripts.0041_Create_DataStoreManage_Table.sql": "76a2bb5928392440b5040d547f7514088890e46fa7f61a90ac10f6f861ed77df",
+        "EdFi.DmsConfigurationService.Backend.Postgresql.Deploy.Scripts.0042_Create_EducationOrganizationSnapshot_Tables.sql": "ee924e26f0aa7db531f900a02bf017174a41617e20f5a250b98c3a235ab294b8"
+      },
+      "excludedTargetSql": []
+    },
+    "Mssql": {
+      "journalTable": "dbo.dmscs_SchemaVersions",
+      "referenceEngine": {
+        "version": "Microsoft SQL Server 2025 (RTM-CU11) (KB5129223) - 17.0.5065.9 (X64)",
+        "image": "mcr.microsoft.com/mssql/server@sha256:05644dad1266ca3d445d1e8f6d2ebb9a6a03df9a39376e0f7b48917356dca9d9",
+        "collation": "SQL_Latin1_General_CP1_CI_AS",
+        "compatibility": 170,
+        "secondCollation": "Latin1_General_100_CS_AS"
+      },
+      "source": {
+        "assembly": "EdFi.DmsConfigurationService.Backend.Mssql, Version=8.1.0.0, Culture=neutral, PublicKeyToken=null",
+        "informationalVersion": "8.1.0+59937bba526a39526649b0071ceb3342ab359387",
+        "sha256": "4c0466b8527b193c9da85be96193229c339e209148e57d2e1da41644567cd867",
+        "gitObjects": {
+          "Deploy": "3f7fa176e43ddbd07ebdaf4f76a8c592af20cacf",
+          "EdFi.DmsConfigurationService.Backend.Mssql.csproj": "3d777d89f89d9fc0880aaeb3b2b16c12f88229ed",
+          "packages.lock.json": "964dfaeec1f9b03e7fc18e9bfb78e0c4eb59a69c"
+        }
+      },
+      "baselineScripts": {
+        "EdFi.DmsConfigurationService.Backend.Mssql.Deploy.Scripts.0000_Create_CMS_Schema.sql": "40c1d595131a93d29bedf1e7fdbb8cc21cf77706ab9e529c10a94669c8eb94a1",
+        "EdFi.DmsConfigurationService.Backend.Mssql.Deploy.Scripts.0001_Create_Vendor_Table.sql": "124c4e0ed8a656d71f0c6194a4e713e66d3fdf7e4ae57fa96445d06a8c32614c",
+        "EdFi.DmsConfigurationService.Backend.Mssql.Deploy.Scripts.0002_Create_Application_Table.sql": "023fd611d0161f465d8900d4d0a5b113fb26cc8d3d6ac8c22ce66d457561fb96",
+        "EdFi.DmsConfigurationService.Backend.Mssql.Deploy.Scripts.0003_Create_ApiClient_Table.sql": "d1e644a8b9914880280fae387f3a938af9f4c5d48345eb97c903dedd775b04d9",
+        "EdFi.DmsConfigurationService.Backend.Mssql.Deploy.Scripts.0004_Create_ClaimSet_Table.sql": "3292c2833a7efd6b4489ea44654ef9273fc400e2ce9b833ebfc7a0f951a4fe82",
+        "EdFi.DmsConfigurationService.Backend.Mssql.Deploy.Scripts.0005_Create_AuthorizationStrategy_Table.sql": "d72ee0bf36e40c538a19492f4639ed1ec691cef7e7ec0cce4b3c9edeacb2b15b",
+        "EdFi.DmsConfigurationService.Backend.Mssql.Deploy.Scripts.0006_Create_ResourceClaim_Table.sql": "271489ba5c59f1e910cc2bdbd37a299d29735eabf4b314e03e6c6a410a7c1cdb",
+        "EdFi.DmsConfigurationService.Backend.Mssql.Deploy.Scripts.0007_Create_ClaimsHierarchy_Table.sql": "265515a9a69e909913dfbfd7408e6f5fb1c6bc6af67a72a5b5c8e3d52e661551",
+        "EdFi.DmsConfigurationService.Backend.Mssql.Deploy.Scripts.0008_Insert_AuthorizationStrategy.sql": "a7cbbc95b93708541395be11833abb4cba9198707f74841109cf47502f15732d",
+        "EdFi.DmsConfigurationService.Backend.Mssql.Deploy.Scripts.0009_Insert_ResourceClaim.sql": "ae5d6378718bb7e06f126f69b524c37118cef47309ed0b97325fc4c1dc0db832",
+        "EdFi.DmsConfigurationService.Backend.Mssql.Deploy.Scripts.0012_Create_openiddict_Application_Table.sql": "4b4706e38951cb6c677fdbad5ca9b48ac4819a412c75cd01133e82413ac39784",
+        "EdFi.DmsConfigurationService.Backend.Mssql.Deploy.Scripts.0013_Create_openiddict_Authorization_Table.sql": "c4f3f001171bbd0f220dae4a75a7e6b77b370d96cada8672d455ddc647434cc3",
+        "EdFi.DmsConfigurationService.Backend.Mssql.Deploy.Scripts.0014_Create_openiddict_Scope_Table.sql": "eeca6255af097610dbf6e751e04ecaa699731be3865d54fa34677d233e6ef063",
+        "EdFi.DmsConfigurationService.Backend.Mssql.Deploy.Scripts.0015_Create_openiddict_Application_Scope_Table.sql": "aea57b464420040c6734021f509f7aa484bb1e313320435637cccaafcf5ba822",
+        "EdFi.DmsConfigurationService.Backend.Mssql.Deploy.Scripts.0016_Create_openiddict_Token_Table.sql": "cd7c1b51e714f87b195ea0bcf2e3994802e95247f2fe3247e3aff317edfe7d9d",
+        "EdFi.DmsConfigurationService.Backend.Mssql.Deploy.Scripts.0017_Create_openiddict_Role_Table.sql": "f8370620cf37382aef6ee2ec8234f31c3a4f0f9cdc8a2f67003ba707185c8cc9",
+        "EdFi.DmsConfigurationService.Backend.Mssql.Deploy.Scripts.0018_Create_openiddict_Client_Rol_and_Claims.sql": "dd4b1572364e753db3a79672dcf03336b731c55f2f2ed373a526166774e58798",
+        "EdFi.DmsConfigurationService.Backend.Mssql.Deploy.Scripts.0019_Create_OpenIdKeys_Table.sql": "c1594fd9b96b327b91e80cedaa44bbd2380b41686eeb60c10bc8ac628f157160",
+        "EdFi.DmsConfigurationService.Backend.Mssql.Deploy.Scripts.0020_Create_PgCrypto_Extension.sql": "80dd9ca8eecb6cfc6405e5e2891f08bf723f812daf0bc3ff5f750a3c8d016221",
+        "EdFi.DmsConfigurationService.Backend.Mssql.Deploy.Scripts.0021_Create_DataStore_Table.sql": "5a84f3b6d81b2684bce1dc4c910ff29d7ee1ec797a90d84d1e603db5dfc3d181",
+        "EdFi.DmsConfigurationService.Backend.Mssql.Deploy.Scripts.0022_Create_ApiClientDataStore_Table.sql": "68db5b121d5ab23a8c2db1083dc869a10edb8940db26ca211e59c53d3dfb8418",
+        "EdFi.DmsConfigurationService.Backend.Mssql.Deploy.Scripts.0022_Create_DataStoreContext_Table.sql": "d087e741d7c12431604c432fde00c288466220b7febf0ba020c264a22ce77f49",
+        "EdFi.DmsConfigurationService.Backend.Mssql.Deploy.Scripts.0023_Create_DataStoreDerivative_Table.sql": "afb4acfb06ff8b093550edaf0dbf81f1e1a95475b2b7ad2acdf6f2dbe1a0defc",
+        "EdFi.DmsConfigurationService.Backend.Mssql.Deploy.Scripts.0024_Create_Tenant_Table.sql": "8d89de0a8a13a183c8f2d5de856f87ab775a13083248d1da71618e019a92bdaa",
+        "EdFi.DmsConfigurationService.Backend.Mssql.Deploy.Scripts.0025_Add_TenantId_To_Tables.sql": "39c344583b87fe16fa590cf0331162e554e22cc34b09cc86b23118fb93ab7e96",
+        "EdFi.DmsConfigurationService.Backend.Mssql.Deploy.Scripts.0026_Create_Profile_Table.sql": "366e7665c0177493e3fbc6c799914e2c0a8db6fe25dd21a4b31069b5aaa20fc7",
+        "EdFi.DmsConfigurationService.Backend.Mssql.Deploy.Scripts.0027_Create_ProfileApplication_Table.sql": "d20f5238b707b1ccc117e5548f44faa2122dffe3ecc0d4bc56f64f641da1fada",
+        "EdFi.DmsConfigurationService.Backend.Mssql.Deploy.Scripts.0028_Add_DataStoreDerivative_Invariants.sql": "bfadd2373de7b4c5f46569868f66bd35cb1f65bfe6f57267921d6eb3660bb433",
+        "EdFi.DmsConfigurationService.Backend.Mssql.Deploy.Scripts.0028_Create_OwnershipToken_Tables.sql": "3499e4902304b63df220511f74b90d9061341dc4fc0100b05756024697ff3fcc",
+        "EdFi.DmsConfigurationService.Backend.Mssql.Deploy.Scripts.0030_Restrict_OwnershipToken_Description.sql": "c8832cb73736db33b907ece99eac81499fca742df1e8ca4829b1147b0841e8d8",
+        "EdFi.DmsConfigurationService.Backend.Mssql.Deploy.Scripts.0031_Add_DataStore_Provider.sql": "262fd797a6fbe100fa4f5d8b0765c4200b18fa35bc1d5529d9b93bbb50b4a420",
+        "EdFi.DmsConfigurationService.Backend.Mssql.Deploy.Scripts.0032_Scope_Vendor_And_Profile_Names_By_Tenant.sql": "fd47017f8aeb96a5747ac579b273f786a0e049d1c60c601eeb9559c864a5778b",
+        "EdFi.DmsConfigurationService.Backend.Mssql.Deploy.Scripts.0033_Create_JobSchedule_Table.sql": "42ef6c580ec5a08d17c7e97a6748714038b121aedc0ed311f51bfd10abbd54cc",
+        "EdFi.DmsConfigurationService.Backend.Mssql.Deploy.Scripts.0034_Create_Job_Table.sql": "597026998b07479426b7cb5779d72ae77a5e9d06924a1a420975328c16b52266",
+        "EdFi.DmsConfigurationService.Backend.Mssql.Deploy.Scripts.0035_Add_DataStore_And_ApiClient_Name_Uniqueness.sql": "82d0d1bc77cd84be988c3523ff5a3fae3ec00d7c4d0b34014e809806f0d25079",
+        "EdFi.DmsConfigurationService.Backend.Mssql.Deploy.Scripts.0036_Add_ApiClient_Identifier_Uniqueness.sql": "515f0a2e36dc9260eff64294012b0676309a569464b4f084d343eacb597cae06",
+        "EdFi.DmsConfigurationService.Backend.Mssql.Deploy.Scripts.0037_Widen_VendorNamespacePrefix.sql": "9c8a739a217cb6f1b229230958406c3dae7fdbb8bbf23fb8379355c2d9f34637",
+        "EdFi.DmsConfigurationService.Backend.Mssql.Deploy.Scripts.0038_Create_ApiClientEducationOrganization_Table.sql": "715f3ebfe1a6dadf7a1c45c4649d5119fd9e90f4127c58ed883dcf0b9e9e1659"
+      },
+      "target": {
+        "assembly": "EdFi.DmsConfigurationService.Backend.Mssql, Version=8.1.1.43, Culture=neutral, PublicKeyToken=null",
+        "informationalVersion": "8.1.1-alpha.0.43+5d6481323551fb992c73cfc4206e6a5639edb0e3",
+        "sha256": "6bc8e09ddd3a7e6487cede0ee2c9528511b86f122fa168dad4aefaaad6b07d87",
+        "gitObjects": {
+          "Deploy": "979b218fce7802f781a0a87633c50225a1be16b5",
+          "EdFi.DmsConfigurationService.Backend.Mssql.csproj": "2b02646d43a651e67f1c1382c6b5f73da960870e",
+          "packages.lock.json": "5d3cc0b168fe78b4fde222302fe5298998532401"
+        }
+      },
+      "additionalScripts": {
+        "EdFi.DmsConfigurationService.Backend.Mssql.Deploy.Scripts.0039_Add_DataStore_NameComparisonKey.sql": "6879dcf11a4cf20ec61be7b2f95bf631b98fb8f0dfa85bf0649d0fff9864c72e",
+        "EdFi.DmsConfigurationService.Backend.Mssql.Deploy.Scripts.0039_Add_EducationOrganizationProjection_Claim.sql": "99efdac749a7e1399105776f132e4f18f2e7a7f12ffc7c5dffdd3e82bb52b3a5",
+        "EdFi.DmsConfigurationService.Backend.Mssql.Deploy.Scripts.0040_Replace_DataStore_Name_Uniqueness.sql": "0ca2a033cf232b4118e07a2dd803fa75dbe1d788d6884758c5c1729d03234b25",
+        "EdFi.DmsConfigurationService.Backend.Mssql.Deploy.Scripts.0041_Create_DataStoreManage_Table.sql": "6928be583a50f8780eb602168b1e856bc88cc4f59751e09ae77b8b1c99071460",
+        "EdFi.DmsConfigurationService.Backend.Mssql.Deploy.Scripts.0042_Create_EducationOrganizationSnapshot_Tables.sql": "25cc43efcd391ff2e269fd8d5356076bddc703004a591f6c7a978f1210a67165"
+      },
+      "excludedTargetSql": [
+        "MssqlDocumentCacheCatalog.sql"
+      ]
+    }
+  }
+}

@@ -33,6 +33,7 @@ namespace EdFi.DataManagementService.Backend.Mssql.Tests.Integration;
 /// stored.
 /// </summary>
 [TestFixture]
+[NonParallelizable] // Both plan cache queries can hit SQL Server error 952 while another fixture drops its database.
 [Category("DatabaseIntegration")]
 [Category("MssqlIntegration")]
 [Category(MssqlCiShards.Shard2)]
@@ -614,9 +615,8 @@ public class Given_MssqlWriteParameterDeclarations
 
     /// <summary>
     /// Reads this database's cached write batches (one row per cached plan) and their statements (one row per
-    /// statement of a cached plan). Fixtures run in parallel on one server, so both reads are scoped to
-    /// <c>DB_ID()</c>; the batch texts are filtered under a binary collation before any plan attribute is read,
-    /// and the snapshot query itself is excluded.
+    /// statement of a cached plan). Both reads filter the server-wide cache by <c>DB_ID()</c>. The query
+    /// filters batch texts under a binary collation and excludes itself before reading plan attributes.
     /// </summary>
     private async Task<PlanCacheSnapshot> ReadPlanCacheAsync()
     {

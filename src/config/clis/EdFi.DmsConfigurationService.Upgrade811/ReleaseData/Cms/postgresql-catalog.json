@@ -1,0 +1,134 @@
+{
+  "baselineNameUniqueness": {
+    "name": "UX_DataStore_TenantId_Name",
+    "constraint": "UNIQUE NULLS NOT DISTINCT (\"TenantId\", \"Name\")",
+    "index": "CREATE UNIQUE INDEX \"UX_DataStore_TenantId_Name\" ON dmscs.\"DataStore\" USING btree (\"TenantId\", \"Name\") NULLS NOT DISTINCT"
+  },
+  "targetTables": {
+    "DataStore": {
+      "columns": [
+        {"name": "Name", "type": "character varying(256)", "nullable": false, "collation": "default"},
+        {"name": "TenantId", "type": "bigint", "nullable": true},
+        {"name": "NameComparisonKey", "type": "text", "nullable": true, "collation": "C", "storedExpression": "translate(btrim(((\"Name\")::text COLLATE \"C\"), ((((((((((((((((((((((((chr(9) || chr(10)) || chr(11)) || chr(12)) || chr(13)) || chr(32)) || chr(133)) || chr(160)) || chr(5760)) || chr(8192)) || chr(8193)) || chr(8194)) || chr(8195)) || chr(8196)) || chr(8197)) || chr(8198)) || chr(8199)) || chr(8200)) || chr(8201)) || chr(8202)) || chr(8232)) || chr(8233)) || chr(8239)) || chr(8287)) || chr(12288))), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'::text, 'abcdefghijklmnopqrstuvwxyz'::text)"}
+      ],
+      "constraints": {
+        "UX_DataStore_TenantId_Name": "UNIQUE NULLS NOT DISTINCT (\"TenantId\", \"NameComparisonKey\")"
+      },
+      "indexes": {
+        "UX_DataStore_TenantId_Name": "CREATE UNIQUE INDEX \"UX_DataStore_TenantId_Name\" ON dmscs.\"DataStore\" USING btree (\"TenantId\", \"NameComparisonKey\") NULLS NOT DISTINCT"
+      }
+    },
+    "DataStoreManage": {
+      "columns": [
+        {"name": "Id", "type": "integer", "nullable": false, "identity": "GENERATED ALWAYS", "sequence": {"start": 1, "increment": 1, "min": 1, "max": 2147483647, "cache": 1, "cycle": false}},
+        {"name": "TenantId", "type": "bigint", "nullable": true},
+        {"name": "Name", "type": "character varying(46)", "nullable": false, "collation": "default"},
+        {"name": "NameComparisonKey", "type": "text", "nullable": true, "collation": "C", "storedExpression": "translate(btrim(((\"Name\")::text COLLATE \"C\"), ((((((((((((((((((((((((chr(9) || chr(10)) || chr(11)) || chr(12)) || chr(13)) || chr(32)) || chr(133)) || chr(160)) || chr(5760)) || chr(8192)) || chr(8193)) || chr(8194)) || chr(8195)) || chr(8196)) || chr(8197)) || chr(8198)) || chr(8199)) || chr(8200)) || chr(8201)) || chr(8202)) || chr(8232)) || chr(8233)) || chr(8239)) || chr(8287)) || chr(12288))), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'::text, 'abcdefghijklmnopqrstuvwxyz'::text)"},
+        {"name": "Template", "type": "character varying(16)", "nullable": false, "collation": "C"},
+        {"name": "Status", "type": "character varying(32)", "nullable": false, "collation": "C"},
+        {"name": "DataStoreId", "type": "integer", "nullable": true},
+        {"name": "HistoricalDataStoreId", "type": "integer", "nullable": true},
+        {"name": "HistoricalDataStoreName", "type": "character varying(46)", "nullable": true, "collation": "default"},
+        {"name": "TargetDatabaseName", "type": "character varying(63)", "nullable": false, "collation": "C"},
+        {"name": "TargetDatabaseNameKey", "type": "character varying(63)", "nullable": true, "collation": "C", "storedExpression": "translate((\"TargetDatabaseName\")::text, 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'::text, 'abcdefghijklmnopqrstuvwxyz'::text)"},
+        {"name": "ExpectedSourceIdentity", "type": "uuid", "nullable": false},
+        {"name": "EndpointDescriptor", "type": "text", "nullable": false, "collation": "default"},
+        {"name": "EndpointDigest", "type": "bytea", "nullable": true, "storedExpression": "sha256((replace(\"EndpointDescriptor\", chr(92), (chr(92) || chr(92))))::bytea)"},
+        {"name": "CreateJobId", "type": "character varying(150)", "nullable": false, "collation": "default"},
+        {"name": "DeleteJobId", "type": "character varying(150)", "nullable": true, "collation": "default"},
+        {"name": "LastAttempt", "type": "integer", "nullable": false, "default": "0"},
+        {"name": "LastFailureCategory", "type": "character varying(64)", "nullable": true, "collation": "C"},
+        {"name": "LastFailureProvisioningCode", "type": "character varying(64)", "nullable": true, "collation": "C"},
+        {"name": "LastFailureJobCode", "type": "character varying(64)", "nullable": true, "collation": "C"},
+        {"name": "CreatedAt", "type": "timestamp without time zone", "nullable": false},
+        {"name": "UpdatedAt", "type": "timestamp without time zone", "nullable": false},
+        {"name": "DeletedAt", "type": "timestamp without time zone", "nullable": true},
+        {"name": "LastRefreshed", "type": "timestamp without time zone", "nullable": false},
+        {"name": "LastModifiedDate", "type": "timestamp without time zone", "nullable": false},
+        {"name": "PinnedContractVersion", "type": "integer", "nullable": true},
+        {"name": "PinnedProvider", "type": "character varying(10)", "nullable": true, "collation": "default"},
+        {"name": "PinnedPackageId", "type": "character varying(100)", "nullable": true, "collation": "default"},
+        {"name": "PinnedPackageVersion", "type": "text", "nullable": true, "collation": "default"},
+        {"name": "PinnedPackageSha256", "type": "character varying(64)", "nullable": true, "collation": "default"},
+        {"name": "PinnedArtifactSha256", "type": "character varying(64)", "nullable": true, "collation": "default"},
+        {"name": "PinnedTemplateKind", "type": "character varying(9)", "nullable": true, "collation": "default"},
+        {"name": "PinnedDataStandardVersion", "type": "character varying(100)", "nullable": true, "collation": "default"},
+        {"name": "PinnedEffectiveSchemaHash", "type": "character varying(64)", "nullable": true, "collation": "default"},
+        {"name": "PinnedInventorySha256", "type": "character varying(64)", "nullable": true, "collation": "default"},
+        {"name": "PinnedApiSchemaFormatVersion", "type": "text", "nullable": true, "collation": "default"},
+        {"name": "PinnedRelationalMappingVersion", "type": "text", "nullable": true, "collation": "default"}
+      ],
+      "constraints": {
+        "CK_DataStoreManage_ArtifactPin": "CHECK ((((\"PinnedContractVersion\" IS NULL) AND (\"PinnedProvider\" IS NULL) AND (\"PinnedPackageId\" IS NULL) AND (\"PinnedPackageVersion\" IS NULL) AND (\"PinnedPackageSha256\" IS NULL) AND (\"PinnedArtifactSha256\" IS NULL) AND (\"PinnedTemplateKind\" IS NULL) AND (\"PinnedDataStandardVersion\" IS NULL) AND (\"PinnedEffectiveSchemaHash\" IS NULL) AND (\"PinnedInventorySha256\" IS NULL) AND (\"PinnedApiSchemaFormatVersion\" IS NULL) AND (\"PinnedRelationalMappingVersion\" IS NULL)) OR ((\"PinnedContractVersion\" IS NOT NULL) AND (\"PinnedProvider\" IS NOT NULL) AND (\"PinnedPackageId\" IS NOT NULL) AND (\"PinnedPackageVersion\" IS NOT NULL) AND (\"PinnedPackageSha256\" IS NOT NULL) AND (\"PinnedArtifactSha256\" IS NOT NULL) AND (\"PinnedTemplateKind\" IS NOT NULL) AND (\"PinnedDataStandardVersion\" IS NOT NULL) AND (\"PinnedEffectiveSchemaHash\" IS NOT NULL) AND (\"PinnedInventorySha256\" IS NOT NULL) AND (\"PinnedApiSchemaFormatVersion\" IS NOT NULL) AND (\"PinnedRelationalMappingVersion\" IS NOT NULL))))",
+        "CK_DataStoreManage_ArtifactPinBounds": "CHECK ((((\"PinnedPackageVersion\" IS NULL) OR (octet_length(\"PinnedPackageVersion\") <= 16777216)) AND ((\"PinnedApiSchemaFormatVersion\" IS NULL) OR (octet_length(\"PinnedApiSchemaFormatVersion\") <= 16777216)) AND ((\"PinnedRelationalMappingVersion\" IS NULL) OR (octet_length(\"PinnedRelationalMappingVersion\") <= 16777216))))",
+        "CK_DataStoreManage_EndpointDescriptor": "CHECK (COALESCE(((jsonb_typeof((\"EndpointDescriptor\")::jsonb) = 'array'::text) AND (((\"EndpointDescriptor\")::jsonb -> 0) = '1'::jsonb) AND ((((\"EndpointDescriptor\")::jsonb ->> 1) COLLATE \"C\") = ANY (ARRAY['postgresql'::text, 'mssql'::text]))), false))",
+        "CK_DataStoreManage_ExpectedSourceIdentity": "CHECK ((\"ExpectedSourceIdentity\" <> '00000000-0000-0000-0000-000000000000'::uuid))",
+        "CK_DataStoreManage_JobIds": "CHECK (((length((\"CreateJobId\")::text) > 0) AND ((\"DeleteJobId\" IS NULL) OR (length((\"DeleteJobId\")::text) > 0))))",
+        "CK_DataStoreManage_LastAttempt": "CHECK ((\"LastAttempt\" >= 0))",
+        "CK_DataStoreManage_LastFailure": "CHECK ((((\"LastFailureCategory\" IS NULL) AND (\"LastFailureProvisioningCode\" IS NULL) AND (\"LastFailureJobCode\" IS NULL)) OR ((\"LastFailureCategory\" IS NOT NULL) AND ((\"LastFailureCategory\")::text = ANY ((ARRAY['InvalidRequest'::character varying, 'NotReady'::character varying, 'Transient'::character varying, 'Permanent'::character varying, 'OperatorInspectionRequired'::character varying])::text[])) AND (((\"LastFailureProvisioningCode\" IS NOT NULL) AND (length((\"LastFailureProvisioningCode\")::text) > 0) AND (\"LastFailureJobCode\" IS NULL)) OR ((\"LastFailureProvisioningCode\" IS NULL) AND (\"LastFailureJobCode\" IS NOT NULL) AND (length((\"LastFailureJobCode\")::text) > 0))))))",
+        "CK_DataStoreManage_Name": "CHECK ((length(\"NameComparisonKey\") > 0))",
+        "CK_DataStoreManage_Status": "CHECK (((\"Status\")::text = ANY ((ARRAY['PendingCreate'::character varying, 'CreateInProgress'::character varying, 'CreateFailed'::character varying, 'CreateError'::character varying, 'Created'::character varying, 'PendingDelete'::character varying, 'DeleteInProgress'::character varying, 'DeleteFailed'::character varying, 'DeleteError'::character varying, 'Deleted'::character varying])::text[])))",
+        "CK_DataStoreManage_TargetDatabaseName": "CHECK (((\"TargetDatabaseName\")::text ~ '^[A-Za-z][A-Za-z0-9_]{0,62}$'::text))",
+        "CK_DataStoreManage_Template": "CHECK (((\"Template\")::text = ANY ((ARRAY['Minimal'::character varying, 'Sample'::character varying])::text[])))",
+        "FK_DataStoreManage_DataStore": "FOREIGN KEY (\"DataStoreId\") REFERENCES dmscs.\"DataStore\"(\"Id\")",
+        "FK_DataStoreManage_Tenant": "FOREIGN KEY (\"TenantId\") REFERENCES dmscs.\"Tenant\"(\"Id\")",
+        "PK_DataStoreManage": "PRIMARY KEY (\"Id\")"
+      },
+      "indexes": {
+        "IX_DataStoreManage_TenantId": "CREATE INDEX \"IX_DataStoreManage_TenantId\" ON dmscs.\"DataStoreManage\" USING btree (\"TenantId\")",
+        "PK_DataStoreManage": "CREATE UNIQUE INDEX \"PK_DataStoreManage\" ON dmscs.\"DataStoreManage\" USING btree (\"Id\")",
+        "UX_DataStoreManage_ActiveTarget": "CREATE UNIQUE INDEX \"UX_DataStoreManage_ActiveTarget\" ON dmscs.\"DataStoreManage\" USING btree (\"EndpointDigest\", \"TargetDatabaseNameKey\") WHERE ((\"Status\")::text <> 'Deleted'::text)",
+        "UX_DataStoreManage_DataStoreId": "CREATE UNIQUE INDEX \"UX_DataStoreManage_DataStoreId\" ON dmscs.\"DataStoreManage\" USING btree (\"DataStoreId\") WHERE (\"DataStoreId\" IS NOT NULL)",
+        "UX_DataStoreManage_TenantId_Name": "CREATE UNIQUE INDEX \"UX_DataStoreManage_TenantId_Name\" ON dmscs.\"DataStoreManage\" USING btree (\"TenantId\", \"NameComparisonKey\") NULLS NOT DISTINCT WHERE ((\"Status\")::text <> 'Deleted'::text)"
+      }
+    },
+    "EducationOrganizationSnapshot": {
+      "columns": [
+        {"name": "DataStoreId", "type": "integer", "nullable": false},
+        {"name": "Generation", "type": "bigint", "nullable": false},
+        {"name": "TenantId", "type": "bigint", "nullable": true},
+        {"name": "EducationOrganizationId", "type": "bigint", "nullable": false},
+        {"name": "NameOfInstitution", "type": "character varying(256)", "nullable": false, "collation": "default"},
+        {"name": "ShortNameOfInstitution", "type": "character varying(256)", "nullable": true, "collation": "default"},
+        {"name": "Discriminator", "type": "character varying(128)", "nullable": false, "collation": "default"},
+        {"name": "ParentId", "type": "bigint", "nullable": true},
+        {"name": "RefreshedAt", "type": "timestamp without time zone", "nullable": false},
+        {"name": "SourceContractVersion", "type": "character varying(100)", "nullable": false, "collation": "default"}
+      ],
+      "constraints": {
+        "CK_EducationOrganizationSnapshot_Generation": "CHECK ((\"Generation\" >= 1))",
+        "FK_EducationOrganizationSnapshot_Target": "FOREIGN KEY (\"DataStoreId\") REFERENCES dmscs.\"EducationOrganizationSnapshotTarget\"(\"DataStoreId\") ON DELETE CASCADE",
+        "PK_EducationOrganizationSnapshot": "PRIMARY KEY (\"DataStoreId\", \"Generation\", \"EducationOrganizationId\")"
+      },
+      "indexes": {
+        "PK_EducationOrganizationSnapshot": "CREATE UNIQUE INDEX \"PK_EducationOrganizationSnapshot\" ON dmscs.\"EducationOrganizationSnapshot\" USING btree (\"DataStoreId\", \"Generation\", \"EducationOrganizationId\")"
+      }
+    },
+    "EducationOrganizationSnapshotTarget": {
+      "columns": [
+        {"name": "DataStoreId", "type": "integer", "nullable": false},
+        {"name": "TenantId", "type": "bigint", "nullable": true},
+        {"name": "LastGeneration", "type": "bigint", "nullable": false, "default": "0"},
+        {"name": "ActiveGeneration", "type": "bigint", "nullable": true},
+        {"name": "RefreshedAt", "type": "timestamp without time zone", "nullable": true},
+        {"name": "SourceContractVersion", "type": "character varying(100)", "nullable": true, "collation": "default"},
+        {"name": "LeaseOwner", "type": "character varying(32)", "nullable": true, "collation": "default"},
+        {"name": "LeaseGeneration", "type": "bigint", "nullable": true},
+        {"name": "LeaseExpiresAt", "type": "timestamp without time zone", "nullable": true},
+        {"name": "CreatedAt", "type": "timestamp without time zone", "nullable": false, "default": "(now() AT TIME ZONE 'UTC'::text)"},
+        {"name": "LastModifiedAt", "type": "timestamp without time zone", "nullable": true}
+      ],
+      "constraints": {
+        "CK_EducationOrganizationSnapshotTarget_Generations": "CHECK (((\"LastGeneration\" >= 0) AND ((\"ActiveGeneration\" IS NULL) OR ((\"ActiveGeneration\" >= 1) AND (\"ActiveGeneration\" <= \"LastGeneration\")))))",
+        "CK_EducationOrganizationSnapshotTarget_Lease": "CHECK ((((\"LeaseOwner\" IS NULL) AND (\"LeaseGeneration\" IS NULL) AND (\"LeaseExpiresAt\" IS NULL)) OR ((\"LeaseOwner\" IS NOT NULL) AND (\"LeaseGeneration\" IS NOT NULL) AND (\"LeaseExpiresAt\" IS NOT NULL) AND ((\"LeaseGeneration\" >= 1) AND (\"LeaseGeneration\" <= \"LastGeneration\")))))",
+        "FK_EducationOrganizationSnapshotTarget_DataStore": "FOREIGN KEY (\"DataStoreId\") REFERENCES dmscs.\"DataStore\"(\"Id\") ON DELETE CASCADE",
+        "FK_EducationOrganizationSnapshotTarget_Tenant": "FOREIGN KEY (\"TenantId\") REFERENCES dmscs.\"Tenant\"(\"Id\")",
+        "PK_EducationOrganizationSnapshotTarget": "PRIMARY KEY (\"DataStoreId\")"
+      },
+      "indexes": {
+        "IX_EducationOrganizationSnapshotTarget_TenantId": "CREATE INDEX \"IX_EducationOrganizationSnapshotTarget_TenantId\" ON dmscs.\"EducationOrganizationSnapshotTarget\" USING btree (\"TenantId\")",
+        "PK_EducationOrganizationSnapshotTarget": "CREATE UNIQUE INDEX \"PK_EducationOrganizationSnapshotTarget\" ON dmscs.\"EducationOrganizationSnapshotTarget\" USING btree (\"DataStoreId\")"
+      }
+    }
+  }
+}

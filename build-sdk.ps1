@@ -11,7 +11,9 @@
     .DESCRIPTION
         Provides automation of the following tasks:
 
-        * BuildAndGenerateSdk: runs `dotnet clean`
+        * GetCodeGenJarName: returns the versioned generator filename for the CI cache
+        * DownloadCodeGen: downloads the generator if missing and verifies its checksum
+        * BuildAndGenerateSdk: generates and builds the SDK
         * Package: builds package for the Data Management Service SDK
         * Push: uploads a NuGet package to the NuGet feed
     .EXAMPLE
@@ -31,7 +33,7 @@
 param(
     # Command to execute, defaults to "BuildAndGenerateSdk".
     [string]
-    [ValidateSet("BuildAndGenerateSdk", "Package", "Push")]
+    [ValidateSet("GetCodeGenJarName", "DownloadCodeGen", "BuildAndGenerateSdk", "Package", "Push")]
     $Command = "BuildAndGenerateSdk",
 
     # Assembly and package version number for the Data Management Service SDK. The
@@ -72,7 +74,11 @@ param(
     $PackageName = "EdFi.Api.Sdk",
 
     [string]
-    $StandardVersion = "5.2.0"
+    $StandardVersion = "5.2.0",
+
+    # Smoke jobs must use the generator prepared once for the entire matrix.
+    [switch]
+    $RequireLocalGenerator
 )
 
 Import-Module -Name "$PSScriptRoot/eng/build-helpers.psm1" -Force
@@ -81,15 +87,39 @@ $solutionRoot = "$PSScriptRoot/$OutputFolder"
 $projectPath = "$solutionRoot/src/$PackageName/$PackageName.csproj"
 $nuspecPath = "$PSScriptRoot/eng/sdkGen/$PackageName.nuspec"
 
-# OpenAPI Generator CLI version used to generate the SDK. The jar is cached
-# locally under a version-specific filename so that bumping this value forces a
-# fresh download instead of silently reusing a previously downloaded generator.
+# Update the version and SHA-256 together. The local filename is also the Actions cache key.
 $OpenApiGeneratorVersion = "7.19.0"
+$OpenApiGeneratorSha256 = "3d8140c691410e0004b1bb9b1e431c1293734830f30d6d5922f8e5dbf2e42e19"
 $codeGenJar = "openApi-codegen-cli-$OpenApiGeneratorVersion.jar"
 
+if ($Command -eq "GetCodeGenJarName") {
+    # Invoke-Main also writes build status to the output stream.
+    return $codeGenJar
+}
+
 function DownloadCodeGen {
-    if (-not (Test-Path -Path $codeGenJar)) {
-        Invoke-WebRequest -OutFile $codeGenJar "https://repo1.maven.org/maven2/org/openapitools/openapi-generator-cli/$OpenApiGeneratorVersion/openapi-generator-cli-$OpenApiGeneratorVersion.jar"
+    $needsDownload = -not (Test-Path -LiteralPath $codeGenJar -PathType Leaf)
+    if ($needsDownload -and $RequireLocalGenerator) {
+        throw "The shared OpenAPI Generator artifact is missing '$codeGenJar'."
+    }
+
+    try {
+        if ($needsDownload) {
+            # Maven Central can rate-limit the smoke test runners (HTTP 429).
+            Invoke-WebRequest -OutFile $codeGenJar -MaximumRetryCount 3 -RetryIntervalSec 20 `
+                -Uri "https://repo1.maven.org/maven2/org/openapitools/openapi-generator-cli/$OpenApiGeneratorVersion/openapi-generator-cli-$OpenApiGeneratorVersion.jar"
+        }
+
+        $actualHash = (Get-FileHash -LiteralPath $codeGenJar -Algorithm SHA256 -ErrorAction Stop).Hash
+        if ($actualHash -ne $OpenApiGeneratorSha256) {
+            throw "SHA-256 mismatch for '$codeGenJar'. Clear the cached JAR and retry."
+        }
+    }
+    catch {
+        if ($needsDownload -and (Test-Path -LiteralPath $codeGenJar -PathType Leaf)) {
+            Remove-Item -LiteralPath $codeGenJar
+        }
+        throw
     }
 }
 
@@ -227,6 +257,7 @@ function Invoke-BuildPackage {
 
 Invoke-Main {
     switch ($Command) {
+        DownloadCodeGen { Invoke-Step { DownloadCodeGen } }
         BuildAndGenerateSdk { Invoke-BuildAndGenerateSdk }
         Package { Invoke-BuildPackage }
         Push { Invoke-PushPackage }
